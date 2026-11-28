@@ -9,7 +9,7 @@
 # it, rerun the script and commit the diff.
 set -euo pipefail
 
-toolchain=nightly-2026-11-24
+toolchain=nightly-2026-11-25
 rustup toolchain install "$toolchain" --profile minimal >/dev/null
 
 # Library crates as "name directory". jq on Windows prints CRLF; strip the CR.
