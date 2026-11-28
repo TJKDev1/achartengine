@@ -263,6 +263,7 @@ pub struct ace_core::Graph
 impl ace_core::Graph
 pub fn ace_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn ace_core::Node>) -> ace_core::NodeId
 pub fn ace_core::Graph::connect(&mut self, ace_core::OutputPort, ace_core::InputPort) -> core::result::Result<(), ace_core::ConnectError>
+pub fn ace_core::Graph::disconnect(&mut self, ace_core::InputPort) -> core::option::Option<ace_core::OutputPort>
 pub fn ace_core::Graph::new() -> Self
 pub fn ace_core::Graph::order(&self) -> alloc::vec::Vec<ace_core::NodeId>
 pub fn ace_core::Graph::output(&self, ace_core::OutputPort) -> core::option::Option<&ace_core::Dataset>

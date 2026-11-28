@@ -9,17 +9,17 @@ use crate::column::ColumnType;
 
 /// The columns of a dataset and the type of its key, without any values.
 ///
-/// An output port's schema lists every column the node produces. An input port's schema lists
-/// only the columns the node reads, so an SMA input that needs `close` accepts full OHLCV bars.
-/// [`satisfies`](Self::satisfies) checks one against the other.
+/// An output port's schema lists every column the node produces, key included. An input port's
+/// schema lists only the columns the node reads by name, so an SMA input that needs `close`
+/// accepts full OHLCV bars. [`satisfies`](Self::satisfies) checks one against the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Schema {
     /// The columns, by name and type.
     pub columns: Vec<ColumnSpec>,
     /// The type of the key column, or `None` for a dataset without a key.
     ///
-    /// Only the type matters for a connection. A time-keyed input accepts a key called `t` or
-    /// `time`.
+    /// The key is matched by type alone, so an input that needs a time key accepts one called
+    /// `t` or `time`. An input lists the key column in `columns` only if it needs that name.
     pub key: Option<ColumnType>,
 }
 
@@ -169,6 +169,19 @@ mod tests {
     fn extra_columns_are_fine() {
         let close = needs("close", ColumnType::F64, Some(ColumnType::Timestamp));
         assert_eq!(bars().satisfies(&close), Ok(()), "bars have a close column");
+    }
+
+    #[test]
+    fn the_key_is_matched_by_type_not_name() {
+        let renamed = Schema {
+            columns: vec![
+                ColumnSpec::new("time", ColumnType::Timestamp),
+                ColumnSpec::new("close", ColumnType::F64),
+            ],
+            key: Some(ColumnType::Timestamp),
+        };
+        let close = needs("close", ColumnType::F64, Some(ColumnType::Timestamp));
+        assert_eq!(renamed.satisfies(&close), Ok(()), "key called `time`");
     }
 
     #[test]

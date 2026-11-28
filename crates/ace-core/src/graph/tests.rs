@@ -8,13 +8,21 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// `t` and `close`, keyed by `t`: what every test node reads and writes.
+/// `t` and `close`, keyed by `t`: what every test node writes.
 fn closes_schema() -> Schema {
     Schema {
         columns: vec![
             ColumnSpec::new("t", ColumnType::Timestamp),
             ColumnSpec::new("close", ColumnType::F64),
         ],
+        key: Some(ColumnType::Timestamp),
+    }
+}
+
+/// What every test node with an input reads: `close`, with a time key of any name.
+fn closes_input() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
     }
 }
@@ -69,7 +77,7 @@ struct Scale(f64);
 
 impl Node for Scale {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![closes_input()]
     }
     fn outputs(&self) -> Vec<Schema> {
         vec![closes_schema()]
@@ -89,7 +97,7 @@ struct Difference;
 
 impl Node for Difference {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_schema(), closes_schema()]
+        vec![closes_input(), closes_input()]
     }
     fn outputs(&self) -> Vec<Schema> {
         vec![closes_schema()]
@@ -111,7 +119,7 @@ struct Returns(Result<Vec<Dataset>, NodeError>);
 
 impl Node for Returns {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![closes_input()]
     }
     fn outputs(&self) -> Vec<Schema> {
         vec![closes_schema()]
@@ -121,13 +129,37 @@ impl Node for Returns {
     }
 }
 
+/// Returns closes unchanged on its first run and fails on every run after.
+#[derive(Debug, Default)]
+struct FailsAfterFirstRun {
+    has_run: bool,
+}
+
+impl Node for FailsAfterFirstRun {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![closes_input()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![closes_schema()]
+    }
+    fn run(&mut self, inputs: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+        if self.has_run {
+            return Err(NodeError {
+                message: "ran twice".to_owned(),
+            });
+        }
+        self.has_run = true;
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
 /// Reads closes but declares an output with only `t`, which no other test node accepts.
 #[derive(Debug)]
 struct TimesOnly;
 
 impl Node for TimesOnly {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![closes_input()]
     }
     fn outputs(&self) -> Vec<Schema> {
         vec![Schema {
@@ -522,4 +554,53 @@ fn run_error_messages() {
     for (error, message) in run_cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
+}
+
+#[test]
+fn a_failed_run_clears_the_outputs_it_didnt_recompute() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(Box::new(Source(vec![1.0])));
+    let flaky = graph.add_node(Box::new(FailsAfterFirstRun::default()));
+    let after = graph.add_node(Box::new(Scale(2.0)));
+    graph.connect(source.output(0), flaky.input(0)).unwrap();
+    graph.connect(flaky.output(0), after.input(0)).unwrap();
+    graph.run().unwrap();
+    assert_eq!(closes(graph.output(after.output(0))), [2.0], "first run");
+
+    assert!(
+        matches!(graph.run(), Err(RunError::Node { node, .. }) if node == flaky),
+        "second run fails"
+    );
+    assert_eq!(
+        closes(graph.output(source.output(0))),
+        [1.0],
+        "source reran"
+    );
+    assert_eq!(graph.output(flaky.output(0)), None, "failed node cleared");
+    assert_eq!(graph.output(after.output(0)), None, "downstream cleared");
+}
+
+#[test]
+fn disconnect_frees_the_input() {
+    let mut graph = Graph::new();
+    let first = graph.add_node(Box::new(Source(vec![1.0])));
+    let second = graph.add_node(Box::new(Source(vec![5.0])));
+    let scale = graph.add_node(Box::new(Scale(1.0)));
+    graph.connect(first.output(0), scale.input(0)).unwrap();
+
+    assert_eq!(
+        graph.disconnect(scale.input(0)),
+        Some(first.output(0)),
+        "returns what fed it"
+    );
+    assert_eq!(graph.disconnect(scale.input(0)), None, "already free");
+    assert_eq!(graph.disconnect(scale.input(1)), None, "no such port");
+    assert_eq!(graph.disconnect(NodeId(9).input(0)), None, "no such node");
+    graph.connect(second.output(0), scale.input(0)).unwrap();
+    graph.run().unwrap();
+    assert_eq!(
+        closes(graph.output(scale.output(0))),
+        [5.0],
+        "fed by second"
+    );
 }

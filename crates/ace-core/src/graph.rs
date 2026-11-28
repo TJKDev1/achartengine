@@ -216,26 +216,32 @@ impl Graph {
     /// # Errors
     ///
     /// Nothing runs if an input port is unconnected. If a node fails, or its outputs don't
-    /// match its declared schemas, the run stops there: nodes before it keep their new
-    /// outputs, and the rest keep their old ones.
+    /// match its declared schemas, the run stops there. Nodes before it keep their new outputs.
+    /// The failed node and the nodes after it lose theirs, so [`output`](Self::output) never
+    /// returns a result computed from old inputs.
     pub fn run(&mut self) -> Result<(), RunError> {
         if let Some(input) = self.first_unconnected_input() {
             return Err(RunError::InputNotConnected { input });
         }
-        for id in self.order() {
-            let (Some(node), Some(ports)) = (self.nodes.get_mut(id.0), self.ports.get(id.0)) else {
-                continue; // `order` only returns nodes in the graph.
-            };
-            let inputs = gather_inputs(ports, &self.results);
-            let outputs = node
-                .run(&inputs)
-                .map_err(|error| RunError::Node { node: id, error })?;
-            check_outputs(id, &ports.outputs, &outputs)?;
-            if let Some(results) = self.results.get_mut(id.0) {
-                *results = outputs;
+        let order = self.order();
+        for (step, &id) in order.iter().enumerate() {
+            if let Err(error) = self.run_node(id) {
+                self.clear_results(order.get(step..).unwrap_or_default());
+                return Err(error);
             }
         }
         Ok(())
+    }
+
+    /// Removes the connection into input port `port`, and returns the output port that fed it.
+    ///
+    /// `None` if the port doesn't exist or wasn't connected.
+    pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
+        self.ports
+            .get_mut(port.node.0)?
+            .sources
+            .get_mut(port.port)?
+            .take()
     }
 
     /// The dataset that output port `port` produced in the last [`run`](Self::run).
@@ -244,6 +250,29 @@ impl Graph {
     #[must_use]
     pub fn output(&self, port: OutputPort) -> Option<&Dataset> {
         self.results.get(port.node.0)?.get(port.port)
+    }
+
+    fn run_node(&mut self, id: NodeId) -> Result<(), RunError> {
+        let (Some(node), Some(ports)) = (self.nodes.get_mut(id.0), self.ports.get(id.0)) else {
+            return Ok(()); // `order` only returns nodes in the graph.
+        };
+        let inputs = gather_inputs(id, ports, &self.results)?;
+        let outputs = node
+            .run(&inputs)
+            .map_err(|error| RunError::Node { node: id, error })?;
+        check_outputs(id, &ports.outputs, &outputs)?;
+        if let Some(results) = self.results.get_mut(id.0) {
+            *results = outputs;
+        }
+        Ok(())
+    }
+
+    fn clear_results(&mut self, nodes: &[NodeId]) {
+        for id in nodes {
+            if let Some(results) = self.results.get_mut(id.0) {
+                results.clear();
+            }
+        }
     }
 
     fn output_schema(&self, port: OutputPort) -> Option<&Schema> {
@@ -417,16 +446,27 @@ struct Ports {
     sources: Vec<Option<OutputPort>>,
 }
 
-/// The datasets feeding `ports`, in input-port order.
+/// The datasets feeding node `id`, one per input port in port order.
 ///
-/// `run` checks that every input is connected first, and runs nodes after the nodes feeding
-/// them, so every source has a result.
-fn gather_inputs<'a>(ports: &Ports, results: &'a [Vec<Dataset>]) -> Vec<&'a Dataset> {
+/// A connected port whose source has no result counts as unconnected. `run` rules that out
+/// by running nodes after the nodes feeding them, but a node must never get its inputs shifted
+/// into the wrong ports.
+fn gather_inputs<'a>(
+    id: NodeId,
+    ports: &Ports,
+    results: &'a [Vec<Dataset>],
+) -> Result<Vec<&'a Dataset>, RunError> {
     ports
         .sources
         .iter()
-        .flatten()
-        .filter_map(|from| results.get(from.node.0)?.get(from.port))
+        .enumerate()
+        .map(|(port, source)| {
+            source
+                .and_then(|from| results.get(from.node.0)?.get(from.port))
+                .ok_or(RunError::InputNotConnected {
+                    input: id.input(port),
+                })
+        })
         .collect()
 }
 
