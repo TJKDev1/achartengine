@@ -45,10 +45,10 @@ impl Schema {
         required
             .columns
             .iter()
-            .try_for_each(|needed| self.has_column(needed))
+            .try_for_each(|needed| self.check_column(needed))
     }
 
-    fn has_column(&self, needed: &ColumnSpec) -> Result<(), SchemaMismatch> {
+    fn check_column(&self, needed: &ColumnSpec) -> Result<(), SchemaMismatch> {
         let Some(column) = self.columns.iter().find(|c| c.name == needed.name) else {
             return Err(SchemaMismatch::MissingColumn {
                 column: needed.name.clone(),
@@ -120,18 +120,20 @@ pub enum SchemaMismatch {
 impl fmt::Display for SchemaMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingKey { expected } => write!(f, "needs a {expected:?} key, but has none"),
-            Self::KeyType { expected, found } => {
-                write!(f, "needs a {expected:?} key, but the key is {found:?}")
+            Self::MissingKey { expected } => {
+                write!(f, "has no key, but a {expected:?} key is needed")
             }
-            Self::MissingColumn { column } => write!(f, "needs a column named `{column}`"),
+            Self::KeyType { expected, found } => {
+                write!(f, "has a {found:?} key, but a {expected:?} key is needed")
+            }
+            Self::MissingColumn { column } => write!(f, "has no column named `{column}`"),
             Self::ColumnType {
                 column,
                 expected,
                 found,
             } => write!(
                 f,
-                "needs column `{column}` as {expected:?}, but it is {found:?}"
+                "has column `{column}` as {found:?}, but {expected:?} is needed"
             ),
         }
     }
@@ -262,20 +264,20 @@ mod tests {
                 SchemaMismatch::MissingKey {
                     expected: ColumnType::Timestamp,
                 },
-                "needs a Timestamp key, but has none",
+                "has no key, but a Timestamp key is needed",
             ),
             (
                 SchemaMismatch::KeyType {
                     expected: ColumnType::Timestamp,
                     found: ColumnType::F64,
                 },
-                "needs a Timestamp key, but the key is F64",
+                "has a F64 key, but a Timestamp key is needed",
             ),
             (
                 SchemaMismatch::MissingColumn {
                     column: "close".to_owned(),
                 },
-                "needs a column named `close`",
+                "has no column named `close`",
             ),
             (
                 SchemaMismatch::ColumnType {
@@ -283,7 +285,7 @@ mod tests {
                     expected: ColumnType::F64,
                     found: ColumnType::I64,
                 },
-                "needs column `volume` as F64, but it is I64",
+                "has column `volume` as I64, but F64 is needed",
             ),
         ];
         for (mismatch, message) in cases {

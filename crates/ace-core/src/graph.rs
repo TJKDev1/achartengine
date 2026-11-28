@@ -16,13 +16,11 @@ use crate::schema::{Schema, SchemaMismatch};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
 ///
-/// Plugins become nodes through the host. Plain Rust nodes are fine too, which is how the
-/// tests drive the graph.
+/// Plugins become nodes through the host. A node can also be any Rust type that implements
+/// this trait.
 pub trait Node: fmt::Debug {
-    /// What each input port needs, in port order.
-    ///
-    /// The graph reads this once, when the node is added. A node that reads a column picked
-    /// in its settings, such as an SMA of `high`, names that column here.
+    /// What each input port needs, in port order. The graph reads this once, when the node is
+    /// added.
     fn inputs(&self) -> Vec<Schema>;
 
     /// What each output port produces, in port order. Read once, like [`inputs`](Self::inputs).
@@ -30,7 +28,9 @@ pub trait Node: fmt::Debug {
 
     /// Computes the outputs from the inputs, one dataset per port.
     ///
-    /// `inputs` has one dataset per input port, each satisfying that port's schema.
+    /// `inputs` has one dataset per input port, each satisfying that port's schema. The node
+    /// must return one dataset per output port, each satisfying that port's schema, or the run
+    /// fails.
     ///
     /// # Errors
     ///
@@ -155,26 +155,38 @@ impl Graph {
         let produced = self
             .output_schema(from)
             .ok_or(ConnectError::NoSuchOutput { output: from })?;
-        let (required, source) = self
+        let (required, current) = self
             .input_slot(to)
             .ok_or(ConnectError::NoSuchInput { input: to })?;
-        if source.is_some() {
+        if current.is_some() {
             return Err(ConnectError::InputTaken { input: to });
         }
         produced
             .satisfies(required)
             .map_err(|mismatch| ConnectError::Mismatch { from, to, mismatch })?;
+        // If `to`'s node already feeds `from`'s node, this connection would close a loop.
         if self.reaches(to.node, from.node) {
             return Err(ConnectError::Cycle { from, to });
         }
-        if let Some(source) = self
+        if let Some(slot) = self
             .ports
             .get_mut(to.node.0)
             .and_then(|ports| ports.sources.get_mut(to.port))
         {
-            *source = Some(from);
+            *slot = Some(from);
         }
         Ok(())
+    }
+
+    /// Removes the connection into input port `port`, and returns the output port that fed it.
+    ///
+    /// `None` if the port doesn't exist or wasn't connected.
+    pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
+        self.ports
+            .get_mut(port.node.0)?
+            .sources
+            .get_mut(port.port)?
+            .take()
     }
 
     /// The order [`run`](Self::run) visits the nodes in.
@@ -190,14 +202,15 @@ impl Graph {
             .map(|ports| ports.sources.iter().flatten().count())
             .collect();
         // A BTreeSet hands out the lowest ready id first, which is what makes the order stable.
-        let mut ready: BTreeSet<usize> = (0..self.nodes.len())
+        let mut ready: BTreeSet<NodeId> = (0..self.nodes.len())
             .filter(|&node| waiting_on.get(node) == Some(&0))
+            .map(NodeId)
             .collect();
         let mut order = Vec::with_capacity(self.nodes.len());
         while let Some(node) = ready.pop_first() {
-            order.push(NodeId(node));
-            for &next in downstream.get(node).into_iter().flatten() {
-                let Some(count) = waiting_on.get_mut(next) else {
+            order.push(node);
+            for &next in downstream.get(node.0).into_iter().flatten() {
+                let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };
                 *count = count.saturating_sub(1);
@@ -216,9 +229,8 @@ impl Graph {
     /// # Errors
     ///
     /// Nothing runs if an input port is unconnected. If a node fails, or its outputs don't
-    /// match its declared schemas, the run stops there. Nodes before it keep their new outputs.
-    /// The failed node and the nodes after it lose theirs, so [`output`](Self::output) never
-    /// returns a result computed from old inputs.
+    /// match its declared schemas, the run stops there. Nodes before it keep their new outputs,
+    /// and the failed node and the nodes after it lose theirs.
     pub fn run(&mut self) -> Result<(), RunError> {
         if let Some(input) = self.first_unconnected_input() {
             return Err(RunError::InputNotConnected { input });
@@ -233,17 +245,6 @@ impl Graph {
         Ok(())
     }
 
-    /// Removes the connection into input port `port`, and returns the output port that fed it.
-    ///
-    /// `None` if the port doesn't exist or wasn't connected.
-    pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
-        self.ports
-            .get_mut(port.node.0)?
-            .sources
-            .get_mut(port.port)?
-            .take()
-    }
-
     /// The dataset that output port `port` produced in the last [`run`](Self::run).
     ///
     /// `None` if the port doesn't exist or its node hasn't run yet.
@@ -254,7 +255,8 @@ impl Graph {
 
     fn run_node(&mut self, id: NodeId) -> Result<(), RunError> {
         let (Some(node), Some(ports)) = (self.nodes.get_mut(id.0), self.ports.get(id.0)) else {
-            return Ok(()); // `order` only returns nodes in the graph.
+            // Can't happen: `order` only returns nodes in the graph.
+            return Ok(());
         };
         let inputs = gather_inputs(id, ports, &self.results)?;
         let outputs = node
@@ -286,12 +288,12 @@ impl Graph {
     }
 
     /// For each node, the nodes its outputs feed, once per connection.
-    fn downstream(&self) -> Vec<Vec<usize>> {
+    fn downstream(&self) -> Vec<Vec<NodeId>> {
         let mut downstream = vec![Vec::new(); self.nodes.len()];
         for (node, ports) in self.ports.iter().enumerate() {
             for from in ports.sources.iter().flatten() {
                 if let Some(fed) = downstream.get_mut(from.node.0) {
-                    fed.push(node);
+                    fed.push(NodeId(node));
                 }
             }
         }
@@ -301,17 +303,17 @@ impl Graph {
     /// Whether `target` is `start` or downstream of it.
     fn reaches(&self, start: NodeId, target: NodeId) -> bool {
         let downstream = self.downstream();
-        let mut seen = vec![false; self.nodes.len()];
-        let mut stack = vec![start.0];
+        let mut visited = vec![false; self.nodes.len()];
+        let mut stack = vec![start];
         while let Some(node) = stack.pop() {
-            if node == target.0 {
+            if node == target {
                 return true;
             }
-            if let Some(seen) = seen.get_mut(node)
+            if let Some(seen) = visited.get_mut(node.0)
                 && !*seen
             {
                 *seen = true;
-                stack.extend(downstream.get(node).into_iter().flatten());
+                stack.extend(downstream.get(node.0).into_iter().flatten());
             }
         }
         false
@@ -340,7 +342,7 @@ pub enum ConnectError {
     },
     /// The input port already has a connection.
     InputTaken {
-        /// The port.
+        /// The input that already has a source.
         input: InputPort,
     },
     /// The output doesn't produce what the input needs.
@@ -368,7 +370,7 @@ impl fmt::Display for ConnectError {
             Self::NoSuchInput { input } => write!(f, "there is no {input}"),
             Self::InputTaken { input } => write!(f, "{input} is already connected"),
             Self::Mismatch { from, to, mismatch } => {
-                write!(f, "can't feed {from} into {to}: {to} {mismatch}")
+                write!(f, "can't feed {from} into {to}: the output {mismatch}")
             }
             Self::Cycle { from, to } => {
                 write!(f, "feeding {from} into {to} would make a cycle")
@@ -389,14 +391,14 @@ pub enum RunError {
     },
     /// A node returned an error.
     Node {
-        /// The node.
+        /// The node that failed.
         node: NodeId,
-        /// Its error.
+        /// What the node reported.
         error: NodeError,
     },
     /// A node returned a different number of datasets than it has output ports.
     WrongOutputCount {
-        /// The node.
+        /// The node that returned them.
         node: NodeId,
         /// Number of output ports.
         expected: usize,
@@ -405,7 +407,7 @@ pub enum RunError {
     },
     /// A node's output doesn't match the schema it declared for that port.
     OutputMismatch {
-        /// The port.
+        /// The output that doesn't match.
         output: OutputPort,
         /// What is missing or has the wrong type.
         mismatch: SchemaMismatch,
@@ -428,7 +430,7 @@ impl fmt::Display for RunError {
             Self::OutputMismatch { output, mismatch } => {
                 write!(
                     f,
-                    "{output} doesn't match its declared schema, which {mismatch}"
+                    "{output} doesn't match its declared schema: it {mismatch}"
                 )
             }
         }
@@ -437,7 +439,8 @@ impl fmt::Display for RunError {
 
 impl core::error::Error for RunError {}
 
-/// A node's ports, copied from the node when it was added.
+/// A node's input and output schemas, read when it was added, and the connection feeding each
+/// input.
 #[derive(Debug)]
 struct Ports {
     inputs: Vec<Schema>,
@@ -448,9 +451,8 @@ struct Ports {
 
 /// The datasets feeding node `id`, one per input port in port order.
 ///
-/// A connected port whose source has no result counts as unconnected. `run` rules that out
-/// by running nodes after the nodes feeding them, but a node must never get its inputs shifted
-/// into the wrong ports.
+/// A port whose source has no result is reported as not connected. `run` never lets that happen,
+/// but skipping the port would shift the later inputs into the wrong ports.
 fn gather_inputs<'a>(
     id: NodeId,
     ports: &Ports,

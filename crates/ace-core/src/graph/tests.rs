@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// `t` and `close`, keyed by `t`: what every test node writes.
-fn closes_schema() -> Schema {
+fn bars_output() -> Schema {
     Schema {
         columns: vec![
             ColumnSpec::new("t", ColumnType::Timestamp),
@@ -20,7 +20,7 @@ fn closes_schema() -> Schema {
 }
 
 /// What every test node with an input reads: `close`, with a time key of any name.
-fn closes_input() -> Schema {
+fn needs_close() -> Schema {
     Schema {
         columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
@@ -39,14 +39,14 @@ fn bars(closes: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn closes(dataset: Option<&Dataset>) -> Vec<f64> {
+fn close_values(dataset: Option<&Dataset>) -> Vec<f64> {
     match dataset.and_then(|d| d.column("close")).map(|c| &c.values) {
         Some(ColumnValues::F64(values)) => values.clone(),
         other => panic!("expected a close column, got {other:?}"),
     }
 }
 
-fn close_column(dataset: &Dataset) -> Result<&[f64], NodeError> {
+fn close_slice(dataset: &Dataset) -> Result<&[f64], NodeError> {
     match dataset.column("close").map(|c| &c.values) {
         Some(ColumnValues::F64(values)) => Ok(values),
         _ => Err(NodeError {
@@ -64,7 +64,7 @@ impl Node for Source {
         Vec::new()
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![bars_output()]
     }
     fn run(&mut self, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
         Ok(vec![bars(&self.0)])
@@ -77,16 +77,16 @@ struct Scale(f64);
 
 impl Node for Scale {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_input()]
+        vec![needs_close()]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![bars_output()]
     }
     fn run(&mut self, inputs: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
         let [input] = inputs else {
             panic!("Scale has one input, got {}", inputs.len());
         };
-        let scaled: Vec<f64> = close_column(input)?.iter().map(|c| c * self.0).collect();
+        let scaled: Vec<f64> = close_slice(input)?.iter().map(|c| c * self.0).collect();
         Ok(vec![bars(&scaled)])
     }
 }
@@ -97,32 +97,32 @@ struct Difference;
 
 impl Node for Difference {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_input(), closes_input()]
+        vec![needs_close(), needs_close()]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![bars_output()]
     }
     fn run(&mut self, inputs: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
         let [left, right] = inputs else {
             panic!("Difference has two inputs, got {}", inputs.len());
         };
-        let left = close_column(left)?;
-        let right = close_column(right)?;
+        let left = close_slice(left)?;
+        let right = close_slice(right)?;
         let difference: Vec<f64> = left.iter().zip(right).map(|(l, r)| l - r).collect();
         Ok(vec![bars(&difference)])
     }
 }
 
-/// A node with one `closes` input that returns whatever it was given.
+/// A node with one input that returns whatever it was given.
 #[derive(Debug)]
 struct Returns(Result<Vec<Dataset>, NodeError>);
 
 impl Node for Returns {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_input()]
+        vec![needs_close()]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![bars_output()]
     }
     fn run(&mut self, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
         self.0.clone()
@@ -137,15 +137,15 @@ struct FailsAfterFirstRun {
 
 impl Node for FailsAfterFirstRun {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_input()]
+        vec![needs_close()]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![closes_schema()]
+        vec![bars_output()]
     }
     fn run(&mut self, inputs: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
         if self.has_run {
             return Err(NodeError {
-                message: "ran twice".to_owned(),
+                message: "failed after its first run".to_owned(),
             });
         }
         self.has_run = true;
@@ -153,13 +153,13 @@ impl Node for FailsAfterFirstRun {
     }
 }
 
-/// Reads closes but declares an output with only `t`, which no other test node accepts.
+/// Only used to test `connect`, never run. Reads closes but declares an output with only `t`, which no other test node accepts.
 #[derive(Debug)]
 struct TimesOnly;
 
 impl Node for TimesOnly {
     fn inputs(&self) -> Vec<Schema> {
-        vec![closes_input()]
+        vec![needs_close()]
     }
     fn outputs(&self) -> Vec<Schema> {
         vec![Schema {
@@ -188,12 +188,12 @@ fn a_chain_runs_and_caches_every_output() {
     );
     graph.run().unwrap();
     assert_eq!(
-        closes(graph.output(double.output(0))),
+        close_values(graph.output(double.output(0))),
         [2.0, 4.0, 6.0],
         "middle node"
     );
     assert_eq!(
-        closes(graph.output(tenfold.output(0))),
+        close_values(graph.output(tenfold.output(0))),
         [20.0, 40.0, 60.0],
         "last node"
     );
@@ -209,7 +209,11 @@ fn nodes_run_after_their_inputs_whatever_order_they_were_added_in() {
 
     assert_eq!(graph.order(), [source, double], "source first");
     graph.run().unwrap();
-    assert_eq!(closes(graph.output(double.output(0))), [2.0], "doubled");
+    assert_eq!(
+        close_values(graph.output(double.output(0))),
+        [2.0],
+        "doubled"
+    );
 }
 
 #[test]
@@ -229,7 +233,7 @@ fn inputs_arrive_in_port_order() {
 
     graph.run().unwrap();
     assert_eq!(
-        closes(graph.output(difference.output(0))),
+        close_values(graph.output(difference.output(0))),
         [2.0, 4.0],
         "tripled minus original"
     );
@@ -422,6 +426,7 @@ fn bad_node_results_stop_the_run() {
         Some("t"),
     )
     .unwrap();
+    // Node 1 is the `Returns` node added below.
     let cases = [
         (
             Err(failure.clone()),
@@ -458,7 +463,7 @@ fn bad_node_results_stop_the_run() {
 
         assert_eq!(graph.run(), Err(error.clone()), "{error}");
         assert_eq!(
-            closes(graph.output(source.output(0))),
+            close_values(graph.output(source.output(0))),
             [1.0],
             "{error}: the source ran"
         );
@@ -470,7 +475,7 @@ fn bad_node_results_stop_the_run() {
 #[test]
 fn connect_error_messages() {
     let node = NodeId(2);
-    let connect_cases = [
+    let cases = [
         (
             ConnectError::NoSuchOutput {
                 output: node.output(1),
@@ -498,7 +503,7 @@ fn connect_error_messages() {
                 },
             },
             "can't feed output 0 of node 0 into input 0 of node 2: \
-             input 0 of node 2 needs a column named `close`",
+             the output has no column named `close`",
         ),
         (
             ConnectError::Cycle {
@@ -508,7 +513,7 @@ fn connect_error_messages() {
             "feeding output 0 of node 2 into input 0 of node 0 would make a cycle",
         ),
     ];
-    for (error, message) in connect_cases {
+    for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
 }
@@ -516,7 +521,7 @@ fn connect_error_messages() {
 #[test]
 fn run_error_messages() {
     let node = NodeId(2);
-    let run_cases = [
+    let cases = [
         (
             RunError::InputNotConnected {
                 input: node.input(1),
@@ -547,11 +552,11 @@ fn run_error_messages() {
                     column: "close".to_owned(),
                 },
             },
-            "output 0 of node 2 doesn't match its declared schema, which needs a column named \
+            "output 0 of node 2 doesn't match its declared schema: it has no column named \
              `close`",
         ),
     ];
-    for (error, message) in run_cases {
+    for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
 }
@@ -565,14 +570,18 @@ fn a_failed_run_clears_the_outputs_it_didnt_recompute() {
     graph.connect(source.output(0), flaky.input(0)).unwrap();
     graph.connect(flaky.output(0), after.input(0)).unwrap();
     graph.run().unwrap();
-    assert_eq!(closes(graph.output(after.output(0))), [2.0], "first run");
+    assert_eq!(
+        close_values(graph.output(after.output(0))),
+        [2.0],
+        "first run"
+    );
 
     assert!(
         matches!(graph.run(), Err(RunError::Node { node, .. }) if node == flaky),
         "second run fails"
     );
     assert_eq!(
-        closes(graph.output(source.output(0))),
+        close_values(graph.output(source.output(0))),
         [1.0],
         "source reran"
     );
@@ -599,7 +608,7 @@ fn disconnect_frees_the_input() {
     graph.connect(second.output(0), scale.input(0)).unwrap();
     graph.run().unwrap();
     assert_eq!(
-        closes(graph.output(scale.output(0))),
+        close_values(graph.output(scale.output(0))),
         [5.0],
         "fed by second"
     );
