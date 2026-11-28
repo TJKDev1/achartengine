@@ -1,4 +1,5 @@
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 /// A WASM engine that can load and run plugins.
@@ -44,9 +45,10 @@ pub trait Plugin {
     ///
     /// # Errors
     ///
-    /// [`PluginError::NoSuchExport`] if there is no such function or it takes the wrong number
-    /// of arguments, or the trap or limit that stopped it.
-    fn call(&mut self, name: &str, args: &[u64]) -> Result<alloc::vec::Vec<u64>, PluginError>;
+    /// [`PluginError::NoSuchExport`] if there is no such function, it takes the wrong number
+    /// of arguments, or an argument doesn't fit its parameter type. Otherwise the trap or
+    /// limit that stopped it.
+    fn call(&mut self, name: &str, args: &[u64]) -> Result<Vec<u64>, PluginError>;
 
     /// Copies plugin memory at `ptr` into `buffer`.
     ///
@@ -69,7 +71,7 @@ pub trait Plugin {
     /// [`PluginError::Trap`] if the backend can't meter fuel.
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError>;
 
-    /// Fuel left, so the host can journal what a call used (DESIGN §7).
+    /// Returns the fuel left, so the host can journal what a call used (DESIGN §7).
     ///
     /// # Errors
     ///
@@ -100,7 +102,7 @@ pub struct Limits {
     /// refills it. Fuel and `memory_bytes` are deterministic and `deadline_ticks` is not, so
     /// replays rely on the first two (ADR 0001).
     pub fuel: u64,
-    /// Most bytes of linear memory the plugin may grow to. Growing past it fails inside the
+    /// Maximum bytes of linear memory the plugin may grow to. Growing past it fails inside the
     /// plugin, which can handle the refusal.
     pub memory_bytes: usize,
     /// Wall-clock deadline for each call in live use, in backend ticks. The host's clock, not

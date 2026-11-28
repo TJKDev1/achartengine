@@ -4,13 +4,15 @@
 //! meters fuel on every call and applies an epoch deadline in live use (ADR 0001). The epoch
 //! advances only when the app calls [`Ticker::tick`], so this crate never reads a clock.
 
+use core::fmt;
+
 use ace_host::{HostCall, Limits, Plugin, PluginError, Runtime};
 use wasmtime::{
     AsContext, AsContextMut, Caller, Config, Engine, Extern, Func, Instance, Linker, Memory,
     Module, Store, StoreLimits, StoreLimitsBuilder, Trap, Val, ValType,
 };
 
-/// Most table elements a plugin may hold. [`Limits::memory_bytes`] covers linear memory only,
+/// Maximum table elements a plugin may hold. [`Limits::memory_bytes`] covers linear memory only,
 /// and a table of funcrefs costs the host about 8 bytes per element, so this caps tables at
 /// 8 MiB. Compilers emit one table for indirect calls, far smaller than this.
 const TABLE_ELEMENTS: usize = 1 << 20;
@@ -27,7 +29,7 @@ impl WasmtimeRuntime {
     /// # Errors
     ///
     /// [`PluginError::InvalidModule`] if wasmtime can't set up a compiler for this machine.
-    /// No module is involved yet, but that variant is the closest.
+    /// `PluginError` has no variant for engine setup, so this one is reused.
     pub fn new() -> Result<Self, PluginError> {
         let mut config = Config::new();
         config.consume_fuel(true);
@@ -46,8 +48,8 @@ impl WasmtimeRuntime {
     }
 }
 
-impl core::fmt::Debug for WasmtimeRuntime {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for WasmtimeRuntime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WasmtimeRuntime").finish_non_exhaustive()
     }
 }
@@ -85,7 +87,7 @@ impl Runtime for WasmtimeRuntime {
 
         let mut linker = Linker::new(&self.engine);
         linker
-            .func_wrap("ace", "host_call", host_call::<H>)
+            .func_wrap("ace", "host_call", host_call_import::<H>)
             .map_err(|error| invalid_module(&error))?;
         let instance = linker
             .instantiate(&mut store, module)
@@ -118,8 +120,8 @@ impl Ticker {
     }
 }
 
-impl core::fmt::Debug for Ticker {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for Ticker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ticker").finish_non_exhaustive()
     }
 }
@@ -132,8 +134,8 @@ pub struct WasmtimePlugin<H: 'static> {
     deadline_ticks: Option<u64>,
 }
 
-impl<H: 'static> core::fmt::Debug for WasmtimePlugin<H> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl<H: 'static> fmt::Debug for WasmtimePlugin<H> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WasmtimePlugin")
             .field("deadline_ticks", &self.deadline_ticks)
             .finish_non_exhaustive()
@@ -178,7 +180,7 @@ struct State<H> {
 }
 
 /// The `ace::host_call` import: hands the call to the host's [`HostCall`] handler.
-fn host_call<H: HostCall + 'static>(
+fn host_call_import<H: HostCall + 'static>(
     mut caller: Caller<'_, State<H>>,
     ptr: u32,
     len: u32,
@@ -187,13 +189,10 @@ fn host_call<H: HostCall + 'static>(
         caller.data_mut().host.take().ok_or_else(|| {
             wasmtime::Error::new(PluginError::Trap("`host_call` re-entered".into()))
         })?;
-    let answer = host.host_call(
-        &mut CallerPlugin {
-            caller: &mut caller,
-        },
-        ptr,
-        len,
-    );
+    let mut plugin = CallerPlugin {
+        caller: &mut caller,
+    };
+    let answer = host.host_call(&mut plugin, ptr, len);
     caller.data_mut().host = Some(host);
     answer.map_err(wasmtime::Error::new)
 }
@@ -320,11 +319,11 @@ fn write_memory(
         })
 }
 
-// wasmtime reports every failure as one `wasmtime::Error`; these turn it into a `PluginError`.
-
-/// Converts a failed call or fuel operation, keeping an error raised by the host's
-/// `host_call` and naming the fuel and deadline traps.
+/// Converts the `wasmtime::Error` of a failed call or fuel operation. An error raised by the
+/// host's `host_call` comes back unchanged, and the fuel and deadline traps get their own
+/// variants.
 fn from_wasmtime(error: wasmtime::Error) -> PluginError {
+    // `downcast` gives the error back when it holds something else.
     let error = match error.downcast::<PluginError>() {
         Ok(error) => return error,
         Err(error) => error,

@@ -32,7 +32,8 @@ const PLUGIN: &str = r#"
 
 const PAGE: usize = 64 * 1024;
 
-/// Answers each request with the request reversed, and logs the requests.
+/// Answers each request with the request reversed, and logs the requests. `ace-host` has the
+/// same host and test against its test runtime; this copy runs them on real WASM.
 struct Reverse {
     requests: Rc<RefCell<Vec<Vec<u8>>>>,
 }
@@ -161,15 +162,24 @@ fn host_call_can_read_and_set_fuel() {
     );
 }
 
+/// A host for plugins that never call `host_call`.
+struct Unused;
+
+impl HostCall for Unused {
+    fn host_call(&mut self, _: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
+        Err(PluginError::Trap("`host_call` isn't expected here".into()))
+    }
+}
+
 #[test]
-fn a_trap_in_the_start_function_is_a_trap() {
+fn a_trapping_start_function_fails_instantiation() {
     let runtime = WasmtimeRuntime::new().unwrap();
     let module = runtime
         .load(b"(module (memory (export \"memory\") 1) (func $start unreachable) (start $start))")
         .unwrap();
     assert!(
         matches!(
-            runtime.instantiate(&module, limits(), Refuel),
+            runtime.instantiate(&module, limits(), Unused),
             Err(PluginError::Trap(_))
         ),
         "the module is valid; running it failed"

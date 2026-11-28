@@ -19,8 +19,8 @@ impl Region {
     /// Packs the region into the `u64` that exports and `host_call` return.
     #[must_use]
     pub fn pack(self) -> u64 {
-        // `+` rather than `|`: the halves don't overlap, so both give the same result, and
-        // `cargo mutants` can't catch `|` turning into `^`, which also gives the same result.
+        // The halves don't overlap, so `+` equals `|`. With `|`, no test could tell it apart
+        // from `^`, which also equals both.
         (u64::from(self.ptr) << 32) + u64::from(self.len)
     }
 
@@ -44,13 +44,44 @@ pub fn copy_in(plugin: &mut dyn Plugin, bytes: &[u8]) -> Result<Region, PluginEr
     let len = u32::try_from(bytes.len()).map_err(|error| {
         PluginError::Abi(format!("{} bytes don't fit in a u32: {error}", bytes.len()))
     })?;
-    let ptr = alloc(plugin, len)?;
+    let ptr = call_alloc(plugin, len)?;
     plugin.write(ptr, bytes)?;
     Ok(Region { ptr, len })
 }
 
+/// Copies a buffer the plugin returned out of its memory, then frees it with the plugin's
+/// `free(ptr, len)` export.
+///
+/// # Errors
+///
+/// [`PluginError::OutOfBounds`] if the region isn't inside plugin memory, or any error from
+/// calling `free`.
+pub fn copy_out(plugin: &mut dyn Plugin, region: Region) -> Result<Vec<u8>, PluginError> {
+    check_inside_memory(plugin, region)?;
+    let mut bytes = vec![0; region.len as usize];
+    plugin.read(region.ptr, &mut bytes)?;
+    plugin.call("free", &[u64::from(region.ptr), u64::from(region.len)])?;
+    Ok(bytes)
+}
+
+/// Reads the region's last byte, so a plugin claiming 4 GiB can't make [`copy_out`] allocate
+/// that much. An empty region covers no byte and always passes.
+fn check_inside_memory(plugin: &mut dyn Plugin, region: Region) -> Result<(), PluginError> {
+    let Some(last) = region.len.checked_sub(1) else {
+        return Ok(());
+    };
+    let out_of_bounds = || PluginError::OutOfBounds {
+        ptr: region.ptr,
+        len: region.len as usize,
+    };
+    let end = region.ptr.checked_add(last).ok_or_else(out_of_bounds)?;
+    plugin
+        .read(end, &mut [0])
+        .map_err(|_out_of_bounds| out_of_bounds())
+}
+
 /// Calls the plugin's `alloc`, which returns 0 when it is out of memory.
-fn alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
+fn call_alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
     let results = plugin.call("alloc", &[u64::from(len)])?;
     let [ptr] = results[..] else {
         return Err(PluginError::Abi(format!(
@@ -65,32 +96,6 @@ fn alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
         Ok(ptr) => Ok(ptr),
         Err(error) => Err(PluginError::Abi(format!("`alloc` returned {ptr}: {error}"))),
     }
-}
-
-/// Copies a buffer the plugin returned out of its memory, then frees it with the plugin's
-/// `free(ptr, len)` export.
-///
-/// # Errors
-///
-/// [`PluginError::OutOfBounds`] if the region isn't inside plugin memory, or any error from
-/// calling `free`.
-pub fn copy_out(plugin: &mut dyn Plugin, region: Region) -> Result<Vec<u8>, PluginError> {
-    // The plugin chose `len` and could claim 4 GiB. Read the last byte first, so the buffer
-    // below is never larger than the plugin's memory.
-    if let Some(last) = region.len.checked_sub(1) {
-        let out_of_bounds = PluginError::OutOfBounds {
-            ptr: region.ptr,
-            len: region.len as usize,
-        };
-        let end = region.ptr.checked_add(last).ok_or(out_of_bounds.clone())?;
-        plugin
-            .read(end, &mut [0])
-            .map_err(|_out_of_bounds| out_of_bounds)?;
-    }
-    let mut bytes = vec![0; region.len as usize];
-    plugin.read(region.ptr, &mut bytes)?;
-    plugin.call("free", &[u64::from(region.ptr), u64::from(region.len)])?;
-    Ok(bytes)
 }
 
 #[cfg(test)]
