@@ -24,7 +24,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 |---|-------|----------|
 | D1 | Platform | Headless core with frontends as adapters. The reference app is **native desktop only**. Core and plugin host must **still compile to `wasm32`** (checked in CI) so a web or embedded frontend stays possible. The WASM runtime and the real I/O are per platform ([ADR 0005](adr/0005-split-host-from-runtime.md)). |
 | D2 | Extensions | **Sandboxed WASM plugins.** |
-| D3 | Product | The engine plus a **reference app** that dogfoods the plugin API. |
+| D3 | Product | The engine plus a **reference app** that dogfoods the plugin API. The full app is built in its own private repo on the public API ([ADR 0006](adr/0006-app-in-its-own-repo.md)). |
 | D4 | Data model | Generic **columns + scales**. Time series is only the most common case. The x-axis is not always time. |
 | D5 | Plugin UI | **A canvas of draw primitives is the base layer.** A declarative **widget library** is an optional layer that draws onto that canvas. Frontends only implement primitives. |
 | D6 | Composition | A **typed dataflow graph** for data, plus a **service/event bus** for commands, UI events and plugin-provided services. |
@@ -258,6 +258,9 @@ abi/                   plugin message schemas (versioned)
 plugins/               first-party plugins (T1–T10)
 app/                   reference app
 ```
+
+The full app lives in the private `TJKDev1/achart-app` repo and depends on these crates
+([ADR 0006](adr/0006-app-in-its-own-repo.md)).
 
 ## 12. Open questions
 
