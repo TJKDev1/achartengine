@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::column::{Column, ColumnType, ColumnValues};
+use crate::schema::{ColumnSpec, Schema};
 
 /// A set of named columns of equal length, optionally ordered by a key column.
 ///
@@ -72,6 +73,19 @@ impl Dataset {
     #[must_use]
     pub fn key(&self) -> Option<&Column> {
         self.columns.get(self.key?)
+    }
+
+    /// The names and types of the columns, and the type of the key.
+    #[must_use]
+    pub fn schema(&self) -> Schema {
+        Schema {
+            columns: self
+                .columns
+                .iter()
+                .map(|column| ColumnSpec::new(column.name.clone(), column.values.column_type()))
+                .collect(),
+            key: self.key().map(|column| column.values.column_type()),
+        }
     }
 }
 
@@ -240,6 +254,7 @@ fn check_sorted<T: PartialOrd>(column: &Column, values: &[T]) -> Result<(), Data
 mod tests {
     use super::{Dataset, DatasetError};
     use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
+    use crate::schema::{ColumnSpec, Schema};
     use alloc::borrow::ToOwned;
     use alloc::string::ToString;
     use alloc::vec;
@@ -300,6 +315,25 @@ mod tests {
             2,
             "unsorted values are fine without a key"
         );
+    }
+
+    #[test]
+    fn schema_lists_columns_and_key_type() {
+        let volume = Column::new("volume", ColumnValues::I64(vec![5]));
+        let bars = Dataset::new(vec![times(&[1]), volume.clone()], Some("t")).unwrap();
+        assert_eq!(
+            bars.schema(),
+            Schema {
+                columns: vec![
+                    ColumnSpec::new("t", ColumnType::Timestamp),
+                    ColumnSpec::new("volume", ColumnType::I64),
+                ],
+                key: Some(ColumnType::Timestamp),
+            },
+            "keyed bars"
+        );
+        let unkeyed = Dataset::new(vec![volume], None).unwrap();
+        assert_eq!(unkeyed.schema().key, None, "no key");
     }
 
     #[test]

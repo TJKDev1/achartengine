@@ -13,9 +13,13 @@ extern crate alloc;
 
 mod column;
 mod dataset;
+mod graph;
+mod schema;
 
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError};
+pub use graph::{ConnectError, Graph, InputPort, Node, NodeError, NodeId, OutputPort, RunError};
+pub use schema::{ColumnSpec, Schema, SchemaMismatch};
 
 /// Version of this crate, as set in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

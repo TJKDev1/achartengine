@@ -120,6 +120,8 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 - caches outputs,
 - sends only the changes downstream.
 
+An input port lists only the columns it reads and the key type it needs, and any output with at least those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. Which column a node reads is one of its settings: an SMA of `high` is created with that column, and its input port asks for `high`. A node declares its output schemas when it is added, and they don't change with its inputs. Transforms that pass extra columns through, such as Heikin-Ashi, will need outputs derived from inputs (#70).
+
 Users or shells wire graphs, and graphs save into workspaces.
 
 ### 6.3 Update protocol (D7)
