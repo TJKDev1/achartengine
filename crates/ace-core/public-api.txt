@@ -55,6 +55,40 @@ impl core::marker::Unpin for ace_core::ColumnValues
 impl core::marker::UnsafeUnpin for ace_core::ColumnValues
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::ColumnValues
 impl core::panic::unwind_safe::UnwindSafe for ace_core::ColumnValues
+pub enum ace_core::ConnectError
+pub ace_core::ConnectError::Cycle
+pub ace_core::ConnectError::Cycle::from: ace_core::OutputPort
+pub ace_core::ConnectError::Cycle::to: ace_core::InputPort
+pub ace_core::ConnectError::InputTaken
+pub ace_core::ConnectError::InputTaken::input: ace_core::InputPort
+pub ace_core::ConnectError::Mismatch
+pub ace_core::ConnectError::Mismatch::from: ace_core::OutputPort
+pub ace_core::ConnectError::Mismatch::mismatch: ace_core::SchemaMismatch
+pub ace_core::ConnectError::Mismatch::to: ace_core::InputPort
+pub ace_core::ConnectError::NoSuchInput
+pub ace_core::ConnectError::NoSuchInput::input: ace_core::InputPort
+pub ace_core::ConnectError::NoSuchOutput
+pub ace_core::ConnectError::NoSuchOutput::output: ace_core::OutputPort
+impl core::clone::Clone for ace_core::ConnectError
+pub fn ace_core::ConnectError::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::ConnectError
+impl core::cmp::PartialEq for ace_core::ConnectError
+pub fn ace_core::ConnectError::eq(&self, &Self) -> bool
+impl core::error::Error for ace_core::ConnectError
+impl core::fmt::Debug for ace_core::ConnectError
+pub fn ace_core::ConnectError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::ConnectError
+pub fn ace_core::ConnectError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::ConnectError
+impl core::marker::Forget for ace_core::ConnectError
+impl core::marker::Freeze for ace_core::ConnectError
+impl core::marker::Move for ace_core::ConnectError
+impl core::marker::Send for ace_core::ConnectError
+impl core::marker::Sync for ace_core::ConnectError
+impl core::marker::Unpin for ace_core::ConnectError
+impl core::marker::UnsafeUnpin for ace_core::ConnectError
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::ConnectError
+impl core::panic::unwind_safe::UnwindSafe for ace_core::ConnectError
 pub enum ace_core::DatasetError
 pub ace_core::DatasetError::DuplicateName
 pub ace_core::DatasetError::DuplicateName::column: alloc::string::String
@@ -93,6 +127,71 @@ impl core::marker::Unpin for ace_core::DatasetError
 impl core::marker::UnsafeUnpin for ace_core::DatasetError
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::DatasetError
 impl core::panic::unwind_safe::UnwindSafe for ace_core::DatasetError
+pub enum ace_core::RunError
+pub ace_core::RunError::InputNotConnected
+pub ace_core::RunError::InputNotConnected::input: ace_core::InputPort
+pub ace_core::RunError::Node
+pub ace_core::RunError::Node::error: ace_core::NodeError
+pub ace_core::RunError::Node::node: ace_core::NodeId
+pub ace_core::RunError::OutputMismatch
+pub ace_core::RunError::OutputMismatch::mismatch: ace_core::SchemaMismatch
+pub ace_core::RunError::OutputMismatch::output: ace_core::OutputPort
+pub ace_core::RunError::WrongOutputCount
+pub ace_core::RunError::WrongOutputCount::expected: usize
+pub ace_core::RunError::WrongOutputCount::found: usize
+pub ace_core::RunError::WrongOutputCount::node: ace_core::NodeId
+impl core::clone::Clone for ace_core::RunError
+pub fn ace_core::RunError::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::RunError
+impl core::cmp::PartialEq for ace_core::RunError
+pub fn ace_core::RunError::eq(&self, &Self) -> bool
+impl core::error::Error for ace_core::RunError
+impl core::fmt::Debug for ace_core::RunError
+pub fn ace_core::RunError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::RunError
+pub fn ace_core::RunError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::RunError
+impl core::marker::Forget for ace_core::RunError
+impl core::marker::Freeze for ace_core::RunError
+impl core::marker::Move for ace_core::RunError
+impl core::marker::Send for ace_core::RunError
+impl core::marker::Sync for ace_core::RunError
+impl core::marker::Unpin for ace_core::RunError
+impl core::marker::UnsafeUnpin for ace_core::RunError
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::RunError
+impl core::panic::unwind_safe::UnwindSafe for ace_core::RunError
+pub enum ace_core::SchemaMismatch
+pub ace_core::SchemaMismatch::ColumnType
+pub ace_core::SchemaMismatch::ColumnType::column: alloc::string::String
+pub ace_core::SchemaMismatch::ColumnType::expected: ace_core::ColumnType
+pub ace_core::SchemaMismatch::ColumnType::found: ace_core::ColumnType
+pub ace_core::SchemaMismatch::KeyType
+pub ace_core::SchemaMismatch::KeyType::expected: ace_core::ColumnType
+pub ace_core::SchemaMismatch::KeyType::found: ace_core::ColumnType
+pub ace_core::SchemaMismatch::MissingColumn
+pub ace_core::SchemaMismatch::MissingColumn::column: alloc::string::String
+pub ace_core::SchemaMismatch::MissingKey
+pub ace_core::SchemaMismatch::MissingKey::expected: ace_core::ColumnType
+impl core::clone::Clone for ace_core::SchemaMismatch
+pub fn ace_core::SchemaMismatch::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::SchemaMismatch
+impl core::cmp::PartialEq for ace_core::SchemaMismatch
+pub fn ace_core::SchemaMismatch::eq(&self, &Self) -> bool
+impl core::error::Error for ace_core::SchemaMismatch
+impl core::fmt::Debug for ace_core::SchemaMismatch
+pub fn ace_core::SchemaMismatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::SchemaMismatch
+pub fn ace_core::SchemaMismatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::SchemaMismatch
+impl core::marker::Forget for ace_core::SchemaMismatch
+impl core::marker::Freeze for ace_core::SchemaMismatch
+impl core::marker::Move for ace_core::SchemaMismatch
+impl core::marker::Send for ace_core::SchemaMismatch
+impl core::marker::Sync for ace_core::SchemaMismatch
+impl core::marker::Unpin for ace_core::SchemaMismatch
+impl core::marker::UnsafeUnpin for ace_core::SchemaMismatch
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::SchemaMismatch
+impl core::panic::unwind_safe::UnwindSafe for ace_core::SchemaMismatch
 pub struct ace_core::Column
 pub ace_core::Column::name: alloc::string::String
 pub ace_core::Column::values: ace_core::ColumnValues
@@ -114,6 +213,28 @@ impl core::marker::Unpin for ace_core::Column
 impl core::marker::UnsafeUnpin for ace_core::Column
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Column
 impl core::panic::unwind_safe::UnwindSafe for ace_core::Column
+pub struct ace_core::ColumnSpec
+pub ace_core::ColumnSpec::column_type: ace_core::ColumnType
+pub ace_core::ColumnSpec::name: alloc::string::String
+impl ace_core::ColumnSpec
+pub fn ace_core::ColumnSpec::new(impl core::convert::Into<alloc::string::String>, ace_core::ColumnType) -> Self
+impl core::clone::Clone for ace_core::ColumnSpec
+pub fn ace_core::ColumnSpec::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::ColumnSpec
+impl core::cmp::PartialEq for ace_core::ColumnSpec
+pub fn ace_core::ColumnSpec::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::ColumnSpec
+pub fn ace_core::ColumnSpec::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::ColumnSpec
+impl core::marker::Forget for ace_core::ColumnSpec
+impl core::marker::Freeze for ace_core::ColumnSpec
+impl core::marker::Move for ace_core::ColumnSpec
+impl core::marker::Send for ace_core::ColumnSpec
+impl core::marker::Sync for ace_core::ColumnSpec
+impl core::marker::Unpin for ace_core::ColumnSpec
+impl core::marker::UnsafeUnpin for ace_core::ColumnSpec
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::ColumnSpec
+impl core::panic::unwind_safe::UnwindSafe for ace_core::ColumnSpec
 pub struct ace_core::Dataset
 impl ace_core::Dataset
 pub fn ace_core::Dataset::column(&self, &str) -> core::option::Option<&ace_core::Column>
@@ -121,6 +242,7 @@ pub fn ace_core::Dataset::columns(&self) -> &[ace_core::Column]
 pub fn ace_core::Dataset::key(&self) -> core::option::Option<&ace_core::Column>
 pub fn ace_core::Dataset::new(alloc::vec::Vec<ace_core::Column>, core::option::Option<&str>) -> core::result::Result<Self, ace_core::DatasetError>
 pub fn ace_core::Dataset::row_count(&self) -> usize
+pub fn ace_core::Dataset::schema(&self) -> ace_core::Schema
 impl core::clone::Clone for ace_core::Dataset
 pub fn ace_core::Dataset::clone(&self) -> Self
 impl core::cmp::PartialEq for ace_core::Dataset
@@ -137,6 +259,162 @@ impl core::marker::Unpin for ace_core::Dataset
 impl core::marker::UnsafeUnpin for ace_core::Dataset
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Dataset
 impl core::panic::unwind_safe::UnwindSafe for ace_core::Dataset
+pub struct ace_core::Graph
+impl ace_core::Graph
+pub fn ace_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn ace_core::Node>) -> ace_core::NodeId
+pub fn ace_core::Graph::connect(&mut self, ace_core::OutputPort, ace_core::InputPort) -> core::result::Result<(), ace_core::ConnectError>
+pub fn ace_core::Graph::disconnect(&mut self, ace_core::InputPort) -> core::option::Option<ace_core::OutputPort>
+pub fn ace_core::Graph::new() -> Self
+pub fn ace_core::Graph::order(&self) -> alloc::vec::Vec<ace_core::NodeId>
+pub fn ace_core::Graph::output(&self, ace_core::OutputPort) -> core::option::Option<&ace_core::Dataset>
+pub fn ace_core::Graph::run(&mut self) -> core::result::Result<(), ace_core::RunError>
+impl core::default::Default for ace_core::Graph
+pub fn ace_core::Graph::default() -> Self
+impl core::fmt::Debug for ace_core::Graph
+pub fn ace_core::Graph::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for ace_core::Graph
+impl core::marker::Freeze for ace_core::Graph
+impl core::marker::Move for ace_core::Graph
+impl !core::marker::Send for ace_core::Graph
+impl !core::marker::Sync for ace_core::Graph
+impl core::marker::Unpin for ace_core::Graph
+impl core::marker::UnsafeUnpin for ace_core::Graph
+impl !core::panic::unwind_safe::RefUnwindSafe for ace_core::Graph
+impl !core::panic::unwind_safe::UnwindSafe for ace_core::Graph
+pub struct ace_core::InputPort
+pub ace_core::InputPort::node: ace_core::NodeId
+pub ace_core::InputPort::port: usize
+impl core::clone::Clone for ace_core::InputPort
+pub fn ace_core::InputPort::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::InputPort
+impl core::cmp::Ord for ace_core::InputPort
+pub fn ace_core::InputPort::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ace_core::InputPort
+pub fn ace_core::InputPort::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ace_core::InputPort
+pub fn ace_core::InputPort::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ace_core::InputPort
+pub fn ace_core::InputPort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::InputPort
+pub fn ace_core::InputPort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ace_core::InputPort
+pub fn ace_core::InputPort::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ace_core::InputPort
+impl core::marker::StructuralPartialEq for ace_core::InputPort
+impl core::marker::Forget for ace_core::InputPort
+impl core::marker::Freeze for ace_core::InputPort
+impl core::marker::Move for ace_core::InputPort
+impl core::marker::Send for ace_core::InputPort
+impl core::marker::Sync for ace_core::InputPort
+impl core::marker::Unpin for ace_core::InputPort
+impl core::marker::UnsafeUnpin for ace_core::InputPort
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::InputPort
+impl core::panic::unwind_safe::UnwindSafe for ace_core::InputPort
+pub struct ace_core::NodeError
+pub ace_core::NodeError::message: alloc::string::String
+impl core::clone::Clone for ace_core::NodeError
+pub fn ace_core::NodeError::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::NodeError
+impl core::cmp::PartialEq for ace_core::NodeError
+pub fn ace_core::NodeError::eq(&self, &Self) -> bool
+impl core::error::Error for ace_core::NodeError
+impl core::fmt::Debug for ace_core::NodeError
+pub fn ace_core::NodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::NodeError
+pub fn ace_core::NodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::NodeError
+impl core::marker::Forget for ace_core::NodeError
+impl core::marker::Freeze for ace_core::NodeError
+impl core::marker::Move for ace_core::NodeError
+impl core::marker::Send for ace_core::NodeError
+impl core::marker::Sync for ace_core::NodeError
+impl core::marker::Unpin for ace_core::NodeError
+impl core::marker::UnsafeUnpin for ace_core::NodeError
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::NodeError
+impl core::panic::unwind_safe::UnwindSafe for ace_core::NodeError
+pub struct ace_core::NodeId(_)
+impl ace_core::NodeId
+pub fn ace_core::NodeId::input(self, usize) -> ace_core::InputPort
+pub fn ace_core::NodeId::output(self, usize) -> ace_core::OutputPort
+impl core::clone::Clone for ace_core::NodeId
+pub fn ace_core::NodeId::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::NodeId
+impl core::cmp::Ord for ace_core::NodeId
+pub fn ace_core::NodeId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ace_core::NodeId
+pub fn ace_core::NodeId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ace_core::NodeId
+pub fn ace_core::NodeId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ace_core::NodeId
+pub fn ace_core::NodeId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::NodeId
+pub fn ace_core::NodeId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ace_core::NodeId
+pub fn ace_core::NodeId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ace_core::NodeId
+impl core::marker::StructuralPartialEq for ace_core::NodeId
+impl core::marker::Forget for ace_core::NodeId
+impl core::marker::Freeze for ace_core::NodeId
+impl core::marker::Move for ace_core::NodeId
+impl core::marker::Send for ace_core::NodeId
+impl core::marker::Sync for ace_core::NodeId
+impl core::marker::Unpin for ace_core::NodeId
+impl core::marker::UnsafeUnpin for ace_core::NodeId
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::NodeId
+impl core::panic::unwind_safe::UnwindSafe for ace_core::NodeId
+pub struct ace_core::OutputPort
+pub ace_core::OutputPort::node: ace_core::NodeId
+pub ace_core::OutputPort::port: usize
+impl core::clone::Clone for ace_core::OutputPort
+pub fn ace_core::OutputPort::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::OutputPort
+impl core::cmp::Ord for ace_core::OutputPort
+pub fn ace_core::OutputPort::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ace_core::OutputPort
+pub fn ace_core::OutputPort::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ace_core::OutputPort
+pub fn ace_core::OutputPort::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for ace_core::OutputPort
+pub fn ace_core::OutputPort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::OutputPort
+pub fn ace_core::OutputPort::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ace_core::OutputPort
+pub fn ace_core::OutputPort::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ace_core::OutputPort
+impl core::marker::StructuralPartialEq for ace_core::OutputPort
+impl core::marker::Forget for ace_core::OutputPort
+impl core::marker::Freeze for ace_core::OutputPort
+impl core::marker::Move for ace_core::OutputPort
+impl core::marker::Send for ace_core::OutputPort
+impl core::marker::Sync for ace_core::OutputPort
+impl core::marker::Unpin for ace_core::OutputPort
+impl core::marker::UnsafeUnpin for ace_core::OutputPort
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::OutputPort
+impl core::panic::unwind_safe::UnwindSafe for ace_core::OutputPort
+pub struct ace_core::Schema
+pub ace_core::Schema::columns: alloc::vec::Vec<ace_core::ColumnSpec>
+pub ace_core::Schema::key: core::option::Option<ace_core::ColumnType>
+impl ace_core::Schema
+pub fn ace_core::Schema::satisfies(&self, &Self) -> core::result::Result<(), ace_core::SchemaMismatch>
+impl core::clone::Clone for ace_core::Schema
+pub fn ace_core::Schema::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::Schema
+impl core::cmp::PartialEq for ace_core::Schema
+pub fn ace_core::Schema::eq(&self, &Self) -> bool
+impl core::default::Default for ace_core::Schema
+pub fn ace_core::Schema::default() -> Self
+impl core::fmt::Debug for ace_core::Schema
+pub fn ace_core::Schema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::Schema
+impl core::marker::Forget for ace_core::Schema
+impl core::marker::Freeze for ace_core::Schema
+impl core::marker::Move for ace_core::Schema
+impl core::marker::Send for ace_core::Schema
+impl core::marker::Sync for ace_core::Schema
+impl core::marker::Unpin for ace_core::Schema
+impl core::marker::UnsafeUnpin for ace_core::Schema
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Schema
+impl core::panic::unwind_safe::UnwindSafe for ace_core::Schema
 pub struct ace_core::StrValues
 impl ace_core::StrValues
 pub fn ace_core::StrValues::codes(&self) -> &[u32]
@@ -190,3 +468,7 @@ impl core::marker::UnsafeUnpin for ace_core::Timestamp
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Timestamp
 impl core::panic::unwind_safe::UnwindSafe for ace_core::Timestamp
 pub const ace_core::VERSION: &str
+pub trait ace_core::Node: core::fmt::Debug
+pub fn ace_core::Node::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Node::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Node::run(&mut self, &[&ace_core::Dataset]) -> core::result::Result<alloc::vec::Vec<ace_core::Dataset>, ace_core::NodeError>
