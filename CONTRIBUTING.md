@@ -9,7 +9,7 @@ Read it before proposing structural changes. Larger decisions are recorded as AD
 ```sh
 rustup show            # installs the pinned toolchain from rust-toolchain.toml
 cargo install --locked lefthook cargo-deny git-cliff cargo-mutants cargo-shear typos-cli taplo-cli zizmor wasmtime-cli cargo-public-api
-rustup toolchain install nightly --profile minimal   # cargo-public-api needs rustdoc JSON
+rustup toolchain install nightly-2026-11-25 --profile minimal   # cargo-public-api needs rustdoc JSON
 lefthook install       # git hooks: fmt on commit, message check, clippy+tests on push
 ```
 
