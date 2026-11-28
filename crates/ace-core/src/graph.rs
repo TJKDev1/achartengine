@@ -213,10 +213,13 @@ impl Graph {
                 let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };
-                *count = count.saturating_sub(1);
-                if *count == 0 {
+                // Queue `next` when its last input arrives. Checking for 1 before counting down,
+                // rather than for 0 after, means a node is never queued twice, so a wrong count
+                // can't make this loop forever.
+                if *count == 1 {
                     ready.insert(next);
                 }
+                *count = count.saturating_sub(1);
             }
         }
         order
