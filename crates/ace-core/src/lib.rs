@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+mod calendar;
 mod change;
 mod column;
 mod dataset;
@@ -18,6 +19,7 @@ mod graph;
 mod hash;
 mod journal;
 mod rng;
+mod scale;
 mod schema;
 
 pub use change::Change;
@@ -28,6 +30,7 @@ pub use graph::{
 };
 pub use journal::{Journal, JournalEntry, JournalStep};
 pub use rng::Rng;
+pub use scale::{BandScale, LinearScale, LogScale, ScaleError, Span, Tick, TimeScale};
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
 
 /// Version of this crate, as set in `Cargo.toml`.

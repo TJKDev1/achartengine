@@ -13,3 +13,7 @@ authors.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# Float maths that gives the same bits on every platform (DESIGN §7), for scales and ticks.
+libm = { version = "0.2.16", default-features = false }

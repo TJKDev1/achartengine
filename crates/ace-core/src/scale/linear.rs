@@ -1,0 +1,126 @@
+//! The linear scale.
+
+use alloc::vec::Vec;
+
+use super::decimal::round_ticks;
+use super::{ScaleError, Span, Tick, check_domain};
+
+/// Maps numbers to pixels in proportion, as on a price axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinearScale {
+    // Invariant: both spans are finite and the domain's ends differ, so mapping never divides
+    // by zero.
+    domain: Span,
+    pixels: Span,
+}
+
+impl LinearScale {
+    /// Creates a scale that maps `domain.start` to `pixels.start` and `domain.end` to
+    /// `pixels.end`.
+    ///
+    /// # Errors
+    ///
+    /// [`ScaleError::NotFinite`] if an end is NaN or infinite, and [`ScaleError::EmptyDomain`]
+    /// if the domain's ends are equal. Equal pixel ends are allowed, for a pane with no height.
+    pub fn new(domain: Span, pixels: Span) -> Result<Self, ScaleError> {
+        check_domain(domain)?;
+        pixels.check_finite()?;
+        Ok(Self { domain, pixels })
+    }
+
+    /// The values the scale maps.
+    #[must_use]
+    pub const fn domain(&self) -> Span {
+        self.domain
+    }
+
+    /// The pixels the domain maps onto.
+    #[must_use]
+    pub const fn pixels(&self) -> Span {
+        self.pixels
+    }
+
+    /// The pixel position of `value`. Values outside the domain map outside the pixel span.
+    #[must_use]
+    pub fn pixel_of(&self, value: f64) -> f64 {
+        self.pixels.at_fraction(self.domain.fraction_of(value))
+    }
+
+    /// The value at pixel position `pixel`, the inverse of [`pixel_of`](Self::pixel_of).
+    #[must_use]
+    pub fn value_at(&self, pixel: f64) -> f64 {
+        self.domain.at_fraction(self.pixels.fraction_of(pixel))
+    }
+
+    /// About `target` ticks at round values (1, 2 or 5 × 10ⁿ apart) inside the domain, in
+    /// ascending order. There are never more than `target + 1`, because `target` parts have
+    /// `target + 1` ends.
+    #[must_use]
+    pub fn ticks(&self, target: usize) -> Vec<Tick<f64>> {
+        round_ticks(self.domain.min(), self.domain.max(), target)
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::float_cmp, reason = "the expected values are exact")]
+mod tests {
+    use super::LinearScale;
+    use crate::scale::{ScaleError, Span};
+    use alloc::vec::Vec;
+
+    #[test]
+    fn maps_both_ways() {
+        let scale = LinearScale::new(Span::new(100.0, 200.0), Span::new(500.0, 0.0)).unwrap();
+        let cases = [
+            (100.0, 500.0),
+            (200.0, 0.0),
+            (150.0, 250.0),
+            (300.0, -500.0),
+        ];
+        for (value, pixel) in cases {
+            assert_eq!(scale.pixel_of(value), pixel, "pixel of {value}");
+            assert_eq!(scale.value_at(pixel), value, "value at {pixel}");
+        }
+        assert_eq!(scale.domain(), Span::new(100.0, 200.0), "domain");
+        assert_eq!(scale.pixels(), Span::new(500.0, 0.0), "pixels");
+    }
+
+    #[test]
+    fn a_pane_with_no_height_maps_every_pixel_to_the_domain_start() {
+        let scale = LinearScale::new(Span::new(1.0, 2.0), Span::new(40.0, 40.0)).unwrap();
+        assert_eq!(
+            scale.pixel_of(1.5),
+            40.0,
+            "every value lands on the one pixel"
+        );
+        assert_eq!(
+            scale.value_at(40.0),
+            1.0,
+            "the one pixel is the domain start"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_spans() {
+        let unit = Span::new(0.0, 1.0);
+        let cases = [
+            (Span::new(3.0, 3.0), unit, ScaleError::EmptyDomain),
+            (Span::new(0.0, f64::NAN), unit, ScaleError::NotFinite),
+            (unit, Span::new(0.0, f64::INFINITY), ScaleError::NotFinite),
+        ];
+        for (domain, pixels, error) in cases {
+            assert_eq!(
+                LinearScale::new(domain, pixels),
+                Err(error),
+                "domain {domain:?}, pixels {pixels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ticks_are_ascending_for_a_reversed_domain() {
+        let scale = LinearScale::new(Span::new(10.0, 0.0), Span::new(0.0, 100.0)).unwrap();
+        let values: Vec<f64> = scale.ticks(2).iter().map(|tick| tick.value).collect();
+        assert_eq!(values, [0.0, 5.0, 10.0], "ascending values");
+    }
+}

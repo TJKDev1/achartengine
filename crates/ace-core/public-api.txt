@@ -220,6 +220,32 @@ impl core::marker::Unpin for ace_core::RunError
 impl core::marker::UnsafeUnpin for ace_core::RunError
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::RunError
 impl core::panic::unwind_safe::UnwindSafe for ace_core::RunError
+pub enum ace_core::ScaleError
+pub ace_core::ScaleError::EmptyDomain
+pub ace_core::ScaleError::NotFinite
+pub ace_core::ScaleError::NotPositive
+pub ace_core::ScaleError::PaddingOutOfRange
+impl core::clone::Clone for ace_core::ScaleError
+pub fn ace_core::ScaleError::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::ScaleError
+impl core::cmp::PartialEq for ace_core::ScaleError
+pub fn ace_core::ScaleError::eq(&self, &Self) -> bool
+impl core::error::Error for ace_core::ScaleError
+impl core::fmt::Debug for ace_core::ScaleError
+pub fn ace_core::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_core::ScaleError
+pub fn ace_core::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::ScaleError
+impl core::marker::StructuralPartialEq for ace_core::ScaleError
+impl core::marker::Forget for ace_core::ScaleError
+impl core::marker::Freeze for ace_core::ScaleError
+impl core::marker::Move for ace_core::ScaleError
+impl core::marker::Send for ace_core::ScaleError
+impl core::marker::Sync for ace_core::ScaleError
+impl core::marker::Unpin for ace_core::ScaleError
+impl core::marker::UnsafeUnpin for ace_core::ScaleError
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::ScaleError
+impl core::panic::unwind_safe::UnwindSafe for ace_core::ScaleError
 pub enum ace_core::SchemaMismatch
 pub ace_core::SchemaMismatch::ColumnType
 pub ace_core::SchemaMismatch::ColumnType::column: alloc::string::String
@@ -252,6 +278,33 @@ impl core::marker::Unpin for ace_core::SchemaMismatch
 impl core::marker::UnsafeUnpin for ace_core::SchemaMismatch
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for ace_core::SchemaMismatch
+pub struct ace_core::BandScale
+impl ace_core::BandScale
+pub fn ace_core::BandScale::band(&self, usize) -> core::option::Option<ace_core::Span>
+pub fn ace_core::BandScale::bandwidth(&self) -> f64
+pub fn ace_core::BandScale::center(&self, usize) -> core::option::Option<f64>
+pub const fn ace_core::BandScale::count(&self) -> usize
+pub fn ace_core::BandScale::index_at(&self, f64) -> core::option::Option<usize>
+pub fn ace_core::BandScale::new(usize, ace_core::Span, f64) -> core::result::Result<Self, ace_core::ScaleError>
+pub const fn ace_core::BandScale::pixels(&self) -> ace_core::Span
+pub fn ace_core::BandScale::tick_indices(&self, usize) -> alloc::vec::Vec<usize>
+impl core::clone::Clone for ace_core::BandScale
+pub fn ace_core::BandScale::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::BandScale
+pub fn ace_core::BandScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::BandScale
+pub fn ace_core::BandScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::BandScale
+impl core::marker::StructuralPartialEq for ace_core::BandScale
+impl core::marker::Forget for ace_core::BandScale
+impl core::marker::Freeze for ace_core::BandScale
+impl core::marker::Move for ace_core::BandScale
+impl core::marker::Send for ace_core::BandScale
+impl core::marker::Sync for ace_core::BandScale
+impl core::marker::Unpin for ace_core::BandScale
+impl core::marker::UnsafeUnpin for ace_core::BandScale
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::BandScale
+impl core::panic::unwind_safe::UnwindSafe for ace_core::BandScale
 pub struct ace_core::Column
 pub ace_core::Column::name: alloc::string::String
 pub ace_core::Column::values: ace_core::ColumnValues
@@ -472,6 +525,56 @@ impl core::marker::Unpin for ace_core::JournalStep
 impl core::marker::UnsafeUnpin for ace_core::JournalStep
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::JournalStep
 impl core::panic::unwind_safe::UnwindSafe for ace_core::JournalStep
+pub struct ace_core::LinearScale
+impl ace_core::LinearScale
+pub const fn ace_core::LinearScale::domain(&self) -> ace_core::Span
+pub fn ace_core::LinearScale::new(ace_core::Span, ace_core::Span) -> core::result::Result<Self, ace_core::ScaleError>
+pub fn ace_core::LinearScale::pixel_of(&self, f64) -> f64
+pub const fn ace_core::LinearScale::pixels(&self) -> ace_core::Span
+pub fn ace_core::LinearScale::ticks(&self, usize) -> alloc::vec::Vec<ace_core::Tick<f64>>
+pub fn ace_core::LinearScale::value_at(&self, f64) -> f64
+impl core::clone::Clone for ace_core::LinearScale
+pub fn ace_core::LinearScale::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::LinearScale
+pub fn ace_core::LinearScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::LinearScale
+pub fn ace_core::LinearScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::LinearScale
+impl core::marker::StructuralPartialEq for ace_core::LinearScale
+impl core::marker::Forget for ace_core::LinearScale
+impl core::marker::Freeze for ace_core::LinearScale
+impl core::marker::Move for ace_core::LinearScale
+impl core::marker::Send for ace_core::LinearScale
+impl core::marker::Sync for ace_core::LinearScale
+impl core::marker::Unpin for ace_core::LinearScale
+impl core::marker::UnsafeUnpin for ace_core::LinearScale
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::LinearScale
+impl core::panic::unwind_safe::UnwindSafe for ace_core::LinearScale
+pub struct ace_core::LogScale
+impl ace_core::LogScale
+pub const fn ace_core::LogScale::domain(&self) -> ace_core::Span
+pub fn ace_core::LogScale::new(ace_core::Span, ace_core::Span) -> core::result::Result<Self, ace_core::ScaleError>
+pub fn ace_core::LogScale::pixel_of(&self, f64) -> f64
+pub const fn ace_core::LogScale::pixels(&self) -> ace_core::Span
+pub fn ace_core::LogScale::ticks(&self, usize) -> alloc::vec::Vec<ace_core::Tick<f64>>
+pub fn ace_core::LogScale::value_at(&self, f64) -> f64
+impl core::clone::Clone for ace_core::LogScale
+pub fn ace_core::LogScale::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::LogScale
+pub fn ace_core::LogScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::LogScale
+pub fn ace_core::LogScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::LogScale
+impl core::marker::StructuralPartialEq for ace_core::LogScale
+impl core::marker::Forget for ace_core::LogScale
+impl core::marker::Freeze for ace_core::LogScale
+impl core::marker::Move for ace_core::LogScale
+impl core::marker::Send for ace_core::LogScale
+impl core::marker::Sync for ace_core::LogScale
+impl core::marker::Unpin for ace_core::LogScale
+impl core::marker::UnsafeUnpin for ace_core::LogScale
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::LogScale
+impl core::panic::unwind_safe::UnwindSafe for ace_core::LogScale
 pub struct ace_core::NodeError
 pub ace_core::NodeError::message: alloc::string::String
 impl core::clone::Clone for ace_core::NodeError
@@ -599,6 +702,30 @@ impl core::marker::Unpin for ace_core::Schema
 impl core::marker::UnsafeUnpin for ace_core::Schema
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Schema
 impl core::panic::unwind_safe::UnwindSafe for ace_core::Schema
+pub struct ace_core::Span
+pub ace_core::Span::end: f64
+pub ace_core::Span::start: f64
+impl ace_core::Span
+pub const fn ace_core::Span::max(self) -> f64
+pub const fn ace_core::Span::min(self) -> f64
+pub const fn ace_core::Span::new(f64, f64) -> Self
+impl core::clone::Clone for ace_core::Span
+pub fn ace_core::Span::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::Span
+pub fn ace_core::Span::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::Span
+pub fn ace_core::Span::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::Span
+impl core::marker::StructuralPartialEq for ace_core::Span
+impl core::marker::Forget for ace_core::Span
+impl core::marker::Freeze for ace_core::Span
+impl core::marker::Move for ace_core::Span
+impl core::marker::Send for ace_core::Span
+impl core::marker::Sync for ace_core::Span
+impl core::marker::Unpin for ace_core::Span
+impl core::marker::UnsafeUnpin for ace_core::Span
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Span
+impl core::panic::unwind_safe::UnwindSafe for ace_core::Span
 pub struct ace_core::StrValues
 impl ace_core::StrValues
 pub fn ace_core::StrValues::codes(&self) -> &[u32]
@@ -626,6 +753,51 @@ impl core::marker::Unpin for ace_core::StrValues
 impl core::marker::UnsafeUnpin for ace_core::StrValues
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::StrValues
 impl core::panic::unwind_safe::UnwindSafe for ace_core::StrValues
+pub struct ace_core::Tick<T>
+pub ace_core::Tick::label: alloc::string::String
+pub ace_core::Tick::value: T
+impl<T: core::clone::Clone> core::clone::Clone for ace_core::Tick<T>
+pub fn ace_core::Tick<T>::clone(&self) -> Self
+impl<T: core::cmp::PartialEq> core::cmp::PartialEq for ace_core::Tick<T>
+pub fn ace_core::Tick<T>::eq(&self, &Self) -> bool
+impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for ace_core::Tick<T>
+impl<T: core::fmt::Debug> core::fmt::Debug for ace_core::Tick<T>
+pub fn ace_core::Tick<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::marker::Forget for ace_core::Tick<T>
+impl<T> core::marker::Freeze for ace_core::Tick<T> where T: core::marker::Freeze
+impl<T> core::marker::Move for ace_core::Tick<T>
+impl<T> core::marker::Send for ace_core::Tick<T> where T: core::marker::Send
+impl<T> core::marker::Sync for ace_core::Tick<T> where T: core::marker::Sync
+impl<T> core::marker::Unpin for ace_core::Tick<T> where T: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for ace_core::Tick<T> where T: core::marker::UnsafeUnpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for ace_core::Tick<T> where T: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for ace_core::Tick<T> where T: core::panic::unwind_safe::UnwindSafe
+pub struct ace_core::TimeScale
+impl ace_core::TimeScale
+pub const fn ace_core::TimeScale::end(&self) -> ace_core::Timestamp
+pub fn ace_core::TimeScale::new(ace_core::Timestamp, ace_core::Timestamp, ace_core::Span) -> core::result::Result<Self, ace_core::ScaleError>
+pub fn ace_core::TimeScale::pixel_of(&self, ace_core::Timestamp) -> f64
+pub const fn ace_core::TimeScale::pixels(&self) -> ace_core::Span
+pub const fn ace_core::TimeScale::start(&self) -> ace_core::Timestamp
+pub fn ace_core::TimeScale::ticks(&self, usize) -> alloc::vec::Vec<ace_core::Tick<ace_core::Timestamp>>
+pub fn ace_core::TimeScale::time_at(&self, f64) -> ace_core::Timestamp
+impl core::clone::Clone for ace_core::TimeScale
+pub fn ace_core::TimeScale::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::TimeScale
+pub fn ace_core::TimeScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::TimeScale
+pub fn ace_core::TimeScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_core::TimeScale
+impl core::marker::StructuralPartialEq for ace_core::TimeScale
+impl core::marker::Forget for ace_core::TimeScale
+impl core::marker::Freeze for ace_core::TimeScale
+impl core::marker::Move for ace_core::TimeScale
+impl core::marker::Send for ace_core::TimeScale
+impl core::marker::Sync for ace_core::TimeScale
+impl core::marker::Unpin for ace_core::TimeScale
+impl core::marker::UnsafeUnpin for ace_core::TimeScale
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::TimeScale
+impl core::panic::unwind_safe::UnwindSafe for ace_core::TimeScale
 pub struct ace_core::Timestamp(pub i64)
 impl core::clone::Clone for ace_core::Timestamp
 pub fn ace_core::Timestamp::clone(&self) -> Self
