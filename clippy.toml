@@ -8,7 +8,14 @@ allow-print-in-tests = true
 allow-dbg-in-tests = true
 allow-indexing-slicing-in-tests = true
 avoid-breaking-exported-api = false
-doc-valid-idents = ["AChartEngine", "MessagePack", "WebAssembly", "PyO3", ".."]
+doc-valid-idents = [
+  "AChartEngine",
+  "MessagePack",
+  "WebAssembly",
+  "PyO3",
+  "SplitMix64",
+  "..",
+]
 
 # Readability (docs/STYLE.md). Rough limits: a function past them is usually doing two things.
 too-many-lines-threshold = 60

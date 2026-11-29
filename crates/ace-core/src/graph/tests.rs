@@ -1,4 +1,4 @@
-use super::{ConnectError, Graph, Input, Node, NodeError, NodeId, RunError};
+use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId, RunError};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::{Dataset, EditError};
@@ -11,6 +11,9 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+
+/// The time every test step runs at, unless the test is about time.
+const NOW: Timestamp = Timestamp(0);
 
 /// `t` and `close`, keyed by `t`: what every test node writes.
 fn bars_output() -> Schema {
@@ -88,7 +91,11 @@ impl Node for Script {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         Ok(vec![self.0.pop_front().unwrap_or_default()])
     }
 }
@@ -111,7 +118,11 @@ impl Node for Scale {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [input] = inputs else {
             panic!("Scale has one input, got {}", inputs.len());
         };
@@ -172,7 +183,11 @@ impl Node for RunningSum {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [input] = inputs else {
             panic!("RunningSum has one input, got {}", inputs.len());
         };
@@ -212,7 +227,11 @@ impl Node for Difference {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [left, right] = inputs else {
             panic!("Difference has two inputs, got {}", inputs.len());
         };
@@ -260,7 +279,11 @@ impl Node for Probe {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [input] = inputs else {
             panic!("Probe has one input, got {}", inputs.len());
         };
@@ -287,7 +310,11 @@ impl Node for ResetsOnce {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [input] = inputs else {
             panic!("ResetsOnce has one input, got {}", inputs.len());
         };
@@ -310,7 +337,11 @@ impl Node for Returns {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_output()]
     }
-    fn update(&mut self, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         Ok(self.0.clone())
     }
 }
@@ -330,7 +361,11 @@ impl Node for TimesOnly {
             key: Some(ColumnType::Timestamp),
         }]
     }
-    fn update(&mut self, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         Ok(Vec::new())
     }
 }
@@ -368,7 +403,7 @@ fn a_chain_streams_each_change_to_the_end() {
     let (mut graph, source, sum) = doubled_running_sum(script(batches));
     for (step, sums) in expected_sums.iter().enumerate() {
         graph.wake(source);
-        graph.step().unwrap();
+        graph.step(NOW).unwrap();
         assert_eq!(
             close_values(graph.output(sum.output(0))),
             *sums,
@@ -381,7 +416,7 @@ fn a_chain_streams_each_change_to_the_end() {
     let streamed = graph.output(source.output(0)).unwrap();
     let one_reset = script([vec![Change::Reset(streamed.clone())]]);
     let (mut reset_graph, _, reset_sum) = doubled_running_sum(one_reset);
-    reset_graph.step().unwrap();
+    reset_graph.step(NOW).unwrap();
     assert_eq!(
         graph.output(sum.output(0)),
         reset_graph.output(reset_sum.output(0)),
@@ -459,11 +494,11 @@ fn random_edits_stream_the_same_as_one_reset() {
         let (mut streamed, source, sum) = doubled_running_sum(script(batches));
         for _ in 0..step_count {
             streamed.wake(source);
-            streamed.step().unwrap();
+            streamed.step(NOW).unwrap();
         }
         let (mut reset, _, reset_sum) =
             doubled_running_sum(script([vec![Change::Reset(data.clone())]]));
-        reset.step().unwrap();
+        reset.step(NOW).unwrap();
 
         assert_eq!(
             streamed.output(source.output(0)),
@@ -495,10 +530,10 @@ fn only_nodes_with_new_changes_update() {
         .connect(second.output(0), fed_by_second.input(0))
         .unwrap();
 
-    graph.step().unwrap();
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
+    graph.step(NOW).unwrap();
     graph.wake(first);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         first_probe.seen(),
         [
@@ -526,9 +561,9 @@ fn a_node_that_sends_nothing_wakes_nobody() {
     graph.connect(source.output(0), quiet.input(0)).unwrap();
     graph.connect(quiet.output(0), after.input(0)).unwrap();
 
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     graph.wake(source);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         probe.seen(),
         [vec![Change::Reset(bars(&[1.0]))]],
@@ -553,7 +588,7 @@ fn changes_that_alter_nothing_wake_nobody() {
 
     for _ in 0..4 {
         graph.wake(source);
-        graph.step().unwrap();
+        graph.step(NOW).unwrap();
     }
     assert_eq!(
         probe.seen(),
@@ -576,12 +611,12 @@ fn consumers_wait_until_their_source_has_data() {
     let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), after.input(0)).unwrap();
 
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(graph.output(source.output(0)), None, "no data yet");
     assert_eq!(probe.seen(), Vec::<Vec<Change>>::new(), "waiting");
     for _ in 0..2 {
         graph.wake(source);
-        graph.step().unwrap();
+        graph.step(NOW).unwrap();
     }
     assert_eq!(
         probe.seen(),
@@ -600,19 +635,19 @@ fn a_node_connected_later_gets_a_reset_of_what_is_there() {
         vec![Change::Reset(bars(&[1.0]))],
         vec![Change::Append(bar(2, 2.0))],
     ]));
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     graph.wake(source);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
 
     let (late, probe) = add_probe(&mut graph);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         probe.seen(),
         Vec::<Vec<Change>>::new(),
         "unconnected, so it waits"
     );
     graph.connect(source.output(0), late.input(0)).unwrap();
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         probe.seen(),
         [vec![Change::Reset(bars(&[1.0, 2.0]))]],
@@ -637,7 +672,7 @@ fn disconnect_frees_the_input() {
     graph.connect(first.output(0), after.input(0)).unwrap();
     let (stays_id, stays) = add_probe(&mut graph);
     graph.connect(first.output(0), stays_id.input(0)).unwrap();
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
 
     assert_eq!(
         graph.disconnect(after.input(0)),
@@ -648,7 +683,7 @@ fn disconnect_frees_the_input() {
     assert_eq!(graph.disconnect(after.input(1)), None, "no such port");
     assert_eq!(graph.disconnect(NodeId(9).input(0)), None, "no such node");
     graph.wake(first);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(probe.seen().len(), 1, "the append no longer reaches it");
     assert_eq!(
         stays.seen().len(),
@@ -657,7 +692,7 @@ fn disconnect_frees_the_input() {
     );
 
     graph.connect(second.output(0), after.input(0)).unwrap();
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         graph.output(after.output(0)),
         Some(&bars(&[5.0])),
@@ -680,7 +715,7 @@ fn inputs_arrive_in_port_order() {
         .connect(triple.output(0), difference.input(0))
         .unwrap();
 
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         close_values(graph.output(difference.output(0))),
         [2.0, 4.0],
@@ -696,7 +731,7 @@ fn nodes_update_after_their_inputs_whatever_order_they_were_added_in() {
     graph.connect(source.output(0), double.input(0)).unwrap();
 
     assert_eq!(graph.order(), [source, double], "source first");
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         close_values(graph.output(double.output(0))),
         [2.0],
@@ -747,7 +782,7 @@ fn a_failed_node_starts_over_with_a_reset() {
     graph
         .connect(other.output(0), other_probe_id.input(0))
         .unwrap();
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
 
     flaky.fail.set(true);
     graph.wake(source);
@@ -758,13 +793,13 @@ fn a_failed_node_starts_over_with_a_reset() {
             message: "probe failed".to_owned(),
         },
     };
-    assert_eq!(graph.step(), Err(vec![error]), "the failure is reported");
+    assert_eq!(graph.step(NOW), Err(vec![error]), "the failure is reported");
     assert_eq!(after.seen().len(), 1, "nothing reached the node after it");
     assert_eq!(other_probe.seen().len(), 2, "the other branch kept going");
 
     flaky.fail.set(false);
     graph.wake(source);
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     let all = vec![Change::Reset(bars(&[1.0, 2.0, 3.0]))];
     assert_eq!(
         flaky.seen().last(),
@@ -826,7 +861,7 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         graph.connect(source.output(0), node.input(0)).unwrap();
         graph.connect(node.output(0), after.input(0)).unwrap();
 
-        assert_eq!(graph.step(), Err(vec![error.clone()]), "{error}");
+        assert_eq!(graph.step(NOW), Err(vec![error.clone()]), "{error}");
         assert_eq!(graph.output(node.output(0)), kept.as_ref(), "{error}: kept");
         let reached: Vec<Vec<Change>> = kept.into_iter().map(|d| vec![Change::Reset(d)]).collect();
         assert_eq!(probe.seen(), reached, "{error}: what reached the next node");
@@ -846,7 +881,7 @@ fn a_change_that_alters_nothing_is_still_checked() {
     graph.connect(source.output(0), node.input(0)).unwrap();
 
     assert_eq!(
-        graph.step(),
+        graph.step(NOW),
         Err(vec![RunError::Edit {
             output: node.output(0),
             error: EditError::ColumnsDiffer,
@@ -937,7 +972,7 @@ fn taken_and_mismatched_inputs_are_refused() {
     for (from, to, error) in cases {
         assert_eq!(graph.connect(from, to), Err(error.clone()), "{error}");
     }
-    graph.step().unwrap();
+    graph.step(NOW).unwrap();
     assert_eq!(
         graph.output(second.output(0)),
         None,
