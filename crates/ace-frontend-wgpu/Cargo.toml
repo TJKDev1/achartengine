@@ -1,6 +1,6 @@
 [package]
 name = "ace-frontend-wgpu"
-description = "Native frontend of AChartEngine: draws draw lists with wgpu."
+description = "Native frontend of AChartEngine: renders draw lists with wgpu."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

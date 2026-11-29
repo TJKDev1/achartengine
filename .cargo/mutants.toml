@@ -1,12 +1,11 @@
 # cargo-mutants settings (CI's `mutants` job, CONTRIBUTING.md).
 
-# Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
-# no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-#
-# Only wgpu's own errors have a cause, and tests can't build those, so nothing can tell
-# `RendererError::source` returning `None` from the real thing.
 exclude_re = [
+  # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
+  # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
   "<impl Node for (CsvBars|RandomWalk)>::inputs",
+  # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
+  # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
 ]
 

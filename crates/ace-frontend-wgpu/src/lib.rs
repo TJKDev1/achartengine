@@ -1,13 +1,13 @@
-//! Native frontend of AChartEngine (DESIGN §4.2, T4): draws draw lists into a window with wgpu.
+//! Native frontend of AChartEngine (DESIGN §4.5, T4): renders draw lists into a window with
+//! wgpu.
 //!
 //! A [`WindowRenderer`] draws a list of [`ace_draw::Command`]s into a window, one frame per call
 //! to [`WindowRenderer::draw`]. It knows nothing about charts: whatever built the draw list, a
 //! series or a widget, the renderer only sees shapes. The `candles` example builds a chart from
 //! a random walk and draws it.
 //!
-//! Every shape turns into triangles on the CPU, and the whole list draws in one draw call. That
-//! is simple and fast enough for the shapes the series draw today. Text isn't drawn yet (#84),
-//! and edges aren't antialiased.
+//! Every shape turns into triangles on the CPU, and the whole list draws in one draw call, so the
+//! renderer needs a single pipeline. Text isn't drawn yet (#84), and edges aren't antialiased.
 //!
 //! The crate depends on `ace-draw` alone, so a frontend can't reach into the engine.
 
@@ -31,10 +31,10 @@ pub enum RendererError {
     UnsupportedSurface,
     /// The window's surface is gone, so the renderer has to be created again.
     SurfaceLost,
-    /// wgpu reported a validation error while getting the next frame.
+    /// wgpu rejected the window's next frame with a validation error.
     SurfaceInvalid,
-    /// The draw list has more shapes than fit in one vertex buffer on this GPU.
-    TooManyShapes,
+    /// The draw list makes more vertices than fit in one vertex buffer on this GPU.
+    DrawListTooLarge,
 }
 
 impl fmt::Display for RendererError {
@@ -46,7 +46,7 @@ impl fmt::Display for RendererError {
             Self::UnsupportedSurface => write!(f, "the GPU can't draw to this window"),
             Self::SurfaceLost => write!(f, "the window's surface was lost"),
             Self::SurfaceInvalid => write!(f, "wgpu rejected the window's next frame"),
-            Self::TooManyShapes => write!(f, "the draw list doesn't fit in one vertex buffer"),
+            Self::DrawListTooLarge => write!(f, "the draw list doesn't fit in one vertex buffer"),
         }
     }
 }
@@ -60,7 +60,7 @@ impl std::error::Error for RendererError {
             Self::UnsupportedSurface
             | Self::SurfaceLost
             | Self::SurfaceInvalid
-            | Self::TooManyShapes => None,
+            | Self::DrawListTooLarge => None,
         }
     }
 }
@@ -83,7 +83,7 @@ mod tests {
                 "wgpu rejected the window's next frame",
             ),
             (
-                RendererError::TooManyShapes,
+                RendererError::DrawListTooLarge,
                 "the draw list doesn't fit in one vertex buffer",
             ),
         ];

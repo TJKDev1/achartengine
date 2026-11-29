@@ -16,27 +16,29 @@ pub(crate) struct Vertex {
 }
 
 /// The size of a [`Vertex`] in the vertex buffer: two `f32`s and four bytes.
-pub(crate) const VERTEX_SIZE: u64 = 12;
+pub(crate) const VERTEX_SIZE: usize = 12;
 
 /// The triangles that draw `commands` on a surface `width` by `height` pixels, three vertices
-/// each, in drawing order. Text isn't drawn yet. A surface with no area gets no triangles.
+/// each, in drawing order. A surface with no area gets no triangles.
 pub(crate) fn triangles(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
+    let has_area = width > 0.0 && height > 0.0;
+    if !has_area {
+        return Vec::new();
+    }
     let mut mesh = Mesh {
         width,
         height,
         vertices: Vec::new(),
     };
-    if width > 0.0 && height > 0.0 {
-        for command in commands {
-            mesh.add(command);
-        }
+    for command in commands {
+        mesh.push_command(command);
     }
     mesh.vertices
 }
 
 /// The bytes of `vertices` laid out as the pipeline reads them.
 pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(12));
+    let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(VERTEX_SIZE));
     for vertex in vertices {
         let [x, y] = vertex.position;
         bytes.extend_from_slice(&x.to_le_bytes());
@@ -54,22 +56,23 @@ struct Mesh {
 }
 
 impl Mesh {
-    fn add(&mut self, command: &Command) {
+    /// Adds the triangles for `command`.
+    fn push_command(&mut self, command: &Command) {
         match command {
             Command::FillRects { color, rects } => {
                 for rect in rects {
-                    self.rect(*rect, *color);
+                    self.push_rect(*rect, *color);
                 }
             }
             Command::Segments { stroke, segments } => {
                 for [from, to] in segments {
-                    self.segment(*from, *to, *stroke);
+                    self.push_segment(*from, *to, *stroke);
                 }
             }
             Command::Polyline { stroke, points } => {
                 for pair in points.windows(2) {
                     if let [from, to] = pair {
-                        self.segment(*from, *to, *stroke);
+                        self.push_segment(*from, *to, *stroke);
                     }
                 }
             }
@@ -78,10 +81,11 @@ impl Mesh {
         }
     }
 
-    fn rect(&mut self, rect: Rect, color: Color) {
+    /// Adds two triangles filling `rect`.
+    fn push_rect(&mut self, rect: Rect, color: Color) {
         let (left, top) = (rect.x, rect.y);
         let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-        self.quad(
+        self.push_quad(
             [
                 Point::new(left, top),
                 Point::new(right, top),
@@ -92,17 +96,17 @@ impl Mesh {
         );
     }
 
-    /// A quad as wide as the stroke, centred on the line from `from` to `to`. A segment with no
-    /// length has no direction to widen it in, so it draws nothing.
-    fn segment(&mut self, from: Point, to: Point, stroke: Stroke) {
+    /// Adds a quad as wide as the stroke, centred on the line from `from` to `to`.
+    ///
+    /// A segment with no length, or with an end that isn't finite, has no direction to widen it
+    /// in. Dividing by its length then gives NaN corners, which [`Self::push_quad`] drops, so
+    /// it draws nothing.
+    fn push_segment(&mut self, from: Point, to: Point, stroke: Stroke) {
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let length = (dx * dx + dy * dy).sqrt();
-        if !(length > 0.0 && length.is_finite()) {
-            return;
-        }
         let half = stroke.width / 2.0;
         let (nx, ny) = (-dy / length * half, dx / length * half);
-        self.quad(
+        self.push_quad(
             [
                 Point::new(from.x + nx, from.y + ny),
                 Point::new(to.x + nx, to.y + ny),
@@ -113,8 +117,13 @@ impl Mesh {
         );
     }
 
-    /// Two triangles covering the quad with corners `a`, `b`, `c`, `d` in order around it.
-    fn quad(&mut self, [a, b, c, d]: [Point; 4], color: Color) {
+    /// Adds two triangles covering the quad with corners `a`, `b`, `c`, `d` in order around it.
+    /// A quad with a corner that isn't finite has no place on the surface, so it draws nothing.
+    fn push_quad(&mut self, [a, b, c, d]: [Point; 4], color: Color) {
+        let finite = |point: Point| point.x.is_finite() && point.y.is_finite();
+        if ![a, b, c, d].into_iter().all(finite) {
+            return;
+        }
         let color = [color.r, color.g, color.b, color.a];
         for corner in [a, b, c, a, c, d] {
             let position = [
@@ -128,7 +137,7 @@ impl Mesh {
 
 #[cfg(test)]
 mod tests {
-    use super::{Vertex, to_bytes, triangles};
+    use super::{VERTEX_SIZE, Vertex, to_bytes, triangles};
     use ace_draw::{Color, Command, Point, Rect, Stroke};
 
     const RED: Color = Color::rgb(255, 0, 0);
@@ -240,11 +249,10 @@ mod tests {
             .iter()
             .map(|[x, _]| *x)
             .collect();
+        let (left, right) = (-0.015_625, 0.015_625);
         assert_eq!(
             xs,
-            [
-                -0.015_625, -0.015_625, 0.015_625, -0.015_625, 0.015_625, 0.015_625
-            ],
+            [left, left, right, left, right, right],
             "a vertical line widens left and right"
         );
     }
@@ -286,33 +294,39 @@ mod tests {
     }
 
     #[test]
-    fn nothing_draws_what_has_no_size() {
+    fn segments_without_a_direction_draw_nothing() {
         let stroke = Stroke {
             color: RED,
             width: 2.0,
         };
         let here = Point::new(5.0, 5.0);
-        let commands = [
-            Command::Segments {
-                stroke,
-                segments: vec![
-                    [here, here],
-                    [here, Point::new(f32::INFINITY, 5.0)],
-                    [here, Point::new(f32::NAN, 5.0)],
-                ],
-            },
-            Command::Text {
-                origin: here,
-                content: String::from("not yet"),
-                size: 12.0,
-                color: RED,
-            },
-        ];
+        let commands = [Command::Segments {
+            stroke,
+            segments: vec![
+                [here, here],
+                [here, Point::new(f32::INFINITY, 5.0)],
+                [here, Point::new(f32::NAN, 5.0)],
+            ],
+        }];
         assert!(
             triangles(&commands, 100.0, 100.0).is_empty(),
-            "segments with no length or direction, and text"
+            "segments with no length or no direction"
         );
+    }
 
+    #[test]
+    fn text_is_skipped() {
+        let text = Command::Text {
+            origin: Point::new(5.0, 5.0),
+            content: String::from("not yet"),
+            size: 12.0,
+            color: RED,
+        };
+        assert!(triangles(&[text], 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn surfaces_with_no_area_draw_nothing() {
         let rect = fill(Rect {
             x: 0.0,
             y: 0.0,
@@ -329,6 +343,37 @@ mod tests {
     }
 
     #[test]
+    fn nothing_draws_where_a_corner_isnt_finite() {
+        let unplaced = [
+            fill(Rect {
+                x: f32::NAN,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            }),
+            fill(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: f32::INFINITY,
+            }),
+            Command::Segments {
+                stroke: Stroke {
+                    color: RED,
+                    width: f32::NAN,
+                },
+                segments: vec![[Point::new(5.0, 5.0), Point::new(50.0, 50.0)]],
+            },
+        ];
+        for command in unplaced {
+            assert!(
+                triangles(core::slice::from_ref(&command), 100.0, 100.0).is_empty(),
+                "{command:?} has a corner that isn't finite"
+            );
+        }
+    }
+
+    #[test]
     fn commands_draw_in_order() {
         let at = |x: f32| {
             fill(Rect {
@@ -339,7 +384,11 @@ mod tests {
             })
         };
         let vertices = triangles(&[at(0.0), at(50.0)], 100.0, 100.0);
-        let lefts: Vec<f32> = vertices.iter().step_by(6).map(|v| v.position[0]).collect();
+        let lefts: Vec<f32> = vertices
+            .iter()
+            .step_by(6)
+            .map(|vertex| vertex.position[0])
+            .collect();
         assert_eq!(lefts, [-1.0, 0.0], "the first command comes first");
     }
 
@@ -357,7 +406,10 @@ mod tests {
             to_bytes(&[vertex, vertex]),
             [&expected[..], &expected[..]].concat()
         );
-        assert_eq!(expected.len(), 12, "VERTEX_SIZE");
-        assert_eq!(super::VERTEX_SIZE, 12);
+        assert_eq!(
+            expected.len(),
+            VERTEX_SIZE,
+            "a vertex is two f32s and four bytes"
+        );
     }
 }

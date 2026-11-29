@@ -10,6 +10,9 @@ use wgpu::util::DeviceExt as _;
 use crate::RendererError;
 use crate::mesh;
 
+/// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
+const LABEL: &str = "ace-frontend-wgpu";
+
 /// Fills each triangle with the colour of its vertices, which are already in clip space.
 const SHADER: &str = "
 struct Corner {
@@ -44,8 +47,9 @@ pub struct WindowRenderer {
 }
 
 impl WindowRenderer {
-    /// Opens the GPU and prepares to draw into `window`, whose inside is `width` by `height`
-    /// pixels. This blocks until the GPU is ready.
+    /// Opens the GPU and prepares to draw into `window`, whose inner size is `width` by
+    /// `height` pixels. The size comes from the caller because a raw window handle doesn't
+    /// carry one. This blocks until the GPU is ready.
     ///
     /// # Errors
     ///
@@ -55,10 +59,10 @@ impl WindowRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
     {
-        pollster::block_on(Self::connect(window, width, height))
+        pollster::block_on(Self::new_async(window, width, height))
     }
 
-    async fn connect<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
+    async fn new_async<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
     {
@@ -82,15 +86,8 @@ impl WindowRenderer {
         let mut config = surface
             .get_default_config(&adapter, width, height)
             .ok_or(RendererError::UnsupportedSurface)?;
-        let formats = surface.get_capabilities(&adapter).formats;
-        if let Some(plain) = formats.iter().find(|format| !format.is_srgb()) {
-            config.format = *plain;
-        }
-        let view_format = config.format.remove_srgb_suffix();
-        if view_format != config.format {
-            config.view_formats.push(view_format);
-        }
-        let pipeline = pipeline(&device, view_format);
+        let view_format = plain_format(&mut config, &surface.get_capabilities(&adapter).formats);
+        let pipeline = create_pipeline(&device, view_format);
         let renderer = Self {
             surface,
             device,
@@ -112,8 +109,8 @@ impl WindowRenderer {
 
     /// Draws one frame: fills the window with `background`, then draws `commands` in order.
     ///
-    /// A frame that can't be shown right now, because the window is hidden, has no area or is
-    /// changing size, is skipped without an error.
+    /// A frame that can't be shown right now, because the window is hidden or has no area, is
+    /// skipped without an error.
     ///
     /// # Errors
     ///
@@ -122,38 +119,20 @@ impl WindowRenderer {
         if !self.has_area() {
             return Ok(());
         }
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.configure();
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Lost => return Err(RendererError::SurfaceLost),
-            wgpu::CurrentSurfaceTexture::Validation => return Err(RendererError::SurfaceInvalid),
-        };
         let vertices = mesh::triangles(
             commands,
             pixels(self.config.width),
             pixels(self.config.height),
         );
-        let bytes = mesh::to_bytes(&vertices);
-        let Ok(count) = u32::try_from(vertices.len()) else {
-            return Err(RendererError::TooManyShapes);
+        let count = self.check_fits(vertices.len())?;
+        let Some((frame, suboptimal)) = self.next_frame()? else {
+            return Ok(());
         };
-        let fits = u64::try_from(bytes.len())
-            .is_ok_and(|size| size <= self.device.limits().max_buffer_size);
-        if !fits {
-            return Err(RendererError::TooManyShapes);
-        }
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.view_format),
             ..Default::default()
         });
-        self.encode(&view, background, &bytes, count);
+        self.submit(&view, background, &mesh::to_bytes(&vertices), count);
         self.queue.present(frame);
         if suboptimal {
             self.configure();
@@ -161,23 +140,60 @@ impl WindowRenderer {
         Ok(())
     }
 
-    /// Records and submits the render pass that clears to `background` and fills `count`
-    /// vertices from `bytes`.
-    fn encode(&self, view: &wgpu::TextureView, background: Color, bytes: &[u8], count: u32) {
+    /// The number of vertices as the draw call takes it, if they all fit in one vertex buffer.
+    fn check_fits(&self, vertices: usize) -> Result<u32, RendererError> {
+        let bytes = vertices
+            .checked_mul(mesh::VERTEX_SIZE)
+            .and_then(|bytes| u64::try_from(bytes).ok());
+        let fits = bytes.is_some_and(|bytes| bytes <= self.device.limits().max_buffer_size);
+        match u32::try_from(vertices) {
+            Ok(count) if fits => Ok(count),
+            Ok(_) | Err(_) => Err(RendererError::DrawListTooLarge),
+        }
+    }
+
+    /// The texture to draw the next frame into, and whether the surface should be configured
+    /// again after it. `None` when there's no frame to draw right now.
+    ///
+    /// An outdated surface, which happens when the window changes without a resize, is
+    /// configured again and asked once more, so the frame isn't lost.
+    fn next_frame(&self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RendererError> {
+        for _ in 0..2 {
+            match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => return Ok(Some((frame, false))),
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => return Ok(Some((frame, true))),
+                // The next redraw tries again.
+                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                    return Ok(None);
+                }
+                wgpu::CurrentSurfaceTexture::Outdated => self.configure(),
+                wgpu::CurrentSurfaceTexture::Lost => return Err(RendererError::SurfaceLost),
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    return Err(RendererError::SurfaceInvalid);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Records the render pass that clears `view` to `background` and fills `count` vertices
+    /// from `bytes`, and sends it to the GPU.
+    fn submit(&self, view: &wgpu::TextureView, background: Color, bytes: &[u8], count: u32) {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let buffer = (count > 0).then(|| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("ace shapes"),
+                    label: Some(LABEL),
                     contents: bytes,
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         });
+        // The pass borrows the encoder, so it has to end before `finish`.
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ace frame"),
+                label: Some(LABEL),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -203,6 +219,7 @@ impl WindowRenderer {
         self.config.width > 0 && self.config.height > 0
     }
 
+    /// Applies the configuration to the surface, unless the window has no area.
     fn configure(&self) {
         if self.has_area() {
             self.surface.configure(&self.device, &self.config);
@@ -210,28 +227,45 @@ impl WindowRenderer {
     }
 }
 
+/// Picks the format the renderer draws in, one that stores sRGB bytes unchanged, and sets up
+/// `config` for it. A surface format without sRGB encoding is the first choice. Otherwise the
+/// surface keeps its format, and the renderer draws through a view without the encoding.
+fn plain_format(
+    config: &mut wgpu::SurfaceConfiguration,
+    available: &[wgpu::TextureFormat],
+) -> wgpu::TextureFormat {
+    if let Some(plain) = available.iter().find(|format| !format.is_srgb()) {
+        config.format = *plain;
+    }
+    let view_format = config.format.remove_srgb_suffix();
+    if view_format != config.format {
+        config.view_formats.push(view_format);
+    }
+    view_format
+}
+
 /// The pipeline that fills triangles of [`mesh::Vertex`]es into a `format` target, blending
 /// with straight alpha.
-fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("ace shapes"),
+        label: Some(LABEL),
         source: wgpu::ShaderSource::Wgsl(SHADER.into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("ace shapes"),
+        label: Some(LABEL),
         bind_group_layouts: &[],
         immediate_size: 0,
     });
     let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("ace shapes"),
+        label: Some(LABEL),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vertex"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: mesh::VERTEX_SIZE,
+                array_stride: mesh::VERTEX_SIZE as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
                 attributes: &attributes,
             })],

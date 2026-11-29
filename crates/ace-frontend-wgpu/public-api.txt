@@ -1,11 +1,11 @@
 pub mod ace_frontend_wgpu
 pub enum ace_frontend_wgpu::RendererError
 pub ace_frontend_wgpu::RendererError::CreateSurface(wgpu::api::surface::CreateSurfaceError)
+pub ace_frontend_wgpu::RendererError::DrawListTooLarge
 pub ace_frontend_wgpu::RendererError::NoAdapter(wgpu_types::adapter::RequestAdapterError)
 pub ace_frontend_wgpu::RendererError::NoDevice(wgpu::api::device::RequestDeviceError)
 pub ace_frontend_wgpu::RendererError::SurfaceInvalid
 pub ace_frontend_wgpu::RendererError::SurfaceLost
-pub ace_frontend_wgpu::RendererError::TooManyShapes
 pub ace_frontend_wgpu::RendererError::UnsupportedSurface
 impl core::error::Error for ace_frontend_wgpu::RendererError
 pub fn ace_frontend_wgpu::RendererError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>

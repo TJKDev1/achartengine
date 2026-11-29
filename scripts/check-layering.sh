@@ -33,8 +33,8 @@ declare -A forbidden=(
   [ace-indicators]="$engine_forbidden"
   [ace-draw]="$engine_forbidden"
   [ace-series]="$engine_forbidden"
-  # The frontend brings in wgpu, and the app opens the window, so only the plugin runtimes and
-  # the rest stay out.
+  # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
+  # runtimes and tokio stay out.
   [ace-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
 )
 

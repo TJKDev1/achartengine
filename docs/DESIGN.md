@@ -83,7 +83,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.5 Frontend (`ace-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it draws draw lists into a window the app opens and passes in. It depends on `ace-draw` alone, so a frontend can't reach into the engine. Text (#84), input and the semantic tree come later.
+- Today it renders draw lists into a window the app opens and passes in. It depends on `ace-draw` alone, so a frontend can't reach into the engine. Text (#84), input and the semantic tree come later.
 
 ## 5. Data model
 
