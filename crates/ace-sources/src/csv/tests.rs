@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 const HEADER: &str = "time,open,high,low,close,volume\n";
 const DAY: i64 = 86_400 * 1_000_000_000;
 const SECOND: i64 = 1_000_000_000;
+/// 2024-01-02, midnight UTC.
+const JAN_2: i64 = 19_724 * DAY;
 
 fn times(bars: &Dataset) -> Vec<i64> {
     match bars.column("time").map(|column| &column.values) {
@@ -27,7 +29,7 @@ fn numbers(bars: &Dataset, column: &str) -> Vec<f64> {
 }
 
 #[test]
-fn reads_bars_in_the_columns_order_and_case() {
+fn reads_columns_in_any_order_and_case() {
     let text = "Date,Volume,Open,High,Low,Close,Adj Close\r\n\
                 2024-01-02,100,10,12,9,11,10.5\r\n\
                 \r\n\
@@ -35,7 +37,7 @@ fn reads_bars_in_the_columns_order_and_case() {
     let csv = CsvBars::parse(text).unwrap();
     let bars = csv.bars();
     assert_eq!(bars.schema(), bars_schema(), "the schema");
-    assert_eq!(times(bars), [19_724 * DAY, 19_725 * DAY], "time");
+    assert_eq!(times(bars), [JAN_2, JAN_2 + DAY], "time");
     assert_eq!(numbers(bars, "open"), [10.0, 11.0], "open");
     assert_eq!(numbers(bars, "high"), [12.0, 13.0], "high");
     assert_eq!(numbers(bars, "low"), [9.0, 10.0], "low");
@@ -55,12 +57,15 @@ fn times_can_have_a_time_of_day() {
     for (time, seconds) in cases {
         let text = format!("{HEADER}{time},1,1,1,1,1");
         let csv = CsvBars::parse(&text).unwrap();
-        assert_eq!(
-            times(csv.bars()),
-            [19_724 * DAY + seconds * SECOND],
-            "{time}"
-        );
+        assert_eq!(times(csv.bars()), [JAN_2 + seconds * SECOND], "{time}");
     }
+}
+
+#[test]
+fn a_byte_order_mark_is_skipped() {
+    let text = format!("\u{feff}{HEADER}2024-01-02,1,1,1,1,1");
+    let csv = CsvBars::parse(&text).unwrap();
+    assert_eq!(times(csv.bars()), [JAN_2], "time");
 }
 
 #[test]
@@ -120,14 +125,6 @@ fn bad_rows_are_reported_with_their_line() {
             bad_time("2024-01-02T09:30:00:00"),
         ),
         (
-            row("2024-01-02,1,1,x,1,1"),
-            CsvError::BadNumber {
-                line: 2,
-                column: "low",
-                text: "x".to_owned(),
-            },
-        ),
-        (
             row("2024-01-03,1,1,1,1,1\n\n2024-01-02,1,1,1,1,1"),
             CsvError::Bars(DatasetError::KeyNotSorted {
                 column: "time".to_owned(),
@@ -141,7 +138,26 @@ fn bad_rows_are_reported_with_their_line() {
 }
 
 #[test]
-fn error_messages() {
+fn numbers_must_be_finite() {
+    let cases = [
+        ("2024-01-02,1,1,x,1,1", "low", "x"),
+        ("2024-01-02,1,NaN,1,1,1", "high", "NaN"),
+        ("2024-01-02,1,1,1,inf,1", "close", "inf"),
+        ("2024-01-02,1,1,1,1,1e999", "volume", "1e999"),
+    ];
+    for (fields, column, text) in cases {
+        let error = CsvError::BadNumber {
+            line: 2,
+            column,
+            text: text.to_owned(),
+        };
+        let csv = format!("{HEADER}{fields}");
+        assert_eq!(CsvBars::parse(&csv).unwrap_err(), error, "{fields}");
+    }
+}
+
+#[test]
+fn each_error_has_a_message() {
     let cases = [
         (CsvError::NoHeader, "the CSV has no header line"),
         (
@@ -169,7 +185,7 @@ fn error_messages() {
                 column: "low",
                 text: "x".to_owned(),
             },
-            "line 3: `x` isn't a number for `low`",
+            "line 3: `x` isn't a finite number for `low`",
         ),
         (
             CsvError::Bars(DatasetError::KeyNotSorted {
@@ -205,6 +221,7 @@ fn the_bars_are_sent_once_as_a_reset() {
     graph.wake(source);
     graph.step(Timestamp(1)).unwrap();
     let journal = graph.journal();
+    // The source's entry in the second step.
     let second = &journal.steps[1].entries[0];
     assert_eq!(
         second.result,

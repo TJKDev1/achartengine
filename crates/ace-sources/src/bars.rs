@@ -57,6 +57,7 @@ impl Bars {
         self.volume.push(bar.volume);
     }
 
+    /// The time of the last bar, or `None` if there are no bars.
     pub(crate) fn last_time(&self) -> Option<Timestamp> {
         self.time.last().copied()
     }
@@ -66,15 +67,16 @@ impl Bars {
     /// # Errors
     ///
     /// When the times aren't in order, as [`Dataset::new`] requires of a key.
-    pub(crate) fn to_dataset(&self) -> Result<Dataset, DatasetError> {
+    pub(crate) fn into_dataset(self) -> Result<Dataset, DatasetError> {
+        // The names must match `bars_schema`.
         Dataset::new(
             vec![
-                Column::new("time", ColumnValues::Timestamp(self.time.clone())),
-                Column::new("open", ColumnValues::F64(self.open.clone())),
-                Column::new("high", ColumnValues::F64(self.high.clone())),
-                Column::new("low", ColumnValues::F64(self.low.clone())),
-                Column::new("close", ColumnValues::F64(self.close.clone())),
-                Column::new("volume", ColumnValues::F64(self.volume.clone())),
+                Column::new("time", ColumnValues::Timestamp(self.time)),
+                Column::new("open", ColumnValues::F64(self.open)),
+                Column::new("high", ColumnValues::F64(self.high)),
+                Column::new("low", ColumnValues::F64(self.low)),
+                Column::new("close", ColumnValues::F64(self.close)),
+                Column::new("volume", ColumnValues::F64(self.volume)),
             ],
             Some("time"),
         )

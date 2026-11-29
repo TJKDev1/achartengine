@@ -114,7 +114,8 @@ impl Timestamp {
             day: i64::from(day),
         };
         let days = days_from_date(date);
-        // A day past the end of its month counts on into the next month, so it can't come back.
+        // `days_from_date` rolls a day past the end of its month, such as February 30, into the
+        // next month. Converting back gives a different date, which rejects it.
         if date_from_days(days) != date {
             return None;
         }
@@ -288,6 +289,7 @@ mod tests {
             ((1970, 1, 1), Some(0)),
             ((1969, 12, 31), Some(-DAY)),
             ((2000, 2, 29), Some(11_016 * DAY)),
+            // The last and first days a timestamp holds.
             ((2262, 4, 11), Some(106_751 * DAY)),
             ((1677, 9, 22), Some(-106_751 * DAY)),
             ((2001, 2, 29), None),

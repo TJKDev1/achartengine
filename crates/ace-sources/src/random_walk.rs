@@ -1,6 +1,8 @@
 //! A source of made-up bars from the graph's seeded random numbers.
 
-use ace_core::{Change, Context, Dataset, Input, Node, NodeError, Rng, Schema, Timestamp};
+use ace_core::{
+    Change, Context, Dataset, DatasetError, Input, Node, NodeError, Rng, Schema, Timestamp,
+};
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -9,15 +11,18 @@ use crate::bars::{Bar, Bars, bars_schema};
 
 /// A made-up price series: one new bar each time the node updates, at the step's time.
 ///
-/// Each bar opens at the last close and closes up to `volatility` of its price away. Its high
-/// and low reach up to half that again beyond the open and close, and its volume is 500 to
-/// 1,500. Every number comes from [`Context::rng`], so a graph with the same seed gives the
-/// same bars. The node isn't journaled: a replay runs it again, so the replaying host must
-/// wake it in the same steps until the journal records wakes (#77).
+/// The host [wakes](ace_core::Graph::wake) the node for each new bar. Steps must move forward
+/// in time: an update at or before the last bar's time fails, and so does one whose prices
+/// overflow. When the node starts over, such as after a failed update, it sends every bar so
+/// far as a reset.
 ///
-/// The host [wakes](ace_core::Graph::wake) it for each new bar. Steps must move forward in
-/// time; an update at or before the last bar's time fails. When it starts over, it sends every
-/// bar so far as a reset.
+/// A bar opens at the last close and closes up to `volatility` of that price away. Its high
+/// and low reach beyond the open and close by up to `volatility / 2`, and its volume is 500 to
+/// 1,500. Every number comes from [`Context::rng`], so graphs with the same seed give the same
+/// bars.
+///
+/// The node isn't journaled, so a replay runs it again. Until the journal records wakes (#77),
+/// the replaying host must wake it in the same steps.
 #[derive(Clone, Debug)]
 pub struct RandomWalk {
     volatility: f64,
@@ -72,7 +77,9 @@ impl Node for RandomWalk {
         _: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let now = context.now();
-        if let Some(last) = self.history.last_time().filter(|&last| now <= last) {
+        if let Some(last) = self.history.last_time()
+            && now <= last
+        {
             return Err(NodeError {
                 message: format!(
                     "a new bar needs a time after the last one ({}), got {}",
@@ -81,22 +88,29 @@ impl Node for RandomWalk {
             });
         }
         let bar = self.next_bar(now, context.rng());
+        // The high is the largest price, so it overflows first.
+        if !bar.high.is_finite() {
+            return Err(NodeError {
+                message: format!("the price overflowed after {}", self.last_close),
+            });
+        }
         self.history.push(bar);
         self.last_close = bar.close;
         let change = if context.starting_over() {
-            Change::Reset(to_dataset(&self.history)?)
+            Change::Reset(node_result(self.history.clone().into_dataset())?)
         } else {
             let mut new_bar = Bars::default();
             new_bar.push(bar);
-            Change::Append(to_dataset(&new_bar)?)
+            Change::Append(node_result(new_bar.into_dataset())?)
         };
         Ok(vec![vec![change]])
     }
 }
 
-/// Can't fail in practice: `update` only adds bars later than the last.
-fn to_dataset(bars: &Bars) -> Result<Dataset, NodeError> {
-    bars.to_dataset().map_err(|error| NodeError {
+/// Turns a dataset error into the node's error. It doesn't happen in practice, because `update`
+/// only adds bars later than the last.
+fn node_result(dataset: Result<Dataset, DatasetError>) -> Result<Dataset, NodeError> {
+    dataset.map_err(|error| NodeError {
         message: format!("the bars aren't a dataset: {error}"),
     })
 }

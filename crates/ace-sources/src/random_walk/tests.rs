@@ -6,6 +6,7 @@ use ace_core::{
 };
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -20,7 +21,7 @@ fn numbers(bars: &Dataset, column: &str) -> Vec<f64> {
 
 /// A graph with seed `seed` holding one walk from 100 with volatility 0.1, stepped at times
 /// 1 to `bars`.
-fn walk(seed: u64, bars: i64) -> (Graph, NodeId) {
+fn run_walk(seed: u64, bars: i64) -> (Graph, NodeId) {
     let mut graph = Graph::with_seed(seed);
     let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.1).unwrap()));
     for time in 1..=bars {
@@ -55,7 +56,7 @@ fn start_and_volatility_are_checked() {
 
 #[test]
 fn each_bar_opens_at_the_last_close_and_stays_in_bounds() {
-    let (graph, walk) = walk(7, 50);
+    let (graph, walk) = run_walk(7, 50);
     let bars = graph.output(walk.output(0)).unwrap();
     assert_eq!(bars.row_count(), 50, "one bar per step");
     let [open, high, low, close, volume] =
@@ -87,7 +88,7 @@ fn each_bar_opens_at_the_last_close_and_stays_in_bounds() {
 
 #[test]
 fn bars_are_appended_at_the_steps_time() {
-    let (graph, walk) = walk(7, 3);
+    let (graph, walk) = run_walk(7, 3);
     let steps = &graph.journal().steps;
     assert!(
         steps.iter().all(|step| step.entries.is_empty()),
@@ -111,7 +112,7 @@ fn bars_are_appended_at_the_steps_time() {
 /// Pins the bars, so a change to how they are drawn from the random numbers shows up here.
 #[test]
 fn the_first_bars_for_seed_7() {
-    let (graph, walk) = walk(7, 2);
+    let (graph, walk) = run_walk(7, 2);
     let bars = graph.output(walk.output(0)).unwrap();
     let columns = ["open", "high", "low", "close", "volume"].map(|column| numbers(bars, column));
     let expected = [
@@ -126,14 +127,14 @@ fn the_first_bars_for_seed_7() {
 
 #[test]
 fn the_seed_decides_the_bars() {
-    let hash = |seed| walk(seed, 20).0.outputs_hash();
+    let hash = |seed| run_walk(seed, 20).0.outputs_hash();
     assert_eq!(hash(7), hash(7), "same seed");
     assert_ne!(hash(7), hash(8), "different seeds");
 }
 
 #[test]
 fn a_replay_runs_the_walk_again() {
-    let (graph, _) = walk(7, 20);
+    let (graph, _) = run_walk(7, 20);
     let mut replay = Graph::with_seed(7);
     let walk = replay.add_node(Box::new(RandomWalk::new(100.0, 0.1).unwrap()));
     for step in &graph.journal().steps {
@@ -145,8 +146,26 @@ fn a_replay_runs_the_walk_again() {
 }
 
 #[test]
+fn an_overflowing_price_fails_the_update() {
+    let mut graph = Graph::with_seed(7);
+    let walk = graph.add_node(Box::new(RandomWalk::new(f64::MAX, 0.5).unwrap()));
+    graph.wake(walk);
+    assert_eq!(
+        graph.step(Timestamp(1)),
+        Err(vec![RunError::Node {
+            node: walk,
+            error: NodeError {
+                message: format!("the price overflowed after {}", f64::MAX),
+            },
+        }]),
+        "a walk from the largest f64"
+    );
+    assert_eq!(graph.output(walk.output(0)), None, "no bar added");
+}
+
+#[test]
 fn time_must_move_forward() {
-    let (mut graph, walk) = walk(7, 2);
+    let (mut graph, walk) = run_walk(7, 2);
     let before = graph.output(walk.output(0)).cloned();
     graph.wake(walk);
     assert_eq!(

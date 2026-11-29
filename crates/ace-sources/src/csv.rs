@@ -13,10 +13,12 @@ use crate::bars::{Bar, Bars, bars_schema};
 ///
 /// The first line names the columns. `time` (or `date`), `open`, `high`, `low`, `close` and
 /// `volume` must be among them, in any order and any case; other columns are ignored. Fields are
-/// split on commas, with no quoting, and blank lines are skipped. Rows must be in time order.
+/// split on commas, with no quoting, and blank lines are skipped. A byte order mark before the
+/// header is skipped too. Rows must be in time order, and the numbers must be finite.
 ///
 /// A time is a UTC date, `2024-01-02`, optionally followed by `T` or a space and `09:30` or
-/// `09:30:15`, and an optional `Z`.
+/// `09:30:15`, and an optional `Z`. The date and time of day must share one field: when the
+/// header has both `time` and `date`, only `time` is read.
 ///
 /// The node is [journaled](Node::journaled), because the file it was read from can change
 /// between a run and its replay.
@@ -33,6 +35,7 @@ impl CsvBars {
     /// The first problem found, from the top: a missing header or column, a row with the wrong
     /// number of fields or a field that doesn't parse, or rows out of time order.
     pub fn parse(text: &str) -> Result<Self, CsvError> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut lines = text
             .lines()
             .enumerate()
@@ -55,7 +58,7 @@ impl CsvBars {
             }
             bars.push(fields.read(line, &row)?);
         }
-        let bars = bars.to_dataset().map_err(CsvError::Bars)?;
+        let bars = bars.into_dataset().map_err(CsvError::Bars)?;
         Ok(Self { bars })
     }
 
@@ -96,7 +99,7 @@ impl Node for CsvBars {
 /// Why [`CsvBars::parse`] rejected its text. Lines count from 1, blank ones included.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CsvError {
-    /// The text has no lines but blank ones.
+    /// The text is empty or has only blank lines.
     NoHeader,
     /// The header doesn't name a column the bars need.
     MissingColumn {
@@ -119,7 +122,7 @@ pub enum CsvError {
         /// The field.
         text: String,
     },
-    /// A field isn't a number.
+    /// A field isn't a finite number.
     BadNumber {
         /// The field's line.
         line: usize,
@@ -128,8 +131,8 @@ pub enum CsvError {
         /// The field.
         text: String,
     },
-    /// The rows don't form a dataset: the times go backwards. Its rows count from 0 after the
-    /// header, skipping blank lines.
+    /// The rows don't form a dataset, because the times go backwards. The error's row numbers
+    /// count from 0 after the header and skip blank lines.
     Bars(DatasetError),
 }
 
@@ -148,7 +151,10 @@ impl fmt::Display for CsvError {
             ),
             Self::BadTime { line, text } => write!(f, "line {line}: `{text}` isn't a time"),
             Self::BadNumber { line, column, text } => {
-                write!(f, "line {line}: `{text}` isn't a number for `{column}`")
+                write!(
+                    f,
+                    "line {line}: `{text}` isn't a finite number for `{column}`"
+                )
             }
             Self::Bars(error) => write!(f, "the CSV rows aren't valid bars: {error}"),
         }
@@ -157,14 +163,15 @@ impl fmt::Display for CsvError {
 
 impl core::error::Error for CsvError {}
 
+/// The columns of [`bars_schema`] that hold numbers.
+const NUMBER_COLUMNS: [&str; 5] = ["open", "high", "low", "close", "volume"];
+
 /// Where each column of [`bars_schema`] is in a row.
 struct FieldIndices {
     time: usize,
-    /// `open`, `high`, `low`, `close` and `volume`, in the order of [`PRICE_COLUMNS`].
-    numbers: [usize; 5],
+    /// In the order of [`NUMBER_COLUMNS`].
+    numbers: [usize; NUMBER_COLUMNS.len()],
 }
-
-const PRICE_COLUMNS: [&str; 5] = ["open", "high", "low", "close", "volume"];
 
 impl FieldIndices {
     fn find(header: &[&str]) -> Result<Self, CsvError> {
@@ -176,8 +183,8 @@ impl FieldIndices {
         let time = position("time")
             .or_else(|| position("date"))
             .ok_or(CsvError::MissingColumn { column: "time" })?;
-        let mut numbers = [0; 5];
-        for (index, column) in numbers.iter_mut().zip(PRICE_COLUMNS) {
+        let mut numbers = [0; NUMBER_COLUMNS.len()];
+        for (index, column) in numbers.iter_mut().zip(NUMBER_COLUMNS) {
             *index = position(column).ok_or(CsvError::MissingColumn { column })?;
         }
         Ok(Self { time, numbers })
@@ -185,16 +192,18 @@ impl FieldIndices {
 
     /// Reads the bar on line `line`, which has as many fields as the header.
     fn read(&self, line: usize, row: &[&str]) -> Result<Bar, CsvError> {
+        // `parse` checked the field count, so every index is in the row.
         let field = |index: usize| row.get(index).copied().unwrap_or_default();
         let time_text = field(self.time);
         let time = parse_time(time_text).ok_or_else(|| CsvError::BadTime {
             line,
             text: time_text.to_owned(),
         })?;
-        let mut numbers = [0.0; 5];
-        for ((number, &index), column) in numbers.iter_mut().zip(&self.numbers).zip(PRICE_COLUMNS) {
+        let mut numbers = [0.0; NUMBER_COLUMNS.len()];
+        for ((number, &index), column) in numbers.iter_mut().zip(&self.numbers).zip(NUMBER_COLUMNS)
+        {
             let text = field(index);
-            let Ok(parsed) = text.parse() else {
+            let Some(parsed) = text.parse().ok().filter(|number: &f64| number.is_finite()) else {
                 return Err(CsvError::BadNumber {
                     line,
                     column,
@@ -226,13 +235,17 @@ fn parse_time(text: &str) -> Option<Timestamp> {
         Some((date, time_of_day)) => (date, Some(time_of_day)),
         None => (text, None),
     };
-    let midnight = parse_date(date)?;
-    let seconds = time_of_day.map_or(Some(0), parse_seconds_of_day)?;
+    let Timestamp(midnight) = parse_date(date)?;
+    let seconds = match time_of_day {
+        Some(text) => parse_seconds_of_day(text)?,
+        None => 0,
+    };
     midnight
-        .0
-        .checked_add(seconds * 1_000_000_000)
+        .checked_add(seconds * NANOS_PER_SECOND)
         .map(Timestamp)
 }
+
+const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 /// `2024-01-02` as midnight UTC.
 fn parse_date(text: &str) -> Option<Timestamp> {
@@ -251,7 +264,10 @@ fn parse_seconds_of_day(text: &str) -> Option<i64> {
     let mut parts = text.split(':');
     let hour = parse_digits(parts.next()?, 2)?;
     let minute = parse_digits(parts.next()?, 2)?;
-    let second = parts.next().map_or(Some(0), |part| parse_digits(part, 2))?;
+    let second = match parts.next() {
+        Some(part) => parse_digits(part, 2)?,
+        None => 0,
+    };
     if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
