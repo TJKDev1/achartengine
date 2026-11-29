@@ -2,8 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::decimal::{decimal, exponent, label};
-use super::linear::round_ticks;
+use super::decimal::{decimal, label, leading_exponent, round_ticks};
 use super::{ScaleError, Span, Tick, check_domain};
 
 /// Maps positive numbers to pixels by their logarithm, so equal ratios get equal distances.
@@ -55,7 +54,8 @@ impl LogScale {
         self.pixels
     }
 
-    /// The pixel position of `value`. Zero maps to infinity, and negative values to NaN.
+    /// The pixel position of `value`. Zero maps to infinity and negative values to NaN, except
+    /// on an empty pixel span, where every value maps to its one pixel.
     #[must_use]
     pub fn pixel_of(&self, value: f64) -> f64 {
         self.pixels
@@ -73,8 +73,8 @@ impl LogScale {
 
     /// About `target` ticks inside the domain, in ascending order, never more than `target`.
     ///
-    /// The ticks are the first that fit of: 1, 2 and 5 × 10ⁿ; then powers of ten; then every
-    /// k-th power of ten. A domain that covers less than a factor of ten, such as 20 to 80,
+    /// It tries three sets in turn and returns the first with at most `target` ticks: 1, 2 and
+    /// 5 × 10ⁿ; every power of ten; every k-th power of ten. A domain that covers less than a factor of ten, such as 20 to 80,
     /// gets [`LinearScale`](super::LinearScale) ticks instead, which may number `target + 1`.
     #[must_use]
     pub fn ticks(&self, target: usize) -> Vec<Tick<f64>> {
@@ -93,7 +93,8 @@ impl LogScale {
         if powers.len() <= target {
             return powers;
         }
-        // A domain spans at most about 630 powers of ten, so this always fits.
+        // A domain spans at most about 630 powers of ten, so the count fits in an `i32` and
+        // the fallback is only there for the lint.
         let every = i32::try_from(powers.len().div_ceil(target)).unwrap_or(i32::MAX);
         self.decade_ticks(&[1.0], every)
     }
@@ -102,7 +103,7 @@ impl LogScale {
     fn decade_ticks(&self, mantissas: &[f64], every: i32) -> Vec<Tick<f64>> {
         let (min, max) = (self.domain.min(), self.domain.max());
         let mut ticks = Vec::new();
-        for exponent in exponent(min)..=exponent(max) {
+        for exponent in leading_exponent(min)..=leading_exponent(max) {
             if exponent.rem_euclid(every) != 0 {
                 continue;
             }
@@ -200,6 +201,19 @@ mod tests {
             );
         }
         assert_eq!(tick_values(Span::new(1.0, 100.0), 0), [], "target 0");
+    }
+
+    #[test]
+    fn subnormal_domains_keep_every_decade() {
+        let values = tick_values(Span::new(1e-320, 1e-300), 40);
+        assert_eq!(values.first(), Some(&1e-320), "first tick");
+        assert_eq!(values.len(), 21, "one tick per power of ten");
+    }
+
+    #[test]
+    fn an_empty_pixel_span_maps_even_zero_to_its_pixel() {
+        let scale = LogScale::new(Span::new(1.0, 10.0), Span::new(5.0, 5.0)).unwrap();
+        assert_eq!(scale.pixel_of(0.0).to_bits(), 5.0_f64.to_bits(), "zero");
     }
 
     #[test]

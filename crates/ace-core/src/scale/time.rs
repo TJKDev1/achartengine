@@ -65,20 +65,25 @@ impl TimeScale {
         let span = nanos_as_f64(nanos_between(self.start, self.end));
         #[expect(
             clippy::cast_possible_truncation,
-            reason = "the cast saturates, and the sum is clamped to the range of a Timestamp"
+            reason = "the cast saturates, and so does the sum below"
         )]
         let offset = libm::round(self.pixels.fraction_of(pixel) * span) as i128;
-        let time = (i128::from(self.start.0) + offset).clamp(i64::MIN.into(), i64::MAX.into());
-        Timestamp(i64::try_from(time).unwrap_or(i64::MAX))
+        let time = i128::from(self.start.0).saturating_add(offset);
+        let past_the_range = if time.is_negative() {
+            i64::MIN
+        } else {
+            i64::MAX
+        };
+        Timestamp(i64::try_from(time).unwrap_or(past_the_range))
     }
 
-    /// About `target` ticks inside the domain, in ascending order.
+    /// About `target` ticks inside the domain, in ascending order, on round times in UTC. A
+    /// tick on `start` or `end` counts. There are never more than `target + 1`.
     ///
-    /// The ticks fall on round times in UTC: 1, 2 or 5 × 10ⁿ nanoseconds below a second; 1,
-    /// 2, 5, 10, 15 or 30 seconds or minutes; 1, 2, 3, 6 or 12 hours; 1 or 2 days; Mondays;
-    /// the first of every 1, 3 or 6 months; or years divisible by 1, 2 or 5 × 10ⁿ. The step is
-    /// the shortest one at least `1 / target` of the domain long. Months and years count at
-    /// their average length, so a domain of shorter ones can get a tick or two more.
+    /// The step is the shortest one at least `1 / target` of the domain long. Below a second
+    /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to two days, weeks
+    /// starting on Mondays, months starting on the first, and round years. Months and years
+    /// count at their average length.
     #[must_use]
     pub fn ticks(&self, target: usize) -> Vec<Tick<Timestamp>> {
         let (min, max) = (self.start.min(self.end), self.start.max(self.end));
@@ -88,12 +93,14 @@ impl TimeScale {
         if parts == 0 {
             return Vec::new();
         }
-        // Rounds up. Both are positive (`min_step` is at least 1 ns).
+        // Divide rounding up, so the step is never shorter than the domain over `target`. The
+        // domain is at least 1 ns long, so `min_step` is at least 1.
         let min_step = (nanos_between(min, max) + parts - 1) / parts;
         let step = TimeStep::at_least(min_step);
+        let limit = target.saturating_add(1);
         let times = match step {
-            TimeStep::Fixed { nanos, anchor, .. } => fixed_ticks(min, max, nanos, anchor),
-            TimeStep::Months { every, .. } => month_ticks(min, max, every),
+            TimeStep::Fixed { nanos, anchor, .. } => fixed_ticks(min, max, nanos, anchor, limit),
+            TimeStep::Months { every, .. } => month_ticks(min, max, every, limit),
         };
         times
             .into_iter()
@@ -108,10 +115,9 @@ impl TimeScale {
 const SECOND: i64 = 1_000_000_000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
-const DAY: i64 = NANOS_PER_DAY;
-const WEEK: i64 = 7 * DAY;
+const WEEK: i64 = 7 * NANOS_PER_DAY;
 // 1970-01-05 was the first Monday after the epoch. Week ticks count from it to fall on Mondays.
-const FIRST_MONDAY: i64 = 4 * DAY;
+const FIRST_MONDAY: i64 = 4 * NANOS_PER_DAY;
 // The Gregorian calendar's average year is 365.2425 days, and its average month a twelfth.
 const AVERAGE_YEAR: i128 = 31_556_952_000_000_000;
 const AVERAGE_MONTH: i128 = AVERAGE_YEAR / 12;
@@ -135,21 +141,27 @@ const CLOCK_STEPS: [(i64, TimeLabel); 19] = [
     (3 * HOUR, TimeLabel::Minute),
     (6 * HOUR, TimeLabel::Minute),
     (12 * HOUR, TimeLabel::Minute),
-    (DAY, TimeLabel::Date),
-    (2 * DAY, TimeLabel::Date),
+    (NANOS_PER_DAY, TimeLabel::Date),
+    (2 * NANOS_PER_DAY, TimeLabel::Date),
 ];
 
 /// How far apart time ticks are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimeStep {
-    /// A fixed number of nanoseconds, counted from the `anchor` time.
+    /// A fixed length of time.
     Fixed {
+        /// The length in nanoseconds.
         nanos: i64,
+        /// A time a tick falls on, as nanoseconds since the epoch.
         anchor: i64,
         label: TimeLabel,
     },
-    /// A number of calendar months, counted from January of year 0.
-    Months { every: i64, label: TimeLabel },
+    /// Whole calendar months, counted from January of year 0.
+    Months {
+        /// How many months apart the ticks are.
+        every: i64,
+        label: TimeLabel,
+    },
 }
 
 impl TimeStep {
@@ -160,14 +172,14 @@ impl TimeStep {
             anchor: 0,
             label,
         };
-        let mut power = 1;
-        while power < SECOND {
+        // 10^0 to 10^8 ns: every power of ten below a second.
+        for exponent in 0..9 {
+            let power = 10_i64.pow(exponent);
             for nanos in [power, 2 * power, 5 * power] {
                 if i128::from(nanos) >= min_step {
                     return fixed(nanos, TimeLabel::for_sub_second(nanos));
                 }
             }
-            power *= 10;
         }
         for (nanos, label) in CLOCK_STEPS {
             if i128::from(nanos) >= min_step {
@@ -181,11 +193,11 @@ impl TimeStep {
                 label: TimeLabel::Date,
             };
         }
-        Self::calendar(min_step)
+        Self::months_or_years(min_step)
     }
 
     /// The shortest step of whole months or years that is at least `min_step` long.
-    fn calendar(min_step: i128) -> Self {
+    fn months_or_years(min_step: i128) -> Self {
         for every in [1, 3, 6] {
             if i128::from(every) * AVERAGE_MONTH >= min_step {
                 return Self::Months {
@@ -212,8 +224,9 @@ impl TimeStep {
     }
 }
 
-/// The parts of a time a tick label shows, chosen by the step: a label shows everything that
-/// can differ between neighbouring ticks.
+/// The parts of a time a tick label shows, chosen by the step: down to the finest unit the
+/// step changes. Steps under a day show only the time of day, so a tick after midnight looks
+/// like one at the same time the day before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TimeLabel {
     /// `2026`
@@ -246,8 +259,8 @@ impl TimeLabel {
     }
 
     fn format(self, time: Timestamp) -> String {
-        let Date { year, month, day } = date_from_days(time.0.div_euclid(DAY));
-        let time_of_day = time.0.rem_euclid(DAY);
+        let Date { year, month, day } = date_from_days(time.0.div_euclid(NANOS_PER_DAY));
+        let time_of_day = time.0.rem_euclid(NANOS_PER_DAY);
         let hour = time_of_day / HOUR;
         let minute = time_of_day / MINUTE % 60;
         let second = time_of_day / SECOND % 60;
@@ -271,16 +284,26 @@ impl TimeLabel {
     }
 }
 
-/// Times from `min` to `max` that are a whole number of `step`s after `anchor`.
-fn fixed_ticks(min: Timestamp, max: Timestamp, step: i64, anchor: i64) -> Vec<Timestamp> {
+/// Times from `min` to `max` that are a whole number of `step`s after `anchor`, at most
+/// `limit` of them.
+fn fixed_ticks(
+    min: Timestamp,
+    max: Timestamp,
+    step: i64,
+    anchor: i64,
+    limit: usize,
+) -> Vec<Timestamp> {
     let (step, anchor) = (i128::from(step), i128::from(anchor));
-    let min_from_anchor = i128::from(min.0) - anchor;
-    // The first whole step at or after `min`: `div_euclid` rounds down, so negate to round up.
-    let first = anchor - (-min_from_anchor).div_euclid(step) * step;
+    let past_a_step = (i128::from(min.0) - anchor).rem_euclid(step);
+    let to_next_step = if past_a_step == 0 {
+        0
+    } else {
+        step - past_a_step
+    };
     let mut times = Vec::new();
-    let mut time = first;
+    let mut time = i128::from(min.0) + to_next_step;
     while let Ok(nanos) = i64::try_from(time) {
-        if nanos > max.0 {
+        if nanos > max.0 || times.len() >= limit {
             break;
         }
         times.push(Timestamp(nanos));
@@ -290,13 +313,13 @@ fn fixed_ticks(min: Timestamp, max: Timestamp, step: i64, anchor: i64) -> Vec<Ti
 }
 
 /// Starts of months from `min` to `max` whose number since January of year 0 divides by
-/// `every`.
-fn month_ticks(min: Timestamp, max: Timestamp, every: i64) -> Vec<Timestamp> {
-    let date = date_from_days(min.0.div_euclid(DAY));
+/// `every`, at most `limit` of them.
+fn month_ticks(min: Timestamp, max: Timestamp, every: i64, limit: usize) -> Vec<Timestamp> {
+    let date = date_from_days(min.0.div_euclid(NANOS_PER_DAY));
     let month_of_min = date.year * 12 + date.month - 1;
-    let mut month = month_of_min + (every - month_of_min.rem_euclid(every)) % every;
-    // If `month_of_min` was already a multiple of `every`, `month` is the month `min` falls
-    // in, which can start before it.
+    let mut month = month_of_min - month_of_min.rem_euclid(every);
+    // That month starts at or before `min`. Unless it starts on `min`, the next one is the
+    // first inside the domain.
     if month_start(month) < i128::from(min.0) {
         month += every;
     }
@@ -304,7 +327,7 @@ fn month_ticks(min: Timestamp, max: Timestamp, every: i64) -> Vec<Timestamp> {
     // Every start from here on is at or after `min`, so it fits in a Timestamp until it
     // passes `max`.
     while let Ok(start) = i64::try_from(month_start(month)) {
-        if start > max.0 {
+        if start > max.0 || times.len() >= limit {
             break;
         }
         times.push(Timestamp(start));
@@ -321,7 +344,7 @@ fn month_start(month: i64) -> i128 {
         month: month.rem_euclid(12) + 1,
         day: 1,
     };
-    i128::from(days_from_date(date)) * i128::from(DAY)
+    i128::from(days_from_date(date)) * i128::from(NANOS_PER_DAY)
 }
 
 /// Nanoseconds from `from` to `to`. The difference of two `i64`s can overflow an `i64`.
@@ -337,6 +360,7 @@ const fn nanos_as_f64(nanos: i128) -> f64 {
     nanos as f64
 }
 
+// The tests sit in their own file because they outgrow the code.
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests;

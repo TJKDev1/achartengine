@@ -1,7 +1,7 @@
-use super::{TimeLabel, TimeScale, TimeStep};
+use super::{SECOND, TimeLabel, TimeScale, TimeStep, fixed_ticks, month_ticks};
 use crate::calendar::{Date, NANOS_PER_DAY, days_from_date};
 use crate::column::Timestamp;
-use crate::scale::{ScaleError, Span};
+use crate::scale::{ScaleError, Span, Tick};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -11,13 +11,33 @@ fn at(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> Timestamp {
     Timestamp(days * NANOS_PER_DAY + (hour * 60 + minute) * 60_000_000_000)
 }
 
-fn ticks(start: Timestamp, end: Timestamp, target: usize) -> (Vec<Timestamp>, Vec<String>) {
+fn ticks(start: Timestamp, end: Timestamp, target: usize) -> Vec<Tick<Timestamp>> {
     let scale = TimeScale::new(start, end, Span::new(0.0, 1000.0)).unwrap();
-    scale
-        .ticks(target)
+    scale.ticks(target)
+}
+
+/// The times of the ticks from `start` to `end`.
+fn tick_times(start: Timestamp, end: Timestamp, target: usize) -> Vec<Timestamp> {
+    ticks(start, end, target)
         .into_iter()
-        .map(|tick| (tick.value, tick.label))
-        .unzip()
+        .map(|tick| tick.value)
+        .collect()
+}
+
+/// The labels of the ticks from `start` to `end`, joined by spaces.
+fn tick_labels(start: Timestamp, end: Timestamp, target: usize) -> String {
+    let labels: Vec<String> = ticks(start, end, target)
+        .into_iter()
+        .map(|tick| tick.label)
+        .collect();
+    labels.join(" ")
+}
+
+fn fixed_nanos(min_step: i128) -> Option<i64> {
+    match TimeStep::at_least(min_step) {
+        TimeStep::Fixed { nanos, .. } => Some(nanos),
+        TimeStep::Months { .. } => None,
+    }
 }
 
 #[test]
@@ -52,6 +72,19 @@ fn time_at_rounds_and_saturates() {
 }
 
 #[test]
+fn infinite_pixels_saturate_too() {
+    // The offset saturates to the ends of an i128, so the sum with `start` would overflow.
+    let cases = [
+        (5, f64::INFINITY, Timestamp(i64::MAX)),
+        (-5, f64::NEG_INFINITY, Timestamp(i64::MIN)),
+    ];
+    for (start, pixel, time) in cases {
+        let scale = TimeScale::new(Timestamp(start), Timestamp(15), Span::new(0.0, 100.0)).unwrap();
+        assert_eq!(scale.time_at(pixel), time, "time at {pixel} from {start}");
+    }
+}
+
+#[test]
 fn rejects_bad_domains() {
     let unit = Span::new(0.0, 1.0);
     assert_eq!(
@@ -66,27 +99,22 @@ fn rejects_bad_domains() {
     );
 }
 
-/// The labels of the ticks from `start` to `end`, joined by spaces.
-fn labels(start: Timestamp, end: Timestamp, target: usize) -> String {
-    ticks(start, end, target).1.join(" ")
-}
-
 #[test]
 fn hour_ticks_fall_on_whole_hours() {
     let (start, end) = (at(2026, 3, 15, 0, 0), at(2026, 3, 16, 0, 0));
-    let (times, hours) = ticks(start, end, 4);
     assert_eq!(
-        hours.join(" "),
+        tick_labels(start, end, 4),
         "00:00 06:00 12:00 18:00 00:00",
         "every 6 hours"
     );
+    let times = tick_times(start, end, 4);
     assert_eq!(
         [times.first(), times.last()],
         [Some(&start), Some(&end)],
         "both ends are ticks"
     );
     assert_eq!(
-        labels(at(2026, 3, 15, 1, 30), at(2026, 3, 15, 5, 30), 4),
+        tick_labels(at(2026, 3, 15, 1, 30), at(2026, 3, 15, 5, 30), 4),
         "02:00 03:00 04:00 05:00",
         "an unaligned start skips to the next hour"
     );
@@ -96,7 +124,7 @@ fn hour_ticks_fall_on_whole_hours() {
 fn week_ticks_fall_on_mondays() {
     // 2026-11-01 is a Sunday.
     assert_eq!(
-        labels(at(2026, 11, 1, 0, 0), at(2026, 11, 30, 0, 0), 5),
+        tick_labels(at(2026, 11, 1, 0, 0), at(2026, 11, 30, 0, 0), 5),
         "2026-11-02 2026-11-09 2026-11-16 2026-11-23 2026-11-30",
         "weeks"
     );
@@ -110,6 +138,7 @@ fn month_ticks_fall_on_the_first() {
             at(2026, 12, 31, 0, 0),
             4,
             "2026-01 2026-04 2026-07 2026-10",
+            at(2026, 1, 1, 0, 0),
         ),
         (
             at(2025, 11, 20, 0, 0),
@@ -117,37 +146,45 @@ fn month_ticks_fall_on_the_first() {
             at(2026, 2, 1, 0, 0),
             3,
             "2025-12 2026-01 2026-02",
+            at(2025, 12, 1, 0, 0),
         ),
     ];
-    for (start, end, target, expected) in cases {
-        assert_eq!(labels(start, end, target), expected, "{start:?}..{end:?}");
+    for (start, end, target, labels, first) in cases {
+        assert_eq!(
+            tick_labels(start, end, target),
+            labels,
+            "{start:?}..{end:?}"
+        );
+        assert_eq!(
+            tick_times(start, end, target).first(),
+            Some(&first),
+            "first month from {start:?}"
+        );
     }
-    let (times, _) = ticks(at(2025, 11, 20, 0, 0), at(2026, 2, 1, 0, 0), 3);
-    assert_eq!(times.first(), Some(&at(2025, 12, 1, 0, 0)), "first month");
 }
 
 #[test]
 fn year_ticks_fall_on_round_years() {
-    let (times, labels) = ticks(at(2000, 6, 1, 0, 0), at(2026, 6, 1, 0, 0), 6);
+    let (start, end) = (at(2000, 6, 1, 0, 0), at(2026, 6, 1, 0, 0));
     assert_eq!(
-        labels.join(" "),
+        tick_labels(start, end, 6),
         "2005 2010 2015 2020 2025",
         "every 5 years"
     );
-    assert_eq!(times.first(), Some(&at(2005, 1, 1, 0, 0)), "first year");
+    assert_eq!(
+        tick_times(start, end, 6).first(),
+        Some(&at(2005, 1, 1, 0, 0)),
+        "first year"
+    );
 }
 
 #[test]
 fn ticks_before_the_epoch() {
-    let (times, labels) = ticks(Timestamp(-NANOS_PER_DAY), Timestamp(0), 2);
-    assert_eq!(labels.join(" "), "00:00 12:00 00:00", "labels");
+    let (start, end) = (Timestamp(-NANOS_PER_DAY), Timestamp(0));
+    assert_eq!(tick_labels(start, end, 2), "00:00 12:00 00:00", "labels");
     assert_eq!(
-        times,
-        [
-            Timestamp(-NANOS_PER_DAY),
-            Timestamp(-NANOS_PER_DAY / 2),
-            Timestamp(0)
-        ],
+        tick_times(start, end, 2),
+        [start, Timestamp(-NANOS_PER_DAY / 2), end],
         "times"
     );
 }
@@ -156,11 +193,11 @@ fn ticks_before_the_epoch() {
 fn short_steps_show_the_digits_they_change() {
     let cases = [
         (
-            60_000_000_000,
+            60 * SECOND,
             4,
             "00:00:00 00:00:15 00:00:30 00:00:45 00:01:00",
         ),
-        (1_000_000_000, 2, "00:00:00.000 00:00:00.500 00:00:01.000"),
+        (SECOND, 2, "00:00:00.000 00:00:00.500 00:00:01.000"),
         (
             1_000_000,
             2,
@@ -174,7 +211,7 @@ fn short_steps_show_the_digits_they_change() {
     ];
     for (end, target, expected) in cases {
         assert_eq!(
-            labels(Timestamp(0), Timestamp(end), target),
+            tick_labels(Timestamp(0), Timestamp(end), target),
             expected,
             "0..{end} ns"
         );
@@ -183,11 +220,19 @@ fn short_steps_show_the_digits_they_change() {
 
 #[test]
 fn ticks_reach_the_ends_of_the_timestamp_range() {
-    let (times, labels) = ticks(Timestamp(i64::MIN), Timestamp(i64::MAX), 5);
-    assert_eq!(labels, ["1800", "2000", "2200"], "every 200 years");
-    assert_eq!(times.first(), Some(&at(1800, 1, 1, 0, 0)), "first tick");
+    let (start, end) = (Timestamp(i64::MIN), Timestamp(i64::MAX));
     assert_eq!(
-        ticks(Timestamp(i64::MAX - 10), Timestamp(i64::MAX), 1).0,
+        tick_labels(start, end, 5),
+        "1800 2000 2200",
+        "every 200 years"
+    );
+    assert_eq!(
+        tick_times(start, end, 5).first(),
+        Some(&at(1800, 1, 1, 0, 0)),
+        "first tick"
+    );
+    assert_eq!(
+        tick_times(Timestamp(i64::MAX - 10), end, 1),
         [Timestamp(9_223_372_036_854_775_800)],
         "the next 10 ns step is past the last timestamp"
     );
@@ -195,18 +240,26 @@ fn ticks_reach_the_ends_of_the_timestamp_range() {
 
 #[test]
 fn reversed_domains_tick_upward_and_target_zero_gives_none() {
-    let (times, _) = ticks(Timestamp(100), Timestamp(0), 2);
     assert_eq!(
-        times,
+        tick_times(Timestamp(100), Timestamp(0), 2),
         [Timestamp(0), Timestamp(50), Timestamp(100)],
         "ascending"
     );
-    assert_eq!(ticks(Timestamp(0), Timestamp(100), 0).0, [], "target 0");
+    assert_eq!(tick_times(Timestamp(0), Timestamp(100), 0), [], "target 0");
+}
+
+#[test]
+fn the_step_is_at_least_the_domain_over_the_target() {
+    // 1001 ns in 2 parts needs steps of 500.5 ns, so 500 is too short.
+    assert_eq!(
+        tick_times(Timestamp(0), Timestamp(1001), 2),
+        [Timestamp(0), Timestamp(1000)],
+        "steps of 1000 ns"
+    );
 }
 
 #[test]
 fn fixed_steps_grow_through_the_table() {
-    const SECOND: i64 = 1_000_000_000;
     let sub_second = [
         1,
         2,
@@ -283,18 +336,19 @@ fn labels_change_at_the_microsecond_millisecond_and_second() {
 }
 
 #[test]
-fn the_step_is_at_least_the_domain_over_the_target() {
-    // 1001 ns in 2 parts needs steps of 500.5 ns, so 500 is too short.
+fn tick_lists_stop_at_the_limit() {
+    // `ticks` picks a step that never reaches the limit. It is there so that a wrong step can't
+    // fill memory with ticks.
+    let (min, max) = (Timestamp(0), Timestamp(100));
     assert_eq!(
-        ticks(Timestamp(0), Timestamp(1001), 2).0,
-        [Timestamp(0), Timestamp(1000)],
-        "steps of 1000 ns"
+        fixed_ticks(min, max, 10, 0, 3),
+        [Timestamp(0), Timestamp(10), Timestamp(20)],
+        "fixed steps"
     );
-}
-
-fn fixed_nanos(min_step: i128) -> Option<i64> {
-    match TimeStep::at_least(min_step) {
-        TimeStep::Fixed { nanos, .. } => Some(nanos),
-        TimeStep::Months { .. } => None,
-    }
+    let (min, max) = (at(2026, 1, 1, 0, 0), at(2026, 12, 1, 0, 0));
+    assert_eq!(
+        month_ticks(min, max, 1, 2),
+        [at(2026, 1, 1, 0, 0), at(2026, 2, 1, 0, 0)],
+        "months"
+    );
 }

@@ -49,9 +49,15 @@ impl Span {
         self.start.max(self.end)
     }
 
-    /// The point a `fraction` of the way from `start` to `end`.
+    /// The point a `fraction` of the way from `start` to `end`. An empty span gives `start`
+    /// for any fraction, even an infinite one, which would otherwise make NaN.
     fn at_fraction(self, fraction: f64) -> f64 {
-        self.start + fraction * (self.end - self.start)
+        let length = self.end - self.start;
+        if length == 0.0 {
+            self.start
+        } else {
+            self.start + fraction * length
+        }
     }
 
     /// How far `x` is from `start` towards `end`: 0 at `start` and 1 at `end`. An empty span
@@ -65,6 +71,7 @@ impl Span {
         }
     }
 
+    /// Fails if an end is NaN or infinite, or the distance between the ends overflows.
     fn check_finite(self) -> Result<(), ScaleError> {
         if (self.end - self.start).is_finite() {
             Ok(())
@@ -146,6 +153,11 @@ mod tests {
             Span::new(5.0, 5.0).fraction_of(7.0).to_bits(),
             0.0_f64.to_bits(),
             "an empty span gives 0"
+        );
+        assert_eq!(
+            Span::new(5.0, 5.0).at_fraction(f64::NEG_INFINITY),
+            5.0,
+            "an empty span is one point"
         );
         assert_eq!([pixels.min(), pixels.max()], [0.0, 100.0], "min and max");
     }

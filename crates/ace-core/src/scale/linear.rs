@@ -1,9 +1,9 @@
-//! The linear scale, and the round-number ticks the other numeric scales fall back on.
+//! The linear scale.
 
 use alloc::vec::Vec;
 
-use super::decimal::{decimal, label, round_step};
-use super::{ScaleError, Span, Tick, check_domain, count_as_f64};
+use super::decimal::round_ticks;
+use super::{ScaleError, Span, Tick, check_domain};
 
 /// Maps numbers to pixels in proportion, as on a price axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,49 +53,19 @@ impl LinearScale {
     }
 
     /// About `target` ticks at round values (1, 2 or 5 × 10ⁿ apart) inside the domain, in
-    /// ascending order. There are never more than `target + 1`.
+    /// ascending order. There are never more than `target + 1`, because `target` parts have
+    /// `target + 1` ends.
     #[must_use]
     pub fn ticks(&self, target: usize) -> Vec<Tick<f64>> {
         round_ticks(self.domain.min(), self.domain.max(), target)
     }
 }
 
-/// Ticks at multiples of the smallest round step that splits `min..=max` into at most `target`
-/// parts. `min` and `max` must be finite.
-pub(super) fn round_ticks(min: f64, max: f64, target: usize) -> Vec<Tick<f64>> {
-    let min_step = (max - min) / count_as_f64(target);
-    // Zero ticks were asked for, the domain is empty, or it is so narrow that the step
-    // underflows. None of those has a round step to show.
-    if !min_step.is_normal() {
-        return Vec::new();
-    }
-    let (mantissa, exponent) = round_step(min_step);
-    let mut multiple = libm::ceil(min / decimal(mantissa, exponent));
-    let mut ticks: Vec<Tick<f64>> = Vec::new();
-    for _ in 0..=target {
-        // Rounding the multiple once keeps 0.3 as 0.3 (see `decimal`).
-        let value = decimal(multiple * mantissa, exponent);
-        // A domain far from zero, such as 1e17..1e17 + 10, can have steps finer than an f64
-        // resolves there. Then the values stop increasing, and there is nothing more to show.
-        let increases = ticks.last().is_none_or(|last| value > last.value);
-        if value > max || !increases {
-            break;
-        }
-        ticks.push(Tick {
-            value,
-            label: label(value, exponent),
-        });
-        multiple += 1.0;
-    }
-    ticks
-}
-
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
-    use super::{LinearScale, round_ticks};
+    use super::LinearScale;
     use crate::scale::{ScaleError, Span};
-    use alloc::string::String;
     use alloc::vec::Vec;
 
     #[test]
@@ -145,62 +115,6 @@ mod tests {
                 "domain {domain:?}, pixels {pixels:?}"
             );
         }
-    }
-
-    #[test]
-    fn ticks_fall_on_round_values() {
-        let cases = [
-            (0.0, 1.0, 5, "0.0 0.2 0.4 0.6 0.8 1.0"),
-            (-3.7, 12.2, 4, "0 5 10"),
-            (-3.7, 12.2, 3, "0 10"),
-            (101.25, 102.0, 3, "101.5 102.0"),
-            (-0.25, 0.0, 5, "-0.25 -0.20 -0.15 -0.10 -0.05 0.00"),
-        ];
-        for (min, max, target, labels) in cases {
-            let found: Vec<String> = round_ticks(min, max, target)
-                .into_iter()
-                .map(|tick| tick.label)
-                .collect();
-            assert_eq!(found.join(" "), labels, "{min}..{max}, target {target}");
-        }
-    }
-
-    #[test]
-    fn tick_values_are_the_nearest_f64_to_their_label() {
-        let values: Vec<f64> = round_ticks(0.0, 0.3, 3)
-            .iter()
-            .map(|tick| tick.value)
-            .collect();
-        // Adding 0.1 three times would give 0.30000000000000004 at the end.
-        assert_eq!(values, [0.0, 0.1, 0.2, 0.3], "values");
-    }
-
-    #[test]
-    fn ticks_never_exceed_target_plus_one() {
-        for target in 1..40 {
-            let count = round_ticks(-17.3, 1234.5, target).len();
-            assert!(count <= target + 1, "{count} ticks for target {target}");
-            assert!(
-                count * 3 >= target,
-                "{count} ticks is too few for target {target}"
-            );
-        }
-    }
-
-    #[test]
-    fn no_ticks_without_a_target_or_a_width() {
-        assert_eq!(round_ticks(0.0, 1.0, 0), [], "target 0");
-        assert_eq!(round_ticks(1.0, 1.0, 5), [], "empty domain");
-        assert_eq!(round_ticks(0.0, 1e-310, 5), [], "step underflows");
-    }
-
-    #[test]
-    fn precision_loss_far_from_zero_stops_the_ticks() {
-        // f64s near 1e17 are 16 apart, so 1e17 + 16 is the next one, and steps of 1 between
-        // them all round back to 1e17.
-        let ticks = round_ticks(1e17, 1e17 + 16.0, 16);
-        let values: Vec<f64> = ticks.iter().map(|tick| tick.value).collect();
-        assert_eq!(values, [1e17], "one tick, then the values stop increasing");
     }
 
     #[test]

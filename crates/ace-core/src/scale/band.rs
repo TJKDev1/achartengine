@@ -4,9 +4,10 @@ use alloc::vec::Vec;
 
 use super::{ScaleError, Span, count_as_f64};
 
-/// Splits a pixel span into equal bands, one per category, in category order.
+/// Splits a pixel span into equal slots, one per category, in category order.
 ///
-/// Categories are numbered from 0. The caller keeps their names and labels, so the same
+/// A band is the middle of its slot: `padding` is the share of the slot left empty, half on
+/// each side, so 0.2 makes bands 80% as wide as their slots. Categories are numbered from 0. The caller keeps their names and labels, so the same
 /// scale works for any key column, string or not.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BandScale {
@@ -17,10 +18,8 @@ pub struct BandScale {
 }
 
 impl BandScale {
-    /// Creates a scale of `count` bands across `pixels`.
-    ///
-    /// `padding` is the share of each band's slot left empty, half on each side: 0.2 makes
-    /// bars 80% as wide as their slot.
+    /// Creates a scale of `count` bands across `pixels`, with `padding` as described on
+    /// [`BandScale`].
     ///
     /// # Errors
     ///
@@ -75,10 +74,10 @@ impl BandScale {
         self.band(index).map(|band| band.at_fraction(0.5))
     }
 
-    /// The band whose slot holds `pixel`, padding included, or `None` outside every slot.
+    /// The band whose slot holds `pixel`, or `None` outside every slot.
     ///
-    /// Counting the padding makes a click between two bars pick the nearer one's slot, and
-    /// leaves no dead pixels between bands.
+    /// The slot includes the padding, so a click between two bands picks the nearer one and
+    /// no pixel between them is dead.
     #[must_use]
     pub fn index_at(&self, pixel: f64) -> Option<usize> {
         let slot = libm::floor((pixel - self.pixels.start) / self.slot());

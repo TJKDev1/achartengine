@@ -43,6 +43,8 @@ pub(crate) fn date_from_days(days: i64) -> Date {
     let days = days + EPOCH_SHIFT;
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days - era * DAYS_PER_ERA;
+    // 1460, 36,524 and 146,096 correct for the leap days of the 4-, 100- and 400-year cycles
+    // (Hinnant's `civil_from_days`).
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
