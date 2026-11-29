@@ -2,4 +2,15 @@
 
 # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
 # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-exclude_re = ["<impl Node for (CsvBars|RandomWalk)>::inputs"]
+#
+# Only wgpu's own errors have a cause, and tests can't build those, so nothing can tell
+# `RendererError::source` returning `None` from the real thing.
+exclude_re = [
+  "<impl Node for (CsvBars|RandomWalk)>::inputs",
+  "<impl std::error::Error for RendererError>::source",
+]
+
+# The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
+# without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
+# The `candles` example is the check for the rest.
+exclude_globs = ["crates/ace-frontend-wgpu/src/renderer.rs"]
