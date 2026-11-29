@@ -37,7 +37,13 @@ impl Default for CandleStyle {
 ///
 /// `bars` needs a time key and `f64` columns called `open`, `high`, `low` and `close`. Each
 /// body is at least one pixel wide and one pixel tall, so a bar that opens and closes at the
-/// same price still shows. Bars with a NaN or infinite price are left out.
+/// same price still shows. A bar is left out when a price or its pixel position is NaN or
+/// infinite, as a price of 0 is on a log scale.
+///
+/// Bodies fill `style.body_fraction` of the smallest gap between neighbouring bars, so one
+/// pair of bars much closer than the rest narrows every body. With fewer than two bars to
+/// measure, the gap is the width of the whole time scale. A `body_fraction` outside 0 to 1 is
+/// clamped to that range.
 ///
 /// The draw list has the up wicks, the down wicks, the up bodies and the down bodies, in that
 /// order, leaving out any that would be empty, so bodies cover wicks.
@@ -58,8 +64,9 @@ pub fn candles(
     let (open, high, low, close) = (open?, high?, low?, close?);
 
     let rows = visible(times, x);
-    let body_width =
-        (spacing(times.get(rows.clone()).unwrap_or_default(), x) * style.body_fraction).max(1.0);
+    let body_width = (spacing(times.get(rows.clone()).unwrap_or_default(), x)
+        * style.body_fraction.clamp(0.0, 1.0))
+    .max(1.0);
     let (mut up, mut down) = (Marks::default(), Marks::default());
     for row in rows {
         let (Some(&time), Some(&open), Some(&high), Some(&low), Some(&close)) = (
@@ -71,18 +78,13 @@ pub fn candles(
         ) else {
             continue;
         };
-        if ![open, high, low, close]
-            .iter()
-            .all(|price| price.is_finite())
-        {
+        let center = pixel(x.pixel_of(time));
+        let ohlc = [open, high, low, close].map(|price| pixel(y.pixel_of(price)));
+        if !center.is_finite() || !ohlc.iter().all(|y| y.is_finite()) {
             continue;
         }
         let marks = if close >= open { &mut up } else { &mut down };
-        marks.add(
-            pixel(x.pixel_of(time)),
-            body_width,
-            [open, high, low, close].map(|p| pixel(y.pixel_of(p))),
-        );
+        marks.add(center, body_width, ohlc);
     }
     Ok(commands(&up, &down, style))
 }
@@ -154,10 +156,11 @@ mod tests {
     use super::{CandleStyle, candles};
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
-    use ace_core::Dataset;
+    use ace_core::{Dataset, LogScale, Span};
     use ace_draw::{Color, Command, Point, Rect, Stroke};
     use alloc::string::String;
     use alloc::vec;
+    use alloc::vec::Vec;
 
     const STYLE: CandleStyle = CandleStyle {
         up: Color::rgb(0, 255, 0),
@@ -291,7 +294,7 @@ mod tests {
         let Some(Command::Segments { segments, .. }) = drawn.first() else {
             panic!("expected wicks first, got {drawn:?}");
         };
-        let centers: vec::Vec<f32> = segments.iter().map(|[top, _]| top.x).collect();
+        let centers: Vec<f32> = segments.iter().map(|[top, _]| top.x).collect();
         assert_eq!(
             centers,
             [-10.0, 20.0, 30.0],
@@ -313,6 +316,40 @@ mod tests {
             ),
             Err(SeriesError::MissingColumn(String::from("low"))),
             "no low column"
+        );
+    }
+
+    #[test]
+    fn prices_a_log_scale_cant_place_are_left_out() {
+        let bars = bars(&[(1, [10.0, 20.0, 0.0, 15.0]), (2, [10.0, 20.0, 5.0, 15.0])]);
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let drawn = candles(&bars, &time_scale(0, 10, 0.0, 100.0), &log, &STYLE).unwrap();
+        let Some(Command::Segments { segments, .. }) = drawn.first() else {
+            panic!("expected wicks first, got {drawn:?}");
+        };
+        let centers: Vec<f32> = segments.iter().map(|[top, _]| top.x).collect();
+        assert_eq!(centers, [20.0], "the bar with a low of 0 has no log pixel");
+    }
+
+    #[test]
+    fn body_fraction_is_clamped() {
+        let bars = bars(&[(1, [1.0, 1.0, 1.0, 1.0]), (2, [1.0, 1.0, 1.0, 1.0])]);
+        let x = time_scale(0, 10, 0.0, 100.0);
+        let widths = [3.0, -1.0].map(|body_fraction| {
+            let style = CandleStyle {
+                body_fraction,
+                ..STYLE
+            };
+            let drawn = candles(&bars, &x, &price_scale(), &style).unwrap();
+            match drawn.last() {
+                Some(Command::FillRects { rects, .. }) => rects.first().map(|r| r.width),
+                other => panic!("expected bodies last, got {other:?}"),
+            }
+        });
+        assert_eq!(
+            widths,
+            [Some(10.0), Some(1.0)],
+            "3 fills the 10-pixel gap, and -1 gives the 1-pixel minimum"
         );
     }
 }

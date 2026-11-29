@@ -12,8 +12,9 @@ pub type LineStyle = Stroke;
 
 /// Draws the `f64` column `column` of `dataset` as a line, one point per row.
 ///
-/// A NaN or infinite value breaks the line, so each run of finite values becomes its own
-/// [`Command::Polyline`]. A run of one value has no line to draw and is left out.
+/// A value that is NaN or infinite, or whose pixel position is, breaks the line, so each run of
+/// drawable values becomes its own [`Command::Polyline`]. On a log scale, values of 0 or below
+/// break it too. A run of one value has no line to draw and is left out.
 ///
 /// # Errors
 ///
@@ -35,11 +36,9 @@ pub fn line(
     let mut runs: Vec<Vec<Point>> = Vec::new();
     let mut run = Vec::new();
     for (&time, &value) in times.iter().zip(values) {
-        if value.is_finite() {
-            run.push(Point::new(
-                pixel(x.pixel_of(time)),
-                pixel(y.pixel_of(value)),
-            ));
+        let point = Point::new(pixel(x.pixel_of(time)), pixel(y.pixel_of(value)));
+        if point.x.is_finite() && point.y.is_finite() {
+            run.push(point);
         } else {
             runs.push(core::mem::take(&mut run));
         }
@@ -60,6 +59,7 @@ mod tests {
     use super::{LineStyle, line};
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
+    use ace_core::{LogScale, Span};
     use ace_draw::{Color, Command, Point};
     use alloc::string::String;
     use alloc::vec;
@@ -163,6 +163,26 @@ mod tests {
             ),
             Err(SeriesError::MissingColumn(String::from("sma"))),
             "no sma column"
+        );
+    }
+
+    #[test]
+    fn values_a_log_scale_cant_place_break_the_line() {
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let drawn = line(
+            &closes(&[1.0, 10.0, 0.0, -5.0, 10.0, 100.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &log,
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                polyline(&[(10.0, 100.0), (20.0, 50.0)]),
+                polyline(&[(50.0, 50.0), (60.0, 0.0)]),
+            ]),
+            "0 and -5 have no logarithm"
         );
     }
 }
