@@ -384,3 +384,70 @@ fn a_recomputed_node_has_the_ports_of_its_computation() {
     assert_eq!(node.inputs(), vec![bars_schema()], "inputs");
     assert_eq!(node.outputs(), vec![bars_schema()], "outputs");
 }
+
+/// Copies its input to port 0, and to port 1 with every close negated.
+#[derive(Debug)]
+struct CopyAndNegate;
+
+impl Recompute for CopyAndNegate {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_schema(), bars_schema()]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        let [input] = inputs else {
+            panic!("CopyAndNegate has one input, got {}", inputs.len());
+        };
+        let (Some(ColumnValues::Timestamp(times)), Some(ColumnValues::F64(closes))) = (
+            input.column("t").map(|c| &c.values),
+            input.column("close").map(|c| &c.values),
+        ) else {
+            panic!("expected bars, got {input:?}");
+        };
+        let negated: Vec<(i64, f64)> = times.iter().zip(closes).map(|(t, c)| (t.0, -c)).collect();
+        Ok(vec![(*input).clone(), bars(&negated)])
+    }
+}
+
+#[test]
+fn a_recomputed_node_compares_each_port_with_what_that_port_sent() {
+    let mut graph = Graph::new();
+    let script = graph.add_node(Box::new(Script(
+        [
+            vec![Change::Reset(bars(&[(1, 1.0)]))],
+            vec![Change::Append(bars(&[(2, 2.0)]))],
+        ]
+        .into_iter()
+        .collect(),
+    )));
+    let node = graph.add_node(Box::new(Recomputed::new(CopyAndNegate)));
+    graph.connect(script.output(0), node.input(0)).unwrap();
+    let probes = [0, 1].map(|port| {
+        let probe = Probe::default();
+        let seen = Rc::clone(&probe.seen);
+        let probe = graph.add_node(Box::new(probe));
+        graph.connect(node.output(port), probe.input(0)).unwrap();
+        seen
+    });
+    for _ in 0..2 {
+        graph.wake(script);
+        graph.step(Timestamp(0)).unwrap();
+    }
+    let [copied, negated] = probes.map(|seen| seen.borrow().last().cloned());
+    assert_eq!(
+        copied,
+        Some(vec![Change::Append(bars(&[(2, 2.0)]))]),
+        "port 0"
+    );
+    assert_eq!(
+        negated,
+        Some(vec![Change::Append(bars(&[(2, -2.0)]))]),
+        "port 1"
+    );
+}

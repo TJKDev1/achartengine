@@ -1,5 +1,5 @@
 //! Nodes and datasets the tests share: a scripted source of bars and a probe that records what
-//! it gets.
+//! it gets. `ace-core` has its own versions for its tests, which other crates can't use.
 
 use ace_core::{
     Change, Column, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema,

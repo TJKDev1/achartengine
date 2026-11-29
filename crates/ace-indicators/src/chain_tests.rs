@@ -1,5 +1,6 @@
-//! T3's property (DESIGN §10): streaming changes through an SMA, an EMA of that SMA and an EMA
-//! of the bars gives the same outputs, to the bit, as computing them from the whole input.
+//! The property the first indicators must have (DESIGN §10, T3): streaming changes through an
+//! SMA, an EMA of that SMA and an EMA of the bars gives the same outputs, to the bit, as
+//! computing them from the whole input.
 
 use crate::test_support::{Probe, bars, script};
 use crate::{Ema, Sma};
@@ -120,7 +121,7 @@ fn random_batches(seed: u64, steps: usize) -> (Vec<Vec<Change>>, Vec<Dataset>) {
 /// A random change that fits `input`: mostly appends and updates of the last bar, as a live
 /// feed sends, with some revises and the odd reset.
 fn random_change(rng: &mut Rng, input: &Dataset) -> Change {
-    let times = times(input);
+    let times = time_values(input);
     let len = times.len();
     let next_time = times.last().map_or(1, |last| last + 1);
     match below(rng, 10) {
@@ -136,8 +137,8 @@ fn random_change(rng: &mut Rng, input: &Dataset) -> Change {
         _ => {
             let start = below(rng, len + 1);
             let end = start + below(rng, len - start + 1);
-            let low = start.checked_sub(1).and_then(|row| times.get(row)).copied();
-            let low = low.unwrap_or(0);
+            let before = start.checked_sub(1).and_then(|row| times.get(row));
+            let low = before.copied().unwrap_or(0);
             let high = times.get(end).copied().unwrap_or(low + 20);
             let count = below(rng, 4);
             Change::Revise {
@@ -186,7 +187,7 @@ fn below(rng: &mut Rng, n: usize) -> usize {
     usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
 }
 
-fn times(input: &Dataset) -> Vec<i64> {
+fn time_values(input: &Dataset) -> Vec<i64> {
     match input.key().map(|key| &key.values) {
         Some(ace_core::ColumnValues::Timestamp(times)) => times.iter().map(|t| t.0).collect(),
         other => panic!("expected a time key, got {other:?}"),

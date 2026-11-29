@@ -6,14 +6,14 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::line::{input_schema, line, output_schema, read};
+use crate::line::{input_schema, output, output_schema, time_and_values};
 
 /// Simple moving average of one column: the mean of its last `period` values.
 ///
 /// The input needs a time key and the `f64` column the average was created with. The output
 /// has `time` and `sma`, keyed by `time`, where `time` is the time of the window's last row.
-/// It starts at the `period`-th input row, because there is no full window before it, so it
-/// has `period - 1` fewer rows than the input, and none while the input is shorter than that.
+/// The first value is for the `period`-th input row, so the output has `period - 1` fewer rows
+/// than the input, and is empty while the input has fewer than `period` rows.
 ///
 /// It works out every average again on each update. Wrap it in a
 /// [`Recomputed`](ace_core::Recomputed) to add it to a graph, which then sends only the
@@ -40,10 +40,12 @@ impl Sma {
     /// `None` if `period` is 0.
     #[must_use]
     pub fn new(column: impl Into<String>, period: u32) -> Option<Self> {
-        let window = usize::try_from(period).ok().filter(|&window| window > 0)?;
+        if period == 0 {
+            return None;
+        }
         Some(Self {
             column: column.into(),
-            period: window,
+            period: usize::try_from(period).ok()?,
             divisor: f64::from(period),
         })
     }
@@ -68,7 +70,7 @@ impl Recompute for Sma {
                 message: format!("an SMA has one input, got {}", inputs.len()),
             });
         };
-        let (times, values) = read(input, &self.column)?;
+        let (times, values) = time_and_values(input, &self.column)?;
         // Summing each window afresh costs `period` additions per row. A running sum would cost
         // two, but its rounding errors would build up over a long series.
         let averages: Vec<f64> = values
@@ -76,7 +78,7 @@ impl Recompute for Sma {
             .map(|window| window.iter().sum::<f64>() / self.divisor)
             .collect();
         let window_ends = times.get(self.period - 1..).unwrap_or_default();
-        Ok(vec![line("sma", window_ends, &averages)?])
+        Ok(vec![output("sma", window_ends, &averages)?])
     }
 }
 

@@ -16,11 +16,11 @@ extern crate alloc;
 mod ema;
 mod line;
 mod sma;
-#[cfg(test)]
-mod test_support;
 
 pub use ema::Ema;
 pub use sma::Sma;
 
 #[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod test_support;

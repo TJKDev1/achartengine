@@ -1,12 +1,12 @@
 //! The exponential moving average, written as a [`Node`] that updates incrementally.
 
-use ace_core::{Change, Context, Input, Node, NodeError, Schema};
+use ace_core::{Change, Context, Dataset, Input, Node, NodeError, Schema, Timestamp};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::line::{input_schema, line, output_schema, read};
+use crate::line::{input_schema, output, output_schema, time_and_values};
 
 /// Exponential moving average of one column, updated from the changes on its input.
 ///
@@ -29,7 +29,7 @@ pub struct Ema {
 }
 
 impl Ema {
-    /// The average of `column` over about `period` values.
+    /// The average of `column` with `alpha = 2 / (period + 1)`.
     ///
     /// `None` if `period` is 0.
     #[must_use]
@@ -54,6 +54,15 @@ impl Ema {
             previous = Some(ema);
         }
     }
+
+    /// The output rows from row `first` on, at `times`.
+    fn output_from(&self, first: usize, times: &[Timestamp]) -> Result<Dataset, NodeError> {
+        output(
+            "ema",
+            times.get(first..).unwrap_or_default(),
+            self.values.get(first..).unwrap_or_default(),
+        )
+    }
 }
 
 impl Node for Ema {
@@ -75,29 +84,28 @@ impl Node for Ema {
                 message: format!("an EMA has one input, got {}", inputs.len()),
             });
         };
-        let (times, column) = read(input.dataset, &self.column)?;
+        let (times, column) = time_and_values(input.dataset, &self.column)?;
         let sent = self.values.len();
-        let first = if context.starting_over() {
+        let changed = if context.starting_over() {
             None
         } else {
             first_changed_row(sent, input.changes)
         };
-        let from = first.unwrap_or(0).min(column.len());
-        self.recompute_from(from, column);
-        let rows = line(
-            "ema",
-            times.get(from..).unwrap_or_default(),
-            self.values.get(from..).unwrap_or_default(),
-        )?;
-        let change = if first.is_none() {
-            Change::Reset(rows)
-        } else if from == sent {
+        let Some(first) = changed else {
+            self.recompute_from(0, column);
+            return Ok(vec![vec![Change::Reset(self.output_from(0, times)?)]]);
+        };
+        let first = first.min(column.len());
+        self.recompute_from(first, column);
+        let rows = self.output_from(first, times)?;
+        // `Recomputed` in ace-core picks its change the same way.
+        let change = if first == sent {
             Change::Append(rows)
-        } else if from + 1 == sent && self.values.len() == sent {
+        } else if first + 1 == sent && self.values.len() == sent {
             Change::UpdateLast(rows)
         } else {
             Change::Revise {
-                rows: from..sent,
+                rows: first..sent,
                 with: rows,
             }
         };
@@ -105,16 +113,16 @@ impl Node for Ema {
     }
 }
 
-/// The first row that `changes` touched, for an input that had `len` rows before them, or
-/// `None` if one of them is a reset.
+/// The first row that `changes` touched, for an input that had `len_before` rows before them,
+/// or `None` if one of them is a reset.
 ///
 /// Each change leaves the rows before its own first row alone, so the earliest first row of any
 /// change is where the input starts to differ.
-fn first_changed_row(len: usize, changes: &[Change]) -> Option<usize> {
-    // `len` follows the input's length through the changes, and `first == len` means no row
-    // was touched yet.
-    let mut len = len;
-    let mut first = len;
+fn first_changed_row(len_before: usize, changes: &[Change]) -> Option<usize> {
+    // The input's length after the changes so far.
+    let mut len = len_before;
+    // `len_before` until a change touches a row.
+    let mut first = len_before;
     for change in changes {
         match change {
             Change::Reset(_) => return None,

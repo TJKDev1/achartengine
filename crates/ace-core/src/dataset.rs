@@ -158,7 +158,7 @@ impl Dataset {
     }
 
     /// The rows in `rows` as a dataset of their own, or `None` if `rows` is out of range.
-    pub(crate) fn rows(&self, rows: Range<usize>) -> Option<Self> {
+    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
         if rows.start > rows.end || rows.end > self.row_count {
             return None;
         }
@@ -166,7 +166,7 @@ impl Dataset {
             .columns
             .iter()
             .map(|column| {
-                let values = column.values.rows(rows.clone())?;
+                let values = column.values.copy_rows(rows.clone())?;
                 Some(Column::new(column.name.clone(), values))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -192,6 +192,7 @@ impl Dataset {
             .unwrap_or(0)
     }
 
+    /// Whether both have the same column names and types, in the same order, and the same key.
     pub(crate) fn has_same_columns(&self, other: &Self) -> bool {
         self.key == other.key
             && self.columns.len() == other.columns.len()
@@ -620,11 +621,11 @@ mod tests {
     #[test]
     fn rows_must_be_in_range_even_without_columns() {
         let dataset = Dataset::new(Vec::new(), None).unwrap();
-        assert_eq!(dataset.rows(0..0), Some(dataset.clone()), "no rows");
-        assert_eq!(dataset.rows(0..1), None, "past the end");
+        assert_eq!(dataset.copy_rows(0..0), Some(dataset.clone()), "no rows");
+        assert_eq!(dataset.copy_rows(0..1), None, "past the end");
         let bars = Dataset::new(vec![times(&[1, 2, 3])], Some("t")).unwrap();
         assert_eq!(
-            bars.rows(1..3),
+            bars.copy_rows(1..3),
             Some(Dataset::new(vec![times(&[2, 3])], Some("t")).unwrap()),
             "the last two rows"
         );

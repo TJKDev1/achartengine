@@ -74,12 +74,12 @@ impl ColumnValues {
     }
 
     /// A copy of the values in `rows`, or `None` if `rows` is out of range.
-    pub(crate) fn rows(&self, rows: Range<usize>) -> Option<Self> {
+    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
         Some(match self {
             Self::F64(values) => Self::F64(values.get(rows)?.to_vec()),
             Self::I64(values) => Self::I64(values.get(rows)?.to_vec()),
             Self::Timestamp(values) => Self::Timestamp(values.get(rows)?.to_vec()),
-            Self::Str(values) => Self::Str(values.rows(rows)?),
+            Self::Str(values) => Self::Str(values.copy_rows(rows)?),
             Self::Bool(values) => Self::Bool(values.get(rows)?.to_vec()),
         })
     }
@@ -255,7 +255,7 @@ impl StrValues {
 
     /// The strings in `rows`, encoded afresh so the dictionary holds only the strings they use.
     /// `None` if `rows` is out of range.
-    pub(crate) fn rows(&self, rows: Range<usize>) -> Option<Self> {
+    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
         let strs: Option<Vec<&str>> = rows.map(|row| self.get(row)).collect();
         Self::from_strs(strs?)
     }
@@ -379,11 +379,15 @@ mod tests {
         for (values, expected) in one_of_each_type().into_iter().zip(expected) {
             let column_type = values.column_type();
             assert_eq!(
-                values.rows(1..3),
+                values.copy_rows(1..3),
                 Some(expected),
                 "{column_type:?}: rows 1..3"
             );
-            assert_eq!(values.rows(2..4), None, "{column_type:?}: past the end");
+            assert_eq!(
+                values.copy_rows(2..4),
+                None,
+                "{column_type:?}: past the end"
+            );
         }
     }
 

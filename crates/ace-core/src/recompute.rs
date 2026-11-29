@@ -101,21 +101,23 @@ fn changes_between(old: Option<&Dataset>, new: &Dataset) -> Vec<Change> {
         return vec![Change::Reset(new.clone())];
     };
     let (old_len, new_len) = (old.row_count(), new.row_count());
-    let same = old.common_prefix(new);
-    if same == old_len && same == new_len {
+    let shared = old.common_prefix(new);
+    if shared == old_len && shared == new_len {
         return Vec::new();
     }
-    // `same` is at most `new_len`, so the range is always in bounds.
-    let Some(tail) = new.rows(same..new_len) else {
+    // `shared` is at most `new_len`, so this never resets, but a reset is safer than a panic if
+    // that ever breaks.
+    let Some(tail) = new.copy_rows(shared..new_len) else {
         return vec![Change::Reset(new.clone())];
     };
-    let change = if same == old_len {
+    // `Ema::update` in ace-indicators picks its change the same way.
+    let change = if shared == old_len {
         Change::Append(tail)
-    } else if same + 1 == old_len && new_len == old_len {
+    } else if shared + 1 == old_len && new_len == old_len {
         Change::UpdateLast(tail)
     } else {
         Change::Revise {
-            rows: same..old_len,
+            rows: shared..old_len,
             with: tail,
         }
     };

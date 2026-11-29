@@ -1,6 +1,6 @@
 use super::{Ema, first_changed_row};
 use crate::test_support::{Probe, bars, closes, line, script};
-use ace_core::{Change, ConnectError, Graph, NodeId, Timestamp};
+use ace_core::{Change, ConnectError, Dataset, Graph, NodeId, Timestamp};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec;
@@ -39,6 +39,11 @@ impl EmaGraph {
         self.graph.step(Timestamp(0)).unwrap();
     }
 
+    /// The EMA's output.
+    fn output(&self) -> Option<&Dataset> {
+        self.graph.output(self.ema.output(0))
+    }
+
     /// What the EMA sent in the last step.
     fn last_sent(&self) -> Vec<Change> {
         self.seen.borrow().last().cloned().unwrap_or_default()
@@ -65,7 +70,7 @@ fn each_value_moves_part_of_the_way_to_the_next_close() {
     let mut graph = EmaGraph::new([vec![Change::Reset(closes(&[2.0, 4.0, 8.0]))]]);
     graph.step();
     assert_eq!(
-        graph.graph.output(graph.ema.output(0)),
+        graph.output(),
         Some(&line("ema", &[(1, 2.0), (2, 3.0), (3, 5.5)])),
         "starts at the first close, then moves halfway each row"
     );
@@ -240,5 +245,30 @@ fn it_needs_the_column_it_averages() {
             Err(ConnectError::Mismatch { .. })
         ),
         "bars without highs"
+    );
+}
+
+#[test]
+fn a_nan_lasts_until_it_is_replaced() {
+    let mut graph = EmaGraph::new([
+        vec![Change::Reset(closes(&[2.0, f64::NAN]))],
+        vec![Change::Append(bars(&[(3, 8.0)]))],
+        vec![Change::Revise {
+            rows: 1..2,
+            with: bars(&[(2, 4.0)]),
+        }],
+    ]);
+    graph.step();
+    graph.step();
+    let ema = crate::test_support::values(graph.output().unwrap(), "ema");
+    assert!(
+        ema[1].is_nan() && ema[2].is_nan(),
+        "NaN from row 1 on: {ema:?}"
+    );
+    graph.step();
+    assert_eq!(
+        graph.output(),
+        Some(&line("ema", &[(1, 2.0), (2, 3.0), (3, 5.5)])),
+        "the revise replaces the NaN and the rows after it"
     );
 }
