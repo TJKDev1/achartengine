@@ -3,6 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 /// A named column of values, all of one type.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,7 +118,6 @@ impl StrValues {
             let code = if let Some(&code) = code_of.get(s) {
                 code
             } else {
-                // First time we see `s`: give it the next code.
                 let code = u32::try_from(encoded.dictionary.len()).ok()?;
                 code_of.insert(s, code);
                 encoded.dictionary.push(String::from(s));
@@ -159,6 +159,41 @@ impl StrValues {
     #[must_use]
     pub fn codes(&self) -> &[u32] {
         &self.codes
+    }
+
+    /// `other`'s row codes, translated into this column's dictionary. Strings the dictionary
+    /// lacks are added to it.
+    ///
+    /// Returns `None` if the dictionary would pass `u32::MAX` strings. The strings added before
+    /// that stay in the dictionary, which is harmless because no row uses them.
+    pub(crate) fn adopt_codes(&mut self, other: &Self) -> Option<Vec<u32>> {
+        // Dictionaries hold a few hundred strings, and an edit usually brings one or two, so a
+        // linear search beats building a map.
+        let mut translated = Vec::with_capacity(other.dictionary.len());
+        for s in &other.dictionary {
+            let index = self
+                .dictionary
+                .iter()
+                .position(|d| d == s)
+                .unwrap_or_else(|| {
+                    self.dictionary.push(s.clone());
+                    self.dictionary.len() - 1
+                });
+            translated.push(u32::try_from(index).ok()?);
+        }
+        other
+            .codes
+            .iter()
+            .map(|&code| translated.get(usize::try_from(code).ok()?).copied())
+            .collect()
+    }
+
+    /// Replaces the codes in `rows` with `codes`, which must come from
+    /// [`adopt_codes`](Self::adopt_codes) on this column. Does nothing if `rows` is out of range.
+    pub(crate) fn splice_codes(&mut self, rows: Range<usize>, codes: Vec<u32>) {
+        if self.codes.get(rows.clone()).is_some() {
+            self.codes.splice(rows, codes);
+        }
     }
 }
 

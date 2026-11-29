@@ -3,6 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use core::ops::Range;
 
 use crate::column::{Column, ColumnType, ColumnValues};
 use crate::schema::{ColumnSpec, Schema};
@@ -87,6 +88,118 @@ impl Dataset {
             key: self.key().map(|column| column.values.column_type()),
         }
     }
+
+    /// Adds the rows of `rows` at the end.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`replace`](Self::replace).
+    pub fn append(&mut self, rows: &Self) -> Result<(), EditError> {
+        self.replace(self.row_count..self.row_count, rows)
+    }
+
+    /// Replaces the last row with `row`, such as a bar that is still forming.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::NotOneRow`] if `row` doesn't have exactly one row, [`EditError::NoLastRow`] if
+    /// there is no last row, and otherwise the same as [`replace`](Self::replace).
+    pub fn update_last(&mut self, row: &Self) -> Result<(), EditError> {
+        if row.row_count != 1 {
+            return Err(EditError::NotOneRow {
+                found: row.row_count,
+            });
+        }
+        let Some(last) = self.row_count.checked_sub(1) else {
+            return Err(EditError::NoLastRow);
+        };
+        self.replace(last..self.row_count, row)
+    }
+
+    /// Replaces `rows` with the rows of `with`, which may have a different number of rows.
+    ///
+    /// `with` must have the same columns in the same order, and the same key. The key has to
+    /// stay in order, so the new rows must fit between the rows on either side of `rows`. An
+    /// empty range inserts, and an empty `with` deletes.
+    ///
+    /// # Errors
+    ///
+    /// The checks run in this order, and the first failure is returned:
+    ///
+    /// 1. `rows` ends before it starts or reaches past the last row,
+    /// 2. `with` has different columns or a different key,
+    /// 3. the key would be out of order,
+    /// 4. a string column would pass `u32::MAX` distinct strings.
+    ///
+    /// On an error the rows are unchanged, though after the last check a string column's
+    /// dictionary may hold strings that no row uses.
+    pub fn replace(&mut self, rows: Range<usize>, with: &Self) -> Result<(), EditError> {
+        if rows.start > rows.end || rows.end > self.row_count {
+            return Err(EditError::RowsOutOfRange {
+                rows,
+                row_count: self.row_count,
+            });
+        }
+        if !self.has_same_columns(with) {
+            return Err(EditError::ColumnsDiffer);
+        }
+        self.check_key_fits(&rows, with)?;
+        // Encoding strings is the one step that can fail, so it runs before any column changes.
+        // Otherwise a failure could leave the columns at different lengths.
+        let mut codes = Vec::with_capacity(self.columns.len());
+        for (column, new) in self.columns.iter_mut().zip(&with.columns) {
+            codes.push(encode_strings(column, &new.values)?);
+        }
+        for ((column, new), new_codes) in self.columns.iter_mut().zip(&with.columns).zip(codes) {
+            splice(&mut column.values, rows.clone(), &new.values, new_codes);
+        }
+        self.row_count = self.row_count - rows.len() + with.row_count;
+        Ok(())
+    }
+
+    fn has_same_columns(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.columns.len() == other.columns.len()
+            && self
+                .columns
+                .iter()
+                .zip(&other.columns)
+                .all(|(mine, theirs)| {
+                    mine.name == theirs.name
+                        && mine.values.column_type() == theirs.values.column_type()
+                })
+    }
+
+    /// Checks that the key stays in order when `rows` is replaced by `with`, which has the same
+    /// columns.
+    ///
+    /// `with` is a dataset, so its own key is already in order and free of NaN. Only the two
+    /// seams, where the new rows meet the old ones, need checking.
+    fn check_key_fits(&self, rows: &Range<usize>, with: &Self) -> Result<(), EditError> {
+        let (Some(old), Some(new)) = (self.key(), with.key()) else {
+            return Ok(());
+        };
+        let seam = match (&old.values, &new.values) {
+            (ColumnValues::F64(old), ColumnValues::F64(new)) => unsorted_seam(old, rows, new),
+            (ColumnValues::I64(old), ColumnValues::I64(new)) => unsorted_seam(old, rows, new),
+            (ColumnValues::Timestamp(old), ColumnValues::Timestamp(new)) => {
+                unsorted_seam(old, rows, new)
+            }
+            // `new` checked the key's type, and `has_same_columns` that both types match.
+            (
+                ColumnValues::F64(_)
+                | ColumnValues::I64(_)
+                | ColumnValues::Timestamp(_)
+                | ColumnValues::Str(_)
+                | ColumnValues::Bool(_),
+                _,
+            ) => None,
+        };
+        match seam {
+            Some(row) => Err(EditError::KeyNotSorted { row }),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Why [`Dataset::new`] rejected its columns.
@@ -165,6 +278,133 @@ impl fmt::Display for DatasetError {
 }
 
 impl core::error::Error for DatasetError {}
+
+/// Why an edit such as [`Dataset::replace`] was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditError {
+    /// The rows to replace end before they start, or reach past the last row.
+    RowsOutOfRange {
+        /// The rows asked for.
+        rows: Range<usize>,
+        /// Number of rows in the dataset.
+        row_count: usize,
+    },
+    /// The new rows have different columns, column types or key from the dataset.
+    ColumnsDiffer,
+    /// The new rows don't fit between their neighbours, so the key would be out of order.
+    KeyNotSorted {
+        /// The first row of the edited dataset that would be smaller than the row before it.
+        row: usize,
+    },
+    /// A string column would pass `u32::MAX` distinct strings.
+    TooManyStrings {
+        /// The string column.
+        column: String,
+    },
+    /// [`Dataset::update_last`] needs exactly one row.
+    NotOneRow {
+        /// Number of rows given.
+        found: usize,
+    },
+    /// [`Dataset::update_last`] needs a last row to update.
+    NoLastRow,
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RowsOutOfRange { rows, row_count } => write!(
+                f,
+                "rows {rows:?} are out of range for a dataset of {row_count} rows"
+            ),
+            Self::ColumnsDiffer => f.write_str("the new rows have different columns"),
+            Self::KeyNotSorted { row } => {
+                write!(f, "the key would be out of order at row {row}")
+            }
+            Self::TooManyStrings { column } => {
+                write!(f, "column `{column}` would have too many distinct strings")
+            }
+            Self::NotOneRow { found } => {
+                write!(f, "updating the last row needs one row, but got {found}")
+            }
+            Self::NoLastRow => f.write_str("the dataset has no last row to update"),
+        }
+    }
+}
+
+impl core::error::Error for EditError {}
+
+/// Where the key would break if `rows` of `old` were replaced by `new`: the first row of the
+/// edited key that is smaller than the row before it.
+///
+/// Only the two seams need checking, because `old` and `new` are each sorted already.
+fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Option<usize> {
+    let before = rows.start.checked_sub(1).and_then(|row| old.get(row));
+    let after = old.get(rows.end);
+    // The rows that end up next to `before` and next to `after`. With no new rows, `before` and
+    // `after` become neighbours.
+    let after_before = new.first().or(after);
+    let before_after = new.last().or(before);
+    let start_breaks = before.zip(after_before).is_some_and(|(b, next)| b > next);
+    if start_breaks {
+        return Some(rows.start);
+    }
+    let end_breaks = before_after.zip(after).is_some_and(|(prev, a)| prev > a);
+    if end_breaks {
+        return Some(rows.start + new.len());
+    }
+    None
+}
+
+/// For a string column, the codes of `new`'s rows in `column`'s dictionary. `None` for other
+/// columns.
+fn encode_strings(column: &mut Column, new: &ColumnValues) -> Result<Option<Vec<u32>>, EditError> {
+    if let (ColumnValues::Str(old), ColumnValues::Str(new)) = (&mut column.values, new) {
+        let codes = old
+            .adopt_codes(new)
+            .ok_or_else(|| EditError::TooManyStrings {
+                column: column.name.clone(),
+            })?;
+        Ok(Some(codes))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Replaces `rows` of `values` with `new`. A string column takes `codes` from
+/// [`encode_strings`] instead of `new`'s own codes.
+///
+/// Does nothing if the types differ or `rows` is out of range; `Dataset::replace` checks both.
+fn splice(
+    values: &mut ColumnValues,
+    rows: Range<usize>,
+    new: &ColumnValues,
+    codes: Option<Vec<u32>>,
+) {
+    match (values, new) {
+        (ColumnValues::F64(old), ColumnValues::F64(new)) => splice_vec(old, rows, new),
+        (ColumnValues::I64(old), ColumnValues::I64(new)) => splice_vec(old, rows, new),
+        (ColumnValues::Timestamp(old), ColumnValues::Timestamp(new)) => splice_vec(old, rows, new),
+        (ColumnValues::Bool(old), ColumnValues::Bool(new)) => splice_vec(old, rows, new),
+        (ColumnValues::Str(old), ColumnValues::Str(_)) => {
+            old.splice_codes(rows, codes.unwrap_or_default());
+        }
+        (
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Timestamp(_)
+            | ColumnValues::Str(_)
+            | ColumnValues::Bool(_),
+            _,
+        ) => {}
+    }
+}
+
+fn splice_vec<T: Clone>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
+    if old.get(rows.clone()).is_some() {
+        old.splice(rows, new.iter().cloned());
+    }
+}
 
 fn check_unique_names(columns: &[Column]) -> Result<(), DatasetError> {
     // Datasets have a handful of columns, so comparing every pair is cheaper than a set.
@@ -528,3 +768,8 @@ mod tests {
         }
     }
 }
+
+// The tests of `append`, `update_last` and `replace` live in their own file, to keep this one
+// short.
+#[cfg(test)]
+mod edit_tests;

@@ -125,16 +125,26 @@ An input port lists only the columns it reads and the type of key it needs. Any 
 Users or shells wire graphs, and graphs save into workspaces.
 
 ### 6.3 Update protocol (D7)
-Messages a node receives on each input port:
+Messages a node receives on each input port, as `Change` values:
 
 ```
 reset(snapshot)          // full replace
 append(rows)             // new rows at the end
 update_last(row)         // last row changed (forming bar)
-revise(range, rows)      // late correction anywhere
+revise(rows, with)       // rows start..end replaced; `with` may be longer or shorter
 ```
 
-The SDK's `Recompute` adapter turns all four into "here is the full input, give me the full output", so a beginner's indicator is one function.
+The SDK's `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function.
+
+`revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
+
+The graph runs in steps. `wake(node)` asks a node to update in the next `step()`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.
+
+The graph applies the changes a node returns to its cached outputs and queues them for the nodes downstream. A node that returns no changes wakes nobody.
+
+A node waits until all its inputs are connected and have data. It gets a reset of every input, in place of the changes, when it is new, when one of its inputs was rewired, when it had to wait, and after it failed.
+
+A step reports every error it meets and keeps updating the nodes that don't depend on the one that failed. When a node's changes fail partway, the ones before the failure stay in its cache and reach its consumers, so the cache always matches what they were sent.
 
 ### 6.4 Bus
 - Request/response and pub/sub between plugins and the app.

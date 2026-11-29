@@ -1,0 +1,137 @@
+//! The four messages of the update protocol (DESIGN §6.3), which nodes send each other through
+//! the graph.
+
+use alloc::borrow::ToOwned;
+use core::ops::Range;
+
+use crate::dataset::{Dataset, EditError};
+
+/// A change to the dataset on a port.
+///
+/// The rows a change carries are themselves a [`Dataset`], so they have equal lengths and a
+/// sorted key. Every change but `Reset` must have the same columns as the dataset it edits.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Replaces the whole dataset. A port's first change is always a reset.
+    Reset(Dataset),
+    /// New rows at the end.
+    Append(Dataset),
+    /// A new version of the last row, such as a bar that is still forming. Exactly one row.
+    UpdateLast(Dataset),
+    /// A late correction: `rows` is replaced by `with`, which may have a different number of
+    /// rows.
+    Revise {
+        /// The rows to replace, counted from 0 in the dataset before the change.
+        rows: Range<usize>,
+        /// The rows that take their place.
+        with: Dataset,
+    },
+}
+
+impl Change {
+    /// Applies the change to `dataset`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Dataset::append`], [`Dataset::update_last`] and [`Dataset::replace`]. A
+    /// reset can't fail, because it replaces the columns too.
+    pub fn apply(&self, dataset: &mut Dataset) -> Result<(), EditError> {
+        match self {
+            Self::Reset(new) => {
+                // Reuses `dataset`'s allocations, where `*dataset = new.clone()` would not.
+                new.clone_into(dataset);
+                Ok(())
+            }
+            Self::Append(rows) => dataset.append(rows),
+            Self::UpdateLast(row) => dataset.update_last(row),
+            Self::Revise { rows, with } => dataset.replace(rows.clone(), with),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Change;
+    use crate::column::{Column, ColumnValues, Timestamp};
+    use crate::dataset::{Dataset, EditError};
+    use alloc::vec;
+
+    /// Bars keyed by `t`, one per `(t, close)` pair.
+    fn bars(pairs: &[(i64, f64)]) -> Dataset {
+        let times = pairs.iter().map(|&(t, _)| Timestamp(t)).collect();
+        let closes = pairs.iter().map(|&(_, close)| close).collect();
+        Dataset::new(
+            vec![
+                Column::new("t", ColumnValues::Timestamp(times)),
+                Column::new("close", ColumnValues::F64(closes)),
+            ],
+            Some("t"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn each_change_edits_the_dataset() {
+        let other_columns = Dataset::new(
+            vec![Column::new("open", ColumnValues::F64(vec![9.0]))],
+            None,
+        )
+        .unwrap();
+        let cases = [
+            (Change::Reset(other_columns.clone()), other_columns),
+            (
+                Change::Append(bars(&[(3, 3.0)])),
+                bars(&[(1, 1.0), (2, 2.0), (3, 3.0)]),
+            ),
+            (
+                Change::UpdateLast(bars(&[(2, 5.0)])),
+                bars(&[(1, 1.0), (2, 5.0)]),
+            ),
+            (
+                Change::Revise {
+                    rows: 0..1,
+                    with: bars(&[(0, 7.0), (1, 8.0)]),
+                },
+                bars(&[(0, 7.0), (1, 8.0), (2, 2.0)]),
+            ),
+        ];
+        for (change, expected) in cases {
+            let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
+            change.apply(&mut dataset).unwrap();
+            assert_eq!(dataset, expected, "{change:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_does_not_fit_leaves_the_dataset_alone() {
+        let cases = [
+            (
+                Change::Append(bars(&[(0, 3.0)])),
+                EditError::KeyNotSorted { row: 2 },
+            ),
+            (
+                Change::UpdateLast(bars(&[])),
+                EditError::NotOneRow { found: 0 },
+            ),
+            (
+                Change::Revise {
+                    rows: 1..3,
+                    with: bars(&[]),
+                },
+                EditError::RowsOutOfRange {
+                    rows: 1..3,
+                    row_count: 2,
+                },
+            ),
+        ];
+        for (change, error) in cases {
+            let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
+            assert_eq!(change.apply(&mut dataset), Err(error), "{change:?}");
+            assert_eq!(
+                dataset,
+                bars(&[(1, 1.0), (2, 2.0)]),
+                "{change:?}: unchanged"
+            );
+        }
+    }
+}

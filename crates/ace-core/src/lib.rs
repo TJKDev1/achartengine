@@ -11,14 +11,18 @@
 
 extern crate alloc;
 
+mod change;
 mod column;
 mod dataset;
 mod graph;
 mod schema;
 
+pub use change::Change;
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
-pub use dataset::{Dataset, DatasetError};
-pub use graph::{ConnectError, Graph, InputPort, Node, NodeError, NodeId, OutputPort, RunError};
+pub use dataset::{Dataset, DatasetError, EditError};
+pub use graph::{
+    ConnectError, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort, RunError,
+};
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
 
 /// Version of this crate, as set in `Cargo.toml`.
