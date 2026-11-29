@@ -5,9 +5,8 @@
 //! time-keyed dataset, a [`TimeScale`](ace_core::TimeScale) for x, and a [`ValueScale`] for y,
 //! so prices can be on a linear or a log scale.
 //!
-//! The series are plain functions rather than graph nodes, because graph ports carry datasets
-//! and a series' output is a draw list. They draw only the rows inside the time scale's domain,
-//! plus one row on each side so that a line leaving the view still reaches its edge.
+//! The series are plain functions because graph ports carry datasets, and a series' output is a
+//! draw list. They draw only the rows in the time scale's domain and one row past each end.
 //!
 //! Like `ace-indicators`, they are native code until the plugin SDK can build them as plugins.
 //! The crate is `no_std` + `alloc` under the same rules as `ace-core` (ADR 0002).
@@ -25,7 +24,7 @@ mod line;
 mod rows;
 
 pub use candles::{CandleStyle, candles};
-pub use line::{LineStyle, line};
+pub use line::line;
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.
 pub trait ValueScale {
@@ -33,6 +32,8 @@ pub trait ValueScale {
     fn pixel_of(&self, value: f64) -> f64;
 }
 
+// `Self::pixel_of` below calls the scale's own method, not this trait's: Rust picks a type's
+// inherent methods over trait methods of the same name.
 impl ValueScale for LinearScale {
     fn pixel_of(&self, value: f64) -> f64 {
         Self::pixel_of(self, value)

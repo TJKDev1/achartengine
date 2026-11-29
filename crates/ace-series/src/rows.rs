@@ -1,5 +1,4 @@
-//! What both series need from a dataset: its time key, its `f64` columns, the rows in view, and
-//! pixel positions as `f32`.
+//! Reading a dataset for a series: its time key, its `f64` columns and the rows in view.
 
 use ace_core::{ColumnValues, Dataset, TimeScale, Timestamp};
 use alloc::string::String;
@@ -8,7 +7,7 @@ use core::ops::Range;
 use crate::SeriesError;
 
 /// The time key of `dataset`.
-pub(crate) fn times(dataset: &Dataset) -> Result<&[Timestamp], SeriesError> {
+pub(crate) fn time_key(dataset: &Dataset) -> Result<&[Timestamp], SeriesError> {
     match dataset.key().map(|key| &key.values) {
         Some(ColumnValues::Timestamp(times)) => Ok(times),
         Some(
@@ -46,18 +45,18 @@ pub(crate) fn visible(times: &[Timestamp], x: &TimeScale) -> Range<usize> {
     start.saturating_sub(1)..end.saturating_add(1).min(times.len())
 }
 
-/// A pixel position as the `f32` that draw commands take.
+/// Narrows a pixel position from the `f64` of the scales to the `f32` of draw commands.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions are far inside f32's range, and rounding to f32 is the point"
 )]
-pub(crate) const fn pixel(position: f64) -> f32 {
+pub(crate) const fn to_f32(position: f64) -> f32 {
     position as f32
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{f64_column, times, visible};
+    use super::{f64_column, time_key, visible};
     use crate::SeriesError;
     use crate::test_support::{bars, time_scale};
     use ace_core::{Column, ColumnValues, Dataset, Timestamp};
@@ -94,7 +93,7 @@ mod tests {
     #[test]
     fn columns_are_found_by_type() {
         let bars = bars(&[(1, [1.0, 2.0, 0.5, 1.5])]);
-        assert_eq!(times(&bars), Ok(&[Timestamp(1)][..]), "the time key");
+        assert_eq!(time_key(&bars), Ok(&[Timestamp(1)][..]), "the time key");
         assert_eq!(f64_column(&bars, "close"), Ok(&[1.5][..]), "an f64 column");
         assert_eq!(
             f64_column(&bars, "time"),
@@ -111,12 +110,16 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(times(&unkeyed), Err(SeriesError::NoTimeKey), "no key");
+        assert_eq!(time_key(&unkeyed), Err(SeriesError::NoTimeKey), "no key");
         let counted = Dataset::new(
             vec![Column::new("n", ColumnValues::I64(vec![1]))],
             Some("n"),
         )
         .unwrap();
-        assert_eq!(times(&counted), Err(SeriesError::NoTimeKey), "an i64 key");
+        assert_eq!(
+            time_key(&counted),
+            Err(SeriesError::NoTimeKey),
+            "an i64 key"
+        );
     }
 }

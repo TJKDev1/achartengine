@@ -7,9 +7,9 @@
 //! These are the primitives candles and lines need. Circles, images, clips, transforms and
 //! layer groups from DESIGN §4.2 get added when something draws them.
 //!
-//! Positions are `f32`, which is what GPUs take and holds a pixel position to well under a
-//! hundredth of a pixel on any screen. The scales work in `f64`, and the series round to `f32`
-//! when they emit commands.
+//! Positions are `f32`, which GPUs take directly and which resolves a pixel position to well
+//! under a hundredth of a pixel on any screen. The scales work in `f64`, and the series round
+//! to `f32` when they emit commands.
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `ace-core` (ADR 0002), so the core
 //! and plugins can build draw lists anywhere.
@@ -80,14 +80,15 @@ impl Point {
     }
 }
 
-/// A rectangle given by its top-left corner and its size, in pixels.
+/// A rectangle given by its top-left corner and its size, in pixels. A rectangle with no width
+/// or height draws nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     /// Pixels from the left edge to the rectangle's left side.
     pub x: f32,
     /// Pixels from the top edge to the rectangle's top side.
     pub y: f32,
-    /// The width. A rectangle with no width or height draws nothing.
+    /// The width.
     pub width: f32,
     /// The height.
     pub height: f32,

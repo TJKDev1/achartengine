@@ -4,17 +4,14 @@ use ace_core::{Dataset, TimeScale};
 use ace_draw::{Command, Point, Stroke};
 use alloc::vec::Vec;
 
-use crate::rows::{f64_column, pixel, times, visible};
+use crate::rows::{f64_column, time_key, to_f32, visible};
 use crate::{SeriesError, ValueScale};
-
-/// How a line looks.
-pub type LineStyle = Stroke;
 
 /// Draws the `f64` column `column` of `dataset` as a line, one point per row.
 ///
-/// A value that is NaN or infinite, or whose pixel position is, breaks the line, so each run of
-/// drawable values becomes its own [`Command::Polyline`]. On a log scale, values of 0 or below
-/// break it too. A run of one value has no line to draw and is left out.
+/// A value whose pixel position is NaN or infinite breaks the line, so each run of drawable
+/// values becomes its own [`Command::Polyline`]. NaN and infinite values break it, and so do
+/// values of 0 or below on a log scale. A run of one value has no line to draw and is left out.
 ///
 /// # Errors
 ///
@@ -25,47 +22,45 @@ pub fn line(
     column: &str,
     x: &TimeScale,
     y: &impl ValueScale,
-    style: LineStyle,
+    stroke: Stroke,
 ) -> Result<Vec<Command>, SeriesError> {
-    let times = times(dataset)?;
+    let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
     let rows = visible(times, x);
-    let (Some(times), Some(values)) = (times.get(rows.clone()), values.get(rows)) else {
-        return Ok(Vec::new());
-    };
-    let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut commands = Vec::new();
     let mut run = Vec::new();
-    for (&time, &value) in times.iter().zip(values) {
-        let point = Point::new(pixel(x.pixel_of(time)), pixel(y.pixel_of(value)));
+    for (&time, &value) in times.iter().zip(values).take(rows.end).skip(rows.start) {
+        let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
         if point.x.is_finite() && point.y.is_finite() {
             run.push(point);
         } else {
-            runs.push(core::mem::take(&mut run));
+            end_run(&mut commands, &mut run, stroke);
         }
     }
-    runs.push(run);
-    Ok(runs
-        .into_iter()
-        .filter(|points| points.len() >= 2)
-        .map(|points| Command::Polyline {
-            stroke: style,
-            points,
-        })
-        .collect())
+    end_run(&mut commands, &mut run, stroke);
+    Ok(commands)
+}
+
+/// Adds `run` to `commands` as a polyline if it has at least two points, and empties it.
+fn end_run(commands: &mut Vec<Command>, run: &mut Vec<Point>, stroke: Stroke) {
+    let points = core::mem::take(run);
+    if points.len() >= 2 {
+        commands.push(Command::Polyline { stroke, points });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LineStyle, line};
+    use super::line;
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
     use ace_core::{LogScale, Span};
-    use ace_draw::{Color, Command, Point};
+    use ace_draw::{Color, Command, Point, Stroke};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
-    const STYLE: LineStyle = LineStyle {
+    const STYLE: Stroke = Stroke {
         color: Color::rgb(0, 0, 255),
         width: 2.0,
     };
