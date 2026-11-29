@@ -957,7 +957,14 @@ fn a_node_must_answer_resets_with_resets() {
         "the first port's reset went through"
     );
 
-    // Not woken by the test: the graph woke it, because its first port changed.
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        starting_over.borrow().len(),
+        1,
+        "a node that fails while starting over isn't woken again"
+    );
+
+    graph.wake(source);
     graph.step(NOW).unwrap();
     assert_eq!(
         close_values(graph.output(source.output(1))),

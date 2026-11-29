@@ -378,8 +378,9 @@ impl Graph {
     /// consumers get those same changes, so every cached dataset matches what was sent
     /// downstream. A node with several outputs can be left with some ports changed and others
     /// not, so a node that published any change before failing is woken for the next step,
-    /// where it gets resets and can set every output right. A node that failed before changing
-    /// anything waits until an input changes or the host wakes it.
+    /// where it gets resets and can set every output right. That happens once: a node that
+    /// fails while starting over, or before changing anything, waits until an input changes or
+    /// the host wakes it.
     pub fn step(&mut self, now: Timestamp) -> Result<(), Vec<RunError>> {
         self.run_step(now, None)
     }
@@ -484,7 +485,9 @@ impl Graph {
             }
             if let Err(failure) = published {
                 self.wait_for_reset(id);
-                if failure.published_some {
+                // Not when it was already starting over: a node that always fails the same way
+                // would otherwise run, and reset its consumers, in every step.
+                if failure.published_some && !given_resets {
                     self.wake(id);
                 }
                 errors.push(failure.error);
