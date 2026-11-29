@@ -7,16 +7,13 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 /// Bars keyed by `t`. `close` is `t + 0.5`, so each row's values show which time it came from.
-fn bars(times: &[i64]) -> Dataset {
-    let closes = times
-        .iter()
-        .map(|&t| f64::from(i32::try_from(t).unwrap()) + 0.5)
-        .collect();
+fn bars(times: &[i32]) -> Dataset {
+    let closes = times.iter().map(|&t| f64::from(t) + 0.5).collect();
     Dataset::new(
         vec![
             Column::new(
                 "t",
-                ColumnValues::Timestamp(times.iter().copied().map(Timestamp).collect()),
+                ColumnValues::Timestamp(times.iter().map(|&t| Timestamp(t.into())).collect()),
             ),
             Column::new("close", ColumnValues::F64(closes)),
         ],
@@ -46,7 +43,7 @@ fn update_last_needs_one_row_and_a_last_row() {
     let cases = [
         (bars(&[1]), bars(&[]), EditError::NotOneRow { found: 0 }),
         (bars(&[1]), bars(&[2, 3]), EditError::NotOneRow { found: 2 }),
-        (bars(&[]), bars(&[2]), EditError::Empty),
+        (bars(&[]), bars(&[2]), EditError::NoLastRow),
     ];
     for (mut dataset, row, error) in cases {
         let before = dataset.clone();
@@ -57,25 +54,28 @@ fn update_last_needs_one_row_and_a_last_row() {
 
 #[test]
 fn replace_takes_any_number_of_rows_anywhere() {
-    // (rows, with, expected)
-    let cases: [(Range<usize>, &[i64], &[i64]); 7] = [
-        (1..2, &[2, 2, 3], &[1, 2, 2, 3, 3, 4]),
-        (1..3, &[], &[1, 4]),
-        (0..0, &[0], &[0, 1, 2, 3, 4]),
-        (2..2, &[2, 3], &[1, 2, 2, 3, 3, 4]),
-        (4..4, &[5, 6], &[1, 2, 3, 4, 5, 6]),
-        (0..4, &[7], &[7]),
-        (0..4, &[], &[]),
+    /// A label, the rows to replace, the new rows and the expected dataset.
+    type Case = (&'static str, Range<usize>, &'static [i32], &'static [i32]);
+    // Each case edits [1, 2, 3, 4].
+    let cases: [Case; 7] = [
+        (
+            "grow one row into three",
+            1..2,
+            &[2, 2, 3],
+            &[1, 2, 2, 3, 3, 4],
+        ),
+        ("delete two", 1..3, &[], &[1, 4]),
+        ("insert at the start", 0..0, &[0], &[0, 1, 2, 3, 4]),
+        ("insert in the middle", 2..2, &[2, 3], &[1, 2, 2, 3, 3, 4]),
+        ("insert at the end", 4..4, &[5, 6], &[1, 2, 3, 4, 5, 6]),
+        ("replace everything", 0..4, &[7], &[7]),
+        ("clear", 0..4, &[], &[]),
     ];
-    for (rows, with, expected) in cases {
+    for (case, rows, with, expected) in cases {
         let mut dataset = bars(&[1, 2, 3, 4]);
-        dataset.replace(rows.clone(), &bars(with)).unwrap();
-        assert_eq!(dataset, bars(expected), "{rows:?} with {with:?}");
-        assert_eq!(
-            dataset.row_count(),
-            expected.len(),
-            "{rows:?} with {with:?}: row count"
-        );
+        dataset.replace(rows, &bars(with)).unwrap();
+        assert_eq!(dataset, bars(expected), "{case}");
+        assert_eq!(dataset.row_count(), expected.len(), "{case}: row count");
     }
 }
 
@@ -139,22 +139,21 @@ fn new_rows_must_have_the_same_columns_and_key() {
 
 #[test]
 fn new_rows_must_fit_between_their_neighbours() {
-    // (rows, with, first row out of order). In the first case 1..2 of [1, 2, 3, 4] becomes
-    // [1, 4], giving [1, 1, 4, 3, 4], so row 3 is smaller than the row before it.
-    let cases: [(Range<usize>, &[i64], usize); 4] = [
-        (1..2, &[1, 4], 3),
-        (1..2, &[0], 1),
-        (4..4, &[3], 4),
-        (0..0, &[5], 1),
+    // Each case edits [1, 2, 3, 4], and gives the first row that would be out of order.
+    let cases: [(&str, Range<usize>, &[i32], usize); 4] = [
+        ("too big for the row after", 1..2, &[1, 4], 3),
+        ("too small for the row before", 1..2, &[0], 1),
+        ("appended too small", 4..4, &[3], 4),
+        ("inserted at the start too big", 0..0, &[5], 1),
     ];
-    for (rows, with, row) in cases {
+    for (case, rows, with, row) in cases {
         let mut dataset = bars(&[1, 2, 3, 4]);
         assert_eq!(
-            dataset.replace(rows.clone(), &bars(with)),
+            dataset.replace(rows, &bars(with)),
             Err(EditError::KeyNotSorted { row }),
-            "{rows:?} with {with:?}"
+            "{case}"
         );
-        assert_eq!(dataset, bars(&[1, 2, 3, 4]), "{rows:?}: unchanged");
+        assert_eq!(dataset, bars(&[1, 2, 3, 4]), "{case}: unchanged");
     }
 }
 
@@ -247,7 +246,10 @@ fn error_messages() {
             EditError::NotOneRow { found: 2 },
             "updating the last row needs one row, but got 2",
         ),
-        (EditError::Empty, "the dataset has no last row to update"),
+        (
+            EditError::NoLastRow,
+            "the dataset has no last row to update",
+        ),
     ];
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");

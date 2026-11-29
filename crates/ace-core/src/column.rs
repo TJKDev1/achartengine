@@ -118,7 +118,6 @@ impl StrValues {
             let code = if let Some(&code) = code_of.get(s) {
                 code
             } else {
-                // First time we see `s`: give it the next code.
                 let code = u32::try_from(encoded.dictionary.len()).ok()?;
                 code_of.insert(s, code);
                 encoded.dictionary.push(String::from(s));
@@ -167,7 +166,7 @@ impl StrValues {
     ///
     /// Returns `None` if the dictionary would pass `u32::MAX` strings. The strings added before
     /// that stay in the dictionary, which is harmless because no row uses them.
-    pub(crate) fn codes_for(&mut self, other: &Self) -> Option<Vec<u32>> {
+    pub(crate) fn adopt_codes(&mut self, other: &Self) -> Option<Vec<u32>> {
         // Dictionaries hold a few hundred strings, and an edit usually brings one or two, so a
         // linear search beats building a map.
         let mut translated = Vec::with_capacity(other.dictionary.len());
@@ -190,7 +189,7 @@ impl StrValues {
     }
 
     /// Replaces the codes in `rows` with `codes`, which must come from
-    /// [`codes_for`](Self::codes_for) on this column. Does nothing if `rows` is out of range.
+    /// [`adopt_codes`](Self::adopt_codes) on this column. Does nothing if `rows` is out of range.
     pub(crate) fn splice_codes(&mut self, rows: Range<usize>, codes: Vec<u32>) {
         if self.codes.get(rows.clone()).is_some() {
             self.codes.splice(rows, codes);

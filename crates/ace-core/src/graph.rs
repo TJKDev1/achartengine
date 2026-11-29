@@ -38,7 +38,8 @@ pub trait Node: fmt::Debug {
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
     /// failed its last update, and when it had to wait for an input. It should answer with a
-    /// reset on every output.
+    /// reset on every output. The graph doesn't check this: changes that fit the old output
+    /// are applied to it.
     ///
     /// # Errors
     ///
@@ -130,9 +131,8 @@ impl fmt::Display for InputPort {
 /// Each input port takes at most one connection. An output port can feed any number of inputs.
 #[derive(Debug, Default)]
 pub struct Graph {
-    // These four run in parallel: entry `i` of each belongs to node `i`. `outputs` and `inboxes`
-    // are kept apart from `nodes` so `step` can lend one node out mutably while reading the
-    // others' outputs.
+    // These four run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added.
     nodes: Vec<Box<dyn Node>>,
     /// Each node's schemas and connections.
@@ -212,8 +212,7 @@ impl Graph {
             consumers.push(to);
         }
         if let Some(inbox) = self.inboxes.get_mut(to.node.0) {
-            inbox.woken = true;
-            inbox.needs_reset = true;
+            inbox.rewired();
         }
         Ok(())
     }
@@ -297,27 +296,31 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// Every node that failed, in the order they ran. One failure doesn't stop the others. A
-    /// failed node's outputs keep the changes it returned before the bad one, and its consumers
-    /// get those same changes, so every cached dataset stays consistent with what was sent
+    /// Every node that failed, in the order they ran. One failure doesn't stop the others.
+    ///
+    /// A failed node's outputs keep the changes it returned before the bad one, and its
+    /// consumers get those same changes, so every cached dataset matches what was sent
     /// downstream. A node with several outputs can be left with some ports changed and others
-    /// not, until the reset it gets on its next update.
+    /// not. It stays that way until the node updates again, which the graph doesn't schedule:
+    /// it happens when an input changes or the host wakes the node.
     pub fn step(&mut self) -> Result<(), Vec<RunError>> {
         let mut errors = Vec::new();
         for id in self.order() {
             if !self.inboxes.get(id.0).is_some_and(Inbox::is_due) {
                 continue;
             }
-            let Some(result) = self.update_node(id) else {
-                // An input is unconnected or has no data yet: wait, and take a reset later.
-                self.start_over(id);
-                continue;
+            let result = match self.update_node(id) {
+                Update::Waiting => {
+                    self.wait_for_reset(id);
+                    continue;
+                }
+                Update::Ran(result) => result,
             };
             let published = result
                 .map_err(|error| RunError::Node { node: id, error })
                 .and_then(|produced| self.publish(id, produced));
             if let Err(error) = published {
-                self.start_over(id);
+                self.wait_for_reset(id);
                 errors.push(error);
             }
         }
@@ -337,21 +340,26 @@ impl Graph {
     }
 
     /// Calls node `id`'s [`Node::update`] with the changes queued on its inputs, or resets if
-    /// it needs them.
-    ///
-    /// `None`, without calling the node, if an input has nothing to read yet.
-    fn update_node(&mut self, id: NodeId) -> Option<Result<Vec<Vec<Change>>, NodeError>> {
+    /// it needs them. Doesn't call the node if an input has nothing to read yet.
+    fn update_node(&mut self, id: NodeId) -> Update {
         let Self {
             nodes,
             ports,
             outputs,
             inboxes,
         } = self;
-        let datasets = input_datasets(ports.get(id.0)?, outputs)?;
-        let (node, inbox) = (nodes.get_mut(id.0)?, inboxes.get_mut(id.0)?);
+        let Some(datasets) = ports
+            .get(id.0)
+            .and_then(|ports| input_datasets(ports, outputs))
+        else {
+            return Update::Waiting;
+        };
+        let (Some(node), Some(inbox)) = (nodes.get_mut(id.0), inboxes.get_mut(id.0)) else {
+            return Update::Waiting;
+        };
         // Drained even when resets replace them, so stale changes can't reach a later update.
         let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
-        let changes = if inbox.needs_reset {
+        let sent = if inbox.needs_reset {
             datasets
                 .iter()
                 .map(|&dataset| vec![Change::Reset(dataset.clone())])
@@ -363,10 +371,13 @@ impl Graph {
         inbox.needs_reset = false;
         let inputs: Vec<Input<'_>> = datasets
             .iter()
-            .zip(&changes)
-            .map(|(&dataset, changes)| Input { dataset, changes })
+            .zip(&sent)
+            .map(|(&dataset, port_changes)| Input {
+                dataset,
+                changes: port_changes,
+            })
             .collect();
-        Some(node.update(&inputs))
+        Update::Ran(node.update(&inputs))
     }
 
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
@@ -442,9 +453,10 @@ impl Graph {
         }
     }
 
-    fn start_over(&mut self, id: NodeId) {
+    /// Drops what node `id` has queued, and gives it resets on its next update.
+    fn wait_for_reset(&mut self, id: NodeId) {
         if let Some(inbox) = self.inboxes.get_mut(id.0) {
-            inbox.start_over();
+            inbox.wait_for_reset();
         }
     }
 
@@ -654,15 +666,29 @@ impl Inbox {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
     }
 
+    /// For a node whose input was just connected: it updates in the next step, with resets.
+    fn rewired(&mut self) {
+        self.woken = true;
+        self.needs_reset = true;
+    }
+
     /// Drops the queued changes and asks for resets instead, for a node that couldn't use
     /// them. The node isn't due again until new changes arrive or it is woken.
-    fn start_over(&mut self) {
+    fn wait_for_reset(&mut self) {
         for changes in &mut self.changes {
             changes.clear();
         }
         self.woken = false;
         self.needs_reset = true;
     }
+}
+
+/// What happened when the graph tried to update a node.
+enum Update {
+    /// An input is unconnected or has no data yet, so the node wasn't called.
+    Waiting,
+    /// The node ran and returned this.
+    Ran(Result<Vec<Vec<Change>>, NodeError>),
 }
 
 /// The datasets feeding a node, one per input port in port order. `None` if a port is

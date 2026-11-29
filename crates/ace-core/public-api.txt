@@ -154,9 +154,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for ace_core::DatasetError
 impl core::panic::unwind_safe::UnwindSafe for ace_core::DatasetError
 pub enum ace_core::EditError
 pub ace_core::EditError::ColumnsDiffer
-pub ace_core::EditError::Empty
 pub ace_core::EditError::KeyNotSorted
 pub ace_core::EditError::KeyNotSorted::row: usize
+pub ace_core::EditError::NoLastRow
 pub ace_core::EditError::NotOneRow
 pub ace_core::EditError::NotOneRow::found: usize
 pub ace_core::EditError::RowsOutOfRange

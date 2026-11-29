@@ -8,8 +8,8 @@ use crate::dataset::{Dataset, EditError};
 
 /// A change to the dataset on a port.
 ///
-/// The new rows are themselves a dataset, with the same columns as the one they change, so they
-/// carry the same guarantees: equal lengths and a sorted key.
+/// The rows a change carries are themselves a [`Dataset`], so they have equal lengths and a
+/// sorted key. Every change but `Reset` must have the same columns as the dataset it edits.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// Replaces the whole dataset. A port's first change is always a reset.

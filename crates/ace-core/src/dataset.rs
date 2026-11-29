@@ -102,7 +102,7 @@ impl Dataset {
     ///
     /// # Errors
     ///
-    /// [`EditError::NotOneRow`] if `row` doesn't have exactly one row, [`EditError::Empty`] if
+    /// [`EditError::NotOneRow`] if `row` doesn't have exactly one row, [`EditError::NoLastRow`] if
     /// there is no last row, and otherwise the same as [`replace`](Self::replace).
     pub fn update_last(&mut self, row: &Self) -> Result<(), EditError> {
         if row.row_count != 1 {
@@ -111,7 +111,7 @@ impl Dataset {
             });
         }
         let Some(last) = self.row_count.checked_sub(1) else {
-            return Err(EditError::Empty);
+            return Err(EditError::NoLastRow);
         };
         self.replace(last..self.row_count, row)
     }
@@ -150,8 +150,8 @@ impl Dataset {
         for (column, new) in self.columns.iter_mut().zip(&with.columns) {
             codes.push(encode_strings(column, &new.values)?);
         }
-        for ((column, new), codes) in self.columns.iter_mut().zip(&with.columns).zip(codes) {
-            splice(&mut column.values, rows.clone(), &new.values, codes);
+        for ((column, new), new_codes) in self.columns.iter_mut().zip(&with.columns).zip(codes) {
+            splice(&mut column.values, rows.clone(), &new.values, new_codes);
         }
         self.row_count = self.row_count - rows.len() + with.row_count;
         Ok(())
@@ -307,7 +307,7 @@ pub enum EditError {
         found: usize,
     },
     /// [`Dataset::update_last`] needs a last row to update.
-    Empty,
+    NoLastRow,
 }
 
 impl fmt::Display for EditError {
@@ -327,28 +327,30 @@ impl fmt::Display for EditError {
             Self::NotOneRow { found } => {
                 write!(f, "updating the last row needs one row, but got {found}")
             }
-            Self::Empty => f.write_str("the dataset has no last row to update"),
+            Self::NoLastRow => f.write_str("the dataset has no last row to update"),
         }
     }
 }
 
 impl core::error::Error for EditError {}
 
-/// When `rows` of `old` is replaced by `new`, the first row of the edited key that is smaller
-/// than the row before it, if any.
+/// Where the key would break if `rows` of `old` were replaced by `new`: the first row of the
+/// edited key that is smaller than the row before it.
+///
+/// Only the two seams need checking, because `old` and `new` are each sorted already.
 fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Option<usize> {
     let before = rows.start.checked_sub(1).and_then(|row| old.get(row));
     let after = old.get(rows.end);
-    // With no new rows, the rows on either side of the gap become neighbours.
-    let first = new.first().or(after);
-    let last = new.last().or(before);
-    if before
-        .zip(first)
-        .is_some_and(|(before, first)| before > first)
-    {
+    // The rows that end up next to `before` and next to `after`. With no new rows, `before` and
+    // `after` become neighbours.
+    let after_before = new.first().or(after);
+    let before_after = new.last().or(before);
+    let start_breaks = before.zip(after_before).is_some_and(|(b, next)| b > next);
+    if start_breaks {
         return Some(rows.start);
     }
-    if last.zip(after).is_some_and(|(last, after)| last > after) {
+    let end_breaks = before_after.zip(after).is_some_and(|(prev, a)| prev > a);
+    if end_breaks {
         return Some(rows.start + new.len());
     }
     None
@@ -359,7 +361,7 @@ fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Op
 fn encode_strings(column: &mut Column, new: &ColumnValues) -> Result<Option<Vec<u32>>, EditError> {
     if let (ColumnValues::Str(old), ColumnValues::Str(new)) = (&mut column.values, new) {
         let codes = old
-            .codes_for(new)
+            .adopt_codes(new)
             .ok_or_else(|| EditError::TooManyStrings {
                 column: column.name.clone(),
             })?;

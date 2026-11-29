@@ -53,14 +53,14 @@ fn bar(t: i64, close: f64) -> Dataset {
     bars_at(&[Timestamp(t)], &[close])
 }
 
-fn times(dataset: &Dataset) -> &[Timestamp] {
+fn time_column(dataset: &Dataset) -> &[Timestamp] {
     match dataset.column("t").map(|c| &c.values) {
         Some(ColumnValues::Timestamp(values)) => values,
         other => panic!("expected a t column, got {other:?}"),
     }
 }
 
-fn closes(dataset: &Dataset) -> &[f64] {
+fn close_column(dataset: &Dataset) -> &[f64] {
     match dataset.column("close").map(|c| &c.values) {
         Some(ColumnValues::F64(values)) => values,
         other => panic!("expected a close column, got {other:?}"),
@@ -68,7 +68,7 @@ fn closes(dataset: &Dataset) -> &[f64] {
 }
 
 fn close_values(dataset: Option<&Dataset>) -> Vec<f64> {
-    closes(dataset.expect("an output")).to_vec()
+    close_column(dataset.expect("an output")).to_vec()
 }
 
 /// A source that sends its next batch of changes each time it updates, and nothing once they
@@ -99,8 +99,8 @@ struct Scale(f64);
 
 impl Scale {
     fn scaled(&self, dataset: &Dataset) -> Dataset {
-        let closes: Vec<f64> = closes(dataset).iter().map(|c| c * self.0).collect();
-        bars_at(times(dataset), &closes)
+        let closes: Vec<f64> = close_column(dataset).iter().map(|c| c * self.0).collect();
+        bars_at(time_column(dataset), &closes)
     }
 }
 
@@ -146,8 +146,14 @@ impl RunningSum {
         let mut first = len;
         for change in changes {
             match change {
-                Change::Reset(rows) => (first, len) = (0, rows.row_count()),
-                Change::Append(rows) => (first, len) = (first.min(len), len + rows.row_count()),
+                Change::Reset(rows) => {
+                    first = 0;
+                    len = rows.row_count();
+                }
+                Change::Append(rows) => {
+                    first = first.min(len);
+                    len += rows.row_count();
+                }
                 Change::UpdateLast(_) => first = first.min(len - 1),
                 Change::Revise { rows, with } => {
                     first = first.min(rows.start);
@@ -175,11 +181,11 @@ impl Node for RunningSum {
         let old_len = self.totals.len();
         self.totals.truncate(first);
         let mut total = self.totals.last().copied().unwrap_or(0.0);
-        for close in &closes(input.dataset)[first..] {
+        for close in &close_column(input.dataset)[first..] {
             total += close;
             self.totals.push(total);
         }
-        let with = bars_at(&times(input.dataset)[first..], &self.totals[first..]);
+        let with = bars_at(&time_column(input.dataset)[first..], &self.totals[first..]);
         let change = if reset {
             Change::Reset(with)
         } else if first == old_len {
@@ -210,13 +216,13 @@ impl Node for Difference {
         let [left, right] = inputs else {
             panic!("Difference has two inputs, got {}", inputs.len());
         };
-        let difference: Vec<f64> = closes(left.dataset)
+        let difference: Vec<f64> = close_column(left.dataset)
             .iter()
-            .zip(closes(right.dataset))
+            .zip(close_column(right.dataset))
             .map(|(l, r)| l - r)
             .collect();
         Ok(vec![vec![Change::Reset(bars_at(
-            times(left.dataset),
+            time_column(left.dataset),
             &difference,
         ))]])
     }
@@ -370,8 +376,8 @@ fn a_chain_streams_each_change_to_the_end() {
         );
     }
 
-    // The check #51 asks for. `random_edits_stream_the_same_as_one_reset` repeats it on
-    // random data.
+    // Streaming must match one reset of the final data (the acceptance check in #51).
+    // `random_edits_stream_the_same_as_one_reset` repeats it on random data.
     let streamed = graph.output(source.output(0)).unwrap();
     let one_reset = script([vec![Change::Reset(streamed.clone())]]);
     let (mut reset_graph, _, reset_sum) = doubled_running_sum(one_reset);
@@ -387,12 +393,12 @@ fn a_chain_streams_each_change_to_the_end() {
 struct Rng(u64);
 
 impl Rng {
-    /// A number in `0..below`.
-    fn below(&mut self, below: usize) -> usize {
+    /// A number in `0..limit`.
+    fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
-        usize::try_from(self.0 % u64::try_from(below).unwrap()).unwrap()
+        usize::try_from(self.0 % u64::try_from(limit).unwrap()).unwrap()
     }
 
     fn close(&mut self) -> f64 {
@@ -405,7 +411,7 @@ impl Rng {
 
     /// A valid change to `current`, keeping its key in order.
     fn change(&mut self, current: &Dataset) -> Change {
-        let times = times(current);
+        let times = time_column(current);
         match (self.below(3), times.last()) {
             (0, Some(&last)) => Change::UpdateLast(bars_at(&[last], &[self.close()])),
             (1, _) => {
@@ -424,6 +430,7 @@ impl Rng {
                     with: bars_at(&vec![t; count], &closes),
                 }
             }
+            // Also covers (0, None): an empty dataset has no last row to update, so append.
             _ => {
                 let last = times.last().map_or(0, |t| t.0);
                 Change::Append(bar(last + self.timestamp(3), self.close()))
@@ -740,8 +747,8 @@ fn a_failed_node_starts_over_with_a_reset() {
 
 #[test]
 fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
-    let times_only = Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)]));
-    let times_only = Dataset::new(vec![times_only], Some("t")).unwrap();
+    let t_column = Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)]));
+    let times_only = Dataset::new(vec![t_column], Some("t")).unwrap();
     let id = NodeId(1);
     let cases = [
         (
@@ -1023,7 +1030,7 @@ fn run_error_messages() {
         (
             RunError::Edit {
                 output: node.output(0),
-                error: EditError::Empty,
+                error: EditError::NoLastRow,
             },
             "output 0 of node 2 can't take the change: the dataset has no last row to update",
         ),
