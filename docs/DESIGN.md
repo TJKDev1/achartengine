@@ -268,6 +268,7 @@ crates/
   ace-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   ace-py/              PyO3 bindings
   ace-sdk/             Rust plugin SDK (Recompute adapter, macros)
+  ace-sources/         first-party sources as native nodes until the SDK exists (T1)
 abi/                   plugin message schemas (versioned)
 plugins/               first-party plugins (T1–T10)
 app/                   reference app
