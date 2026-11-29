@@ -157,7 +157,42 @@ impl Dataset {
         Ok(())
     }
 
-    fn has_same_columns(&self, other: &Self) -> bool {
+    /// The rows in `rows` as a dataset of their own, or `None` if `rows` is out of range.
+    pub(crate) fn rows(&self, rows: Range<usize>) -> Option<Self> {
+        if rows.start > rows.end || rows.end > self.row_count {
+            return None;
+        }
+        let columns = self
+            .columns
+            .iter()
+            .map(|column| {
+                let values = column.values.rows(rows.clone())?;
+                Some(Column::new(column.name.clone(), values))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        // A run of rows from a sorted key is still sorted, so the checks of `new` still hold.
+        Some(Self {
+            columns,
+            key: self.key,
+            row_count: rows.len(),
+        })
+    }
+
+    /// How many rows at the start `self` and `other` share, or 0 if their columns or key
+    /// differ. Floats match when their bits do.
+    pub(crate) fn common_prefix(&self, other: &Self) -> usize {
+        if !self.has_same_columns(other) {
+            return 0;
+        }
+        self.columns
+            .iter()
+            .zip(&other.columns)
+            .map(|(mine, theirs)| mine.values.common_prefix(&theirs.values))
+            .min()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn has_same_columns(&self, other: &Self) -> bool {
         self.key == other.key
             && self.columns.len() == other.columns.len()
             && self
@@ -580,6 +615,19 @@ mod tests {
     fn dataset_without_columns_has_no_rows() {
         let dataset = Dataset::new(Vec::new(), None).unwrap();
         assert_eq!(dataset.row_count(), 0, "no columns means no rows");
+    }
+
+    #[test]
+    fn rows_must_be_in_range_even_without_columns() {
+        let dataset = Dataset::new(Vec::new(), None).unwrap();
+        assert_eq!(dataset.rows(0..0), Some(dataset.clone()), "no rows");
+        assert_eq!(dataset.rows(0..1), None, "past the end");
+        let bars = Dataset::new(vec![times(&[1, 2, 3])], Some("t")).unwrap();
+        assert_eq!(
+            bars.rows(1..3),
+            Some(Dataset::new(vec![times(&[2, 3])], Some("t")).unwrap()),
+            "the last two rows"
+        );
     }
 
     #[test]

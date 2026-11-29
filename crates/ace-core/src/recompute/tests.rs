@@ -1,0 +1,386 @@
+use super::{Recompute, Recomputed, changes_between};
+use crate::change::Change;
+use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
+use crate::dataset::Dataset;
+use crate::graph::{Context, Graph, Input, Node, NodeError, NodeId, RunError};
+use crate::schema::{ColumnSpec, Schema};
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+/// `t` and `close`, keyed by `t`.
+fn bars_schema() -> Schema {
+    Schema {
+        columns: vec![
+            ColumnSpec::new("t", ColumnType::Timestamp),
+            ColumnSpec::new("close", ColumnType::F64),
+        ],
+        key: Some(ColumnType::Timestamp),
+    }
+}
+
+/// Bars keyed by `t`, one per `(t, close)` pair.
+fn bars(pairs: &[(i64, f64)]) -> Dataset {
+    let times = pairs.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let closes = pairs.iter().map(|&(_, close)| close).collect();
+    Dataset::new(
+        vec![
+            Column::new("t", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes)),
+        ],
+        Some("t"),
+    )
+    .unwrap()
+}
+
+/// Checks that `changes_between` turns each case's old dataset into its new one with the
+/// expected changes.
+fn check_changes_between(
+    cases: impl IntoIterator<Item = (&'static str, Option<Dataset>, Dataset, Vec<Change>)>,
+) {
+    for (case, old, new, expected) in cases {
+        let changes = changes_between(old.as_ref(), &new);
+        // `Change` compares floats with `==`, so compare the debug text to let NaN match.
+        assert_eq!(
+            alloc::format!("{changes:?}"),
+            alloc::format!("{expected:?}"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn changes_between_appends_and_updates_the_last_row() {
+    let one_two = bars(&[(1, 1.0), (2, 2.0)]);
+    let cases = [
+        (
+            "nothing sent yet",
+            None,
+            one_two.clone(),
+            vec![Change::Reset(one_two.clone())],
+        ),
+        (
+            "nothing changed",
+            Some(one_two.clone()),
+            one_two.clone(),
+            vec![],
+        ),
+        ("both empty", Some(bars(&[])), bars(&[]), vec![]),
+        (
+            "new rows",
+            Some(bars(&[(1, 1.0)])),
+            bars(&[(1, 1.0), (2, 2.0), (3, 3.0)]),
+            vec![Change::Append(bars(&[(2, 2.0), (3, 3.0)]))],
+        ),
+        (
+            "first rows",
+            Some(bars(&[])),
+            bars(&[(1, 1.0)]),
+            vec![Change::Append(bars(&[(1, 1.0)]))],
+        ),
+        (
+            "a new last row",
+            Some(one_two.clone()),
+            bars(&[(1, 1.0), (2, 5.0)]),
+            vec![Change::UpdateLast(bars(&[(2, 5.0)]))],
+        ),
+        (
+            "a new only row",
+            Some(bars(&[(1, 1.0)])),
+            bars(&[(1, 5.0)]),
+            vec![Change::UpdateLast(bars(&[(1, 5.0)]))],
+        ),
+        (
+            "a NaN that stayed",
+            Some(bars(&[(1, f64::NAN)])),
+            bars(&[(1, f64::NAN)]),
+            vec![],
+        ),
+    ];
+    check_changes_between(cases);
+}
+
+#[test]
+fn changes_between_revises_from_the_first_row_that_differs() {
+    let one_two = bars(&[(1, 1.0), (2, 2.0)]);
+    let cases = [
+        (
+            "a changed middle row",
+            Some(bars(&[(1, 1.0), (2, 2.0), (3, 3.0)])),
+            bars(&[(1, 1.0), (2, 9.0), (3, 3.0)]),
+            vec![Change::Revise {
+                rows: 1..3,
+                with: bars(&[(2, 9.0), (3, 3.0)]),
+            }],
+        ),
+        (
+            "a removed last row",
+            Some(one_two.clone()),
+            bars(&[(1, 1.0)]),
+            vec![Change::Revise {
+                rows: 1..2,
+                with: bars(&[]),
+            }],
+        ),
+        (
+            "a changed last row and a new one",
+            Some(one_two.clone()),
+            bars(&[(1, 1.0), (2, 5.0), (3, 3.0)]),
+            vec![Change::Revise {
+                rows: 1..2,
+                with: bars(&[(2, 5.0), (3, 3.0)]),
+            }],
+        ),
+    ];
+    check_changes_between(cases);
+}
+
+#[test]
+fn changes_between_resets_when_the_columns_differ() {
+    let renamed = Dataset::new(
+        vec![
+            Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)])),
+            Column::new("open", ColumnValues::F64(vec![1.0])),
+        ],
+        Some("t"),
+    )
+    .unwrap();
+    let new = bars(&[(1, 1.0)]);
+    assert_eq!(
+        changes_between(Some(&renamed), &new),
+        vec![Change::Reset(new)],
+        "a column was renamed"
+    );
+}
+
+#[test]
+fn changes_between_sends_strings_with_only_the_rows_they_use() {
+    let symbols = |strs: &[&str]| {
+        Dataset::new(
+            vec![Column::new(
+                "symbol",
+                ColumnValues::Str(StrValues::from_strs(strs.iter().copied()).unwrap()),
+            )],
+            None,
+        )
+        .unwrap()
+    };
+    let changes = changes_between(
+        Some(&symbols(&["BTC", "ETH"])),
+        &symbols(&["BTC", "ETH", "SOL"]),
+    );
+    let [Change::Append(rows)] = changes.as_slice() else {
+        panic!("expected one append, got {changes:?}");
+    };
+    let Some(ColumnValues::Str(strs)) = rows.column("symbol").map(|c| &c.values) else {
+        panic!("expected a string column, got {rows:?}");
+    };
+    assert_eq!(strs.dictionary(), ["SOL"], "only the new row's string");
+}
+
+/// A source that sends its next batch of changes each time it updates.
+#[derive(Debug)]
+struct Script(VecDeque<Vec<Change>>);
+
+impl Node for Script {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![self.0.pop_front().unwrap_or_default()])
+    }
+}
+
+/// Doubles every close, recomputing all of them each time. Fails while `fail` is set.
+#[derive(Debug, Default)]
+struct Doubled {
+    fail: Rc<Cell<bool>>,
+}
+
+impl Recompute for Doubled {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        if self.fail.get() {
+            return Err(NodeError {
+                message: "doubling failed".to_owned(),
+            });
+        }
+        let [input] = inputs else {
+            panic!("Doubled has one input, got {}", inputs.len());
+        };
+        let (Some(ColumnValues::Timestamp(times)), Some(ColumnValues::F64(closes))) = (
+            input.column("t").map(|c| &c.values),
+            input.column("close").map(|c| &c.values),
+        ) else {
+            panic!("expected t and close, got {input:?}");
+        };
+        let pairs: Vec<(i64, f64)> = times
+            .iter()
+            .zip(closes)
+            .map(|(t, c)| (t.0, c * 2.0))
+            .collect();
+        Ok(vec![bars(&pairs)])
+    }
+}
+
+/// Records the changes it gets, one list per update.
+#[derive(Debug, Default)]
+struct Probe {
+    seen: Rc<RefCell<Vec<Vec<Change>>>>,
+}
+
+impl Node for Probe {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [input] = inputs else {
+            panic!("Probe has one input, got {}", inputs.len());
+        };
+        self.seen.borrow_mut().push(input.changes.to_vec());
+        Ok(Vec::new())
+    }
+}
+
+/// A [`Script`] feeding a [`Doubled`] feeding a [`Probe`], with handles to make the doubler
+/// fail and to read what the probe saw.
+struct Chain {
+    graph: Graph,
+    script: NodeId,
+    doubled: NodeId,
+    fail: Rc<Cell<bool>>,
+    seen: Rc<RefCell<Vec<Vec<Change>>>>,
+}
+
+fn chain(batches: impl IntoIterator<Item = Vec<Change>>) -> Chain {
+    let mut graph = Graph::new();
+    let script = graph.add_node(Box::new(Script(batches.into_iter().collect())));
+    let computation = Doubled::default();
+    let fail = Rc::clone(&computation.fail);
+    let doubled = graph.add_node(Box::new(Recomputed::new(computation)));
+    let probe = Probe::default();
+    let seen = Rc::clone(&probe.seen);
+    let probe = graph.add_node(Box::new(probe));
+    graph.connect(script.output(0), doubled.input(0)).unwrap();
+    graph.connect(doubled.output(0), probe.input(0)).unwrap();
+    Chain {
+        graph,
+        script,
+        doubled,
+        fail,
+        seen,
+    }
+}
+
+impl Chain {
+    fn step(&mut self) -> Result<(), Vec<RunError>> {
+        self.graph.wake(self.script);
+        self.graph.step(Timestamp(0))
+    }
+}
+
+#[test]
+fn a_recomputed_node_sends_only_what_changed() {
+    let mut chain = chain([
+        vec![Change::Reset(bars(&[(1, 1.0), (2, 2.0)]))],
+        vec![Change::Append(bars(&[(3, 3.0)]))],
+        vec![Change::UpdateLast(bars(&[(3, 7.0)]))],
+        // The same last row again, so the output doesn't change.
+        vec![Change::UpdateLast(bars(&[(3, 7.0)]))],
+    ]);
+    for _ in 0..4 {
+        chain.step().unwrap();
+    }
+    assert_eq!(
+        *chain.seen.borrow(),
+        vec![
+            vec![Change::Reset(bars(&[(1, 2.0), (2, 4.0)]))],
+            vec![Change::Append(bars(&[(3, 6.0)]))],
+            vec![Change::UpdateLast(bars(&[(3, 14.0)]))],
+        ],
+        "a reset, an append, an update, and nothing for an output that stayed the same"
+    );
+}
+
+#[test]
+fn a_recomputed_node_resets_when_it_starts_over() {
+    let mut chain = chain([vec![Change::Reset(bars(&[(1, 1.0)]))]]);
+    chain.step().unwrap();
+    chain.graph.disconnect(chain.doubled.input(0));
+    chain
+        .graph
+        .connect(chain.script.output(0), chain.doubled.input(0))
+        .unwrap();
+    chain.step().unwrap();
+    assert_eq!(
+        *chain.seen.borrow(),
+        vec![
+            vec![Change::Reset(bars(&[(1, 2.0)]))],
+            vec![Change::Reset(bars(&[(1, 2.0)]))],
+        ],
+        "rewiring the input makes it start over, so it resets though nothing changed"
+    );
+}
+
+#[test]
+fn a_recomputed_node_reports_its_computation_failing() {
+    let mut chain = chain([
+        vec![Change::Reset(bars(&[(1, 1.0)]))],
+        vec![Change::Append(bars(&[(2, 2.0)]))],
+        vec![Change::Append(bars(&[(3, 3.0)]))],
+    ]);
+    chain.step().unwrap();
+    chain.fail.set(true);
+    let errors = chain.step().unwrap_err();
+    assert_eq!(
+        errors,
+        vec![RunError::Node {
+            node: chain.doubled,
+            error: NodeError {
+                message: "doubling failed".to_owned()
+            },
+        }],
+        "the computation's error"
+    );
+    chain.fail.set(false);
+    chain.step().unwrap();
+    assert_eq!(
+        chain.seen.borrow().last(),
+        Some(&vec![Change::Reset(bars(&[(1, 2.0), (2, 4.0), (3, 6.0)]))]),
+        "after failing it starts over with a reset of everything"
+    );
+}
+
+#[test]
+fn a_recomputed_node_has_the_ports_of_its_computation() {
+    let node = Recomputed::new(Doubled::default());
+    assert_eq!(node.inputs(), vec![bars_schema()], "inputs");
+    assert_eq!(node.outputs(), vec![bars_schema()], "outputs");
+}

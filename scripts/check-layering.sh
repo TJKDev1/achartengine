@@ -16,6 +16,7 @@ declare -A allowed=(
   [ace-host]="ace-core"
   [ace-host-wasmtime]="ace-host ace-core"
   [ace-sources]="ace-core"
+  [ace-indicators]="ace-core"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -26,6 +27,7 @@ declare -A forbidden=(
   [ace-core]="$engine_forbidden"
   [ace-host]="ace-host-wasmtime $engine_forbidden"
   [ace-sources]="$engine_forbidden"
+  [ace-indicators]="$engine_forbidden"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)
