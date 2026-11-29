@@ -19,6 +19,7 @@ declare -A allowed=(
   [ace-indicators]="ace-core"
   [ace-draw]=""
   [ace-series]="ace-core ace-draw"
+  [ace-frontend-wgpu]="ace-draw"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -32,6 +33,9 @@ declare -A forbidden=(
   [ace-indicators]="$engine_forbidden"
   [ace-draw]="$engine_forbidden"
   [ace-series]="$engine_forbidden"
+  # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
+  # runtimes and tokio stay out.
+  [ace-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)

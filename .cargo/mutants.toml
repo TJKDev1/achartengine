@@ -1,5 +1,15 @@
 # cargo-mutants settings (CI's `mutants` job, CONTRIBUTING.md).
 
-# Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
-# no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-exclude_re = ["<impl Node for (CsvBars|RandomWalk)>::inputs"]
+exclude_re = [
+  # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
+  # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
+  "<impl Node for (CsvBars|RandomWalk)>::inputs",
+  # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
+  # so no test can tell `None` from the real result.
+  "<impl std::error::Error for RendererError>::source",
+]
+
+# The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
+# without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
+# The `candles` example is the check for the rest.
+exclude_globs = ["crates/ace-frontend-wgpu/src/renderer.rs"]
