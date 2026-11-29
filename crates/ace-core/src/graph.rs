@@ -175,9 +175,7 @@ impl fmt::Display for InputPort {
 /// Each input port takes at most one connection. An output port can feed any number of inputs.
 #[derive(Debug, Default)]
 pub struct Graph {
-    /// Seeds each node's random number generator.
-    seed: u64,
-    /// Every step so far, for [`Graph::replay`].
+    /// Every step so far, for [`Graph::replay`]. Its seed seeds each node's random numbers.
     journal: Journal,
     // These five run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
@@ -204,11 +202,7 @@ impl Graph {
     #[must_use]
     pub fn with_seed(seed: u64) -> Self {
         Self {
-            seed,
-            journal: Journal {
-                seed,
-                steps: Vec::new(),
-            },
+            journal: Journal::new(seed),
             ..Self::default()
         }
     }
@@ -230,7 +224,8 @@ impl Graph {
         });
         // usize is at most 64 bits on every target Rust supports.
         let stream = u64::try_from(id.0).unwrap_or(u64::MAX);
-        self.rngs.push(Rng::new(stream_seed(self.seed, stream)));
+        self.rngs
+            .push(Rng::new(stream_seed(self.journal.seed, stream)));
         self.nodes.push(node);
         id
     }
@@ -358,7 +353,7 @@ impl Graph {
     /// [`order`](Self::order), at time `now`.
     ///
     /// `now` is what [`Context::now`] tells the nodes. The host picks it, usually from the wall
-    /// clock, and it shouldn't go back. The step is added to the [`journal`](Self::journal).
+    /// clock, and it shouldn't go back. Each step is added to the [`journal`](Self::journal).
     ///
     /// A node's changes reach its consumers in the same step, because they come later in the
     /// order. A node waits, without an error, while an input is unconnected or its source has
@@ -379,12 +374,15 @@ impl Graph {
 
     /// Repeats a step from another graph's [`Journal`].
     ///
-    /// The graph must be built like the one that recorded the journal: the same nodes, added in
-    /// the same order, wired the same way, and created with the journal's seed. The step runs
-    /// at the recorded time. Journaled nodes aren't called: each one that updated in the
-    /// recorded step gets its recorded result back, and the others don't update. The rest of
-    /// the graph runs as in [`step`](Self::step), and the step is added to this graph's journal
-    /// too.
+    /// The graph must be built like the one that recorded the journal: the same nodes with the
+    /// same settings, added in the same order, wired the same way, and created with the
+    /// journal's seed. The journal doesn't record changes to the graph or to node settings, nor
+    /// wakes of nodes that aren't journaled, so a run that had any can't be replayed yet (#77).
+    ///
+    /// The step runs at the recorded time. Journaled nodes aren't called: each one that updated
+    /// in the recorded step gets its recorded result back, and the others don't update. The
+    /// rest of the graph runs as in [`step`](Self::step). The step is added to this graph's
+    /// journal too.
     ///
     /// # Errors
     ///
@@ -401,28 +399,21 @@ impl Graph {
 
     /// Hands over the journal and starts an empty one, so a long session can save it in parts.
     pub fn take_journal(&mut self) -> Journal {
-        let empty = Journal {
-            seed: self.seed,
-            steps: Vec::new(),
-        };
+        let empty = Journal::new(self.journal.seed);
         mem::replace(&mut self.journal, empty)
     }
 
-    /// A hash of every output's dataset, the same on every platform, for checking that two
-    /// runs gave the same result.
+    /// A hash of every output's dataset, for checking that two runs agree.
     ///
-    /// The hash covers each output's columns, values and key, and treats every NaN as the same
-    /// value.
+    /// It is the same on every platform. It covers each output's columns, values and key,
+    /// counts outputs that have no dataset yet, and treats every NaN as the same value.
     #[must_use]
     pub fn outputs_hash(&self) -> u64 {
         let mut hasher = StableHasher::new();
         for output in self.outputs.iter().flatten() {
-            match output {
-                Some(dataset) => {
-                    hasher.write_bytes(&[1]);
-                    hasher.write_dataset(dataset);
-                }
-                None => hasher.write_bytes(&[0]),
+            hasher.write_present(output.is_some());
+            if let Some(dataset) = output {
+                hasher.write_dataset(dataset);
             }
         }
         hasher.finish()
@@ -445,17 +436,17 @@ impl Graph {
         let mut errors = Vec::new();
         let mut entries = Vec::new();
         for id in self.order() {
-            let journaled = self.is_journaled(id);
-            let replayed = match recorded {
-                Some(step) if journaled => match step.result_of(id) {
-                    Some(result) => Some(result),
-                    None => continue,
-                },
-                Some(_) | None => None,
+            let due = self.inboxes.get(id.0).is_some_and(Inbox::is_due);
+            let replayed = match plan(id, self.is_journaled(id), recorded) {
+                Plan::Live if due => None,
+                Plan::Recorded(result) => Some(result),
+                // Live, a due node only goes unrecorded when it had to wait for an input.
+                Plan::NotRecorded if due => {
+                    self.wait_for_reset(id);
+                    continue;
+                }
+                Plan::Live | Plan::NotRecorded => continue,
             };
-            if replayed.is_none() && !self.inboxes.get(id.0).is_some_and(Inbox::is_due) {
-                continue;
-            }
             let result = match self.update_node(id, now, replayed) {
                 Update::Waiting => {
                     self.wait_for_reset(id);
@@ -470,7 +461,7 @@ impl Graph {
                     error: error.clone(),
                 }),
             };
-            if journaled {
+            if self.is_journaled(id) {
                 entries.push(JournalEntry { node: id, result });
             }
             if let Err(error) = published {
@@ -490,7 +481,8 @@ impl Graph {
     /// it needs them. Doesn't call the node if an input has nothing to read yet.
     ///
     /// When replaying, `replayed` is the node's recorded result, which is returned in place of
-    /// calling it. The inputs are still checked and drained, as for a live update.
+    /// calling it. The inputs are still checked and drained, as for a live update, so the
+    /// node's inbox ends up the same.
     fn update_node(
         &mut self,
         id: NodeId,
@@ -530,6 +522,9 @@ impl Graph {
         };
         inbox.woken = false;
         inbox.needs_reset = false;
+        if let Some(result) = replayed {
+            return Update::Ran(result.clone());
+        }
         let inputs: Vec<Input<'_>> = datasets
             .iter()
             .zip(&sent)
@@ -538,9 +533,6 @@ impl Graph {
                 changes: port_changes,
             })
             .collect();
-        if let Some(result) = replayed {
-            return Update::Ran(result.clone());
-        }
         let mut context = Context { now, rng };
         Update::Ran(node.update(&mut context, &inputs))
     }
@@ -815,7 +807,7 @@ struct Ports {
 }
 
 /// What a node has waiting for its next update.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Inbox {
     /// One list per input port: the changes since the node last updated, oldest first.
     ///
@@ -856,6 +848,24 @@ impl Inbox {
         }
         self.woken = false;
         self.needs_reset = true;
+    }
+}
+
+/// How [`Graph::run_step`] gets a node's result.
+enum Plan<'a> {
+    /// Call the node, if it is due.
+    Live,
+    /// Replaying a journaled node that updated in the recorded step: use what it returned.
+    Recorded(&'a Result<Vec<Vec<Change>>, NodeError>),
+    /// Replaying a journaled node that didn't update in the recorded step.
+    NotRecorded,
+}
+
+/// The [`Plan`] for node `id` in a step that replays `recorded`, or runs live if `None`.
+fn plan(id: NodeId, journaled: bool, recorded: Option<&JournalStep>) -> Plan<'_> {
+    match recorded {
+        Some(step) if journaled => step.result_of(id).map_or(Plan::NotRecorded, Plan::Recorded),
+        Some(_) | None => Plan::Live,
     }
 }
 

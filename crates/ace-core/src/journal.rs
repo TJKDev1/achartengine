@@ -39,6 +39,17 @@ pub struct JournalEntry {
     pub result: Result<Vec<Vec<Change>>, NodeError>,
 }
 
+impl Journal {
+    /// An empty journal for a graph seeded with `seed`.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            steps: Vec::new(),
+        }
+    }
+}
+
 impl JournalStep {
     /// What `node` returned in this step, if it updated.
     pub(crate) fn result_of(&self, node: NodeId) -> Option<&Result<Vec<Vec<Change>>, NodeError>> {

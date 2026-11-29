@@ -167,12 +167,12 @@ fn run(graph: &mut Graph, source: NodeId, steps: i64) -> Vec<Result<(), Vec<RunE
 }
 
 #[test]
-fn nodes_read_the_time_the_step_was_given() {
+fn nodes_read_the_steps_time() {
     let mut graph = Graph::new();
     let walk = graph.add_node(Box::new(RandomWalk::new(100.0)));
-    let jitter = Jitter::default();
-    let times = Rc::clone(&jitter.times);
-    let jitter = graph.add_node(Box::new(jitter));
+    let jitter_node = Jitter::default();
+    let times = Rc::clone(&jitter_node.times);
+    let jitter = graph.add_node(Box::new(jitter_node));
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
     run(&mut graph, walk, 3);
     assert_eq!(
@@ -180,7 +180,7 @@ fn nodes_read_the_time_the_step_was_given() {
         [Timestamp(10), Timestamp(20), Timestamp(30)],
         "the jitter's view of the time"
     );
-    let bar_times = &graph.output(walk.output(0)).unwrap().column("t").unwrap();
+    let bar_times = graph.output(walk.output(0)).unwrap().column("t").unwrap();
     assert_eq!(
         bar_times.values,
         ColumnValues::Timestamp(vec![Timestamp(10), Timestamp(20), Timestamp(30)]),
@@ -203,9 +203,9 @@ fn the_seed_decides_the_random_numbers() {
 fn a_nodes_random_numbers_dont_depend_on_other_nodes() {
     let second_walk = |first_draws| {
         let mut graph = Graph::new();
-        let mut first = RandomWalk::new(100.0);
-        first.draws = first_draws;
-        let first = graph.add_node(Box::new(first));
+        let mut first_node = RandomWalk::new(100.0);
+        first_node.draws = first_draws;
+        let first = graph.add_node(Box::new(first_node));
         let second = graph.add_node(Box::new(RandomWalk::new(100.0)));
         for step in 1..=3 {
             graph.wake(first);
@@ -222,14 +222,14 @@ fn a_nodes_random_numbers_dont_depend_on_other_nodes() {
 }
 
 #[test]
-fn a_replay_gives_the_same_outputs_without_calling_journaled_nodes() {
+fn replays_give_the_same_outputs_without_calling_journaled_nodes() {
     let (mut recorded, walk, _) = walk_and_jitter(7, RandomWalk::new(100.0));
     run(&mut recorded, walk, 20);
 
     // A walk from another start would give other bars if the replay called it.
-    let walk = RandomWalk::new(5.0);
-    let calls = Rc::clone(&walk.calls);
-    let (mut replayed, _, _) = walk_and_jitter(recorded.journal().seed, walk);
+    let decoy = RandomWalk::new(5.0);
+    let calls = Rc::clone(&decoy.calls);
+    let (mut replayed, _, _) = walk_and_jitter(recorded.journal().seed, decoy);
     for step in &recorded.journal().steps {
         replayed.replay(step).unwrap();
     }
@@ -248,7 +248,7 @@ fn a_replay_gives_the_same_outputs_without_calling_journaled_nodes() {
 }
 
 #[test]
-fn a_replay_repeats_recorded_errors() {
+fn replays_repeat_recorded_errors() {
     let mut walk = RandomWalk::new(100.0);
     walk.fail_at = vec![Timestamp(20)];
     let (mut recorded, source, _) = walk_and_jitter(0, walk);
@@ -277,7 +277,7 @@ fn a_replay_repeats_recorded_errors() {
 }
 
 #[test]
-fn only_journaled_nodes_are_recorded_and_every_step_is() {
+fn steps_record_only_journaled_nodes() {
     let (mut graph, walk, _) = walk_and_jitter(3, RandomWalk::new(100.0));
     run(&mut graph, walk, 2);
     graph.step(Timestamp(25)).unwrap();
@@ -323,4 +323,57 @@ fn the_outputs_hash_changes_with_any_output() {
     let jittered = graph.outputs_hash();
     assert_ne!(empty, walked, "the walk's first bar");
     assert_ne!(walked, jittered, "the jitter's first output");
+}
+
+/// A journaled node with one input and no outputs, like a broker that only takes orders.
+#[derive(Debug)]
+struct Orders;
+
+impl Node for Orders {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn journaled(&self) -> bool {
+        true
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn replays_leave_waiting_journaled_nodes_waiting() {
+    let build = || {
+        let mut walk = RandomWalk::new(100.0);
+        walk.fail_at = vec![Timestamp(10)];
+        let mut graph = Graph::with_seed(4);
+        let walk = graph.add_node(Box::new(walk));
+        let orders = graph.add_node(Box::new(Orders));
+        graph.connect(walk.output(0), orders.input(0)).unwrap();
+        (graph, walk)
+    };
+    // In the first step the walk fails, so the orders wait for a bar and aren't recorded. In
+    // the last nothing is woken, so neither node is due.
+    let (mut recorded, walk) = build();
+    let (mut replayed, _) = build();
+    for step in 1..=4 {
+        if step < 4 {
+            recorded.wake(walk);
+        }
+        let live = recorded.step(Timestamp(step * 10));
+        assert_eq!(live.is_ok(), step != 1, "live step {step}");
+        let last = recorded.journal().steps.last().unwrap().clone();
+        assert_eq!(replayed.replay(&last), live, "replayed step {step}");
+        assert_eq!(
+            replayed.inboxes, recorded.inboxes,
+            "inboxes after step {step}"
+        );
+    }
 }

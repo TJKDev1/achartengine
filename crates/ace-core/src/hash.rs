@@ -31,6 +31,11 @@ impl StableHasher {
         self.write_bytes(&value.to_le_bytes());
     }
 
+    /// Writes whether an optional value is there, before the value itself.
+    pub(crate) fn write_present(&mut self, present: bool) {
+        self.write_bytes(&[u8::from(present)]);
+    }
+
     /// Writes a length, so that `["ab", "c"]` and `["a", "bc"]` hash differently.
     pub(crate) fn write_len(&mut self, len: usize) {
         // usize is at most 64 bits on every target Rust supports.
@@ -49,17 +54,15 @@ impl StableHasher {
             self.write_str(&column.name);
             self.write_values(&column.values);
         }
-        match dataset.key() {
-            Some(key) => {
-                self.write_bytes(&[1]);
-                self.write_str(&key.name);
-            }
-            None => self.write_bytes(&[0]),
+        self.write_present(dataset.key().is_some());
+        if let Some(key) = dataset.key() {
+            self.write_str(&key.name);
         }
     }
 
     fn write_values(&mut self, values: &ColumnValues) {
-        // One tag per type, so an i64 column and a timestamp column of the same numbers differ.
+        // A tag per type, so an i64 column and a timestamp column of the same numbers differ:
+        // F64 0, I64 1, Timestamp 2, Str 3, Bool 4.
         match values {
             ColumnValues::F64(values) => {
                 self.write_bytes(&[0]);
@@ -141,8 +144,8 @@ mod tests {
 
     #[test]
     fn a_dataset_hashes_to_a_fixed_value() {
-        // Worked out by hand from the layout in `write_dataset`. Pinned, so a change to the
-        // layout shows up here before it breaks saved hashes.
+        // Worked out with a short Python script that follows the layout in `write_dataset`.
+        // Pinned, so a change to the layout shows up here before it breaks saved hashes.
         let bars = Dataset::new(
             vec![
                 Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)])),

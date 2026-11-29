@@ -3,8 +3,7 @@
 /// A seeded pseudo-random number generator: xoshiro256\*\*, seeded through SplitMix64.
 ///
 /// The same seed gives the same numbers on every platform, which is what replays and backtests
-/// need. It is fast and passes the usual statistical tests, but it is not cryptographic: don't
-/// use it for keys or nonces.
+/// need. It is not cryptographic: don't use it for keys or nonces.
 ///
 /// Nodes get one from [`Context::rng`](crate::Context::rng). Each node has its own, seeded from
 /// the graph's seed and the node's id, so adding a node doesn't change the numbers the others
@@ -22,7 +21,7 @@ impl Rng {
         let mut splitmix = seed;
         let mut next = || {
             splitmix = splitmix.wrapping_add(GOLDEN_GAMMA);
-            mix(splitmix)
+            splitmix_output(splitmix)
         };
         Self {
             state: [next(), next(), next(), next()],
@@ -45,9 +44,8 @@ impl Rng {
 
     /// The next number in `[0, 1)`, uniform over the 2⁵³ multiples of 2⁻⁵³ in that range.
     pub fn next_f64(&mut self) -> f64 {
-        // The top 53 bits, the precision of an f64, so every value is exact.
+        // The top 53 bits, the precision of an f64.
         let bits = self.next_u64() >> 11;
-        // `bits` < 2⁵³, so the conversion is exact; `as` is the only way to write it in `core`.
         #[expect(
             clippy::cast_precision_loss,
             reason = "bits has 53 significant bits, which an f64 holds exactly"
@@ -59,12 +57,12 @@ impl Rng {
 
 /// The seed of node number `stream` in a graph seeded with `seed`.
 ///
-/// Mixing both numbers keeps the streams apart: seeds `seed + stream` would give nodes 0 and 1
-/// of one graph overlapping SplitMix64 sequences. Each mix is a full SplitMix64 step, increment
-/// included, because `mix(0)` alone is 0.
+/// Seeds `seed + stream` would give neighbouring nodes overlapping SplitMix64 sequences, so
+/// both numbers are mixed. The increment is added before each mix because
+/// `splitmix_output(0)` is 0.
 pub(crate) fn stream_seed(seed: u64, stream: u64) -> u64 {
-    let splitmix_step = |z: u64| mix(z.wrapping_add(GOLDEN_GAMMA));
-    splitmix_step(seed ^ splitmix_step(stream))
+    let mix = |z: u64| splitmix_output(z.wrapping_add(GOLDEN_GAMMA));
+    mix(seed ^ mix(stream))
 }
 
 /// SplitMix64's increment, 2⁶⁴ divided by the golden ratio.
@@ -74,7 +72,7 @@ const GOLDEN_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
 const TWO_TO_MINUS_53: f64 = 1.0 / 9_007_199_254_740_992.0;
 
 /// SplitMix64's output function, which spreads every input bit over the whole result.
-fn mix(z: u64) -> u64 {
+fn splitmix_output(z: u64) -> u64 {
     let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
@@ -86,8 +84,8 @@ mod tests {
 
     #[test]
     fn outputs_match_the_reference_implementation() {
-        // From a port of the reference C code (prng.di.unimi.it). Seed 0 gives the first output
-        // published for xoshiro256** seeded by SplitMix64.
+        // From a Python port of the reference C code (prng.di.unimi.it). Seed 0 gives the first
+        // output published for xoshiro256** seeded by SplitMix64.
         let cases: [(u64, [u64; 3]); 2] = [
             (
                 0,

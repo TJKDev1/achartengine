@@ -414,6 +414,8 @@ impl core::panic::unwind_safe::UnwindSafe for ace_core::InputPort
 pub struct ace_core::Journal
 pub ace_core::Journal::seed: u64
 pub ace_core::Journal::steps: alloc::vec::Vec<ace_core::JournalStep>
+impl ace_core::Journal
+pub fn ace_core::Journal::new(u64) -> Self
 impl core::clone::Clone for ace_core::Journal
 pub fn ace_core::Journal::clone(&self) -> Self
 impl core::cmp::PartialEq for ace_core::Journal
