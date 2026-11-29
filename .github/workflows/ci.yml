@@ -82,11 +82,11 @@ jobs:
         with:
           tool: wasmtime
       # The plugin host must build for wasm32 too, without its native runtime (ADR 0005).
-      - run: cargo check -p ace-core -p ace-host -p ace-sources -p ace-indicators --target wasm32-unknown-unknown --locked
+      - run: cargo check -p ace-core -p ace-host -p ace-sources -p ace-indicators -p ace-draw -p ace-series --target wasm32-unknown-unknown --locked
       # wasm32v1-none ships no `std`, so this fails if a crate or a dependency pulls it in (ADR 0002).
-      - run: cargo check -p ace-core -p ace-host -p ace-sources -p ace-indicators --target wasm32v1-none --locked
+      - run: cargo check -p ace-core -p ace-host -p ace-sources -p ace-indicators -p ace-draw -p ace-series --target wasm32v1-none --locked
       # Run their tests as WASM too (wasmtime is the runner, see .cargo/config.toml).
-      - run: cargo test -p ace-core -p ace-host -p ace-sources -p ace-indicators --target wasm32-wasip1 --locked
+      - run: cargo test -p ace-core -p ace-host -p ace-sources -p ace-indicators -p ace-draw -p ace-series --target wasm32-wasip1 --locked
 
   docs:
     runs-on: ubuntu-latest

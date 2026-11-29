@@ -270,6 +270,7 @@ crates/
   ace-sdk/             Rust plugin SDK (macros; Recompute for plugins)
   ace-indicators/      first-party indicators as native nodes until the SDK exists (T3)
   ace-sources/         first-party sources as native nodes until the SDK exists (T1)
+  ace-series/          first-party series (candles, lines) as native code until the SDK exists (T4)
 abi/                   plugin message schemas (versioned)
 plugins/               first-party plugins (T1–T10)
 app/                   reference app

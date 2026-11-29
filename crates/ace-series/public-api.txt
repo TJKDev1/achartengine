@@ -1,0 +1,56 @@
+pub mod ace_series
+pub enum ace_series::SeriesError
+pub ace_series::SeriesError::MissingColumn(alloc::string::String)
+pub ace_series::SeriesError::NoTimeKey
+impl core::clone::Clone for ace_series::SeriesError
+pub fn ace_series::SeriesError::clone(&self) -> Self
+impl core::cmp::Eq for ace_series::SeriesError
+impl core::cmp::PartialEq for ace_series::SeriesError
+pub fn ace_series::SeriesError::eq(&self, &Self) -> bool
+impl core::error::Error for ace_series::SeriesError
+impl core::fmt::Debug for ace_series::SeriesError
+pub fn ace_series::SeriesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ace_series::SeriesError
+pub fn ace_series::SeriesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_series::SeriesError
+impl core::marker::Forget for ace_series::SeriesError
+impl core::marker::Freeze for ace_series::SeriesError
+impl core::marker::Move for ace_series::SeriesError
+impl core::marker::Send for ace_series::SeriesError
+impl core::marker::Sync for ace_series::SeriesError
+impl core::marker::Unpin for ace_series::SeriesError
+impl core::marker::UnsafeUnpin for ace_series::SeriesError
+impl core::panic::unwind_safe::RefUnwindSafe for ace_series::SeriesError
+impl core::panic::unwind_safe::UnwindSafe for ace_series::SeriesError
+pub struct ace_series::CandleStyle
+pub ace_series::CandleStyle::body_fraction: f32
+pub ace_series::CandleStyle::down: ace_draw::Color
+pub ace_series::CandleStyle::up: ace_draw::Color
+pub ace_series::CandleStyle::wick_width: f32
+impl core::clone::Clone for ace_series::CandleStyle
+pub fn ace_series::CandleStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_series::CandleStyle
+pub fn ace_series::CandleStyle::eq(&self, &Self) -> bool
+impl core::default::Default for ace_series::CandleStyle
+pub fn ace_series::CandleStyle::default() -> Self
+impl core::fmt::Debug for ace_series::CandleStyle
+pub fn ace_series::CandleStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_series::CandleStyle
+impl core::marker::StructuralPartialEq for ace_series::CandleStyle
+impl core::marker::Forget for ace_series::CandleStyle
+impl core::marker::Freeze for ace_series::CandleStyle
+impl core::marker::Move for ace_series::CandleStyle
+impl core::marker::Send for ace_series::CandleStyle
+impl core::marker::Sync for ace_series::CandleStyle
+impl core::marker::Unpin for ace_series::CandleStyle
+impl core::marker::UnsafeUnpin for ace_series::CandleStyle
+impl core::panic::unwind_safe::RefUnwindSafe for ace_series::CandleStyle
+impl core::panic::unwind_safe::UnwindSafe for ace_series::CandleStyle
+pub trait ace_series::ValueScale
+pub fn ace_series::ValueScale::pixel_of(&self, f64) -> f64
+impl ace_series::ValueScale for ace_core::scale::linear::LinearScale
+pub fn ace_core::scale::linear::LinearScale::pixel_of(&self, f64) -> f64
+impl ace_series::ValueScale for ace_core::scale::log::LogScale
+pub fn ace_core::scale::log::LogScale::pixel_of(&self, f64) -> f64
+pub fn ace_series::candles(&ace_core::dataset::Dataset, &ace_core::scale::time::TimeScale, &impl ace_series::ValueScale, ace_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<ace_draw::Command>, ace_series::SeriesError>
+pub fn ace_series::line(&ace_core::dataset::Dataset, &str, &ace_core::scale::time::TimeScale, &impl ace_series::ValueScale, ace_draw::Stroke) -> core::result::Result<alloc::vec::Vec<ace_draw::Command>, ace_series::SeriesError>

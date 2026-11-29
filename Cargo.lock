@@ -10,6 +10,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ace-draw"
+version = "0.0.0"
+
+[[package]]
 name = "ace-host"
 version = "0.0.0"
 
@@ -26,6 +30,14 @@ name = "ace-indicators"
 version = "0.0.0"
 dependencies = [
  "ace-core",
+]
+
+[[package]]
+name = "ace-series"
+version = "0.0.0"
+dependencies = [
+ "ace-core",
+ "ace-draw",
 ]
 
 [[package]]
