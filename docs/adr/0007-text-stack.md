@@ -1,0 +1,55 @@
+# 0007: Shape text with harfrust and draw it from a glyph atlas, in Inter
+
+- Status: accepted
+- Date: 2026-11-29
+- Issue: #84
+
+## Context
+
+Draw lists carry `Command::Text`: a string, an origin on the baseline, a size and a colour.
+The wgpu frontend (DESIGN §4.5) skipped it, so charts had no labels. Drawing text needs four
+things: a font, a shaper that turns a string into positioned glyphs (kerning, ligatures,
+right-to-left scripts), a rasteriser that turns a glyph outline into coverage, and a way to get
+that coverage to the GPU.
+
+The engine has to stay deterministic and permissively licensed (`deny.toml`), and the frontend
+shouldn't depend on what fonts the user's system has.
+
+## Options
+
+1. **A ready-made text renderer** such as `glyphon` (on `cosmic-text`). It does layout, font
+   fallback and the atlas, but brings its own wgpu pipeline, a font database that reads system
+   fonts, and many dependencies. Its wgpu version has to match ours.
+2. **`ttf-parser` and `rustybuzz`** for parsing and shaping. `ttf-parser` is unmaintained
+   (`cargo deny` reports it), so this starts with a known problem.
+3. **The fontations crates**: `skrifa` reads fonts and scales outlines, `harfrust` (HarfBuzz
+   ported to Rust on the same font reader) shapes, `zeno` rasterises, and we write the atlas and
+   the quads into our existing pipeline. More of our own code, but every piece is small.
+
+For the font, the choice is between system fonts (different on every machine, and a font
+database to find them) and one font built into the frontend.
+
+## Decision
+
+Option 3, with Inter Regular built in.
+
+- `skrifa`, `harfrust` and `zeno` share one `read-fonts`, so there's one font parser in the build.
+  `swash` would rasterise as well, but it pins an older `skrifa` and would add a second
+  `read-fonts`.
+- Text goes through the same pipeline and draw call as shapes, so the draw list's order holds.
+  Solid shapes sample a fully covered texel in the atlas, and glyphs sample their masks.
+- Glyphs are drawn unhinted, at four subpixel steps, and cached per glyph, size and step in a
+  1024×1024 coverage atlas. Glyph quads sit on whole pixels and read their masks texel for texel.
+- Inter is licensed under the SIL Open Font License 1.1, which allows embedding and
+  redistribution as long as the font isn't sold on its own and keeps its license. The license
+  ships next to the font in `crates/ace-frontend-wgpu/fonts/`, and `deny.toml` allows `OFL-1.1`.
+
+## Consequences
+
+- `ace-frontend-wgpu` is licensed `(MIT OR Apache-2.0) AND OFL-1.1`, and the binary grows by
+  the font's 400 KB.
+- Every machine draws text the same way. Fonts the app brings, fallback for scripts Inter lacks,
+  hinting for small text on low-density screens and an atlas that grows are left for later
+  issues.
+- When one frame's glyphs don't fit the atlas, it's emptied and the frame laid out again; glyphs
+  that still don't fit are left out of that frame.

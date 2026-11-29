@@ -2,6 +2,7 @@ pub mod ace_frontend_wgpu
 pub enum ace_frontend_wgpu::RendererError
 pub ace_frontend_wgpu::RendererError::CreateSurface(wgpu::api::surface::CreateSurfaceError)
 pub ace_frontend_wgpu::RendererError::DrawListTooLarge
+pub ace_frontend_wgpu::RendererError::FontUnreadable
 pub ace_frontend_wgpu::RendererError::NoAdapter(wgpu_types::adapter::RequestAdapterError)
 pub ace_frontend_wgpu::RendererError::NoDevice(wgpu::api::device::RequestDeviceError)
 pub ace_frontend_wgpu::RendererError::SurfaceInvalid
