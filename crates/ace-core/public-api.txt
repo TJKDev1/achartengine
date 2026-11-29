@@ -196,6 +196,8 @@ pub ace_core::RunError::Node::node: ace_core::NodeId
 pub ace_core::RunError::OutputMismatch
 pub ace_core::RunError::OutputMismatch::mismatch: ace_core::SchemaMismatch
 pub ace_core::RunError::OutputMismatch::output: ace_core::OutputPort
+pub ace_core::RunError::UnansweredReset
+pub ace_core::RunError::UnansweredReset::output: ace_core::OutputPort
 pub ace_core::RunError::WrongOutputCount
 pub ace_core::RunError::WrongOutputCount::expected: usize
 pub ace_core::RunError::WrongOutputCount::found: usize
@@ -352,6 +354,7 @@ pub struct ace_core::Context<'a>
 impl ace_core::Context<'_>
 pub fn ace_core::Context<'_>::now(&self) -> ace_core::Timestamp
 pub fn ace_core::Context<'_>::rng(&mut self) -> &mut ace_core::Rng
+pub fn ace_core::Context<'_>::starting_over(&self) -> bool
 impl<'a> core::fmt::Debug for ace_core::Context<'a>
 pub fn ace_core::Context<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Forget for ace_core::Context<'a>

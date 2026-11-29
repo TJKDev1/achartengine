@@ -836,7 +836,7 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         ),
         (
             vec![vec![Change::Append(bars(&[1.0]))]],
-            RunError::MissingReset {
+            RunError::UnansweredReset {
                 output: id.output(0),
             },
             None,
@@ -866,6 +866,199 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         let reached: Vec<Vec<Change>> = kept.into_iter().map(|d| vec![Change::Reset(d)]).collect();
         assert_eq!(probe.seen(), reached, "{error}: what reached the next node");
     }
+}
+
+#[test]
+fn a_port_left_empty_needs_a_reset_before_other_changes() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(script([Vec::new(), vec![Change::Append(bar(1, 1.0))]]));
+    graph.step(NOW).unwrap();
+
+    graph.wake(source);
+    assert_eq!(
+        graph.step(NOW),
+        Err(vec![RunError::MissingReset {
+            output: source.output(0),
+        }]),
+        "an append on an output that has no dataset"
+    );
+}
+
+/// Sends what `answers` holds next on each update, and records whether each update was
+/// [`Context::starting_over`].
+#[derive(Debug)]
+struct Answers {
+    answers: VecDeque<Vec<Vec<Change>>>,
+    starting_over_per_update: Rc<RefCell<Vec<bool>>>,
+}
+
+/// Adds an [`Answers`] source, which has two output ports. Returns its id and the record of
+/// [`Context::starting_over`].
+fn add_answers(
+    graph: &mut Graph,
+    answers: impl IntoIterator<Item = Vec<Vec<Change>>>,
+) -> (NodeId, Rc<RefCell<Vec<bool>>>) {
+    let node = Answers {
+        answers: answers.into_iter().collect(),
+        starting_over_per_update: Rc::default(),
+    };
+    let starting_over_per_update = Rc::clone(&node.starting_over_per_update);
+    (graph.add_node(Box::new(node)), starting_over_per_update)
+}
+
+impl Node for Answers {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output(), bars_output()]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.starting_over_per_update
+            .borrow_mut()
+            .push(context.starting_over());
+        Ok(self
+            .answers
+            .pop_front()
+            .unwrap_or_else(|| vec![Vec::new(), Vec::new()]))
+    }
+}
+
+/// A first answer that resets port 0 but appends to port 1.
+fn reset_then_append() -> Vec<Vec<Change>> {
+    vec![
+        vec![Change::Reset(bars(&[1.0]))],
+        vec![Change::Append(bar(1, 1.0))],
+    ]
+}
+
+#[test]
+fn a_node_must_answer_resets_with_resets() {
+    let mut graph = Graph::new();
+    let (source, _) = add_answers(&mut graph, [reset_then_append()]);
+    assert_eq!(
+        graph.step(NOW),
+        Err(vec![RunError::UnansweredReset {
+            output: source.output(1),
+        }]),
+        "an append in answer to a reset"
+    );
+    assert_eq!(
+        graph.output(source.output(0)),
+        None,
+        "the first port's reset isn't published either"
+    );
+}
+
+#[test]
+fn a_node_that_fails_while_starting_over_isnt_woken_again() {
+    let mut graph = Graph::new();
+    let (source, starting_over_per_update) = add_answers(
+        &mut graph,
+        [
+            reset_then_append(),
+            vec![
+                vec![Change::Reset(bars(&[2.0]))],
+                vec![Change::Reset(bars(&[3.0]))],
+            ],
+        ],
+    );
+    assert!(graph.step(NOW).is_err(), "the bad answer fails");
+
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        starting_over_per_update.borrow().len(),
+        1,
+        "not updated without a wake"
+    );
+
+    graph.wake(source);
+    graph.step(NOW).unwrap();
+    assert_eq!(close_values(graph.output(source.output(0))), [2.0]);
+    assert_eq!(close_values(graph.output(source.output(1))), [3.0]);
+    assert_eq!(
+        *starting_over_per_update.borrow(),
+        [true, true],
+        "it started over when woken"
+    );
+}
+
+#[test]
+fn a_node_that_fails_after_changing_an_output_starts_over_next_step() {
+    let mut graph = Graph::new();
+    let (source, starting_over_per_update) = add_answers(
+        &mut graph,
+        [
+            vec![vec![Change::Reset(bars(&[1.0]))], Vec::new()],
+            vec![
+                vec![Change::Append(bar(2, 2.0))],
+                vec![Change::UpdateLast(bar(1, 1.0))],
+            ],
+            vec![
+                vec![Change::Reset(bars(&[3.0]))],
+                vec![Change::Reset(bars(&[4.0]))],
+            ],
+        ],
+    );
+    let (probe_id, probe) = add_probe(&mut graph);
+    graph.connect(source.output(0), probe_id.input(0)).unwrap();
+    graph.step(NOW).unwrap();
+
+    graph.wake(source);
+    assert_eq!(
+        graph.step(NOW),
+        Err(vec![RunError::MissingReset {
+            output: source.output(1),
+        }]),
+        "an update of an output that has no dataset"
+    );
+    assert_eq!(
+        probe.seen().last(),
+        Some(&vec![Change::Append(bar(2, 2.0))]),
+        "the first port's append reached its consumer"
+    );
+
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        probe.seen().last(),
+        Some(&vec![Change::Reset(bars(&[3.0]))]),
+        "the graph woke it, and it started over"
+    );
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        *starting_over_per_update.borrow(),
+        [true, false, true],
+        "a clean update doesn't wake it again"
+    );
+}
+
+#[test]
+fn a_node_that_fails_before_changing_anything_waits() {
+    let mut graph = Graph::new();
+    let (source, starting_over_per_update) = add_answers(
+        &mut graph,
+        [
+            vec![vec![Change::Reset(bars(&[1.0]))], Vec::new()],
+            vec![vec![Change::UpdateLast(bars(&[7.0, 8.0]))], Vec::new()],
+        ],
+    );
+    graph.step(NOW).unwrap();
+    graph.wake(source);
+    assert!(graph.step(NOW).is_err(), "the bad update fails");
+
+    graph.step(NOW).unwrap();
+    assert_eq!(starting_over_per_update.borrow().len(), 2, "not woken");
+    graph.wake(source);
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        *starting_over_per_update.borrow(),
+        [true, false, true],
+        "it starts over when woken"
+    );
 }
 
 #[test]
@@ -1112,6 +1305,13 @@ fn run_error_messages() {
                 output: node.output(0),
             },
             "output 0 of node 2 was changed before its first reset",
+        ),
+        (
+            RunError::UnansweredReset {
+                output: node.output(0),
+            },
+            "output 0 of node 2 didn't start with a reset, which its node had to send after getting \
+             resets",
         ),
         (
             RunError::Edit {

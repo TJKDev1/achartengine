@@ -142,9 +142,9 @@ The graph runs in steps. `wake(node)` asks a node to update in the next `step(no
 
 The graph applies the changes a node returns to its cached outputs and queues them for the nodes downstream. A node that returns no changes wakes nobody, and changes that alter nothing (an append of no rows, a revise of no rows with no rows) are checked, then dropped.
 
-A node waits until all its inputs are connected and have data. It gets a reset of every input, in place of the changes, when it is new, when one of its inputs was rewired, when it had to wait, and after it failed.
+A node waits until all its inputs are connected and have data. It gets a reset of every input, in place of the changes, when it is new, when one of its inputs was rewired, when it had to wait, and after it failed. It also gets `Context::starting_over`, because a source has no inputs to show it the resets, and it must start each output it changes with a reset. If it doesn't, none of its outputs change.
 
-A step reports every error it meets and keeps updating the nodes that don't depend on the one that failed. When a node's changes fail partway, the ones before the failure stay in its cache and reach its consumers, so the cache always matches what they were sent.
+A step reports every error it meets and keeps updating the nodes that don't depend on the one that failed. When a node's changes fail partway, the ones before the failure stay in its cache and reach its consumers, so the cache always matches what they were sent. A node that changed an output before failing updates again in the next step, with resets, so the ports it didn't change are brought up to date. It gets one such retry: a node that fails while starting over waits for new input or a wake.
 
 ### 6.4 Bus
 - Request/response and pub/sub between plugins and the app.

@@ -93,10 +93,11 @@ impl Node for RandomWalk {
             step = context.rng().next_f64() - 0.5;
         }
         let close = self.last.unwrap_or(self.start) + step;
-        let change = if self.last.is_some() {
-            Change::Append(bar(now, close))
-        } else {
+        // A real feed would send its history again on a reset; this one has only the new bar.
+        let change = if context.starting_over() {
             Change::Reset(bar(now, close))
+        } else {
+            Change::Append(bar(now, close))
         };
         self.last = Some(close);
         Ok(vec![vec![change]])

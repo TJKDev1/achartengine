@@ -44,9 +44,12 @@ pub trait Node: fmt::Debug {
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
-    /// failed its last update, and when it had to wait for an input. It should answer with a
-    /// reset on every output. The graph doesn't check this: changes that fit the old output
-    /// are applied to it.
+    /// failed its last update, and when it had to wait for an input. It is then starting over:
+    /// [`Context::starting_over`] is `true`, which a node with no inputs can't see otherwise,
+    /// and every output it changes must begin with a reset.
+    ///
+    /// A node that breaks this gets a [`RunError::UnansweredReset`], none of its outputs
+    /// change, and it starts over again at its next update. [`Graph::step`] says when that is.
     ///
     /// # Errors
     ///
@@ -76,6 +79,7 @@ pub trait Node: fmt::Debug {
 pub struct Context<'a> {
     now: Timestamp,
     rng: &'a mut Rng,
+    starting_over: bool,
 }
 
 impl Context<'_> {
@@ -88,6 +92,13 @@ impl Context<'_> {
     /// The node's own random number generator, seeded from the graph's seed and the node's id.
     pub fn rng(&mut self) -> &mut Rng {
         self.rng
+    }
+
+    /// Whether the node got resets in place of changes, so every output it changes must begin
+    /// with a [`Change::Reset`]. Always `true` for a node's first update.
+    #[must_use]
+    pub fn starting_over(&self) -> bool {
+        self.starting_over
     }
 }
 
@@ -365,9 +376,10 @@ impl Graph {
     ///
     /// A failed node's outputs keep the changes it returned before the bad one, and its
     /// consumers get those same changes, so every cached dataset matches what was sent
-    /// downstream. A node with several outputs can be left with some ports changed and others
-    /// not. It stays that way until the node updates again, which the graph doesn't schedule:
-    /// it happens when an input changes or the host wakes the node.
+    /// downstream. A node with several outputs can fail with some ports changed and others
+    /// not. If it had already changed an output, the graph wakes it for the next step, where it
+    /// starts over and resets every output. That retry happens once: a node that fails while
+    /// starting over, or before changing anything, waits for an input change or a host wake.
     pub fn step(&mut self, now: Timestamp) -> Result<(), Vec<RunError>> {
         self.run_step(now, None)
     }
@@ -447,26 +459,34 @@ impl Graph {
                 }
                 Plan::Live | Plan::NotRecorded => continue,
             };
-            let result = match self.update_node(id, now, replayed) {
+            let (result, starting_over) = match self.update_node(id, now, replayed) {
                 Update::Waiting => {
                     self.wait_for_reset(id);
                     continue;
                 }
-                Update::Ran(result) => result,
+                Update::Ran {
+                    result,
+                    starting_over,
+                } => (result, starting_over),
             };
             let published = match &result {
-                Ok(produced) => self.publish(id, produced),
-                Err(error) => Err(RunError::Node {
+                Ok(produced) => self.publish(id, produced, starting_over),
+                Err(error) => Err(Failure::before_publishing(RunError::Node {
                     node: id,
                     error: error.clone(),
-                }),
+                })),
             };
             if self.is_journaled(id) {
                 entries.push(JournalEntry { node: id, result });
             }
-            if let Err(error) = published {
+            if let Err(failure) = published {
                 self.wait_for_reset(id);
-                errors.push(error);
+                // Not when it was already starting over: a node that always fails the same way
+                // would otherwise be woken, and reset its consumers, after every failure.
+                if failure.published_some && !starting_over {
+                    self.wake(id);
+                }
+                errors.push(failure.error);
             }
         }
         self.journal.steps.push(JournalStep { now, entries });
@@ -512,7 +532,8 @@ impl Graph {
         };
         // Drained even when resets replace them, so stale changes can't reach a later update.
         let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
-        let sent = if inbox.needs_reset {
+        let starting_over = inbox.needs_reset;
+        let sent = if starting_over {
             datasets
                 .iter()
                 .map(|&dataset| vec![Change::Reset(dataset.clone())])
@@ -523,7 +544,10 @@ impl Graph {
         inbox.woken = false;
         inbox.needs_reset = false;
         if let Some(result) = replayed {
-            return Update::Ran(result.clone());
+            return Update::Ran {
+                result: result.clone(),
+                starting_over,
+            };
         }
         let inputs: Vec<Input<'_>> = datasets
             .iter()
@@ -533,23 +557,56 @@ impl Graph {
                 changes: port_changes,
             })
             .collect();
-        let mut context = Context { now, rng };
-        Update::Ran(node.update(&mut context, &inputs))
+        let mut context = Context {
+            now,
+            rng,
+            starting_over,
+        };
+        Update::Ran {
+            result: node.update(&mut context, &inputs),
+            starting_over,
+        }
     }
 
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
-    fn publish(&mut self, id: NodeId, produced: &[Vec<Change>]) -> Result<(), RunError> {
+    /// `starting_over` says whether the node got resets, and so must answer with them.
+    ///
+    /// The answer to resets is checked on every port before any is published, so a node that
+    /// gets it wrong leaves all its outputs as they were.
+    fn publish(
+        &mut self,
+        id: NodeId,
+        produced: &[Vec<Change>],
+        starting_over: bool,
+    ) -> Result<(), Failure> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
-            return Err(RunError::WrongOutputCount {
+            return Err(Failure::before_publishing(RunError::WrongOutputCount {
                 node: id,
                 expected,
                 found: produced.len(),
-            });
+            }));
         }
+        if starting_over {
+            let unanswered = produced
+                .iter()
+                .position(|changes| !matches!(changes.first(), None | Some(Change::Reset(_))));
+            if let Some(port) = unanswered {
+                return Err(Failure::before_publishing(RunError::UnansweredReset {
+                    output: id.output(port),
+                }));
+            }
+        }
+        let mut published_some = false;
         for (port, changes) in produced.iter().enumerate() {
+            let output = id.output(port);
             for change in changes {
-                self.publish_change(id.output(port), change)?;
+                self.publish_change(output, change)
+                    .map_err(|error| Failure {
+                        error,
+                        published_some,
+                    })?;
+                published_some |= !change.changes_nothing();
             }
         }
         Ok(())
@@ -751,8 +808,15 @@ pub enum RunError {
         /// What is missing or has the wrong type.
         mismatch: SchemaMismatch,
     },
-    /// A node sent a change other than a reset on an output that has no dataset yet.
+    /// A node sent a change other than a reset on an output that has no dataset yet. Compare
+    /// [`UnansweredReset`](Self::UnansweredReset), where the node was starting over.
     MissingReset {
+        /// The output.
+        output: OutputPort,
+    },
+    /// A node that was [starting over](Context::starting_over) began this output with a change
+    /// other than a reset, though the output may already have a dataset.
+    UnansweredReset {
         /// The output.
         output: OutputPort,
     },
@@ -786,6 +850,10 @@ impl fmt::Display for RunError {
             Self::MissingReset { output } => {
                 write!(f, "{output} was changed before its first reset")
             }
+            Self::UnansweredReset { output } => write!(
+                f,
+                "{output} didn't start with a reset, which its node had to send after getting resets"
+            ),
             Self::Edit { output, error } => write!(f, "{output} can't take the change: {error}"),
         }
     }
@@ -873,8 +941,28 @@ fn plan(id: NodeId, journaled: bool, recorded: Option<&JournalStep>) -> Plan<'_>
 enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
-    /// The node ran and returned this.
-    Ran(Result<Vec<Vec<Change>>, NodeError>),
+    /// The node ran and returned `result`. `starting_over` says whether it got resets in place
+    /// of its queued changes.
+    Ran {
+        result: Result<Vec<Vec<Change>>, NodeError>,
+        starting_over: bool,
+    },
+}
+
+/// Why [`Graph::publish`] stopped.
+struct Failure {
+    error: RunError,
+    /// Whether a change that altered an output reached the consumers before the failure.
+    published_some: bool,
+}
+
+impl Failure {
+    fn before_publishing(error: RunError) -> Self {
+        Self {
+            error,
+            published_some: false,
+        }
+    }
 }
 
 /// The datasets feeding a node, one per input port in port order. `None` if a port is
