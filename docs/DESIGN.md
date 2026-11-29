@@ -140,7 +140,7 @@ The SDK's `Recompute` adapter turns all four messages into "here is the full inp
 
 The graph runs in steps. `wake(node)` asks a node to update in the next `step()`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.
 
-The graph applies the changes a node returns to its cached outputs and queues them for the nodes downstream. A node that returns no changes wakes nobody.
+The graph applies the changes a node returns to its cached outputs and queues them for the nodes downstream. A node that returns no changes wakes nobody, and changes that alter nothing (an append of no rows, a revise of no rows with no rows) are checked, then dropped.
 
 A node waits until all its inputs are connected and have data. It gets a reset of every input, in place of the changes, when it is new, when one of its inputs was rewired, when it had to wait, and after it failed.
 

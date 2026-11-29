@@ -537,6 +537,35 @@ fn a_node_that_sends_nothing_wakes_nobody() {
 }
 
 #[test]
+fn changes_that_alter_nothing_wake_nobody() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(script([
+        vec![Change::Reset(bars(&[1.0]))],
+        vec![Change::Append(bars(&[]))],
+        vec![Change::Revise {
+            rows: 1..1,
+            with: bars(&[]),
+        }],
+        vec![Change::Append(bars(&[])), Change::Append(bar(2, 2.0))],
+    ]));
+    let (after, probe) = add_probe(&mut graph);
+    graph.connect(source.output(0), after.input(0)).unwrap();
+
+    for _ in 0..4 {
+        graph.wake(source);
+        graph.step().unwrap();
+    }
+    assert_eq!(
+        probe.seen(),
+        [
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))]
+        ],
+        "the empty append and revise are dropped, and the real append arrives alone"
+    );
+}
+
+#[test]
 fn consumers_wait_until_their_source_has_data() {
     let mut graph = Graph::new();
     let source = graph.add_node(script([
@@ -802,6 +831,28 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         let reached: Vec<Vec<Change>> = kept.into_iter().map(|d| vec![Change::Reset(d)]).collect();
         assert_eq!(probe.seen(), reached, "{error}: what reached the next node");
     }
+}
+
+#[test]
+fn a_change_that_alters_nothing_is_still_checked() {
+    let no_times = Column::new("t", ColumnValues::Timestamp(Vec::new()));
+    let no_rows_without_close = Dataset::new(vec![no_times], Some("t")).unwrap();
+    let mut graph = Graph::new();
+    let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
+    let node = graph.add_node(Box::new(Returns(vec![vec![
+        Change::Reset(bars(&[1.0])),
+        Change::Append(no_rows_without_close),
+    ]])));
+    graph.connect(source.output(0), node.input(0)).unwrap();
+
+    assert_eq!(
+        graph.step(),
+        Err(vec![RunError::Edit {
+            output: node.output(0),
+            error: EditError::ColumnsDiffer,
+        }]),
+        "an append of no rows with other columns"
+    );
 }
 
 #[test]

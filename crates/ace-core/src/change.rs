@@ -47,6 +47,18 @@ impl Change {
             Self::Revise { rows, with } => dataset.replace(rows.clone(), with),
         }
     }
+
+    /// Whether applying the change can't alter any dataset: an append of no rows, or a revise
+    /// that replaces no rows with no rows.
+    ///
+    /// Such a change can still fail, when its columns don't match.
+    pub(crate) fn changes_nothing(&self) -> bool {
+        match self {
+            Self::Append(rows) => rows.row_count() == 0,
+            Self::Revise { rows, with } => rows.is_empty() && with.row_count() == 0,
+            Self::Reset(_) | Self::UpdateLast(_) => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -99,6 +111,40 @@ mod tests {
             let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
             change.apply(&mut dataset).unwrap();
             assert_eq!(dataset, expected, "{change:?}");
+        }
+    }
+
+    #[test]
+    fn only_empty_appends_and_revises_change_nothing() {
+        let cases = [
+            (Change::Append(bars(&[])), true),
+            (Change::Append(bars(&[(3, 3.0)])), false),
+            (
+                Change::Revise {
+                    rows: 1..1,
+                    with: bars(&[]),
+                },
+                true,
+            ),
+            (
+                Change::Revise {
+                    rows: 1..2,
+                    with: bars(&[]),
+                },
+                false,
+            ),
+            (
+                Change::Revise {
+                    rows: 1..1,
+                    with: bars(&[(1, 1.0)]),
+                },
+                false,
+            ),
+            (Change::Reset(bars(&[])), false),
+            (Change::UpdateLast(bars(&[(2, 2.0)])), false),
+        ];
+        for (change, expected) in cases {
+            assert_eq!(change.changes_nothing(), expected, "{change:?}");
         }
     }
 

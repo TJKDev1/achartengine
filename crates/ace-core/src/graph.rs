@@ -33,7 +33,9 @@ pub trait Node: fmt::Debug {
     /// [`Graph::step`] calls this when an input has changed or the node was
     /// [woken](Graph::wake). `inputs` has one entry per input port, each satisfying that port's
     /// schema. The node returns one list of changes per output port, oldest first. An empty
-    /// list means the port didn't change, and its consumers aren't woken.
+    /// list means the port didn't change, and its consumers aren't woken. Neither are they for
+    /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
+    /// drops them.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -400,6 +402,9 @@ impl Graph {
 
     /// Checks `change` against `output`'s declared schema, applies it to the cached dataset and
     /// queues it for the consumers.
+    ///
+    /// A change that alters nothing, such as an append of no rows, is still checked but not
+    /// queued, so it doesn't wake the consumers (#74).
     fn publish_change(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
         if let (Change::Reset(dataset), Some(declared)) = (change, self.output_schema(output)) {
             dataset
@@ -408,7 +413,9 @@ impl Graph {
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
         self.apply_to_output(output, change)?;
-        self.queue_for_consumers(output, change);
+        if !change.changes_nothing() {
+            self.queue_for_consumers(output, change);
+        }
         Ok(())
     }
 
