@@ -18,6 +18,7 @@ mod dataset;
 mod graph;
 mod hash;
 mod journal;
+mod recompute;
 mod rng;
 mod scale;
 mod schema;
@@ -29,6 +30,7 @@ pub use graph::{
     ConnectError, Context, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort, RunError,
 };
 pub use journal::{Journal, JournalEntry, JournalStep};
+pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use scale::{BandScale, LinearScale, LogScale, ScaleError, Span, Tick, TimeScale};
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};

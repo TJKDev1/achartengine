@@ -134,7 +134,7 @@ update_last(row)         // last row changed (forming bar)
 revise(rows, with)       // rows start..end replaced; `with` may be longer or shorter
 ```
 
-The SDK's `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function.
+The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `ace-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
 
 `revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
 
@@ -267,7 +267,8 @@ crates/
   ace-frontend-wgpu/   native renderer + input
   ace-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   ace-py/              PyO3 bindings
-  ace-sdk/             Rust plugin SDK (Recompute adapter, macros)
+  ace-sdk/             Rust plugin SDK (macros; Recompute for plugins)
+  ace-indicators/      first-party indicators as native nodes until the SDK exists (T3)
   ace-sources/         first-party sources as native nodes until the SDK exists (T1)
 abi/                   plugin message schemas (versioned)
 plugins/               first-party plugins (T1–T10)

@@ -1,0 +1,86 @@
+//! The simple moving average, written in the [`Recompute`] style.
+
+use ace_core::{Context, Dataset, NodeError, Recompute, Schema};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::line::{input_schema, output, output_schema, time_and_values};
+
+/// Simple moving average of one column: the mean of its last `period` values.
+///
+/// The input needs a time key and the `f64` column the average was created with. The output
+/// has `time` and `sma`, keyed by `time`, where `time` is the time of the window's last row.
+/// The first value is for the `period`-th input row, so the output has `period - 1` fewer rows
+/// than the input, and is empty while the input has fewer than `period` rows.
+///
+/// It works out every average again on each update. Wrap it in a
+/// [`Recomputed`](ace_core::Recomputed) to add it to a graph, which then sends only the
+/// averages that changed.
+///
+/// ```
+/// use ace_core::{Graph, Recomputed};
+/// use ace_indicators::Sma;
+///
+/// let mut graph = Graph::new();
+/// graph.add_node(Box::new(Recomputed::new(Sma::new("close", 20).unwrap())));
+/// ```
+#[derive(Clone, Debug)]
+pub struct Sma {
+    column: String,
+    period: usize,
+    /// `period` as a float, to divide each window's sum by.
+    divisor: f64,
+}
+
+impl Sma {
+    /// The average of the last `period` values of `column`.
+    ///
+    /// `None` if `period` is 0.
+    #[must_use]
+    pub fn new(column: impl Into<String>, period: u32) -> Option<Self> {
+        if period == 0 {
+            return None;
+        }
+        Some(Self {
+            column: column.into(),
+            period: usize::try_from(period).ok()?,
+            divisor: f64::from(period),
+        })
+    }
+}
+
+impl Recompute for Sma {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![input_schema(&self.column)]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![output_schema("sma")]
+    }
+
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        let [input] = inputs else {
+            return Err(NodeError {
+                message: format!("an SMA has one input, got {}", inputs.len()),
+            });
+        };
+        let (times, values) = time_and_values(input, &self.column)?;
+        // Summing each window afresh costs `period` additions per row. A running sum would cost
+        // two, but its rounding errors would build up over a long series.
+        let averages: Vec<f64> = values
+            .windows(self.period)
+            .map(|window| window.iter().sum::<f64>() / self.divisor)
+            .collect();
+        let window_ends = times.get(self.period - 1..).unwrap_or_default();
+        Ok(vec![output("sma", window_ends, &averages)?])
+    }
+}
+
+#[cfg(test)]
+mod tests;

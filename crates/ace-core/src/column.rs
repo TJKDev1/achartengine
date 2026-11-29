@@ -72,6 +72,42 @@ impl ColumnValues {
             Self::Bool(_) => ColumnType::Bool,
         }
     }
+
+    /// A copy of the values in `rows`, or `None` if `rows` is out of range.
+    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
+        Some(match self {
+            Self::F64(values) => Self::F64(values.get(rows)?.to_vec()),
+            Self::I64(values) => Self::I64(values.get(rows)?.to_vec()),
+            Self::Timestamp(values) => Self::Timestamp(values.get(rows)?.to_vec()),
+            Self::Str(values) => Self::Str(values.copy_rows(rows)?),
+            Self::Bool(values) => Self::Bool(values.get(rows)?.to_vec()),
+        })
+    }
+
+    /// How many values at the start `self` and `other` share, or 0 if their types differ.
+    ///
+    /// Floats are compared by their bits, so a NaN matches the same NaN. With `==` it never
+    /// would, and every NaN would look like a change.
+    pub(crate) fn common_prefix(&self, other: &Self) -> usize {
+        match (self, other) {
+            (Self::F64(a), Self::F64(b)) => prefix_len(a, b, |x, y| x.to_bits() == y.to_bits()),
+            (Self::I64(a), Self::I64(b)) => prefix_len(a, b, PartialEq::eq),
+            (Self::Timestamp(a), Self::Timestamp(b)) => prefix_len(a, b, PartialEq::eq),
+            (Self::Str(a), Self::Str(b)) => (0..a.len().min(b.len()))
+                .take_while(|&row| a.get(row) == b.get(row))
+                .count(),
+            (Self::Bool(a), Self::Bool(b)) => prefix_len(a, b, PartialEq::eq),
+            (
+                Self::F64(_) | Self::I64(_) | Self::Timestamp(_) | Self::Str(_) | Self::Bool(_),
+                _,
+            ) => 0,
+        }
+    }
+}
+
+/// How many values at the start of `a` and `b` are the `same`.
+fn prefix_len<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> usize {
+    a.iter().zip(b).take_while(|&(x, y)| same(x, y)).count()
 }
 
 /// The type of a column's values, without the values themselves.
@@ -217,6 +253,13 @@ impl StrValues {
             .collect()
     }
 
+    /// The strings in `rows`, encoded afresh so the dictionary holds only the strings they use.
+    /// `None` if `rows` is out of range.
+    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
+        let strs: Option<Vec<&str>> = rows.map(|row| self.get(row)).collect();
+        Self::from_strs(strs?)
+    }
+
     /// Replaces the codes in `rows` with `codes`, which must come from
     /// [`adopt_codes`](Self::adopt_codes) on this column. Does nothing if `rows` is out of range.
     pub(crate) fn splice_codes(&mut self, rows: Range<usize>, codes: Vec<u32>) {
@@ -229,6 +272,7 @@ impl StrValues {
 #[cfg(test)]
 mod tests {
     use super::{ColumnType, ColumnValues, StrValues, Timestamp};
+    use alloc::borrow::ToOwned;
     use alloc::vec;
 
     #[test]
@@ -310,5 +354,91 @@ mod tests {
                 "{year}-{month}-{day}"
             );
         }
+    }
+
+    /// One column of each type, holding `a, b, c` for that type.
+    fn one_of_each_type() -> [ColumnValues; 5] {
+        [
+            ColumnValues::F64(vec![1.0, 2.0, 3.0]),
+            ColumnValues::I64(vec![1, 2, 3]),
+            ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(3)]),
+            ColumnValues::Str(StrValues::from_strs(["a", "b", "c"]).unwrap()),
+            ColumnValues::Bool(vec![true, false, true]),
+        ]
+    }
+
+    #[test]
+    fn rows_copies_a_range_of_any_type() {
+        let expected = [
+            ColumnValues::F64(vec![2.0, 3.0]),
+            ColumnValues::I64(vec![2, 3]),
+            ColumnValues::Timestamp(vec![Timestamp(2), Timestamp(3)]),
+            ColumnValues::Str(StrValues::from_strs(["b", "c"]).unwrap()),
+            ColumnValues::Bool(vec![false, true]),
+        ];
+        for (values, expected) in one_of_each_type().into_iter().zip(expected) {
+            let column_type = values.column_type();
+            assert_eq!(
+                values.copy_rows(1..3),
+                Some(expected),
+                "{column_type:?}: rows 1..3"
+            );
+            assert_eq!(
+                values.copy_rows(2..4),
+                None,
+                "{column_type:?}: past the end"
+            );
+        }
+    }
+
+    #[test]
+    fn common_prefix_counts_the_values_both_start_with() {
+        let shorter_and_different = [
+            ColumnValues::F64(vec![1.0, 2.0, 9.0]),
+            ColumnValues::I64(vec![1, 2, 9]),
+            ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(9)]),
+            ColumnValues::Str(StrValues::from_strs(["a", "b", "z"]).unwrap()),
+            ColumnValues::Bool(vec![true, false, false]),
+        ];
+        for (values, other) in one_of_each_type().into_iter().zip(shorter_and_different) {
+            let column_type = values.column_type();
+            assert_eq!(
+                values.common_prefix(&values),
+                3,
+                "{column_type:?}: with itself"
+            );
+            assert_eq!(
+                values.common_prefix(&other),
+                2,
+                "{column_type:?}: third differs"
+            );
+        }
+        let [floats, integers, ..] = one_of_each_type();
+        assert_eq!(
+            floats.common_prefix(&integers),
+            0,
+            "different types share nothing"
+        );
+    }
+
+    #[test]
+    fn common_prefix_matches_strings_whatever_their_codes() {
+        // The same strings, coded 0, 1 in one column and 1, 0 in the other.
+        let ab = ColumnValues::Str(StrValues::from_strs(["a", "b"]).unwrap());
+        let reversed = StrValues {
+            dictionary: vec!["b".to_owned(), "a".to_owned()],
+            codes: vec![1, 0],
+        };
+        assert_eq!(
+            ab.common_prefix(&ColumnValues::Str(reversed)),
+            2,
+            "a, b in both"
+        );
+    }
+
+    #[test]
+    fn common_prefix_matches_nan_with_itself() {
+        let nan = ColumnValues::F64(vec![f64::NAN, 1.0]);
+        assert_eq!(nan.common_prefix(&nan.clone()), 2, "the same NaN");
     }
 }

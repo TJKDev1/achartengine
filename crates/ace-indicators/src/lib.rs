@@ -1,0 +1,26 @@
+//! First-party indicators of AChartEngine (DESIGN §10, T3).
+//!
+//! The two indicators are written in the two styles a plugin can use. [`Sma`] works out every
+//! average from scratch on each update and leaves the update protocol to
+//! [`Recomputed`](ace_core::Recomputed). [`Ema`] is a [`Node`](ace_core::Node) that reads the
+//! changes on its input and recomputes only the rows they touch. Either can feed the other, so
+//! an EMA of an SMA is two nodes in a row.
+//!
+//! Like `ace-sources`, they are native nodes until the plugin SDK can build them as plugins.
+//! The crate is `no_std` + `alloc` under the same rules as `ace-core` (ADR 0002).
+
+#![no_std]
+
+extern crate alloc;
+
+mod ema;
+mod line;
+mod sma;
+
+pub use ema::Ema;
+pub use sma::Sma;
+
+#[cfg(test)]
+mod chain_tests;
+#[cfg(test)]
+mod test_support;

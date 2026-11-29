@@ -659,6 +659,27 @@ impl core::marker::Unpin for ace_core::OutputPort
 impl core::marker::UnsafeUnpin for ace_core::OutputPort
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::OutputPort
 impl core::panic::unwind_safe::UnwindSafe for ace_core::OutputPort
+pub struct ace_core::Recomputed<R>
+impl<R: ace_core::Recompute> ace_core::Recomputed<R>
+pub fn ace_core::Recomputed<R>::new(R) -> Self
+impl<R: ace_core::Recompute> ace_core::Node for ace_core::Recomputed<R>
+pub fn ace_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recomputed<R>::journaled(&self) -> bool
+pub fn ace_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recomputed<R>::update(&mut self, &mut ace_core::Context<'_>, &[ace_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
+impl<R: core::clone::Clone> core::clone::Clone for ace_core::Recomputed<R>
+pub fn ace_core::Recomputed<R>::clone(&self) -> Self
+impl<R: core::fmt::Debug> core::fmt::Debug for ace_core::Recomputed<R>
+pub fn ace_core::Recomputed<R>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<R> core::marker::Forget for ace_core::Recomputed<R>
+impl<R> core::marker::Freeze for ace_core::Recomputed<R> where R: core::marker::Freeze
+impl<R> core::marker::Move for ace_core::Recomputed<R>
+impl<R> core::marker::Send for ace_core::Recomputed<R> where R: core::marker::Send
+impl<R> core::marker::Sync for ace_core::Recomputed<R> where R: core::marker::Sync
+impl<R> core::marker::Unpin for ace_core::Recomputed<R> where R: core::marker::Unpin
+impl<R> core::marker::UnsafeUnpin for ace_core::Recomputed<R> where R: core::marker::UnsafeUnpin
+impl<R> core::panic::unwind_safe::RefUnwindSafe for ace_core::Recomputed<R> where R: core::panic::unwind_safe::RefUnwindSafe
+impl<R> core::panic::unwind_safe::UnwindSafe for ace_core::Recomputed<R> where R: core::panic::unwind_safe::UnwindSafe
 pub struct ace_core::Rng
 impl ace_core::Rng
 pub fn ace_core::Rng::new(u64) -> Self
@@ -834,3 +855,12 @@ pub fn ace_core::Node::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
 pub fn ace_core::Node::journaled(&self) -> bool
 pub fn ace_core::Node::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
 pub fn ace_core::Node::update(&mut self, &mut ace_core::Context<'_>, &[ace_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
+impl<R: ace_core::Recompute> ace_core::Node for ace_core::Recomputed<R>
+pub fn ace_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recomputed<R>::journaled(&self) -> bool
+pub fn ace_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recomputed<R>::update(&mut self, &mut ace_core::Context<'_>, &[ace_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
+pub trait ace_core::Recompute: core::fmt::Debug
+pub fn ace_core::Recompute::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recompute::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Recompute::recompute(&mut self, &mut ace_core::Context<'_>, &[&ace_core::Dataset]) -> core::result::Result<alloc::vec::Vec<ace_core::Dataset>, ace_core::NodeError>
