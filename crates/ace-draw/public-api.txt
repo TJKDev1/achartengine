@@ -1,0 +1,123 @@
+pub mod ace_draw
+pub enum ace_draw::Command
+pub ace_draw::Command::FillRects
+pub ace_draw::Command::FillRects::color: ace_draw::Color
+pub ace_draw::Command::FillRects::rects: alloc::vec::Vec<ace_draw::Rect>
+pub ace_draw::Command::Polyline
+pub ace_draw::Command::Polyline::points: alloc::vec::Vec<ace_draw::Point>
+pub ace_draw::Command::Polyline::stroke: ace_draw::Stroke
+pub ace_draw::Command::Segments
+pub ace_draw::Command::Segments::segments: alloc::vec::Vec<[ace_draw::Point; 2]>
+pub ace_draw::Command::Segments::stroke: ace_draw::Stroke
+pub ace_draw::Command::Text
+pub ace_draw::Command::Text::color: ace_draw::Color
+pub ace_draw::Command::Text::content: alloc::string::String
+pub ace_draw::Command::Text::origin: ace_draw::Point
+pub ace_draw::Command::Text::size: f32
+impl core::clone::Clone for ace_draw::Command
+pub fn ace_draw::Command::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_draw::Command
+pub fn ace_draw::Command::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_draw::Command
+pub fn ace_draw::Command::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_draw::Command
+impl core::marker::Forget for ace_draw::Command
+impl core::marker::Freeze for ace_draw::Command
+impl core::marker::Move for ace_draw::Command
+impl core::marker::Send for ace_draw::Command
+impl core::marker::Sync for ace_draw::Command
+impl core::marker::Unpin for ace_draw::Command
+impl core::marker::UnsafeUnpin for ace_draw::Command
+impl core::panic::unwind_safe::RefUnwindSafe for ace_draw::Command
+impl core::panic::unwind_safe::UnwindSafe for ace_draw::Command
+pub struct ace_draw::Color
+pub ace_draw::Color::a: u8
+pub ace_draw::Color::b: u8
+pub ace_draw::Color::g: u8
+pub ace_draw::Color::r: u8
+impl ace_draw::Color
+pub const fn ace_draw::Color::rgb(u8, u8, u8) -> Self
+impl core::clone::Clone for ace_draw::Color
+pub fn ace_draw::Color::clone(&self) -> Self
+impl core::cmp::Eq for ace_draw::Color
+impl core::cmp::PartialEq for ace_draw::Color
+pub fn ace_draw::Color::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_draw::Color
+pub fn ace_draw::Color::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for ace_draw::Color
+pub fn ace_draw::Color::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for ace_draw::Color
+impl core::marker::StructuralPartialEq for ace_draw::Color
+impl core::marker::Forget for ace_draw::Color
+impl core::marker::Freeze for ace_draw::Color
+impl core::marker::Move for ace_draw::Color
+impl core::marker::Send for ace_draw::Color
+impl core::marker::Sync for ace_draw::Color
+impl core::marker::Unpin for ace_draw::Color
+impl core::marker::UnsafeUnpin for ace_draw::Color
+impl core::panic::unwind_safe::RefUnwindSafe for ace_draw::Color
+impl core::panic::unwind_safe::UnwindSafe for ace_draw::Color
+pub struct ace_draw::Point
+pub ace_draw::Point::x: f32
+pub ace_draw::Point::y: f32
+impl ace_draw::Point
+pub const fn ace_draw::Point::new(f32, f32) -> Self
+impl core::clone::Clone for ace_draw::Point
+pub fn ace_draw::Point::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_draw::Point
+pub fn ace_draw::Point::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_draw::Point
+pub fn ace_draw::Point::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_draw::Point
+impl core::marker::StructuralPartialEq for ace_draw::Point
+impl core::marker::Forget for ace_draw::Point
+impl core::marker::Freeze for ace_draw::Point
+impl core::marker::Move for ace_draw::Point
+impl core::marker::Send for ace_draw::Point
+impl core::marker::Sync for ace_draw::Point
+impl core::marker::Unpin for ace_draw::Point
+impl core::marker::UnsafeUnpin for ace_draw::Point
+impl core::panic::unwind_safe::RefUnwindSafe for ace_draw::Point
+impl core::panic::unwind_safe::UnwindSafe for ace_draw::Point
+pub struct ace_draw::Rect
+pub ace_draw::Rect::height: f32
+pub ace_draw::Rect::width: f32
+pub ace_draw::Rect::x: f32
+pub ace_draw::Rect::y: f32
+impl core::clone::Clone for ace_draw::Rect
+pub fn ace_draw::Rect::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_draw::Rect
+pub fn ace_draw::Rect::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_draw::Rect
+pub fn ace_draw::Rect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_draw::Rect
+impl core::marker::StructuralPartialEq for ace_draw::Rect
+impl core::marker::Forget for ace_draw::Rect
+impl core::marker::Freeze for ace_draw::Rect
+impl core::marker::Move for ace_draw::Rect
+impl core::marker::Send for ace_draw::Rect
+impl core::marker::Sync for ace_draw::Rect
+impl core::marker::Unpin for ace_draw::Rect
+impl core::marker::UnsafeUnpin for ace_draw::Rect
+impl core::panic::unwind_safe::RefUnwindSafe for ace_draw::Rect
+impl core::panic::unwind_safe::UnwindSafe for ace_draw::Rect
+pub struct ace_draw::Stroke
+pub ace_draw::Stroke::color: ace_draw::Color
+pub ace_draw::Stroke::width: f32
+impl core::clone::Clone for ace_draw::Stroke
+pub fn ace_draw::Stroke::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_draw::Stroke
+pub fn ace_draw::Stroke::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_draw::Stroke
+pub fn ace_draw::Stroke::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ace_draw::Stroke
+impl core::marker::StructuralPartialEq for ace_draw::Stroke
+impl core::marker::Forget for ace_draw::Stroke
+impl core::marker::Freeze for ace_draw::Stroke
+impl core::marker::Move for ace_draw::Stroke
+impl core::marker::Send for ace_draw::Stroke
+impl core::marker::Sync for ace_draw::Stroke
+impl core::marker::Unpin for ace_draw::Stroke
+impl core::marker::UnsafeUnpin for ace_draw::Stroke
+impl core::panic::unwind_safe::RefUnwindSafe for ace_draw::Stroke
+impl core::panic::unwind_safe::UnwindSafe for ace_draw::Stroke

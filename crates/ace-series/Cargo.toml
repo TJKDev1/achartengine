@@ -1,0 +1,20 @@
+[package]
+name = "ace-series"
+description = "First-party series of AChartEngine: candles and lines drawn from datasets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+
+[dependencies]
+ace-core = { path = "../ace-core", version = "0.0.0" }
+ace-draw = { path = "../ace-draw", version = "0.0.0" }

@@ -1,0 +1,110 @@
+//! First-party series of AChartEngine (DESIGN §10, T4).
+//!
+//! A series turns a dataset into draw commands, given the scales that place its rows on screen.
+//! [`candles()`] draws bars as candlesticks and [`line()`] draws one column as a line. Both take a
+//! time-keyed dataset, a [`TimeScale`](ace_core::TimeScale) for x, and a [`ValueScale`] for y,
+//! so prices can be on a linear or a log scale.
+//!
+//! The series are plain functions rather than graph nodes, because graph ports carry datasets
+//! and a series' output is a draw list. They draw only the rows inside the time scale's domain,
+//! plus one row on each side so that a line leaving the view still reaches its edge.
+//!
+//! Like `ace-indicators`, they are native code until the plugin SDK can build them as plugins.
+//! The crate is `no_std` + `alloc` under the same rules as `ace-core` (ADR 0002).
+
+#![no_std]
+
+extern crate alloc;
+
+use ace_core::{LinearScale, LogScale};
+use alloc::string::String;
+use core::fmt;
+
+mod candles;
+mod line;
+mod rows;
+
+pub use candles::{CandleStyle, candles};
+pub use line::{LineStyle, line};
+
+/// A scale that maps a value to a pixel position, such as a price to a y position.
+pub trait ValueScale {
+    /// The pixel position of `value`.
+    fn pixel_of(&self, value: f64) -> f64;
+}
+
+impl ValueScale for LinearScale {
+    fn pixel_of(&self, value: f64) -> f64 {
+        Self::pixel_of(self, value)
+    }
+}
+
+impl ValueScale for LogScale {
+    fn pixel_of(&self, value: f64) -> f64 {
+        Self::pixel_of(self, value)
+    }
+}
+
+/// Why a series couldn't draw a dataset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SeriesError {
+    /// The dataset has no key, or its key isn't a timestamp column.
+    NoTimeKey,
+    /// The dataset has no `f64` column with this name.
+    MissingColumn(String),
+}
+
+impl fmt::Display for SeriesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoTimeKey => write!(f, "the dataset isn't keyed by time"),
+            Self::MissingColumn(name) => write!(f, "the dataset has no f64 column `{name}`"),
+        }
+    }
+}
+
+impl core::error::Error for SeriesError {}
+
+#[cfg(test)]
+mod test_support;
+
+#[cfg(test)]
+mod tests {
+    use super::{SeriesError, ValueScale};
+    use ace_core::{LinearScale, LogScale, Span};
+    use alloc::string::{String, ToString};
+
+    #[test]
+    fn errors_explain_themselves() {
+        let cases = [
+            (SeriesError::NoTimeKey, "the dataset isn't keyed by time"),
+            (
+                SeriesError::MissingColumn(String::from("close")),
+                "the dataset has no f64 column `close`",
+            ),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message, "message for {error:?}");
+        }
+    }
+
+    #[test]
+    fn value_scales_map_like_their_scales() {
+        let linear = LinearScale::new(Span::new(0.0, 10.0), Span::new(100.0, 0.0)).unwrap();
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        assert_eq!(
+            ValueScale::pixel_of(&linear, 2.5).to_bits(),
+            75.0_f64.to_bits(),
+            "linear"
+        );
+        assert_eq!(
+            ValueScale::pixel_of(&log, 10.0).to_bits(),
+            log.pixel_of(10.0).to_bits(),
+            "log"
+        );
+        assert!(
+            (ValueScale::pixel_of(&log, 10.0) - 50.0).abs() < 1e-9,
+            "log puts 10 halfway between 1 and 100"
+        );
+    }
+}
