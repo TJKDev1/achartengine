@@ -1,7 +1,7 @@
 //! Laying out text: shaping it into glyphs and placing their masks in the atlas.
 //!
-//! Text is shaped with harfrust, so kerning, ligatures and right-to-left scripts come out the
-//! way a browser draws them. Each glyph is drawn into a coverage mask once per size and kept in
+//! Text is shaped with harfrust, so it follows the font's kerning and ligature tables, and
+//! right-to-left scripts run from the right. Each glyph is drawn into a coverage mask once per size and kept in
 //! the [`Atlas`], and a line of text becomes one textured quad per glyph.
 //!
 //! The renderer ships one font, Inter Regular (`fonts/`), and draws all text in it. Plugins
@@ -19,15 +19,18 @@ use ace_draw::{Point, Rect};
 use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
 use skrifa::{Font, GlyphId};
 
-use glyph::GlyphMask;
-
 /// The font every [`Command::Text`](ace_draw::Command::Text) is drawn in.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 
-/// How many positions between two whole pixels a glyph can start at. A glyph is drawn once
-/// for each position it's used at, so text keeps the spacing the font gives it instead of
-/// rounding every glyph to a whole pixel, which leaves uneven gaps in small text.
+/// How many positions a glyph can start at between two whole pixels. Each position is drawn
+/// on its own, so the spacing follows the font. Snapping every glyph to a whole pixel would
+/// leave uneven gaps in small text.
 const SUBPIXEL_STEPS: u8 = 4;
+
+/// The largest size text is drawn at, in pixels per em. A glyph of a larger size wouldn't fit
+/// in the atlas, and drawing it to find out takes seconds and gigabytes at the sizes a broken
+/// draw list can ask for.
+const MAX_SIZE: f32 = 1024.0;
 
 /// Inter Regular, ready to shape and draw. `None` only if the file built into the crate isn't a
 /// font, which the tests rule out.
@@ -86,7 +89,7 @@ struct PlacedGlyph {
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shaped {
-    glyph: u32,
+    id: u32,
     x: f32,
     y: f32,
 }
@@ -105,12 +108,12 @@ impl Text {
     /// The glyphs of `content` at `size` pixels per em, the first starting at `origin` on the
     /// baseline, in drawing order.
     ///
-    /// Glyphs with no ink get no quad. So does text with a size that isn't positive or an
-    /// origin that isn't finite. A glyph that doesn't fit in the atlas is left out, and
-    /// [`Self::overflowed`] says so.
+    /// Text gets no quads when its size isn't between 0 and [`MAX_SIZE`] or its origin isn't
+    /// finite. Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out,
+    /// and [`Self::take_overflowed`] says so.
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
-        let drawable = size.is_normal()
-            && size.is_sign_positive()
+        // From the smallest normal `f32` up, which also rules out zero, negatives and NaN.
+        let drawable = (f32::MIN_POSITIVE..=MAX_SIZE).contains(&size)
             && origin.x.is_finite()
             && origin.y.is_finite();
         if !drawable {
@@ -124,7 +127,7 @@ impl Text {
             let whole_x = x.floor();
             let step = subpixel_step(x - whole_x);
             let key = GlyphKey {
-                glyph: glyph.glyph,
+                glyph: glyph.id,
                 size: size.to_bits(),
                 step,
             };
@@ -143,9 +146,10 @@ impl Text {
         quads
     }
 
-    /// Whether a glyph was left out since the last [`Self::clear`], because the atlas was full.
-    pub(crate) const fn overflowed(&self) -> bool {
-        self.overflowed
+    /// Whether a glyph was left out because the atlas was full, since the last time this was
+    /// asked. Asking resets it.
+    pub(crate) const fn take_overflowed(&mut self) -> bool {
+        core::mem::replace(&mut self.overflowed, false)
     }
 
     /// Empties the atlas, so the glyphs drawn next get the space.
@@ -166,34 +170,25 @@ impl Text {
             return *placed;
         }
         let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
-        let mask = glyph::draw(
-            &self.font,
-            GlyphId::new(key.glyph),
-            f32::from_bits(key.size),
-            shift,
-        );
-        let placed = match mask {
-            Some(mask) if Atlas::can_hold(mask.width, mask.height) => {
-                let Some(placed) = self.insert(&mask) else {
-                    // Not kept, so it's drawn again once the atlas has room.
-                    self.overflowed = true;
-                    return None;
-                };
-                Some(placed)
-            }
-            Some(_) | None => None,
+        let size = f32::from_bits(key.size);
+        let mask = glyph::draw(&self.font, GlyphId::new(key.glyph), size, shift);
+        // No ink, or too large for even an empty atlas: kept as `None`, so it isn't drawn again.
+        let Some(mask) = mask.filter(|mask| Atlas::can_hold(mask.width, mask.height)) else {
+            self.glyphs.insert(key, None);
+            return None;
         };
-        self.glyphs.insert(key, placed);
-        placed
-    }
-
-    fn insert(&mut self, mask: &GlyphMask) -> Option<PlacedGlyph> {
-        let rect = self.atlas.insert(mask.width, mask.height, &mask.coverage)?;
-        Some(PlacedGlyph {
+        let Some(rect) = self.atlas.insert(mask.width, mask.height, &mask.coverage) else {
+            // Not kept, so it's drawn again once the atlas has room.
+            self.overflowed = true;
+            return None;
+        };
+        let placed = PlacedGlyph {
             mask: rect,
             left: mask.left,
             top: mask.top,
-        })
+        };
+        self.glyphs.insert(key, Some(placed));
+        Some(placed)
     }
 }
 
@@ -219,7 +214,7 @@ fn shape(font: &Font, content: &str, size: f32) -> Vec<Shaped> {
     glyphs
         .map(|(info, position)| {
             let shaped = Shaped {
-                glyph: info.glyph_id,
+                id: info.glyph_id,
                 x: pen + font_units(position.x_offset) * scale,
                 y: -font_units(position.y_offset) * scale,
             };
@@ -393,7 +388,7 @@ mod tests {
         // glyph, and the A after it in the text is drawn left of it.
         let shaped = shape(&font, "\u{5d0}A", 20.0);
         assert_eq!(shaped.len(), 2, "two letters");
-        assert_eq!(shaped[0].glyph, glyph_id('A').to_u32(), "the A comes first");
+        assert_eq!(shaped[0].id, glyph_id('A').to_u32(), "the A comes first");
         assert!(shaped[0].x < shaped[1].x, "on the left");
     }
 
@@ -409,7 +404,7 @@ mod tests {
             "the H at the pen, the accent over it"
         );
         assert_eq!(
-            shaped.first().map(|glyph| glyph.glyph),
+            shaped.first().map(|glyph| glyph.id),
             Some(glyph_id('H').to_u32())
         );
     }
@@ -417,12 +412,12 @@ mod tests {
     #[test]
     fn kerning_pulls_pairs_together() {
         let font = inter().unwrap();
-        let width = |content: &str| {
-            let shaped = shape(&font, content, 100.0);
-            shaped[1].x
-        };
+        let second_glyph_x = |content: &str| shape(&font, content, 100.0)[1].x;
         // Inter kerns "AV" tighter than "AH".
-        assert!(width("AV") < width("AH"), "the V tucks under the A");
+        assert!(
+            second_glyph_x("AV") < second_glyph_x("AH"),
+            "the V tucks under the A"
+        );
     }
 
     #[test]
@@ -446,8 +441,16 @@ mod tests {
     #[test]
     fn glyphs_too_large_for_the_atlas_are_skipped_without_overflowing() {
         let mut text = Text::new().unwrap();
-        assert!(text.layout(Point::new(0.0, 0.0), "H", 2000.0).is_empty());
-        assert!(!text.overflowed(), "clearing the atlas wouldn't help");
+        // A vertical bar at 1000 pixels per em is about 1200 tall, more than the atlas.
+        assert!(text.layout(Point::new(0.0, 0.0), "|", 1000.0).is_empty());
+        assert!(!text.take_overflowed(), "clearing the atlas wouldn't help");
+    }
+
+    #[test]
+    fn sizes_past_the_largest_draw_nothing() {
+        let mut text = Text::new().unwrap();
+        assert!(text.layout(Point::new(0.0, 0.0), ".", 1e7).is_empty());
+        assert!(!text.take_overflowed(), "never tried");
     }
 
     #[test]
@@ -457,9 +460,12 @@ mod tests {
         for size in 60..100_u16 {
             text.layout(Point::new(0.0, 100.0), "ABCDEFGHIJ", f32::from(size));
         }
-        assert!(text.overflowed(), "full");
+        assert!(text.take_overflowed(), "full");
+        assert!(!text.take_overflowed(), "taken once");
+        text.layout(Point::new(0.0, 100.0), "K", 99.0);
+        assert!(text.take_overflowed(), "still full");
         text.clear();
-        assert!(!text.overflowed(), "cleared");
+        assert!(!text.take_overflowed(), "cleared");
         let quads = text.layout(Point::new(0.0, 100.0), "A", 60.0);
         assert_eq!(quads.len(), 1, "room again");
     }

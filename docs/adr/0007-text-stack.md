@@ -24,7 +24,7 @@ shouldn't depend on what fonts the user's system has.
    (`cargo deny` reports it), so this starts with a known problem.
 3. **The fontations crates**: `skrifa` reads fonts and scales outlines, `harfrust` (HarfBuzz
    ported to Rust on the same font reader) shapes, `zeno` rasterises, and we write the atlas and
-   the quads into our existing pipeline. More of our own code, but every piece is small.
+   the quads into our existing pipeline. This means writing more of it ourselves.
 
 For the font, the choice is between system fonts (different on every machine, and a font
 database to find them) and one font built into the frontend.

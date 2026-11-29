@@ -8,8 +8,8 @@ use core::ops::Range;
 
 /// The width and height of the atlas, in texels.
 ///
-/// A 12 pixel glyph takes about 10 by 12 texels with its padding, so 1024 by 1024 holds several
-/// thousand of them, far more than the digits and labels of a chart need. Every GPU wgpu runs
+/// A 12 pixel glyph takes about 10 by 12 texels with its padding, so 1024 by 1024 holds about
+/// 8,700 of them, far more than the digits and labels of a chart need. Every GPU wgpu runs
 /// on takes textures of at least 2048 texels a side.
 pub(crate) const ATLAS_SIZE: u32 = 1024;
 
@@ -19,6 +19,9 @@ const PADDING: u32 = 1;
 /// The texel at the top left is fully covered. Solid shapes sample it, so they draw with the
 /// same pipeline as text.
 pub(crate) const SOLID_TEXEL: [u32; 2] = [0, 0];
+
+/// The top of the row below the solid texel's, where glyphs too wide to sit beside it go.
+const SECOND_ROW_TOP: u32 = 1 + PADDING;
 
 /// Where a glyph sits in the atlas, in texels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +77,7 @@ impl Atlas {
     /// Whether a glyph of `width` by `height` texels fits in an empty atlas. A glyph too wide
     /// for the row beside the solid texel goes in the row below it.
     pub(crate) const fn can_hold(width: u32, height: u32) -> bool {
-        width <= ATLAS_SIZE && height + 1 + PADDING <= ATLAS_SIZE
+        width <= ATLAS_SIZE && SECOND_ROW_TOP + height <= ATLAS_SIZE
     }
 
     /// Copies a glyph's coverage, `width` texels per row, into free space. `None` when the
@@ -129,6 +132,7 @@ impl Atlas {
         Some(rect)
     }
 
+    /// Adds `rows` to the rows the GPU's copy needs again.
     fn mark_changed(&mut self, rows: Range<u32>) {
         self.changed_rows = Some(match self.changed_rows.take() {
             Some(changed) => changed.start.min(rows.start)..changed.end.max(rows.end),
@@ -142,13 +146,14 @@ const fn texel_index(x: u32, y: u32) -> usize {
     y as usize * ATLAS_SIZE as usize + x as usize
 }
 
+/// The number of texels in `width` by `height`.
 const fn texel_count(width: u32, height: u32) -> usize {
     width as usize * height as usize
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ATLAS_SIZE, Atlas, AtlasRect, PADDING, SOLID_TEXEL};
+    use super::{ATLAS_SIZE, Atlas, AtlasRect, PADDING, SECOND_ROW_TOP, SOLID_TEXEL};
 
     fn texel(atlas: &Atlas, x: u32, y: u32) -> u8 {
         atlas.coverage()[(y * ATLAS_SIZE + x) as usize]
@@ -207,8 +212,7 @@ mod tests {
     #[test]
     fn a_glyph_can_reach_the_bottom_edge() {
         let mut atlas = Atlas::new();
-        // The row below the solid texel starts at 2, so this glyph ends on the last row.
-        let tall = ATLAS_SIZE - 2;
+        let tall = ATLAS_SIZE - SECOND_ROW_TOP;
         let rect = atlas.insert(ATLAS_SIZE, tall, &vec![1; (ATLAS_SIZE * tall) as usize]);
         assert_eq!(rect.map(|rect| rect.y + rect.height), Some(ATLAS_SIZE));
     }
@@ -281,7 +285,7 @@ mod tests {
         let full_width = atlas.insert(ATLAS_SIZE, 1, &vec![1; ATLAS_SIZE as usize]);
         assert_eq!(
             full_width.map(|rect| (rect.x, rect.y)),
-            Some((0, 2)),
+            Some((0, SECOND_ROW_TOP)),
             "in the second row"
         );
     }

@@ -10,7 +10,9 @@ pub(crate) struct GlyphMask {
     pub(crate) left: i32,
     /// Pixels from the baseline down to the mask's top edge, so above the baseline is negative.
     pub(crate) top: i32,
+    /// Columns of coverage, in pixels.
     pub(crate) width: u32,
+    /// Rows of coverage, in pixels.
     pub(crate) height: u32,
     /// One byte per pixel, `width` per row, top row first. 255 is fully covered.
     pub(crate) coverage: Vec<u8>,
@@ -21,7 +23,7 @@ pub(crate) struct GlyphMask {
 /// can't draw.
 ///
 /// Outlines are drawn unhinted, the way browsers draw text on a high-density screen. Hinting
-/// would sharpen small text on low-density screens; it can be added in [`ScalerFont`] later.
+/// small text on low-density screens is #88.
 pub(crate) fn draw(font: &Font, glyph: GlyphId, size: f32, shift: f32) -> Option<GlyphMask> {
     let scaler = ScalerFont::unhinted(font.clone(), Some(size));
     let outline = scaler.outline(glyph)?;
@@ -92,16 +94,16 @@ mod tests {
     use skrifa::{GlyphId, PathSink};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
-    fn glyph_for(character: char) -> GlyphId {
+    fn glyph_id(character: char) -> GlyphId {
         inter().unwrap().charmap().map_unicode(character).unwrap()
     }
 
-    fn bottom(glyph: &GlyphMask) -> i32 {
+    fn height(glyph: &GlyphMask) -> i32 {
         i32::try_from(glyph.height).unwrap()
     }
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
-        draw(&inter().unwrap(), glyph_for(character), size, shift).unwrap()
+        draw(&inter().unwrap(), glyph_id(character), size, shift).unwrap()
     }
 
     #[test]
@@ -109,7 +111,7 @@ mod tests {
         let glyph = mask('H', 20.0, 0.0);
         // Inter's capitals are 0.727 em tall: 14.5 pixels at 20 pixels per em.
         assert_eq!(glyph.top, -15, "its top is above the baseline");
-        assert_eq!(glyph.top + bottom(&glyph), 0, "its bottom is on it");
+        assert_eq!(glyph.top + height(&glyph), 0, "its bottom is on it");
         assert!(glyph.left >= 0, "it starts right of the pen");
         assert_eq!(
             glyph.coverage.len(),
@@ -122,7 +124,7 @@ mod tests {
     #[test]
     fn a_descender_reaches_below_the_baseline() {
         let glyph = mask('p', 20.0, 0.0);
-        assert!(glyph.top + bottom(&glyph) > 0, "the tail of a p");
+        assert!(glyph.top + height(&glyph) > 0, "the tail of a p");
     }
 
     #[test]
@@ -195,6 +197,6 @@ mod tests {
 
     #[test]
     fn a_space_has_no_ink() {
-        assert_eq!(draw(&inter().unwrap(), glyph_for(' '), 20.0, 0.0), None);
+        assert_eq!(draw(&inter().unwrap(), glyph_id(' '), 20.0, 0.0), None);
     }
 }

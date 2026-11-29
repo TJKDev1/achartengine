@@ -18,7 +18,7 @@ pub(crate) struct Vertex {
     /// The position in clip space: -1 to 1 from left to right and from bottom to top.
     pub(crate) position: [f32; 2],
     /// Where the vertex samples the atlas: 0 to 1 from left to right and from top to bottom.
-    pub(crate) atlas: [f32; 2],
+    pub(crate) uv: [f32; 2],
     /// The colour as sRGB bytes with straight alpha, as in [`Color`].
     pub(crate) color: [u8; 4],
 }
@@ -55,7 +55,7 @@ pub(crate) fn triangles(
 pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(VERTEX_SIZE));
     for vertex in vertices {
-        for value in vertex.position.into_iter().chain(vertex.atlas) {
+        for value in vertex.position.into_iter().chain(vertex.uv) {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&vertex.color);
@@ -126,8 +126,8 @@ impl Mesh<'_> {
         );
     }
 
-    /// Adds two triangles filling the quad with corners `a`, `b`, `c`, `d` in order around it,
-    /// in one solid colour.
+    /// Adds two triangles filling the quad `corners`, listed in order around it, in one solid
+    /// colour.
     fn push_quad(&mut self, corners: [Point; 4], color: Color) {
         let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
         self.push_vertices(corners, [Point::new(x, y); 4], color);
@@ -135,11 +135,12 @@ impl Mesh<'_> {
 
     /// Adds two triangles filling `rect` with the glyph whose `mask` is in the atlas.
     fn push_glyph(&mut self, rect: Rect, mask: AtlasRect, color: Color) {
+        let atlas_size = texels(ATLAS_SIZE);
         let in_atlas = Rect {
-            x: texels(mask.x) / texels(ATLAS_SIZE),
-            y: texels(mask.y) / texels(ATLAS_SIZE),
-            width: texels(mask.width) / texels(ATLAS_SIZE),
-            height: texels(mask.height) / texels(ATLAS_SIZE),
+            x: texels(mask.x) / atlas_size,
+            y: texels(mask.y) / atlas_size,
+            width: texels(mask.width) / atlas_size,
+            height: texels(mask.height) / atlas_size,
         };
         self.push_vertices(corners(rect), corners(in_atlas), color);
     }
@@ -154,16 +155,16 @@ impl Mesh<'_> {
         }
         let color = [color.r, color.g, color.b, color.a];
         let [atlas_a, atlas_b, atlas_c, atlas_d] = atlas;
-        let corners = [a, b, c, a, c, d];
+        let triangle_corners = [a, b, c, a, c, d];
         let samples = [atlas_a, atlas_b, atlas_c, atlas_a, atlas_c, atlas_d];
-        for (corner, sample) in corners.into_iter().zip(samples) {
+        for (corner, sample) in triangle_corners.into_iter().zip(samples) {
             let position = [
                 corner.x / self.width * 2.0 - 1.0,
                 1.0 - corner.y / self.height * 2.0,
             ];
             self.vertices.push(Vertex {
                 position,
-                atlas: [sample.x, sample.y],
+                uv: [sample.x, sample.y],
                 color,
             });
         }
@@ -403,7 +404,7 @@ mod tests {
         );
         let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
         for vertex in vertices {
-            assert_eq!(vertex.atlas, [x, y], "the centre of the solid texel");
+            assert_eq!(vertex.uv, [x, y], "the centre of the solid texel");
         }
     }
 
@@ -434,7 +435,7 @@ mod tests {
         let top_left = vertices[6];
         let size = texels(ATLAS_SIZE);
         assert_eq!(
-            top_left.atlas,
+            top_left.uv,
             [texels(glyph.mask.x) / size, texels(glyph.mask.y) / size],
             "the top left of the glyph's mask"
         );
@@ -443,7 +444,7 @@ mod tests {
             [glyph.rect.x / 64.0 - 1.0, 1.0 - glyph.rect.y / 64.0],
             "the top left of the glyph's quad"
         );
-        let bottom_right = vertices[8].atlas;
+        let bottom_right = vertices[8].uv;
         let mask_end = [
             texels(glyph.mask.x + glyph.mask.width) / size,
             texels(glyph.mask.y + glyph.mask.height) / size,
@@ -549,7 +550,7 @@ mod tests {
     fn bytes_match_the_vertex_layout() {
         let vertex = Vertex {
             position: [1.5, -2.0],
-            atlas: [0.25, 0.75],
+            uv: [0.25, 0.75],
             color: [1, 2, 3, 4],
         };
         let mut expected = Vec::new();

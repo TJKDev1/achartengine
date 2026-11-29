@@ -14,30 +14,30 @@ use crate::text::{ATLAS_SIZE, Text};
 /// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
 const LABEL: &str = "ace-frontend-wgpu";
 
-/// Fills each triangle with the colour of its vertices, which are already in clip space, and
-/// scales the alpha by the coverage the vertices point to in the glyph atlas.
+/// Fills each triangle with the colour of its vertices, which are already in clip space. The
+/// alpha is scaled by the coverage at the vertices' place in the glyph atlas.
 const SHADER: &str = "
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var nearest: sampler;
 
 struct Corner {
     @builtin(position) position: vec4<f32>,
-    @location(0) atlas: vec2<f32>,
+    @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
 }
 
 @vertex
 fn vertex(
     @location(0) position: vec2<f32>,
-    @location(1) atlas: vec2<f32>,
+    @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
 ) -> Corner {
-    return Corner(vec4<f32>(position, 0.0, 1.0), atlas, color);
+    return Corner(vec4<f32>(position, 0.0, 1.0), uv, color);
 }
 
 @fragment
 fn fragment(corner: Corner) -> @location(0) vec4<f32> {
-    let coverage = textureSample(atlas, nearest, corner.atlas).r;
+    let coverage = textureSample(atlas, nearest, corner.uv).r;
     return vec4<f32>(corner.color.rgb, corner.color.a * coverage);
 }
 ";
@@ -58,7 +58,7 @@ pub struct WindowRenderer {
     /// Lays out text, and holds the glyph atlas the GPU's copy is made from.
     text: Text,
     /// The GPU's copy of the glyph atlas.
-    atlas: wgpu::Texture,
+    atlas_texture: wgpu::Texture,
     /// Binds the atlas and its sampler for the pipeline.
     bind_group: wgpu::BindGroup,
 }
@@ -70,8 +70,8 @@ impl WindowRenderer {
     ///
     /// # Errors
     ///
-    /// If wgpu can't make a surface for the window, finds no adapter that draws to it, or can't
-    /// open a device. Or if the font built into the renderer doesn't load.
+    /// If wgpu can't make a surface for the window, finds no adapter that draws to it or can't
+    /// open a device, or if the built-in font doesn't load.
     pub fn new<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
@@ -105,9 +105,9 @@ impl WindowRenderer {
             .ok_or(RendererError::UnsupportedSurface)?;
         let view_format = plain_format(&mut config, &surface.get_capabilities(&adapter).formats);
         let text = Text::new().ok_or(RendererError::FontUnreadable)?;
-        let atlas = create_atlas(&device);
+        let atlas_texture = create_atlas(&device);
         let layout = create_bind_group_layout(&device);
-        let bind_group = create_bind_group(&device, &layout, &atlas);
+        let bind_group = create_bind_group(&device, &layout, &atlas_texture);
         let pipeline = create_pipeline(&device, &layout, view_format);
         let renderer = Self {
             surface,
@@ -117,7 +117,7 @@ impl WindowRenderer {
             view_format,
             pipeline,
             text,
-            atlas,
+            atlas_texture,
             bind_group,
         };
         renderer.configure();
@@ -169,11 +169,15 @@ impl WindowRenderer {
     fn triangles(&mut self, commands: &[Command]) -> Vec<mesh::Vertex> {
         let (width, height) = (pixels(self.config.width), pixels(self.config.height));
         let vertices = mesh::triangles(commands, width, height, &mut self.text);
-        if !self.text.overflowed() {
+        if !self.text.take_overflowed() {
             return vertices;
         }
         self.text.clear();
-        mesh::triangles(commands, width, height, &mut self.text)
+        let vertices = mesh::triangles(commands, width, height, &mut self.text);
+        // Glyphs that don't fit even now are left out of this frame. Taking the flag here keeps
+        // the next frame from emptying the atlas because of this one.
+        self.text.take_overflowed();
+        vertices
     }
 
     /// Copies the rows of the atlas that changed since the last frame to the GPU.
@@ -189,7 +193,7 @@ impl WindowRenderer {
         };
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.atlas,
+                texture: &self.atlas_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: 0,
