@@ -449,7 +449,8 @@ mod tests {
     #[test]
     fn sizes_past_the_largest_draw_nothing() {
         let mut text = Text::new().unwrap();
-        assert!(text.layout(Point::new(0.0, 0.0), ".", 1e7).is_empty());
+        // A full stop this size would fit in the atlas, so only the size limit stops it.
+        assert!(text.layout(Point::new(0.0, 0.0), ".", 2000.0).is_empty());
         assert!(!text.take_overflowed(), "never tried");
     }
 
@@ -466,7 +467,8 @@ mod tests {
         assert!(text.take_overflowed(), "still full");
         text.clear();
         assert!(!text.take_overflowed(), "cleared");
-        let quads = text.layout(Point::new(0.0, 100.0), "A", 60.0);
+        // The K didn't fit before, so only an emptied atlas has room for it.
+        let quads = text.layout(Point::new(0.0, 100.0), "K", 99.0);
         assert_eq!(quads.len(), 1, "room again");
     }
 
