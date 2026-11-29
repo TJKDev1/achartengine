@@ -138,12 +138,15 @@ struct RunningSum {
 }
 
 impl RunningSum {
-    /// The first row that `changes` touched, and whether one of them was a reset.
-    fn first_changed_row(&self, changes: &[Change]) -> (usize, bool) {
-        let (mut first, mut len, mut reset) = (self.totals.len(), self.totals.len(), false);
+    /// The first row that `changes` touched. A reset touches every row.
+    fn first_changed_row(&self, changes: &[Change]) -> usize {
+        // `len` is the input's length after the changes so far, and `first == len` means no row
+        // was touched yet.
+        let mut len = self.totals.len();
+        let mut first = len;
         for change in changes {
             match change {
-                Change::Reset(rows) => (first, len, reset) = (0, rows.row_count(), true),
+                Change::Reset(rows) => (first, len) = (0, rows.row_count()),
                 Change::Append(rows) => (first, len) = (first.min(len), len + rows.row_count()),
                 Change::UpdateLast(_) => first = first.min(len - 1),
                 Change::Revise { rows, with } => {
@@ -152,7 +155,7 @@ impl RunningSum {
                 }
             }
         }
-        (first, reset)
+        first
     }
 }
 
@@ -167,7 +170,8 @@ impl Node for RunningSum {
         let [input] = inputs else {
             panic!("RunningSum has one input, got {}", inputs.len());
         };
-        let (first, reset) = self.first_changed_row(input.changes);
+        let first = self.first_changed_row(input.changes);
+        let reset = input.changes.iter().any(|c| matches!(c, Change::Reset(_)));
         let old_len = self.totals.len();
         self.totals.truncate(first);
         let mut total = self.totals.last().copied().unwrap_or(0.0);
@@ -225,17 +229,18 @@ struct Probe {
     fail: Rc<Cell<bool>>,
 }
 
-impl Probe {
-    /// A probe, and a handle to read what it saw and make it fail.
-    fn new() -> (Box<Self>, Self) {
-        let probe = Self::default();
-        let handle = Self {
-            seen: Rc::clone(&probe.seen),
-            fail: Rc::clone(&probe.fail),
-        };
-        (Box::new(probe), handle)
-    }
+/// Adds a [`Probe`] to `graph`. Returns its id, and a handle to read what it saw and make it
+/// fail.
+fn add_probe(graph: &mut Graph) -> (NodeId, Probe) {
+    let probe = Probe::default();
+    let handle = Probe {
+        seen: Rc::clone(&probe.seen),
+        fail: Rc::clone(&probe.fail),
+    };
+    (graph.add_node(Box::new(probe)), handle)
+}
 
+impl Probe {
     /// The changes it got, one list per update.
     fn seen(&self) -> Vec<Vec<Change>> {
         self.seen.borrow().clone()
@@ -347,7 +352,7 @@ fn a_chain_streams_each_change_to_the_end() {
         }],
         vec![Change::Append(bar(4, 7.0)), Change::UpdateLast(bar(4, 9.0))],
     ];
-    let totals: [&[f64]; 5] = [
+    let expected_sums: [&[f64]; 5] = [
         &[2.0, 6.0],
         &[2.0, 6.0, 12.0],
         &[2.0, 6.0, 16.0],
@@ -355,16 +360,18 @@ fn a_chain_streams_each_change_to_the_end() {
         &[8.0, 10.0, 14.0, 24.0, 42.0],
     ];
     let (mut graph, source, sum) = doubled_running_sum(script(batches));
-    for (step, totals) in totals.iter().enumerate() {
+    for (step, sums) in expected_sums.iter().enumerate() {
         graph.wake(source);
         graph.step().unwrap();
         assert_eq!(
             close_values(graph.output(sum.output(0))),
-            *totals,
+            *sums,
             "after step {step}"
         );
     }
 
+    // The check #51 asks for. `random_edits_stream_the_same_as_one_reset` repeats it on
+    // random data.
     let streamed = graph.output(source.output(0)).unwrap();
     let one_reset = script([vec![Change::Reset(streamed.clone())]]);
     let (mut reset_graph, _, reset_sum) = doubled_running_sum(one_reset);
@@ -405,7 +412,10 @@ impl Rng {
                 let start = self.below(times.len() + 1);
                 let end = start + self.below(times.len() - start + 1);
                 // Equal keys are allowed, so new rows that copy a neighbour's key always fit.
-                let neighbour = times.get(start.wrapping_sub(1)).or(times.get(end));
+                let neighbour = start
+                    .checked_sub(1)
+                    .and_then(|row| times.get(row))
+                    .or(times.get(end));
                 let t = neighbour.copied().unwrap_or(Timestamp(0));
                 let count = self.below(3);
                 let closes: Vec<f64> = (0..count).map(|_| self.close()).collect();
@@ -469,10 +479,8 @@ fn only_nodes_with_new_changes_update() {
         vec![Change::Append(bar(2, 2.0))],
     ]));
     let second = graph.add_node(script([vec![Change::Reset(bars(&[5.0]))]]));
-    let (probe, first_probe) = Probe::new();
-    let fed_by_first = graph.add_node(probe);
-    let (probe, second_probe) = Probe::new();
-    let fed_by_second = graph.add_node(probe);
+    let (fed_by_first, first_probe) = add_probe(&mut graph);
+    let (fed_by_second, second_probe) = add_probe(&mut graph);
     graph
         .connect(first.output(0), fed_by_first.input(0))
         .unwrap();
@@ -507,8 +515,7 @@ fn a_node_that_sends_nothing_wakes_nobody() {
         vec![Change::Append(bar(2, 2.0))],
     ]));
     let quiet = graph.add_node(Box::<ResetsOnce>::default());
-    let (probe, seen) = Probe::new();
-    let after = graph.add_node(probe);
+    let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), quiet.input(0)).unwrap();
     graph.connect(quiet.output(0), after.input(0)).unwrap();
 
@@ -516,7 +523,7 @@ fn a_node_that_sends_nothing_wakes_nobody() {
     graph.wake(source);
     graph.step().unwrap();
     assert_eq!(
-        seen.seen(),
+        probe.seen(),
         [vec![Change::Reset(bars(&[1.0]))]],
         "only the first update"
     );
@@ -530,19 +537,18 @@ fn consumers_wait_until_their_source_has_data() {
         vec![Change::Reset(bars(&[1.0]))],
         vec![Change::Append(bar(2, 2.0))],
     ]));
-    let (probe, seen) = Probe::new();
-    let after = graph.add_node(probe);
+    let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), after.input(0)).unwrap();
 
     graph.step().unwrap();
     assert_eq!(graph.output(source.output(0)), None, "no data yet");
-    assert_eq!(seen.seen(), Vec::<Vec<Change>>::new(), "waiting");
+    assert_eq!(probe.seen(), Vec::<Vec<Change>>::new(), "waiting");
     for _ in 0..2 {
         graph.wake(source);
         graph.step().unwrap();
     }
     assert_eq!(
-        seen.seen(),
+        probe.seen(),
         [
             vec![Change::Reset(bars(&[1.0]))],
             vec![Change::Append(bar(2, 2.0))]
@@ -562,18 +568,17 @@ fn a_node_connected_later_gets_a_reset_of_what_is_there() {
     graph.wake(source);
     graph.step().unwrap();
 
-    let (probe, seen) = Probe::new();
-    let late = graph.add_node(probe);
+    let (late, probe) = add_probe(&mut graph);
     graph.step().unwrap();
     assert_eq!(
-        seen.seen(),
+        probe.seen(),
         Vec::<Vec<Change>>::new(),
         "unconnected, so it waits"
     );
     graph.connect(source.output(0), late.input(0)).unwrap();
     graph.step().unwrap();
     assert_eq!(
-        seen.seen(),
+        probe.seen(),
         [vec![Change::Reset(bars(&[1.0, 2.0]))]],
         "the whole dataset as one reset"
     );
@@ -592,11 +597,9 @@ fn disconnect_frees_the_input() {
         vec![Change::Append(bar(2, 2.0))],
     ]));
     let second = graph.add_node(script([vec![Change::Reset(bars(&[5.0]))]]));
-    let (probe, seen) = Probe::new();
-    let after = graph.add_node(probe);
+    let (after, probe) = add_probe(&mut graph);
     graph.connect(first.output(0), after.input(0)).unwrap();
-    let (probe, stays) = Probe::new();
-    let stays_id = graph.add_node(probe);
+    let (stays_id, stays) = add_probe(&mut graph);
     graph.connect(first.output(0), stays_id.input(0)).unwrap();
     graph.step().unwrap();
 
@@ -610,7 +613,7 @@ fn disconnect_frees_the_input() {
     assert_eq!(graph.disconnect(NodeId(9).input(0)), None, "no such node");
     graph.wake(first);
     graph.step().unwrap();
-    assert_eq!(seen.seen().len(), 1, "the append no longer reaches it");
+    assert_eq!(probe.seen().len(), 1, "the append no longer reaches it");
     assert_eq!(
         stays.seen().len(),
         2,
@@ -698,12 +701,9 @@ fn a_failed_node_starts_over_with_a_reset() {
         vec![Change::Reset(bars(&[5.0]))],
         vec![Change::Append(bar(2, 6.0))],
     ]));
-    let (probe, flaky) = Probe::new();
-    let flaky_id = graph.add_node(probe);
-    let (probe, after) = Probe::new();
-    let after_id = graph.add_node(probe);
-    let (probe, other_probe) = Probe::new();
-    let other_probe_id = graph.add_node(probe);
+    let (flaky_id, flaky) = add_probe(&mut graph);
+    let (after_id, after) = add_probe(&mut graph);
+    let (other_probe_id, other_probe) = add_probe(&mut graph);
     graph.connect(source.output(0), flaky_id.input(0)).unwrap();
     graph
         .connect(flaky_id.output(0), after_id.input(0))
@@ -786,15 +786,14 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         let mut graph = Graph::new();
         let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
         let node = graph.add_node(Box::new(Returns(returned)));
-        let (probe, seen) = Probe::new();
-        let after = graph.add_node(probe);
+        let (after, probe) = add_probe(&mut graph);
         graph.connect(source.output(0), node.input(0)).unwrap();
         graph.connect(node.output(0), after.input(0)).unwrap();
 
         assert_eq!(graph.step(), Err(vec![error.clone()]), "{error}");
         assert_eq!(graph.output(node.output(0)), kept.as_ref(), "{error}: kept");
         let reached: Vec<Vec<Change>> = kept.into_iter().map(|d| vec![Change::Reset(d)]).collect();
-        assert_eq!(seen.seen(), reached, "{error}: what reached the next node");
+        assert_eq!(probe.seen(), reached, "{error}: what reached the next node");
     }
 }
 

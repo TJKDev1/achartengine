@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-/// Bars keyed by `t`, with a `close` column one apart from `t` so every row is told apart.
+/// Bars keyed by `t`. `close` is `t + 0.5`, so each row's values show which time it came from.
 fn bars(times: &[i64]) -> Dataset {
     let closes = times
         .iter()
@@ -57,6 +57,7 @@ fn update_last_needs_one_row_and_a_last_row() {
 
 #[test]
 fn replace_takes_any_number_of_rows_anywhere() {
+    // (rows, with, expected)
     let cases: [(Range<usize>, &[i64], &[i64]); 7] = [
         (1..2, &[2, 2, 3], &[1, 2, 2, 3, 3, 4]),
         (1..3, &[], &[1, 4]),
@@ -138,6 +139,8 @@ fn new_rows_must_have_the_same_columns_and_key() {
 
 #[test]
 fn new_rows_must_fit_between_their_neighbours() {
+    // (rows, with, first row out of order). In the first case 1..2 of [1, 2, 3, 4] becomes
+    // [1, 4], giving [1, 1, 4, 3, 4], so row 3 is smaller than the row before it.
     let cases: [(Range<usize>, &[i64], usize); 4] = [
         (1..2, &[1, 4], 3),
         (1..2, &[0], 1),

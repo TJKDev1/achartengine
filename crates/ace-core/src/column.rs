@@ -162,8 +162,8 @@ impl StrValues {
         &self.codes
     }
 
-    /// The codes that spell `other`'s rows in this column's dictionary, adding the strings it
-    /// lacks.
+    /// `other`'s row codes, translated into this column's dictionary. Strings the dictionary
+    /// lacks are added to it.
     ///
     /// Returns `None` if the dictionary would pass `u32::MAX` strings. The strings added before
     /// that stay in the dictionary, which is harmless because no row uses them.
@@ -172,12 +172,14 @@ impl StrValues {
         // linear search beats building a map.
         let mut translated = Vec::with_capacity(other.dictionary.len());
         for s in &other.dictionary {
-            let index = if let Some(index) = self.dictionary.iter().position(|d| d == s) {
-                index
-            } else {
-                self.dictionary.push(s.clone());
-                self.dictionary.len() - 1
-            };
+            let index = self
+                .dictionary
+                .iter()
+                .position(|d| d == s)
+                .unwrap_or_else(|| {
+                    self.dictionary.push(s.clone());
+                    self.dictionary.len() - 1
+                });
             translated.push(u32::try_from(index).ok()?);
         }
         other

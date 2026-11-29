@@ -35,9 +35,10 @@ pub trait Node: fmt::Debug {
     /// schema. The node returns one list of changes per output port, oldest first. An empty
     /// list means the port didn't change, and its consumers aren't woken.
     ///
-    /// A port's first change must be a [`Change::Reset`]. A node that is new, rewired or failed
-    /// its last update gets a reset on every input, and should answer with a reset on every
-    /// output.
+    /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
+    /// in place of the changes, when it is new, when one of its inputs was rewired, when it
+    /// failed its last update, and when it had to wait for an input. It should answer with a
+    /// reset on every output.
     ///
     /// # Errors
     ///
@@ -132,10 +133,13 @@ pub struct Graph {
     // These four run in parallel: entry `i` of each belongs to node `i`. `outputs` and `inboxes`
     // are kept apart from `nodes` so `step` can lend one node out mutably while reading the
     // others' outputs.
+    /// The nodes, in the order they were added.
     nodes: Vec<Box<dyn Node>>,
+    /// Each node's schemas and connections.
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
+    /// What each node has waiting for its next update.
     inboxes: Vec<Inbox>,
 }
 
@@ -216,7 +220,8 @@ impl Graph {
 
     /// Removes the connection into input port `port`, and returns the output port that fed it.
     ///
-    /// The node waits from then on, until the port is connected again. `None` if the port
+    /// The node waits from then on, until the port is connected again. Its outputs keep their
+    /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
     /// doesn't exist or wasn't connected.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
         let from = self
@@ -272,9 +277,8 @@ impl Graph {
                 let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };
-                // Queue `next` when its last input arrives. Checking for 1 before counting down,
-                // rather than for 0 after, means a node is never queued twice, so a wrong count
-                // can't make this loop forever.
+                // Queue `next` when this was its last unmet input. Checking before the decrement
+                // means a node can't be queued twice, even if the count is ever wrong.
                 if *count == 1 {
                     ready.insert(next);
                 }
@@ -289,15 +293,15 @@ impl Graph {
     ///
     /// A node's changes reach its consumers in the same step, because they come later in the
     /// order. A node waits, without an error, while an input is unconnected or its source has
-    /// produced nothing yet. When it can run again it gets a reset on every input, so changes
-    /// don't pile up while it waits.
+    /// produced nothing yet. [`Node::update`] says when a node gets resets instead of changes.
     ///
     /// # Errors
     ///
     /// Every node that failed, in the order they ran. One failure doesn't stop the others. A
     /// failed node's outputs keep the changes it returned before the bad one, and its consumers
     /// get those same changes, so every cached dataset stays consistent with what was sent
-    /// downstream. The failed node gets a reset on every input when it next runs.
+    /// downstream. A node with several outputs can be left with some ports changed and others
+    /// not, until the reset it gets on its next update.
     pub fn step(&mut self) -> Result<(), Vec<RunError>> {
         let mut errors = Vec::new();
         for id in self.order() {
@@ -305,6 +309,7 @@ impl Graph {
                 continue;
             }
             let Some(result) = self.update_node(id) else {
+                // An input is unconnected or has no data yet: wait, and take a reset later.
                 self.start_over(id);
                 continue;
             };
@@ -344,6 +349,7 @@ impl Graph {
         } = self;
         let datasets = input_datasets(ports.get(id.0)?, outputs)?;
         let (node, inbox) = (nodes.get_mut(id.0)?, inboxes.get_mut(id.0)?);
+        // Drained even when resets replace them, so stale changes can't reach a later update.
         let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
         let changes = if inbox.needs_reset {
             datasets
@@ -381,50 +387,59 @@ impl Graph {
         Ok(())
     }
 
+    /// Checks `change` against `output`'s declared schema, applies it to the cached dataset and
+    /// queues it for the consumers.
     fn publish_change(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
-        let Self {
-            ports,
-            outputs,
-            inboxes,
-            ..
-        } = self;
-        let (Some(node_ports), Some(slot)) = (
-            ports.get(output.node.0),
-            outputs
-                .get_mut(output.node.0)
-                .and_then(|slots| slots.get_mut(output.port)),
-        ) else {
-            // Can't happen: `publish` checked that the node has this many output ports.
-            return Ok(());
-        };
-        if let (Change::Reset(dataset), Some(declared)) =
-            (change, node_ports.outputs.get(output.port))
-        {
+        if let (Change::Reset(dataset), Some(declared)) = (change, self.output_schema(output)) {
             dataset
                 .schema()
                 .satisfies(declared)
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
+        self.apply_to_output(output, change)?;
+        self.queue_for_consumers(output, change);
+        Ok(())
+    }
+
+    fn apply_to_output(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
+        let Some(slot) = self
+            .outputs
+            .get_mut(output.node.0)
+            .and_then(|slots| slots.get_mut(output.port))
+        else {
+            // Can't happen: `publish` checked that the node has this many output ports.
+            return Ok(());
+        };
         match slot {
             Some(current) => change
                 .apply(current)
-                .map_err(|error| RunError::Edit { output, error })?,
+                .map_err(|error| RunError::Edit { output, error }),
             None => match change {
-                Change::Reset(dataset) => *slot = Some(dataset.clone()),
+                Change::Reset(dataset) => {
+                    *slot = Some(dataset.clone());
+                    Ok(())
+                }
                 Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => {
-                    return Err(RunError::MissingReset { output });
+                    Err(RunError::MissingReset { output })
                 }
             },
         }
-        for consumer in node_ports.consumers.get(output.port).into_iter().flatten() {
-            if let Some(queued) = inboxes
+    }
+
+    fn queue_for_consumers(&mut self, output: OutputPort, change: &Change) {
+        let consumers = self
+            .ports
+            .get(output.node.0)
+            .and_then(|ports| ports.consumers.get(output.port));
+        for consumer in consumers.into_iter().flatten() {
+            if let Some(queued) = self
+                .inboxes
                 .get_mut(consumer.node.0)
                 .and_then(|inbox| inbox.changes.get_mut(consumer.port))
             {
                 queued.push(change.clone());
             }
         }
-        Ok(())
     }
 
     fn start_over(&mut self, id: NodeId) {
@@ -621,8 +636,7 @@ struct Inbox {
     changes: Vec<Vec<Change>>,
     /// The node is new or rewired, or [`Graph::wake`] asked for it.
     woken: bool,
-    /// The node gets a reset on every input instead of `changes`. It's new, rewired, failed its
-    /// last update, or had to wait.
+    /// The node gets a reset on every input instead of `changes`. [`Node::update`] lists when.
     needs_reset: bool,
 }
 

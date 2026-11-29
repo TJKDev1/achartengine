@@ -38,6 +38,7 @@ impl Change {
     pub fn apply(&self, dataset: &mut Dataset) -> Result<(), EditError> {
         match self {
             Self::Reset(new) => {
+                // Reuses `dataset`'s allocations, where `*dataset = new.clone()` would not.
                 new.clone_into(dataset);
                 Ok(())
             }
@@ -55,8 +56,8 @@ mod tests {
     use crate::dataset::{Dataset, EditError};
     use alloc::vec;
 
-    /// Rows keyed by `t`, one per `(t, close)` pair.
-    fn rows(pairs: &[(i64, f64)]) -> Dataset {
+    /// Bars keyed by `t`, one per `(t, close)` pair.
+    fn bars(pairs: &[(i64, f64)]) -> Dataset {
         let times = pairs.iter().map(|&(t, _)| Timestamp(t)).collect();
         let closes = pairs.iter().map(|&(_, close)| close).collect();
         Dataset::new(
@@ -79,23 +80,23 @@ mod tests {
         let cases = [
             (Change::Reset(other_columns.clone()), other_columns),
             (
-                Change::Append(rows(&[(3, 3.0)])),
-                rows(&[(1, 1.0), (2, 2.0), (3, 3.0)]),
+                Change::Append(bars(&[(3, 3.0)])),
+                bars(&[(1, 1.0), (2, 2.0), (3, 3.0)]),
             ),
             (
-                Change::UpdateLast(rows(&[(2, 5.0)])),
-                rows(&[(1, 1.0), (2, 5.0)]),
+                Change::UpdateLast(bars(&[(2, 5.0)])),
+                bars(&[(1, 1.0), (2, 5.0)]),
             ),
             (
                 Change::Revise {
                     rows: 0..1,
-                    with: rows(&[(0, 7.0), (1, 8.0)]),
+                    with: bars(&[(0, 7.0), (1, 8.0)]),
                 },
-                rows(&[(0, 7.0), (1, 8.0), (2, 2.0)]),
+                bars(&[(0, 7.0), (1, 8.0), (2, 2.0)]),
             ),
         ];
         for (change, expected) in cases {
-            let mut dataset = rows(&[(1, 1.0), (2, 2.0)]);
+            let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
             change.apply(&mut dataset).unwrap();
             assert_eq!(dataset, expected, "{change:?}");
         }
@@ -105,17 +106,17 @@ mod tests {
     fn a_change_that_does_not_fit_leaves_the_dataset_alone() {
         let cases = [
             (
-                Change::Append(rows(&[(0, 3.0)])),
+                Change::Append(bars(&[(0, 3.0)])),
                 EditError::KeyNotSorted { row: 2 },
             ),
             (
-                Change::UpdateLast(rows(&[])),
+                Change::UpdateLast(bars(&[])),
                 EditError::NotOneRow { found: 0 },
             ),
             (
                 Change::Revise {
                     rows: 1..3,
-                    with: rows(&[]),
+                    with: bars(&[]),
                 },
                 EditError::RowsOutOfRange {
                     rows: 1..3,
@@ -124,11 +125,11 @@ mod tests {
             ),
         ];
         for (change, error) in cases {
-            let mut dataset = rows(&[(1, 1.0), (2, 2.0)]);
+            let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
             assert_eq!(change.apply(&mut dataset), Err(error), "{change:?}");
             assert_eq!(
                 dataset,
-                rows(&[(1, 1.0), (2, 2.0)]),
+                bars(&[(1, 1.0), (2, 2.0)]),
                 "{change:?}: unchanged"
             );
         }

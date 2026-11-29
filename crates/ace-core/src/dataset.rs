@@ -334,8 +334,8 @@ impl fmt::Display for EditError {
 
 impl core::error::Error for EditError {}
 
-/// The first row of the edited key that would be smaller than the row before it, if any, when
-/// `rows` of `old` is replaced by `new`.
+/// When `rows` of `old` is replaced by `new`, the first row of the edited key that is smaller
+/// than the row before it, if any.
 fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Option<usize> {
     let before = rows.start.checked_sub(1).and_then(|row| old.get(row));
     let after = old.get(rows.end);
@@ -767,5 +767,7 @@ mod tests {
     }
 }
 
+// The tests of `append`, `update_last` and `replace` live in their own file, to keep this one
+// short.
 #[cfg(test)]
 mod edit_tests;
