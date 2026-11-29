@@ -3,7 +3,8 @@
 //!
 //! The graph checks each connection when it is made, so a graph is always well typed and
 //! acyclic. [`Graph::step`] updates the nodes that have something new, in a stable order, and
-//! keeps the latest dataset on every output.
+//! keeps the latest dataset on every output. It also records the [`Journal`] that
+//! [`Graph::replay`] repeats a run from (DESIGN §7).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -13,7 +14,11 @@ use alloc::vec::Vec;
 use core::{fmt, mem};
 
 use crate::change::Change;
+use crate::column::Timestamp;
 use crate::dataset::{Dataset, EditError};
+use crate::hash::StableHasher;
+use crate::journal::{Journal, JournalEntry, JournalStep};
+use crate::rng::{Rng, stream_seed};
 use crate::schema::{Schema, SchemaMismatch};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
@@ -46,7 +51,44 @@ pub trait Node: fmt::Debug {
     /// # Errors
     ///
     /// Whatever the node finds wrong with its inputs or settings.
-    fn update(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError>;
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError>;
+
+    /// Whether the graph records what this node returns in its [`Journal`]. Read once, when the
+    /// node is added.
+    ///
+    /// Return `true` from nodes whose answers depend on the outside world, such as data sources
+    /// and brokers: a replay feeds their recorded answers back instead of calling them
+    /// (DESIGN §7). Every other node must give the same answer for the same inputs, time and
+    /// random numbers, so a replay can run it again.
+    fn journaled(&self) -> bool {
+        false
+    }
+}
+
+/// What the engine gives a node besides its inputs: the time and its random numbers.
+///
+/// Nodes read these instead of the wall clock or the OS, so a run can be repeated exactly.
+#[derive(Debug)]
+pub struct Context<'a> {
+    now: Timestamp,
+    rng: &'a mut Rng,
+}
+
+impl Context<'_> {
+    /// The engine's time for this step, as passed to [`Graph::step`].
+    #[must_use]
+    pub fn now(&self) -> Timestamp {
+        self.now
+    }
+
+    /// The node's own random number generator, seeded from the graph's seed and the node's id.
+    pub fn rng(&mut self) -> &mut Rng {
+        self.rng
+    }
 }
 
 /// What a node gets on one input port when it updates.
@@ -133,7 +175,11 @@ impl fmt::Display for InputPort {
 /// Each input port takes at most one connection. An output port can feed any number of inputs.
 #[derive(Debug, Default)]
 pub struct Graph {
-    // These four run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    /// Seeds each node's random number generator.
+    seed: u64,
+    /// Every step so far, for [`Graph::replay`].
+    journal: Journal,
+    // These five run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added.
     nodes: Vec<Box<dyn Node>>,
@@ -143,13 +189,28 @@ pub struct Graph {
     outputs: Vec<Vec<Option<Dataset>>>,
     /// What each node has waiting for its next update.
     inboxes: Vec<Inbox>,
+    /// Each node's random number generator.
+    rngs: Vec<Rng>,
 }
 
 impl Graph {
-    /// Creates an empty graph.
+    /// Creates an empty graph with seed 0.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates an empty graph whose nodes' random numbers come from `seed`.
+    #[must_use]
+    pub fn with_seed(seed: u64) -> Self {
+        Self {
+            seed,
+            journal: Journal {
+                seed,
+                steps: Vec::new(),
+            },
+            ..Self::default()
+        }
     }
 
     /// Adds `node`, unconnected, and returns its id. The node updates in the next
@@ -165,7 +226,11 @@ impl Graph {
             consumers: vec![Vec::new(); outputs.len()],
             inputs,
             outputs,
+            journaled: node.journaled(),
         });
+        // usize is at most 64 bits on every target Rust supports.
+        let stream = u64::try_from(id.0).unwrap_or(u64::MAX);
+        self.rngs.push(Rng::new(stream_seed(self.seed, stream)));
         self.nodes.push(node);
         id
     }
@@ -290,7 +355,10 @@ impl Graph {
     }
 
     /// Updates every node that was woken or has changes on its inputs, in
-    /// [`order`](Self::order).
+    /// [`order`](Self::order), at time `now`.
+    ///
+    /// `now` is what [`Context::now`] tells the nodes. The host picks it, usually from the wall
+    /// clock, and it shouldn't go back. The step is added to the [`journal`](Self::journal).
     ///
     /// A node's changes reach its consumers in the same step, because they come later in the
     /// order. A node waits, without an error, while an input is unconnected or its source has
@@ -305,32 +373,59 @@ impl Graph {
     /// downstream. A node with several outputs can be left with some ports changed and others
     /// not. It stays that way until the node updates again, which the graph doesn't schedule:
     /// it happens when an input changes or the host wakes the node.
-    pub fn step(&mut self) -> Result<(), Vec<RunError>> {
-        let mut errors = Vec::new();
-        for id in self.order() {
-            if !self.inboxes.get(id.0).is_some_and(Inbox::is_due) {
-                continue;
-            }
-            let result = match self.update_node(id) {
-                Update::Waiting => {
-                    self.wait_for_reset(id);
-                    continue;
+    pub fn step(&mut self, now: Timestamp) -> Result<(), Vec<RunError>> {
+        self.run_step(now, None)
+    }
+
+    /// Repeats a step from another graph's [`Journal`].
+    ///
+    /// The graph must be built like the one that recorded the journal: the same nodes, added in
+    /// the same order, wired the same way, and created with the journal's seed. The step runs
+    /// at the recorded time. Journaled nodes aren't called: each one that updated in the
+    /// recorded step gets its recorded result back, and the others don't update. The rest of
+    /// the graph runs as in [`step`](Self::step), and the step is added to this graph's journal
+    /// too.
+    ///
+    /// # Errors
+    ///
+    /// As for [`step`](Self::step). A recorded error is reported again.
+    pub fn replay(&mut self, recorded: &JournalStep) -> Result<(), Vec<RunError>> {
+        self.run_step(recorded.now, Some(recorded))
+    }
+
+    /// The steps run so far, with what the journaled nodes returned in each.
+    #[must_use]
+    pub fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    /// Hands over the journal and starts an empty one, so a long session can save it in parts.
+    pub fn take_journal(&mut self) -> Journal {
+        let empty = Journal {
+            seed: self.seed,
+            steps: Vec::new(),
+        };
+        mem::replace(&mut self.journal, empty)
+    }
+
+    /// A hash of every output's dataset, the same on every platform, for checking that two
+    /// runs gave the same result.
+    ///
+    /// The hash covers each output's columns, values and key, and treats every NaN as the same
+    /// value.
+    #[must_use]
+    pub fn outputs_hash(&self) -> u64 {
+        let mut hasher = StableHasher::new();
+        for output in self.outputs.iter().flatten() {
+            match output {
+                Some(dataset) => {
+                    hasher.write_bytes(&[1]);
+                    hasher.write_dataset(dataset);
                 }
-                Update::Ran(result) => result,
-            };
-            let published = result
-                .map_err(|error| RunError::Node { node: id, error })
-                .and_then(|produced| self.publish(id, produced));
-            if let Err(error) = published {
-                self.wait_for_reset(id);
-                errors.push(error);
+                None => hasher.write_bytes(&[0]),
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        hasher.finish()
     }
 
     /// The dataset on output port `port`.
@@ -341,14 +436,74 @@ impl Graph {
         self.outputs.get(port.node.0)?.get(port.port)?.as_ref()
     }
 
+    /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.
+    fn run_step(
+        &mut self,
+        now: Timestamp,
+        recorded: Option<&JournalStep>,
+    ) -> Result<(), Vec<RunError>> {
+        let mut errors = Vec::new();
+        let mut entries = Vec::new();
+        for id in self.order() {
+            let journaled = self.is_journaled(id);
+            let replayed = match recorded {
+                Some(step) if journaled => match step.result_of(id) {
+                    Some(result) => Some(result),
+                    None => continue,
+                },
+                Some(_) | None => None,
+            };
+            if replayed.is_none() && !self.inboxes.get(id.0).is_some_and(Inbox::is_due) {
+                continue;
+            }
+            let result = match self.update_node(id, now, replayed) {
+                Update::Waiting => {
+                    self.wait_for_reset(id);
+                    continue;
+                }
+                Update::Ran(result) => result,
+            };
+            let published = match &result {
+                Ok(produced) => self.publish(id, produced),
+                Err(error) => Err(RunError::Node {
+                    node: id,
+                    error: error.clone(),
+                }),
+            };
+            if journaled {
+                entries.push(JournalEntry { node: id, result });
+            }
+            if let Err(error) = published {
+                self.wait_for_reset(id);
+                errors.push(error);
+            }
+        }
+        self.journal.steps.push(JournalStep { now, entries });
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     /// Calls node `id`'s [`Node::update`] with the changes queued on its inputs, or resets if
     /// it needs them. Doesn't call the node if an input has nothing to read yet.
-    fn update_node(&mut self, id: NodeId) -> Update {
+    ///
+    /// When replaying, `replayed` is the node's recorded result, which is returned in place of
+    /// calling it. The inputs are still checked and drained, as for a live update.
+    fn update_node(
+        &mut self,
+        id: NodeId,
+        now: Timestamp,
+        replayed: Option<&Result<Vec<Vec<Change>>, NodeError>>,
+    ) -> Update {
         let Self {
             nodes,
             ports,
             outputs,
             inboxes,
+            rngs,
+            ..
         } = self;
         let Some(datasets) = ports
             .get(id.0)
@@ -356,7 +511,11 @@ impl Graph {
         else {
             return Update::Waiting;
         };
-        let (Some(node), Some(inbox)) = (nodes.get_mut(id.0), inboxes.get_mut(id.0)) else {
+        let (Some(node), Some(inbox), Some(rng)) = (
+            nodes.get_mut(id.0),
+            inboxes.get_mut(id.0),
+            rngs.get_mut(id.0),
+        ) else {
             return Update::Waiting;
         };
         // Drained even when resets replace them, so stale changes can't reach a later update.
@@ -379,11 +538,15 @@ impl Graph {
                 changes: port_changes,
             })
             .collect();
-        Update::Ran(node.update(&inputs))
+        if let Some(result) = replayed {
+            return Update::Ran(result.clone());
+        }
+        let mut context = Context { now, rng };
+        Update::Ran(node.update(&mut context, &inputs))
     }
 
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
-    fn publish(&mut self, id: NodeId, produced: Vec<Vec<Change>>) -> Result<(), RunError> {
+    fn publish(&mut self, id: NodeId, produced: &[Vec<Change>]) -> Result<(), RunError> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
             return Err(RunError::WrongOutputCount {
@@ -392,9 +555,9 @@ impl Graph {
                 found: produced.len(),
             });
         }
-        for (port, changes) in produced.into_iter().enumerate() {
+        for (port, changes) in produced.iter().enumerate() {
             for change in changes {
-                self.publish_change(id.output(port), &change)?;
+                self.publish_change(id.output(port), change)?;
             }
         }
         Ok(())
@@ -465,6 +628,10 @@ impl Graph {
         if let Some(inbox) = self.inboxes.get_mut(id.0) {
             inbox.wait_for_reset();
         }
+    }
+
+    fn is_journaled(&self, id: NodeId) -> bool {
+        self.ports.get(id.0).is_some_and(|ports| ports.journaled)
     }
 
     fn output_schema(&self, port: OutputPort) -> Option<&Schema> {
@@ -634,11 +801,13 @@ impl fmt::Display for RunError {
 
 impl core::error::Error for RunError {}
 
-/// A node's input and output schemas, read when it was added, and its connections.
+/// What a node told the graph when it was added, and its connections.
 #[derive(Debug)]
 struct Ports {
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
+    /// See [`Node::journaled`].
+    journaled: bool,
     /// One entry per input port: the output port feeding it, if any.
     sources: Vec<Option<OutputPort>>,
     /// One entry per output port: the input ports it feeds, in the order they were connected.
@@ -716,3 +885,6 @@ fn input_datasets<'a>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod replay_tests;

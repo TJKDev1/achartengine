@@ -138,7 +138,7 @@ The SDK's `Recompute` adapter turns all four messages into "here is the full inp
 
 `revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
 
-The graph runs in steps. `wake(node)` asks a node to update in the next `step()`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.
+The graph runs in steps. `wake(node)` asks a node to update in the next `step(now)`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.
 
 The graph applies the changes a node returns to its cached outputs and queues them for the nodes downstream. A node that returns no changes wakes nobody, and changes that alter nothing (an append of no rows, a revise of no rows with no rows) are checked, then dropped.
 
@@ -158,10 +158,10 @@ A step reports every error it meets and keeps updating the nodes that don't depe
 
 ## 7. Determinism (D8)
 
-- The engine owns a **logical clock**. Plugins never read wall-clock time; they get the time from the engine.
-- Randomness only comes from a **seeded host RNG**.
+- The engine owns a **logical clock**. Plugins never read wall-clock time; they get the time from the engine. The host passes each step its time, `step(now)`, and nodes read it from the `Context` they update with.
+- Randomness only comes from a **seeded host RNG** (xoshiro256\*\*). Each node has its own generator, seeded from the graph's seed and the node's id, so adding a node doesn't change the numbers the others draw.
 - Node execution order is deterministic (stable topological order), and there is no plugin-visible concurrency.
-- Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
+- Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. A node says it is one of them with `Node::journaled`. For every step the journal records the time and what each journaled node returned: its changes per port, or its error. A replay feeds those back without calling the journaled nodes, and runs every other node again. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
 ## 8. Permissions (D9)

@@ -295,6 +295,21 @@ impl core::marker::Unpin for ace_core::ColumnSpec
 impl core::marker::UnsafeUnpin for ace_core::ColumnSpec
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::ColumnSpec
 impl core::panic::unwind_safe::UnwindSafe for ace_core::ColumnSpec
+pub struct ace_core::Context<'a>
+impl ace_core::Context<'_>
+pub fn ace_core::Context<'_>::now(&self) -> ace_core::Timestamp
+pub fn ace_core::Context<'_>::rng(&mut self) -> &mut ace_core::Rng
+impl<'a> core::fmt::Debug for ace_core::Context<'a>
+pub fn ace_core::Context<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Forget for ace_core::Context<'a>
+impl<'a> core::marker::Freeze for ace_core::Context<'a>
+impl<'a> core::marker::Move for ace_core::Context<'a>
+impl<'a> core::marker::Send for ace_core::Context<'a>
+impl<'a> core::marker::Sync for ace_core::Context<'a>
+impl<'a> core::marker::Unpin for ace_core::Context<'a>
+impl<'a> core::marker::UnsafeUnpin for ace_core::Context<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for ace_core::Context<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for ace_core::Context<'a>
 pub struct ace_core::Dataset
 impl ace_core::Dataset
 pub fn ace_core::Dataset::append(&mut self, &Self) -> core::result::Result<(), ace_core::EditError>
@@ -327,11 +342,16 @@ impl ace_core::Graph
 pub fn ace_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn ace_core::Node>) -> ace_core::NodeId
 pub fn ace_core::Graph::connect(&mut self, ace_core::OutputPort, ace_core::InputPort) -> core::result::Result<(), ace_core::ConnectError>
 pub fn ace_core::Graph::disconnect(&mut self, ace_core::InputPort) -> core::option::Option<ace_core::OutputPort>
+pub fn ace_core::Graph::journal(&self) -> &ace_core::Journal
 pub fn ace_core::Graph::new() -> Self
 pub fn ace_core::Graph::order(&self) -> alloc::vec::Vec<ace_core::NodeId>
 pub fn ace_core::Graph::output(&self, ace_core::OutputPort) -> core::option::Option<&ace_core::Dataset>
-pub fn ace_core::Graph::step(&mut self) -> core::result::Result<(), alloc::vec::Vec<ace_core::RunError>>
+pub fn ace_core::Graph::outputs_hash(&self) -> u64
+pub fn ace_core::Graph::replay(&mut self, &ace_core::JournalStep) -> core::result::Result<(), alloc::vec::Vec<ace_core::RunError>>
+pub fn ace_core::Graph::step(&mut self, ace_core::Timestamp) -> core::result::Result<(), alloc::vec::Vec<ace_core::RunError>>
+pub fn ace_core::Graph::take_journal(&mut self) -> ace_core::Journal
 pub fn ace_core::Graph::wake(&mut self, ace_core::NodeId) -> bool
+pub fn ace_core::Graph::with_seed(u64) -> Self
 impl core::default::Default for ace_core::Graph
 pub fn ace_core::Graph::default() -> Self
 impl core::fmt::Debug for ace_core::Graph
@@ -391,6 +411,65 @@ impl core::marker::Unpin for ace_core::InputPort
 impl core::marker::UnsafeUnpin for ace_core::InputPort
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::InputPort
 impl core::panic::unwind_safe::UnwindSafe for ace_core::InputPort
+pub struct ace_core::Journal
+pub ace_core::Journal::seed: u64
+pub ace_core::Journal::steps: alloc::vec::Vec<ace_core::JournalStep>
+impl core::clone::Clone for ace_core::Journal
+pub fn ace_core::Journal::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::Journal
+pub fn ace_core::Journal::eq(&self, &Self) -> bool
+impl core::default::Default for ace_core::Journal
+pub fn ace_core::Journal::default() -> Self
+impl core::fmt::Debug for ace_core::Journal
+pub fn ace_core::Journal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::Journal
+impl core::marker::Forget for ace_core::Journal
+impl core::marker::Freeze for ace_core::Journal
+impl core::marker::Move for ace_core::Journal
+impl core::marker::Send for ace_core::Journal
+impl core::marker::Sync for ace_core::Journal
+impl core::marker::Unpin for ace_core::Journal
+impl core::marker::UnsafeUnpin for ace_core::Journal
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Journal
+impl core::panic::unwind_safe::UnwindSafe for ace_core::Journal
+pub struct ace_core::JournalEntry
+pub ace_core::JournalEntry::node: ace_core::NodeId
+pub ace_core::JournalEntry::result: core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
+impl core::clone::Clone for ace_core::JournalEntry
+pub fn ace_core::JournalEntry::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::JournalEntry
+pub fn ace_core::JournalEntry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::JournalEntry
+pub fn ace_core::JournalEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::JournalEntry
+impl core::marker::Forget for ace_core::JournalEntry
+impl core::marker::Freeze for ace_core::JournalEntry
+impl core::marker::Move for ace_core::JournalEntry
+impl core::marker::Send for ace_core::JournalEntry
+impl core::marker::Sync for ace_core::JournalEntry
+impl core::marker::Unpin for ace_core::JournalEntry
+impl core::marker::UnsafeUnpin for ace_core::JournalEntry
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::JournalEntry
+impl core::panic::unwind_safe::UnwindSafe for ace_core::JournalEntry
+pub struct ace_core::JournalStep
+pub ace_core::JournalStep::entries: alloc::vec::Vec<ace_core::JournalEntry>
+pub ace_core::JournalStep::now: ace_core::Timestamp
+impl core::clone::Clone for ace_core::JournalStep
+pub fn ace_core::JournalStep::clone(&self) -> Self
+impl core::cmp::PartialEq for ace_core::JournalStep
+pub fn ace_core::JournalStep::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::JournalStep
+pub fn ace_core::JournalStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::JournalStep
+impl core::marker::Forget for ace_core::JournalStep
+impl core::marker::Freeze for ace_core::JournalStep
+impl core::marker::Move for ace_core::JournalStep
+impl core::marker::Send for ace_core::JournalStep
+impl core::marker::Sync for ace_core::JournalStep
+impl core::marker::Unpin for ace_core::JournalStep
+impl core::marker::UnsafeUnpin for ace_core::JournalStep
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::JournalStep
+impl core::panic::unwind_safe::UnwindSafe for ace_core::JournalStep
 pub struct ace_core::NodeError
 pub ace_core::NodeError::message: alloc::string::String
 impl core::clone::Clone for ace_core::NodeError
@@ -472,6 +551,28 @@ impl core::marker::Unpin for ace_core::OutputPort
 impl core::marker::UnsafeUnpin for ace_core::OutputPort
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::OutputPort
 impl core::panic::unwind_safe::UnwindSafe for ace_core::OutputPort
+pub struct ace_core::Rng
+impl ace_core::Rng
+pub fn ace_core::Rng::new(u64) -> Self
+pub fn ace_core::Rng::next_f64(&mut self) -> f64
+pub fn ace_core::Rng::next_u64(&mut self) -> u64
+impl core::clone::Clone for ace_core::Rng
+pub fn ace_core::Rng::clone(&self) -> Self
+impl core::cmp::Eq for ace_core::Rng
+impl core::cmp::PartialEq for ace_core::Rng
+pub fn ace_core::Rng::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ace_core::Rng
+pub fn ace_core::Rng::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ace_core::Rng
+impl core::marker::Forget for ace_core::Rng
+impl core::marker::Freeze for ace_core::Rng
+impl core::marker::Move for ace_core::Rng
+impl core::marker::Send for ace_core::Rng
+impl core::marker::Sync for ace_core::Rng
+impl core::marker::Unpin for ace_core::Rng
+impl core::marker::UnsafeUnpin for ace_core::Rng
+impl core::panic::unwind_safe::RefUnwindSafe for ace_core::Rng
+impl core::panic::unwind_safe::UnwindSafe for ace_core::Rng
 pub struct ace_core::Schema
 pub ace_core::Schema::columns: alloc::vec::Vec<ace_core::ColumnSpec>
 pub ace_core::Schema::key: core::option::Option<ace_core::ColumnType>
@@ -551,5 +652,6 @@ impl core::panic::unwind_safe::UnwindSafe for ace_core::Timestamp
 pub const ace_core::VERSION: &str
 pub trait ace_core::Node: core::fmt::Debug
 pub fn ace_core::Node::inputs(&self) -> alloc::vec::Vec<ace_core::Schema>
+pub fn ace_core::Node::journaled(&self) -> bool
 pub fn ace_core::Node::outputs(&self) -> alloc::vec::Vec<ace_core::Schema>
-pub fn ace_core::Node::update(&mut self, &[ace_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
+pub fn ace_core::Node::update(&mut self, &mut ace_core::Context<'_>, &[ace_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<ace_core::Change>>, ace_core::NodeError>
