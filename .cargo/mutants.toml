@@ -1,0 +1,5 @@
+# cargo-mutants settings (CI's `mutants` job, CONTRIBUTING.md).
+
+# Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
+# no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
+exclude_re = ["<impl Node for (CsvBars|RandomWalk)>::inputs"]

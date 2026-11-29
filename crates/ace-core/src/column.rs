@@ -5,6 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use crate::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
+
 /// A named column of values, all of one type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
@@ -93,6 +95,33 @@ pub enum ColumnType {
 /// frontend or calendar plugin converts them for display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(pub i64);
+
+impl Timestamp {
+    /// Midnight UTC at the start of a date in the proleptic Gregorian calendar.
+    ///
+    /// `None` if there is no such date, such as February 30, or if it is outside the years a
+    /// timestamp covers.
+    #[must_use]
+    pub fn from_date(year: i64, month: u8, day: u8) -> Option<Self> {
+        // Far beyond the years a timestamp covers, and small enough that counting days can't
+        // overflow.
+        if !(-1_000_000..=1_000_000).contains(&year) || !(1..=12).contains(&month) {
+            return None;
+        }
+        let date = Date {
+            year,
+            month: i64::from(month),
+            day: i64::from(day),
+        };
+        let days = days_from_date(date);
+        // `days_from_date` rolls a day past the end of its month, such as February 30, into the
+        // next month. Converting back gives a different date, which rejects it.
+        if date_from_days(days) != date {
+            return None;
+        }
+        days.checked_mul(NANOS_PER_DAY).map(Self)
+    }
+}
 
 /// Dictionary-encoded strings: each distinct string is stored once, and each row holds the
 /// index of its string.
@@ -251,5 +280,35 @@ mod tests {
         let symbols = StrValues::from_strs([]).unwrap();
         assert!(symbols.is_empty(), "no rows");
         assert!(symbols.dictionary().is_empty(), "no dictionary entries");
+    }
+
+    #[test]
+    fn dates_give_midnight_utc() {
+        const DAY: i64 = 86_400 * 1_000_000_000;
+        let cases = [
+            ((1970, 1, 1), Some(0)),
+            ((1969, 12, 31), Some(-DAY)),
+            ((2000, 2, 29), Some(11_016 * DAY)),
+            // The last and first days a timestamp holds.
+            ((2262, 4, 11), Some(106_751 * DAY)),
+            ((1677, 9, 22), Some(-106_751 * DAY)),
+            ((2001, 2, 29), None),
+            ((2024, 4, 31), None),
+            ((2024, 1, 0), None),
+            ((2024, 0, 1), None),
+            ((2024, 13, 1), None),
+            ((2262, 4, 12), None),
+            ((1_000_000, 1, 1), None),
+            ((1_000_001, 1, 1), None),
+            ((-1_000_001, 1, 1), None),
+            ((i64::MAX, 1, 1), None),
+        ];
+        for ((year, month, day), nanos) in cases {
+            assert_eq!(
+                Timestamp::from_date(year, month, day),
+                nanos.map(Timestamp),
+                "{year}-{month}-{day}"
+            );
+        }
     }
 }

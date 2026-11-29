@@ -802,6 +802,8 @@ impl core::marker::UnsafeUnpin for ace_core::TimeScale
 impl core::panic::unwind_safe::RefUnwindSafe for ace_core::TimeScale
 impl core::panic::unwind_safe::UnwindSafe for ace_core::TimeScale
 pub struct ace_core::Timestamp(pub i64)
+impl ace_core::Timestamp
+pub fn ace_core::Timestamp::from_date(i64, u8, u8) -> core::option::Option<Self>
 impl core::clone::Clone for ace_core::Timestamp
 pub fn ace_core::Timestamp::clone(&self) -> Self
 impl core::cmp::Eq for ace_core::Timestamp
