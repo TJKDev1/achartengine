@@ -1,8 +1,8 @@
 use super::RandomWalk;
 use crate::bars_schema;
 use achart_core::{
-    Change, ColumnValues, Context, Dataset, Graph, Input, Node, NodeError, NodeId, RunError,
-    Schema, Timestamp,
+    Change, ColumnValues, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId,
+    RunError, Schema, Timestamp,
 };
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -19,11 +19,29 @@ fn numbers(bars: &Dataset, column: &str) -> Vec<f64> {
     }
 }
 
+fn describe_walk() -> NodeDescription {
+    NodeDescription {
+        kind: "walk".to_owned(),
+        settings: Vec::new(),
+    }
+}
+
+/// Builds a walk from 100 with volatility 0.1, whatever the description.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it's a NodeFactory, which returns a Result"
+)]
+fn build_walk(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    Ok(Box::new(RandomWalk::new(100.0, 0.1).unwrap()))
+}
+
 /// A graph with seed `seed` holding one walk from 100 with volatility 0.1, stepped at times
 /// 1 to `bars`.
 fn run_walk(seed: u64, bars: i64) -> (Graph, NodeId) {
     let mut graph = Graph::with_seed(seed);
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.1).unwrap()));
+    let walk = graph
+        .add_described(describe_walk(), &mut build_walk)
+        .unwrap();
     for time in 1..=bars {
         graph.wake(walk);
         graph.step(Timestamp(time)).unwrap();
@@ -136,11 +154,8 @@ fn the_seed_decides_the_bars() {
 fn a_replay_runs_the_walk_again() {
     let (graph, _) = run_walk(7, 20);
     let mut replay = Graph::with_seed(7);
-    let walk = replay.add_node(Box::new(RandomWalk::new(100.0, 0.1).unwrap()));
     for step in &graph.journal().steps {
-        // The journal doesn't record wakes yet (#77), so the replay repeats them.
-        replay.wake(walk);
-        replay.replay(step).unwrap();
+        replay.replay(step, &mut build_walk).unwrap();
     }
     assert_eq!(replay.outputs_hash(), graph.outputs_hash(), "same bars");
 }

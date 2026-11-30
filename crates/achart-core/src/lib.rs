@@ -15,6 +15,7 @@ mod calendar;
 mod change;
 mod column;
 mod dataset;
+mod description;
 mod graph;
 mod hash;
 mod journal;
@@ -26,10 +27,12 @@ mod schema;
 pub use change::Change;
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError, EditError};
+pub use description::{NodeDescription, NodeFactory};
 pub use graph::{
-    ConnectError, Context, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort, RunError,
+    ConnectError, Context, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort,
+    ReplaceError, ReplayError, RunError,
 };
-pub use journal::{Journal, JournalEntry, JournalStep};
+pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use scale::{BandScale, LinearScale, LogScale, ScaleError, Span, Tick, TimeScale};

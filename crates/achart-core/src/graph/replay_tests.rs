@@ -1,19 +1,21 @@
 //! Tests of the clock, the nodes' random numbers, the journal and replays (#52).
 
-use super::{Context, Graph, Input, Node, NodeError, NodeId, RunError};
+use super::{Context, Graph, Input, Node, NodeError, NodeId, ReplayError, RunError};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
+use crate::description::NodeDescription;
 use crate::schema::{ColumnSpec, Schema};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 /// `t` and `close`, keyed by `t`.
-fn bars_schema() -> Schema {
+pub(super) fn bars_schema() -> Schema {
     Schema {
         columns: vec![
             ColumnSpec::new("t", ColumnType::Timestamp),
@@ -23,7 +25,7 @@ fn bars_schema() -> Schema {
     }
 }
 
-fn bar(t: Timestamp, close: f64) -> Dataset {
+pub(super) fn bar(t: Timestamp, close: f64) -> Dataset {
     Dataset::new(
         vec![
             Column::new("t", ColumnValues::Timestamp(vec![t])),
@@ -34,7 +36,7 @@ fn bar(t: Timestamp, close: f64) -> Dataset {
     .unwrap()
 }
 
-fn closes(dataset: Option<&Dataset>) -> Vec<f64> {
+pub(super) fn closes(dataset: Option<&Dataset>) -> Vec<f64> {
     match dataset.and_then(|d| d.column("close")).map(|c| &c.values) {
         Some(ColumnValues::F64(values)) => values.clone(),
         other => panic!("expected f64 closes, got {other:?}"),
@@ -44,9 +46,10 @@ fn closes(dataset: Option<&Dataset>) -> Vec<f64> {
 /// A journaled source: a random walk with one bar per step, at the step's time.
 ///
 /// It draws `draws` numbers per step and uses the last, so tests can make it draw more without
-/// changing what it does with them. It fails on the steps listed in `fail_at`.
-#[derive(Debug)]
-struct RandomWalk {
+/// changing what it does with them. It fails on the steps listed in `fail_at`. Its copies
+/// share one count of calls.
+#[derive(Clone, Debug)]
+pub(super) struct RandomWalk {
     last: Option<f64>,
     start: f64,
     draws: usize,
@@ -55,7 +58,7 @@ struct RandomWalk {
 }
 
 impl RandomWalk {
-    fn new(start: f64) -> Self {
+    pub(super) fn new(start: f64) -> Self {
         Self {
             last: None,
             start,
@@ -107,7 +110,7 @@ impl Node for RandomWalk {
 /// Not journaled: resets its output to its input plus noise from its own random numbers, and
 /// records the times it ran at.
 #[derive(Debug, Default)]
-struct Jitter {
+pub(super) struct Jitter {
     times: Rc<RefCell<Vec<Timestamp>>>,
 }
 
@@ -147,18 +150,59 @@ impl Node for Jitter {
     }
 }
 
+/// A description of the kind `kind`, with no settings.
+pub(super) fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
+
+/// A factory for this file's nodes: a `walk` is a copy of `walk`, and `jitter` and `orders`
+/// are new.
+pub(super) fn factory(
+    walk: RandomWalk,
+) -> impl FnMut(&NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    move |description| match description.kind.as_str() {
+        "walk" => Ok(Box::new(walk.clone())),
+        "jitter" => Ok(Box::<Jitter>::default()),
+        "orders" => Ok(Box::new(Orders)),
+        other => Err(NodeError {
+            message: format!("there is no {other} node"),
+        }),
+    }
+}
+
 /// `walk → Jitter`, seeded with `seed`. Returns the graph and the ids of the walk and the
 /// jitter.
 fn walk_and_jitter(seed: u64, walk: RandomWalk) -> (Graph, NodeId, NodeId) {
     let mut graph = Graph::with_seed(seed);
-    let walk = graph.add_node(Box::new(walk));
-    let jitter = graph.add_node(Box::<Jitter>::default());
+    let mut nodes = factory(walk);
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
     (graph, walk, jitter)
 }
 
+/// Replays every step of `recorded`'s journal into an empty graph with its seed, building
+/// walks from `walk`. Returns the graph and what each step returned.
+pub(super) fn replay_all(
+    recorded: &Graph,
+    walk: RandomWalk,
+) -> (Graph, Vec<Result<(), ReplayError>>) {
+    let mut replayed = Graph::with_seed(recorded.journal().seed);
+    let mut nodes = factory(walk);
+    let results = recorded
+        .journal()
+        .steps
+        .iter()
+        .map(|step| replayed.replay(step, &mut nodes))
+        .collect();
+    (replayed, results)
+}
+
 /// Runs `steps` live steps at times 10, 20, 30, …, waking the source before each.
-fn run(graph: &mut Graph, source: NodeId, steps: i64) -> Vec<Result<(), Vec<RunError>>> {
+pub(super) fn run(graph: &mut Graph, source: NodeId, steps: i64) -> Vec<Result<(), Vec<RunError>>> {
     (1..=steps)
         .map(|step| {
             graph.wake(source);
@@ -230,11 +274,9 @@ fn replays_give_the_same_outputs_without_calling_journaled_nodes() {
     // A walk from another start would give other bars if the replay called it.
     let decoy = RandomWalk::new(5.0);
     let calls = Rc::clone(&decoy.calls);
-    let (mut replayed, _, _) = walk_and_jitter(recorded.journal().seed, decoy);
-    for step in &recorded.journal().steps {
-        replayed.replay(step).unwrap();
-    }
+    let (replayed, results) = replay_all(&recorded, decoy);
 
+    assert!(results.iter().all(Result::is_ok), "every step replays");
     assert_eq!(calls.get(), 0, "the walk was never called");
     assert_eq!(
         replayed.outputs_hash(),
@@ -262,12 +304,10 @@ fn replays_repeat_recorded_errors() {
     }]);
     assert_eq!(live, [Ok(()), failed.clone(), Ok(())], "live");
 
-    let (mut replayed, _, _) = walk_and_jitter(0, RandomWalk::new(100.0));
-    let again: Vec<_> = recorded
-        .journal()
-        .steps
-        .iter()
-        .map(|step| replayed.replay(step))
+    let (replayed, again) = replay_all(&recorded, RandomWalk::new(100.0));
+    let live: Vec<_> = live
+        .into_iter()
+        .map(|r| r.map_err(ReplayError::Run))
         .collect();
     assert_eq!(again, live, "replayed");
     assert_eq!(
@@ -328,7 +368,7 @@ fn the_outputs_hash_changes_with_any_output() {
 
 /// A journaled node with one input and no outputs, like a broker that only takes orders.
 #[derive(Debug)]
-struct Orders;
+pub(super) struct Orders;
 
 impl Node for Orders {
     fn inputs(&self) -> Vec<Schema> {
@@ -351,19 +391,20 @@ impl Node for Orders {
 
 #[test]
 fn replays_leave_waiting_journaled_nodes_waiting() {
-    let build = || {
-        let mut walk = RandomWalk::new(100.0);
-        walk.fail_at = vec![Timestamp(10)];
-        let mut graph = Graph::with_seed(4);
-        let walk = graph.add_node(Box::new(walk));
-        let orders = graph.add_node(Box::new(Orders));
-        graph.connect(walk.output(0), orders.input(0)).unwrap();
-        (graph, walk)
-    };
+    let mut walk = RandomWalk::new(100.0);
+    walk.fail_at = vec![Timestamp(10)];
+    let mut nodes = factory(walk);
+    let mut recorded = Graph::with_seed(4);
+    let walk = recorded
+        .add_described(describe("walk"), &mut nodes)
+        .unwrap();
+    let orders = recorded
+        .add_described(describe("orders"), &mut nodes)
+        .unwrap();
+    recorded.connect(walk.output(0), orders.input(0)).unwrap();
+    let mut replayed = Graph::with_seed(4);
     // In the first step the walk fails, so the orders wait for a bar and aren't recorded. In
     // the last nothing is woken, so neither node is due.
-    let (mut recorded, walk) = build();
-    let (mut replayed, _) = build();
     for step in 1..=4 {
         if step < 4 {
             recorded.wake(walk);
@@ -371,7 +412,11 @@ fn replays_leave_waiting_journaled_nodes_waiting() {
         let live = recorded.step(Timestamp(step * 10));
         assert_eq!(live.is_ok(), step != 1, "live step {step}");
         let last = recorded.journal().steps.last().unwrap().clone();
-        assert_eq!(replayed.replay(&last), live, "replayed step {step}");
+        assert_eq!(
+            replayed.replay(&last, &mut nodes),
+            live.map_err(ReplayError::Run),
+            "replayed step {step}"
+        );
         assert_eq!(
             replayed.inboxes, recorded.inboxes,
             "inboxes after step {step}"
