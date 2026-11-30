@@ -145,12 +145,12 @@ impl Dataset {
         self.check_key_fits(&rows, with)?;
         // Encoding strings is the one step that can fail, so it runs before any column changes.
         // Otherwise a failure could leave the columns at different lengths.
-        let mut strings = Vec::with_capacity(self.columns.len());
+        let mut edits = Vec::with_capacity(self.columns.len());
         for (column, new) in self.columns.iter().zip(&with.columns) {
-            strings.push(encode_strings(column, &new.values)?);
+            edits.push(encode_strings(column, &new.values)?);
         }
-        for ((column, new), strings) in self.columns.iter_mut().zip(&with.columns).zip(strings) {
-            splice(&mut column.values, rows.clone(), &new.values, strings);
+        for ((column, new), edit) in self.columns.iter_mut().zip(&with.columns).zip(edits) {
+            splice(&mut column.values, rows.clone(), &new.values, edit);
         }
         self.row_count = self.row_count - rows.len() + with.row_count;
         Ok(())
@@ -393,17 +393,19 @@ fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Op
 
 /// For a string column, `new`'s rows coded for `column`. `None` for other columns.
 fn encode_strings(column: &Column, new: &ColumnValues) -> Result<Option<StrEdit>, EditError> {
-    if let (ColumnValues::Str(old), ColumnValues::Str(new)) = (&column.values, new) {
-        let edit = old.encode(new).ok_or_else(|| EditError::TooManyStrings {
-            column: column.name.clone(),
-        })?;
+    if let (ColumnValues::Str(old), ColumnValues::Str(new_strs)) = (&column.values, new) {
+        let edit = old
+            .encode(new_strs)
+            .ok_or_else(|| EditError::TooManyStrings {
+                column: column.name.clone(),
+            })?;
         Ok(Some(edit))
     } else {
         Ok(None)
     }
 }
 
-/// Replaces `rows` of `values` with `new`. A string column takes its rows from `strings`,
+/// Replaces `rows` of `values` with `new`. A string column takes its rows from `str_edit`,
 /// which [`encode_strings`] made, instead of from `new`.
 ///
 /// Does nothing if the types differ or `rows` is out of range; `Dataset::replace` checks both.
@@ -411,7 +413,7 @@ fn splice(
     values: &mut ColumnValues,
     rows: Range<usize>,
     new: &ColumnValues,
-    strings: Option<StrEdit>,
+    str_edit: Option<StrEdit>,
 ) {
     match (values, new) {
         (ColumnValues::F64(old), ColumnValues::F64(new)) => splice_vec(old, rows, new),
@@ -419,7 +421,9 @@ fn splice(
         (ColumnValues::Timestamp(old), ColumnValues::Timestamp(new)) => splice_vec(old, rows, new),
         (ColumnValues::Bool(old), ColumnValues::Bool(new)) => splice_vec(old, rows, new),
         (ColumnValues::Str(old), ColumnValues::Str(_)) => {
-            old.splice(rows, strings.unwrap_or_default());
+            // `encode_strings` makes an edit for every string column, so the default, which
+            // would delete the rows, is never used.
+            old.splice(rows, str_edit.unwrap_or_default());
         }
         (
             ColumnValues::F64(_)
