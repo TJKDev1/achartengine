@@ -12,30 +12,30 @@ set -euo pipefail
 
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
-  [ace-core]="ace-draw"
-  [ace-host]="ace-core"
-  [ace-host-wasmtime]="ace-host ace-core"
-  [ace-sources]="ace-core"
-  [ace-indicators]="ace-core"
-  [ace-draw]=""
-  [ace-series]="ace-core ace-draw"
-  [ace-frontend-wgpu]="ace-draw"
+  [achart-core]="achart-draw"
+  [achart-host]="achart-core"
+  [achart-host-wasmtime]="achart-host achart-core"
+  [achart-sources]="achart-core"
+  [achart-indicators]="achart-core"
+  [achart-draw]=""
+  [achart-series]="achart-core achart-draw"
+  [achart-frontend-wgpu]="achart-draw"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
 # wasmi builds on wasm32v1-none, so only this check would catch it (ADR 0005).
-# ace-host-wasmtime has no entry: it is the crate that brings in wasmtime.
+# achart-host-wasmtime has no entry: it is the crate that brings in wasmtime.
 engine_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
 declare -A forbidden=(
-  [ace-core]="$engine_forbidden"
-  [ace-host]="ace-host-wasmtime $engine_forbidden"
-  [ace-sources]="$engine_forbidden"
-  [ace-indicators]="$engine_forbidden"
-  [ace-draw]="$engine_forbidden"
-  [ace-series]="$engine_forbidden"
+  [achart-core]="$engine_forbidden"
+  [achart-host]="achart-host-wasmtime $engine_forbidden"
+  [achart-sources]="$engine_forbidden"
+  [achart-indicators]="$engine_forbidden"
+  [achart-draw]="$engine_forbidden"
+  [achart-series]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.
-  [ace-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
+  [achart-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)

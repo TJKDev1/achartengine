@@ -3,25 +3,25 @@
 version = 4
 
 [[package]]
-name = "ace-core"
+name = "achart-core"
 version = "0.0.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
-name = "ace-draw"
+name = "achart-draw"
 version = "0.0.0"
 
 [[package]]
-name = "ace-frontend-wgpu"
+name = "achart-frontend-wgpu"
 version = "0.0.0"
 dependencies = [
- "ace-core",
- "ace-draw",
- "ace-indicators",
- "ace-series",
- "ace-sources",
+ "achart-core",
+ "achart-draw",
+ "achart-indicators",
+ "achart-series",
+ "achart-sources",
  "harfrust",
  "pollster",
  "skrifa",
@@ -31,37 +31,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "ace-host"
+name = "achart-host"
 version = "0.0.0"
 
 [[package]]
-name = "ace-host-wasmtime"
+name = "achart-host-wasmtime"
 version = "0.0.0"
 dependencies = [
- "ace-host",
+ "achart-host",
  "wasmtime",
 ]
 
 [[package]]
-name = "ace-indicators"
+name = "achart-indicators"
 version = "0.0.0"
 dependencies = [
- "ace-core",
+ "achart-core",
 ]
 
 [[package]]
-name = "ace-series"
+name = "achart-series"
 version = "0.0.0"
 dependencies = [
- "ace-core",
- "ace-draw",
+ "achart-core",
+ "achart-draw",
 ]
 
 [[package]]
-name = "ace-sources"
+name = "achart-sources"
 version = "0.0.0"
 dependencies = [
- "ace-core",
+ "achart-core",
 ]
 
 [[package]]

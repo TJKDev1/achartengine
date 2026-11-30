@@ -12,4 +12,4 @@ exclude_re = [
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
 # without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
 # The `candles` example is the check for the rest.
-exclude_globs = ["crates/ace-frontend-wgpu/src/renderer.rs"]
+exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs"]

@@ -1,0 +1,41 @@
+pub mod achart_frontend_wgpu
+pub enum achart_frontend_wgpu::RendererError
+pub achart_frontend_wgpu::RendererError::CreateSurface(wgpu::api::surface::CreateSurfaceError)
+pub achart_frontend_wgpu::RendererError::DrawListTooLarge
+pub achart_frontend_wgpu::RendererError::FontUnreadable
+pub achart_frontend_wgpu::RendererError::NoAdapter(wgpu_types::adapter::RequestAdapterError)
+pub achart_frontend_wgpu::RendererError::NoDevice(wgpu::api::device::RequestDeviceError)
+pub achart_frontend_wgpu::RendererError::SurfaceInvalid
+pub achart_frontend_wgpu::RendererError::SurfaceLost
+pub achart_frontend_wgpu::RendererError::UnsupportedSurface
+impl core::error::Error for achart_frontend_wgpu::RendererError
+pub fn achart_frontend_wgpu::RendererError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_frontend_wgpu::RendererError
+pub fn achart_frontend_wgpu::RendererError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_frontend_wgpu::RendererError
+pub fn achart_frontend_wgpu::RendererError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::RendererError
+impl core::marker::Freeze for achart_frontend_wgpu::RendererError
+impl core::marker::Move for achart_frontend_wgpu::RendererError
+impl core::marker::Send for achart_frontend_wgpu::RendererError
+impl core::marker::Sync for achart_frontend_wgpu::RendererError
+impl core::marker::Unpin for achart_frontend_wgpu::RendererError
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::RendererError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::RendererError
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::RendererError
+pub struct achart_frontend_wgpu::WindowRenderer
+impl achart_frontend_wgpu::WindowRenderer
+pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, achart_draw::Color, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::WindowRenderer::new<W>(alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn achart_frontend_wgpu::WindowRenderer::resize(&mut self, u32, u32)
+impl core::fmt::Debug for achart_frontend_wgpu::WindowRenderer
+pub fn achart_frontend_wgpu::WindowRenderer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::WindowRenderer
+impl !core::marker::Freeze for achart_frontend_wgpu::WindowRenderer
+impl core::marker::Move for achart_frontend_wgpu::WindowRenderer
+impl core::marker::Send for achart_frontend_wgpu::WindowRenderer
+impl core::marker::Sync for achart_frontend_wgpu::WindowRenderer
+impl core::marker::Unpin for achart_frontend_wgpu::WindowRenderer
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::WindowRenderer
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::WindowRenderer
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::WindowRenderer

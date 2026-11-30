@@ -1,0 +1,92 @@
+pub mod achart_host
+pub enum achart_host::PluginError
+pub achart_host::PluginError::Abi(alloc::string::String)
+pub achart_host::PluginError::DeadlineExceeded
+pub achart_host::PluginError::InvalidModule(alloc::string::String)
+pub achart_host::PluginError::NoSuchExport(alloc::string::String)
+pub achart_host::PluginError::OutOfBounds
+pub achart_host::PluginError::OutOfBounds::len: usize
+pub achart_host::PluginError::OutOfBounds::ptr: u32
+pub achart_host::PluginError::OutOfFuel
+pub achart_host::PluginError::Trap(alloc::string::String)
+impl core::clone::Clone for achart_host::PluginError
+pub fn achart_host::PluginError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::PluginError
+impl core::cmp::PartialEq for achart_host::PluginError
+pub fn achart_host::PluginError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::PluginError
+impl core::fmt::Debug for achart_host::PluginError
+pub fn achart_host::PluginError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::PluginError
+pub fn achart_host::PluginError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::PluginError
+impl core::marker::Forget for achart_host::PluginError
+impl core::marker::Freeze for achart_host::PluginError
+impl core::marker::Move for achart_host::PluginError
+impl core::marker::Send for achart_host::PluginError
+impl core::marker::Sync for achart_host::PluginError
+impl core::marker::Unpin for achart_host::PluginError
+impl core::marker::UnsafeUnpin for achart_host::PluginError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
+pub struct achart_host::Limits
+pub achart_host::Limits::deadline_ticks: core::option::Option<u64>
+pub achart_host::Limits::fuel: u64
+pub achart_host::Limits::memory_bytes: usize
+impl core::clone::Clone for achart_host::Limits
+pub fn achart_host::Limits::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Limits
+impl core::cmp::PartialEq for achart_host::Limits
+pub fn achart_host::Limits::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Limits
+pub fn achart_host::Limits::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::Limits
+impl core::marker::StructuralPartialEq for achart_host::Limits
+impl core::marker::Forget for achart_host::Limits
+impl core::marker::Freeze for achart_host::Limits
+impl core::marker::Move for achart_host::Limits
+impl core::marker::Send for achart_host::Limits
+impl core::marker::Sync for achart_host::Limits
+impl core::marker::Unpin for achart_host::Limits
+impl core::marker::UnsafeUnpin for achart_host::Limits
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Limits
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Limits
+pub struct achart_host::Region
+pub achart_host::Region::len: u32
+pub achart_host::Region::ptr: u32
+impl achart_host::Region
+pub fn achart_host::Region::pack(self) -> u64
+pub fn achart_host::Region::unpack(u64) -> Self
+impl core::clone::Clone for achart_host::Region
+pub fn achart_host::Region::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Region
+impl core::cmp::PartialEq for achart_host::Region
+pub fn achart_host::Region::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Region
+pub fn achart_host::Region::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::Region
+impl core::marker::StructuralPartialEq for achart_host::Region
+impl core::marker::Forget for achart_host::Region
+impl core::marker::Freeze for achart_host::Region
+impl core::marker::Move for achart_host::Region
+impl core::marker::Send for achart_host::Region
+impl core::marker::Sync for achart_host::Region
+impl core::marker::Unpin for achart_host::Region
+impl core::marker::UnsafeUnpin for achart_host::Region
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
+pub trait achart_host::HostCall
+pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
+pub trait achart_host::Plugin
+pub fn achart_host::Plugin::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
+pub fn achart_host::Plugin::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::Plugin::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::Plugin::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::Plugin::write(&mut self, u32, &[u8]) -> core::result::Result<(), achart_host::PluginError>
+pub trait achart_host::Runtime
+pub type achart_host::Runtime::Module
+pub type achart_host::Runtime::Plugin<H: achart_host::HostCall + 'static>: achart_host::Plugin
+pub fn achart_host::Runtime::instantiate<H: achart_host::HostCall + 'static>(&self, &Self::Module, achart_host::Limits, H) -> core::result::Result<Self::Plugin, achart_host::PluginError>
+pub fn achart_host::Runtime::load(&self, &[u8]) -> core::result::Result<Self::Module, achart_host::PluginError>
+pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
+pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
