@@ -767,7 +767,6 @@ impl core::default::Default for ace_core::StrValues
 pub fn ace_core::StrValues::default() -> Self
 impl core::fmt::Debug for ace_core::StrValues
 pub fn ace_core::StrValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for ace_core::StrValues
 impl core::marker::Forget for ace_core::StrValues
 impl core::marker::Freeze for ace_core::StrValues
 impl core::marker::Move for ace_core::StrValues
