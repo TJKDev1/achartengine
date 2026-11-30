@@ -21,8 +21,7 @@ use crate::bars::{Bar, Bars, bars_schema};
 /// 1,500. Every number comes from [`Context::rng`], so graphs with the same seed give the same
 /// bars.
 ///
-/// The node isn't journaled, so a replay runs it again. Until the journal records wakes (#77),
-/// the replaying host must wake it in the same steps.
+/// The node isn't journaled, so a replay runs it again.
 #[derive(Clone, Debug)]
 pub struct RandomWalk {
     volatility: f64,

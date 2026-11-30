@@ -1,6 +1,8 @@
 use super::{CsvBars, CsvError};
 use crate::bars_schema;
-use achart_core::{ColumnValues, Dataset, DatasetError, Graph, Node, Timestamp};
+use achart_core::{
+    ColumnValues, Dataset, DatasetError, Graph, Node, NodeDescription, NodeError, Timestamp,
+};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::format;
@@ -232,18 +234,28 @@ fn the_bars_are_sent_once_as_a_reset() {
 
 #[test]
 fn a_replay_uses_the_journaled_bars_not_the_file() {
+    // Each factory reads its own copy of the file.
+    let reading = |file: &'static str| {
+        move |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+            Ok(Box::new(CsvBars::parse(file).unwrap()))
+        }
+    };
+    let csv = NodeDescription {
+        kind: "csv".to_owned(),
+        settings: Vec::new(),
+    };
     let mut graph = Graph::new();
-    let recorded = graph.add_node(Box::new(CsvBars::parse(TWO_BARS).unwrap()));
+    let recorded = graph.add_described(csv, &mut reading(TWO_BARS)).unwrap();
     graph.step(Timestamp(0)).unwrap();
 
     let changed_file = "time,open,high,low,close,volume\n2025-06-01,1,1,1,1,1\n";
     let mut replay = Graph::new();
-    let replayed = replay.add_node(Box::new(CsvBars::parse(changed_file).unwrap()));
+    let mut changed = reading(changed_file);
     for step in &graph.journal().steps {
-        replay.replay(step).unwrap();
+        replay.replay(step, &mut changed).unwrap();
     }
     assert_eq!(
-        replay.output(replayed.output(0)),
+        replay.output(recorded.output(0)),
         graph.output(recorded.output(0)),
         "the replay has the recorded bars"
     );

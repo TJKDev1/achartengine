@@ -3,8 +3,9 @@
 //!
 //! The graph checks each connection when it is made, so a graph is always well typed and
 //! acyclic. [`Graph::step`] updates the nodes that have something new, in a stable order, and
-//! keeps the latest dataset on every output. It also records the [`Journal`] that
-//! [`Graph::replay`] repeats a run from (DESIGN §7).
+//! keeps the latest dataset on every output. It also records a [`Journal`] of the host's edits
+//! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
+//! from (DESIGN §7).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -16,8 +17,9 @@ use core::{fmt, mem};
 use crate::change::Change;
 use crate::column::Timestamp;
 use crate::dataset::{Dataset, EditError};
+use crate::description::{NodeDescription, NodeFactory};
 use crate::hash::StableHasher;
-use crate::journal::{Journal, JournalEntry, JournalStep};
+use crate::journal::{HostEdit, Journal, JournalEntry, JournalStep};
 use crate::rng::{Rng, stream_seed};
 use crate::schema::{Schema, SchemaMismatch};
 
@@ -27,7 +29,7 @@ use crate::schema::{Schema, SchemaMismatch};
 /// this trait.
 pub trait Node: fmt::Debug {
     /// What each input port needs, in port order. The graph reads this once, when the node is
-    /// added.
+    /// added or put in another's place.
     fn inputs(&self) -> Vec<Schema>;
 
     /// What each output port produces, in port order. Read once, like [`inputs`](Self::inputs).
@@ -60,8 +62,8 @@ pub trait Node: fmt::Debug {
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError>;
 
-    /// Whether the graph records what this node returns in its [`Journal`]. Read once, when the
-    /// node is added.
+    /// Whether the graph records what this node returns in its [`Journal`]. Read once, like
+    /// [`inputs`](Self::inputs).
     ///
     /// Return `true` from nodes whose answers depend on the outside world, such as data sources
     /// and brokers: a replay feeds their recorded answers back instead of calling them
@@ -127,7 +129,8 @@ impl fmt::Display for NodeError {
 
 impl core::error::Error for NodeError {}
 
-/// Identifies a node in its [`Graph`]. Nodes are numbered from 0 in the order they were added.
+/// Identifies a node in its [`Graph`]. Nodes are numbered from 0 in the order they were added,
+/// and a removed node's number isn't given to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(usize);
 
@@ -188,10 +191,13 @@ impl fmt::Display for InputPort {
 pub struct Graph {
     /// Every step so far, for [`Graph::replay`]. Its seed seeds each node's random numbers.
     journal: Journal,
+    /// The host's edits since the last step, which go into the next step's journal entry.
+    edits: Vec<HostEdit>,
     // These five run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
-    /// The nodes, in the order they were added.
-    nodes: Vec<Box<dyn Node>>,
+    /// The nodes, in the order they were added. `None` for a removed node, whose other entries
+    /// are empty: no ports, no outputs and an inbox that is never due.
+    nodes: Vec<Option<Box<dyn Node>>>,
     /// Each node's schemas and connections.
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
@@ -220,25 +226,97 @@ impl Graph {
 
     /// Adds `node`, unconnected, and returns its id. The node updates in the next
     /// [`step`](Self::step) that it can, so a source produces its first data then.
+    ///
+    /// The journal can't say how to build the node again, so a replay of this run fails with
+    /// [`ReplayError::Undescribed`] here. Use [`add_described`](Self::add_described) for runs
+    /// that should replay.
     pub fn add_node(&mut self, node: Box<dyn Node>) -> NodeId {
-        let id = NodeId(self.nodes.len());
-        let inputs = node.inputs();
-        let outputs = node.outputs();
-        self.inboxes.push(Inbox::new(inputs.len()));
-        self.outputs.push(vec![None; outputs.len()]);
-        self.ports.push(Ports {
-            sources: vec![None; inputs.len()],
-            consumers: vec![Vec::new(); outputs.len()],
-            inputs,
-            outputs,
-            journaled: node.journaled(),
+        let id = self.insert(node);
+        self.edits.push(HostEdit::Add {
+            node: id,
+            description: None,
         });
-        // usize is at most 64 bits on every target Rust supports.
-        let stream = u64::try_from(id.0).unwrap_or(u64::MAX);
-        self.rngs
-            .push(Rng::new(stream_seed(self.journal.seed, stream)));
-        self.nodes.push(node);
         id
+    }
+
+    /// Builds a node from `description` with `factory`, and adds it like
+    /// [`add_node`](Self::add_node). The journal records the description, so a replay can
+    /// build the node again.
+    ///
+    /// # Errors
+    ///
+    /// What the factory reports. The graph is left unchanged.
+    pub fn add_described(
+        &mut self,
+        description: NodeDescription,
+        factory: &mut dyn NodeFactory,
+    ) -> Result<NodeId, NodeError> {
+        let id = self.insert(factory.build(&description)?);
+        self.edits.push(HostEdit::Add {
+            node: id,
+            description: Some(description),
+        });
+        Ok(id)
+    }
+
+    /// Builds a node from `description` with `factory`, and puts it in `node`'s place, which is
+    /// how a node's settings change (ADR 0008).
+    ///
+    /// The new node keeps the id, and the connections whose ports it still has and whose
+    /// schemas still fit.
+    ///
+    /// It starts over like a new node: it updates in the next step with a reset on every
+    /// input, and its random numbers start again from the same seed. Its outputs have no
+    /// dataset until it sends a reset. The nodes it still feeds update with resets when it
+    /// does. A node whose connection from it was dropped waits, as after
+    /// [`disconnect`](Self::disconnect).
+    ///
+    /// # Errors
+    ///
+    /// There is no such node, or the factory fails. The graph is left unchanged.
+    pub fn replace(
+        &mut self,
+        node: NodeId,
+        description: NodeDescription,
+        factory: &mut dyn NodeFactory,
+    ) -> Result<(), ReplaceError> {
+        if !self.exists(node) {
+            return Err(ReplaceError::NoSuchNode { node });
+        }
+        let new = factory
+            .build(&description)
+            .map_err(|error| ReplaceError::Build { error })?;
+        let (sources, consumers) = self.unwire_all(node);
+        self.reset_slot(node, Some(new));
+        // Connecting again runs every check `connect` does, so only the connections that fit
+        // the new ports come back. They are a subset of the old ones, so none closes a cycle.
+        for (port, from) in sources.into_iter().enumerate() {
+            if let Some(from) = from {
+                let _refused = self.wire(from, node.input(port));
+            }
+        }
+        for (port, inputs) in consumers.into_iter().enumerate() {
+            for to in inputs {
+                let _refused = self.wire(node.output(port), to);
+            }
+        }
+        self.edits.push(HostEdit::Replace { node, description });
+        Ok(())
+    }
+
+    /// Takes `node` out of the graph, with its connections. Returns `false` if there is no
+    /// such node.
+    ///
+    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect). The other nodes keep
+    /// their ids.
+    pub fn remove(&mut self, node: NodeId) -> bool {
+        if !self.exists(node) {
+            return false;
+        }
+        self.unwire_all(node);
+        self.reset_slot(node, None);
+        self.edits.push(HostEdit::Remove { node });
+        true
     }
 
     /// Feeds output port `from` into input port `to`.
@@ -254,6 +332,37 @@ impl Graph {
     /// 3. the output's schema doesn't satisfy the input's,
     /// 4. the connection would close a cycle.
     pub fn connect(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
+        self.wire(from, to)?;
+        self.edits.push(HostEdit::Connect { from, to });
+        Ok(())
+    }
+
+    /// Removes the connection into input port `port`, and returns the output port that fed it.
+    ///
+    /// The node waits from then on, until the port is connected again. Its outputs keep their
+    /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
+    /// doesn't exist or wasn't connected.
+    pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
+        let from = self.unwire(port)?;
+        self.edits.push(HostEdit::Disconnect { input: port });
+        Some(from)
+    }
+
+    /// Asks `node` to update in the next [`step`](Self::step), even if its inputs haven't
+    /// changed. The host wakes a source when it has new data.
+    ///
+    /// Returns `false` if there is no such node.
+    pub fn wake(&mut self, node: NodeId) -> bool {
+        if !self.exists(node) {
+            return false;
+        }
+        self.wake_inbox(node);
+        self.edits.push(HostEdit::Wake { node });
+        true
+    }
+
+    /// [`connect`](Self::connect) without recording it.
+    fn wire(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
         let produced = self
             .output_schema(from)
             .ok_or(ConnectError::NoSuchOutput { output: from })?;
@@ -290,12 +399,8 @@ impl Graph {
         Ok(())
     }
 
-    /// Removes the connection into input port `port`, and returns the output port that fed it.
-    ///
-    /// The node waits from then on, until the port is connected again. Its outputs keep their
-    /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
-    /// doesn't exist or wasn't connected.
-    pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
+    /// [`disconnect`](Self::disconnect) without recording it.
+    fn unwire(&mut self, port: InputPort) -> Option<OutputPort> {
         let from = self
             .ports
             .get_mut(port.node.0)?
@@ -312,17 +417,74 @@ impl Graph {
         Some(from)
     }
 
-    /// Asks `node` to update in the next [`step`](Self::step), even if its inputs haven't
-    /// changed.
+    /// Removes every connection into and out of `node`. Returns what fed each input port, and
+    /// what each output port fed.
+    fn unwire_all(&mut self, node: NodeId) -> (Vec<Option<OutputPort>>, Vec<Vec<InputPort>>) {
+        let (sources, consumers) = self.ports.get(node.0).map_or_else(
+            || (Vec::new(), Vec::new()),
+            |ports| (ports.sources.clone(), ports.consumers.clone()),
+        );
+        for port in 0..sources.len() {
+            self.unwire(node.input(port));
+        }
+        for &to in consumers.iter().flatten() {
+            self.unwire(to);
+        }
+        (sources, consumers)
+    }
+
+    /// Adds `node` with no connections and a fresh state, and returns its id.
+    fn insert(&mut self, node: Box<dyn Node>) -> NodeId {
+        let id = NodeId(self.nodes.len());
+        // Placeholders, which `reset_slot` replaces.
+        self.nodes.push(None);
+        self.ports.push(Ports::default());
+        self.outputs.push(Vec::new());
+        self.inboxes.push(Inbox::new(0));
+        self.rngs.push(Rng::new(0));
+        self.reset_slot(id, Some(node));
+        id
+    }
+
+    /// Puts `node` in slot `id`, unconnected, as if it were new: it updates in the next step
+    /// with resets, and its random numbers start from its seed. With `None` the slot stays
+    /// empty, for a removed node.
     ///
-    /// The host wakes a source when it has new data, and any node whose settings changed.
-    /// Returns `false` if there is no such node.
-    pub fn wake(&mut self, node: NodeId) -> bool {
-        let Some(inbox) = self.inboxes.get_mut(node.0) else {
-            return false;
+    /// The slot's connections must already be removed, from both ends. Every list has the
+    /// slot, since `insert` pushes to all of them.
+    fn reset_slot(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
+        let (Some(slot), Some(ports), Some(outputs), Some(inbox), Some(rng)) = (
+            self.nodes.get_mut(id.0),
+            self.ports.get_mut(id.0),
+            self.outputs.get_mut(id.0),
+            self.inboxes.get_mut(id.0),
+            self.rngs.get_mut(id.0),
+        ) else {
+            return;
         };
-        inbox.woken = true;
-        true
+        *ports = node.as_deref().map_or_else(Ports::default, Ports::new);
+        *outputs = vec![None; ports.outputs.len()];
+        *inbox = if node.is_some() {
+            Inbox::new(ports.inputs.len())
+        } else {
+            Inbox::never_due()
+        };
+        // usize is at most 64 bits on every target Rust supports.
+        let stream = u64::try_from(id.0).unwrap_or(u64::MAX);
+        *rng = Rng::new(stream_seed(self.journal.seed, stream));
+        *slot = node;
+    }
+
+    /// Whether `node` is in the graph: it was added, and not removed since.
+    fn exists(&self, node: NodeId) -> bool {
+        self.nodes.get(node.0).is_some_and(Option::is_some)
+    }
+
+    /// [`wake`](Self::wake) without recording it.
+    fn wake_inbox(&mut self, node: NodeId) {
+        if let Some(inbox) = self.inboxes.get_mut(node.0) {
+            inbox.woken = true;
+        }
     }
 
     /// The order [`step`](Self::step) visits the nodes in.
@@ -384,23 +546,71 @@ impl Graph {
         self.run_step(now, None)
     }
 
-    /// Repeats a step from another graph's [`Journal`].
+    /// Repeats one step from another graph's [`Journal`].
     ///
-    /// The graph must be built like the one that recorded the journal: the same nodes with the
-    /// same settings, added in the same order, wired the same way, and created with the
-    /// journal's seed. The journal doesn't record changes to the graph or to node settings, nor
-    /// wakes of nodes that aren't journaled, so a run that had any can't be replayed yet (#77).
+    /// A journal replays by calling this for each of its steps in order, on a graph created
+    /// empty with the journal's seed. The edits build the graph, with `factory` building each
+    /// node from its description. The factory has to build the same node from the same
+    /// description each time, as the one that built the recorded graph did. A journal handed
+    /// over in parts by [`take_journal`](Self::take_journal) replays part after part into the
+    /// same graph.
     ///
-    /// The step runs at the recorded time. Journaled nodes aren't called: each one that updated
-    /// in the recorded step gets its recorded result back, and the others don't update. The
-    /// rest of the graph runs as in [`step`](Self::step). The step is added to this graph's
+    /// The host's edits are applied first, in the order they were made. The step then runs at
+    /// the recorded time. Journaled nodes aren't called: each one that updated in the recorded
+    /// step gets its recorded result back, and the others don't update. The rest of the graph
+    /// runs as in [`step`](Self::step). The edits and the step are added to this graph's
     /// journal too.
     ///
     /// # Errors
     ///
-    /// As for [`step`](Self::step). A recorded error is reported again.
-    pub fn replay(&mut self, recorded: &JournalStep) -> Result<(), Vec<RunError>> {
+    /// The first edit that can't be applied, in which case the edits before it stay applied and
+    /// the step doesn't run. The graph then no longer matches the recorded one, so a new replay
+    /// has to start from an empty graph. Otherwise the node failures, as for [`step`](Self::step): a
+    /// recorded error is reported again.
+    pub fn replay(
+        &mut self,
+        recorded: &JournalStep,
+        factory: &mut dyn NodeFactory,
+    ) -> Result<(), ReplayError> {
+        for edit in &recorded.edits {
+            self.apply(edit, factory)?;
+        }
         self.run_step(recorded.now, Some(recorded))
+            .map_err(ReplayError::Run)
+    }
+
+    /// Makes recorded `edit` again, for [`replay`](Self::replay).
+    fn apply(&mut self, edit: &HostEdit, factory: &mut dyn NodeFactory) -> Result<(), ReplayError> {
+        let diverged = || ReplayError::Diverged { edit: edit.clone() };
+        match edit {
+            HostEdit::Add { node, description } => {
+                // Ids are handed out in order, so a graph that didn't start empty, or got the
+                // steps out of order, gives the node another id.
+                if *node != NodeId(self.nodes.len()) {
+                    return Err(diverged());
+                }
+                let Some(description) = description else {
+                    return Err(ReplayError::Undescribed);
+                };
+                self.add_described(description.clone(), factory)
+                    .map(drop)
+                    .map_err(|error| ReplayError::Build { error })
+            }
+            HostEdit::Replace { node, description } => self
+                .replace(*node, description.clone(), factory)
+                .map_err(|error| match error {
+                    ReplaceError::NoSuchNode { .. } => diverged(),
+                    ReplaceError::Build { error } => ReplayError::Build { error },
+                }),
+            HostEdit::Remove { node } => self.remove(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::Connect { from, to } => {
+                self.connect(*from, *to).map_err(|_refused| diverged())
+            }
+            HostEdit::Disconnect { input } => {
+                self.disconnect(*input).map(drop).ok_or_else(diverged)
+            }
+            HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+        }
     }
 
     /// The steps run so far, with what the journaled nodes returned in each.
@@ -410,6 +620,7 @@ impl Graph {
     }
 
     /// Hands over the journal and starts an empty one, so a long session can save it in parts.
+    /// Edits made since the last step stay, for the next step.
     pub fn take_journal(&mut self) -> Journal {
         let empty = Journal::new(self.journal.seed);
         mem::replace(&mut self.journal, empty)
@@ -484,12 +695,16 @@ impl Graph {
                 // Not when it was already starting over: a node that always fails the same way
                 // would otherwise be woken, and reset its consumers, after every failure.
                 if failure.published_some && !starting_over {
-                    self.wake(id);
+                    self.wake_inbox(id);
                 }
                 errors.push(failure.error);
             }
         }
-        self.journal.steps.push(JournalStep { now, entries });
+        self.journal.steps.push(JournalStep {
+            edits: mem::take(&mut self.edits),
+            now,
+            entries,
+        });
         if errors.is_empty() {
             Ok(())
         } else {
@@ -524,7 +739,7 @@ impl Graph {
             return Update::Waiting;
         };
         let (Some(node), Some(inbox), Some(rng)) = (
-            nodes.get_mut(id.0),
+            nodes.get_mut(id.0).and_then(Option::as_mut),
             inboxes.get_mut(id.0),
             rngs.get_mut(id.0),
         ) else {
@@ -861,8 +1076,80 @@ impl fmt::Display for RunError {
 
 impl core::error::Error for RunError {}
 
-/// What a node told the graph when it was added, and its connections.
-#[derive(Debug)]
+/// Why [`Graph::replace`] couldn't replace a node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplaceError {
+    /// There is no such node.
+    NoSuchNode {
+        /// The node asked for.
+        node: NodeId,
+    },
+    /// The factory couldn't build the new node.
+    Build {
+        /// What the factory reported.
+        error: NodeError,
+    },
+}
+
+impl fmt::Display for ReplaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchNode { node } => write!(f, "there is no {node}"),
+            Self::Build { error } => write!(f, "can't build the new node: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for ReplaceError {}
+
+/// Why [`Graph::replay`] couldn't repeat a step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplayError {
+    /// The recorded run added a node without a description, so the replay can't build it.
+    Undescribed,
+    /// The factory couldn't build a recorded node.
+    Build {
+        /// What the factory reported.
+        error: NodeError,
+    },
+    /// A recorded edit can't be applied, because this graph differs from the recorded one.
+    /// It didn't start empty, or the steps came out of order.
+    Diverged {
+        /// The edit.
+        edit: HostEdit,
+    },
+    /// Nodes failed while the step ran, as in [`Graph::step`].
+    Run(Vec<RunError>),
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Undescribed => f.write_str(
+                "the recorded run added a node without a description, so it can't be built again",
+            ),
+            Self::Build { error } => write!(f, "can't build a recorded node: {error}"),
+            Self::Diverged { edit } => {
+                write!(f, "can't {edit}, so this isn't the graph that was recorded")
+            }
+            Self::Run(errors) => {
+                for (i, error) in errors.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "{error}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl core::error::Error for ReplayError {}
+
+/// What a node told the graph when it was added, and its connections. Empty for a removed
+/// node.
+#[derive(Debug, Default)]
 struct Ports {
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
@@ -872,6 +1159,21 @@ struct Ports {
     sources: Vec<Option<OutputPort>>,
     /// One entry per output port: the input ports it feeds, in the order they were connected.
     consumers: Vec<Vec<InputPort>>,
+}
+
+impl Ports {
+    /// `node`'s ports, unconnected.
+    fn new(node: &dyn Node) -> Self {
+        let inputs = node.inputs();
+        let outputs = node.outputs();
+        Self {
+            sources: vec![None; inputs.len()],
+            consumers: vec![Vec::new(); outputs.len()],
+            inputs,
+            outputs,
+            journaled: node.journaled(),
+        }
+    }
 }
 
 /// What a node has waiting for its next update.
@@ -894,6 +1196,15 @@ impl Inbox {
             changes: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
+        }
+    }
+
+    /// The inbox of a removed node, which has no inputs and is never woken.
+    fn never_due() -> Self {
+        Self {
+            changes: Vec::new(),
+            woken: false,
+            needs_reset: false,
         }
     }
 
@@ -986,3 +1297,6 @@ mod tests;
 
 #[cfg(test)]
 mod replay_tests;
+
+#[cfg(test)]
+mod edit_tests;

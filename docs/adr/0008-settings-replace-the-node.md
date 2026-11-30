@@ -31,9 +31,10 @@ or a built-in name) and its **settings** as MessagePack bytes, the encoding the 
 description can come from a workspace file, a journal or the UI.
 
 #77 adds `replace` and `remove` to the graph and makes the journal record host edits: add,
-replace, remove, connect, disconnect, and wakes of nodes that aren't journaled. Each step will
-hold the edits made before it, next to its entries, and `Graph::replay` will apply them through
-the factory before it runs the step.
+replace, remove, connect, disconnect and wake. Each step holds the edits made before it, next to
+its entries, and `Graph::replay` applies them through the factory before it runs the step. Wakes
+of journaled nodes are recorded too, so a replayed node is due in the same steps as the
+recorded one.
 
 ## Consequences
 
@@ -41,5 +42,5 @@ the factory before it runs the step.
   recompute (D7). The replaced node keeps its id, so its random generator restarts from the same
   seed (DESIGN §7).
 - Every node a journaled or saved graph holds needs a description. A node added without one can
-  run, but the journal will record that the run can't be replayed.
+  run, but a replay of the run stops at it with an error.
 - Settings forms (DESIGN §9) edit the settings bytes, checked against a schema the plugin declares.
