@@ -7,7 +7,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use ace_core::{ColumnValues, Dataset, Graph, LinearScale, Recomputed, Span, TimeScale, Timestamp};
-use ace_draw::{Color, Command, Stroke};
+use ace_draw::{Color, Command, Point, Stroke};
 use ace_frontend_wgpu::WindowRenderer;
 use ace_indicators::Sma;
 use ace_series::{CandleStyle, candles, line};
@@ -31,6 +31,9 @@ const AVERAGE_STROKE: Stroke = Stroke {
 };
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
+/// The title above the chart, in pixels per em.
+const TITLE_SIZE: f32 = 14.0;
+const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
 
 type Failure = Box<dyn Error>;
 
@@ -97,7 +100,19 @@ impl Chart {
         let y = LinearScale::new(self.prices()?, Span::new(height - MARGIN, MARGIN))?;
         let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
         commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
+        commands.push(self.title()?);
         Ok(commands)
+    }
+
+    /// The name of the chart and the last close, in the top margin above the first bar.
+    fn title(&self) -> Result<Command, Failure> {
+        let close = self.column("close")?.last().ok_or("no bars")?;
+        Ok(Command::Text {
+            origin: Point::new(24.0, 17.0),
+            content: format!("Random walk, SMA {AVERAGE_BARS}    close {close:.2}"),
+            size: TITLE_SIZE,
+            color: TITLE_COLOR,
+        })
     }
 
     /// The lowest low to the highest high.

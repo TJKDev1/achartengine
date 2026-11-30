@@ -1,0 +1,202 @@
+//! Drawing one glyph's outline into a coverage mask.
+
+use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont};
+use zeno::{Command as PathCommand, Mask, Point as PathPoint};
+
+/// A glyph's coverage, and where it sits from the pen position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GlyphMask {
+    /// Pixels from the pen position to the mask's left edge.
+    pub(crate) left: i32,
+    /// Pixels from the baseline down to the mask's top edge, so above the baseline is negative.
+    pub(crate) top: i32,
+    /// Columns of coverage, in pixels.
+    pub(crate) width: u32,
+    /// Rows of coverage, in pixels.
+    pub(crate) height: u32,
+    /// One byte per pixel, `width` per row, top row first. 255 is fully covered.
+    pub(crate) coverage: Vec<u8>,
+}
+
+/// Draws `glyph` of `font` at `size` pixels per em, with its pen position `shift` pixels to the
+/// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
+/// can't draw.
+///
+/// Outlines are drawn unhinted, the way browsers draw text on a high-density screen. Hinting
+/// small text on low-density screens is #88.
+pub(crate) fn draw(font: &Font, glyph: GlyphId, size: f32, shift: f32) -> Option<GlyphMask> {
+    let scaler = ScalerFont::unhinted(font.clone(), Some(size));
+    let outline = scaler.outline(glyph)?;
+    let mut path = Path {
+        shift,
+        commands: Vec::new(),
+    };
+    outline.draw(DrawMemory::Scratch, &mut path).ok()?;
+    fill(&path.commands)
+}
+
+/// The coverage of the outline `commands`, filled. `None` when its bounds have no area, as for
+/// an empty outline or a flat line.
+fn fill(commands: &[PathCommand]) -> Option<GlyphMask> {
+    let (coverage, placement) = Mask::new(commands).render();
+    let has_ink = placement.width > 0 && placement.height > 0;
+    has_ink.then_some(GlyphMask {
+        left: placement.left,
+        top: placement.top,
+        width: placement.width,
+        height: placement.height,
+        coverage,
+    })
+}
+
+/// An outline in pixels with y growing downward, as zeno and the draw list have it. Fonts have
+/// y growing upward, so every point is flipped.
+struct Path {
+    shift: f32,
+    commands: Vec<PathCommand>,
+}
+
+impl Path {
+    fn point(&self, x: f32, y: f32) -> PathPoint {
+        PathPoint::new(x + self.shift, -y)
+    }
+}
+
+impl PathSink for Path {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.commands.push(PathCommand::MoveTo(self.point(x, y)));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.commands.push(PathCommand::LineTo(self.point(x, y)));
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        let command = PathCommand::QuadTo(self.point(cx0, cy0), self.point(x, y));
+        self.commands.push(command);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        let command =
+            PathCommand::CurveTo(self.point(cx0, cy0), self.point(cx1, cy1), self.point(x, y));
+        self.commands.push(command);
+    }
+
+    fn close(&mut self) {
+        self.commands.push(PathCommand::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GlyphMask, Path, draw, fill};
+    use crate::text::inter;
+    use skrifa::{GlyphId, PathSink};
+    use zeno::{Command as PathCommand, Point as PathPoint};
+
+    fn glyph_id(character: char) -> GlyphId {
+        inter().unwrap().charmap().map_unicode(character).unwrap()
+    }
+
+    fn height(glyph: &GlyphMask) -> i32 {
+        i32::try_from(glyph.height).unwrap()
+    }
+
+    fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
+        draw(&inter().unwrap(), glyph_id(character), size, shift).unwrap()
+    }
+
+    #[test]
+    fn a_capital_stands_on_the_baseline() {
+        let glyph = mask('H', 20.0, 0.0);
+        // Inter's capitals are 0.727 em tall: 14.5 pixels at 20 pixels per em.
+        assert_eq!(glyph.top, -15, "its top is above the baseline");
+        assert_eq!(glyph.top + height(&glyph), 0, "its bottom is on it");
+        assert!(glyph.left >= 0, "it starts right of the pen");
+        assert_eq!(
+            glyph.coverage.len(),
+            (glyph.width * glyph.height) as usize,
+            "one byte per pixel"
+        );
+        assert!(glyph.coverage.contains(&255), "the stems are fully covered");
+    }
+
+    #[test]
+    fn a_descender_reaches_below_the_baseline() {
+        let glyph = mask('p', 20.0, 0.0);
+        assert!(glyph.top + height(&glyph) > 0, "the tail of a p");
+    }
+
+    #[test]
+    fn masks_grow_with_the_size() {
+        let small = mask('H', 10.0, 0.0);
+        let large = mask('H', 40.0, 0.0);
+        assert!(large.height >= small.height * 3, "four times the size");
+    }
+
+    #[test]
+    fn a_shift_moves_the_coverage_right() {
+        let left = mask('l', 20.0, 0.0);
+        let right = mask('l', 20.0, 0.5);
+        assert_ne!(left.coverage, right.coverage, "half a pixel shows");
+        let whole = mask('l', 20.0, 1.0);
+        assert_eq!(whole.left, left.left + 1, "a whole pixel moves the mask");
+        assert_eq!(whole.coverage, left.coverage, "and nothing else");
+    }
+
+    #[test]
+    fn outlines_are_flipped_and_shifted_into_pixels() {
+        let mut path = Path {
+            shift: 0.5,
+            commands: Vec::new(),
+        };
+        path.move_to(1.0, 2.0);
+        path.line_to(3.0, 4.0);
+        path.quad_to(5.0, 6.0, 7.0, 8.0);
+        path.curve_to(1.0, -1.0, 2.0, -2.0, 3.0, -3.0);
+        path.close();
+        let point = PathPoint::new;
+        assert_eq!(
+            path.commands,
+            [
+                PathCommand::MoveTo(point(1.5, -2.0)),
+                PathCommand::LineTo(point(3.5, -4.0)),
+                PathCommand::QuadTo(point(5.5, -6.0), point(7.5, -8.0)),
+                PathCommand::CurveTo(point(1.5, 1.0), point(2.5, 2.0), point(3.5, 3.0)),
+                PathCommand::Close,
+            ],
+            "x shifted right, y growing downward"
+        );
+    }
+
+    #[test]
+    fn outlines_without_area_have_no_ink() {
+        let line = |x: f32, y: f32| {
+            fill(&[
+                PathCommand::MoveTo(PathPoint::new(0.0, 0.0)),
+                PathCommand::LineTo(PathPoint::new(x, y)),
+                PathCommand::Close,
+            ])
+        };
+        assert_eq!(fill(&[]), None, "an empty outline");
+        assert_eq!(line(5.0, 0.0), None, "a flat line");
+        assert_eq!(line(0.0, 5.0), None, "an upright line");
+        let square = fill(&[
+            PathCommand::MoveTo(PathPoint::new(0.0, 0.0)),
+            PathCommand::LineTo(PathPoint::new(2.0, 0.0)),
+            PathCommand::LineTo(PathPoint::new(2.0, 2.0)),
+            PathCommand::LineTo(PathPoint::new(0.0, 2.0)),
+            PathCommand::Close,
+        ]);
+        assert_eq!(
+            square.map(|mask| mask.coverage),
+            Some(vec![255; 4]),
+            "a square on whole pixels covers them fully"
+        );
+    }
+
+    #[test]
+    fn a_space_has_no_ink() {
+        assert_eq!(draw(&inter().unwrap(), glyph_id(' '), 20.0, 0.0), None);
+    }
+}

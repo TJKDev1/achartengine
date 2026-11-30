@@ -7,12 +7,15 @@
 //! a random walk and draws it.
 //!
 //! Every shape turns into triangles on the CPU, and the whole list draws in one draw call, so the
-//! renderer needs a single pipeline. Text isn't drawn yet (#84), and edges aren't antialiased.
+//! renderer needs a single pipeline. Text is shaped on the CPU too, its glyphs are rasterised
+//! into an atlas texture, and each glyph draws as a quad in the same call. The font is Inter,
+//! built into the crate. Edges of shapes aren't antialiased yet.
 //!
 //! The crate depends on `ace-draw` alone, so a frontend can't reach into the engine.
 
 mod mesh;
 mod renderer;
+mod text;
 
 pub use renderer::WindowRenderer;
 
@@ -35,6 +38,8 @@ pub enum RendererError {
     SurfaceInvalid,
     /// The draw list makes more vertices than fit in one vertex buffer on this GPU.
     DrawListTooLarge,
+    /// The font built into the renderer didn't load.
+    FontUnreadable,
 }
 
 impl fmt::Display for RendererError {
@@ -47,6 +52,7 @@ impl fmt::Display for RendererError {
             Self::SurfaceLost => write!(f, "the window's surface was lost"),
             Self::SurfaceInvalid => write!(f, "wgpu rejected the window's next frame"),
             Self::DrawListTooLarge => write!(f, "the draw list doesn't fit in one vertex buffer"),
+            Self::FontUnreadable => write!(f, "the built-in font didn't load"),
         }
     }
 }
@@ -60,7 +66,8 @@ impl std::error::Error for RendererError {
             Self::UnsupportedSurface
             | Self::SurfaceLost
             | Self::SurfaceInvalid
-            | Self::DrawListTooLarge => None,
+            | Self::DrawListTooLarge
+            | Self::FontUnreadable => None,
         }
     }
 }
@@ -85,6 +92,10 @@ mod tests {
             (
                 RendererError::DrawListTooLarge,
                 "the draw list doesn't fit in one vertex buffer",
+            ),
+            (
+                RendererError::FontUnreadable,
+                "the built-in font didn't load",
             ),
         ];
         for (error, message) in cases {

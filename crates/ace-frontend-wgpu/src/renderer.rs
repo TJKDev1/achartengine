@@ -9,25 +9,36 @@ use wgpu::util::DeviceExt as _;
 
 use crate::RendererError;
 use crate::mesh;
+use crate::text::{ATLAS_SIZE, Text};
 
 /// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
 const LABEL: &str = "ace-frontend-wgpu";
 
-/// Fills each triangle with the colour of its vertices, which are already in clip space.
+/// Fills each triangle with the colour of its vertices, which are already in clip space. The
+/// alpha is scaled by the coverage at the vertices' place in the glyph atlas.
 const SHADER: &str = "
+@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(0) @binding(1) var nearest: sampler;
+
 struct Corner {
     @builtin(position) position: vec4<f32>,
-    @location(0) color: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
 }
 
 @vertex
-fn vertex(@location(0) position: vec2<f32>, @location(1) color: vec4<f32>) -> Corner {
-    return Corner(vec4<f32>(position, 0.0, 1.0), color);
+fn vertex(
+    @location(0) position: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+) -> Corner {
+    return Corner(vec4<f32>(position, 0.0, 1.0), uv, color);
 }
 
 @fragment
 fn fragment(corner: Corner) -> @location(0) vec4<f32> {
-    return corner.color;
+    let coverage = textureSample(atlas, nearest, corner.uv).r;
+    return vec4<f32>(corner.color.rgb, corner.color.a * coverage);
 }
 ";
 
@@ -44,6 +55,12 @@ pub struct WindowRenderer {
     /// The format the pipeline writes: the surface's format without sRGB encoding.
     view_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
+    /// Lays out text, and holds the glyph atlas the GPU's copy is made from.
+    text: Text,
+    /// The GPU's copy of the glyph atlas.
+    atlas_texture: wgpu::Texture,
+    /// Binds the atlas and its sampler for the pipeline.
+    bind_group: wgpu::BindGroup,
 }
 
 impl WindowRenderer {
@@ -53,8 +70,8 @@ impl WindowRenderer {
     ///
     /// # Errors
     ///
-    /// If wgpu can't make a surface for the window, finds no adapter that draws to it, or can't
-    /// open a device.
+    /// If wgpu can't make a surface for the window, finds no adapter that draws to it or can't
+    /// open a device, or if the built-in font doesn't load.
     pub fn new<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
@@ -87,7 +104,11 @@ impl WindowRenderer {
             .get_default_config(&adapter, width, height)
             .ok_or(RendererError::UnsupportedSurface)?;
         let view_format = plain_format(&mut config, &surface.get_capabilities(&adapter).formats);
-        let pipeline = create_pipeline(&device, view_format);
+        let text = Text::new().ok_or(RendererError::FontUnreadable)?;
+        let atlas_texture = create_atlas(&device);
+        let layout = create_bind_group_layout(&device);
+        let bind_group = create_bind_group(&device, &layout, &atlas_texture);
+        let pipeline = create_pipeline(&device, &layout, view_format);
         let renderer = Self {
             surface,
             device,
@@ -95,6 +116,9 @@ impl WindowRenderer {
             config,
             view_format,
             pipeline,
+            text,
+            atlas_texture,
+            bind_group,
         };
         renderer.configure();
         Ok(renderer)
@@ -119,12 +143,9 @@ impl WindowRenderer {
         if !self.has_area() {
             return Ok(());
         }
-        let vertices = mesh::triangles(
-            commands,
-            pixels(self.config.width),
-            pixels(self.config.height),
-        );
+        let vertices = self.triangles(commands);
         let count = self.check_fits(vertices.len())?;
+        self.copy_atlas();
         let Some((frame, suboptimal)) = self.next_frame()? else {
             return Ok(());
         };
@@ -138,6 +159,61 @@ impl WindowRenderer {
             self.configure();
         }
         Ok(())
+    }
+
+    /// The triangles for `commands` on the window.
+    ///
+    /// When the atlas fills up during the frame, it's emptied and the frame laid out again, so
+    /// the glyphs this frame uses get the space and the ones from earlier frames go. A frame
+    /// whose own glyphs don't fit still draws, without the glyphs left over.
+    fn triangles(&mut self, commands: &[Command]) -> Vec<mesh::Vertex> {
+        let (width, height) = (pixels(self.config.width), pixels(self.config.height));
+        let vertices = mesh::triangles(commands, width, height, &mut self.text);
+        if !self.text.take_overflowed() {
+            return vertices;
+        }
+        self.text.clear();
+        let vertices = mesh::triangles(commands, width, height, &mut self.text);
+        // Glyphs that don't fit even now are left out of this frame. Taking the flag here keeps
+        // the next frame from emptying the atlas because of this one.
+        self.text.take_overflowed();
+        vertices
+    }
+
+    /// Copies the rows of the atlas that changed since the last frame to the GPU.
+    fn copy_atlas(&mut self) {
+        let atlas = self.text.atlas_mut();
+        let Some(rows) = atlas.take_changed_rows() else {
+            return;
+        };
+        let row_bytes = ATLAS_SIZE as usize;
+        let bytes = (rows.start as usize * row_bytes)..(rows.end as usize * row_bytes);
+        let Some(coverage) = atlas.coverage().get(bytes) else {
+            return;
+        };
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.atlas_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: rows.start,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            coverage,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(ATLAS_SIZE),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: ATLAS_SIZE,
+                height: rows.end - rows.start,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     /// The number of vertices as the draw call takes it, if they all fit in one vertex buffer.
@@ -207,6 +283,7 @@ impl WindowRenderer {
             });
             if let Some(buffer) = &buffer {
                 pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..count, 0..1);
             }
@@ -244,19 +321,94 @@ fn plain_format(
     view_format
 }
 
+/// The texture the glyph atlas is copied into, one byte of coverage per texel.
+fn create_atlas(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(LABEL),
+        size: wgpu::Extent3d {
+            width: ATLAS_SIZE,
+            height: ATLAS_SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// The layout of what the shader reads besides its vertices: the atlas and its sampler.
+fn create_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(LABEL),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                count: None,
+            },
+        ],
+    })
+}
+
+/// Binds `atlas` with a sampler that reads the nearest texel. Glyph quads sit on whole pixels
+/// and are as large as their masks, so each pixel reads exactly one texel.
+fn create_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    atlas: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some(LABEL),
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(LABEL),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    })
+}
+
 /// The pipeline that fills triangles of [`mesh::Vertex`]es into a `format` target, blending
 /// with straight alpha.
-fn create_pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+fn create_pipeline(
+    device: &wgpu::Device,
+    bind_group_layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(LABEL),
         source: wgpu::ShaderSource::Wgsl(SHADER.into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(LABEL),
-        bind_group_layouts: &[],
+        bind_group_layouts: &[Some(bind_group_layout)],
         immediate_size: 0,
     });
-    let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4];
+    let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(LABEL),
         layout: Some(&layout),

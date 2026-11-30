@@ -3,24 +3,38 @@
 //! Every shape becomes one or more quads, each split into two triangles, so the whole draw list
 //! draws with one pipeline and one draw call. A line is a quad around each segment, as wide as
 //! the stroke. Polylines have no joins yet, which shows as a notch at the corners of thick lines.
+//!
+//! Every vertex also points into the glyph atlas, and the pipeline multiplies the alpha of its
+//! colour by the coverage there. A glyph's quad points at the glyph's mask. A solid shape points
+//! at the atlas's one fully covered texel, so it keeps its colour.
 
 use ace_draw::{Color, Command, Point, Rect, Stroke};
+
+use crate::text::{ATLAS_SIZE, AtlasRect, SOLID_TEXEL, Text};
 
 /// One corner of a triangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Vertex {
     /// The position in clip space: -1 to 1 from left to right and from bottom to top.
     pub(crate) position: [f32; 2],
+    /// Where the vertex samples the atlas: 0 to 1 from left to right and from top to bottom.
+    pub(crate) uv: [f32; 2],
     /// The colour as sRGB bytes with straight alpha, as in [`Color`].
     pub(crate) color: [u8; 4],
 }
 
-/// The size of a [`Vertex`] in the vertex buffer: two `f32`s and four bytes.
-pub(crate) const VERTEX_SIZE: usize = 12;
+/// The size of a [`Vertex`] in the vertex buffer: four `f32`s and four bytes.
+pub(crate) const VERTEX_SIZE: usize = 20;
 
 /// The triangles that draw `commands` on a surface `width` by `height` pixels, three vertices
-/// each, in drawing order. A surface with no area gets no triangles.
-pub(crate) fn triangles(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
+/// each, in drawing order. A surface with no area gets no triangles. Text is laid out with
+/// `text`, which adds the glyphs it hasn't drawn before to its atlas.
+pub(crate) fn triangles(
+    commands: &[Command],
+    width: f32,
+    height: f32,
+    text: &mut Text,
+) -> Vec<Vertex> {
     let has_area = width > 0.0 && height > 0.0;
     if !has_area {
         return Vec::new();
@@ -28,6 +42,7 @@ pub(crate) fn triangles(commands: &[Command], width: f32, height: f32) -> Vec<Ve
     let mut mesh = Mesh {
         width,
         height,
+        text,
         vertices: Vec::new(),
     };
     for command in commands {
@@ -40,28 +55,29 @@ pub(crate) fn triangles(commands: &[Command], width: f32, height: f32) -> Vec<Ve
 pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(VERTEX_SIZE));
     for vertex in vertices {
-        let [x, y] = vertex.position;
-        bytes.extend_from_slice(&x.to_le_bytes());
-        bytes.extend_from_slice(&y.to_le_bytes());
+        for value in vertex.position.into_iter().chain(vertex.uv) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
         bytes.extend_from_slice(&vertex.color);
     }
     bytes
 }
 
 /// Triangles being built for a surface of a given size.
-struct Mesh {
+struct Mesh<'t> {
     width: f32,
     height: f32,
+    text: &'t mut Text,
     vertices: Vec<Vertex>,
 }
 
-impl Mesh {
+impl Mesh<'_> {
     /// Adds the triangles for `command`.
     fn push_command(&mut self, command: &Command) {
         match command {
             Command::FillRects { color, rects } => {
                 for rect in rects {
-                    self.push_rect(*rect, *color);
+                    self.push_quad(corners(*rect), *color);
                 }
             }
             Command::Segments { stroke, segments } => {
@@ -76,31 +92,24 @@ impl Mesh {
                     }
                 }
             }
-            // Text needs shaping and a glyph atlas, which come later (#84).
-            Command::Text { .. } => {}
+            Command::Text {
+                origin,
+                content,
+                size,
+                color,
+            } => {
+                for glyph in self.text.layout(*origin, content, *size) {
+                    self.push_glyph(glyph.rect, glyph.mask, *color);
+                }
+            }
         }
-    }
-
-    /// Adds two triangles filling `rect`.
-    fn push_rect(&mut self, rect: Rect, color: Color) {
-        let (left, top) = (rect.x, rect.y);
-        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-        self.push_quad(
-            [
-                Point::new(left, top),
-                Point::new(right, top),
-                Point::new(right, bottom),
-                Point::new(left, bottom),
-            ],
-            color,
-        );
     }
 
     /// Adds a quad as wide as the stroke, centred on the line from `from` to `to`.
     ///
     /// A segment with no length, or with an end that isn't finite, has no direction to widen it
-    /// in. Dividing by its length then gives NaN corners, which [`Self::push_quad`] drops, so
-    /// it draws nothing.
+    /// in. Dividing by its length then gives NaN corners, which [`Self::push_vertices`] drops,
+    /// so it draws nothing.
     fn push_segment(&mut self, from: Point, to: Point, stroke: Stroke) {
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let length = (dx * dx + dy * dy).sqrt();
@@ -117,27 +126,76 @@ impl Mesh {
         );
     }
 
+    /// Adds two triangles filling the quad `corners`, listed in order around it, in one solid
+    /// colour.
+    fn push_quad(&mut self, corners: [Point; 4], color: Color) {
+        let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
+        self.push_vertices(corners, [Point::new(x, y); 4], color);
+    }
+
+    /// Adds two triangles filling `rect` with the glyph whose `mask` is in the atlas.
+    fn push_glyph(&mut self, rect: Rect, mask: AtlasRect, color: Color) {
+        let atlas_size = texels(ATLAS_SIZE);
+        let in_atlas = Rect {
+            x: texels(mask.x) / atlas_size,
+            y: texels(mask.y) / atlas_size,
+            width: texels(mask.width) / atlas_size,
+            height: texels(mask.height) / atlas_size,
+        };
+        self.push_vertices(corners(rect), corners(in_atlas), color);
+    }
+
     /// Adds two triangles covering the quad with corners `a`, `b`, `c`, `d` in order around it.
-    /// A quad with a corner that isn't finite has no place on the surface, so it draws nothing.
-    fn push_quad(&mut self, [a, b, c, d]: [Point; 4], color: Color) {
+    /// Each corner samples the atlas at the matching point of `atlas`. A quad with a corner that
+    /// isn't finite has no place on the surface, so it draws nothing.
+    fn push_vertices(&mut self, [a, b, c, d]: [Point; 4], atlas: [Point; 4], color: Color) {
         let finite = |point: Point| point.x.is_finite() && point.y.is_finite();
         if ![a, b, c, d].into_iter().all(finite) {
             return;
         }
         let color = [color.r, color.g, color.b, color.a];
-        for corner in [a, b, c, a, c, d] {
+        let [atlas_a, atlas_b, atlas_c, atlas_d] = atlas;
+        let triangle_corners = [a, b, c, a, c, d];
+        let samples = [atlas_a, atlas_b, atlas_c, atlas_a, atlas_c, atlas_d];
+        for (corner, sample) in triangle_corners.into_iter().zip(samples) {
             let position = [
                 corner.x / self.width * 2.0 - 1.0,
                 1.0 - corner.y / self.height * 2.0,
             ];
-            self.vertices.push(Vertex { position, color });
+            self.vertices.push(Vertex {
+                position,
+                uv: [sample.x, sample.y],
+                color,
+            });
         }
     }
 }
 
+/// The corners of `rect` from its top left, clockwise.
+fn corners(rect: Rect) -> [Point; 4] {
+    let (left, top) = (rect.x, rect.y);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+    [
+        Point::new(left, top),
+        Point::new(right, top),
+        Point::new(right, bottom),
+        Point::new(left, bottom),
+    ]
+}
+
+/// A position or size in the atlas, in texels, as an `f32`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the atlas is ATLAS_SIZE texels a side, far below 2^24, where f32 starts to round"
+)]
+const fn texels(count: u32) -> f32 {
+    count as f32
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{VERTEX_SIZE, Vertex, to_bytes, triangles};
+    use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
+    use crate::text::{ATLAS_SIZE, SOLID_TEXEL, Text};
     use ace_draw::{Color, Command, Point, Rect, Stroke};
 
     const RED: Color = Color::rgb(255, 0, 0);
@@ -147,6 +205,20 @@ mod tests {
         b: 3,
         a: 4,
     };
+
+    /// The triangles for `commands`, with text laid out into a fresh atlas.
+    fn draw(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
+        triangles(commands, width, height, &mut Text::new().unwrap())
+    }
+
+    fn text(content: &str, origin: Point) -> Command {
+        Command::Text {
+            origin,
+            content: String::from(content),
+            size: 12.0,
+            color: SEE_THROUGH,
+        }
+    }
 
     fn positions(vertices: &[Vertex]) -> Vec<[f32; 2]> {
         vertices.iter().map(|vertex| vertex.position).collect()
@@ -167,7 +239,7 @@ mod tests {
             width: 50.0,
             height: 25.0,
         };
-        let vertices = triangles(&[fill(rect)], 100.0, 100.0);
+        let vertices = draw(&[fill(rect)], 100.0, 100.0);
         let (left, top, right, bottom) = (-1.0, 1.0, 0.0, 0.5);
         assert_eq!(
             positions(&vertices),
@@ -197,7 +269,7 @@ mod tests {
             width: 100.0,
             height: 50.0,
         };
-        let vertices = triangles(&[fill(rect)], 200.0, 100.0);
+        let vertices = draw(&[fill(rect)], 200.0, 100.0);
         assert_eq!(
             vertices.first().map(|vertex| vertex.position),
             Some([0.0, 0.0]),
@@ -221,7 +293,7 @@ mod tests {
             stroke,
             segments: vec![[Point::new(64.0, 128.0), Point::new(192.0, 128.0)]],
         };
-        let vertices = triangles(&[horizontal], 256.0, 256.0);
+        let vertices = draw(&[horizontal], 256.0, 256.0);
         // From x 64 to 192 and y 126 to 130 in pixels.
         let (left, right, above, below) = (-0.5, 0.5, 0.015_625, -0.015_625);
         assert_eq!(
@@ -245,7 +317,7 @@ mod tests {
             stroke,
             segments: vec![[Point::new(128.0, 64.0), Point::new(128.0, 192.0)]],
         };
-        let xs: Vec<f32> = positions(&triangles(&[vertical], 256.0, 256.0))
+        let xs: Vec<f32> = positions(&draw(&[vertical], 256.0, 256.0))
             .iter()
             .map(|[x, _]| *x)
             .collect();
@@ -268,7 +340,7 @@ mod tests {
             Point::new(10.0, 0.0),
             Point::new(10.0, 10.0),
         ];
-        let polyline = triangles(
+        let polyline = draw(
             &[Command::Polyline {
                 stroke,
                 points: points.clone(),
@@ -276,7 +348,7 @@ mod tests {
             100.0,
             100.0,
         );
-        let pairs = triangles(
+        let pairs = draw(
             &[Command::Segments {
                 stroke,
                 segments: vec![[points[0], points[1]], [points[1], points[2]]],
@@ -290,7 +362,7 @@ mod tests {
             stroke,
             points: vec![Point::new(1.0, 1.0)],
         };
-        assert!(triangles(&[lone], 100.0, 100.0).is_empty(), "one point");
+        assert!(draw(&[lone], 100.0, 100.0).is_empty(), "one point");
     }
 
     #[test]
@@ -309,20 +381,102 @@ mod tests {
             ],
         }];
         assert!(
-            triangles(&commands, 100.0, 100.0).is_empty(),
+            draw(&commands, 100.0, 100.0).is_empty(),
             "segments with no length or no direction"
         );
     }
 
     #[test]
-    fn text_is_skipped() {
-        let text = Command::Text {
-            origin: Point::new(5.0, 5.0),
-            content: String::from("not yet"),
-            size: 12.0,
-            color: RED,
-        };
-        assert!(triangles(&[text], 100.0, 100.0).is_empty());
+    #[expect(
+        clippy::float_cmp,
+        reason = "texel positions are whole numbers over a power of two, exact in f32"
+    )]
+    fn solid_shapes_sample_the_solid_texel() {
+        let vertices = draw(
+            &[fill(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            })],
+            100.0,
+            100.0,
+        );
+        let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
+        for vertex in vertices {
+            assert_eq!(vertex.uv, [x, y], "the centre of the solid texel");
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "texel positions are whole numbers over a power of two, exact in f32"
+    )]
+    fn each_glyph_is_a_quad_showing_its_mask() {
+        let mut text_layout = Text::new().unwrap();
+        // A full row first, so the glyphs' masks start below the top of the atlas.
+        let wide = ATLAS_SIZE - 2;
+        text_layout
+            .atlas_mut()
+            .insert(wide, 3, &vec![0; (wide * 3) as usize]);
+        let origin = Point::new(8.0, 40.0);
+        let glyphs = text_layout.layout(origin, "Hi", 12.0);
+        let glyph = glyphs[1];
+        assert!(glyph.mask.x > 0 && glyph.mask.y > 0, "{:?}", glyph.mask);
+        // Laid out again, the glyphs come from the same masks.
+        let vertices = triangles(&[text("Hi", origin)], 128.0, 128.0, &mut text_layout);
+        assert_eq!(vertices.len(), 6 * glyphs.len(), "two triangles a glyph");
+        assert!(
+            vertices.iter().all(|vertex| vertex.color == [1, 2, 3, 4]),
+            "the text colour, alpha included"
+        );
+        // The i, after the H at the start of the row.
+        let top_left = vertices[6];
+        let size = texels(ATLAS_SIZE);
+        assert_eq!(
+            top_left.uv,
+            [texels(glyph.mask.x) / size, texels(glyph.mask.y) / size],
+            "the top left of the glyph's mask"
+        );
+        assert_eq!(
+            top_left.position,
+            [glyph.rect.x / 64.0 - 1.0, 1.0 - glyph.rect.y / 64.0],
+            "the top left of the glyph's quad"
+        );
+        let bottom_right = vertices[8].uv;
+        let mask_end = [
+            texels(glyph.mask.x + glyph.mask.width) / size,
+            texels(glyph.mask.y + glyph.mask.height) / size,
+        ];
+        assert_eq!(bottom_right, mask_end, "the bottom right of the mask");
+    }
+
+    #[test]
+    fn text_draws_in_order_with_shapes() {
+        let square = fill(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        let commands = [square.clone(), text("l", Point::new(0.0, 20.0)), square];
+        let vertices = draw(&commands, 100.0, 100.0);
+        let colors: Vec<[u8; 4]> = vertices
+            .iter()
+            .step_by(6)
+            .map(|vertex| vertex.color)
+            .collect();
+        assert_eq!(
+            colors,
+            [[255, 0, 0, 255], [1, 2, 3, 4], [255, 0, 0, 255]],
+            "square, glyph, square"
+        );
+    }
+
+    #[test]
+    fn text_without_ink_draws_nothing() {
+        assert!(draw(&[text("   ", Point::new(5.0, 5.0))], 100.0, 100.0).is_empty());
     }
 
     #[test]
@@ -336,7 +490,7 @@ mod tests {
         let surfaces = [(0.0, 100.0), (100.0, 0.0), (-1.0, 100.0), (100.0, -1.0)];
         for (width, height) in surfaces {
             assert!(
-                triangles(core::slice::from_ref(&rect), width, height).is_empty(),
+                draw(core::slice::from_ref(&rect), width, height).is_empty(),
                 "a {width} by {height} surface"
             );
         }
@@ -367,7 +521,7 @@ mod tests {
         ];
         for command in unplaced {
             assert!(
-                triangles(core::slice::from_ref(&command), 100.0, 100.0).is_empty(),
+                draw(core::slice::from_ref(&command), 100.0, 100.0).is_empty(),
                 "{command:?} has a corner that isn't finite"
             );
         }
@@ -383,7 +537,7 @@ mod tests {
                 height: 10.0,
             })
         };
-        let vertices = triangles(&[at(0.0), at(50.0)], 100.0, 100.0);
+        let vertices = draw(&[at(0.0), at(50.0)], 100.0, 100.0);
         let lefts: Vec<f32> = vertices
             .iter()
             .step_by(6)
@@ -396,11 +550,13 @@ mod tests {
     fn bytes_match_the_vertex_layout() {
         let vertex = Vertex {
             position: [1.5, -2.0],
+            uv: [0.25, 0.75],
             color: [1, 2, 3, 4],
         };
         let mut expected = Vec::new();
-        expected.extend_from_slice(&1.5_f32.to_le_bytes());
-        expected.extend_from_slice(&(-2.0_f32).to_le_bytes());
+        for value in [1.5_f32, -2.0, 0.25, 0.75] {
+            expected.extend_from_slice(&value.to_le_bytes());
+        }
         expected.extend_from_slice(&[1, 2, 3, 4]);
         assert_eq!(
             to_bytes(&[vertex, vertex]),
@@ -409,7 +565,7 @@ mod tests {
         assert_eq!(
             expected.len(),
             VERTEX_SIZE,
-            "a vertex is two f32s and four bytes"
+            "a vertex is four f32s and four bytes"
         );
     }
 }
