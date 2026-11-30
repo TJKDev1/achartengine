@@ -19,3 +19,23 @@ impl core::marker::Unpin for achart_transforms::Resample
 impl core::marker::UnsafeUnpin for achart_transforms::Resample
 impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::Resample
 impl core::panic::unwind_safe::UnwindSafe for achart_transforms::Resample
+pub struct achart_transforms::VolumeProfile
+impl achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::new(f64) -> core::option::Option<Self>
+impl achart_core::recompute::Recompute for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::VolumeProfile::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::VolumeProfile::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::VolumeProfile
+impl core::marker::Freeze for achart_transforms::VolumeProfile
+impl core::marker::Move for achart_transforms::VolumeProfile
+impl core::marker::Send for achart_transforms::VolumeProfile
+impl core::marker::Sync for achart_transforms::VolumeProfile
+impl core::marker::Unpin for achart_transforms::VolumeProfile
+impl core::marker::UnsafeUnpin for achart_transforms::VolumeProfile
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::VolumeProfile
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::VolumeProfile
