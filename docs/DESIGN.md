@@ -124,7 +124,9 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 
 An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`. Output schemas are fixed when a node is added and don't depend on its inputs, so a transform that passes extra columns through, such as Heikin-Ashi, can't describe its output yet (#70).
 
-Users or shells wire graphs, and graphs save into workspaces.
+Settings are fixed when a node is created. Changing them replaces the node, which keeps its id and the wires that still fit and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). A node is described by its kind and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
+
+Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
 ### 6.3 Update protocol (D7)
 Messages a node receives on each input port, as `Change` values:
@@ -285,7 +287,7 @@ The full app lives in the private `TJKDev1/achart-app` repo and depends on these
 
 1. ~~Plugin ABI~~ **Resolved** ([ADR 0001](adr/0001-plugin-abi.md)): a home-made ABI directly on `wasmtime`, with I/O host calls as request and later result.
 2. ~~Graph ownership~~ **Resolved:** the engine only needs to support graphs. How they get built is a UI concern. By default, "Add RSI" wires the nodes automatically. A visual node editor for power users can come later as a plugin.
-3. **Text input and IME** inside canvas-only plugins: the host probably needs a text-field primitive so IME works.
-4. **Workspace/storage format:** a single file (SQLite?) or a folder of JSON plus Parquet.
-5. **Plugin languages beyond Rust** for v0: Rust-only SDK first?
-6. **Project name:** keep "AChartEngine" / `ace-*` crates?
+3. ~~Text input and IME~~ **Resolved** ([ADR 0009](adr/0009-text-input.md)): the plugin keeps and draws the text, and the host runs the platform input method and sends the plugin composition and commit events.
+4. ~~Workspace/storage format~~ **Resolved** ([ADR 0010](adr/0010-workspace-folder.md)): a folder with `workspace.json`, MessagePack journals and a storage area per plugin.
+5. ~~Plugin languages beyond Rust~~ **Resolved:** v0 ships a Rust SDK only. ADR 0001 gave up Extism's SDKs for other languages, so the ABI gets documented well enough for others to write SDKs later. Python bindings for the host are separate (D11).
+6. ~~Project name~~ **Resolved** ([ADR 0011](adr/0011-crate-names.md)): keep AChartEngine, and rename the crates to `achart-*` before the first release.
