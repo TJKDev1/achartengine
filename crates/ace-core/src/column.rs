@@ -164,12 +164,28 @@ impl Timestamp {
 ///
 /// Symbols, exchange names and categories repeat on most rows, so a 1M-row column of a few
 /// hundred symbols costs 4 MB of codes plus the dictionary, instead of a `String` per row.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Two columns are equal when their rows hold the same strings, whatever their codes.
+#[derive(Clone, Debug, Default)]
 pub struct StrValues {
-    // Invariant: every code is a valid index into `dictionary`.
+    // Invariants:
+    // - every code is a valid index into `dictionary`;
+    // - `row_counts[i]` is the number of rows whose code is `i`;
+    // - the entries that rows use are distinct;
+    // - an entry no row uses is empty, and a later new string takes its place. A feed that
+    //   sends a new label on every tick would otherwise grow the dictionary forever.
     dictionary: Vec<String>,
+    row_counts: Vec<usize>,
     codes: Vec<u32>,
 }
+
+impl PartialEq for StrValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && (0..self.len()).all(|row| self.get(row) == other.get(row))
+    }
+}
+
+impl Eq for StrValues {}
 
 impl StrValues {
     /// Encodes `strs`, giving each distinct string a code in order of first appearance.
@@ -186,9 +202,11 @@ impl StrValues {
                 let code = u32::try_from(encoded.dictionary.len()).ok()?;
                 code_of.insert(s, code);
                 encoded.dictionary.push(String::from(s));
+                encoded.row_counts.push(0);
                 code
             };
             encoded.codes.push(code);
+            encoded.count_row(code);
         }
         Some(encoded)
     }
@@ -214,7 +232,11 @@ impl StrValues {
         self.codes.is_empty()
     }
 
-    /// The distinct strings, indexed by code.
+    /// The strings, indexed by code.
+    ///
+    /// An entry that no row uses is `""`, and a later edit may put a new string there. It looks
+    /// the same as a real empty string, so to list the strings rows hold, go through
+    /// [`codes`](Self::codes) instead.
     #[must_use]
     pub fn dictionary(&self) -> &[String] {
         &self.dictionary
@@ -226,31 +248,59 @@ impl StrValues {
         &self.codes
     }
 
-    /// `other`'s row codes, translated into this column's dictionary. Strings the dictionary
-    /// lacks are added to it.
+    /// Works out how `other`'s rows would be coded in this column, without changing it.
+    /// [`splice`](Self::splice) then applies the result.
     ///
-    /// Returns `None` if the dictionary would pass `u32::MAX` strings. The strings added before
-    /// that stay in the dictionary, which is harmless because no row uses them.
-    pub(crate) fn adopt_codes(&mut self, other: &Self) -> Option<Vec<u32>> {
-        // Dictionaries hold a few hundred strings, and an edit usually brings one or two, so a
-        // linear search beats building a map.
+    /// Strings the dictionary already has keep their codes. A new string takes the first entry
+    /// no row uses, or goes at the end if there is none. Entries that only the replaced rows use
+    /// still count as used here, so an edit can add one entry that a later edit reuses. Strings
+    /// in `other`'s dictionary that none of its rows use are left out.
+    ///
+    /// Returns `None` if the dictionary would pass `u32::MAX` strings.
+    pub(crate) fn encode(&self, other: &Self) -> Option<StrEdit> {
+        let mut free = self
+            .row_counts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &count)| count == 0)
+            .map(|(index, _)| index);
+        let mut end = self.dictionary.len();
+        let mut new_strings = Vec::new();
+        // The code in this column of each of `other`'s dictionary entries. An entry no row of
+        // `other` uses gets 0, which no code of `other` looks up.
         let mut translated = Vec::with_capacity(other.dictionary.len());
-        for s in &other.dictionary {
-            let index = self
-                .dictionary
-                .iter()
-                .position(|d| d == s)
-                .unwrap_or_else(|| {
-                    self.dictionary.push(s.clone());
-                    self.dictionary.len() - 1
-                });
+        for (s, &count) in other.dictionary.iter().zip(&other.row_counts) {
+            if count == 0 {
+                translated.push(0);
+                continue;
+            }
+            let index = if let Some(index) = self.index_of_used(s) {
+                index
+            } else {
+                let index = free.next().unwrap_or(end);
+                end = end.max(index + 1);
+                new_strings.push((index, s.clone()));
+                index
+            };
             translated.push(u32::try_from(index).ok()?);
         }
-        other
+        let codes = other
             .codes
             .iter()
             .map(|&code| translated.get(usize::try_from(code).ok()?).copied())
-            .collect()
+            .collect::<Option<_>>()?;
+        Some(StrEdit { codes, new_strings })
+    }
+
+    /// The index of `s` among the entries that rows use.
+    fn index_of_used(&self, s: &str) -> Option<usize> {
+        // An unused entry is `""`, so it's skipped, or a real empty string would match it.
+        // Dictionaries hold a few hundred strings, and an edit usually brings one or two, so a
+        // linear search beats building a map.
+        self.dictionary
+            .iter()
+            .zip(&self.row_counts)
+            .position(|(entry, &count)| count > 0 && entry == s)
     }
 
     /// The strings in `rows`, encoded afresh so the dictionary holds only the strings they use.
@@ -260,20 +310,81 @@ impl StrValues {
         Self::from_strs(strs?)
     }
 
-    /// Replaces the codes in `rows` with `codes`, which must come from
-    /// [`adopt_codes`](Self::adopt_codes) on this column. Does nothing if `rows` is out of range.
-    pub(crate) fn splice_codes(&mut self, rows: Range<usize>, codes: Vec<u32>) {
-        if self.codes.get(rows.clone()).is_some() {
-            self.codes.splice(rows, codes);
+    /// Replaces `rows` with the rows of `edit`, which must come from [`encode`](Self::encode)
+    /// on this column as it is now. Does nothing if `rows` is out of range.
+    pub(crate) fn splice(&mut self, rows: Range<usize>, edit: StrEdit) {
+        let Some(removed) = self.codes.get(rows.clone()) else {
+            return;
+        };
+        let removed = removed.to_vec();
+        // Indexes past the end are consecutive from `dictionary.len()`, because `encode` handed
+        // them out in order, so each push lands on its index.
+        for (index, s) in edit.new_strings {
+            if let Some(entry) = self.dictionary.get_mut(index) {
+                *entry = s;
+            } else {
+                self.dictionary.push(s);
+                self.row_counts.push(0);
+            }
+        }
+        // Counting the new rows first keeps a string that replaces itself, such as an unchanged
+        // label in `update_last`, from being dropped when its old row goes.
+        for &code in &edit.codes {
+            self.count_row(code);
+        }
+        for code in removed {
+            self.uncount_row(code);
+        }
+        self.codes.splice(rows, edit.codes);
+    }
+
+    /// Counts one more row using `code`.
+    fn count_row(&mut self, code: u32) {
+        if let Some(count) = self.row_count_mut(code) {
+            *count += 1;
         }
     }
+
+    /// Counts one less row using `code`, and empties its entry if that was the last.
+    fn uncount_row(&mut self, code: u32) {
+        let Some(count) = self.row_count_mut(code) else {
+            return;
+        };
+        *count = count.saturating_sub(1);
+        if *count > 0 {
+            return;
+        }
+        if let Some(entry) = usize::try_from(code)
+            .ok()
+            .and_then(|index| self.dictionary.get_mut(index))
+        {
+            // Frees the string's memory now, instead of when an edit reuses the entry.
+            *entry = String::new();
+        }
+    }
+
+    fn row_count_mut(&mut self, code: u32) -> Option<&mut usize> {
+        self.row_counts.get_mut(usize::try_from(code).ok()?)
+    }
+}
+
+/// What [`StrValues::encode`] worked out for an edit: the new rows' codes in the column's
+/// dictionary, and the strings to write into the dictionary first.
+#[derive(Debug, Default)]
+pub(crate) struct StrEdit {
+    /// One code per new row.
+    codes: Vec<u32>,
+    /// Each new string with the dictionary index it goes at: an emptied entry, or the end.
+    new_strings: Vec<(usize, String)>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::{ColumnType, ColumnValues, StrValues, Timestamp};
     use alloc::borrow::ToOwned;
+    use alloc::format;
     use alloc::vec;
+    use core::ops::Range;
 
     #[test]
     fn len_and_type_match_each_variant() {
@@ -324,6 +435,97 @@ mod tests {
         let symbols = StrValues::from_strs([]).unwrap();
         assert!(symbols.is_empty(), "no rows");
         assert!(symbols.dictionary().is_empty(), "no dictionary entries");
+    }
+
+    /// Replaces `rows` of `values` with `strs`, the way `Dataset::replace` does.
+    fn replace(values: &mut StrValues, rows: Range<usize>, strs: &StrValues) {
+        let edit = values.encode(strs).unwrap();
+        values.splice(rows, edit);
+    }
+
+    fn strs(list: &[&str]) -> StrValues {
+        StrValues::from_strs(list.iter().copied()).unwrap()
+    }
+
+    #[test]
+    fn a_string_no_row_uses_is_emptied_and_its_entry_reused() {
+        let mut values = strs(&["A", "B", "C"]);
+        replace(&mut values, 1..2, &strs(&[]));
+        assert_eq!(values.dictionary(), ["A", "", "C"], "B is gone");
+        assert_eq!(values.codes(), [0, 2], "codes after the delete");
+        replace(&mut values, 2..2, &strs(&["D"]));
+        assert_eq!(values.dictionary(), ["A", "D", "C"], "D takes B's entry");
+        assert_eq!(values.codes(), [0, 2, 1], "codes after the append");
+    }
+
+    #[test]
+    fn new_strings_go_at_the_end_when_no_entry_is_free() {
+        let mut values = strs(&["A"]);
+        replace(&mut values, 1..1, &strs(&["X", "Y", "X"]));
+        assert_eq!(values.dictionary(), ["A", "X", "Y"], "dictionary");
+        assert_eq!(values.codes(), [0, 1, 2, 1], "codes");
+    }
+
+    #[test]
+    fn a_label_that_changes_on_every_edit_keeps_the_dictionary_small() {
+        let mut values = strs(&["start"]);
+        for tick in 0..1000 {
+            replace(&mut values, 0..1, &strs(&[&format!("tick {tick}")]));
+        }
+        assert_eq!(values.get(0), Some("tick 999"), "the last label");
+        assert_eq!(
+            values.dictionary().len(),
+            2,
+            "the old label and the new one"
+        );
+    }
+
+    #[test]
+    fn a_string_that_replaces_itself_stays() {
+        let mut values = strs(&["A", "B"]);
+        replace(&mut values, 0..1, &strs(&["A"]));
+        assert_eq!(values.dictionary(), ["A", "B"], "dictionary");
+        assert_eq!(values.get(0), Some("A"), "row 0");
+    }
+
+    #[test]
+    fn strings_the_new_rows_dont_use_are_left_out() {
+        let mut new = strs(&["X", "Y"]);
+        replace(&mut new, 1..2, &strs(&[]));
+        let mut values = strs(&["A"]);
+        replace(&mut values, 1..1, &new);
+        assert_eq!(
+            values.dictionary(),
+            ["A", "X"],
+            "Y's empty entry stays behind"
+        );
+        assert_eq!(values.codes(), [0, 1], "codes");
+    }
+
+    #[test]
+    fn an_empty_entry_is_not_mistaken_for_an_empty_string() {
+        // Entry 0 is empty because no row uses it; entry 1 holds a real empty string.
+        let mut values = strs(&["X", ""]);
+        replace(&mut values, 0..1, &strs(&[]));
+        replace(&mut values, 1..1, &strs(&[""]));
+        assert_eq!(
+            values.codes(),
+            [1, 1],
+            "both rows use the real empty string"
+        );
+    }
+
+    #[test]
+    fn columns_are_equal_when_their_rows_are() {
+        let ab = strs(&["A", "B"]);
+        // The same rows as `ab`, but B has code 0 and entry 1 is emptied.
+        let mut recoded = strs(&["B", "C"]);
+        replace(&mut recoded, 0..2, &strs(&["A", "B"]));
+        assert_ne!(recoded.codes(), ab.codes(), "the codes differ");
+        assert_eq!(recoded, ab, "the rows don't");
+        assert_ne!(strs(&["A", "C"]), ab, "a row differs");
+        assert_ne!(strs(&["A"]), ab, "a row is missing");
+        assert_ne!(ab, strs(&["A"]), "a row is missing on the other side");
     }
 
     #[test]
@@ -427,6 +629,7 @@ mod tests {
         let ab = ColumnValues::Str(StrValues::from_strs(["a", "b"]).unwrap());
         let reversed = StrValues {
             dictionary: vec!["b".to_owned(), "a".to_owned()],
+            row_counts: vec![1, 1],
             codes: vec![1, 0],
         };
         assert_eq!(

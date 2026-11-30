@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
-use crate::column::{Column, ColumnType, ColumnValues};
+use crate::column::{Column, ColumnType, ColumnValues, StrEdit};
 use crate::schema::{ColumnSpec, Schema};
 
 /// A set of named columns of equal length, optionally ordered by a key column.
@@ -131,8 +131,7 @@ impl Dataset {
     /// 3. the key would be out of order,
     /// 4. a string column would pass `u32::MAX` distinct strings.
     ///
-    /// On an error the rows are unchanged, though after the last check a string column's
-    /// dictionary may hold strings that no row uses.
+    /// On an error the dataset is unchanged.
     pub fn replace(&mut self, rows: Range<usize>, with: &Self) -> Result<(), EditError> {
         if rows.start > rows.end || rows.end > self.row_count {
             return Err(EditError::RowsOutOfRange {
@@ -146,12 +145,12 @@ impl Dataset {
         self.check_key_fits(&rows, with)?;
         // Encoding strings is the one step that can fail, so it runs before any column changes.
         // Otherwise a failure could leave the columns at different lengths.
-        let mut codes = Vec::with_capacity(self.columns.len());
-        for (column, new) in self.columns.iter_mut().zip(&with.columns) {
-            codes.push(encode_strings(column, &new.values)?);
+        let mut edits = Vec::with_capacity(self.columns.len());
+        for (column, new) in self.columns.iter().zip(&with.columns) {
+            edits.push(encode_strings(column, &new.values)?);
         }
-        for ((column, new), new_codes) in self.columns.iter_mut().zip(&with.columns).zip(codes) {
-            splice(&mut column.values, rows.clone(), &new.values, new_codes);
+        for ((column, new), edit) in self.columns.iter_mut().zip(&with.columns).zip(edits) {
+            splice(&mut column.values, rows.clone(), &new.values, edit);
         }
         self.row_count = self.row_count - rows.len() + with.row_count;
         Ok(())
@@ -392,30 +391,29 @@ fn unsorted_seam<T: PartialOrd>(old: &[T], rows: &Range<usize>, new: &[T]) -> Op
     None
 }
 
-/// For a string column, the codes of `new`'s rows in `column`'s dictionary. `None` for other
-/// columns.
-fn encode_strings(column: &mut Column, new: &ColumnValues) -> Result<Option<Vec<u32>>, EditError> {
-    if let (ColumnValues::Str(old), ColumnValues::Str(new)) = (&mut column.values, new) {
-        let codes = old
-            .adopt_codes(new)
+/// For a string column, `new`'s rows coded for `column`. `None` for other columns.
+fn encode_strings(column: &Column, new: &ColumnValues) -> Result<Option<StrEdit>, EditError> {
+    if let (ColumnValues::Str(old), ColumnValues::Str(new_strs)) = (&column.values, new) {
+        let edit = old
+            .encode(new_strs)
             .ok_or_else(|| EditError::TooManyStrings {
                 column: column.name.clone(),
             })?;
-        Ok(Some(codes))
+        Ok(Some(edit))
     } else {
         Ok(None)
     }
 }
 
-/// Replaces `rows` of `values` with `new`. A string column takes `codes` from
-/// [`encode_strings`] instead of `new`'s own codes.
+/// Replaces `rows` of `values` with `new`. A string column takes its rows from `str_edit`,
+/// which [`encode_strings`] made, instead of from `new`.
 ///
 /// Does nothing if the types differ or `rows` is out of range; `Dataset::replace` checks both.
 fn splice(
     values: &mut ColumnValues,
     rows: Range<usize>,
     new: &ColumnValues,
-    codes: Option<Vec<u32>>,
+    str_edit: Option<StrEdit>,
 ) {
     match (values, new) {
         (ColumnValues::F64(old), ColumnValues::F64(new)) => splice_vec(old, rows, new),
@@ -423,7 +421,9 @@ fn splice(
         (ColumnValues::Timestamp(old), ColumnValues::Timestamp(new)) => splice_vec(old, rows, new),
         (ColumnValues::Bool(old), ColumnValues::Bool(new)) => splice_vec(old, rows, new),
         (ColumnValues::Str(old), ColumnValues::Str(_)) => {
-            old.splice_codes(rows, codes.unwrap_or_default());
+            // `encode_strings` makes an edit for every string column, so the default, which
+            // would delete the rows, is never used.
+            old.splice(rows, str_edit.unwrap_or_default());
         }
         (
             ColumnValues::F64(_)
