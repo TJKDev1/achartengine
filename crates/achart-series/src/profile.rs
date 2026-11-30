@@ -1,0 +1,247 @@
+//! The volume profile series: one horizontal bar per row of prices, as long as its volume.
+
+use achart_core::{Dataset, LinearScale};
+use achart_draw::{Color, Command, Rect};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::rows::{f64_column, to_f32};
+use crate::{SeriesError, ValueScale};
+
+/// How a volume profile looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProfileStyle {
+    /// The colour of the bars.
+    pub color: Color,
+    /// How much of its row a bar fills, from 0 to 1, leaving the rest as a gap between bars.
+    pub row_fraction: f32,
+}
+
+impl Default for ProfileStyle {
+    /// Grey-blue bars, half transparent so candles show through, that fill 80% of their rows.
+    fn default() -> Self {
+        Self {
+            color: Color {
+                r: 120,
+                g: 144,
+                b: 156,
+                a: 128,
+            },
+            row_fraction: 0.8,
+        }
+    }
+}
+
+/// Draws a volume profile, such as the output of `achart_transforms::VolumeProfile`.
+///
+/// `profile` needs `f64` columns `low`, `high` and `volume`, one row per row of prices. Each
+/// becomes a bar that spans its prices on `y` and runs from the pixel of volume 0 on `volume`
+/// to the pixel of its volume. A volume scale whose pixels run right to left draws the bars
+/// from the right, as a profile beside a price axis on the right usually is.
+///
+/// Each bar is at least one pixel tall. A row whose prices or volume give a NaN or infinite
+/// pixel, or whose volume is 0, is left out. A `row_fraction` outside 0 to 1 is clamped to
+/// that range. The bars come as one [`Command::FillRects`], or none if there are no bars.
+///
+/// # Errors
+///
+/// [`SeriesError::MissingColumn`] when `profile` lacks a column.
+pub fn volume_profile(
+    profile: &Dataset,
+    y: &impl ValueScale,
+    volume: &LinearScale,
+    style: ProfileStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    let [lows, highs, volumes] = ["low", "high", "volume"].map(|name| f64_column(profile, name));
+    let (lows, highs, volumes) = (lows?, highs?, volumes?);
+    let fraction = style.row_fraction.clamp(0.0, 1.0);
+    let zero = to_f32(volume.pixel_of(0.0));
+    let rects: Vec<Rect> = lows
+        .iter()
+        .zip(highs)
+        .zip(volumes)
+        .filter(|&(_, &traded)| traded != 0.0)
+        .filter_map(|((&low, &high), &traded)| {
+            let [low, high] = [low, high].map(|price| to_f32(y.pixel_of(price)));
+            let end = to_f32(volume.pixel_of(traded));
+            let row = Rect {
+                x: zero.min(end),
+                y: low.min(high),
+                width: (end - zero).abs(),
+                height: (high - low).abs(),
+            };
+            is_finite(row).then(|| shrink_row(row, fraction))
+        })
+        .collect();
+    if rects.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![Command::FillRects {
+        color: style.color,
+        rects,
+    }])
+}
+
+/// Whether every part of `rect` is a finite number.
+fn is_finite(rect: Rect) -> bool {
+    [rect.x, rect.y, rect.width, rect.height]
+        .iter()
+        .all(|part| part.is_finite())
+}
+
+/// `row` made `fraction` as tall about its centre, but no less than one pixel.
+fn shrink_row(row: Rect, fraction: f32) -> Rect {
+    let height = (row.height * fraction).max(1.0);
+    Rect {
+        y: row.y + (row.height - height) / 2.0,
+        height,
+        ..row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProfileStyle, volume_profile};
+    use crate::SeriesError;
+    use crate::test_support::price_scale;
+    use achart_core::{Column, ColumnValues, Dataset, LinearScale, LogScale, Span};
+    use achart_draw::{Color, Command, Rect};
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    const STYLE: ProfileStyle = ProfileStyle {
+        color: Color::rgb(0, 0, 255),
+        row_fraction: 0.5,
+    };
+
+    /// A profile keyed by `low`, from rows of `(low, high, volume)`.
+    fn profile(rows: &[(f64, f64, f64)]) -> Dataset {
+        let column =
+            |pick: fn(&(f64, f64, f64)) -> f64| ColumnValues::F64(rows.iter().map(pick).collect());
+        Dataset::new(
+            vec![
+                Column::new("low", column(|row| row.0)),
+                Column::new("high", column(|row| row.1)),
+                Column::new("volume", column(|row| row.2)),
+            ],
+            Some("low"),
+        )
+        .unwrap()
+    }
+
+    /// A volume scale that maps volume 0 to pixel `zero` and 10 to pixel `ten`.
+    fn volume_scale(zero: f64, ten: f64) -> LinearScale {
+        LinearScale::new(Span::new(0.0, 10.0), Span::new(zero, ten)).unwrap()
+    }
+
+    /// The rectangles of a draw list of one `FillRects`, or none if it is empty.
+    fn rects(drawn: &[Command]) -> Vec<[f32; 4]> {
+        match drawn {
+            [] => Vec::new(),
+            [Command::FillRects { rects, .. }] => rects
+                .iter()
+                .map(|r| [r.x, r.y, r.width, r.height])
+                .collect(),
+            other => panic!("expected one FillRects, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_row_is_a_bar_as_long_as_its_volume() {
+        // Prices are 100 minus their pixel, so the row from 10 to 20 spans pixels 80 to 90.
+        let rows = profile(&[(10.0, 20.0, 5.0), (20.0, 30.0, 10.0)]);
+        let drawn = volume_profile(&rows, &price_scale(), &volume_scale(0.0, 100.0), STYLE);
+        assert_eq!(
+            drawn,
+            Ok(vec![Command::FillRects {
+                color: STYLE.color,
+                rects: vec![
+                    Rect {
+                        x: 0.0,
+                        y: 82.5,
+                        width: 50.0,
+                        height: 5.0
+                    },
+                    Rect {
+                        x: 0.0,
+                        y: 72.5,
+                        width: 100.0,
+                        height: 5.0
+                    },
+                ],
+            }]),
+            "half-height bars in the middle of their rows"
+        );
+    }
+
+    #[test]
+    fn a_reversed_volume_scale_draws_from_the_right() {
+        let rows = profile(&[(10.0, 20.0, 5.0)]);
+        let drawn = volume_profile(&rows, &price_scale(), &volume_scale(200.0, 100.0), STYLE);
+        assert_eq!(
+            rects(&drawn.unwrap()),
+            [[150.0, 82.5, 50.0, 5.0]],
+            "from pixel 200 back to 150"
+        );
+    }
+
+    #[test]
+    fn rows_it_cant_draw_are_left_out() {
+        let rows = profile(&[
+            (10.0, 20.0, 0.0),
+            (20.0, 30.0, f64::NAN),
+            (30.0, 40.0, f64::INFINITY),
+            (40.0, 50.0, 2.0),
+        ]);
+        let drawn = volume_profile(&rows, &price_scale(), &volume_scale(0.0, 100.0), STYLE);
+        assert_eq!(
+            rects(&drawn.unwrap()),
+            [[0.0, 52.5, 20.0, 5.0]],
+            "only the row from 40 to 50"
+        );
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let below_zero = profile(&[(-1.0, 0.0, 2.0)]);
+        let drawn = volume_profile(&below_zero, &log, &volume_scale(0.0, 100.0), STYLE);
+        assert_eq!(drawn, Ok(vec![]), "no logarithm for prices of 0 and below");
+    }
+
+    #[test]
+    fn thin_rows_still_show_and_the_fraction_is_clamped() {
+        // Rows 4 pixels and a quarter pixel tall.
+        let rows = profile(&[(10.0, 14.0, 10.0), (20.0, 20.25, 10.0)]);
+        let heights = [0.5, 3.0, -1.0].map(|row_fraction| {
+            let style = ProfileStyle {
+                row_fraction,
+                ..STYLE
+            };
+            let drawn = volume_profile(&rows, &price_scale(), &volume_scale(0.0, 10.0), style);
+            rects(&drawn.unwrap())
+                .iter()
+                .map(|rect| rect[3])
+                .collect::<Vec<f32>>()
+        });
+        assert_eq!(
+            heights,
+            [vec![2.0, 1.0], vec![4.0, 1.0], vec![1.0, 1.0]],
+            "3 fills the rows, -1 leaves nothing, and a bar is never under a pixel tall"
+        );
+    }
+
+    #[test]
+    fn a_missing_column_is_an_error() {
+        let mut columns = profile(&[(1.0, 2.0, 3.0)]).columns().to_vec();
+        columns.retain(|column| column.name != "volume");
+        let without_volume = Dataset::new(columns, Some("low")).unwrap();
+        assert_eq!(
+            volume_profile(
+                &without_volume,
+                &price_scale(),
+                &volume_scale(0.0, 1.0),
+                STYLE
+            ),
+            Err(SeriesError::MissingColumn(String::from("volume"))),
+            "no volume column"
+        );
+    }
+}

@@ -1,21 +1,25 @@
 //! Runs the first vertical slice, a random walk through an SMA and two EMAs into candles and
-//! lines, and checks its outputs against hashes written down from an earlier run (DESIGN §7).
+//! lines, and a volume profile of the same walk, and checks their outputs against hashes
+//! written down from an earlier run (DESIGN §7).
 //!
 //! CI runs this on Linux, Windows, macOS and as wasm32 under wasmtime, so every platform has
 //! to give the same bits. A change that means to alter these outputs, such as a new formula
 //! in the walk, updates the hashes; the failure message prints the new ones.
 
-use crate::{CandleStyle, ValueScale, candles, line};
+use crate::{CandleStyle, ProfileStyle, ValueScale, candles, line, volume_profile};
 use achart_core::{Graph, LinearScale, LogScale, NodeId, Recomputed, Span, TimeScale, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
+use achart_transforms::VolumeProfile;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
 const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
 const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
+const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
+const PROFILE_DRAW_HASH: u64 = 0xe677_3860_d3bf_5461;
 
 struct Slice {
     graph: Graph,
@@ -94,6 +98,32 @@ fn the_vertical_slice_gives_the_same_bits_everywhere() {
     assert_eq!(
         actual,
         [GRAPH_HASH, LINEAR_DRAW_HASH, LOG_DRAW_HASH],
+        "the outputs changed; if that was meant, the new hashes are {actual:#x?}"
+    );
+}
+
+#[test]
+fn the_volume_profile_gives_the_same_bits_everywhere() {
+    let mut graph = Graph::with_seed(0x5EED);
+    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.05).unwrap()));
+    let profile = VolumeProfile::new(0.5).unwrap();
+    let profile = graph.add_node(Box::new(Recomputed::new(profile)));
+    graph.connect(walk.output(0), profile.input(0)).unwrap();
+    for minute in 1..=300 {
+        graph.wake(walk);
+        graph.step(Timestamp(minute * 60_000)).unwrap();
+    }
+    let rows = graph.output(profile.output(0)).unwrap();
+    let prices = LinearScale::new(Span::new(1.0, 10_000.0), Span::new(600.0, 0.0)).unwrap();
+    let volume = LinearScale::new(Span::new(0.0, 50_000.0), Span::new(1200.0, 900.0)).unwrap();
+    let drawn = volume_profile(rows, &prices, &volume, ProfileStyle::default()).unwrap();
+    assert!(rows.row_count() >= 10, "only {} rows", rows.row_count());
+    assert_eq!(drawn.len(), 1, "one command of bars");
+
+    let actual = [graph.outputs_hash(), draw_hash(&drawn)];
+    assert_eq!(
+        actual,
+        [PROFILE_GRAPH_HASH, PROFILE_DRAW_HASH],
         "the outputs changed; if that was meant, the new hashes are {actual:#x?}"
     );
 }
