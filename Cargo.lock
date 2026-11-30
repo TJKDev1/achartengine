@@ -55,6 +55,8 @@ version = "0.0.0"
 dependencies = [
  "achart-core",
  "achart-draw",
+ "achart-indicators",
+ "achart-sources",
 ]
 
 [[package]]

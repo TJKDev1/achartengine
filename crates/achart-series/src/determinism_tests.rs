@@ -1,0 +1,183 @@
+//! Runs the first vertical slice, a random walk through an SMA and two EMAs into candles and
+//! lines, and checks its outputs against hashes written down from an earlier run (DESIGN §7).
+//!
+//! CI runs this on Linux, Windows, macOS and as wasm32 under wasmtime, so every platform has
+//! to give the same bits. A change that means to alter these outputs, such as a new formula
+//! in the walk, updates the hashes; the failure message prints the new ones.
+
+use crate::{CandleStyle, ValueScale, candles, line};
+use achart_core::{Graph, LinearScale, LogScale, NodeId, Recomputed, Span, TimeScale, Timestamp};
+use achart_draw::{Color, Command, Point, Stroke};
+use achart_indicators::{Ema, Sma};
+use achart_sources::RandomWalk;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
+const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
+const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
+
+struct Slice {
+    graph: Graph,
+    walk: NodeId,
+    sma: NodeId,
+    ema_of_sma: NodeId,
+    ema: NodeId,
+}
+
+/// A walk from 100 with volatility 0.05, a 10-bar SMA of its closes, an 8-bar EMA of that and
+/// a 20-bar EMA of the closes, stepped once a minute for 300 bars.
+fn run() -> Slice {
+    let mut graph = Graph::with_seed(0x5EED);
+    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.05).unwrap()));
+    let sma = graph.add_node(Box::new(Recomputed::new(Sma::new("close", 10).unwrap())));
+    let ema_of_sma = graph.add_node(Box::new(Ema::new("sma", 8).unwrap()));
+    let ema = graph.add_node(Box::new(Ema::new("close", 20).unwrap()));
+    for (from, to) in [(walk, sma), (sma, ema_of_sma), (walk, ema)] {
+        graph.connect(from.output(0), to.input(0)).unwrap();
+    }
+    for minute in 1..=300 {
+        graph.wake(walk);
+        graph.step(Timestamp(minute * 60_000)).unwrap();
+    }
+    Slice {
+        graph,
+        walk,
+        sma,
+        ema_of_sma,
+        ema,
+    }
+}
+
+/// The candles and the three lines on a 1200 by 600 surface, showing the last 200 minutes.
+fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
+    let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
+    let x = TimeScale::new(
+        Timestamp(100 * 60_000),
+        Timestamp(300 * 60_000),
+        Span::new(0.0, 1200.0),
+    )
+    .unwrap();
+    let stroke = Stroke {
+        color: Color::rgb(41, 98, 255),
+        width: 1.5,
+    };
+    let mut commands = candles(output(slice.walk), &x, y, CandleStyle::default()).unwrap();
+    for (node, column) in [
+        (slice.sma, "sma"),
+        (slice.ema_of_sma, "ema"),
+        (slice.ema, "ema"),
+    ] {
+        commands.extend(line(output(node), column, &x, y, stroke).unwrap());
+    }
+    commands
+}
+
+#[test]
+fn the_vertical_slice_gives_the_same_bits_everywhere() {
+    let slice = run();
+    // Wide enough for any walk of 300 bars at 5%, so no bar falls off the chart.
+    let prices = Span::new(1.0, 10_000.0);
+    let pixels = Span::new(600.0, 0.0);
+    let linear = draw(&slice, &LinearScale::new(prices, pixels).unwrap());
+    let log = draw(&slice, &LogScale::new(prices, pixels).unwrap());
+    // Otherwise a hash of nothing could pass.
+    for commands in [&linear, &log] {
+        assert!(commands.len() >= 7, "only {} commands", commands.len());
+    }
+
+    let actual = [
+        slice.graph.outputs_hash(),
+        draw_hash(&linear),
+        draw_hash(&log),
+    ];
+    assert_eq!(
+        actual,
+        [GRAPH_HASH, LINEAR_DRAW_HASH, LOG_DRAW_HASH],
+        "the outputs changed; if that was meant, the new hashes are {actual:#x?}"
+    );
+}
+
+/// 64-bit FNV-1a over the commands, writing each `f32` as its bits so `-0.0` and `0.0` differ.
+fn draw_hash(commands: &[Command]) -> u64 {
+    let mut hash = Fnv(0xcbf2_9ce4_8422_2325);
+    for command in commands {
+        match command {
+            Command::FillRects { color, rects } => {
+                hash.bytes(&[0]);
+                hash.color(*color);
+                hash.len(rects.len());
+                for rect in rects {
+                    for value in [rect.x, rect.y, rect.width, rect.height] {
+                        hash.f32(value);
+                    }
+                }
+            }
+            Command::Segments { stroke, segments } => {
+                hash.bytes(&[1]);
+                hash.stroke(*stroke);
+                hash.len(segments.len());
+                for &[from, to] in segments {
+                    hash.point(from);
+                    hash.point(to);
+                }
+            }
+            Command::Polyline { stroke, points } => {
+                hash.bytes(&[2]);
+                hash.stroke(*stroke);
+                hash.len(points.len());
+                for &point in points {
+                    hash.point(point);
+                }
+            }
+            Command::Text {
+                origin,
+                content,
+                size,
+                color,
+            } => {
+                hash.bytes(&[3]);
+                hash.point(*origin);
+                hash.len(content.len());
+                hash.bytes(content.as_bytes());
+                hash.f32(*size);
+                hash.color(*color);
+            }
+        }
+    }
+    hash.0
+}
+
+struct Fnv(u64);
+
+impl Fnv {
+    fn bytes(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn len(&mut self, len: usize) {
+        // usize is at most 64 bits on every target Rust supports.
+        self.bytes(&u64::try_from(len).unwrap_or(u64::MAX).to_le_bytes());
+    }
+
+    fn f32(&mut self, value: f32) {
+        self.bytes(&value.to_bits().to_le_bytes());
+    }
+
+    fn point(&mut self, point: Point) {
+        self.f32(point.x);
+        self.f32(point.y);
+    }
+
+    fn color(&mut self, color: Color) {
+        self.bytes(&[color.r, color.g, color.b, color.a]);
+    }
+
+    fn stroke(&mut self, stroke: Stroke) {
+        self.color(stroke.color);
+        self.f32(stroke.width);
+    }
+}

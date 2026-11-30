@@ -67,6 +67,8 @@ impl fmt::Display for SeriesError {
 impl core::error::Error for SeriesError {}
 
 #[cfg(test)]
+mod determinism_tests;
+#[cfg(test)]
 mod test_support;
 
 #[cfg(test)]
