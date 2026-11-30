@@ -3,9 +3,9 @@
 //!
 //! The graph checks each connection when it is made, so a graph is always well typed and
 //! acyclic. [`Graph::step`] updates the nodes that have something new, in a stable order, and
-//! keeps the latest dataset on every output. It also records the [`Journal`] that
-//! [`Graph::replay`] repeats a run from (DESIGN §7): the host's edits to the graph, and what the
-//! journaled nodes returned.
+//! keeps the latest dataset on every output. It also records a [`Journal`] of the host's edits
+//! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
+//! from (DESIGN §7).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -227,11 +227,16 @@ impl Graph {
     /// Adds `node`, unconnected, and returns its id. The node updates in the next
     /// [`step`](Self::step) that it can, so a source produces its first data then.
     ///
-    /// The journal can't say how to build the node again, so a replay of this run stops here.
-    /// Use [`add_described`](Self::add_described) for runs that should replay.
+    /// The journal can't say how to build the node again, so a replay of this run fails with
+    /// [`ReplayError::Undescribed`] here. Use [`add_described`](Self::add_described) for runs
+    /// that should replay.
     pub fn add_node(&mut self, node: Box<dyn Node>) -> NodeId {
-        self.edits.push(HostEdit::Add { description: None });
-        self.insert(node)
+        let id = self.insert(node);
+        self.edits.push(HostEdit::Add {
+            node: id,
+            description: None,
+        });
+        id
     }
 
     /// Builds a node from `description` with `factory`, and adds it like
@@ -246,21 +251,24 @@ impl Graph {
         description: NodeDescription,
         factory: &mut dyn NodeFactory,
     ) -> Result<NodeId, NodeError> {
-        let node = factory.build(&description)?;
+        let id = self.insert(factory.build(&description)?);
         self.edits.push(HostEdit::Add {
+            node: id,
             description: Some(description),
         });
-        Ok(self.insert(node))
+        Ok(id)
     }
 
     /// Builds a node from `description` with `factory`, and puts it in `node`'s place, which is
     /// how a node's settings change (ADR 0008).
     ///
     /// The new node keeps the id, and the connections whose ports it still has and whose
-    /// schemas still fit. It starts over like a new node: it updates in the next step with a
-    /// reset on every input, and its random numbers start again from the same seed. Its
-    /// outputs have no dataset until it sends a reset. The nodes it still feeds update with
-    /// resets when it does, and the ones it no longer feeds wait, as after
+    /// schemas still fit.
+    ///
+    /// It starts over like a new node: it updates in the next step with a reset on every
+    /// input, and its random numbers start again from the same seed. Its outputs have no
+    /// dataset until it sends a reset. The nodes it still feeds update with resets when it
+    /// does. A node whose connection from it was dropped waits, as after
     /// [`disconnect`](Self::disconnect).
     ///
     /// # Errors
@@ -279,7 +287,7 @@ impl Graph {
             .build(&description)
             .map_err(|error| ReplaceError::Build { error })?;
         let (sources, consumers) = self.unwire_all(node);
-        self.set(node, Some(new));
+        self.reset_slot(node, Some(new));
         // Connecting again runs every check `connect` does, so only the connections that fit
         // the new ports come back. They are a subset of the old ones, so none closes a cycle.
         for (port, from) in sources.into_iter().enumerate() {
@@ -306,7 +314,7 @@ impl Graph {
             return false;
         }
         self.unwire_all(node);
-        self.set(node, None);
+        self.reset_slot(node, None);
         self.edits.push(HostEdit::Remove { node });
         true
     }
@@ -428,12 +436,13 @@ impl Graph {
     /// Adds `node` with no connections and a fresh state, and returns its id.
     fn insert(&mut self, node: Box<dyn Node>) -> NodeId {
         let id = NodeId(self.nodes.len());
+        // Placeholders, which `reset_slot` replaces.
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
-        self.set(id, Some(node));
+        self.reset_slot(id, Some(node));
         id
     }
 
@@ -441,8 +450,9 @@ impl Graph {
     /// with resets, and its random numbers start from its seed. With `None` the slot stays
     /// empty, for a removed node.
     ///
-    /// The slot's connections must already be removed, from both ends.
-    fn set(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
+    /// The slot's connections must already be removed, from both ends. Every list has the
+    /// slot, since `insert` pushes to all of them.
+    fn reset_slot(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
         let (Some(slot), Some(ports), Some(outputs), Some(inbox), Some(rng)) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
@@ -536,12 +546,14 @@ impl Graph {
         self.run_step(now, None)
     }
 
-    /// Repeats a step from another graph's [`Journal`].
+    /// Repeats one step from another graph's [`Journal`].
     ///
-    /// Replay a journal's steps in order, into a graph created empty with the journal's seed.
-    /// The first step's edits build the graph, with `factory` building each node from its
-    /// description. A journal handed over in parts by [`take_journal`](Self::take_journal)
-    /// replays part after part into the same graph.
+    /// A journal replays by calling this for each of its steps in order, on a graph created
+    /// empty with the journal's seed. The edits build the graph, with `factory` building each
+    /// node from its description. The factory has to build the same node from the same
+    /// description each time, as the one that built the recorded graph did. A journal handed
+    /// over in parts by [`take_journal`](Self::take_journal) replays part after part into the
+    /// same graph.
     ///
     /// The host's edits are applied first, in the order they were made. The step then runs at
     /// the recorded time. Journaled nodes aren't called: each one that updated in the recorded
@@ -552,7 +564,8 @@ impl Graph {
     /// # Errors
     ///
     /// The first edit that can't be applied, in which case the edits before it stay applied and
-    /// the step doesn't run. Otherwise the node failures, as for [`step`](Self::step): a
+    /// the step doesn't run. The graph then no longer matches the recorded one, so a new replay
+    /// has to start from an empty graph. Otherwise the node failures, as for [`step`](Self::step): a
     /// recorded error is reported again.
     pub fn replay(
         &mut self,
@@ -568,33 +581,35 @@ impl Graph {
 
     /// Makes recorded `edit` again, for [`replay`](Self::replay).
     fn apply(&mut self, edit: &HostEdit, factory: &mut dyn NodeFactory) -> Result<(), ReplayError> {
-        let applied = match edit {
-            HostEdit::Add { description: None } => return Err(ReplayError::Undescribed),
-            HostEdit::Add {
-                description: Some(description),
-            } => {
-                self.add_described(description.clone(), factory)
-                    .map_err(|error| ReplayError::Build { error })?;
-                true
-            }
-            HostEdit::Replace { node, description } => {
-                match self.replace(*node, description.clone(), factory) {
-                    Ok(()) => true,
-                    Err(ReplaceError::Build { error }) => {
-                        return Err(ReplayError::Build { error });
-                    }
-                    Err(ReplaceError::NoSuchNode { .. }) => false,
+        let diverged = || ReplayError::Diverged { edit: edit.clone() };
+        match edit {
+            HostEdit::Add { node, description } => {
+                // Ids are handed out in order, so a graph that didn't start empty, or got the
+                // steps out of order, gives the node another id.
+                if *node != NodeId(self.nodes.len()) {
+                    return Err(diverged());
                 }
+                let Some(description) = description else {
+                    return Err(ReplayError::Undescribed);
+                };
+                self.add_described(description.clone(), factory)
+                    .map(drop)
+                    .map_err(|error| ReplayError::Build { error })
             }
-            HostEdit::Remove { node } => self.remove(*node),
-            HostEdit::Connect { from, to } => self.connect(*from, *to).is_ok(),
-            HostEdit::Disconnect { input } => self.disconnect(*input).is_some(),
-            HostEdit::Wake { node } => self.wake(*node),
-        };
-        if applied {
-            Ok(())
-        } else {
-            Err(ReplayError::Diverged { edit: edit.clone() })
+            HostEdit::Replace { node, description } => self
+                .replace(*node, description.clone(), factory)
+                .map_err(|error| match error {
+                    ReplaceError::NoSuchNode { .. } => diverged(),
+                    ReplaceError::Build { error } => ReplayError::Build { error },
+                }),
+            HostEdit::Remove { node } => self.remove(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::Connect { from, to } => {
+                self.connect(*from, *to).map_err(|_refused| diverged())
+            }
+            HostEdit::Disconnect { input } => {
+                self.disconnect(*input).map(drop).ok_or_else(diverged)
+            }
+            HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
         }
     }
 
@@ -1097,8 +1112,8 @@ pub enum ReplayError {
         /// What the factory reported.
         error: NodeError,
     },
-    /// A recorded edit doesn't apply to this graph, so it wasn't built like the recorded one:
-    /// it wasn't empty, or its steps were replayed out of order.
+    /// A recorded edit can't be applied, because this graph differs from the recorded one.
+    /// It didn't start empty, or the steps came out of order.
     Diverged {
         /// The edit.
         edit: HostEdit,

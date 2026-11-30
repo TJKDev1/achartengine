@@ -187,6 +187,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
 pub enum achart_core::HostEdit
 pub achart_core::HostEdit::Add
 pub achart_core::HostEdit::Add::description: core::option::Option<achart_core::NodeDescription>
+pub achart_core::HostEdit::Add::node: achart_core::NodeId
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
 pub achart_core::HostEdit::Connect::to: achart_core::InputPort

@@ -24,7 +24,9 @@ pub struct NodeDescription {
 /// Builds nodes from [`NodeDescription`]s. The host provides it, since only the host knows its
 /// plugins and built-in nodes.
 ///
-/// Any closure from a description to a node is a factory.
+/// It must build the same node from the same description every time, whatever it built
+/// before, so a replay gets the nodes the recorded run had. Any closure from a description to a
+/// node is a factory.
 pub trait NodeFactory {
     /// Builds the node `description` describes.
     ///

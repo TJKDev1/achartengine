@@ -1,4 +1,5 @@
-//! Tests of the clock, the nodes' random numbers, the journal and replays (#52).
+//! Tests of the clock, the nodes' random numbers, the journal and replays (#52), and the test
+//! nodes and helpers that `edit_tests` uses too.
 
 use super::{Context, Graph, Input, Node, NodeError, NodeId, ReplayError, RunError};
 use crate::change::Change;

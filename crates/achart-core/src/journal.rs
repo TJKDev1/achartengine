@@ -42,6 +42,8 @@ pub enum HostEdit {
     /// [`Graph::add_node`](crate::Graph::add_node) added one without a description, which a
     /// replay can't build.
     Add {
+        /// The id the node got.
+        node: NodeId,
         /// The node's description, if it has one.
         description: Option<NodeDescription>,
     },
@@ -80,9 +82,13 @@ impl fmt::Display for HostEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Add {
+                node,
                 description: Some(description),
-            } => write!(f, "add a node of kind {}", description.kind),
-            Self::Add { description: None } => f.write_str("add a node without a description"),
+            } => write!(f, "add {node} of kind {}", description.kind),
+            Self::Add {
+                node,
+                description: None,
+            } => write!(f, "add {node} without a description"),
             Self::Replace { node, description } => {
                 write!(f, "replace {node} with a node of kind {}", description.kind)
             }

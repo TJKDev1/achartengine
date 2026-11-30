@@ -21,7 +21,7 @@ fn broken(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
 }
 
 /// `walk → jitter`, built through the test factory with seed 5.
-fn walk_and_jitter() -> (Graph, NodeId, NodeId) {
+fn walk_into_jitter() -> (Graph, NodeId, NodeId) {
     let mut graph = Graph::with_seed(5);
     let mut nodes = factory(RandomWalk::new(100.0));
     let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
@@ -37,7 +37,7 @@ fn sources(graph: &Graph, node: NodeId) -> Vec<Option<OutputPort>> {
 
 #[test]
 fn every_host_edit_replays() {
-    let (mut recorded, walk, jitter) = walk_and_jitter();
+    let (mut recorded, walk, jitter) = walk_into_jitter();
     let mut nodes = factory(RandomWalk::new(100.0));
     run(&mut recorded, walk, 2);
     // The jitter draws new numbers when woken on its own, which a replay has to repeat.
@@ -74,7 +74,7 @@ fn every_host_edit_replays() {
 
 #[test]
 fn steps_record_the_edits_that_succeeded_before_them() {
-    let (mut graph, walk, jitter) = walk_and_jitter();
+    let (mut graph, walk, jitter) = walk_into_jitter();
     let mut nodes = factory(RandomWalk::new(100.0));
     let missing = NodeId(9);
     graph.step(Timestamp(1)).unwrap();
@@ -107,9 +107,11 @@ fn steps_record_the_edits_that_succeeded_before_them() {
         [
             &[
                 HostEdit::Add {
+                    node: walk,
                     description: Some(describe("walk"))
                 },
                 HostEdit::Add {
+                    node: jitter,
                     description: Some(describe("jitter"))
                 },
                 HostEdit::Connect {
@@ -131,7 +133,7 @@ fn steps_record_the_edits_that_succeeded_before_them() {
 
 #[test]
 fn edits_after_the_last_step_wait_for_the_next() {
-    let (mut graph, walk, _) = walk_and_jitter();
+    let (mut graph, walk, _) = walk_into_jitter();
     graph.step(Timestamp(1)).unwrap();
     graph.wake(walk);
     let first = graph.take_journal();
@@ -146,14 +148,14 @@ fn edits_after_the_last_step_wait_for_the_next() {
 
 #[test]
 fn a_replaced_node_keeps_its_id_and_the_wires_that_fit() {
-    let (mut graph, walk, jitter) = walk_and_jitter();
+    let (mut graph, walk, jitter) = walk_into_jitter();
     let mut nodes = factory(RandomWalk::new(100.0));
     let last = graph.add_described(describe("jitter"), &mut nodes).unwrap();
     graph.connect(jitter.output(0), last.input(0)).unwrap();
     run(&mut graph, walk, 1);
 
-    // A walk has no input, so the wire from the first walk goes. It makes bars, which the
-    // last jitter takes, so that wire stays.
+    // The new walk has no input, so the wire from `walk` goes. It makes bars, which `last`
+    // takes, so that wire stays.
     graph.replace(jitter, describe("walk"), &mut nodes).unwrap();
     assert_eq!(sources(&graph, jitter), [], "the new node's inputs");
     assert_eq!(
@@ -177,7 +179,7 @@ fn a_replaced_node_keeps_its_id_and_the_wires_that_fit() {
         .unwrap();
     assert_eq!(sources(&graph, last), [None], "the last jitter isn't fed");
 
-    // They take bars, so a wire from the walk stays when they are replaced by orders again.
+    // Orders take bars, so a wire from `walk` into them stays when they are replaced.
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
     graph
         .replace(jitter, describe("orders"), &mut nodes)
@@ -213,7 +215,7 @@ fn a_replaced_node_starts_over_from_its_seed() {
 
 #[test]
 fn the_nodes_a_replaced_node_feeds_start_over() {
-    let (mut graph, walk, jitter) = walk_and_jitter();
+    let (mut graph, walk, jitter) = walk_into_jitter();
     let mut nodes = factory(RandomWalk::new(100.0));
     run(&mut graph, walk, 2);
     graph.replace(walk, describe("walk"), &mut nodes).unwrap();
@@ -227,7 +229,7 @@ fn the_nodes_a_replaced_node_feeds_start_over() {
 
 #[test]
 fn removed_nodes_are_gone_and_the_others_keep_their_ids() {
-    let (mut graph, walk, jitter) = walk_and_jitter();
+    let (mut graph, walk, jitter) = walk_into_jitter();
     let mut nodes = factory(RandomWalk::new(100.0));
     run(&mut graph, walk, 1);
     let jittered = graph.output(jitter.output(0)).cloned();
@@ -272,7 +274,7 @@ fn replays_refuse_nodes_without_a_description() {
 
 #[test]
 fn replays_report_edits_that_dont_apply() {
-    let (mut recorded, walk, _) = walk_and_jitter();
+    let (mut recorded, walk, _) = walk_into_jitter();
     run(&mut recorded, walk, 2);
     // The second step alone wakes a walk that an empty graph doesn't have.
     let mut replayed = Graph::with_seed(5);
@@ -286,8 +288,28 @@ fn replays_report_edits_that_dont_apply() {
 }
 
 #[test]
+fn replays_need_an_empty_graph() {
+    let (mut recorded, walk, _) = walk_into_jitter();
+    run(&mut recorded, walk, 1);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let mut replayed = Graph::with_seed(5);
+    replayed
+        .add_described(describe("walk"), &mut nodes)
+        .unwrap();
+    assert_eq!(
+        replayed.replay(&recorded.journal().steps[0], &mut nodes),
+        Err(ReplayError::Diverged {
+            edit: HostEdit::Add {
+                node: walk,
+                description: Some(describe("walk"))
+            }
+        })
+    );
+}
+
+#[test]
 fn replays_report_nodes_the_factory_cant_build() {
-    let (mut recorded, walk, jitter) = walk_and_jitter();
+    let (mut recorded, walk, jitter) = walk_into_jitter();
     let failure = ReplayError::Build {
         error: broken(&describe("walk")).unwrap_err(),
     };
@@ -299,7 +321,8 @@ fn replays_report_nodes_the_factory_cant_build() {
         "adding"
     );
 
-    // A replace fails the same way, after the graph it replaces in was built.
+    // A replace reports the same error. The first step replays with a working factory, so
+    // the node to replace is there.
     let mut nodes = factory(RandomWalk::new(100.0));
     recorded
         .replace(jitter, describe("jitter"), &mut nodes)
@@ -388,14 +411,27 @@ fn edits_say_what_they_do() {
     let messages = [
         (
             HostEdit::Add {
+                node,
                 description: Some(describe("sma")),
             }
             .to_string(),
-            "add a node of kind sma",
+            "add node 1 of kind sma",
         ),
         (
-            HostEdit::Add { description: None }.to_string(),
-            "add a node without a description",
+            HostEdit::Add {
+                node,
+                description: None,
+            }
+            .to_string(),
+            "add node 1 without a description",
+        ),
+        (
+            HostEdit::Connect {
+                from: NodeId(0).output(0),
+                to,
+            }
+            .to_string(),
+            "feed output 0 of node 0 into input 0 of node 1",
         ),
         (
             HostEdit::Replace {

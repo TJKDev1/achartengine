@@ -124,7 +124,9 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 
 An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`. Output schemas are fixed when a node is added and don't depend on its inputs, so a transform that passes extra columns through, such as Heikin-Ashi, can't describe its output yet (#70).
 
-Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are. A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
+Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are.
+
+A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
 
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
