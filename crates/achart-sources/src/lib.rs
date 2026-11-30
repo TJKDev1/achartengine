@@ -5,9 +5,8 @@
 //!
 //! Until the plugin SDK exists they are ordinary [`achart_core::Node`]s, which lets the engine's
 //! sources, datasets and journal be tried out now. They will become plugins once the SDK can
-//! build them. The crate is
-//! `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002). It does no I/O: the host
-//! reads the file and hands over its text.
+//! build them. The crate is `no_std` + `alloc` under the same rules as `achart-core`
+//! (ADR 0002). It does no I/O: the host reads the file and hands over its text.
 
 #![no_std]
 

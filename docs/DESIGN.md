@@ -272,12 +272,12 @@ crates/
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
   achart-sdk/             Rust plugin SDK (macros; Recompute for plugins)
-  achart-indicators/      first-party indicators as native nodes until the SDK exists (T3)
-  achart-sources/         first-party sources as native nodes until the SDK exists (T1)
-  achart-series/          first-party series (candles, lines) as native code until the SDK exists (T4)
-abi/                   plugin message schemas (versioned)
-plugins/               first-party plugins (T1–T10)
-app/                   reference app
+  achart-indicators/      first-party indicators, native until the SDK exists (T3)
+  achart-sources/         first-party sources, native until the SDK exists (T1)
+  achart-series/          first-party series (candles, lines), native until the SDK exists (T4)
+abi/                      plugin message schemas (versioned)
+plugins/                  first-party plugins (T1–T10)
+app/                      reference app
 ```
 
 The full app lives in the private `TJKDev1/achart-app` repo and depends on these crates

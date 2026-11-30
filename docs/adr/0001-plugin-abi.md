@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-25
 - Issue: #7 (spikes: #5 wasmtime, #6 Extism)
+- Names: the crates were `ace-*` then and are `achart-*` now ([ADR 0011](0011-crate-names.md))
 
 ## Context
 

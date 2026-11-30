@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-11-29
 - Issue: #84
+- Names: the crates were `ace-*` then and are `achart-*` now ([ADR 0011](0011-crate-names.md))
 
 ## Context
 

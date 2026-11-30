@@ -26,8 +26,8 @@ now. `ace-core` becomes `achart-core`, `ace-host` becomes `achart-host`, and so 
 
 ## Consequences
 
-- The rename updates the code, DESIGN and ADRs 0008 to 0010. ADRs 0001 to 0007 keep the `ace-*`
-  names they were written with.
+- The rename updates the code, DESIGN and ADR 0009. ADRs 0001 to 0007 keep the `ace-*` names
+  they were written with, under a line that points here.
 - `achart-app` updates its dependencies and imports in a follow-up change, once the rename is on
   `main` (ADR 0006).
 - The first release (#64) publishes all crate names at once, so none can be taken in between.
