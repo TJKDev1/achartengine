@@ -276,6 +276,7 @@ crates/
   achart-sdk/             Rust plugin SDK (macros; Recompute for plugins)
   achart-indicators/      first-party indicators, native until the SDK exists (T3)
   achart-sources/         first-party sources, native until the SDK exists (T1)
+  achart-transforms/      first-party transforms (resample), native until the SDK exists (T2)
   achart-series/          first-party series (candles, lines), native until the SDK exists (T4)
 abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins (T1–T10)
