@@ -125,7 +125,11 @@ fn the_layout_is_fixed() {
 fn unknown_messages_are_refused() {
     let expected_request = "a request: tag 0 or 1, with its fields";
     let expected_response = "a response: tag 0 to 2, with its fields";
-    for bytes in [&[0x92, 2, 0][..], &[0x93, 1, 0, 0], &[0x92, 0, 0]] {
+    for bytes in [
+        &[0x92, 2, 0][..], // tag 2
+        &[0x93, 1, 0, 0],  // an update of 3 fields
+        &[0x92, 0, 0],     // an init of 2 fields
+    ] {
         assert!(
             matches!(
                 Request::decode(bytes),
@@ -134,7 +138,11 @@ fn unknown_messages_are_refused() {
             "{bytes:x?}"
         );
     }
-    for bytes in [&[0x92, 3, 0][..], &[0x93, 2, 0, 0], &[0x92, 0, 0x90]] {
+    for bytes in [
+        &[0x92, 3, 0][..], // tag 3
+        &[0x93, 2, 0, 0],  // an error of 3 fields
+        &[0x92, 0, 0x90],  // ports of 2 fields
+    ] {
         assert!(
             matches!(
                 Response::decode(bytes),

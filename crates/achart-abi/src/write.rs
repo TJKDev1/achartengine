@@ -33,44 +33,45 @@ impl Writer {
     }
 
     pub(crate) fn array(&mut self, len: usize) {
-        let len = self.len(len);
-        written(&encode::write_array_len(&mut self.bytes, len));
+        let len = self.fit_u32(len);
+        ignore_infallible_value(&encode::write_array_len(&mut self.bytes, len));
     }
 
     pub(crate) fn uint(&mut self, value: u64) {
-        written(&encode::write_uint(&mut self.bytes, value));
+        ignore_infallible_value(&encode::write_uint(&mut self.bytes, value));
     }
 
     pub(crate) fn int(&mut self, value: i64) {
-        written(&encode::write_sint(&mut self.bytes, value));
+        ignore_infallible_value(&encode::write_sint(&mut self.bytes, value));
     }
 
     pub(crate) fn bool(&mut self, value: bool) {
-        unfailing(&encode::write_bool(&mut self.bytes, value));
+        ignore_infallible(&encode::write_bool(&mut self.bytes, value));
     }
 
     pub(crate) fn nil(&mut self) {
-        unfailing(&encode::write_nil(&mut self.bytes));
+        ignore_infallible(&encode::write_nil(&mut self.bytes));
     }
 
     pub(crate) fn str(&mut self, value: &str) {
-        let len = self.len(value.len());
-        written(&encode::write_str_len(&mut self.bytes, len));
+        let len = self.fit_u32(value.len());
+        ignore_infallible_value(&encode::write_str_len(&mut self.bytes, len));
         self.raw(value.as_bytes());
     }
 
     /// Starts a `bin` of `len` bytes, which the caller then writes with [`Writer::raw`].
     pub(crate) fn bin_len(&mut self, len: usize) {
-        let len = self.len(len);
-        written(&encode::write_bin_len(&mut self.bytes, len));
+        let len = self.fit_u32(len);
+        ignore_infallible_value(&encode::write_bin_len(&mut self.bytes, len));
     }
 
     /// Appends bytes as they are, inside a `str` or `bin` whose length is already written.
     pub(crate) fn raw(&mut self, bytes: &[u8]) {
-        unfailing(&self.bytes.write_bytes(bytes));
+        ignore_infallible(&self.bytes.write_bytes(bytes));
     }
 
-    fn len(&mut self, len: usize) -> u32 {
+    /// `len` as a MessagePack length, or 0 after recording that the message is too large.
+    fn fit_u32(&mut self, len: usize) -> u32 {
         u32::try_from(len).unwrap_or_else(|_| {
             self.too_large = true;
             0
@@ -78,16 +79,17 @@ impl Writer {
     }
 }
 
-/// Writing to a `ByteBuf` can't fail; its error type is `Infallible`.
-fn unfailing<T>(result: &Result<T, Infallible>) {
+/// Discards the result of a write to a `ByteBuf`, which can't fail: its error type is
+/// `Infallible`, so the error arm is empty.
+fn ignore_infallible<T>(result: &Result<T, Infallible>) {
     match result {
         Ok(_) => {}
         Err(never) => match *never {},
     }
 }
 
-/// [`unfailing`] for the functions that wrap the error in a `ValueWriteError`.
-fn written<T>(result: &Result<T, ValueWriteError<Infallible>>) {
+/// [`ignore_infallible`] for the `rmp` functions that wrap the error in a `ValueWriteError`.
+fn ignore_infallible_value<T>(result: &Result<T, ValueWriteError<Infallible>>) {
     match result {
         Ok(_) => {}
         Err(

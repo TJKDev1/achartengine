@@ -4,7 +4,7 @@ use achart_core::{Change, Schema, Timestamp};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::data::{read_changes, read_schema, write_changes, write_schema};
+use crate::data::{read_port_changes, read_schema, write_port_changes, write_schema};
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -12,6 +12,15 @@ use crate::{DecodeError, TooLarge};
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
 pub const ABI_VERSION: u32 = 0;
+
+/// The tags of [`Request`]'s variants.
+const INIT: u64 = 0;
+const UPDATE: u64 = 1;
+
+/// The tags of [`Response`]'s variants.
+const PORTS: u64 = 0;
+const CHANGES: u64 = 1;
+const ERROR: u64 = 2;
 
 /// A message from the host to a plugin.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,15 +55,12 @@ impl Request {
             Self::Init {
                 abi_version,
                 settings,
-            } => init(*abi_version, settings),
+            } => encode_init_with(*abi_version, settings),
             Self::Update {
                 now,
                 starting_over,
                 inputs,
-            } => {
-                let inputs: Vec<&[Change]> = inputs.iter().map(Vec::as_slice).collect();
-                encode_update(*now, *starting_over, &inputs)
-            }
+            } => encode_update_of(*now, *starting_over, inputs),
         }
     }
 
@@ -68,33 +74,15 @@ impl Request {
         let fields = reader.array("a request: an array")?;
         let tag = reader.uint("a request's tag: 0 or 1")?;
         let request = match (tag, fields) {
-            (0, 3) => {
-                let at = reader.at();
-                let version = reader.uint("an ABI version")?;
-                Self::Init {
-                    abi_version: u32::try_from(version).map_err(|_overflow| {
-                        DecodeError::Malformed {
-                            expected: "an ABI version that fits in u32",
-                            at,
-                        }
-                    })?,
-                    settings: reader.bin("settings: a bin")?.to_vec(),
-                }
-            }
-            (1, 4) => {
-                let now = Timestamp(reader.int("a time: an integer")?);
-                let starting_over = reader.bool("whether the node starts over: a bool")?;
-                let len = reader.array("the changes per input: an array")?;
-                let mut inputs = reader.vec(len);
-                for _ in 0..len {
-                    inputs.push(read_changes(&mut reader)?);
-                }
-                Self::Update {
-                    now,
-                    starting_over,
-                    inputs,
-                }
-            }
+            (INIT, 3) => Self::Init {
+                abi_version: read_abi_version(&mut reader)?,
+                settings: reader.bin("settings: a bin")?.to_vec(),
+            },
+            (UPDATE, 4) => Self::Update {
+                now: Timestamp(reader.int("a time: an integer")?),
+                starting_over: reader.bool("whether the node starts over: a bool")?,
+                inputs: read_port_changes(&mut reader)?,
+            },
             _ => {
                 return Err(DecodeError::Malformed {
                     expected: "a request: tag 0 or 1, with its fields",
@@ -114,13 +102,13 @@ impl Request {
 ///
 /// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
 pub fn encode_init(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
-    init(ABI_VERSION, settings)
+    encode_init_with(ABI_VERSION, settings)
 }
 
-fn init(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+fn encode_init_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
     writer.array(3);
-    writer.uint(0);
+    writer.uint(INIT);
     writer.uint(abi_version.into());
     writer.bin_len(settings.len());
     writer.raw(settings);
@@ -138,16 +126,32 @@ pub fn encode_update(
     starting_over: bool,
     inputs: &[&[Change]],
 ) -> Result<Vec<u8>, TooLarge> {
+    encode_update_of(now, starting_over, inputs)
+}
+
+/// [`encode_update`] for changes held either way, borrowed or in a [`Request`].
+fn encode_update_of<C: AsRef<[Change]>>(
+    now: Timestamp,
+    starting_over: bool,
+    inputs: &[C],
+) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
     writer.array(4);
-    writer.uint(1);
+    writer.uint(UPDATE);
     writer.int(now.0);
     writer.bool(starting_over);
-    writer.array(inputs.len());
-    for changes in inputs {
-        write_changes(&mut writer, changes);
-    }
+    write_port_changes(&mut writer, inputs);
     writer.finish()
+}
+
+/// Reads an Init's version, which must fit in a `u32`.
+fn read_abi_version(reader: &mut Reader<'_>) -> Result<u32, DecodeError> {
+    let at = reader.at();
+    let version = reader.uint("an ABI version")?;
+    u32::try_from(version).map_err(|_overflow| DecodeError::Malformed {
+        expected: "an ABI version that fits in u32",
+        at,
+    })
 }
 
 /// A plugin's answer to a [`Request`].
@@ -178,7 +182,7 @@ impl Response {
         match self {
             Self::Ports { inputs, outputs } => {
                 writer.array(3);
-                writer.uint(0);
+                writer.uint(PORTS);
                 for schemas in [inputs, outputs] {
                     writer.array(schemas.len());
                     for schema in schemas {
@@ -188,15 +192,12 @@ impl Response {
             }
             Self::Changes(outputs) => {
                 writer.array(2);
-                writer.uint(1);
-                writer.array(outputs.len());
-                for changes in outputs {
-                    write_changes(&mut writer, changes);
-                }
+                writer.uint(CHANGES);
+                write_port_changes(&mut writer, outputs);
             }
             Self::Error(message) => {
                 writer.array(2);
-                writer.uint(2);
+                writer.uint(ERROR);
                 writer.str(message);
             }
         }
@@ -213,20 +214,12 @@ impl Response {
         let fields = reader.array("a response: an array")?;
         let tag = reader.uint("a response's tag: 0 to 2")?;
         let response = match (tag, fields) {
-            (0, 3) => {
-                let inputs = read_schemas(&mut reader)?;
-                let outputs = read_schemas(&mut reader)?;
-                Self::Ports { inputs, outputs }
-            }
-            (1, 2) => {
-                let len = reader.array("the changes per output: an array")?;
-                let mut outputs = reader.vec(len);
-                for _ in 0..len {
-                    outputs.push(read_changes(&mut reader)?);
-                }
-                Self::Changes(outputs)
-            }
-            (2, 2) => Self::Error(reader.str("an error message: a str")?.into()),
+            (PORTS, 3) => Self::Ports {
+                inputs: read_schemas(&mut reader)?,
+                outputs: read_schemas(&mut reader)?,
+            },
+            (CHANGES, 2) => Self::Changes(read_port_changes(&mut reader)?),
+            (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
             _ => {
                 return Err(DecodeError::Malformed {
                     expected: "a response: tag 0 to 2, with its fields",
@@ -241,7 +234,7 @@ impl Response {
 
 fn read_schemas(reader: &mut Reader<'_>) -> Result<Vec<Schema>, DecodeError> {
     let len = reader.array("a list of schemas: an array")?;
-    let mut schemas = reader.vec(len);
+    let mut schemas = reader.vec_for(len);
     for _ in 0..len {
         schemas.push(read_schema(reader)?);
     }

@@ -196,42 +196,48 @@ fn one_column(column_type: u8, values: &[u8]) -> Vec<u8> {
 fn malformed_columns_are_refused() {
     let cases = [
         (
+            "an f64 bin of 7 bytes",
             one_column(0, &[0xc4, 7, 0, 0, 0, 0, 0, 0, 0]),
             "a column: a bin of 8 bytes a row",
             6,
         ),
         (
+            "a bool of 2",
             one_column(4, &[0xc4, 1, 2]),
             "a bool column: a bin of bytes 0 or 1",
             6,
         ),
         (
+            "code 1 in a dictionary of 1",
             one_column(3, &[0x92, 0x91, 0xa1, b'a', 0xc4, 4, 1, 0, 0, 0]),
             "a str column's codes: each below the dictionary's length",
             10,
         ),
         (
+            "codes of 3 bytes",
             one_column(3, &[0x92, 0x90, 0xc4, 3, 0, 0, 0]),
             "a str column's codes: a bin of 4 bytes a row",
             8,
         ),
-        (one_column(5, &[]), "a column type: 0 to 4", 5),
+        ("type 5", one_column(5, &[]), "a column type: 0 to 4", 5),
         (
+            "a column of 2 fields",
             vec![0x92, 0x91, 0x92, 0xa1, b'x', 0],
             "a column: an array of 3 fields",
             2,
         ),
         (
+            "a name that isn't UTF-8",
             vec![0x92, 0x91, 0x93, 0xa2, 0xff, 0xfe, 0],
             "a column name: a str",
             3,
         ),
     ];
-    for (bytes, expected, at) in cases {
+    for (name, bytes, expected, at) in cases {
         assert_eq!(
             decode_dataset(&bytes),
             Err(DecodeError::Malformed { expected, at }),
-            "{bytes:x?}"
+            "{name}"
         );
     }
 }
@@ -262,23 +268,29 @@ fn malformed_changes_are_refused() {
     };
     let cases = [
         (
+            "tag 4",
             with_dataset(&[0x91, 0x92, 4]),
             "a change: tag 0 to 3, with its fields",
+            1,
         ),
         (
+            "a reset of 3 fields",
             with_dataset(&[0x91, 0x93, 0]),
             "a change: tag 0 to 3, with its fields",
+            1,
         ),
         (
+            "rows 2..1",
             with_dataset(&[0x91, 0x94, 3, 2, 1]),
             "a revise's end: at least its start",
+            4,
         ),
     ];
-    for (bytes, expected) in cases {
-        let error = decode_changes(&bytes).unwrap_err();
-        assert!(
-            matches!(error, DecodeError::Malformed { expected: e, .. } if e == expected),
-            "{bytes:x?}: {error:?}"
+    for (name, bytes, expected, at) in cases {
+        assert_eq!(
+            decode_changes(&bytes),
+            Err(DecodeError::Malformed { expected, at }),
+            "{name}"
         );
     }
 }
@@ -294,15 +306,19 @@ fn huge_lengths_fail_without_allocating_them() {
     }
 }
 
-#[test]
-fn every_truncation_and_corruption_is_an_error_not_a_panic() {
-    let bytes = encode_changes(&[
+fn some_changes() -> Vec<u8> {
+    encode_changes(&[
         Change::Reset(every_type()),
         Change::Revise {
             rows: 0..1,
             with: every_type(),
         },
-    ]);
+    ])
+}
+
+#[test]
+fn every_truncation_is_an_error() {
+    let bytes = some_changes();
     for len in 0..bytes.len() {
         let prefix = bytes.get(..len).unwrap();
         assert!(
@@ -310,17 +326,25 @@ fn every_truncation_and_corruption_is_an_error_not_a_panic() {
             "a prefix of {len} bytes decoded"
         );
     }
+}
+
+#[test]
+fn corruption_never_panics_and_what_decodes_encodes_stably() {
+    let bytes = some_changes();
     let mut rng = Rng::new(1);
     for _ in 0..2_000 {
         let mut corrupt = bytes.clone();
-        for _ in 0..=rng.next_u64() % 4 {
-            let at = usize::try_from(rng.next_u64() % 1_000).unwrap() % corrupt.len();
+        let bytes_to_change = 1 + rng.next_u64() % 4;
+        for _ in 0..bytes_to_change {
+            // Reduce in u64 first: usize is 32 bits on wasm32.
+            let len = u64::try_from(corrupt.len()).unwrap();
+            let at = usize::try_from(rng.next_u64() % len).unwrap();
             if let Some(byte) = corrupt.get_mut(at) {
                 *byte = rng.next_u64().to_le_bytes()[0];
             }
         }
-        // Some corruptions still decode, such as a changed price; none may panic, and what
-        // decodes encodes the same way again. Bytes, not datasets, compare NaN as equal.
+        // Some corruptions still decode, such as a changed price. What decodes must encode the
+        // same way again; bytes, unlike datasets, compare NaN as equal.
         if let Ok(changes) = decode_changes(&corrupt) {
             let again = encode_changes(&changes);
             assert_eq!(encode_changes(&decode_changes(&again).unwrap()), again);

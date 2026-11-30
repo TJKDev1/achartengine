@@ -270,7 +270,7 @@ crates/
   achart-draw/            draw-command types (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
-  achart-host/            plugin host: ABI, permissions, I/O broker (no_std, builds for wasm32)
+  achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
   achart-frontend-wgpu/   native renderer + input
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)

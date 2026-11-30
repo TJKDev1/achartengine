@@ -46,10 +46,10 @@ impl<'a> Reader<'a> {
         self.total - self.bytes.len()
     }
 
-    /// An empty `Vec` with room for up to `len` values, but never more bytes of room than the
-    /// message has left: a length the message claims can't make the reader allocate more
-    /// than the message holds.
-    pub(crate) fn vec<T>(&self, len: usize) -> Vec<T> {
+    /// An empty `Vec` with room for `len` values, capped at what the bytes left could hold, so a
+    /// message can't claim a huge length to force a huge allocation.
+    pub(crate) fn vec_for<T>(&self, len: usize) -> Vec<T> {
+        // `max(1)`: a zero-sized type takes no bytes, and dividing by zero would panic.
         Vec::with_capacity(len.min(self.bytes.len() / size_of::<T>().max(1)))
     }
 
