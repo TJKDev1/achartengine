@@ -61,11 +61,11 @@ impl Change {
     }
 }
 
-/// The first row that `changes` touched, for a dataset that had `len_before` rows before them,
-/// or `None` if one of them is a reset.
+/// The first row that `changes` touched in a dataset of `len_before` rows.
 ///
 /// A node that updates incrementally recomputes from this row on, and keeps what it worked out
-/// for the rows before it. If no change touched a row, the result is `len_before`.
+/// for the rows before it. Appends alone, or no changes, give `len_before`, because no existing
+/// row changed. A reset gives `None`, and the node recomputes everything.
 ///
 /// Each change leaves the rows before its own first row alone, so the earliest first row of any
 /// change is where the dataset starts to differ.
@@ -219,7 +219,7 @@ mod tests {
             ("no changes", vec![], Some(5)),
             ("an append", vec![Change::Append(one.clone())], Some(5)),
             (
-                "a new last row",
+                "an update of the last row",
                 vec![Change::UpdateLast(one.clone())],
                 Some(4),
             ),

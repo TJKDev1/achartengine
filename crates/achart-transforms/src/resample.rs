@@ -39,7 +39,7 @@ pub struct Resample {
 }
 
 impl Resample {
-    /// Bars of `period` nanoseconds; for 5-minute bars that is `5 * 60 * 1_000_000_000`.
+    /// A resample to bars of `period` nanoseconds, so 5 minutes is `5 * 60 * 1_000_000_000`.
     ///
     /// `None` if `period` isn't positive.
     #[must_use]
@@ -51,11 +51,11 @@ impl Resample {
         })
     }
 
-    /// The first output bar the input's changes touched, given that they left the input rows
-    /// before `first` alone.
+    /// The first output bar to rebuild, given that the input rows before `first` didn't change.
     ///
-    /// That is the bar of row `first - 1` if the old or the new input has row `first` in the
-    /// same bucket, because then the bar's rows changed. Otherwise it is the bar after it.
+    /// Row `first - 1` ends its bar unless row `first` joined that bar, either before the
+    /// changes (`old_row_shared`) or after them (`new_row_shared`). If it did, the bar's rows
+    /// changed, so the rebuild starts from it. Otherwise it starts from the next bar.
     fn first_changed_bar(&self, first: usize, bars: &InputBars<'_>) -> Result<usize, NodeError> {
         let Some(previous_row) = first.checked_sub(1) else {
             return Ok(0);
@@ -90,8 +90,8 @@ impl Resample {
     ) -> Result<Dataset, NodeError> {
         self.starts.truncate(first_bar);
         let mut output = OutputBars::default();
-        // A dataset's columns have equal lengths, so this reads every row.
-        for (row, bar) in (first_row..).map_while(|row| Some((row, bars.bar(row)?))) {
+        for row in first_row..bars.time.len() {
+            let Some(bar) = bars.bar(row) else { break };
             let bucket = self.bucket(bar.time)?;
             if output.time.last() == Some(&bucket) {
                 output.merge_into_last(bar);
@@ -164,18 +164,30 @@ impl Node for Resample {
         let rebuild_row = self.starts.get(first_bar).copied().unwrap_or(first_row);
         self.input_rows = bars.time.len();
         let rows = self.rebuild_from(first_bar, rebuild_row, &bars)?;
-        // `Recomputed` in achart-core picks its change the same way.
-        let change = if first_bar == sent {
-            Change::Append(rows)
-        } else if first_bar + 1 == sent && self.starts.len() == sent {
-            Change::UpdateLast(rows)
-        } else {
-            Change::Revise {
-                rows: first_bar..sent,
-                with: rows,
-            }
-        };
-        Ok(vec![vec![change]])
+        Ok(vec![vec![change_for(
+            first_bar,
+            sent,
+            self.starts.len(),
+            rows,
+        )]])
+    }
+}
+
+/// The change that replaces the output bars from `first_bar` on with `rows`, when `sent` bars
+/// were sent before and there are `now` bars after.
+///
+/// An append if the rebuild starts after the last bar sent, an update of the last row if it
+/// replaces only that bar with one bar, and otherwise a revise of the bars from `first_bar` on.
+fn change_for(first_bar: usize, sent: usize, now: usize, rows: Dataset) -> Change {
+    if first_bar == sent {
+        Change::Append(rows)
+    } else if first_bar + 1 == sent && now == sent {
+        Change::UpdateLast(rows)
+    } else {
+        Change::Revise {
+            rows: first_bar..sent,
+            with: rows,
+        }
     }
 }
 

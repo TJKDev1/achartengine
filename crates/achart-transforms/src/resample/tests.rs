@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-/// A script feeding a resample to buckets of 5 ns, feeding a probe.
+/// A script feeding a resample with 5 ns buckets, whose output goes to a probe.
 struct ResampleGraph {
     graph: Graph,
     source: NodeId,
@@ -118,7 +118,7 @@ fn buckets_start_at_multiples_of_the_period() {
 }
 
 #[test]
-fn new_and_forming_bars_cost_one_bar() {
+fn new_and_forming_bars_send_the_fewest_bars() {
     let cases = [
         (
             "a bar in the last bucket",
@@ -319,7 +319,7 @@ fn streaming_gives_the_same_bars_as_resampling_the_whole_input() {
             .count();
     }
     // Otherwise the resample might only ever have reset or revised, and the cheap paths would
-    // go untested.
+    // go untested. The 30 seeds give 473.
     assert!(
         incremental_changes > 300,
         "the resample sent only {incremental_changes} appends and updates"
@@ -356,23 +356,22 @@ fn random_change(rng: &mut Rng, input: &Dataset) -> Change {
     let times = time_values(input);
     let len = times.len();
     let next_time = times.last().map_or(0, |last| last + 1);
-    match below(rng, 10) {
-        0 => Change::Reset(random_bars(rng, 0, 7)),
-        1..=4 => Change::Append(random_bars(rng, next_time, 3)),
-        5..=7 if len > 0 => {
-            let last = times.last().copied().unwrap_or_default();
-            Change::UpdateLast(bars(&[random_bar(rng, last)]))
-        }
+    match (below(rng, 10), times.last()) {
+        (0, _) => Change::Reset(random_bars(rng, 0, 7)),
+        (1..=4, _) => Change::Append(random_bars(rng, next_time, 3)),
+        (5..=7, Some(&last)) => Change::UpdateLast(bars(&[random_bar(rng, last)])),
+        // Replaces rows `start..end` with bars timed between their neighbours, so the input
+        // stays sorted. An empty input gets a revise in place of an update of its last bar.
         _ => {
             let start = below(rng, len + 1);
             let count = below(rng, 4);
             let end = start + below(rng, len - start + 1);
             let before = start.checked_sub(1).and_then(|row| times.get(row));
-            let low = before.copied().unwrap_or(0);
-            let high = times.get(end).copied().unwrap_or(low + 20);
+            let earliest = before.copied().unwrap_or(0);
+            let latest = times.get(end).copied().unwrap_or(earliest + 20);
             Change::Revise {
                 rows: start..end,
-                with: random_bars_between(rng, low, high, count),
+                with: random_bars_between(rng, earliest, latest, count),
             }
         }
     }
@@ -393,11 +392,11 @@ fn random_bars(rng: &mut Rng, first: i64, most: usize) -> Dataset {
     bars(&rows)
 }
 
-/// `count` bars at sorted random times from `low` to `high`.
-fn random_bars_between(rng: &mut Rng, low: i64, high: i64, count: usize) -> Dataset {
-    let span = u64::try_from(high - low + 1).unwrap();
+/// `count` bars at sorted random times from `earliest` to `latest`.
+fn random_bars_between(rng: &mut Rng, earliest: i64, latest: i64, count: usize) -> Dataset {
+    let span = u64::try_from(latest - earliest + 1).unwrap();
     let mut times: Vec<i64> = (0..count)
-        .map(|_| low + i64::try_from(rng.next_u64() % span).unwrap())
+        .map(|_| earliest + i64::try_from(rng.next_u64() % span).unwrap())
         .collect();
     times.sort_unstable();
     let rows: Vec<Row> = times.into_iter().map(|t| random_bar(rng, t)).collect();
@@ -418,6 +417,7 @@ fn below(rng: &mut Rng, n: usize) -> usize {
     usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
 }
 
+/// The times in the key of `input`.
 fn time_values(input: &Dataset) -> Vec<i64> {
     match input.key().map(|key| &key.values) {
         Some(ColumnValues::Timestamp(times)) => times.iter().map(|t| t.0).collect(),
