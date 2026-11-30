@@ -6,10 +6,11 @@
 
 ## Context
 
-The crates are named `ace-*`. Nothing is published yet (#64). On crates.io, `ace-core` already
-belongs to another project, updated in October 2026 with about 2,700 downloads, which builds its
-own `ace-*` family of crates. `achart`, `achartengine` and the `achart-*` names of all our crates
-were free on 2026-11-30.
+The crates are named `ace-*`. Nothing is published yet (#64). On crates.io,
+[`ace-core`](https://crates.io/crates/ace-core) belongs to another project. It was last updated
+in October 2026 and has about 2,700 downloads, and it publishes a family of `ace-*` crates.
+`achart`, `achartengine` and every `achart-*` name we need were free on 2026-11-30. The project
+name itself has no known clash, so it stays.
 
 ## Options
 
@@ -20,11 +21,13 @@ were free on 2026-11-30.
 
 ## Decision
 
-Keep the project name AChartEngine, and rename the crates from `ace-*` to `achart-*` before
-anything is published: `ace-core` becomes `achart-core`, `ace-host` becomes `achart-host`, and so
-on.
+Option 2, because one prefix that matches the project is easier to find, and the names are free
+now. `ace-core` becomes `achart-core`, `ace-host` becomes `achart-host`, and so on.
 
 ## Consequences
 
-- `achart-app` updates its dependencies in the same change.
+- The rename updates the code, DESIGN and ADRs 0008 to 0010. ADRs 0001 to 0007 keep the `ace-*`
+  names they were written with.
+- `achart-app` updates its dependencies and imports in a follow-up change, once the rename is on
+  `main` (ADR 0006).
 - The first release (#64) publishes all crate names at once, so none can be taken in between.

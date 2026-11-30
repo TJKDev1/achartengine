@@ -124,7 +124,7 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 
 An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`. Output schemas are fixed when a node is added and don't depend on its inputs, so a transform that passes extra columns through, such as Heikin-Ashi, can't describe its output yet (#70).
 
-Settings are fixed when a node is created. Changing them replaces the node, which keeps its id and the wires that still fit and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). A node is described by its kind and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
+Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
 
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
@@ -167,7 +167,7 @@ A step reports every error it meets and keeps updating the nodes that don't depe
 - Node execution order is deterministic (stable topological order), and there is no plugin-visible concurrency.
 - Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
 
-A node says it is a source or broker with `Node::journaled`. For every step the journal records the time and what each journaled node returned: its changes per port, or its error. A replay feeds those back without calling the journaled nodes, and runs every other node again. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree. The journal doesn't yet record what the host does between steps (graph edits, settings, wakes of other nodes), so only runs without those replay exactly (#77).
+A node says it is a source or broker with `Node::journaled`. For every step the journal records the time and what each journaled node returned: its changes per port, or its error. A replay feeds those back without calling the journaled nodes, and runs every other node again. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree. The journal doesn't yet record what the host does between steps (graph edits, settings, wakes of other nodes), so only runs without those replay exactly. [ADR 0008](adr/0008-settings-replace-the-node.md) plans how it will (#77).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
 ## 8. Permissions (D9)
@@ -287,7 +287,7 @@ The full app lives in the private `TJKDev1/achart-app` repo and depends on these
 
 1. ~~Plugin ABI~~ **Resolved** ([ADR 0001](adr/0001-plugin-abi.md)): a home-made ABI directly on `wasmtime`, with I/O host calls as request and later result.
 2. ~~Graph ownership~~ **Resolved:** the engine only needs to support graphs. How they get built is a UI concern. By default, "Add RSI" wires the nodes automatically. A visual node editor for power users can come later as a plugin.
-3. ~~Text input and IME~~ **Resolved** ([ADR 0009](adr/0009-text-input.md)): the plugin keeps and draws the text, and the host runs the platform input method and sends the plugin composition and commit events.
+3. ~~Text input and IME~~ **Resolved** ([ADR 0009](adr/0009-text-input.md)): the plugin keeps and draws the text, and the host runs the platform input method and sends the plugin focus, preedit, commit and edit-key events.
 4. ~~Workspace/storage format~~ **Resolved** ([ADR 0010](adr/0010-workspace-folder.md)): a folder with `workspace.json`, MessagePack journals and a storage area per plugin.
 5. ~~Plugin languages beyond Rust~~ **Resolved:** v0 ships a Rust SDK only. ADR 0001 gave up Extism's SDKs for other languages, so the ABI gets documented well enough for others to write SDKs later. Python bindings for the host are separate (D11).
 6. ~~Project name~~ **Resolved** ([ADR 0011](adr/0011-crate-names.md)): keep AChartEngine, and rename the crates to `achart-*` before the first release.
