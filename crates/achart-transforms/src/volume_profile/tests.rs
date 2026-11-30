@@ -184,16 +184,53 @@ fn it_needs_highs_lows_and_volumes_and_declares_what_it_makes() {
 }
 
 #[test]
-fn too_many_rows_is_an_error() {
-    let last_row = f64::from(u32::try_from(MAX_ROWS).unwrap());
-    assert!(
-        profile_of(1.0, &[(0.0, last_row, 1.0)]).is_some(),
-        "{MAX_ROWS} rows"
-    );
-    assert!(
-        profile_of(1.0, &[(0.0, last_row + 0.5, 1.0)]).is_none(),
-        "one row more"
-    );
+fn rows_grow_when_the_prices_need_too_many() {
+    let max_rows = f64::from(u32::try_from(MAX_ROWS).unwrap());
+    let cases = [
+        (
+            (0.0, max_rows),
+            1.0,
+            (0.0, max_rows),
+            "exactly the most rows",
+        ),
+        (
+            (0.0, max_rows + 0.5),
+            2.0,
+            (0.0, max_rows + 2.0),
+            "one row more",
+        ),
+        (
+            (0.0, 5.0 * max_rows),
+            5.0,
+            (0.0, 5.0 * max_rows),
+            "five times as many",
+        ),
+        (
+            (0.0, 5.0 * max_rows + 0.5),
+            10.0,
+            (0.0, 5.0 * max_rows + 10.0),
+            "past five",
+        ),
+        (
+            (-1.5 * max_rows - 0.5, -0.5),
+            2.0,
+            (-1.5 * max_rows - 2.0, 0.0),
+            "below 0",
+        ),
+    ];
+    for ((low, high), size, (from, to), case) in cases {
+        let profile = rows(&profile_of(1.0, &[(low, high, 7.0)]).unwrap());
+        let (first, last) = (profile.first().unwrap(), profile.last().unwrap());
+        assert_eq!((first.0, last.1), (from, to), "{case}: where the rows run");
+        assert!(
+            profile
+                .iter()
+                .all(|row| (row.1 - row.0 - size).abs() < 1e-9),
+            "{case}: rows {size} tall"
+        );
+        let volume: f64 = profile.iter().map(|row| row.2).sum();
+        assert!((volume - 7.0).abs() < 1e-9, "{case}: {volume} of 7");
+    }
 }
 
 #[test]

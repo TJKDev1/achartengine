@@ -21,8 +21,12 @@ use alloc::vec::Vec;
 ///
 /// Bars it can't place are left out, so one bad bar from a feed doesn't stop the profile: a NaN
 /// or infinite price or volume, a negative volume, a high below the low, or a price more than
-/// 2^53 rows from 0. An update fails if the rows from the lowest low to the highest high would
-/// number more than 10,000, which means the row size is too small for the prices.
+/// 2^53 rows from 0.
+///
+/// A profile has at most 10,000 rows. If the prices span more rows than that, the rows grow to
+/// 2, 5, 10, 20, 50 and so on times `row_size`, the first of those that fits, and still start
+/// at multiples of their size. A profile of a small row size keeps working as prices spread out
+/// rather than failing, with rows that are coarser than asked for.
 ///
 /// It works the profile out from every bar on each update, at a cost of one step per bar and
 /// row it covers. Wrap it in a [`Recomputed`](achart_core::Recomputed) to add it to a graph,
@@ -182,14 +186,32 @@ impl Recompute for VolumeProfile {
         let (Some(first), Some(last)) = (first, last) else {
             return Ok(vec![self.output(0, Vec::new())?]);
         };
-        let row_volumes = self.row_volumes(&bars, first, last)?;
-        Ok(vec![self.output(first, row_volumes)?])
+        let rows_per_row = rows_per_row(first, last).ok_or_else(|| NodeError {
+            message: format!("couldn't fit prices from row {first} to row {last} into rows"),
+        })?;
+        let grown =
+            Self::new(self.row_size * row_as_f64(rows_per_row)).ok_or_else(|| NodeError {
+                message: format!(
+                    "rows {rows_per_row} times {} tall are too tall",
+                    self.row_size
+                ),
+            })?;
+        // A row of the grown size holds `rows_per_row` rows of the asked-for size, so the rows a
+        // bar covers are found by dividing, without placing it again.
+        let in_grown_rows = |row: i64| row.div_euclid(rows_per_row);
+        for bar in &mut bars {
+            bar.first = in_grown_rows(bar.first);
+            bar.last = in_grown_rows(bar.last);
+        }
+        let (first, last) = (in_grown_rows(first), in_grown_rows(last));
+        let row_volumes = grown.row_volumes(&bars, first, last)?;
+        Ok(vec![grown.output(first, row_volumes)?])
     }
 }
 
 /// The most rows a profile may have. A 4K screen is 2160 pixels tall, so more rows than this
-/// would be under a pixel each, and a row size that small is almost certainly a mistake that
-/// would otherwise allocate without limit.
+/// would be under a pixel each, and without a limit a small row size over prices far apart
+/// would allocate without bound.
 const MAX_ROWS: usize = 10_000;
 
 /// The columns the input needs, and the columns of the output in order, whose first is its key.
@@ -210,6 +232,21 @@ struct BarRows {
 fn row_count(first: i64, last: i64) -> Option<usize> {
     let count = usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?;
     (count <= MAX_ROWS).then_some(count)
+}
+
+/// How many rows to merge into one so that rows `first` to `last` fit in [`MAX_ROWS`]: the
+/// first of 1, 2, 5, 10, 20, 50 and so on that does. `None` only if it would overflow an `i64`.
+fn rows_per_row(first: i64, last: i64) -> Option<i64> {
+    let mut tens: i64 = 1;
+    loop {
+        for step in [1, 2, 5] {
+            let merged = tens.checked_mul(step)?;
+            if row_count(first.div_euclid(merged), last.div_euclid(merged)).is_some() {
+                return Some(merged);
+            }
+        }
+        tens = tens.checked_mul(10)?;
+    }
 }
 
 /// The `f64` column called `name` of `input`.
