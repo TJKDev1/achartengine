@@ -1,0 +1,278 @@
+//! Schemas, datasets and changes on the wire.
+
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues, Timestamp,
+};
+use alloc::vec::Vec;
+
+use crate::DecodeError;
+use crate::read::Reader;
+use crate::write::Writer;
+
+pub(crate) fn write_schema(writer: &mut Writer, schema: &Schema) {
+    writer.array(2);
+    writer.array(schema.columns.len());
+    for column in &schema.columns {
+        writer.array(2);
+        writer.str(&column.name);
+        writer.uint(type_tag(column.column_type).into());
+    }
+    match schema.key {
+        Some(key) => writer.uint(type_tag(key).into()),
+        None => writer.nil(),
+    }
+}
+
+pub(crate) fn read_schema(reader: &mut Reader<'_>) -> Result<Schema, DecodeError> {
+    reader.fields(2, "a schema: an array of 2 fields")?;
+    let len = reader.array("a schema's columns: an array")?;
+    let mut columns = Vec::with_capacity(reader.capacity(len));
+    for _ in 0..len {
+        reader.fields(2, "a column spec: an array of 2 fields")?;
+        let name = reader.str("a column name: a str")?;
+        columns.push(ColumnSpec::new(name, read_type(reader)?));
+    }
+    let key = if reader.nil() {
+        None
+    } else {
+        Some(read_type(reader)?)
+    };
+    Ok(Schema { columns, key })
+}
+
+pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
+    writer.array(2);
+    writer.array(dataset.columns().len());
+    for column in dataset.columns() {
+        writer.array(3);
+        writer.str(&column.name);
+        writer.uint(type_tag(column.values.column_type()).into());
+        write_values(writer, &column.values);
+    }
+    match dataset.key() {
+        Some(key) => writer.str(&key.name),
+        None => writer.nil(),
+    }
+}
+
+pub(crate) fn read_dataset(reader: &mut Reader<'_>) -> Result<Dataset, DecodeError> {
+    reader.fields(2, "a dataset: an array of 2 fields")?;
+    let len = reader.array("a dataset's columns: an array")?;
+    let mut columns = Vec::with_capacity(reader.capacity(len));
+    for _ in 0..len {
+        reader.fields(3, "a column: an array of 3 fields")?;
+        let name = reader.str("a column name: a str")?;
+        let column_type = read_type(reader)?;
+        let values = read_values(reader, column_type)?;
+        columns.push(Column::new(name, values));
+    }
+    let key = if reader.nil() {
+        None
+    } else {
+        Some(reader.str("a key column name: a str or nil")?)
+    };
+    Dataset::new(columns, key).map_err(DecodeError::InvalidDataset)
+}
+
+pub(crate) fn write_changes(writer: &mut Writer, changes: &[Change]) {
+    writer.array(changes.len());
+    for change in changes {
+        match change {
+            Change::Reset(dataset) => write_tagged(writer, 0, dataset),
+            Change::Append(dataset) => write_tagged(writer, 1, dataset),
+            Change::UpdateLast(dataset) => write_tagged(writer, 2, dataset),
+            Change::Revise { rows, with } => {
+                writer.array(4);
+                writer.uint(3);
+                writer.uint(row_number(rows.start));
+                writer.uint(row_number(rows.end));
+                write_dataset(writer, with);
+            }
+        }
+    }
+}
+
+pub(crate) fn read_changes(reader: &mut Reader<'_>) -> Result<Vec<Change>, DecodeError> {
+    let len = reader.array("a list of changes: an array")?;
+    let mut changes = Vec::with_capacity(reader.capacity(len));
+    for _ in 0..len {
+        let fields = reader.array("a change: an array")?;
+        let tag = reader.uint("a change's tag: 0 to 3")?;
+        let change = match (tag, fields) {
+            (0, 2) => Change::Reset(read_dataset(reader)?),
+            (1, 2) => Change::Append(read_dataset(reader)?),
+            (2, 2) => Change::UpdateLast(read_dataset(reader)?),
+            (3, 4) => {
+                let start = read_row(reader)?;
+                let end = read_row(reader)?;
+                if start > end {
+                    return Err(reader.malformed("a revise's end: at least its start"));
+                }
+                let with = read_dataset(reader)?;
+                Change::Revise {
+                    rows: start..end,
+                    with,
+                }
+            }
+            _ => return Err(reader.malformed("a change: tag 0 to 3, with its fields")),
+        };
+        changes.push(change);
+    }
+    Ok(changes)
+}
+
+/// Writes `[tag, dataset]`.
+fn write_tagged(writer: &mut Writer, tag: u64, dataset: &Dataset) {
+    writer.array(2);
+    writer.uint(tag);
+    write_dataset(writer, dataset);
+}
+
+/// Row numbers fit in a `u64` on every target Rust supports.
+fn row_number(row: usize) -> u64 {
+    u64::try_from(row).unwrap_or(u64::MAX)
+}
+
+fn read_row(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
+    let row = reader.uint("a row number")?;
+    usize::try_from(row).map_err(|_overflow| reader.malformed("a row number that fits in usize"))
+}
+
+/// The same tags as the dataset hash in `achart-core`.
+fn type_tag(column_type: ColumnType) -> u8 {
+    match column_type {
+        ColumnType::F64 => 0,
+        ColumnType::I64 => 1,
+        ColumnType::Timestamp => 2,
+        ColumnType::Str => 3,
+        ColumnType::Bool => 4,
+    }
+}
+
+fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
+    match reader.uint("a column type: 0 to 4")? {
+        0 => Ok(ColumnType::F64),
+        1 => Ok(ColumnType::I64),
+        2 => Ok(ColumnType::Timestamp),
+        3 => Ok(ColumnType::Str),
+        4 => Ok(ColumnType::Bool),
+        _ => Err(reader.malformed("a column type: 0 to 4")),
+    }
+}
+
+fn write_values(writer: &mut Writer, values: &ColumnValues) {
+    match values {
+        ColumnValues::F64(values) => write_words(writer, values.iter().map(|v| v.to_le_bytes())),
+        ColumnValues::I64(values) => write_words(writer, values.iter().map(|v| v.to_le_bytes())),
+        ColumnValues::Timestamp(values) => {
+            write_words(writer, values.iter().map(|v| v.0.to_le_bytes()));
+        }
+        ColumnValues::Bool(values) => {
+            writer.bin_len(values.len());
+            for &value in values {
+                writer.raw(&[u8::from(value)]);
+            }
+        }
+        ColumnValues::Str(values) => {
+            writer.array(2);
+            writer.array(values.dictionary().len());
+            for entry in values.dictionary() {
+                writer.str(entry);
+            }
+            writer.bin_len(values.codes().len().saturating_mul(4));
+            for code in values.codes() {
+                writer.raw(&code.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// Writes 8-byte values as one `bin`.
+fn write_words(writer: &mut Writer, words: impl ExactSizeIterator<Item = [u8; 8]>) {
+    writer.bin_len(words.len().saturating_mul(8));
+    for word in words {
+        writer.raw(&word);
+    }
+}
+
+fn read_values(
+    reader: &mut Reader<'_>,
+    column_type: ColumnType,
+) -> Result<ColumnValues, DecodeError> {
+    Ok(match column_type {
+        ColumnType::F64 => ColumnValues::F64(
+            read_words(reader)?
+                .map(|word| canonical(f64::from_le_bytes(word)))
+                .collect(),
+        ),
+        ColumnType::I64 => ColumnValues::I64(read_words(reader)?.map(i64::from_le_bytes).collect()),
+        ColumnType::Timestamp => ColumnValues::Timestamp(
+            read_words(reader)?
+                .map(|word| Timestamp(i64::from_le_bytes(word)))
+                .collect(),
+        ),
+        ColumnType::Bool => {
+            let bytes = reader.bin("a bool column: a bin of bytes 0 or 1")?;
+            let values = bytes.iter().map(|&byte| match byte {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            });
+            ColumnValues::Bool(
+                values
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| reader.malformed("a bool column: a bin of bytes 0 or 1"))?,
+            )
+        }
+        ColumnType::Str => ColumnValues::Str(read_strs(reader)?),
+    })
+}
+
+/// A `bin` of 8-byte little-endian values.
+fn read_words<'a>(
+    reader: &mut Reader<'a>,
+) -> Result<impl Iterator<Item = [u8; 8]> + use<'a>, DecodeError> {
+    const EXPECTED: &str = "a column: a bin of 8 bytes a row";
+    let bytes = reader.bin(EXPECTED)?;
+    let (words, rest) = bytes.as_chunks::<8>();
+    if rest.is_empty() {
+        Ok(words.iter().copied())
+    } else {
+        Err(reader.malformed(EXPECTED))
+    }
+}
+
+fn read_strs(reader: &mut Reader<'_>) -> Result<StrValues, DecodeError> {
+    const CODES: &str = "a str column's codes: a bin of 4 bytes a row";
+    const CODE: &str = "a str column's codes: each below the dictionary's length";
+    reader.fields(2, "a str column: an array of 2 fields")?;
+    let len = reader.array("a str column's dictionary: an array")?;
+    let mut dictionary: Vec<&str> = Vec::with_capacity(reader.capacity(len));
+    for _ in 0..len {
+        dictionary.push(reader.str("a dictionary entry: a str")?);
+    }
+    let bytes = reader.bin(CODES)?;
+    let (codes, rest) = bytes.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(reader.malformed(CODES));
+    }
+    let strs = codes
+        .iter()
+        .map(|&code| {
+            let index = usize::try_from(u32::from_le_bytes(code)).ok()?;
+            dictionary.get(index).copied()
+        })
+        .collect::<Option<Vec<&str>>>()
+        .ok_or_else(|| reader.malformed(CODE))?;
+    // Re-encoding drops dictionary entries no row uses, and can't fail: there are no more
+    // distinct strings than the u32 codes could tell apart.
+    StrValues::from_strs(strs).ok_or_else(|| reader.malformed(CODE))
+}
+
+/// Every NaN as the same NaN (ADR 0005).
+fn canonical(value: f64) -> f64 {
+    if value.is_nan() { f64::NAN } else { value }
+}
+
+#[cfg(test)]
+mod tests;
