@@ -1,0 +1,39 @@
+[package]
+name = "achart-frontend-wgpu"
+description = "Native frontend of AChartEngine: renders draw lists with wgpu."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Inter, in fonts/, is under the SIL Open Font License (ADR 0007).
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+harfrust = "0.16.2"
+pollster = "1.0.3"
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+wgpu = "30.0.2"
+zeno = "0.3.3"
+
+[dev-dependencies]
+achart-core = { path = "../achart-core" }
+achart-indicators = { path = "../achart-indicators" }
+achart-series = { path = "../achart-series" }
+achart-sources = { path = "../achart-sources" }
+# winit's default Wayland title bars draw their text with ttf-parser, which is unmaintained
+# (cargo deny). The example keeps the title bars and leaves out their text.
+winit = { version = "0.30.13", default-features = false, features = [
+  "rwh_06",
+  "x11",
+  "wayland",
+  "wayland-dlopen",
+  "wayland-csd-adwaita-notitle",
+] }

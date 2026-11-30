@@ -53,13 +53,13 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
           brokers, sinks, series renderers, drawing tools, panels, shells
 ```
 
-### 4.1 Engine core (`ace-core`)
+### 4.1 Engine core (`achart-core`)
 - Column store for series data, the dataflow graph, the scheduler and the logical clock.
 - Scales and axes, viewport and layout, and draw-list generation.
 - No I/O, no threads required, no OS APIs. This is what keeps D1's `wasm32` guarantee.
 - `#![no_std]` + `alloc` ([ADR 0002](adr/0002-no-std-core.md)), so the rule above is a compile error. CI checks it on `wasm32v1-none`, which has no `std`.
 
-### 4.2 Draw commands (`ace-draw`)
+### 4.2 Draw commands (`achart-draw`)
 A small, stable set of retained primitives:
 - path / polyline / rect / circle
 - **text**: the host does shaping and font handling, so plugins never ship fonts
@@ -69,21 +69,21 @@ A small, stable set of retained primitives:
 
 Charts, plugin canvases and the widget library all emit these. Every frontend implements exactly this set.
 
-### 4.3 Widget library (`ace-ui`)
+### 4.3 Widget library (`achart-ui`)
 - A Rust crate (and later bindings for other plugin languages) that plugins link in.
 - Declarative widget tree → layout → draw commands. Includes theming tokens and keyboard focus.
 - Optional. A plugin can skip it and draw directly.
 - Accessibility: the library emits a semantic tree beside the draw list so frontends can expose it to screen readers.
 
-### 4.4 Plugin host (`ace-host`)
+### 4.4 Plugin host (`achart-host`)
 - Implements the plugin ABI ([ADR 0001](adr/0001-plugin-abi.md)), validates modules and enforces permissions.
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
-- Runs plugins through a runtime trait, so `ace-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
-- A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `ace-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
+- Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
+- A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
 
-### 4.5 Frontend (`ace-frontend-wgpu`)
+### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it renders draw lists into a window the app opens and passes in. It depends on `ace-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
+- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)).
 
 ## 5. Data model
@@ -111,7 +111,7 @@ A plugin exports one or more **roles**. Each role is a versioned message interfa
 | `sink` | Side effects out | Alert to Discord, CSV export |
 | `series` | Renders a dataset as marks | Candles, footprint, volume profile |
 | `tool` | Interactive drawing with handles and hit-testing | Trendline, Fibonacci |
-| `panel` | A UI surface (canvas, optionally `ace-ui`) | Watchlist, DOM ladder |
+| `panel` | A UI surface (canvas, optionally `achart-ui`) | Watchlist, DOM ladder |
 | `shell` | Arranges panels and charts into a whole UI | "Scalper layout" |
 | `service` | An API other plugins call over the bus | Symbol search, calendar |
 
@@ -138,7 +138,7 @@ update_last(row)         // last row changed (forming bar)
 revise(rows, with)       // rows start..end replaced; `with` may be longer or shorter
 ```
 
-The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `ace-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
+The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `achart-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
 
 `revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
 
@@ -252,7 +252,7 @@ Each one is the **smallest version** that proves its extension point works end t
 | T4 | Candle + line `series` | Draw lists, scales, the wgpu frontend |
 | T5 | Non-time chart: volume profile | The generic data model (D4) |
 | T6 | Trendline `tool` | Hit-testing, handles, saved state, undo |
-| T7 | Watchlist `panel` built with `ace-ui` + a raw-canvas panel | Both UI layers (D5) |
+| T7 | Watchlist `panel` built with `achart-ui` + a raw-canvas panel | Both UI layers (D5) |
 | T8 | MA-cross `strategy` + backtest `broker` | Strategy→broker flow, determinism (same run twice gives the same hash) |
 | T9 | Alert → log/webhook `sink` with `net` permission | Permissions, the bus |
 | T10 | Minimal `shell` that lays out a chart + watchlist | Whole UIs as plugins |
@@ -263,18 +263,18 @@ Each one is the **smallest version** that proves its extension point works end t
 
 ```
 crates/
-  ace-core/            data model, graph, scheduler, clock, scales, layout
-  ace-draw/            draw-command types (shared by everyone)
-  ace-ui/              optional widget library → draw commands
-  ace-host/            plugin host: ABI, permissions, I/O broker (no_std, builds for wasm32)
-  ace-host-wasmtime/   native WASM runtime backend for ace-host
-  ace-frontend-wgpu/   native renderer + input
-  ace-render-cpu/      headless rasterizer for PNG export (tiny-skia)
-  ace-py/              PyO3 bindings
-  ace-sdk/             Rust plugin SDK (macros; Recompute for plugins)
-  ace-indicators/      first-party indicators as native nodes until the SDK exists (T3)
-  ace-sources/         first-party sources as native nodes until the SDK exists (T1)
-  ace-series/          first-party series (candles, lines) as native code until the SDK exists (T4)
+  achart-core/            data model, graph, scheduler, clock, scales, layout
+  achart-draw/            draw-command types (shared by everyone)
+  achart-ui/              optional widget library → draw commands
+  achart-host/            plugin host: ABI, permissions, I/O broker (no_std, builds for wasm32)
+  achart-host-wasmtime/   native WASM runtime backend for achart-host
+  achart-frontend-wgpu/   native renderer + input
+  achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
+  achart-py/              PyO3 bindings
+  achart-sdk/             Rust plugin SDK (macros; Recompute for plugins)
+  achart-indicators/      first-party indicators as native nodes until the SDK exists (T3)
+  achart-sources/         first-party sources as native nodes until the SDK exists (T1)
+  achart-series/          first-party series (candles, lines) as native code until the SDK exists (T4)
 abi/                   plugin message schemas (versioned)
 plugins/               first-party plugins (T1–T10)
 app/                   reference app

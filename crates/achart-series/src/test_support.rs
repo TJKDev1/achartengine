@@ -1,0 +1,32 @@
+//! Datasets and scales the tests share.
+
+use achart_core::{Column, ColumnValues, Dataset, LinearScale, Span, TimeScale, Timestamp};
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// Bars with `time`, `open`, `high`, `low` and `close`, keyed by `time`.
+pub(crate) fn bars(rows: &[(i64, [f64; 4])]) -> Dataset {
+    let times = rows.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let part = |i: usize| -> Vec<f64> { rows.iter().map(|(_, ohlc)| ohlc[i]).collect() };
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("open", ColumnValues::F64(part(0))),
+            Column::new("high", ColumnValues::F64(part(1))),
+            Column::new("low", ColumnValues::F64(part(2))),
+            Column::new("close", ColumnValues::F64(part(3))),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+/// A time scale from `start` to `end` over the pixels `left` to `right`.
+pub(crate) fn time_scale(start: i64, end: i64, left: f64, right: f64) -> TimeScale {
+    TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap()
+}
+
+/// A price scale that maps 0 to pixel 100 and 100 to pixel 0, so a price is 100 minus its pixel.
+pub(crate) fn price_scale() -> LinearScale {
+    LinearScale::new(Span::new(0.0, 100.0), Span::new(100.0, 0.0)).unwrap()
+}

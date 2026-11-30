@@ -20,9 +20,9 @@ lefthook install       # git hooks: fmt on commit, message check, clippy+tests o
 | Format | `cargo fmt --all` |
 | Lint (same as CI) | `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
 | Test | `cargo test --workspace --all-features` |
-| `wasm32` check | `cargo check -p ace-core --target wasm32-unknown-unknown` |
-| `no_std` check | `cargo check -p ace-core --target wasm32v1-none` |
-| Tests on WASM | `cargo test -p ace-core --target wasm32-wasip1` (needs `wasmtime` on `PATH`) |
+| `wasm32` check | `cargo check -p achart-core --target wasm32-unknown-unknown` |
+| `no_std` check | `cargo check -p achart-core --target wasm32v1-none` |
+| Tests on WASM | `cargo test -p achart-core --target wasm32-wasip1` (needs `wasmtime` on `PATH`) |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
 | Dependencies | `cargo deny check` |
 | Crate layering | `bash scripts/check-layering.sh` |

@@ -1,0 +1,80 @@
+pub mod achart_sources
+pub enum achart_sources::CsvError
+pub achart_sources::CsvError::BadNumber
+pub achart_sources::CsvError::BadNumber::column: &'static str
+pub achart_sources::CsvError::BadNumber::line: usize
+pub achart_sources::CsvError::BadNumber::text: alloc::string::String
+pub achart_sources::CsvError::BadTime
+pub achart_sources::CsvError::BadTime::line: usize
+pub achart_sources::CsvError::BadTime::text: alloc::string::String
+pub achart_sources::CsvError::Bars(achart_core::dataset::DatasetError)
+pub achart_sources::CsvError::MissingColumn
+pub achart_sources::CsvError::MissingColumn::column: &'static str
+pub achart_sources::CsvError::NoHeader
+pub achart_sources::CsvError::WrongFieldCount
+pub achart_sources::CsvError::WrongFieldCount::expected: usize
+pub achart_sources::CsvError::WrongFieldCount::found: usize
+pub achart_sources::CsvError::WrongFieldCount::line: usize
+impl core::clone::Clone for achart_sources::CsvError
+pub fn achart_sources::CsvError::clone(&self) -> Self
+impl core::cmp::Eq for achart_sources::CsvError
+impl core::cmp::PartialEq for achart_sources::CsvError
+pub fn achart_sources::CsvError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_sources::CsvError
+impl core::fmt::Debug for achart_sources::CsvError
+pub fn achart_sources::CsvError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_sources::CsvError
+pub fn achart_sources::CsvError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_sources::CsvError
+impl core::marker::Forget for achart_sources::CsvError
+impl core::marker::Freeze for achart_sources::CsvError
+impl core::marker::Move for achart_sources::CsvError
+impl core::marker::Send for achart_sources::CsvError
+impl core::marker::Sync for achart_sources::CsvError
+impl core::marker::Unpin for achart_sources::CsvError
+impl core::marker::UnsafeUnpin for achart_sources::CsvError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sources::CsvError
+impl core::panic::unwind_safe::UnwindSafe for achart_sources::CsvError
+pub struct achart_sources::CsvBars
+impl achart_sources::CsvBars
+pub fn achart_sources::CsvBars::bars(&self) -> &achart_core::dataset::Dataset
+pub fn achart_sources::CsvBars::parse(&str) -> core::result::Result<Self, achart_sources::CsvError>
+impl achart_core::graph::Node for achart_sources::CsvBars
+pub fn achart_sources::CsvBars::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_sources::CsvBars::journaled(&self) -> bool
+pub fn achart_sources::CsvBars::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_sources::CsvBars::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_sources::CsvBars
+pub fn achart_sources::CsvBars::clone(&self) -> Self
+impl core::fmt::Debug for achart_sources::CsvBars
+pub fn achart_sources::CsvBars::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sources::CsvBars
+impl core::marker::Freeze for achart_sources::CsvBars
+impl core::marker::Move for achart_sources::CsvBars
+impl core::marker::Send for achart_sources::CsvBars
+impl core::marker::Sync for achart_sources::CsvBars
+impl core::marker::Unpin for achart_sources::CsvBars
+impl core::marker::UnsafeUnpin for achart_sources::CsvBars
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sources::CsvBars
+impl core::panic::unwind_safe::UnwindSafe for achart_sources::CsvBars
+pub struct achart_sources::RandomWalk
+impl achart_sources::RandomWalk
+pub fn achart_sources::RandomWalk::new(f64, f64) -> core::option::Option<Self>
+impl achart_core::graph::Node for achart_sources::RandomWalk
+pub fn achart_sources::RandomWalk::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_sources::RandomWalk::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_sources::RandomWalk::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_sources::RandomWalk
+pub fn achart_sources::RandomWalk::clone(&self) -> Self
+impl core::fmt::Debug for achart_sources::RandomWalk
+pub fn achart_sources::RandomWalk::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sources::RandomWalk
+impl core::marker::Freeze for achart_sources::RandomWalk
+impl core::marker::Move for achart_sources::RandomWalk
+impl core::marker::Send for achart_sources::RandomWalk
+impl core::marker::Sync for achart_sources::RandomWalk
+impl core::marker::Unpin for achart_sources::RandomWalk
+impl core::marker::UnsafeUnpin for achart_sources::RandomWalk
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sources::RandomWalk
+impl core::panic::unwind_safe::UnwindSafe for achart_sources::RandomWalk
+pub fn achart_sources::bars_schema() -> achart_core::schema::Schema

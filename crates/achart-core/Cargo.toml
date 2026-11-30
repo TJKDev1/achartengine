@@ -1,0 +1,19 @@
+[package]
+name = "achart-core"
+description = "Headless core of AChartEngine: data model, dataflow graph and draw-command output."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Float maths that gives the same bits on every platform (DESIGN §7), for scales and ticks.
+libm = { version = "0.2.16", default-features = false }

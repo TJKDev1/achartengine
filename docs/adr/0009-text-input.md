@@ -32,7 +32,7 @@ every frontend. The events are:
 While a field has focus, the plugin sends the host the field's and the caret's rectangles each
 time they move, and the host places the IME's candidate window there. The host does text shaping
 (DESIGN §4.2), so the plugin gets caret positions and hit-testing for its text from a host
-text-measure call and needs no font data. `ace-ui` wraps all of this in a `TextField` widget, so
+text-measure call and needs no font data. `achart-ui` wraps all of this in a `TextField` widget, so
 most plugin authors never see the events.
 
 ## Consequences
@@ -40,5 +40,5 @@ most plugin authors never see the events.
 - Text fields look the same on every frontend, and draw-list order holds.
 - The frontend has to drive the platform IME: `winit` does this on desktop.
 - The plugin ABI needs the text-measure call.
-- Selection, clipboard and undo are the plugin's job, or `ace-ui`'s. Clipboard access goes
+- Selection, clipboard and undo are the plugin's job, or `achart-ui`'s. Clipboard access goes
   through the `clipboard` permission (DESIGN §8).
