@@ -1,0 +1,19 @@
+[package]
+name = "achart-abi"
+description = "Wire format of the AChartEngine plugin ABI: the messages between the host and a plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-core = { path = "../achart-core", version = "0.0.0" }
+rmp = { version = "0.8.15", default-features = false }

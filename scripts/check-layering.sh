@@ -13,6 +13,7 @@ set -euo pipefail
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
   [achart-core]="achart-draw"
+  [achart-abi]="achart-core"
   [achart-host]="achart-core"
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-sources]="achart-core"
@@ -29,6 +30,7 @@ declare -A allowed=(
 engine_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
 declare -A forbidden=(
   [achart-core]="$engine_forbidden"
+  [achart-abi]="$engine_forbidden"
   [achart-host]="achart-host-wasmtime $engine_forbidden"
   [achart-sources]="$engine_forbidden"
   [achart-indicators]="$engine_forbidden"

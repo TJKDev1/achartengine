@@ -1,0 +1,105 @@
+pub mod achart_abi
+pub enum achart_abi::DecodeError
+pub achart_abi::DecodeError::InvalidDataset(achart_core::dataset::DatasetError)
+pub achart_abi::DecodeError::Malformed
+pub achart_abi::DecodeError::Malformed::at: usize
+pub achart_abi::DecodeError::Malformed::expected: &'static str
+pub achart_abi::DecodeError::TrailingBytes
+pub achart_abi::DecodeError::TrailingBytes::at: usize
+impl core::clone::Clone for achart_abi::DecodeError
+pub fn achart_abi::DecodeError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::DecodeError
+impl core::cmp::PartialEq for achart_abi::DecodeError
+pub fn achart_abi::DecodeError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::DecodeError
+impl core::fmt::Debug for achart_abi::DecodeError
+pub fn achart_abi::DecodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::DecodeError
+pub fn achart_abi::DecodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::DecodeError
+impl core::marker::Forget for achart_abi::DecodeError
+impl core::marker::Freeze for achart_abi::DecodeError
+impl core::marker::Move for achart_abi::DecodeError
+impl core::marker::Send for achart_abi::DecodeError
+impl core::marker::Sync for achart_abi::DecodeError
+impl core::marker::Unpin for achart_abi::DecodeError
+impl core::marker::UnsafeUnpin for achart_abi::DecodeError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::DecodeError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::DecodeError
+pub enum achart_abi::Request
+pub achart_abi::Request::Init
+pub achart_abi::Request::Init::abi_version: u32
+pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::Update
+pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
+pub achart_abi::Request::Update::now: achart_core::column::Timestamp
+pub achart_abi::Request::Update::starting_over: bool
+impl achart_abi::Request
+pub fn achart_abi::Request::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::Request::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::Request
+pub fn achart_abi::Request::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::Request
+pub fn achart_abi::Request::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::Request
+pub fn achart_abi::Request::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::Request
+impl core::marker::Forget for achart_abi::Request
+impl core::marker::Freeze for achart_abi::Request
+impl core::marker::Move for achart_abi::Request
+impl core::marker::Send for achart_abi::Request
+impl core::marker::Sync for achart_abi::Request
+impl core::marker::Unpin for achart_abi::Request
+impl core::marker::UnsafeUnpin for achart_abi::Request
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Request
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::Request
+pub enum achart_abi::Response
+pub achart_abi::Response::Changes(alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>)
+pub achart_abi::Response::Error(alloc::string::String)
+pub achart_abi::Response::Ports
+pub achart_abi::Response::Ports::inputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_abi::Response::Ports::outputs: alloc::vec::Vec<achart_core::schema::Schema>
+impl achart_abi::Response
+pub fn achart_abi::Response::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::Response::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::Response
+pub fn achart_abi::Response::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::Response
+pub fn achart_abi::Response::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::Response
+pub fn achart_abi::Response::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::Response
+impl core::marker::Forget for achart_abi::Response
+impl core::marker::Freeze for achart_abi::Response
+impl core::marker::Move for achart_abi::Response
+impl core::marker::Send for achart_abi::Response
+impl core::marker::Sync for achart_abi::Response
+impl core::marker::Unpin for achart_abi::Response
+impl core::marker::UnsafeUnpin for achart_abi::Response
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Response
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::Response
+pub struct achart_abi::TooLarge
+impl core::clone::Clone for achart_abi::TooLarge
+pub fn achart_abi::TooLarge::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::TooLarge
+impl core::cmp::PartialEq for achart_abi::TooLarge
+pub fn achart_abi::TooLarge::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::TooLarge
+impl core::fmt::Debug for achart_abi::TooLarge
+pub fn achart_abi::TooLarge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::TooLarge
+pub fn achart_abi::TooLarge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::TooLarge
+impl core::marker::StructuralPartialEq for achart_abi::TooLarge
+impl core::marker::Forget for achart_abi::TooLarge
+impl core::marker::Freeze for achart_abi::TooLarge
+impl core::marker::Move for achart_abi::TooLarge
+impl core::marker::Send for achart_abi::TooLarge
+impl core::marker::Sync for achart_abi::TooLarge
+impl core::marker::Unpin for achart_abi::TooLarge
+impl core::marker::UnsafeUnpin for achart_abi::TooLarge
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::TooLarge
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::TooLarge
+pub const achart_abi::ABI_VERSION: u32
+pub fn achart_abi::encode_init(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &[&[achart_core::change::Change]]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

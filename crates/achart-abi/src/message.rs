@@ -1,0 +1,245 @@
+//! The compute role's messages.
+
+use achart_core::{Change, Schema, Timestamp};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::data::{read_port_changes, read_schema, write_port_changes, write_schema};
+use crate::read::Reader;
+use crate::write::Writer;
+use crate::{DecodeError, TooLarge};
+
+/// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
+/// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
+pub const ABI_VERSION: u32 = 0;
+
+/// The tags of [`Request`]'s variants.
+const INIT: u64 = 0;
+const UPDATE: u64 = 1;
+
+/// The tags of [`Response`]'s variants.
+const PORTS: u64 = 0;
+const CHANGES: u64 = 1;
+const ERROR: u64 = 2;
+
+/// A message from the host to a plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    /// Sets the plugin up as a node with these settings. The first message a plugin gets.
+    Init {
+        /// The [`ABI_VERSION`] of the host.
+        abi_version: u32,
+        /// The node's settings, in the encoding the plugin chose (ADR 0008).
+        settings: Vec<u8>,
+    },
+    /// Asks the node to update, as [`Node::update`](achart_core::Node::update) does.
+    Update {
+        /// The step's time.
+        now: Timestamp,
+        /// Whether the node starts over, as [`Context::starting_over`](achart_core::Context)
+        /// says.
+        starting_over: bool,
+        /// The changes on each input port since the last update.
+        inputs: Vec<Vec<Change>>,
+    },
+}
+
+impl Request {
+    /// Encodes the request.
+    ///
+    /// # Errors
+    ///
+    /// [`TooLarge`] if a length doesn't fit in a `u32`.
+    pub fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        match self {
+            Self::Init {
+                abi_version,
+                settings,
+            } => encode_init_with(*abi_version, settings),
+            Self::Update {
+                now,
+                starting_over,
+                inputs,
+            } => encode_update_of(*now, *starting_over, inputs),
+        }
+    }
+
+    /// Decodes a request.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] if `bytes` isn't exactly one request.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let fields = reader.array("a request: an array")?;
+        let tag = reader.uint("a request's tag: 0 or 1")?;
+        let request = match (tag, fields) {
+            (INIT, 3) => Self::Init {
+                abi_version: read_abi_version(&mut reader)?,
+                settings: reader.bin("settings: a bin")?.to_vec(),
+            },
+            (UPDATE, 4) => Self::Update {
+                now: Timestamp(reader.int("a time: an integer")?),
+                starting_over: reader.bool("whether the node starts over: a bool")?,
+                inputs: read_port_changes(&mut reader)?,
+            },
+            _ => {
+                return Err(DecodeError::Malformed {
+                    expected: "a request: tag 0 or 1, with its fields",
+                    at: 0,
+                });
+            }
+        };
+        reader.end()?;
+        Ok(request)
+    }
+}
+
+/// Encodes an Init request with the current [`ABI_VERSION`], without copying the settings into a
+/// [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
+pub fn encode_init(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    encode_init_with(ABI_VERSION, settings)
+}
+
+fn encode_init_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(3);
+    writer.uint(INIT);
+    writer.uint(abi_version.into());
+    writer.bin_len(settings.len());
+    writer.raw(settings);
+    writer.finish()
+}
+
+/// Encodes an Update request from the changes the graph holds, without copying them into a
+/// [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if a length doesn't fit in a `u32`.
+pub fn encode_update(
+    now: Timestamp,
+    starting_over: bool,
+    inputs: &[&[Change]],
+) -> Result<Vec<u8>, TooLarge> {
+    encode_update_of(now, starting_over, inputs)
+}
+
+/// [`encode_update`] for changes held either way, borrowed or in a [`Request`].
+fn encode_update_of<C: AsRef<[Change]>>(
+    now: Timestamp,
+    starting_over: bool,
+    inputs: &[C],
+) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(4);
+    writer.uint(UPDATE);
+    writer.int(now.0);
+    writer.bool(starting_over);
+    write_port_changes(&mut writer, inputs);
+    writer.finish()
+}
+
+/// Reads an Init's version, which must fit in a `u32`.
+fn read_abi_version(reader: &mut Reader<'_>) -> Result<u32, DecodeError> {
+    let at = reader.at();
+    let version = reader.uint("an ABI version")?;
+    u32::try_from(version).map_err(|_overflow| DecodeError::Malformed {
+        expected: "an ABI version that fits in u32",
+        at,
+    })
+}
+
+/// A plugin's answer to a [`Request`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Response {
+    /// The node's ports, in answer to Init, as [`Node::inputs`](achart_core::Node::inputs) and
+    /// [`Node::outputs`](achart_core::Node::outputs) give them.
+    Ports {
+        /// What each input port needs.
+        inputs: Vec<Schema>,
+        /// What each output port gives.
+        outputs: Vec<Schema>,
+    },
+    /// The changes on each output port, in answer to Update.
+    Changes(Vec<Vec<Change>>),
+    /// Why the plugin couldn't do what the request asked.
+    Error(String),
+}
+
+impl Response {
+    /// Encodes the response.
+    ///
+    /// # Errors
+    ///
+    /// [`TooLarge`] if a length doesn't fit in a `u32`.
+    pub fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        let mut writer = Writer::new();
+        match self {
+            Self::Ports { inputs, outputs } => {
+                writer.array(3);
+                writer.uint(PORTS);
+                for schemas in [inputs, outputs] {
+                    writer.array(schemas.len());
+                    for schema in schemas {
+                        write_schema(&mut writer, schema);
+                    }
+                }
+            }
+            Self::Changes(outputs) => {
+                writer.array(2);
+                writer.uint(CHANGES);
+                write_port_changes(&mut writer, outputs);
+            }
+            Self::Error(message) => {
+                writer.array(2);
+                writer.uint(ERROR);
+                writer.str(message);
+            }
+        }
+        writer.finish()
+    }
+
+    /// Decodes a response.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] if `bytes` isn't exactly one response.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let fields = reader.array("a response: an array")?;
+        let tag = reader.uint("a response's tag: 0 to 2")?;
+        let response = match (tag, fields) {
+            (PORTS, 3) => Self::Ports {
+                inputs: read_schemas(&mut reader)?,
+                outputs: read_schemas(&mut reader)?,
+            },
+            (CHANGES, 2) => Self::Changes(read_port_changes(&mut reader)?),
+            (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
+            _ => {
+                return Err(DecodeError::Malformed {
+                    expected: "a response: tag 0 to 2, with its fields",
+                    at: 0,
+                });
+            }
+        };
+        reader.end()?;
+        Ok(response)
+    }
+}
+
+fn read_schemas(reader: &mut Reader<'_>) -> Result<Vec<Schema>, DecodeError> {
+    let len = reader.array("a list of schemas: an array")?;
+    let mut schemas = reader.vec_for(len);
+    for _ in 0..len {
+        schemas.push(read_schema(reader)?);
+    }
+    Ok(schemas)
+}
+
+#[cfg(test)]
+mod tests;

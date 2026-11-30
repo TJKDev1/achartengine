@@ -1,0 +1,205 @@
+use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
+use crate::DecodeError;
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, Timestamp,
+};
+use alloc::vec;
+use alloc::vec::Vec;
+
+fn closes(values: &[f64]) -> Dataset {
+    let times = (0..values.len())
+        .map(|row| Timestamp(i64::try_from(row).unwrap()))
+        .collect();
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(values.to_vec())),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+fn requests() -> [Request; 3] {
+    [
+        Request::Init {
+            abi_version: ABI_VERSION,
+            settings: vec![0x92, 0xa5, b'c', b'l', b'o', b's', b'e', 20],
+        },
+        Request::Update {
+            now: Timestamp(-60_000),
+            starting_over: true,
+            inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0]))], Vec::new()],
+        },
+        Request::Update {
+            now: Timestamp(i64::MAX),
+            starting_over: false,
+            inputs: Vec::new(),
+        },
+    ]
+}
+
+fn responses() -> [Response; 4] {
+    [
+        Response::Ports {
+            inputs: vec![Schema {
+                columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+                key: Some(ColumnType::Timestamp),
+            }],
+            outputs: vec![closes(&[]).schema(), closes(&[]).schema()],
+        },
+        Response::Changes(vec![
+            vec![
+                Change::Append(closes(&[3.0])),
+                Change::UpdateLast(closes(&[4.0])),
+            ],
+            Vec::new(),
+        ]),
+        Response::Changes(Vec::new()),
+        Response::Error("the period must be positive".into()),
+    ]
+}
+
+#[test]
+fn requests_and_responses_round_trip() {
+    for request in requests() {
+        assert_eq!(
+            Request::decode(&request.encode().unwrap()).unwrap(),
+            request
+        );
+    }
+    for response in responses() {
+        assert_eq!(
+            Response::decode(&response.encode().unwrap()).unwrap(),
+            response
+        );
+    }
+}
+
+#[test]
+fn the_borrowing_encoders_match_the_requests() {
+    let settings = [1, 2, 3];
+    let init = Request::Init {
+        abi_version: ABI_VERSION,
+        settings: settings.to_vec(),
+    };
+    assert_eq!(encode_init(&settings), init.encode());
+
+    let changes = [Change::Append(closes(&[5.0]))];
+    let update = Request::Update {
+        now: Timestamp(9),
+        starting_over: false,
+        inputs: vec![changes.to_vec(), Vec::new()],
+    };
+    assert_eq!(
+        encode_update(Timestamp(9), false, &[&changes, &[]]),
+        update.encode()
+    );
+}
+
+#[test]
+fn the_layout_is_fixed() {
+    let init = Request::Init {
+        abi_version: 7,
+        settings: vec![0xab],
+    };
+    assert_eq!(init.encode().unwrap(), [0x93, 0, 7, 0xc4, 1, 0xab]);
+    let update = Request::Update {
+        now: Timestamp(-1),
+        starting_over: true,
+        inputs: vec![Vec::new()],
+    };
+    assert_eq!(update.encode().unwrap(), [0x94, 1, 0xff, 0xc3, 0x91, 0x90]);
+    let error = Response::Error("no".into());
+    assert_eq!(error.encode().unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
+    let ports = Response::Ports {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    };
+    assert_eq!(ports.encode().unwrap(), [0x93, 0, 0x90, 0x90]);
+    let changes = Response::Changes(vec![Vec::new()]);
+    assert_eq!(changes.encode().unwrap(), [0x92, 1, 0x91, 0x90]);
+}
+
+#[test]
+fn unknown_messages_are_refused() {
+    let expected_request = "a request: tag 0 or 1, with its fields";
+    let expected_response = "a response: tag 0 to 2, with its fields";
+    for bytes in [
+        &[0x92, 2, 0][..], // tag 2
+        &[0x93, 1, 0, 0],  // an update of 3 fields
+        &[0x92, 0, 0],     // an init of 2 fields
+    ] {
+        assert!(
+            matches!(
+                Request::decode(bytes),
+                Err(DecodeError::Malformed { expected, .. }) if expected == expected_request
+            ),
+            "{bytes:x?}"
+        );
+    }
+    for bytes in [
+        &[0x92, 3, 0][..], // tag 3
+        &[0x93, 2, 0, 0],  // an error of 3 fields
+        &[0x92, 0, 0x90],  // ports of 2 fields
+    ] {
+        assert!(
+            matches!(
+                Response::decode(bytes),
+                Err(DecodeError::Malformed { expected, .. }) if expected == expected_response
+            ),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn bytes_after_a_message_are_refused() {
+    let mut bytes = Response::Error("no".into()).encode().unwrap();
+    bytes.push(0);
+    assert_eq!(
+        Response::decode(&bytes),
+        Err(DecodeError::TrailingBytes { at: 5 })
+    );
+    let mut bytes = requests()[0].encode().unwrap();
+    let at = bytes.len();
+    bytes.push(0);
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::TrailingBytes { at })
+    );
+}
+
+#[test]
+fn every_truncated_message_is_an_error() {
+    for request in requests() {
+        let bytes = request.encode().unwrap();
+        for len in 0..bytes.len() {
+            assert!(
+                Request::decode(bytes.get(..len).unwrap()).is_err(),
+                "{request:?}, {len} bytes"
+            );
+        }
+    }
+    for response in responses() {
+        let bytes = response.encode().unwrap();
+        for len in 0..bytes.len() {
+            assert!(
+                Response::decode(bytes.get(..len).unwrap()).is_err(),
+                "{response:?}, {len} bytes"
+            );
+        }
+    }
+}
+
+#[test]
+fn versions_past_u32_are_refused() {
+    let bytes = [0x93, 0, 0xcf, 0, 0, 0, 1, 0, 0, 0, 0, 0xc4, 0];
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "an ABI version that fits in u32",
+            at: 2,
+        })
+    );
+}

@@ -77,6 +77,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.4 Plugin host (`achart-host`)
 - Implements the plugin ABI ([ADR 0001](adr/0001-plugin-abi.md)), validates modules and enforces permissions.
+- The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so a plugin SDK can share the encoding without the host.
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
@@ -268,7 +269,8 @@ crates/
   achart-core/            data model, graph, scheduler, clock, scales, layout
   achart-draw/            draw-command types (shared by everyone)
   achart-ui/              optional widget library → draw commands
-  achart-host/            plugin host: ABI, permissions, I/O broker (no_std, builds for wasm32)
+  achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
+  achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
   achart-frontend-wgpu/   native renderer + input
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)

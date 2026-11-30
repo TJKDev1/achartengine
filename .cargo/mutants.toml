@@ -7,6 +7,9 @@ exclude_re = [
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
+  # `ignore_infallible` and `ignore_infallible_value` (achart-abi's `write.rs`) take results whose
+  # error can't exist, so their bodies do nothing.
+  'replace ignore_infallible(_value)? with \(\)',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
