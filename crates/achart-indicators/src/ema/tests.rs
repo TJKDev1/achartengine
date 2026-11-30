@@ -1,4 +1,4 @@
-use super::{Ema, first_changed_row};
+use super::Ema;
 use crate::test_support::{Probe, bars, closes, line, script};
 use achart_core::{Change, ConnectError, Dataset, Graph, NodeId, Timestamp};
 use alloc::boxed::Box;
@@ -171,67 +171,6 @@ fn it_resets_when_it_starts_over() {
         "rewiring the input makes it start over"
     );
     assert_eq!(graph.seen.borrow().len(), 2, "one reset per update");
-}
-
-#[test]
-fn first_changed_row_is_the_earliest_any_change_touches() {
-    let one = closes(&[1.0]);
-    let cases = [
-        ("no changes", vec![], Some(5)),
-        ("an append", vec![Change::Append(one.clone())], Some(5)),
-        (
-            "a new last row",
-            vec![Change::UpdateLast(one.clone())],
-            Some(4),
-        ),
-        (
-            "a revise",
-            vec![Change::Revise {
-                rows: 2..3,
-                with: one.clone(),
-            }],
-            Some(2),
-        ),
-        (
-            "two appends and an update",
-            vec![
-                Change::Append(one.clone()),
-                Change::Append(one.clone()),
-                Change::UpdateLast(one.clone()),
-            ],
-            Some(5),
-        ),
-        (
-            "a revise that removes rows, then an append",
-            vec![
-                Change::Revise {
-                    rows: 3..5,
-                    with: closes(&[]),
-                },
-                Change::Append(one.clone()),
-            ],
-            Some(3),
-        ),
-        (
-            "a revise that adds rows, then an update",
-            vec![
-                Change::Revise {
-                    rows: 5..5,
-                    with: closes(&[1.0, 2.0]),
-                },
-                Change::UpdateLast(one.clone()),
-            ],
-            Some(5),
-        ),
-        (
-            "a reset among other changes",
-            vec![Change::Append(one.clone()), Change::Reset(one)],
-            None,
-        ),
-    ];
-    for (case, changes, expected) in cases {
-        assert_eq!(first_changed_row(5, &changes), expected, "{case}");
-    }
 }
 
 #[test]

@@ -24,7 +24,7 @@ mod rng;
 mod scale;
 mod schema;
 
-pub use change::Change;
+pub use change::{Change, first_changed_row};
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};

@@ -61,9 +61,40 @@ impl Change {
     }
 }
 
+/// The first row that `changes` touched, for a dataset that had `len_before` rows before them,
+/// or `None` if one of them is a reset.
+///
+/// A node that updates incrementally recomputes from this row on, and keeps what it worked out
+/// for the rows before it. If no change touched a row, the result is `len_before`.
+///
+/// Each change leaves the rows before its own first row alone, so the earliest first row of any
+/// change is where the dataset starts to differ.
+#[must_use]
+pub fn first_changed_row(len_before: usize, changes: &[Change]) -> Option<usize> {
+    // The dataset's length after the changes so far.
+    let mut len = len_before;
+    // `len_before` until a change touches a row.
+    let mut first = len_before;
+    for change in changes {
+        match change {
+            Change::Reset(_) => return None,
+            Change::Append(rows) => {
+                first = first.min(len);
+                len += rows.row_count();
+            }
+            Change::UpdateLast(_) => first = first.min(len.saturating_sub(1)),
+            Change::Revise { rows, with } => {
+                first = first.min(rows.start);
+                len = len.saturating_sub(rows.len()) + with.row_count();
+            }
+        }
+    }
+    Some(first)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Change;
+    use super::{Change, first_changed_row};
     use crate::column::{Column, ColumnValues, Timestamp};
     use crate::dataset::{Dataset, EditError};
     use alloc::vec;
@@ -178,6 +209,67 @@ mod tests {
                 bars(&[(1, 1.0), (2, 2.0)]),
                 "{change:?}: unchanged"
             );
+        }
+    }
+
+    #[test]
+    fn first_changed_row_is_the_earliest_any_change_touches() {
+        let one = bars(&[(1, 1.0)]);
+        let cases = [
+            ("no changes", vec![], Some(5)),
+            ("an append", vec![Change::Append(one.clone())], Some(5)),
+            (
+                "a new last row",
+                vec![Change::UpdateLast(one.clone())],
+                Some(4),
+            ),
+            (
+                "a revise",
+                vec![Change::Revise {
+                    rows: 2..3,
+                    with: one.clone(),
+                }],
+                Some(2),
+            ),
+            (
+                "two appends and an update",
+                vec![
+                    Change::Append(one.clone()),
+                    Change::Append(one.clone()),
+                    Change::UpdateLast(one.clone()),
+                ],
+                Some(5),
+            ),
+            (
+                "a revise that removes rows, then an append",
+                vec![
+                    Change::Revise {
+                        rows: 3..5,
+                        with: bars(&[]),
+                    },
+                    Change::Append(one.clone()),
+                ],
+                Some(3),
+            ),
+            (
+                "a revise that adds rows, then an update",
+                vec![
+                    Change::Revise {
+                        rows: 5..5,
+                        with: bars(&[(1, 1.0), (2, 2.0)]),
+                    },
+                    Change::UpdateLast(one.clone()),
+                ],
+                Some(5),
+            ),
+            (
+                "a reset among other changes",
+                vec![Change::Append(one.clone()), Change::Reset(one)],
+                None,
+            ),
+        ];
+        for (case, changes, expected) in cases {
+            assert_eq!(first_changed_row(5, &changes), expected, "{case}");
         }
     }
 }

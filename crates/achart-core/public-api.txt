@@ -977,3 +977,4 @@ pub trait achart_core::Recompute: core::fmt::Debug
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::recompute(&mut self, &mut achart_core::Context<'_>, &[&achart_core::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::Dataset>, achart_core::NodeError>
+pub fn achart_core::first_changed_row(usize, &[achart_core::Change]) -> core::option::Option<usize>
