@@ -17,6 +17,7 @@ declare -A allowed=(
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-sources]="achart-core"
   [achart-indicators]="achart-core"
+  [achart-transforms]="achart-core"
   [achart-draw]=""
   [achart-series]="achart-core achart-draw"
   [achart-frontend-wgpu]="achart-draw"
@@ -31,6 +32,7 @@ declare -A forbidden=(
   [achart-host]="achart-host-wasmtime $engine_forbidden"
   [achart-sources]="$engine_forbidden"
   [achart-indicators]="$engine_forbidden"
+  [achart-transforms]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin

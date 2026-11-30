@@ -1,0 +1,21 @@
+pub mod achart_transforms
+pub struct achart_transforms::Resample
+impl achart_transforms::Resample
+pub fn achart_transforms::Resample::new(i64) -> core::option::Option<Self>
+impl achart_core::graph::Node for achart_transforms::Resample
+pub fn achart_transforms::Resample::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Resample::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Resample::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::Resample
+pub fn achart_transforms::Resample::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::Resample
+pub fn achart_transforms::Resample::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::Resample
+impl core::marker::Freeze for achart_transforms::Resample
+impl core::marker::Move for achart_transforms::Resample
+impl core::marker::Send for achart_transforms::Resample
+impl core::marker::Sync for achart_transforms::Resample
+impl core::marker::Unpin for achart_transforms::Resample
+impl core::marker::UnsafeUnpin for achart_transforms::Resample
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::Resample
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::Resample

@@ -1,6 +1,8 @@
 //! The exponential moving average, written as a [`Node`] that updates incrementally.
 
-use achart_core::{Change, Context, Dataset, Input, Node, NodeError, Schema, Timestamp};
+use achart_core::{
+    Change, Context, Dataset, Input, Node, NodeError, Schema, Timestamp, first_changed_row,
+};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -111,33 +113,6 @@ impl Node for Ema {
         };
         Ok(vec![vec![change]])
     }
-}
-
-/// The first row that `changes` touched, for an input that had `len_before` rows before them,
-/// or `None` if one of them is a reset.
-///
-/// Each change leaves the rows before its own first row alone, so the earliest first row of any
-/// change is where the input starts to differ.
-fn first_changed_row(len_before: usize, changes: &[Change]) -> Option<usize> {
-    // The input's length after the changes so far.
-    let mut len = len_before;
-    // `len_before` until a change touches a row.
-    let mut first = len_before;
-    for change in changes {
-        match change {
-            Change::Reset(_) => return None,
-            Change::Append(rows) => {
-                first = first.min(len);
-                len += rows.row_count();
-            }
-            Change::UpdateLast(_) => first = first.min(len.saturating_sub(1)),
-            Change::Revise { rows, with } => {
-                first = first.min(rows.start);
-                len = len.saturating_sub(rows.len()) + with.row_count();
-            }
-        }
-    }
-    Some(first)
 }
 
 #[cfg(test)]
