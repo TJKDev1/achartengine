@@ -4,6 +4,7 @@ use achart_core::{Dataset, LinearScale};
 use achart_draw::{Color, Command, Rect};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::rows::{f64_column, to_f32};
 use crate::{SeriesError, ValueScale};
@@ -34,10 +35,11 @@ impl Default for ProfileStyle {
 
 /// Draws a volume profile, such as the output of `achart_transforms::VolumeProfile`.
 ///
-/// `profile` needs `f64` columns `low`, `high` and `volume`, one row per row of prices. Each
-/// becomes a bar that spans its prices on `y` and runs from the pixel of volume 0 on `volume`
-/// to the pixel of its volume. A volume scale whose pixels run right to left draws the bars
-/// from the right, as a profile beside a price axis on the right usually is.
+/// `profile` needs `f64` columns `low`, `high` and `volume`, one dataset row per row of
+/// prices. Each dataset row becomes a bar that spans its prices on `y` and runs from the pixel
+/// of volume 0 on `volume_scale` to the pixel of its volume. If `volume_scale` runs from right
+/// to left, the bars grow leftward from the right edge, which suits a profile beside a
+/// right-hand price axis.
 ///
 /// Each bar is at least one pixel tall. A row whose prices or volume give a NaN or infinite
 /// pixel, or whose volume is 0, is left out. A `row_fraction` outside 0 to 1 is clamped to
@@ -49,29 +51,20 @@ impl Default for ProfileStyle {
 pub fn volume_profile(
     profile: &Dataset,
     y: &impl ValueScale,
-    volume: &LinearScale,
+    volume_scale: &LinearScale,
     style: ProfileStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let [lows, highs, volumes] = ["low", "high", "volume"].map(|name| f64_column(profile, name));
-    let (lows, highs, volumes) = (lows?, highs?, volumes?);
+    let lows = f64_column(profile, "low")?;
+    let highs = f64_column(profile, "high")?;
+    let volumes = f64_column(profile, "volume")?;
     let fraction = style.row_fraction.clamp(0.0, 1.0);
-    let zero = to_f32(volume.pixel_of(0.0));
     let rects: Vec<Rect> = lows
         .iter()
         .zip(highs)
         .zip(volumes)
         .filter(|&(_, &traded)| traded != 0.0)
-        .filter_map(|((&low, &high), &traded)| {
-            let [low, high] = [low, high].map(|price| to_f32(y.pixel_of(price)));
-            let end = to_f32(volume.pixel_of(traded));
-            let row = Rect {
-                x: zero.min(end),
-                y: low.min(high),
-                width: (end - zero).abs(),
-                height: (high - low).abs(),
-            };
-            is_finite(row).then(|| shrink_row(row, fraction))
-        })
+        .filter_map(|((&low, &high), &traded)| bar(low..high, traded, y, volume_scale))
+        .map(|row| shrink_row(row, fraction))
         .collect();
     if rects.is_empty() {
         return Ok(Vec::new());
@@ -82,6 +75,25 @@ pub fn volume_profile(
     }])
 }
 
+/// The bar for a row of `prices` where `traded` volume traded, filling the row's height, or
+/// `None` if a scale gives it a NaN or infinite pixel.
+fn bar(
+    prices: Range<f64>,
+    traded: f64,
+    y: &impl ValueScale,
+    volume_scale: &LinearScale,
+) -> Option<Rect> {
+    let [low_px, high_px] = [prices.start, prices.end].map(|price| to_f32(y.pixel_of(price)));
+    let [zero_px, end_px] = [0.0, traded].map(|volume| to_f32(volume_scale.pixel_of(volume)));
+    let row = Rect {
+        x: zero_px.min(end_px),
+        y: low_px.min(high_px),
+        width: (end_px - zero_px).abs(),
+        height: (high_px - low_px).abs(),
+    };
+    is_finite(row).then_some(row)
+}
+
 /// Whether every part of `rect` is a finite number.
 fn is_finite(rect: Rect) -> bool {
     [rect.x, rect.y, rect.width, rect.height]
@@ -89,7 +101,7 @@ fn is_finite(rect: Rect) -> bool {
         .all(|part| part.is_finite())
 }
 
-/// `row` made `fraction` as tall about its centre, but no less than one pixel.
+/// `row` shrunk to `fraction` of its height around its centre, but never under one pixel.
 fn shrink_row(row: Rect, fraction: f32) -> Rect {
     let height = (row.height * fraction).max(1.0);
     Rect {

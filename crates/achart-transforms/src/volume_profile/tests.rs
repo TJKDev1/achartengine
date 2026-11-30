@@ -1,4 +1,4 @@
-use super::{MAX_ROWS, VolumeProfile, ceil, floor};
+use super::{LARGEST_ROW, MAX_ROWS, VolumeProfile, ceil, floor};
 use crate::test_support::{Row, bars, script};
 use achart_core::{
     Change, ColumnValues, ConnectError, Dataset, Graph, Recompute, Recomputed, Rng, Timestamp,
@@ -9,9 +9,11 @@ use alloc::vec::Vec;
 
 /// What a profile with rows `row_size` tall makes of bars with these `(low, high, volume)`,
 /// or `None` if the graph reports an error.
-fn profile_of(row_size: f64, bars_lhv: &[(f64, f64, f64)]) -> Option<Dataset> {
+fn profile_of(row_size: f64, ranges: &[(f64, f64, f64)]) -> Option<Dataset> {
+    // A `Row` is (time, open, high, low, close, volume). The profile reads only the high, low
+    // and volume, so the open and close repeat the low and high.
     let rows: Vec<Row> = (0..)
-        .zip(bars_lhv)
+        .zip(ranges)
         .map(|(time, &(low, high, volume))| (time, low, high, low, high, volume))
         .collect();
     let mut graph = Graph::new();
@@ -112,6 +114,16 @@ fn rows_no_bar_reaches_have_no_volume() {
 }
 
 #[test]
+fn a_bar_with_no_volume_still_widens_the_profile() {
+    let profile = profile_of(1.0, &[(0.5, 0.5, 2.0), (1.5, 1.5, 0.0)]).unwrap();
+    assert_eq!(
+        rows(&profile),
+        [(0.0, 1.0, 2.0), (1.0, 2.0, 0.0)],
+        "the rows reach the bar that traded nothing"
+    );
+}
+
+#[test]
 fn negative_prices_have_rows_too() {
     let profile = profile_of(1.0, &[(-1.5, -0.5, 2.0)]).unwrap();
     assert_eq!(
@@ -138,6 +150,8 @@ fn bars_it_cant_place_are_left_out() {
         (1.0, f64::INFINITY, 1.0),
         (1.0, 2.0, f64::NAN),
         (2.0, 1.0, 1.0),
+        (1.0, 2.0, -1.0),
+        (1e300, 1e300, 1.0),
     ];
     for bar in bad {
         let profile = profile_of(1.0, &[bar, (5.5, 5.5, 3.0)]).unwrap();
@@ -180,15 +194,10 @@ fn too_many_rows_is_an_error() {
         profile_of(1.0, &[(0.0, last_row + 0.5, 1.0)]).is_none(),
         "one row more"
     );
-    assert!(
-        profile_of(1.0, &[(1e300, 1e300, 1.0)]).is_none(),
-        "a price whose row number doesn't fit in an i64"
-    );
 }
 
 #[test]
 fn rounding_to_whole_numbers() {
-    let largest = 9_007_199_254_740_992.0;
     let cases = [
         (2.5, Some(2), Some(3)),
         (-2.5, Some(-3), Some(-2)),
@@ -196,12 +205,12 @@ fn rounding_to_whole_numbers() {
         (-2.0, Some(-2), Some(-2)),
         (0.0, Some(0), Some(0)),
         (
-            largest,
+            LARGEST_ROW,
             Some(9_007_199_254_740_992),
             Some(9_007_199_254_740_992),
         ),
-        (largest * 2.0, None, None),
-        (-largest * 2.0, None, None),
+        (LARGEST_ROW * 2.0, None, None),
+        (-LARGEST_ROW * 2.0, None, None),
         (f64::NAN, None, None),
     ];
     for (x, down, up) in cases {

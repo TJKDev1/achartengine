@@ -17,8 +17,12 @@ use alloc::vec::Vec;
 /// The input needs a time key and `f64` columns `high`, `low` and `volume`. The output is keyed
 /// by price instead of time: `low` is where a row starts, `high` where it ends, and `volume` is
 /// the volume traded in it. The rows run from the lowest low to the highest high, evenly
-/// spaced, with a volume of 0 where no bar reached. Bars with a NaN or infinite price or volume,
-/// or a high below their low, are left out.
+/// spaced, with a volume of 0 where no bar reached.
+///
+/// Bars it can't place are left out, so one bad bar from a feed doesn't stop the profile: a NaN
+/// or infinite price or volume, a negative volume, a high below the low, or a price more than
+/// 2^53 rows from 0. An update fails if the rows from the lowest low to the highest high would
+/// number more than 10,000, which means the row size is too small for the prices.
 ///
 /// It works the profile out from every bar on each update, at a cost of one step per bar and
 /// row it covers. Wrap it in a [`Recomputed`](achart_core::Recomputed) to add it to a graph,
@@ -47,37 +51,31 @@ impl VolumeProfile {
     }
 
     /// The bar `(low, high, volume)` as the rows it covers, or `None` if it is left out.
-    ///
-    /// # Errors
-    ///
-    /// When a price is so far from 0 that its row number doesn't fit in an `i64`.
-    fn rows_of(&self, low: f64, high: f64, volume: f64) -> Result<Option<BarRows>, NodeError> {
-        if !(low.is_finite() && high.is_finite() && volume.is_finite()) || high < low {
-            return Ok(None);
+    fn rows_of(&self, low: f64, high: f64, volume: f64) -> Option<BarRows> {
+        let placeable = low.is_finite() && high.is_finite() && volume.is_finite();
+        if !placeable || high < low || volume < 0.0 {
+            return None;
         }
-        let first = self.row_number(low, floor)?;
-        // A high on the line between two rows ends the bar in the row below the line. Division
-        // can round a high just above its low onto the line below the low, so `max` keeps the
-        // last row from coming before the first.
-        let last = self.row_number(high, ceil)?.saturating_sub(1).max(first);
-        Ok(Some(BarRows {
+        let first = self.price_in_rows(low, floor)?;
+        // A high exactly on a line ends in the row under that line, hence the `- 1`. Dividing by
+        // `row_size` can round a high that is barely above its low down past the low's line,
+        // which would put `last` before `first`, so `max` holds it at `first`.
+        let last = self.price_in_rows(high, ceil)?.saturating_sub(1).max(first);
+        Some(BarRows {
             first,
             last,
             low,
             high,
             volume,
-        }))
+        })
     }
 
-    /// The number of the row holding `price`, counting the row from 0 to `row_size` as row 0.
-    /// `round` rounds the price in rows to a whole number, so `floor` gives the row holding it.
-    fn row_number(&self, price: f64, round: fn(f64) -> Option<i64>) -> Result<i64, NodeError> {
-        round(price / self.row_size).ok_or_else(|| NodeError {
-            message: format!(
-                "the price {price} is too far from 0 for rows {} tall",
-                self.row_size
-            ),
-        })
+    /// `price` measured in rows from 0, rounded to a whole number by `round`.
+    ///
+    /// Row 0 runs from 0 to `row_size`. `floor` gives the row holding `price`, and `ceil` the
+    /// line at the top of that row.
+    fn price_in_rows(&self, price: f64, round: fn(f64) -> Option<i64>) -> Option<i64> {
+        round(price / self.row_size)
     }
 
     /// Where row `row` starts.
@@ -86,7 +84,7 @@ impl VolumeProfile {
     }
 
     /// The volume of every row from `first` to `last` that `bars` reach.
-    fn volumes(&self, bars: &[BarRows], first: i64, last: i64) -> Result<Vec<f64>, NodeError> {
+    fn row_volumes(&self, bars: &[BarRows], first: i64, last: i64) -> Result<Vec<f64>, NodeError> {
         let count = row_count(first, last).ok_or_else(|| NodeError {
             message: format!(
                 "rows {} tall split the prices from {} to {} into more than {MAX_ROWS} rows",
@@ -111,6 +109,7 @@ impl VolumeProfile {
     fn shares(&self, bar: &BarRows) -> impl Iterator<Item = (i64, f64)> {
         let range = bar.high - bar.low;
         (bar.first..=bar.last).map(move |row| {
+            // A bar inside one row may have no range to divide by.
             if bar.first == bar.last {
                 return (row, bar.volume);
             }
@@ -123,6 +122,7 @@ impl VolumeProfile {
 
     /// The output dataset: one row per entry of `volumes`, the first being row `first`.
     fn output(&self, first: i64, volumes: Vec<f64>) -> Result<Dataset, NodeError> {
+        // The names and order must match `COLUMNS`, and the first is the key.
         let rows = (first..).take(volumes.len());
         let lows = rows.clone().map(|row| self.row_start(row)).collect();
         let highs = rows.map(|row| self.row_start(row + 1)).collect();
@@ -143,7 +143,7 @@ impl VolumeProfile {
 impl Recompute for VolumeProfile {
     fn inputs(&self) -> Vec<Schema> {
         vec![Schema {
-            columns: ["high", "low", "volume"]
+            columns: COLUMNS
                 .map(|name| ColumnSpec::new(name, ColumnType::F64))
                 .to_vec(),
             key: Some(ColumnType::Timestamp),
@@ -152,7 +152,7 @@ impl Recompute for VolumeProfile {
 
     fn outputs(&self) -> Vec<Schema> {
         vec![Schema {
-            columns: OUTPUT_COLUMNS
+            columns: COLUMNS
                 .map(|name| ColumnSpec::new(name, ColumnType::F64))
                 .to_vec(),
             key: Some(ColumnType::F64),
@@ -169,19 +169,21 @@ impl Recompute for VolumeProfile {
                 message: format!("a volume profile has one input, got {}", inputs.len()),
             });
         };
-        let [lows, highs, volumes] = ["low", "high", "volume"].map(|name| f64_column(input, name));
-        let (lows, highs, volumes) = (lows?, highs?, volumes?);
+        let lows = f64_column(input, "low")?;
+        let highs = f64_column(input, "high")?;
+        let volumes = f64_column(input, "volume")?;
         let mut bars = Vec::new();
         for ((&low, &high), &volume) in lows.iter().zip(highs).zip(volumes) {
-            bars.extend(self.rows_of(low, high, volume)?);
+            // `rows_of` gives `None` for a bar that is left out, so `extend` adds nothing for it.
+            bars.extend(self.rows_of(low, high, volume));
         }
         let first = bars.iter().map(|bar| bar.first).min();
         let last = bars.iter().map(|bar| bar.last).max();
         let (Some(first), Some(last)) = (first, last) else {
             return Ok(vec![self.output(0, Vec::new())?]);
         };
-        let volumes = self.volumes(&bars, first, last)?;
-        Ok(vec![self.output(first, volumes)?])
+        let row_volumes = self.row_volumes(&bars, first, last)?;
+        Ok(vec![self.output(first, row_volumes)?])
     }
 }
 
@@ -190,8 +192,8 @@ impl Recompute for VolumeProfile {
 /// would otherwise allocate without limit.
 const MAX_ROWS: usize = 10_000;
 
-/// The output's columns, in order. The first is the key.
-const OUTPUT_COLUMNS: [&str; 3] = ["low", "high", "volume"];
+/// The columns the input needs, and the columns of the output in order, whose first is its key.
+const COLUMNS: [&str; 3] = ["low", "high", "volume"];
 
 /// One bar of the input as the rows it covers.
 #[derive(Clone, Copy, Debug)]
@@ -231,12 +233,10 @@ fn f64_column<'a>(input: &'a Dataset, name: &str) -> Result<&'a [f64], NodeError
     }
 }
 
-/// Every whole number up to 2^53 in size is an `f64`, so row numbers this size and below
-/// convert both ways exactly.
-const LARGEST_ROW: f64 = 9_007_199_254_740_992.0;
+/// The largest row number that converts to `f64` and back exactly (2^53).
+pub(crate) const LARGEST_ROW: f64 = 9_007_199_254_740_992.0;
 
-/// `x` rounded down to a whole number, or `None` if it is NaN or more than [`LARGEST_ROW`] in
-/// size.
+/// `x` rounded down to a whole number, or `None` if it is NaN or beyond ±[`LARGEST_ROW`].
 ///
 /// The crate is `no_std`, where `f64::floor` isn't available, so this rounds with casts.
 #[expect(
@@ -261,6 +261,7 @@ fn ceil(x: f64) -> Option<i64> {
     floor(-x).map(|row| -row)
 }
 
+/// A row number as an `f64`, exact within ±[`LARGEST_ROW`].
 #[expect(
     clippy::cast_precision_loss,
     reason = "row numbers come from `floor`, which keeps them within ±2^53, where f64 is exact"

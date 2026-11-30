@@ -32,6 +32,9 @@ const PROFILE_WIDTH: f64 = 0.3;
 const BACKGROUND: Color = Color::rgb(19, 23, 34);
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
+/// Where the title starts, in the top margin and in line with the chart's left edge.
+const TITLE_LEFT: f32 = 24.0;
+const TITLE_BASELINE: f32 = 17.0;
 /// The title above the chart, in pixels per em.
 const TITLE_SIZE: f32 = 14.0;
 const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
@@ -81,7 +84,8 @@ impl Chart {
 
     /// The draw list for a window of `size`: every bar fits across, every price from top to
     /// bottom, and the profile's longest bar reaches [`PROFILE_WIDTH`] of the way in from the
-    /// right. A window too small for the margins gets an empty list.
+    /// right. A window too small for the margins, or a profile with no volume, gets an empty
+    /// list.
     fn draw_list(&self, size: PhysicalSize<u32>) -> Result<Vec<Command>, Failure> {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
@@ -102,9 +106,12 @@ impl Chart {
         )?;
         let y = LinearScale::new(self.prices()?, Span::new(height - MARGIN, MARGIN))?;
         // Volume 0 at the right edge, and the most traded row PROFILE_WIDTH of the way left.
-        let most = max(column(&self.profile, "volume")?);
+        let peak_volume = largest(column(&self.profile, "volume")?);
+        if !(peak_volume.is_finite() && peak_volume > 0.0) {
+            return Ok(Vec::new());
+        }
         let volume = LinearScale::new(
-            Span::new(0.0, most),
+            Span::new(0.0, peak_volume),
             Span::new(right, right - PROFILE_WIDTH * (right - left)),
         )?;
         let mut commands = volume_profile(&self.profile, &y, &volume, ProfileStyle::default())?;
@@ -124,9 +131,9 @@ impl Chart {
             .map(|(_, &low)| low)
             .ok_or("no profile")?;
         Ok(Command::Text {
-            origin: Point::new(24.0, 17.0),
+            origin: Point::new(TITLE_LEFT, TITLE_BASELINE),
             content: format!(
-                "Random walk, volume profile in rows of {ROW_SIZE}    most traded {busiest:.2} to {:.2}",
+                "Volume profile, rows of {ROW_SIZE}    most traded {busiest:.2} to {:.2}",
                 busiest + ROW_SIZE
             ),
             size: TITLE_SIZE,
@@ -136,11 +143,8 @@ impl Chart {
 
     /// The lowest low to the highest high.
     fn prices(&self) -> Result<Span, Failure> {
-        let low = column(&self.bars, "low")?
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        Ok(Span::new(low, max(column(&self.bars, "high")?)))
+        let low = smallest(column(&self.bars, "low")?);
+        Ok(Span::new(low, largest(column(&self.bars, "high")?)))
     }
 }
 
@@ -153,8 +157,13 @@ fn column<'a>(dataset: &'a Dataset, name: &str) -> Result<&'a [f64], Failure> {
 }
 
 /// The largest of `values`, or negative infinity if there are none.
-fn max(values: &[f64]) -> f64 {
+fn largest(values: &[f64]) -> f64 {
     values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// The smallest of `values`, or infinity if there are none.
+fn smallest(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::INFINITY, f64::min)
 }
 
 /// A window and the renderer drawing into it.
