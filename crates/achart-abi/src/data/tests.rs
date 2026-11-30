@@ -198,24 +198,24 @@ fn malformed_columns_are_refused() {
         (
             one_column(0, &[0xc4, 7, 0, 0, 0, 0, 0, 0, 0]),
             "a column: a bin of 8 bytes a row",
-            15,
+            6,
         ),
         (
             one_column(4, &[0xc4, 1, 2]),
             "a bool column: a bin of bytes 0 or 1",
-            9,
+            6,
         ),
         (
             one_column(3, &[0x92, 0x91, 0xa1, b'a', 0xc4, 4, 1, 0, 0, 0]),
             "a str column's codes: each below the dictionary's length",
-            16,
+            10,
         ),
         (
             one_column(3, &[0x92, 0x90, 0xc4, 3, 0, 0, 0]),
             "a str column's codes: a bin of 4 bytes a row",
-            13,
+            8,
         ),
-        (one_column(5, &[]), "a column type: 0 to 4", 6),
+        (one_column(5, &[]), "a column type: 0 to 4", 5),
         (
             vec![0x92, 0x91, 0x92, 0xa1, b'x', 0],
             "a column: an array of 3 fields",

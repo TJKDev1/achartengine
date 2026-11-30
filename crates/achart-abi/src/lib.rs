@@ -35,7 +35,8 @@
 //! column is `[[string, ...] dictionary, codes: bin]`, with a little-endian `u32` code a row.
 //!
 //! Decoding reads bytes the other side wrote, so it checks everything and returns an error
-//! instead of panicking or allocating more than the input could hold. It also turns every NaN
+//! instead of panicking, and never reserves room for values the input claims but lacks. It
+//! also turns every NaN
 //! into the same NaN, so plugins can't make runs differ through NaN bit patterns (ADR 0005).
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).

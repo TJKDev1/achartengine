@@ -191,7 +191,7 @@ fn versions_past_u32_are_refused() {
         Request::decode(&bytes),
         Err(DecodeError::Malformed {
             expected: "an ABI version that fits in u32",
-            at: 11,
+            at: 2,
         })
     );
 }

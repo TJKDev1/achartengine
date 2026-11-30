@@ -7,8 +7,6 @@ exclude_re = [
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
-  # The ABI reader only uses `capacity` to size a `Vec` up front, which no test can observe.
-  "Reader<'a>::capacity",
   # `unfailing` and `written` take results whose error can't exist, so their bodies do nothing.
   'replace (unfailing|written) with \(\)',
 ]

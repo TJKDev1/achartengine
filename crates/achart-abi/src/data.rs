@@ -26,7 +26,7 @@ pub(crate) fn write_schema(writer: &mut Writer, schema: &Schema) {
 pub(crate) fn read_schema(reader: &mut Reader<'_>) -> Result<Schema, DecodeError> {
     reader.fields(2, "a schema: an array of 2 fields")?;
     let len = reader.array("a schema's columns: an array")?;
-    let mut columns = Vec::with_capacity(reader.capacity(len));
+    let mut columns = reader.vec(len);
     for _ in 0..len {
         reader.fields(2, "a column spec: an array of 2 fields")?;
         let name = reader.str("a column name: a str")?;
@@ -58,7 +58,7 @@ pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
 pub(crate) fn read_dataset(reader: &mut Reader<'_>) -> Result<Dataset, DecodeError> {
     reader.fields(2, "a dataset: an array of 2 fields")?;
     let len = reader.array("a dataset's columns: an array")?;
-    let mut columns = Vec::with_capacity(reader.capacity(len));
+    let mut columns = reader.vec(len);
     for _ in 0..len {
         reader.fields(3, "a column: an array of 3 fields")?;
         let name = reader.str("a column name: a str")?;
@@ -94,8 +94,9 @@ pub(crate) fn write_changes(writer: &mut Writer, changes: &[Change]) {
 
 pub(crate) fn read_changes(reader: &mut Reader<'_>) -> Result<Vec<Change>, DecodeError> {
     let len = reader.array("a list of changes: an array")?;
-    let mut changes = Vec::with_capacity(reader.capacity(len));
+    let mut changes = reader.vec(len);
     for _ in 0..len {
+        let at = reader.at();
         let fields = reader.array("a change: an array")?;
         let tag = reader.uint("a change's tag: 0 to 3")?;
         let change = match (tag, fields) {
@@ -104,9 +105,13 @@ pub(crate) fn read_changes(reader: &mut Reader<'_>) -> Result<Vec<Change>, Decod
             (2, 2) => Change::UpdateLast(read_dataset(reader)?),
             (3, 4) => {
                 let start = read_row(reader)?;
+                let end_at = reader.at();
                 let end = read_row(reader)?;
                 if start > end {
-                    return Err(reader.malformed("a revise's end: at least its start"));
+                    return Err(DecodeError::Malformed {
+                        expected: "a revise's end: at least its start",
+                        at: end_at,
+                    });
                 }
                 let with = read_dataset(reader)?;
                 Change::Revise {
@@ -114,7 +119,12 @@ pub(crate) fn read_changes(reader: &mut Reader<'_>) -> Result<Vec<Change>, Decod
                     with,
                 }
             }
-            _ => return Err(reader.malformed("a change: tag 0 to 3, with its fields")),
+            _ => {
+                return Err(DecodeError::Malformed {
+                    expected: "a change: tag 0 to 3, with its fields",
+                    at,
+                });
+            }
         };
         changes.push(change);
     }
@@ -134,8 +144,12 @@ fn row_number(row: usize) -> u64 {
 }
 
 fn read_row(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
+    let at = reader.at();
     let row = reader.uint("a row number")?;
-    usize::try_from(row).map_err(|_overflow| reader.malformed("a row number that fits in usize"))
+    usize::try_from(row).map_err(|_overflow| DecodeError::Malformed {
+        expected: "a row number that fits in usize",
+        at,
+    })
 }
 
 /// The same tags as the dataset hash in `achart-core`.
@@ -150,13 +164,18 @@ fn type_tag(column_type: ColumnType) -> u8 {
 }
 
 fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
-    match reader.uint("a column type: 0 to 4")? {
+    const EXPECTED: &str = "a column type: 0 to 4";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
         0 => Ok(ColumnType::F64),
         1 => Ok(ColumnType::I64),
         2 => Ok(ColumnType::Timestamp),
         3 => Ok(ColumnType::Str),
         4 => Ok(ColumnType::Bool),
-        _ => Err(reader.malformed("a column type: 0 to 4")),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
     }
 }
 
@@ -212,7 +231,9 @@ fn read_values(
                 .collect(),
         ),
         ColumnType::Bool => {
-            let bytes = reader.bin("a bool column: a bin of bytes 0 or 1")?;
+            const EXPECTED: &str = "a bool column: a bin of bytes 0 or 1";
+            let at = reader.at();
+            let bytes = reader.bin(EXPECTED)?;
             let values = bytes.iter().map(|&byte| match byte {
                 0 => Some(false),
                 1 => Some(true),
@@ -221,7 +242,10 @@ fn read_values(
             ColumnValues::Bool(
                 values
                     .collect::<Option<_>>()
-                    .ok_or_else(|| reader.malformed("a bool column: a bin of bytes 0 or 1"))?,
+                    .ok_or(DecodeError::Malformed {
+                        expected: EXPECTED,
+                        at,
+                    })?,
             )
         }
         ColumnType::Str => ColumnValues::Str(read_strs(reader)?),
@@ -233,12 +257,16 @@ fn read_words<'a>(
     reader: &mut Reader<'a>,
 ) -> Result<impl Iterator<Item = [u8; 8]> + use<'a>, DecodeError> {
     const EXPECTED: &str = "a column: a bin of 8 bytes a row";
+    let at = reader.at();
     let bytes = reader.bin(EXPECTED)?;
     let (words, rest) = bytes.as_chunks::<8>();
     if rest.is_empty() {
         Ok(words.iter().copied())
     } else {
-        Err(reader.malformed(EXPECTED))
+        Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        })
     }
 }
 
@@ -247,15 +275,20 @@ fn read_strs(reader: &mut Reader<'_>) -> Result<StrValues, DecodeError> {
     const CODE: &str = "a str column's codes: each below the dictionary's length";
     reader.fields(2, "a str column: an array of 2 fields")?;
     let len = reader.array("a str column's dictionary: an array")?;
-    let mut dictionary: Vec<&str> = Vec::with_capacity(reader.capacity(len));
+    let mut dictionary: Vec<&str> = reader.vec(len);
     for _ in 0..len {
         dictionary.push(reader.str("a dictionary entry: a str")?);
     }
+    let at = reader.at();
     let bytes = reader.bin(CODES)?;
     let (codes, rest) = bytes.as_chunks::<4>();
     if !rest.is_empty() {
-        return Err(reader.malformed(CODES));
+        return Err(DecodeError::Malformed {
+            expected: CODES,
+            at,
+        });
     }
+    let bad_code = DecodeError::Malformed { expected: CODE, at };
     let strs = codes
         .iter()
         .map(|&code| {
@@ -263,10 +296,10 @@ fn read_strs(reader: &mut Reader<'_>) -> Result<StrValues, DecodeError> {
             dictionary.get(index).copied()
         })
         .collect::<Option<Vec<&str>>>()
-        .ok_or_else(|| reader.malformed(CODE))?;
+        .ok_or_else(|| bad_code.clone())?;
     // Re-encoding drops dictionary entries no row uses, and can't fail: there are no more
     // distinct strings than the u32 codes could tell apart.
-    StrValues::from_strs(strs).ok_or_else(|| reader.malformed(CODE))
+    StrValues::from_strs(strs).ok_or(bad_code)
 }
 
 /// Every NaN as the same NaN (ADR 0005).

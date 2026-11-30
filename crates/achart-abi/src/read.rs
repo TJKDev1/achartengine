@@ -1,5 +1,6 @@
 //! Reads MessagePack values from bytes the other side of the ABI wrote.
 
+use alloc::vec::Vec;
 use rmp::decode::{self, Bytes};
 
 use crate::DecodeError;
@@ -39,16 +40,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The capacity to reserve for `len` values: never more than the bytes left, since each
-    /// value takes at least one. A message can't make the reader allocate more than it holds.
-    pub(crate) fn capacity(&self, len: usize) -> usize {
-        len.min(self.bytes.len())
+    /// The offset of the next byte from the start of the message. Taken before reading a value,
+    /// it lets an error found later point at the value's start.
+    pub(crate) fn at(&self) -> usize {
+        self.total - self.bytes.len()
+    }
+
+    /// An empty `Vec` with room for up to `len` values, but never more bytes of room than the
+    /// message has left: a length the message claims can't make the reader allocate more
+    /// than the message holds.
+    pub(crate) fn vec<T>(&self, len: usize) -> Vec<T> {
+        Vec::with_capacity(len.min(self.bytes.len() / size_of::<T>().max(1)))
     }
 
     /// An array's length.
     pub(crate) fn array(&mut self, expected: &'static str) -> Result<usize, DecodeError> {
+        let at = self.at();
         let len = self.rmp(expected, decode::read_array_len)?;
-        usize::try_from(len).map_err(|_overflow| self.malformed(expected))
+        usize::try_from(len).map_err(|_overflow| DecodeError::Malformed { expected, at })
     }
 
     /// An array of exactly `len` fields.
@@ -87,26 +96,26 @@ impl<'a> Reader<'a> {
     pub(crate) fn str(&mut self, expected: &'static str) -> Result<&'a str, DecodeError> {
         let at = self.at();
         let len = self.rmp(expected, decode::read_str_len)?;
-        let bytes = self.take(len, expected)?;
+        let bytes = self.take(len, expected, at)?;
         core::str::from_utf8(bytes).map_err(|_not_utf8| DecodeError::Malformed { expected, at })
     }
 
     pub(crate) fn bin(&mut self, expected: &'static str) -> Result<&'a [u8], DecodeError> {
+        let at = self.at();
         let len = self.rmp(expected, decode::read_bin_len)?;
-        self.take(len, expected)
+        self.take(len, expected, at)
     }
 
-    /// The offset of the next byte from the start of the message.
-    fn at(&self) -> usize {
-        self.total - self.bytes.len()
-    }
-
-    fn take(&mut self, len: u32, expected: &'static str) -> Result<&'a [u8], DecodeError> {
-        let len = usize::try_from(len).map_err(|_overflow| self.malformed(expected))?;
-        let (taken, rest) = self
-            .bytes
-            .split_at_checked(len)
-            .ok_or_else(|| self.malformed(expected))?;
+    /// Takes the `len` bytes of the `str` or `bin` that starts at `at`.
+    fn take(
+        &mut self,
+        len: u32,
+        expected: &'static str,
+        at: usize,
+    ) -> Result<&'a [u8], DecodeError> {
+        let malformed = DecodeError::Malformed { expected, at };
+        let len = usize::try_from(len).map_err(|_overflow| malformed.clone())?;
+        let (taken, rest) = self.bytes.split_at_checked(len).ok_or(malformed)?;
         self.bytes = rest;
         Ok(taken)
     }
@@ -123,3 +132,6 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 }
+
+#[cfg(test)]
+mod tests;

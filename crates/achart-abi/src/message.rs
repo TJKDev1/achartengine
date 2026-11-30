@@ -69,10 +69,15 @@ impl Request {
         let tag = reader.uint("a request's tag: 0 or 1")?;
         let request = match (tag, fields) {
             (0, 3) => {
+                let at = reader.at();
                 let version = reader.uint("an ABI version")?;
                 Self::Init {
-                    abi_version: u32::try_from(version)
-                        .map_err(|_overflow| reader.malformed("an ABI version that fits in u32"))?,
+                    abi_version: u32::try_from(version).map_err(|_overflow| {
+                        DecodeError::Malformed {
+                            expected: "an ABI version that fits in u32",
+                            at,
+                        }
+                    })?,
                     settings: reader.bin("settings: a bin")?.to_vec(),
                 }
             }
@@ -80,7 +85,7 @@ impl Request {
                 let now = Timestamp(reader.int("a time: an integer")?);
                 let starting_over = reader.bool("whether the node starts over: a bool")?;
                 let len = reader.array("the changes per input: an array")?;
-                let mut inputs = Vec::with_capacity(reader.capacity(len));
+                let mut inputs = reader.vec(len);
                 for _ in 0..len {
                     inputs.push(read_changes(&mut reader)?);
                 }
@@ -90,7 +95,12 @@ impl Request {
                     inputs,
                 }
             }
-            _ => return Err(reader.malformed("a request: tag 0 or 1, with its fields")),
+            _ => {
+                return Err(DecodeError::Malformed {
+                    expected: "a request: tag 0 or 1, with its fields",
+                    at: 0,
+                });
+            }
         };
         reader.end()?;
         Ok(request)
@@ -210,14 +220,19 @@ impl Response {
             }
             (1, 2) => {
                 let len = reader.array("the changes per output: an array")?;
-                let mut outputs = Vec::with_capacity(reader.capacity(len));
+                let mut outputs = reader.vec(len);
                 for _ in 0..len {
                     outputs.push(read_changes(&mut reader)?);
                 }
                 Self::Changes(outputs)
             }
             (2, 2) => Self::Error(reader.str("an error message: a str")?.into()),
-            _ => return Err(reader.malformed("a response: tag 0 to 2, with its fields")),
+            _ => {
+                return Err(DecodeError::Malformed {
+                    expected: "a response: tag 0 to 2, with its fields",
+                    at: 0,
+                });
+            }
         };
         reader.end()?;
         Ok(response)
@@ -226,7 +241,7 @@ impl Response {
 
 fn read_schemas(reader: &mut Reader<'_>) -> Result<Vec<Schema>, DecodeError> {
     let len = reader.array("a list of schemas: an array")?;
-    let mut schemas = Vec::with_capacity(reader.capacity(len));
+    let mut schemas = reader.vec(len);
     for _ in 0..len {
         schemas.push(read_schema(reader)?);
     }
