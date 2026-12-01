@@ -43,7 +43,7 @@ pub enum HostRequest<'a> {
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LogLevel {
     /// Something failed.
     Error,
@@ -83,7 +83,7 @@ impl LogLevel {
     }
 }
 
-impl HostRequest<'_> {
+impl<'a> HostRequest<'a> {
     /// Encodes the request.
     ///
     /// # Errors
@@ -101,9 +101,7 @@ impl HostRequest<'_> {
         }
         writer.finish()
     }
-}
 
-impl<'a> HostRequest<'a> {
     /// Decodes a request. The host gets these bytes from a plugin, so an unknown call or a
     /// malformed one is an error here, which the host answers with [`HostResponse::Error`].
     ///

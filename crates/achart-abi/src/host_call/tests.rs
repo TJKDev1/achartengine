@@ -71,12 +71,6 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
-fn levels_are_ordered_by_how_much_they_matter() {
-    assert!(LogLevel::Error < LogLevel::Warn, "error comes first");
-    assert!(LogLevel::Debug < LogLevel::Trace, "trace comes last");
-}
-
-#[test]
 fn unknown_calls_and_answers_are_refused() {
     let expected_request = "a host call: tag 0, with its fields";
     for bytes in [

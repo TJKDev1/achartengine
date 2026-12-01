@@ -206,10 +206,9 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
-impl achart_abi::HostRequest<'_>
-pub fn achart_abi::HostRequest<'_>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl<'a> achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl<'a> core::clone::Clone for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::clone(&self) -> Self
 impl<'a> core::cmp::Eq for achart_abi::HostRequest<'a>
@@ -262,12 +261,8 @@ pub achart_abi::LogLevel::Warn
 impl core::clone::Clone for achart_abi::LogLevel
 pub fn achart_abi::LogLevel::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::LogLevel
-impl core::cmp::Ord for achart_abi::LogLevel
-pub fn achart_abi::LogLevel::cmp(&self, &Self) -> core::cmp::Ordering
 impl core::cmp::PartialEq for achart_abi::LogLevel
 pub fn achart_abi::LogLevel::eq(&self, &Self) -> bool
-impl core::cmp::PartialOrd for achart_abi::LogLevel
-pub fn achart_abi::LogLevel::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
 impl core::fmt::Debug for achart_abi::LogLevel
 pub fn achart_abi::LogLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::hash::Hash for achart_abi::LogLevel
