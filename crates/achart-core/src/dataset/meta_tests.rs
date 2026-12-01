@@ -8,9 +8,7 @@ use alloc::vec;
 
 /// A price column holding `closes`, with `meta`.
 fn close(closes: &[f64], meta: ColumnMeta) -> Column {
-    let mut column = Column::new("close", ColumnValues::F64(closes.to_vec()));
-    column.meta = meta;
-    column
+    Column::new("close", ColumnValues::F64(closes.to_vec())).with_meta(meta)
 }
 
 /// Bars keyed by `t` at times `first`, `first + 1`, …, whose `close` has `meta`.
