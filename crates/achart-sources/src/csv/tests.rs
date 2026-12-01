@@ -10,6 +10,14 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// A description for a node the test builds itself. Nothing builds it again from this.
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
+
 const HEADER: &str = "time,open,high,low,close,volume\n";
 const DAY: i64 = 86_400 * 1_000_000_000;
 const SECOND: i64 = 1_000_000_000;
@@ -212,7 +220,7 @@ fn the_bars_are_sent_once_as_a_reset() {
     let csv = CsvBars::parse(TWO_BARS).unwrap();
     assert_eq!(csv.outputs(), [bars_schema()], "the declared outputs");
     let expected = csv.bars().clone();
-    let source = graph.add_node(Box::new(csv));
+    let source = graph.add_node(Box::new(csv), describe("source"));
     graph.step(Timestamp(0)).unwrap();
     assert_eq!(
         graph.output(source.output(0)),

@@ -38,14 +38,13 @@ pub struct JournalStep {
 /// Something the host did to the graph between steps. Only edits that succeeded are recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEdit {
-    /// [`Graph::add_described`](crate::Graph::add_described) added a node, or
-    /// [`Graph::add_node`](crate::Graph::add_node) added one without a description, which a
-    /// replay can't build.
+    /// [`Graph::add_node`](crate::Graph::add_node) or
+    /// [`Graph::add_described`](crate::Graph::add_described) added a node.
     Add {
         /// The id the node got.
         node: NodeId,
-        /// The node's description, if it has one.
-        description: Option<NodeDescription>,
+        /// The node's description.
+        description: NodeDescription,
     },
     /// [`Graph::replace`](crate::Graph::replace) put a new node in `node`'s place.
     Replace {
@@ -89,14 +88,9 @@ pub enum HostEdit {
 impl fmt::Display for HostEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Add {
-                node,
-                description: Some(description),
-            } => write!(f, "add {node} of kind {}", description.kind),
-            Self::Add {
-                node,
-                description: None,
-            } => write!(f, "add {node} without a description"),
+            Self::Add { node, description } => {
+                write!(f, "add {node} of kind {}", description.kind)
+            }
             Self::Replace { node, description } => {
                 write!(f, "replace {node} with a node of kind {}", description.kind)
             }

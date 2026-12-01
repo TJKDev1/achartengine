@@ -1,3 +1,4 @@
+use super::replay_tests::describe;
 use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId, RunError};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
@@ -262,7 +263,7 @@ fn add_probe(graph: &mut Graph) -> (NodeId, Probe) {
         seen: Rc::clone(&probe.seen),
         fail: Rc::clone(&probe.fail),
     };
-    (graph.add_node(Box::new(probe)), handle)
+    (graph.add_node(Box::new(probe), describe("node")), handle)
 }
 
 impl Probe {
@@ -373,9 +374,9 @@ impl Node for TimesOnly {
 /// A graph of `source → Scale(2) → RunningSum`, and the ids of the source and the sum.
 fn doubled_running_sum(source: Box<dyn Node>) -> (Graph, NodeId, NodeId) {
     let mut graph = Graph::new();
-    let source = graph.add_node(source);
-    let double = graph.add_node(Box::new(Scale(2.0)));
-    let sum = graph.add_node(Box::<RunningSum>::default());
+    let source = graph.add_node(source, describe("source"));
+    let double = graph.add_node(Box::new(Scale(2.0)), describe("double"));
+    let sum = graph.add_node(Box::<RunningSum>::default(), describe("sum"));
     graph.connect(source.output(0), double.input(0)).unwrap();
     graph.connect(double.output(0), sum.input(0)).unwrap();
     (graph, source, sum)
@@ -516,11 +517,17 @@ fn random_edits_stream_the_same_as_one_reset() {
 #[test]
 fn only_nodes_with_new_changes_update() {
     let mut graph = Graph::new();
-    let first = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-    ]));
-    let second = graph.add_node(script([vec![Change::Reset(bars(&[5.0]))]]));
+    let first = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+        ]),
+        describe("first"),
+    );
+    let second = graph.add_node(
+        script([vec![Change::Reset(bars(&[5.0]))]]),
+        describe("second"),
+    );
     let (fed_by_first, first_probe) = add_probe(&mut graph);
     let (fed_by_second, second_probe) = add_probe(&mut graph);
     graph
@@ -552,11 +559,14 @@ fn only_nodes_with_new_changes_update() {
 #[test]
 fn a_node_that_sends_nothing_wakes_nobody() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-    ]));
-    let quiet = graph.add_node(Box::<ResetsOnce>::default());
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+        ]),
+        describe("source"),
+    );
+    let quiet = graph.add_node(Box::<ResetsOnce>::default(), describe("quiet"));
     let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), quiet.input(0)).unwrap();
     graph.connect(quiet.output(0), after.input(0)).unwrap();
@@ -574,15 +584,18 @@ fn a_node_that_sends_nothing_wakes_nobody() {
 #[test]
 fn changes_that_alter_nothing_wake_nobody() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bars(&[]))],
-        vec![Change::Revise {
-            rows: 1..1,
-            with: bars(&[]),
-        }],
-        vec![Change::Append(bars(&[])), Change::Append(bar(2, 2.0))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bars(&[]))],
+            vec![Change::Revise {
+                rows: 1..1,
+                with: bars(&[]),
+            }],
+            vec![Change::Append(bars(&[])), Change::Append(bar(2, 2.0))],
+        ]),
+        describe("source"),
+    );
     let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), after.input(0)).unwrap();
 
@@ -603,11 +616,14 @@ fn changes_that_alter_nothing_wake_nobody() {
 #[test]
 fn consumers_wait_until_their_source_has_data() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        Vec::new(),
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-    ]));
+    let source = graph.add_node(
+        script([
+            Vec::new(),
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+        ]),
+        describe("source"),
+    );
     let (after, probe) = add_probe(&mut graph);
     graph.connect(source.output(0), after.input(0)).unwrap();
 
@@ -631,10 +647,13 @@ fn consumers_wait_until_their_source_has_data() {
 #[test]
 fn a_node_connected_later_gets_a_reset_of_what_is_there() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+        ]),
+        describe("source"),
+    );
     graph.step(NOW).unwrap();
     graph.wake(source);
     graph.step(NOW).unwrap();
@@ -663,11 +682,17 @@ fn a_node_connected_later_gets_a_reset_of_what_is_there() {
 #[test]
 fn disconnect_frees_the_input() {
     let mut graph = Graph::new();
-    let first = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-    ]));
-    let second = graph.add_node(script([vec![Change::Reset(bars(&[5.0]))]]));
+    let first = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+        ]),
+        describe("first"),
+    );
+    let second = graph.add_node(
+        script([vec![Change::Reset(bars(&[5.0]))]]),
+        describe("second"),
+    );
     let (after, probe) = add_probe(&mut graph);
     graph.connect(first.output(0), after.input(0)).unwrap();
     let (stays_id, stays) = add_probe(&mut graph);
@@ -703,9 +728,12 @@ fn disconnect_frees_the_input() {
 #[test]
 fn inputs_arrive_in_port_order() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0, 2.0]))]]));
-    let triple = graph.add_node(Box::new(Scale(3.0)));
-    let difference = graph.add_node(Box::new(Difference));
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0, 2.0]))]]),
+        describe("source"),
+    );
+    let triple = graph.add_node(Box::new(Scale(3.0)), describe("triple"));
+    let difference = graph.add_node(Box::new(Difference), describe("difference"));
     graph.connect(source.output(0), triple.input(0)).unwrap();
     // Connect port 1 first, to show that the port number decides, not the connection order.
     graph
@@ -726,8 +754,11 @@ fn inputs_arrive_in_port_order() {
 #[test]
 fn nodes_update_after_their_inputs_whatever_order_they_were_added_in() {
     let mut graph = Graph::new();
-    let double = graph.add_node(Box::new(Scale(2.0)));
-    let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
+    let double = graph.add_node(Box::new(Scale(2.0)), describe("double"));
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("source"),
+    );
     graph.connect(source.output(0), double.input(0)).unwrap();
 
     assert_eq!(graph.order(), [source, double], "source first");
@@ -742,10 +773,10 @@ fn nodes_update_after_their_inputs_whatever_order_they_were_added_in() {
 #[test]
 fn ready_nodes_run_in_the_order_they_were_added() {
     let mut graph = Graph::new();
-    let first = graph.add_node(script([]));
-    let second = graph.add_node(script([]));
-    let fed_by_second = graph.add_node(Box::new(Scale(1.0)));
-    let fed_by_first = graph.add_node(Box::new(Scale(1.0)));
+    let first = graph.add_node(script([]), describe("first"));
+    let second = graph.add_node(script([]), describe("second"));
+    let fed_by_second = graph.add_node(Box::new(Scale(1.0)), describe("fed_by_second"));
+    let fed_by_first = graph.add_node(Box::new(Scale(1.0)), describe("fed_by_first"));
     graph
         .connect(second.output(0), fed_by_second.input(0))
         .unwrap();
@@ -763,15 +794,21 @@ fn ready_nodes_run_in_the_order_they_were_added() {
 #[test]
 fn a_failed_node_starts_over_with_a_reset() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Append(bar(2, 2.0))],
-        vec![Change::Append(bar(3, 3.0))],
-    ]));
-    let other = graph.add_node(script([
-        vec![Change::Reset(bars(&[5.0]))],
-        vec![Change::Append(bar(2, 6.0))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Append(bar(2, 2.0))],
+            vec![Change::Append(bar(3, 3.0))],
+        ]),
+        describe("source"),
+    );
+    let other = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[5.0]))],
+            vec![Change::Append(bar(2, 6.0))],
+        ]),
+        describe("other"),
+    );
     let (flaky_id, flaky) = add_probe(&mut graph);
     let (after_id, after) = add_probe(&mut graph);
     let (other_probe_id, other_probe) = add_probe(&mut graph);
@@ -855,8 +892,11 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
     ];
     for (returned, error, kept) in cases {
         let mut graph = Graph::new();
-        let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
-        let node = graph.add_node(Box::new(Returns(returned)));
+        let source = graph.add_node(
+            script([vec![Change::Reset(bars(&[1.0]))]]),
+            describe("source"),
+        );
+        let node = graph.add_node(Box::new(Returns(returned)), describe("node"));
         let (after, probe) = add_probe(&mut graph);
         graph.connect(source.output(0), node.input(0)).unwrap();
         graph.connect(node.output(0), after.input(0)).unwrap();
@@ -871,7 +911,10 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
 #[test]
 fn a_port_left_empty_needs_a_reset_before_other_changes() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([Vec::new(), vec![Change::Append(bar(1, 1.0))]]));
+    let source = graph.add_node(
+        script([Vec::new(), vec![Change::Append(bar(1, 1.0))]]),
+        describe("source"),
+    );
     graph.step(NOW).unwrap();
 
     graph.wake(source);
@@ -903,7 +946,10 @@ fn add_answers(
         starting_over_per_update: Rc::default(),
     };
     let starting_over_per_update = Rc::clone(&node.starting_over_per_update);
-    (graph.add_node(Box::new(node)), starting_over_per_update)
+    (
+        graph.add_node(Box::new(node), describe("node")),
+        starting_over_per_update,
+    )
 }
 
 impl Node for Answers {
@@ -1066,11 +1112,17 @@ fn a_change_that_alters_nothing_is_still_checked() {
     let no_times = Column::new("t", ColumnValues::Timestamp(Vec::new()));
     let no_rows_without_close = Dataset::new(vec![no_times], Some("t")).unwrap();
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
-    let node = graph.add_node(Box::new(Returns(vec![vec![
-        Change::Reset(bars(&[1.0])),
-        Change::Append(no_rows_without_close),
-    ]])));
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("source"),
+    );
+    let node = graph.add_node(
+        Box::new(Returns(vec![vec![
+            Change::Reset(bars(&[1.0])),
+            Change::Append(no_rows_without_close),
+        ]])),
+        describe("node"),
+    );
     graph.connect(source.output(0), node.input(0)).unwrap();
 
     assert_eq!(
@@ -1086,7 +1138,7 @@ fn a_change_that_alters_nothing_is_still_checked() {
 #[test]
 fn wake_reports_missing_nodes() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([]));
+    let source = graph.add_node(script([]), describe("source"));
     assert!(graph.wake(source), "the node exists");
     assert!(!graph.wake(NodeId(1)), "no such node");
 }
@@ -1094,8 +1146,8 @@ fn wake_reports_missing_nodes() {
 #[test]
 fn ports_that_dont_exist_are_refused() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([]));
-    let second = graph.add_node(Box::new(Scale(1.0)));
+    let source = graph.add_node(script([]), describe("source"));
+    let second = graph.add_node(Box::new(Scale(1.0)), describe("second"));
     let missing = NodeId(9);
 
     let cases = [
@@ -1136,10 +1188,13 @@ fn ports_that_dont_exist_are_refused() {
 #[test]
 fn taken_and_mismatched_inputs_are_refused() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
-    let first = graph.add_node(Box::new(Scale(1.0)));
-    let second = graph.add_node(Box::new(Scale(1.0)));
-    let times_only = graph.add_node(Box::new(TimesOnly));
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("source"),
+    );
+    let first = graph.add_node(Box::new(Scale(1.0)), describe("first"));
+    let second = graph.add_node(Box::new(Scale(1.0)), describe("second"));
+    let times_only = graph.add_node(Box::new(TimesOnly), describe("times_only"));
     graph.connect(source.output(0), first.input(0)).unwrap();
 
     let cases = [
@@ -1176,9 +1231,9 @@ fn taken_and_mismatched_inputs_are_refused() {
 #[test]
 fn cycles_are_refused() {
     let mut graph = Graph::new();
-    let a = graph.add_node(Box::new(Scale(1.0)));
-    let b = graph.add_node(Box::new(Scale(1.0)));
-    let c = graph.add_node(Box::new(Scale(1.0)));
+    let a = graph.add_node(Box::new(Scale(1.0)), describe("a"));
+    let b = graph.add_node(Box::new(Scale(1.0)), describe("b"));
+    let c = graph.add_node(Box::new(Scale(1.0)), describe("c"));
     graph.connect(a.output(0), b.input(0)).unwrap();
     graph.connect(b.output(0), c.input(0)).unwrap();
 
@@ -1201,9 +1256,9 @@ fn cycles_are_refused() {
 #[test]
 fn connect_reports_the_first_failed_check() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([]));
-    let scale = graph.add_node(Box::new(Scale(1.0)));
-    let times_only = graph.add_node(Box::new(TimesOnly));
+    let source = graph.add_node(script([]), describe("source"));
+    let scale = graph.add_node(Box::new(Scale(1.0)), describe("scale"));
+    let times_only = graph.add_node(Box::new(TimesOnly), describe("times_only"));
     graph.connect(source.output(0), scale.input(0)).unwrap();
 
     assert!(

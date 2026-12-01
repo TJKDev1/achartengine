@@ -2,7 +2,7 @@
 //! SMA, an EMA of that SMA and an EMA of the bars gives the same outputs, to the bit, as
 //! computing them from the whole input.
 
-use crate::test_support::{Probe, bars, script};
+use crate::test_support::{Probe, bars, describe, script};
 use crate::{Ema, Sma};
 use achart_core::{Change, Dataset, Graph, NodeId, Recomputed, Rng, Timestamp};
 use alloc::boxed::Box;
@@ -25,13 +25,19 @@ struct Chain {
 impl Chain {
     fn new(batches: Vec<Vec<Change>>) -> Self {
         let mut graph = Graph::new();
-        let source = graph.add_node(script(batches));
-        let sma = graph.add_node(Box::new(Recomputed::new(Sma::new("close", 3).unwrap())));
-        let ema_of_sma = graph.add_node(Box::new(Ema::new("sma", 4).unwrap()));
-        let ema = graph.add_node(Box::new(Ema::new("close", 5).unwrap()));
+        let source = graph.add_node(script(batches), describe("source"));
+        let sma = graph.add_node(
+            Box::new(Recomputed::new(Sma::new("close", 3).unwrap())),
+            describe("sma"),
+        );
+        let ema_of_sma = graph.add_node(
+            Box::new(Ema::new("sma", 4).unwrap()),
+            describe("ema_of_sma"),
+        );
+        let ema = graph.add_node(Box::new(Ema::new("close", 5).unwrap()), describe("ema"));
         let probe = Probe::default();
         let sma_sent = Rc::clone(&probe.seen);
-        let probe = graph.add_node(Box::new(probe));
+        let probe = graph.add_node(Box::new(probe), describe("probe"));
         for (from, to) in [
             (source, sma),
             (sma, ema_of_sma),

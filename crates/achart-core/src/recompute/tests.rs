@@ -2,6 +2,7 @@ use super::{Recompute, Recomputed, changes_between};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 use crate::dataset::Dataset;
+use crate::description::NodeDescription;
 use crate::graph::{Context, Graph, Input, Node, NodeError, NodeId, RunError};
 use crate::schema::{ColumnSpec, Schema};
 use alloc::borrow::ToOwned;
@@ -11,6 +12,14 @@ use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+
+/// A description for a node the test builds itself. Nothing builds it again from this.
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
 
 /// `t` and `close`, keyed by `t`.
 fn bars_schema() -> Schema {
@@ -281,13 +290,16 @@ struct Chain {
 
 fn chain(batches: impl IntoIterator<Item = Vec<Change>>) -> Chain {
     let mut graph = Graph::new();
-    let script = graph.add_node(Box::new(Script(batches.into_iter().collect())));
+    let script = graph.add_node(
+        Box::new(Script(batches.into_iter().collect())),
+        describe("script"),
+    );
     let computation = Doubled::default();
     let fail = Rc::clone(&computation.fail);
-    let doubled = graph.add_node(Box::new(Recomputed::new(computation)));
+    let doubled = graph.add_node(Box::new(Recomputed::new(computation)), describe("doubled"));
     let probe = Probe::default();
     let seen = Rc::clone(&probe.seen);
-    let probe = graph.add_node(Box::new(probe));
+    let probe = graph.add_node(Box::new(probe), describe("probe"));
     graph.connect(script.output(0), doubled.input(0)).unwrap();
     graph.connect(doubled.output(0), probe.input(0)).unwrap();
     Chain {
@@ -418,20 +430,23 @@ impl Recompute for CopyAndNegate {
 #[test]
 fn a_recomputed_node_compares_each_port_with_what_that_port_sent() {
     let mut graph = Graph::new();
-    let script = graph.add_node(Box::new(Script(
-        [
-            vec![Change::Reset(bars(&[(1, 1.0)]))],
-            vec![Change::Append(bars(&[(2, 2.0)]))],
-        ]
-        .into_iter()
-        .collect(),
-    )));
-    let node = graph.add_node(Box::new(Recomputed::new(CopyAndNegate)));
+    let script = graph.add_node(
+        Box::new(Script(
+            [
+                vec![Change::Reset(bars(&[(1, 1.0)]))],
+                vec![Change::Append(bars(&[(2, 2.0)]))],
+            ]
+            .into_iter()
+            .collect(),
+        )),
+        describe("script"),
+    );
+    let node = graph.add_node(Box::new(Recomputed::new(CopyAndNegate)), describe("node"));
     graph.connect(script.output(0), node.input(0)).unwrap();
     let probes = [0, 1].map(|port| {
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
-        let probe = graph.add_node(Box::new(probe));
+        let probe = graph.add_node(Box::new(probe), describe("probe"));
         graph.connect(node.output(port), probe.input(0)).unwrap();
         seen
     });

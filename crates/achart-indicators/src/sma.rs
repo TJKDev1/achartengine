@@ -25,11 +25,17 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 /// averages that changed.
 ///
 /// ```
-/// use achart_core::{Graph, Recomputed};
+/// use achart_core::{Graph, NodeDescription, Recomputed};
 /// use achart_indicators::Sma;
 ///
 /// let mut graph = Graph::new();
-/// graph.add_node(Box::new(Recomputed::new(Sma::new("close", 20).unwrap())));
+/// let sma = Recomputed::new(Sma::new("close", 20).unwrap());
+/// // A host describes its nodes, so a replay or an undo can build them again.
+/// let description = NodeDescription {
+///     kind: "sma".to_owned(),
+///     settings: Vec::new(),
+/// };
+/// graph.add_node(Box::new(sma), description);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Sma {

@@ -219,7 +219,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::EditError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
 pub enum achart_core::HostEdit
 pub achart_core::HostEdit::Add
-pub achart_core::HostEdit::Add::description: core::option::Option<achart_core::NodeDescription>
+pub achart_core::HostEdit::Add::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Add::node: achart_core::NodeId
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
@@ -286,7 +286,6 @@ pub achart_core::ReplayError::Build::error: achart_core::NodeError
 pub achart_core::ReplayError::Diverged
 pub achart_core::ReplayError::Diverged::edit: achart_core::HostEdit
 pub achart_core::ReplayError::Run(alloc::vec::Vec<achart_core::RunError>)
-pub achart_core::ReplayError::Undescribed
 impl core::clone::Clone for achart_core::ReplayError
 pub fn achart_core::ReplayError::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::ReplayError
@@ -378,6 +377,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
 pub enum achart_core::UndoError
 pub achart_core::UndoError::Build
+pub achart_core::UndoError::Build::edit: achart_core::HostEdit
 pub achart_core::UndoError::Build::error: achart_core::NodeError
 pub achart_core::UndoError::Diverged
 pub achart_core::UndoError::Diverged::edit: achart_core::HostEdit
@@ -495,7 +495,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::Dataset
 pub struct achart_core::Graph
 impl achart_core::Graph
 pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::NodeError>
-pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>) -> achart_core::NodeId
+pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
@@ -516,6 +516,7 @@ pub fn achart_core::Graph::can_redo(&self) -> bool
 pub fn achart_core::Graph::can_undo(&self) -> bool
 pub fn achart_core::Graph::end_group(&mut self)
 pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
+pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self

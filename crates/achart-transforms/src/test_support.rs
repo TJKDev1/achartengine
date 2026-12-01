@@ -2,16 +2,26 @@
 //! it gets. `achart-core` and `achart-indicators` have their own versions, which other crates
 //! can't use.
 
+use achart_core::NodeDescription;
 use achart_core::{
     Change, Column, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema,
     Timestamp, Validity,
 };
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+
+/// A description for a node the test builds itself. Nothing builds it again from this.
+pub(crate) fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
 
 /// A bar as `(time, open, high, low, close, volume)`.
 pub(crate) type Row = (i64, f64, f64, f64, f64, f64);

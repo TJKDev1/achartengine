@@ -42,5 +42,6 @@ recorded one.
   recompute (D7). The replaced node keeps its id, so its random generator restarts from the same
   seed (DESIGN §7).
 - Every node a journaled or saved graph holds needs a description. A node added without one can
-  run, but a replay of the run stops at it with an error.
+  run, but a replay of the run stops at it with an error. ADR 0017 later made a description
+  required for every node.
 - Settings forms (DESIGN §9) edit the settings bytes, checked against a schema the plugin declares.

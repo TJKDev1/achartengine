@@ -215,10 +215,10 @@ pub(super) fn run(graph: &mut Graph, source: NodeId, steps: i64) -> Vec<Result<(
 #[test]
 fn nodes_read_the_steps_time() {
     let mut graph = Graph::new();
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0)));
+    let walk = graph.add_node(Box::new(RandomWalk::new(100.0)), describe("walk"));
     let jitter_node = Jitter::default();
     let times = Rc::clone(&jitter_node.times);
-    let jitter = graph.add_node(Box::new(jitter_node));
+    let jitter = graph.add_node(Box::new(jitter_node), describe("jitter"));
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
     run(&mut graph, walk, 3);
     assert_eq!(
@@ -251,8 +251,8 @@ fn a_nodes_random_numbers_dont_depend_on_other_nodes() {
         let mut graph = Graph::new();
         let mut first_node = RandomWalk::new(100.0);
         first_node.draws = first_draws;
-        let first = graph.add_node(Box::new(first_node));
-        let second = graph.add_node(Box::new(RandomWalk::new(100.0)));
+        let first = graph.add_node(Box::new(first_node), describe("first"));
+        let second = graph.add_node(Box::new(RandomWalk::new(100.0)), describe("second"));
         for step in 1..=3 {
             graph.wake(first);
             graph.wake(second);
@@ -355,8 +355,8 @@ fn take_journal_hands_over_the_steps_so_far() {
 #[test]
 fn the_outputs_hash_changes_with_any_output() {
     let mut graph = Graph::new();
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0)));
-    let jitter = graph.add_node(Box::<Jitter>::default());
+    let walk = graph.add_node(Box::new(RandomWalk::new(100.0)), describe("walk"));
+    let jitter = graph.add_node(Box::<Jitter>::default(), describe("jitter"));
     let empty = graph.outputs_hash();
     graph.step(Timestamp(1)).unwrap();
     let walked = graph.outputs_hash();
