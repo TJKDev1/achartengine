@@ -79,6 +79,24 @@ reason = "...")]`.
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
   `.cargo/mutants.toml` (`exclude_re`) with a comment. Run it locally with `cargo mutants --in-diff <(git diff)`.
 
+### Fuzzing
+
+`fuzz/` holds a libFuzzer target for each decoder that reads bytes a plugin wrote: `cargo fuzz
+list` names them. It is its own workspace, so `libfuzzer-sys` stays out of the engine's. The
+`Fuzz` workflow runs each target for 5 minutes every week, and on demand. To run one locally
+(Linux or macOS; on Windows, use WSL):
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz
+cd fuzz
+cargo +nightly fuzz run response -- -max_total_time=60
+```
+
+The fuzzer adds the inputs it finds to `fuzz/corpus/<target>/`. Commit only the seeds, which
+`cargo run --example seeds` writes. A crash lands in `fuzz/artifacts/<target>/`: fix the
+decoder, and add the input as a regression test in the crate's own tests.
+
 ## Commits and workflow
 
 - **Small changes** go straight to `main`. Every push must pass the pre-push hook and CI.
