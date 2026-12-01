@@ -167,10 +167,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_view::BandScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::BandScale
 pub struct achart_view::Crosshair
 pub achart_view::Crosshair::row: core::option::Option<usize>
+pub achart_view::Crosshair::row_time: core::option::Option<achart_core::column::Timestamp>
 pub achart_view::Crosshair::time: achart_core::column::Timestamp
 impl achart_view::Crosshair
 pub fn achart_view::Crosshair::at(&achart_view::TimeScale, f64, &[achart_core::column::Timestamp], achart_view::Snap) -> core::option::Option<Self>
+pub fn achart_view::Crosshair::at_time(&achart_view::TimeScale, achart_core::column::Timestamp, &[achart_core::column::Timestamp], achart_view::Snap) -> core::option::Option<Self>
 pub fn achart_view::Crosshair::values(&self, &achart_core::dataset::Dataset, &[&str]) -> alloc::vec::Vec<core::option::Option<f64>>
+pub fn achart_view::Crosshair::values_as_of(&self, &achart_core::dataset::Dataset, &[&str]) -> alloc::vec::Vec<core::option::Option<f64>>
 impl core::clone::Clone for achart_view::Crosshair
 pub fn achart_view::Crosshair::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::Crosshair
