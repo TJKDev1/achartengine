@@ -126,6 +126,24 @@ fn a_call_outside_plugin_memory_gets_an_error_and_isnt_freed() {
 }
 
 #[test]
+fn an_empty_call_gets_an_error_and_isnt_freed() {
+    for ptr in [8, u32::MAX] {
+        let (mut plugin, _logs) = plugin(100);
+        let region = Region { ptr, len: 0 };
+        assert_eq!(
+            ask(&mut plugin, region),
+            Ok(HostResponse::Error("the host call is empty".into())),
+            "nothing to decode at {ptr}"
+        );
+        assert_eq!(
+            times_freed(&plugin, region),
+            0,
+            "an empty call isn't a buffer from `alloc`, so it isn't freed: {region:?}"
+        );
+    }
+}
+
+#[test]
 fn a_call_past_the_size_limit_is_freed_unread() {
     let (mut plugin, _logs) = plugin(100);
     let region = Region {

@@ -65,7 +65,8 @@ Host calls number their tags apart from requests and responses, and so do the an
   the plugin's `alloc`, which the plugin frees after reading it, as ADR 0001 does for requests.
   A call outside plugin memory is the exception: it can't be a buffer from `alloc`, and `free`
   could trap on it, so the host answers Error without freeing it. The host checks this before
-  the size limit, so a call that is also too long isn't freed.
+  the size limit, so a call that is also too long isn't freed. An empty call holds no buffer
+  wherever it points, so it gets an Error answer and isn't freed either.
 - **`log`.** `achart-host`'s `HostServices` answers host calls for one plugin instance, so one
   node. It writes log lines to a `Logs`, which the app keeps a clone of and drains with `take`.
   A `Logs` keeps its newest lines, at most `MAX_LOG_LINES` (1000) of them and `MAX_LOG_BYTES`

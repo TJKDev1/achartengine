@@ -66,12 +66,16 @@ impl HostServices {
     ///
     /// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
     /// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it
-    /// to `free` could trap the plugin, so it gets an Error answer and isn't freed.
+    /// to `free` could trap the plugin, so it gets an Error answer and isn't freed. Nor is an
+    /// empty request, which holds no buffer wherever it points.
     fn answer(
         &mut self,
         plugin: &mut dyn Plugin,
         request: Region,
     ) -> Result<HostResponse, PluginError> {
+        if request.len == 0 {
+            return Ok(HostResponse::Error("the host call is empty".into()));
+        }
         if let Err(error) = check_inside_memory(plugin, request) {
             return Ok(HostResponse::Error(error.to_string()));
         }
