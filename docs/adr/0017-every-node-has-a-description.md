@@ -27,8 +27,9 @@ the graph yet, and its nodes will come from workspace files and the UI, which ho
 
 ## Decision
 
-Option 2. Every node in a graph has a description, so no edit loses its inverse and the history
-needs no path that clears it. Callers that build nodes themselves, such as tests, pass a
+Option 2. Every node in a graph has a description, so no edit loses its inverse, and no edit the
+host makes clears the history. Only a replay clears it, and an undo that finds the history no
+longer matches the graph, which would be a bug in the graph. Callers that build nodes themselves, such as tests, pass a
 description their factory can build the same node from.
 
 ## Consequences

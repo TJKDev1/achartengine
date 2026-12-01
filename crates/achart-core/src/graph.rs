@@ -321,7 +321,11 @@ impl Graph {
         };
         let wires = wiring::disconnect_all(&mut self.ports, node);
         self.reset_slot(node, None);
-        let restore = InverseEdit::rebuilding(HostEdit::Restore { node, description }, signature);
+        let restore = InverseEdit::Restore {
+            node,
+            description,
+            signature,
+        };
         self.record(HostEdit::Remove { node }, then_connect(restore, wires));
         true
     }
@@ -342,7 +346,7 @@ impl Graph {
         self.wire(from, to)?;
         self.record(
             HostEdit::Connect { from, to },
-            vec![InverseEdit::new(HostEdit::Disconnect { input: to })],
+            vec![InverseEdit::Disconnect { input: to }],
         );
         Ok(())
     }
@@ -356,7 +360,7 @@ impl Graph {
         let from = wiring::disconnect(&mut self.ports, port)?;
         self.record(
             HostEdit::Disconnect { input: port },
-            vec![InverseEdit::new(HostEdit::Connect { from, to: port })],
+            vec![InverseEdit::Connect { from, to: port }],
         );
         Some(from)
     }
@@ -384,7 +388,7 @@ impl Graph {
                 node: id,
                 description,
             },
-            vec![InverseEdit::new(HostEdit::Remove { node: id })],
+            vec![InverseEdit::Remove { node: id }],
         );
         id
     }
@@ -407,13 +411,11 @@ impl Graph {
             .filter(|&(from, to)| !wiring::is_wired(&self.ports, from, to))
             .collect();
         let (old, signature) = old;
-        let put_back = InverseEdit::rebuilding(
-            HostEdit::Replace {
-                node,
-                description: old,
-            },
+        let put_back = InverseEdit::Replace {
+            node,
+            description: old,
             signature,
-        );
+        };
         let inverse = then_connect(put_back, dropped);
         self.record(HostEdit::Replace { node, description }, inverse);
     }
@@ -424,7 +426,7 @@ impl Graph {
         self.reset_slot(node, Some(new));
         self.record(
             HostEdit::Restore { node, description },
-            vec![InverseEdit::new(HostEdit::Remove { node })],
+            vec![InverseEdit::Remove { node }],
         );
     }
 
@@ -962,7 +964,7 @@ fn then_connect(
     edits.extend(
         wires
             .into_iter()
-            .map(|(from, to)| InverseEdit::new(HostEdit::Connect { from, to })),
+            .map(|(from, to)| InverseEdit::Connect { from, to }),
     );
     edits
 }

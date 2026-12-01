@@ -552,6 +552,41 @@ fn lowering_the_limit_drops_the_furthest_redo_steps() {
     assert_eq!(graph.redo(&mut built), Ok(false), "the others were dropped");
     assert_eq!(graph.undo(&mut built), Ok(true), "the spare's add");
     assert_eq!(graph.undo(&mut built), Ok(false), "only one step kept");
+
+    // An undo after lowering the limit keeps the redo steps within it too.
+    let (mut graph, [walk, _, _, spare]) = chain();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    for _ in 0..6 {
+        graph.undo(&mut built).unwrap();
+    }
+    graph.set_undo_limit(3);
+    assert_eq!(graph.undo(&mut built), Ok(true), "the walk's add");
+    // Bounded, so a redo stack that never empties fails instead of hanging.
+    let redone = (0..10)
+        .take_while(|_| graph.redo(&mut built).unwrap())
+        .count();
+    assert_eq!(redone, 3, "the limit");
+}
+
+#[test]
+fn a_replay_keeps_the_groups_open() {
+    let mut built = factory(RandomWalk::new(100.0));
+    let mut graph = Graph::new();
+    let empty = JournalStep {
+        edits: Vec::new(),
+        now: Timestamp(1),
+        entries: Vec::new(),
+    };
+    graph.begin_group();
+    graph.begin_group();
+    graph.replay(&empty, &mut built).unwrap();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.end_group();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.end_group();
+    assert_eq!(graph.undo(&mut built), Ok(true), "the group");
+    assert!(shape(&graph).is_empty(), "takes back both adds");
+    assert_eq!(graph.undo(&mut built), Ok(false), "as one step");
 }
 
 #[test]

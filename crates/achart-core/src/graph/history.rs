@@ -25,14 +25,15 @@ use super::wiring::{Built, Signature};
 use super::{Graph, NodeError, NodeId, UndoError};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
+use crate::{InputPort, OutputPort};
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
 
 impl Graph {
     /// Starts a group: the edits made until the matching [`end_group`](Self::end_group) are
-    /// undone and redone as one step, such as every move of a dragged handle. Steps can run
-    /// while it is open.
+    /// undone and redone as one step, such as every move of a dragged handle. The graph can
+    /// [`step`](Self::step) while it is open.
     ///
     /// Groups nest: a group started inside another is part of it, and the step ends with the
     /// outermost group.
@@ -63,28 +64,44 @@ impl Graph {
     /// factory that works takes it back.
     pub fn undo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
         self.history.close_group();
-        let Some(step) = self.history.undo.back().cloned() else {
+        let Some(step) = self.history.undo.pop_back() else {
             return Ok(false);
         };
-        let redo = self.apply_step(&step, factory)?;
-        self.history.undo.pop_back();
-        self.history.redo.push(redo);
+        let built = match build_nodes(&step, factory) {
+            Ok(built) => built,
+            Err(error) => {
+                self.history.undo.push_back(step);
+                return Err(error);
+            }
+        };
+        let redo = self.apply_step(step, built)?;
+        self.history.push_redo(redo);
         Ok(true)
     }
 
     /// Makes the latest undone step again. Returns `false` if there is nothing to redo.
     ///
+    /// In an open group it works as an undo does: the group stays open, and the edits after
+    /// the redo are a step of their own when the outermost group ends.
+    ///
     /// # Errors
     ///
     /// As for [`undo`](Self::undo).
     pub fn redo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
-        // Unlike an undo, this leaves an open group's edits alone: an edit clears the redo, so
-        // there is a step to redo only while the open group has no edits.
-        let Some(step) = self.history.redo.last().cloned() else {
+        // An edit clears the redo steps, so while there is one to redo the open group has no
+        // edits, and this closes nothing. It keeps the two alike.
+        self.history.close_group();
+        let Some(step) = self.history.redo.pop() else {
             return Ok(false);
         };
-        let undo = self.apply_step(&step, factory)?;
-        self.history.redo.pop();
+        let built = match build_nodes(&step, factory) {
+            Ok(built) => built,
+            Err(error) => {
+                self.history.redo.push(step);
+                return Err(error);
+            }
+        };
+        let undo = self.apply_step(step, built)?;
         self.history.push_undo(undo);
         Ok(true)
     }
@@ -109,16 +126,18 @@ impl Graph {
         self.history.trim();
     }
 
-    /// Makes `step`'s edits for an undo or a redo, and returns what takes them back.
+    /// Makes `step`'s edits for an undo or a redo, putting `built` in place in order, and
+    /// returns what takes them back.
     ///
-    /// Builds the nodes first, so a factory that fails or builds a node with other ports
-    /// leaves the graph, the journal and the history as they were.
+    /// [`build_nodes`] built them from the same step, before any edit, so a factory that fails
+    /// or builds a node with other ports leaves the graph, the journal and the history as they
+    /// were.
     fn apply_step(
         &mut self,
-        step: &[InverseEdit],
-        factory: &mut dyn NodeFactory,
+        step: Vec<InverseEdit>,
+        built: Vec<Built>,
     ) -> Result<Vec<InverseEdit>, UndoError> {
-        let mut built = build_nodes(step, factory)?.into_iter();
+        let mut built = built.into_iter();
         let mut next_built = |_: &NodeDescription| {
             built.next().ok_or_else(|| NodeError {
                 message: String::from("the undo built fewer nodes than it puts in place"),
@@ -127,8 +146,9 @@ impl Graph {
         self.history.applying = Some(Inverse::default());
         let mut failed = None;
         for inverse in step {
-            if self.apply(&inverse.edit, &mut next_built).is_err() {
-                failed = Some(&inverse.edit);
+            let edit = inverse.into_edit();
+            if self.apply(&edit, &mut next_built).is_err() {
+                failed = Some(edit);
                 break;
             }
         }
@@ -138,35 +158,93 @@ impl Graph {
             // place has the ports the node it stands for had. If it does, part of the step is
             // made and the history no longer matches the graph.
             self.history.clear();
-            return Err(UndoError::Diverged { edit: edit.clone() });
+            return Err(UndoError::Diverged { edit });
         }
         Ok(applying.finish())
     }
 }
 
 /// An edit that takes back part of an edit, as the history keeps it.
-#[derive(Clone, Debug)]
-pub(super) struct InverseEdit {
-    pub(super) edit: HostEdit,
-    /// For an edit that puts a node in place, the ports the node declared before, which the
-    /// node built for it has to declare too.
-    signature: Option<Signature>,
+///
+/// These are the [`HostEdit`]s an undo or a redo makes: it never adds a node, and nothing it
+/// does needs a wake. An edit that puts a node back has the ports that node declared, which the
+/// node built for it has to declare too.
+#[derive(Debug)]
+pub(super) enum InverseEdit {
+    /// [`HostEdit::Remove`].
+    Remove { node: NodeId },
+    /// [`HostEdit::Restore`], of a node that declared `signature`.
+    Restore {
+        node: NodeId,
+        description: NodeDescription,
+        signature: Signature,
+    },
+    /// [`HostEdit::Replace`], with a node that declared `signature`.
+    Replace {
+        node: NodeId,
+        description: NodeDescription,
+        signature: Signature,
+    },
+    /// [`HostEdit::Connect`].
+    Connect { from: OutputPort, to: InputPort },
+    /// [`HostEdit::Disconnect`].
+    Disconnect { input: InputPort },
 }
 
 impl InverseEdit {
-    /// An edit that puts no node in place.
-    pub(super) fn new(edit: HostEdit) -> Self {
-        Self {
-            edit,
-            signature: None,
+    /// The description of the node this edit puts in place, and the ports it has to declare.
+    fn rebuilds(&self) -> Option<(&NodeDescription, &Signature)> {
+        match self {
+            Self::Restore {
+                description,
+                signature,
+                ..
+            }
+            | Self::Replace {
+                description,
+                signature,
+                ..
+            } => Some((description, signature)),
+            Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => None,
         }
     }
 
-    /// An edit that puts back a node that declared `signature`.
-    pub(super) fn rebuilding(edit: HostEdit, signature: Signature) -> Self {
-        Self {
-            edit,
-            signature: Some(signature),
+    /// The edit as the journal records it.
+    fn into_edit(self) -> HostEdit {
+        match self {
+            Self::Remove { node } => HostEdit::Remove { node },
+            Self::Restore {
+                node, description, ..
+            } => HostEdit::Restore { node, description },
+            Self::Replace {
+                node, description, ..
+            } => HostEdit::Replace { node, description },
+            Self::Connect { from, to } => HostEdit::Connect { from, to },
+            Self::Disconnect { input } => HostEdit::Disconnect { input },
+        }
+    }
+
+    /// The same as [`into_edit`](Self::into_edit), for an error that names the edit.
+    fn to_edit(&self) -> HostEdit {
+        match self {
+            Self::Remove { node } => HostEdit::Remove { node: *node },
+            Self::Restore {
+                node, description, ..
+            } => HostEdit::Restore {
+                node: *node,
+                description: description.clone(),
+            },
+            Self::Replace {
+                node, description, ..
+            } => HostEdit::Replace {
+                node: *node,
+                description: description.clone(),
+            },
+            Self::Connect { from, to } => HostEdit::Connect {
+                from: *from,
+                to: *to,
+            },
+            Self::Disconnect { input } => HostEdit::Disconnect { input: *input },
         }
     }
 }
@@ -233,12 +311,12 @@ impl History {
         self.replaying = false;
     }
 
-    /// Forgets every step and open group, and keeps the limit.
+    /// Forgets every step, and the open group's edits so far. Keeps the limit, and how many
+    /// groups are open, since the host still ends them.
     fn clear(&mut self) {
-        *self = Self {
-            limit: self.limit,
-            ..Self::default()
-        };
+        self.undo.clear();
+        self.redo.clear();
+        self.group = Inverse::default();
     }
 
     /// Puts the open group's edits so far on the undo stack, unless there are none. The group
@@ -255,6 +333,13 @@ impl History {
             self.undo.push_back(step);
             self.trim();
         }
+    }
+
+    /// Puts `step` on top of the redo stack, and drops the first undone step if that makes
+    /// too many.
+    fn push_redo(&mut self, step: Vec<InverseEdit>) {
+        self.redo.push(step);
+        self.trim();
     }
 
     /// Drops steps until each stack has at most `limit`: the oldest steps to undo, and the
@@ -294,15 +379,13 @@ impl Inverse {
     /// one replace. The previous inverse runs right after it and puts the node back as it was
     /// before both, keeping its wires, since the skipped replace dropped none.
     fn add(&mut self, inverse: Vec<InverseEdit>) {
-        let replaced = match inverse.first().map(|first| &first.edit) {
-            Some(HostEdit::Replace { node, .. }) => Some(*node),
+        let replaced = match inverse.first() {
+            Some(InverseEdit::Replace { node, .. }) => Some(*node),
             Some(
-                HostEdit::Add { .. }
-                | HostEdit::Remove { .. }
-                | HostEdit::Restore { .. }
-                | HostEdit::Connect { .. }
-                | HostEdit::Disconnect { .. }
-                | HostEdit::Wake { .. },
+                InverseEdit::Remove { .. }
+                | InverseEdit::Restore { .. }
+                | InverseEdit::Connect { .. }
+                | InverseEdit::Disconnect { .. },
             )
             | None => None,
         };
@@ -329,30 +412,20 @@ fn build_nodes(
 ) -> Result<Vec<Built>, UndoError> {
     let mut built = Vec::new();
     for inverse in step {
-        let edit = &inverse.edit;
-        let description = match edit {
-            HostEdit::Restore { description, .. } | HostEdit::Replace { description, .. } => {
-                description
-            }
-            HostEdit::Add { .. }
-            | HostEdit::Remove { .. }
-            | HostEdit::Connect { .. }
-            | HostEdit::Disconnect { .. }
-            | HostEdit::Wake { .. } => continue,
+        let Some((description, signature)) = inverse.rebuilds() else {
+            continue;
         };
         let node = factory
             .build(description)
             .map_err(|error| UndoError::Build {
-                edit: edit.clone(),
+                edit: inverse.to_edit(),
                 error,
             })?;
         let node = Built::new(node, description.clone());
-        if !inverse
-            .signature
-            .as_ref()
-            .is_some_and(|signature| node.has(signature))
-        {
-            return Err(UndoError::OtherPorts { edit: edit.clone() });
+        if !node.has(signature) {
+            return Err(UndoError::OtherPorts {
+                edit: inverse.to_edit(),
+            });
         }
         built.push(node);
     }
