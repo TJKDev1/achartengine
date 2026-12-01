@@ -273,20 +273,31 @@ pub(crate) fn rows_between(times: &[Timestamp], start: Timestamp, end: Timestamp
 
 /// The lowest to the highest finite value of `columns` in `rows`, widened if they are equal.
 fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
+    let (low, high) = extent(columns, rows)?;
+    Some(widened(low, high))
+}
+
+/// The lowest and the highest finite value of `columns` in `rows`, or `None` if there is none.
+pub(crate) fn extent(columns: &[&[f64]], rows: Range<usize>) -> Option<(f64, f64)> {
     let mut values = columns
         .iter()
         .flat_map(|column| column.iter().take(rows.end).skip(rows.start))
         .copied()
         .filter(|value| value.is_finite());
     let first = values.next()?;
-    let (low, high) = values.fold((first, first), |(low, high), value| {
+    Some(values.fold((first, first), |(low, high), value| {
         (low.min(value), high.max(value))
-    });
+    }))
+}
+
+/// The span from `low` to `high`, widened by 1% of their absolute value each way (or by 1 around
+/// zero) if they are equal, because a scale needs a range with some width.
+pub(crate) fn widened(low: f64, high: f64) -> Span {
     if low < high {
-        return Some(Span::new(low, high));
+        return Span::new(low, high);
     }
     let margin = if low == 0.0 { 1.0 } else { low.abs() / 100.0 };
-    Some(Span::new(low - margin, high + margin))
+    Span::new(low - margin, high + margin)
 }
 
 /// `nanos` times `factor`, rounded to the nearest nanosecond. Huge factors saturate at the
