@@ -1,0 +1,278 @@
+//! The area series: a line with the space between it and a base value filled.
+
+use achart_core::Dataset;
+use achart_draw::{Color, Command, Point, Stroke};
+use achart_view::TimeScale;
+use alloc::vec::Vec;
+
+use crate::line::{LinePoint, polylines, runs};
+use crate::rows::to_f32;
+use crate::{SeriesError, ValueScale};
+
+/// How an area looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AreaStyle {
+    /// The line along the values.
+    pub line: Stroke,
+    /// The colour between the line and the base.
+    pub fill: Color,
+    /// The value the fill reaches to. To fill to the bottom of a chart, pass the value at its
+    /// bottom edge.
+    pub base: f64,
+}
+
+impl Default for AreaStyle {
+    /// A 2-pixel blue line over the same blue at a quarter opacity, filled to 0.
+    fn default() -> Self {
+        let blue = Color::rgb(41, 98, 255);
+        Self {
+            line: Stroke {
+                color: blue,
+                width: 2.0,
+            },
+            fill: Color { a: 64, ..blue },
+            base: 0.0,
+        }
+    }
+}
+
+/// Draws the `f64` column `column` of `dataset` as a line, with the space between the line and
+/// `style.base` filled.
+///
+/// The line breaks where [`line`](crate::line()) breaks, and each run of the line fills on its
+/// own, so a gap stays empty. When `y` can't place the base, such as 0 on a log scale, only the
+/// line is drawn.
+///
+/// The fill comes first as one [`Command::FillTriangles`], then the line as one
+/// [`Command::Polyline`] per run. Empty commands are left out.
+///
+/// # Errors
+///
+/// [`SeriesError::NoTimeKey`] or [`SeriesError::MissingColumn`] when `dataset` lacks the key or
+/// the column.
+pub fn area(
+    dataset: &Dataset,
+    column: &str,
+    x: &TimeScale,
+    y: &impl ValueScale,
+    style: AreaStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    let runs = runs(dataset, column, x, y)?;
+    let [above, below] = fill_between(&runs, style.base, y);
+    let triangles: Vec<_> = above.into_iter().chain(below).collect();
+    let mut commands = Vec::new();
+    if !triangles.is_empty() {
+        commands.push(Command::FillTriangles {
+            color: style.fill,
+            triangles,
+        });
+    }
+    commands.extend(polylines(&runs, style.line));
+    Ok(commands)
+}
+
+/// The triangles that fill between each of `runs` and `base`: first those where the values are
+/// at or above `base`, then those where they are under it. Both are empty when `y` can't place
+/// `base`.
+///
+/// A segment that crosses the base is split where it crosses, so each part fills on its own
+/// side.
+pub(crate) fn fill_between(
+    runs: &[Vec<LinePoint>],
+    base: f64,
+    y: &impl ValueScale,
+) -> [Vec<[Point; 3]>; 2] {
+    let mut sides = [Vec::new(), Vec::new()];
+    let base_y = to_f32(y.pixel_of(base));
+    if !base_y.is_finite() {
+        return sides;
+    }
+    for pair in runs.iter().flat_map(|run| run.windows(2)) {
+        let [from, to] = pair else {
+            continue;
+        };
+        let on_base = |point: Point| Point::new(point.x, base_y);
+        let (a, b) = (from.point, to.point);
+        let (from_side, to_side) = (from.value - base, to.value - base);
+        // A value on the base doesn't cross it: the segment fills on the side of the other value.
+        let crosses = from_side.min(to_side) < 0.0 && from_side.max(to_side) > 0.0;
+        if crosses {
+            let t = (a.y - base_y) / (a.y - b.y);
+            let crossing = Point::new(a.x + t * (b.x - a.x), base_y);
+            // Neither value is 0 here, so its sign says which side it is on.
+            side(&mut sides, from_side.is_sign_positive()).push([a, crossing, on_base(a)]);
+            side(&mut sides, to_side.is_sign_positive()).push([crossing, b, on_base(b)]);
+        } else {
+            side(&mut sides, from_side + to_side >= 0.0)
+                .extend([[a, b, on_base(b)], [a, on_base(b), on_base(a)]]);
+        }
+    }
+    sides
+}
+
+/// The triangles at or above the base from `sides` if `above`, and those under it if not.
+fn side(sides: &mut [Vec<[Point; 3]>; 2], above: bool) -> &mut Vec<[Point; 3]> {
+    let [at_or_above, under] = sides;
+    if above { at_or_above } else { under }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AreaStyle, area};
+    use crate::SeriesError;
+    use crate::test_support::{closes, price_scale, time_scale};
+    use achart_draw::{Color, Command, Point, Stroke};
+    use achart_view::{LogScale, Span};
+    use alloc::string::String;
+    use alloc::vec;
+
+    const LINE: Stroke = Stroke {
+        color: Color::rgb(0, 0, 255),
+        width: 2.0,
+    };
+    const FILL: Color = Color::rgb(0, 0, 128);
+    const STYLE: AreaStyle = AreaStyle {
+        line: LINE,
+        fill: FILL,
+        base: 0.0,
+    };
+
+    fn polyline(points: &[(f32, f32)]) -> Command {
+        Command::Polyline {
+            stroke: LINE,
+            points: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+        }
+    }
+
+    fn triangles(color: Color, triangles: &[[(f32, f32); 3]]) -> Command {
+        Command::FillTriangles {
+            color,
+            triangles: triangles
+                .iter()
+                .map(|corners| corners.map(|(x, y)| Point::new(x, y)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_fill_runs_from_the_line_to_the_base() {
+        // Rows 10 pixels apart, and a value is 100 minus its pixel, so the base of 0 is at 100.
+        let drawn = area(
+            &closes(&[10.0, 20.0, -20.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(
+                    FILL,
+                    &[
+                        [(10.0, 90.0), (20.0, 80.0), (20.0, 100.0)],
+                        [(10.0, 90.0), (20.0, 100.0), (10.0, 100.0)],
+                        [(20.0, 80.0), (25.0, 100.0), (20.0, 100.0)],
+                        [(25.0, 100.0), (30.0, 120.0), (30.0, 100.0)],
+                    ]
+                ),
+                polyline(&[(10.0, 90.0), (20.0, 80.0), (30.0, 120.0)]),
+            ]),
+            "a trapezoid under the first segment, and the second split where it crosses 0"
+        );
+    }
+
+    #[test]
+    fn touching_the_base_isnt_crossing_it() {
+        let drawn = area(
+            &closes(&[0.0, 10.0, 0.0, -10.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(
+                    FILL,
+                    &[
+                        [(10.0, 100.0), (20.0, 90.0), (20.0, 100.0)],
+                        [(10.0, 100.0), (20.0, 100.0), (10.0, 100.0)],
+                        [(20.0, 90.0), (30.0, 100.0), (30.0, 100.0)],
+                        [(20.0, 90.0), (30.0, 100.0), (20.0, 100.0)],
+                        [(30.0, 100.0), (40.0, 110.0), (40.0, 100.0)],
+                        [(30.0, 100.0), (40.0, 100.0), (30.0, 100.0)],
+                    ]
+                ),
+                polyline(&[(10.0, 100.0), (20.0, 90.0), (30.0, 100.0), (40.0, 110.0)]),
+            ]),
+            "each segment from or to 0 fills whole on the side of its other value"
+        );
+    }
+
+    #[test]
+    fn gaps_stay_empty() {
+        let drawn = area(
+            &closes(&[10.0, 20.0, f64::NAN, 30.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(
+                    FILL,
+                    &[
+                        [(10.0, 90.0), (20.0, 80.0), (20.0, 100.0)],
+                        [(10.0, 90.0), (20.0, 100.0), (10.0, 100.0)],
+                    ]
+                ),
+                polyline(&[(10.0, 90.0), (20.0, 80.0)]),
+            ]),
+            "nothing across the NaN, and nothing for the lone 30"
+        );
+    }
+
+    #[test]
+    fn a_base_the_scale_cant_place_draws_only_the_line() {
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let drawn = area(
+            &closes(&[1.0, 10.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &log,
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![polyline(&[(10.0, 100.0), (20.0, 50.0)])]),
+            "0 has no logarithm"
+        );
+        let empty = area(
+            &closes(&[]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(empty, Ok(vec![]), "no rows draw nothing");
+    }
+
+    #[test]
+    fn a_missing_column_is_an_error() {
+        assert_eq!(
+            area(
+                &closes(&[1.0]),
+                "sma",
+                &time_scale(0, 1, 0.0, 1.0),
+                &price_scale(),
+                STYLE
+            ),
+            Err(SeriesError::MissingColumn(String::from("sma"))),
+            "no sma column"
+        );
+    }
+}
