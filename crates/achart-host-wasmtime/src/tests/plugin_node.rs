@@ -1,5 +1,6 @@
-//! Runs `achart-test-plugin-sma`, the native SMA built for wasm32, as a graph node beside the
-//! native SMA, and checks that both give the same averages to the bit.
+//! Runs the test plugins, native nodes built for wasm32 with `achart-sdk`, as graph nodes, and
+//! checks that they give the native nodes' results to the bit: the SMA's averages, and the
+//! random walk's bars, which come from the node's random numbers.
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -13,6 +14,7 @@ use achart_core::{
 };
 use achart_host::{HostCall, Limits, Plugin, PluginError, PluginNode, Runtime};
 use achart_indicators::Sma;
+use achart_sources::RandomWalk;
 
 use crate::WasmtimeRuntime;
 
@@ -21,15 +23,23 @@ const PERIOD: u32 = 5;
 /// Fuel for each request, far more than an SMA over 41 bars needs.
 const FUEL: u64 = 10_000_000;
 
-/// Builds the plugin once per test run. It gets its own target directory, because the
+/// The test plugins' modules.
+struct TestPlugins {
+    sma: Vec<u8>,
+    random_walk: Vec<u8>,
+}
+
+/// Builds the test plugins once per test run. They get their own target directory, because the
 /// `cargo test` running this holds the lock on the workspace's.
-fn sma_plugin() -> &'static [u8] {
-    static WASM: OnceLock<Vec<u8>> = OnceLock::new();
-    WASM.get_or_init(|| {
+fn test_plugins() -> &'static TestPlugins {
+    static PLUGINS: OnceLock<TestPlugins> = OnceLock::new();
+    PLUGINS.get_or_init(|| {
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let target_dir = workspace.join("target/test-plugins");
         let status = Command::new(env!("CARGO"))
-            .args(["build", "--locked", "-p", "achart-test-plugin-sma"])
+            .args(["build", "--locked"])
+            .args(["-p", "achart-test-plugin-sma"])
+            .args(["-p", "achart-test-plugin-random-walk"])
             .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
             .arg(&target_dir)
             .current_dir(&workspace)
@@ -37,10 +47,16 @@ fn sma_plugin() -> &'static [u8] {
             .unwrap();
         assert!(
             status.success(),
-            "building the SMA plugin for wasm32-unknown-unknown failed; see cargo's output above"
+            "building the test plugins for wasm32-unknown-unknown failed; see cargo's output above"
         );
-        let wasm = "wasm32-unknown-unknown/debug/achart_test_plugin_sma.wasm";
-        std::fs::read(target_dir.join(wasm)).unwrap()
+        let read = |name: &str| {
+            let wasm = format!("wasm32-unknown-unknown/debug/achart_test_plugin_{name}.wasm");
+            std::fs::read(target_dir.join(wasm)).unwrap()
+        };
+        TestPlugins {
+            sma: read("sma"),
+            random_walk: read("random_walk"),
+        }
     })
 }
 
@@ -64,9 +80,14 @@ impl HostCall for NoHostCalls {
 }
 
 /// The SMA plugin as a node that gives each request `fuel`.
-fn plugin_node(fuel: u64) -> Result<Box<dyn Node>, NodeError> {
+fn sma_node(fuel: u64) -> Result<Box<dyn Node>, NodeError> {
+    plugin_node(&test_plugins().sma, &settings(PERIOD), fuel)
+}
+
+/// The plugin in `wasm` as a node with `settings`, which gives each request `fuel`.
+fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     let runtime = WasmtimeRuntime::new().unwrap();
-    let module = runtime.load(sma_plugin()).unwrap();
+    let module = runtime.load(wasm).unwrap();
     let limits = Limits {
         // Enough for the start function, which runs before the node sets the fuel.
         fuel: 1_000_000,
@@ -74,7 +95,7 @@ fn plugin_node(fuel: u64) -> Result<Box<dyn Node>, NodeError> {
         deadline_ticks: None,
     };
     let plugin = runtime.instantiate(&module, limits, NoHostCalls).unwrap();
-    let node = PluginNode::new(plugin, &settings(PERIOD), fuel)?;
+    let node = PluginNode::new(plugin, settings, fuel)?;
     Ok(Box::new(node))
 }
 
@@ -165,7 +186,7 @@ fn the_wasm_sma_matches_the_native_one_to_the_bit() {
     let native_node = graph.add_node(Box::new(Recomputed::new(
         Sma::new("close", PERIOD).unwrap(),
     )));
-    let wasm_node = graph.add_node(plugin_node(FUEL).unwrap());
+    let wasm_node = graph.add_node(sma_node(FUEL).unwrap());
     for node in [native_node, wasm_node] {
         graph.connect(source.output(0), node.input(0)).unwrap();
     }
@@ -181,8 +202,46 @@ fn the_wasm_sma_matches_the_native_one_to_the_bit() {
 #[test]
 fn a_plugin_out_of_fuel_fails_with_the_runtimes_error() {
     assert_eq!(
-        plugin_node(100).unwrap_err().message,
+        sma_node(100).unwrap_err().message,
         "plugin ran out of fuel",
         "100 fuel doesn't decode the Init request"
+    );
+}
+
+#[test]
+fn the_wasm_random_walk_draws_the_native_ones_numbers() {
+    const SEED: u64 = 7;
+    let mut settings = 100.0_f64.to_le_bytes().to_vec();
+    settings.extend_from_slice(&0.05_f64.to_le_bytes());
+    let walks: [Box<dyn Node>; 2] = [
+        Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
+        plugin_node(&test_plugins().random_walk, &settings, FUEL).unwrap(),
+    ];
+    // Each walk is the first node of its own graph, so both draw from the same stream.
+    let graphs = walks.map(|walk| {
+        let mut graph = Graph::with_seed(SEED);
+        let node = graph.add_node(walk);
+        for time in 1..=5 {
+            graph.wake(node);
+            graph.step(Timestamp(time)).unwrap();
+        }
+        (graph, node)
+    });
+    let [(native, native_node), (wasm, wasm_node)] = &graphs;
+    assert_eq!(
+        wasm.output(wasm_node.output(0)),
+        native.output(native_node.output(0)),
+        "the plugin's bars equal the native bars"
+    );
+    assert_eq!(
+        wasm.outputs_hash(),
+        native.outputs_hash(),
+        "the hashes match, so the bars agree to the bit"
+    );
+    let bars = native.output(native_node.output(0)).unwrap();
+    assert_eq!(
+        bars.row_count(),
+        5,
+        "five steps give five bars, so the equal outputs above aren't both empty"
     );
 }

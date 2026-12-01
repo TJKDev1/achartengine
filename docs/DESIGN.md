@@ -78,7 +78,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 ### 4.4 Plugin host (`achart-host`)
 - Implements the plugin ABI ([ADR 0001](adr/0001-plugin-abi.md)), validates modules and enforces permissions.
 - The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so the host and a plugin SDK share the encoding without depending on each other.
-- `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run.
+- `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run. The node's generator travels with each update (§7).
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
@@ -87,6 +87,12 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
 - Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)).
+
+### 4.6 Plugin SDK (`achart-sdk`)
+- The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.
+- A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports it, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
+- `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
+- Still to come (#95): a manifest with the plugin's id, version and permissions, host calls, and a harness that runs a plugin in the wasmtime backend.
 
 ## 5. Data model
 
@@ -167,7 +173,7 @@ A step reports every error it meets and keeps updating the nodes that don't depe
 ## 7. Determinism (D8)
 
 - The engine owns a **logical clock**. Plugins never read wall-clock time; they get the time from the engine. The host passes each step its time, `step(now)`, and nodes read it from the `Context` they update with.
-- Randomness only comes from a **seeded host RNG** (xoshiro256\*\*). Each node has its own generator, seeded from the graph's seed and the node's id, so adding a node doesn't change the numbers the others draw.
+- Randomness only comes from a **seeded host RNG** (xoshiro256\*\*). Each node has its own generator, seeded from the graph's seed and the node's id, so adding a node doesn't change the numbers the others draw. A plugin node's generator crosses the ABI with each update and comes back, so a plugin draws the same numbers as the native node would.
 - Node execution order is deterministic (stable topological order), and there is no plugin-visible concurrency.
 - Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
 
@@ -273,11 +279,12 @@ crates/
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
-    test-plugins/sma/     test fixture: achart-indicators' SMA behind the ABI, built for wasm32
+    test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-indicators' SMA,
+                          achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
-  achart-sdk/             Rust plugin SDK (macros; Recompute for plugins)
+  achart-sdk/             Rust plugin SDK: exports a node as a plugin
   achart-indicators/      first-party indicators, native until the SDK exists (T3)
   achart-sources/         first-party sources, native until the SDK exists (T1)
   achart-transforms/      first-party transforms (resample, volume profile), native for now (T2, T5)

@@ -20,7 +20,8 @@ use crate::{Plugin, PluginError, Region, copy_in, copy_out};
 /// them, so an update with one new bar sends one row.
 ///
 /// Every request starts with the same `fuel`, so a plugin stops at the same point on every run
-/// (DESIGN §7). Plugins don't get the node's random numbers yet (#105).
+/// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
+/// back after drawing from it. A failed update leaves the generator as it was.
 ///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind. An
 /// error from the node means the plugin can't be trusted, so drop it rather than update it
@@ -52,7 +53,7 @@ impl<P: Plugin> PluginNode<P> {
                 outputs,
             }),
             Response::Error(message) => Err(NodeError { message }),
-            Response::Changes(_) => Err(NodeError {
+            Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
             }),
         }
@@ -74,10 +75,18 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
-        let request = encode_update(context.now(), context.starting_over(), &changes)
-            .map_err(|error| node_error(&error))?;
+        let request = encode_update(
+            context.now(),
+            context.starting_over(),
+            context.rng(),
+            &changes,
+        )
+        .map_err(|error| node_error(&error))?;
         match exchange(&mut self.plugin, self.fuel, &request)? {
-            Response::Changes(outputs) => Ok(outputs),
+            Response::Changes { outputs, rng } => {
+                *context.rng() = rng;
+                Ok(outputs)
+            }
             Response::Error(message) => Err(NodeError { message }),
             Response::Ports { .. } => Err(NodeError {
                 message: "the plugin answered Update with its ports instead of changes".into(),

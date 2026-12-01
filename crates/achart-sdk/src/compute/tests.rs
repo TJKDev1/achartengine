@@ -1,0 +1,209 @@
+use achart_abi::{ABI_VERSION, Request, Response, encode_init, encode_update};
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Rng, Schema, Timestamp,
+};
+
+use super::ComputePlugin;
+
+/// A node with two inputs that reports what it was given: the row count of each input, the
+/// time, whether it starts over, and one number drawn from its generator.
+#[derive(Debug)]
+struct Probe;
+
+impl Node for Probe {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![schema("x"), schema("y")]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![report(&[]).schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let mut values: Vec<i64> = inputs
+            .iter()
+            .map(|input| i64::try_from(input.dataset.row_count()).unwrap())
+            .collect();
+        values.push(context.now().0);
+        values.push(context.starting_over().into());
+        values.push(context.rng().next_u64().cast_signed());
+        Ok(vec![vec![Change::Reset(report(&values))]])
+    }
+}
+
+fn schema(column: &str) -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new(column, ColumnType::F64)],
+        key: None,
+    }
+}
+
+fn report(values: &[i64]) -> Dataset {
+    Dataset::new(
+        vec![Column::new("value", ColumnValues::I64(values.to_vec()))],
+        None,
+    )
+    .unwrap()
+}
+
+fn values(column: &str, values: &[f64]) -> Dataset {
+    Dataset::new(
+        vec![Column::new(column, ColumnValues::F64(values.to_vec()))],
+        None,
+    )
+    .unwrap()
+}
+
+/// Builds a [`Probe`], unless the settings are `b"no"`.
+fn make(settings: &[u8]) -> Result<Probe, String> {
+    if settings == b"no" {
+        return Err("the settings say no".into());
+    }
+    Ok(Probe)
+}
+
+fn answer(plugin: &mut ComputePlugin, request: &[u8]) -> Response {
+    Response::decode(&plugin.answer(request)).unwrap()
+}
+
+fn initialized() -> ComputePlugin {
+    let mut plugin = ComputePlugin::new(make);
+    answer(&mut plugin, &encode_init(b"").unwrap());
+    plugin
+}
+
+fn update(plugin: &mut ComputePlugin, rng: &Rng, inputs: &[&[Change]]) -> Response {
+    answer(
+        plugin,
+        &encode_update(Timestamp(9), true, rng, inputs).unwrap(),
+    )
+}
+
+fn error(message: &str) -> Response {
+    Response::Error(message.into())
+}
+
+#[test]
+fn init_builds_the_node_and_answers_with_its_ports() {
+    let mut plugin = ComputePlugin::new(make);
+    assert_eq!(
+        answer(&mut plugin, &encode_init(b"").unwrap()),
+        Response::Ports {
+            inputs: vec![schema("x"), schema("y")],
+            outputs: vec![report(&[]).schema()],
+        }
+    );
+}
+
+#[test]
+fn init_refuses_what_make_refuses_and_other_abi_versions() {
+    let other_version = Request::Init {
+        abi_version: ABI_VERSION + 1,
+        settings: Vec::new(),
+    };
+    let cases = [
+        (
+            "make's error",
+            encode_init(b"no").unwrap(),
+            "the settings say no".into(),
+        ),
+        (
+            "another ABI version",
+            other_version.encode().unwrap(),
+            format!(
+                "built for ABI version {ABI_VERSION}, but the host speaks {}",
+                ABI_VERSION + 1
+            ),
+        ),
+        (
+            "not a request",
+            vec![0xc1],
+            "couldn't decode the request: expected a request: an array at byte 0".into(),
+        ),
+    ];
+    for (case, request, message) in cases {
+        let mut plugin = ComputePlugin::new(make);
+        assert_eq!(answer(&mut plugin, &request), error(&message), "{case}");
+    }
+}
+
+#[test]
+fn updates_keep_a_copy_of_each_input_and_pass_the_context_on() {
+    let mut plugin = initialized();
+    let rng = Rng::new(5);
+    let resets = [
+        Change::Reset(values("x", &[1.0, 2.0])),
+        Change::Reset(values("y", &[3.0])),
+    ];
+    let mut drawn = rng.clone();
+    let first = drawn.next_u64().cast_signed();
+    assert_eq!(
+        update(&mut plugin, &rng, &[&resets[..1], &resets[1..]]),
+        Response::Changes {
+            outputs: vec![vec![Change::Reset(report(&[2, 1, 9, 1, first]))]],
+            rng: drawn.clone(),
+        },
+        "the node gets both inputs, the time and the host's generator, and the plugin sends \
+         the generator back after the draw"
+    );
+
+    let append = [Change::Append(values("y", &[4.0, 5.0]))];
+    let second = drawn.clone().next_u64().cast_signed();
+    let Response::Changes { outputs, .. } = update(&mut plugin, &drawn, &[&[], &append]) else {
+        panic!("the second update gets changes");
+    };
+    assert_eq!(
+        outputs,
+        [[Change::Reset(report(&[2, 3, 9, 1, second]))]],
+        "the plugin applied the append to its copy of `y` and kept `x`"
+    );
+}
+
+#[test]
+fn updates_fail_without_init_a_first_reset_or_the_right_inputs() {
+    let rng = Rng::new(0);
+    let reset = [Change::Reset(values("x", &[1.0]))];
+    let append = [Change::Append(values("y", &[1.0]))];
+    let cases: [(&str, ComputePlugin, &[&[Change]], &str); 4] = [
+        (
+            "no Init",
+            ComputePlugin::new(make),
+            &[&reset, &reset],
+            "Update came before Init",
+        ),
+        (
+            "one input of two",
+            initialized(),
+            &[&reset],
+            "the node has 2 inputs, but the update has changes for 1",
+        ),
+        (
+            "an append first",
+            initialized(),
+            &[&reset, &append],
+            "input 1: the first change must be a reset",
+        ),
+        (
+            "no changes at all on an input",
+            initialized(),
+            &[&reset, &[]],
+            "input 1 has had no reset",
+        ),
+    ];
+    for (case, mut plugin, inputs, message) in cases {
+        assert_eq!(update(&mut plugin, &rng, inputs), error(message), "{case}");
+    }
+}
+
+#[test]
+fn debug_output_shows_the_node_and_inputs() {
+    assert_eq!(
+        format!("{:?}", initialized()),
+        "ComputePlugin { node: Some(Probe), inputs: [None, None], .. }"
+    );
+}

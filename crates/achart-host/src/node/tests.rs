@@ -71,14 +71,16 @@ fn requests(node: &TestNode) -> Vec<Request> {
         .collect()
 }
 
-/// Updates the node at time 7 with `changes` on its one input, which then holds `dataset`.
+/// Updates the node at time 7 with `changes` on its one input, which then holds `dataset`, and
+/// a generator seeded with 1, which the node leaves in `rng`.
 fn update_at_time_7(
     node: &mut TestNode,
+    rng: &mut Rng,
     dataset: &Dataset,
     changes: &[Change],
 ) -> Result<Vec<Vec<Change>>, NodeError> {
-    let mut rng = Rng::new(0);
-    let mut context = Context::new(Timestamp(7), &mut rng, false);
+    *rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(7), rng, false);
     node.update(&mut context, &[Input { dataset, changes }])
 }
 
@@ -112,7 +114,10 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
         ),
         (
             "changes",
-            Response::Changes(Vec::new()),
+            Response::Changes {
+                outputs: Vec::new(),
+                rng: Rng::new(0),
+            },
             "the plugin answered Init with changes instead of its ports",
         ),
     ];
@@ -128,22 +133,30 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
 #[test]
 fn updates_send_the_changes_and_return_the_plugins() {
     let sent = vec![vec![Change::Append(bars(&[2.0]))]];
-    let mut node = node_answering(&[ports(), Response::Changes(sent.clone())]).unwrap();
+    let answer = Response::Changes {
+        outputs: sent.clone(),
+        rng: Rng::new(2),
+    };
+    let mut node = node_answering(&[ports(), answer]).unwrap();
     let input = vec![Change::Append(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
     assert_eq!(
-        update_at_time_7(&mut node, &bars(&[1.0]), &input),
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &input),
         Ok(sent),
         "the plugin's changes"
     );
+    assert_eq!(rng, Rng::new(2), "the node's generator is the plugin's");
     let update_request = Request::Update {
         now: Timestamp(7),
         starting_over: false,
+        rng: Rng::new(1),
         inputs: vec![input],
     };
     assert_eq!(
         requests(&node).get(1),
         Some(&update_request),
-        "Update carries the time, whether the node starts over, and only the changes"
+        "Update carries the time, whether the node starts over, the generator, and only \
+         the changes"
     );
     assert_eq!(
         node.plugin.fuel(),
@@ -169,11 +182,13 @@ fn an_update_fails_unless_the_plugin_answers_with_changes() {
     for (case, response, message) in cases {
         let mut node = node_answering(&[ports(), response]).unwrap();
         let reset = [Change::Reset(bars(&[1.0]))];
+        let mut rng = Rng::new(0);
         assert_eq!(
-            update_at_time_7(&mut node, &bars(&[1.0]), &reset),
+            update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
             Err(error(message)),
             "{case}"
         );
+        assert_eq!(rng, Rng::new(1), "{case}: the generator is left as it was");
     }
 }
 
