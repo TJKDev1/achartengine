@@ -23,7 +23,7 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Init request | `[0, abi_version, settings: bin]` |
-//! | Settings, inside Init's `bin` | `{name: value, ...}`, names in byte order; a value is a bool, integer, f64 or str |
+//! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...]]` |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |

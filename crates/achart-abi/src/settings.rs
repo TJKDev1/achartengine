@@ -14,9 +14,9 @@ use crate::{DecodeError, TooLarge};
 
 /// A node's settings, such as `{"column": "close", "period": 20}` for an SMA.
 ///
-/// They are encoded as a MessagePack map from each name, a `str`, to its value, with the names
-/// in byte order, so the same settings always encode to the same bytes. A value is a `bool`, an
-/// integer, an `f64` or a `str`.
+/// They are encoded as a MessagePack map from each name, a `str`, to its value, which is a
+/// `bool`, an integer, an `f64` or a `str`. Encoding writes the names in byte order and every NaN
+/// as the same NaN, so the same settings always encode to the same bytes.
 ///
 /// The host sends the encoded settings in Init, and a plugin built with `achart-sdk` gets them
 /// decoded. The getters, such as [`Settings::int`], return an error that names the setting, which
@@ -33,7 +33,8 @@ pub enum Setting {
     Bool(bool),
     /// A MessagePack integer that fits in an `i64`.
     Int(i64),
-    /// A MessagePack `f64`. Decoding turns every NaN into the same NaN, as it does for columns.
+    /// A MessagePack `f64`. Encoding and decoding turn every NaN into the same NaN, as decoding
+    /// does for columns.
     F64(f64),
     /// A MessagePack `str`.
     Str(String),
@@ -120,7 +121,7 @@ impl Settings {
             match value {
                 Setting::Bool(value) => writer.bool(*value),
                 Setting::Int(value) => writer.int(*value),
-                Setting::F64(value) => writer.f64(*value),
+                Setting::F64(value) => writer.f64(canonical(*value)),
                 Setting::Str(value) => writer.str(value),
             }
         }

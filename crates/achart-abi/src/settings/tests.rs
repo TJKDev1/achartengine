@@ -162,3 +162,13 @@ fn with_replaces_a_value() {
     assert_eq!(settings.get("a"), Some(&Setting::Int(2)));
     assert_eq!(Settings::new().get("a"), None, "nothing is set at first");
 }
+
+#[test]
+fn encoding_writes_every_nan_the_same() {
+    let odd_nan = f64::from_bits(0x7ff8_0000_0000_0001);
+    assert_eq!(
+        Settings::new().with("x", odd_nan).encode(),
+        Settings::new().with("x", f64::NAN).encode(),
+        "a NaN's payload doesn't reach the bytes"
+    );
+}
