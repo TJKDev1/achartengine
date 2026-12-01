@@ -25,6 +25,50 @@ impl core::marker::Unpin for achart_view::ScaleError
 impl core::marker::UnsafeUnpin for achart_view::ScaleError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ScaleError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ScaleError
+pub enum achart_view::ViewportError
+pub achart_view::ViewportError::EmptyRange
+pub achart_view::ViewportError::InvalidZoomFactor
+impl core::clone::Clone for achart_view::ViewportError
+pub fn achart_view::ViewportError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ViewportError
+impl core::cmp::PartialEq for achart_view::ViewportError
+pub fn achart_view::ViewportError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::ViewportError
+impl core::fmt::Debug for achart_view::ViewportError
+pub fn achart_view::ViewportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::ViewportError
+pub fn achart_view::ViewportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ViewportError
+impl core::marker::StructuralPartialEq for achart_view::ViewportError
+impl core::marker::Forget for achart_view::ViewportError
+impl core::marker::Freeze for achart_view::ViewportError
+impl core::marker::Move for achart_view::ViewportError
+impl core::marker::Send for achart_view::ViewportError
+impl core::marker::Sync for achart_view::ViewportError
+impl core::marker::Unpin for achart_view::ViewportError
+impl core::marker::UnsafeUnpin for achart_view::ViewportError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ViewportError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ViewportError
+pub enum achart_view::YRange
+pub achart_view::YRange::Auto
+pub achart_view::YRange::Fixed(achart_view::Span)
+impl core::clone::Clone for achart_view::YRange
+pub fn achart_view::YRange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::YRange
+pub fn achart_view::YRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::YRange
+pub fn achart_view::YRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::YRange
+impl core::marker::StructuralPartialEq for achart_view::YRange
+impl core::marker::Forget for achart_view::YRange
+impl core::marker::Freeze for achart_view::YRange
+impl core::marker::Move for achart_view::YRange
+impl core::marker::Send for achart_view::YRange
+impl core::marker::Sync for achart_view::YRange
+impl core::marker::Unpin for achart_view::YRange
+impl core::marker::UnsafeUnpin for achart_view::YRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::YRange
+impl core::panic::unwind_safe::UnwindSafe for achart_view::YRange
 pub struct achart_view::BandScale
 impl achart_view::BandScale
 pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
@@ -171,4 +215,32 @@ impl core::marker::Unpin for achart_view::TimeScale
 impl core::marker::UnsafeUnpin for achart_view::TimeScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::TimeScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::TimeScale
+pub struct achart_view::Viewport
+pub achart_view::Viewport::y: achart_view::YRange
+impl achart_view::Viewport
+pub const fn achart_view::Viewport::end(&self) -> achart_core::column::Timestamp
+pub const fn achart_view::Viewport::new(achart_core::column::Timestamp, achart_core::column::Timestamp) -> core::result::Result<Self, achart_view::ViewportError>
+pub fn achart_view::Viewport::pan(&mut self, i64)
+pub const fn achart_view::Viewport::start(&self) -> achart_core::column::Timestamp
+pub fn achart_view::Viewport::visible_rows(&self, &[achart_core::column::Timestamp]) -> core::ops::range::Range<usize>
+pub fn achart_view::Viewport::x_scale(&self, achart_view::Span) -> core::result::Result<achart_view::TimeScale, achart_view::ScaleError>
+pub fn achart_view::Viewport::y_span(&self, &[achart_core::column::Timestamp], &[&[f64]]) -> core::option::Option<achart_view::Span>
+pub fn achart_view::Viewport::zoom(&mut self, f64, achart_core::column::Timestamp) -> core::result::Result<(), achart_view::ViewportError>
+impl core::clone::Clone for achart_view::Viewport
+pub fn achart_view::Viewport::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Viewport
+pub fn achart_view::Viewport::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Viewport
+pub fn achart_view::Viewport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Viewport
+impl core::marker::StructuralPartialEq for achart_view::Viewport
+impl core::marker::Forget for achart_view::Viewport
+impl core::marker::Freeze for achart_view::Viewport
+impl core::marker::Move for achart_view::Viewport
+impl core::marker::Send for achart_view::Viewport
+impl core::marker::Sync for achart_view::Viewport
+impl core::marker::Unpin for achart_view::Viewport
+impl core::marker::UnsafeUnpin for achart_view::Viewport
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Viewport
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Viewport
 pub const achart_view::VERSION: &str

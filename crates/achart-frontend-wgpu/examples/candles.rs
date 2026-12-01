@@ -12,7 +12,7 @@ use achart_frontend_wgpu::WindowRenderer;
 use achart_indicators::Sma;
 use achart_series::{CandleStyle, candles, line};
 use achart_sources::RandomWalk;
-use achart_view::{LinearScale, Span, TimeScale};
+use achart_view::{LinearScale, Span, Viewport};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -79,8 +79,8 @@ impl Chart {
         })
     }
 
-    /// The draw list for a window of `size`: every bar fits across, and every price from top
-    /// to bottom. A window too small for the margins gets an empty list.
+    /// The draw list for a window of `size`: a viewport that shows every bar, with the prices
+    /// fitted from top to bottom. A window too small for the margins gets an empty list.
     fn draw_list(&self, size: PhysicalSize<u32>) -> Result<Vec<Command>, Failure> {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
@@ -93,12 +93,15 @@ impl Chart {
             return Ok(Vec::new());
         };
         // Half a bar of room at each end, so the outer candles aren't cut in half.
-        let x = TimeScale::new(
+        let viewport = Viewport::new(
             Timestamp(first.0 - MINUTE / 2),
             Timestamp(last.0 + MINUTE / 2),
-            Span::new(MARGIN, width - MARGIN),
         )?;
-        let y = LinearScale::new(self.prices()?, Span::new(height - MARGIN, MARGIN))?;
+        let x = viewport.x_scale(Span::new(MARGIN, width - MARGIN))?;
+        let prices = viewport
+            .y_span(times, &[self.column("high")?, self.column("low")?])
+            .ok_or("no prices in view")?;
+        let y = LinearScale::new(prices, Span::new(height - MARGIN, MARGIN))?;
         let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
         commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
         commands.push(self.title()?);
@@ -114,21 +117,6 @@ impl Chart {
             size: TITLE_SIZE,
             color: TITLE_COLOR,
         })
-    }
-
-    /// The lowest low to the highest high.
-    fn prices(&self) -> Result<Span, Failure> {
-        let low = self
-            .column("low")?
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let high = self
-            .column("high")?
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        Ok(Span::new(low, high))
     }
 
     /// The bars' `f64` column called `name`.
