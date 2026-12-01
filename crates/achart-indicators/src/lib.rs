@@ -6,7 +6,7 @@
 //! changes on its input and recomputes only the rows they touch. Either can feed the other, so
 //! an EMA of an SMA is two nodes in a row.
 //!
-//! They are native nodes. The crates under `plugins/` build each one as a plugin with `achart-sdk`.
+//! They are native nodes. `plugins/sma` and `plugins/ema` build them as plugins with `achart-sdk`.
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
 #![no_std]

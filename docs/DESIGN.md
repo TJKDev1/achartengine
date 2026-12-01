@@ -90,7 +90,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.6 Plugin SDK (`achart-sdk`)
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.
-- A compute plugin is a `Node` and a function that builds it from its settings. Settings are a MessagePack map from names to bools, integers, `f64`s and strs, which `achart-abi`'s `Settings` encodes, and the SDK decodes them before the plugin sees them (ADR 0008). `compute_plugin!` exports the plugin, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
+- A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports the plugin, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
+- Settings are a MessagePack map from names to bools, integers, `f64`s and strs (ADR 0008). `achart-abi`'s `Settings` encodes it, and the SDK decodes it before the plugin sees it.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
 - Still to come (#95): a manifest with the plugin's id, version and permissions, and host calls.
@@ -290,8 +291,8 @@ crates/
   achart-transforms/      first-party transforms (resample, volume profile), native for now (T2, T5)
   achart-series/          first-party series (candles, lines, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)
-plugins/                  first-party plugins (T1–T10), each a native crate's node built with achart-sdk:
-                          sma, ema
+plugins/                  first-party plugins (T1–T10); so far sma and ema, built from achart-indicators
+                          with achart-sdk
 app/                      reference app
 ```
 

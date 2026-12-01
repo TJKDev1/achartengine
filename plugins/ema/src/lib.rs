@@ -12,6 +12,7 @@ use achart_sdk::Settings;
 /// The EMA the settings describe.
 fn ema(settings: &Settings) -> Result<Ema, String> {
     let column = settings.str("column")?;
+    // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error.
     let period = u32::try_from(settings.int("period")?).unwrap_or(0);
     Ema::new(column, period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
 }

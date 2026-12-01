@@ -79,7 +79,7 @@ fn decoding_refuses_what_isnt_a_map_of_settings() {
         (
             "a name used twice",
             vec![0x82, 0xa1, b'a', 0x01, 0xa1, b'a', 0x02],
-            malformed("a setting's name: one not used before", 4),
+            malformed("a setting's name: a str not used before", 4),
         ),
         ("nil", vec![0x81, 0xa1, b'a', 0xc0], malformed(value, 3)),
         (

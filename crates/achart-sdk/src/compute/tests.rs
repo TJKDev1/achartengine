@@ -61,6 +61,7 @@ fn values(column: &str, values: &[f64]) -> Dataset {
 
 /// Builds a [`Probe`], unless the setting `no` is true.
 fn make(settings: &Settings) -> Result<Probe, String> {
+    // A `no` that isn't a bool gets the getter's error, which one of the Init cases checks.
     if settings.get("no").is_some() && settings.bool("no")? {
         return Err("the settings say no".into());
     }

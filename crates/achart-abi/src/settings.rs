@@ -15,12 +15,12 @@ use crate::{DecodeError, TooLarge};
 /// A node's settings, such as `{"column": "close", "period": 20}` for an SMA.
 ///
 /// They are encoded as a MessagePack map from each name, a `str`, to its value, which is a
-/// `bool`, an integer, an `f64` or a `str`. Encoding writes the names in byte order and every NaN
-/// as the same NaN, so the same settings always encode to the same bytes.
+/// `bool`, an integer, an `f64` or a `str`. Encoding writes the names in byte order, so the same
+/// settings always encode to the same bytes.
 ///
 /// The host sends the encoded settings in Init, and a plugin built with `achart-sdk` gets them
-/// decoded. The getters, such as [`Settings::int`], return an error that names the setting, which
-/// a plugin can pass on as it is.
+/// decoded. The getters, such as [`Settings::int`], return an error that names the setting, and
+/// `?` turns it into the plugin's `String` error.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     values: BTreeMap<String, Setting>,
@@ -33,8 +33,7 @@ pub enum Setting {
     Bool(bool),
     /// A MessagePack integer that fits in an `i64`.
     Int(i64),
-    /// A MessagePack `f64`. Encoding and decoding turn every NaN into the same NaN, as decoding
-    /// does for columns.
+    /// A MessagePack `f64`. Every NaN is written and read as the same NaN, as in columns.
     F64(f64),
     /// A MessagePack `str`.
     Str(String),
@@ -68,7 +67,7 @@ impl Settings {
     pub fn bool(&self, name: &str) -> Result<bool, SettingError> {
         match self.get(name) {
             Some(&Setting::Bool(value)) => Ok(value),
-            other => Err(SettingError::new(name, other, "a bool")),
+            found => Err(SettingError::new(name, found, "a bool")),
         }
     }
 
@@ -80,7 +79,7 @@ impl Settings {
     pub fn int(&self, name: &str) -> Result<i64, SettingError> {
         match self.get(name) {
             Some(&Setting::Int(value)) => Ok(value),
-            other => Err(SettingError::new(name, other, "an integer")),
+            found => Err(SettingError::new(name, found, "an integer")),
         }
     }
 
@@ -92,7 +91,7 @@ impl Settings {
     pub fn f64(&self, name: &str) -> Result<f64, SettingError> {
         match self.get(name) {
             Some(&Setting::F64(value)) => Ok(value),
-            other => Err(SettingError::new(name, other, "an f64")),
+            found => Err(SettingError::new(name, found, "an f64")),
         }
     }
 
@@ -104,7 +103,7 @@ impl Settings {
     pub fn str(&self, name: &str) -> Result<&str, SettingError> {
         match self.get(name) {
             Some(Setting::Str(value)) => Ok(value),
-            other => Err(SettingError::new(name, other, "a str")),
+            found => Err(SettingError::new(name, found, "a str")),
         }
     }
 
@@ -143,7 +142,7 @@ impl Settings {
             let value = read_setting(&mut reader)?;
             if values.insert(String::from(name), value).is_some() {
                 return Err(DecodeError::Malformed {
-                    expected: "a setting's name: one not used before",
+                    expected: "a setting's name: a str not used before",
                     at,
                 });
             }
@@ -205,6 +204,7 @@ fn read_setting(reader: &mut Reader<'_>) -> Result<Setting, DecodeError> {
         Marker::FixStr(_) | Marker::Str8 | Marker::Str16 | Marker::Str32 => {
             Setting::Str(reader.str(EXPECTED)?.into())
         }
+        // The rest are listed, not matched with `_`, so a marker added to `rmp` breaks the build.
         Marker::FixMap(_)
         | Marker::FixArray(_)
         | Marker::Null
