@@ -3,13 +3,19 @@
 exclude_re = [
   # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
   # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-  "<impl Node for (CsvBars|RandomWalk|Script)>::inputs",
+  "<impl Node for (CsvBars|Logger|RandomWalk|Script)>::inputs",
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
   # `ignore_infallible` and `ignore_infallible_value` (achart-abi's `write.rs`) take results whose
   # error can't exist, so their bodies do nothing.
   'replace ignore_infallible(_value)? with \(\)',
+  # The SDK's host-call path builds only for wasm32, and cargo-mutants runs the mutated crate's
+  # tests natively, where it doesn't exist. The logger test plugin
+  # (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build. `log` drops the host's
+  # answer, so no test can see the answer's bytes until an I/O call reads them (#127).
+  'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
+  'achart-sdk/src/host\.rs:.* (log|send)( |$)',
   # Compute is the only role so far, and its tag is 0. Remove this when a second role exists.
   "replace Role::tag -> u64 with 0",
 ]

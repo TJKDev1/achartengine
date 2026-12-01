@@ -111,6 +111,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-logger"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+ "achart-sources",
+]
+
+[[package]]
 name = "achart-test-plugin-random-walk"
 version = "0.0.0"
 dependencies = [

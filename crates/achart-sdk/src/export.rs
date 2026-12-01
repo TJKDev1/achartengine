@@ -1,5 +1,7 @@
 //! What [`compute_plugin!`](crate::compute_plugin) exports: `alloc`, `free` and `call`
 //! (ADR 0001). The macro defines the exported functions in the plugin, and they call these.
+//!
+//! The plugin's one import, `achart::host_call`, is here too, behind [`call_host`].
 
 use std::alloc::{Layout, alloc as allocate, dealloc};
 use std::cell::RefCell;
@@ -62,6 +64,39 @@ pub unsafe fn call(ptr: u32, len: u32, make_plugin: fn() -> ComputePlugin) -> u6
         free(ptr, len);
     }
     into_buffer(&response)
+}
+
+#[link(wasm_import_module = "achart")]
+unsafe extern "C" {
+    /// Answers the host call in `len` bytes at `ptr`, in a buffer from [`alloc`], which the
+    /// host frees. Returns the answer's buffer as `ptr << 32 | len`, which the plugin frees.
+    fn host_call(ptr: u32, len: u32) -> u64;
+}
+
+/// Sends a host call and returns the host's answer, or `None` if memory is exhausted.
+pub(crate) fn call_host(request: &[u8]) -> Option<Vec<u8>> {
+    let request = into_buffer(request);
+    if request == 0 {
+        return None;
+    }
+    let (ptr, len) = unpack(request);
+    // SAFETY: the request is in a buffer from `alloc`, which the host takes over and frees.
+    let answer = unsafe { host_call(ptr, len) };
+    let (ptr, len) = unpack(answer);
+    // SAFETY: the host wrote its answer, `len` bytes at `ptr`, into a buffer from `alloc`.
+    let bytes =
+        unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };
+    let answer = bytes.to_vec();
+    // SAFETY: the buffer came from `alloc(len)`, and `bytes` isn't used after this.
+    unsafe {
+        free(ptr, len);
+    }
+    Some(answer)
+}
+
+/// Splits `ptr << 32 | len` into its halves.
+fn unpack(packed: u64) -> (u32, u32) {
+    ((packed >> 32) as u32, (packed & 0xffff_ffff) as u32)
 }
 
 /// Copies `bytes` into a new buffer from [`alloc`] and returns it packed as `ptr << 32 | len`.
