@@ -189,6 +189,28 @@ impl core::marker::Unpin for achart_view::Crosshair
 impl core::marker::UnsafeUnpin for achart_view::Crosshair
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Crosshair
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Crosshair
+pub struct achart_view::Extremes
+impl achart_view::Extremes
+pub const fn achart_view::Extremes::add(&mut self, usize, f64)
+pub const fn achart_view::Extremes::new(usize, f64) -> Self
+pub fn achart_view::Extremes::rows(&self) -> impl core::iter::traits::iterator::Iterator<Item = usize> + use<>
+impl core::clone::Clone for achart_view::Extremes
+pub fn achart_view::Extremes::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Extremes
+pub fn achart_view::Extremes::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Extremes
+pub fn achart_view::Extremes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Extremes
+impl core::marker::StructuralPartialEq for achart_view::Extremes
+impl core::marker::Forget for achart_view::Extremes
+impl core::marker::Freeze for achart_view::Extremes
+impl core::marker::Move for achart_view::Extremes
+impl core::marker::Send for achart_view::Extremes
+impl core::marker::Sync for achart_view::Extremes
+impl core::marker::Unpin for achart_view::Extremes
+impl core::marker::UnsafeUnpin for achart_view::Extremes
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Extremes
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Extremes
 pub struct achart_view::LinearScale
 impl achart_view::LinearScale
 pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span
@@ -260,6 +282,25 @@ impl core::marker::Unpin for achart_view::OffsetChange
 impl core::marker::UnsafeUnpin for achart_view::OffsetChange
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::OffsetChange
 impl core::panic::unwind_safe::UnwindSafe for achart_view::OffsetChange
+pub struct achart_view::PixelColumns<'a>
+impl achart_view::PixelColumns<'_>
+pub fn achart_view::PixelColumns<'_>::width(&self) -> f64
+impl core::iter::traits::iterator::Iterator for achart_view::PixelColumns<'_>
+pub type achart_view::PixelColumns<'_>::Item = core::ops::range::Range<usize>
+pub fn achart_view::PixelColumns<'_>::next(&mut self) -> core::option::Option<core::ops::range::Range<usize>>
+impl<'a> core::clone::Clone for achart_view::PixelColumns<'a>
+pub fn achart_view::PixelColumns<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_view::PixelColumns<'a>
+pub fn achart_view::PixelColumns<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Forget for achart_view::PixelColumns<'a>
+impl<'a> core::marker::Freeze for achart_view::PixelColumns<'a>
+impl<'a> core::marker::Move for achart_view::PixelColumns<'a>
+impl<'a> core::marker::Send for achart_view::PixelColumns<'a>
+impl<'a> core::marker::Sync for achart_view::PixelColumns<'a>
+impl<'a> core::marker::Unpin for achart_view::PixelColumns<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_view::PixelColumns<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::PixelColumns<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::PixelColumns<'a>
 pub struct achart_view::Session
 pub achart_view::Session::close: achart_core::column::Timestamp
 pub achart_view::Session::open: achart_core::column::Timestamp
@@ -457,3 +498,4 @@ impl core::marker::UnsafeUnpin for achart_view::ZoneOffsets
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneOffsets
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneOffsets
 pub const achart_view::VERSION: &str
+pub fn achart_view::pixel_columns<'a>(&'a [achart_core::column::Timestamp], core::ops::range::Range<usize>, &achart_view::TimeScale) -> achart_view::PixelColumns<'a>

@@ -2,8 +2,9 @@
 
 use achart_core::Dataset;
 use achart_draw::{Command, Point, Stroke};
-use achart_view::TimeScale;
+use achart_view::{Extremes, TimeScale, pixel_columns};
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::rows::{f64_column, time_key, to_f32, visible};
 use crate::{SeriesError, ValueScale};
@@ -13,6 +14,11 @@ use crate::{SeriesError, ValueScale};
 /// A value whose pixel position is NaN or infinite breaks the line, so each run of drawable
 /// values becomes its own [`Command::Polyline`]. NaN and infinite values break it, and so do
 /// values of 0 or below on a log scale. A run of one value has no line to draw and is left out.
+///
+/// Between two breaks, each pixel column of `x` keeps four rows at most: its first and last,
+/// and those with the lowest and highest values ([`Extremes`](achart_view::Extremes)). The line
+/// covers the same pixels as one through every row, so a spike stays visible, and a million
+/// rows on a chart 2,000 pixels wide draw as about 8,000 points at most.
 ///
 /// # Errors
 ///
@@ -35,8 +41,12 @@ pub(crate) struct LinePoint {
     pub(crate) value: f64,
 }
 
-/// The rows of `column` in view, placed by `x` and `y`, split into runs wherever a value's pixel
-/// position is NaN or infinite. Every run has at least one point.
+/// The rows of `column` in view, placed by `x` and `y`, split into runs wherever `y` places a
+/// value at a NaN or infinite pixel. A row whose time `x` places at a NaN or infinite pixel is
+/// left out without splitting its run. Every run has at least one point.
+///
+/// Each pixel column of `x` keeps only its [`Extremes`] between two breaks, so a line through
+/// millions of rows has at most four points per column and still shows every spike.
 pub(crate) fn runs(
     dataset: &Dataset,
     column: &str,
@@ -45,24 +55,71 @@ pub(crate) fn runs(
 ) -> Result<Vec<Vec<LinePoint>>, SeriesError> {
     let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
-    let rows = visible(times, x);
-    let mut runs = Vec::new();
-    let mut run = Vec::new();
-    for row in rows {
-        let (Some(&time), Some(value)) = (times.get(row), values.get(row)) else {
-            continue;
-        };
+    let place = |row: usize| {
+        let (&time, value) = (times.get(row)?, values.get(row)?);
         let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
-        if point.x.is_finite() && point.y.is_finite() {
-            run.push(LinePoint { point, value });
-        } else if !run.is_empty() {
-            runs.push(core::mem::take(&mut run));
+        point.x.is_finite().then_some(LinePoint { point, value })
+    };
+    // Only the rows a column keeps need an x, so the value alone decides whether a row breaks
+    // the line, and `place` only sees values `drawable` gave. That saves placing a million rows
+    // on x when a few thousand get drawn.
+    let drawable = |row: usize| {
+        values
+            .get(row)
+            .filter(|&value| to_f32(y.pixel_of(value)).is_finite())
+    };
+    let mut runs = Runs::default();
+    for rows in pixel_columns(times, visible(times, x), x) {
+        runs.add_column(rows, drawable, place);
+    }
+    Ok(runs.finish())
+}
+
+/// The runs of a line as [`runs`] builds them, one pixel column at a time.
+#[derive(Default)]
+struct Runs {
+    done: Vec<Vec<LinePoint>>,
+    current: Vec<LinePoint>,
+}
+
+impl Runs {
+    /// Adds the extremes of `rows`, one pixel column, placed by `place`. The run breaks at each
+    /// row whose value `drawable` doesn't give.
+    fn add_column(
+        &mut self,
+        rows: Range<usize>,
+        drawable: impl Fn(usize) -> Option<f64>,
+        place: impl Fn(usize) -> Option<LinePoint>,
+    ) {
+        let mut extremes: Option<Extremes> = None;
+        for row in rows {
+            match (drawable(row), extremes.as_mut()) {
+                (Some(value), Some(kept)) => kept.add(row, value),
+                (Some(value), None) => extremes = Some(Extremes::new(row, value)),
+                (None, _) => {
+                    self.extend(extremes.take(), &place);
+                    self.break_run();
+                }
+            }
+        }
+        self.extend(extremes, &place);
+    }
+
+    fn extend(&mut self, extremes: Option<Extremes>, place: impl Fn(usize) -> Option<LinePoint>) {
+        let rows = extremes.into_iter().flat_map(|kept| kept.rows());
+        self.current.extend(rows.filter_map(place));
+    }
+
+    fn break_run(&mut self) {
+        if !self.current.is_empty() {
+            self.done.push(core::mem::take(&mut self.current));
         }
     }
-    if !run.is_empty() {
-        runs.push(run);
+
+    fn finish(mut self) -> Vec<Vec<LinePoint>> {
+        self.break_run();
+        self.done
     }
-    Ok(runs)
 }
 
 /// One polyline per run of `runs` that has at least two points.
@@ -85,6 +142,7 @@ mod tests {
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
+    use alloc::vec::Vec;
 
     const STYLE: Stroke = Stroke {
         color: Color::rgb(0, 0, 255),
@@ -214,6 +272,106 @@ mod tests {
                 polyline(&[(50.0, 50.0), (60.0, 0.0)]),
             ]),
             "0 and -5 have no logarithm"
+        );
+    }
+
+    #[test]
+    fn a_pixel_column_keeps_its_first_last_lowest_and_highest_rows() {
+        // 4 ns per pixel, so a row at time t is at x = t / 4 and the columns hold times 0 to
+        // 3, 4 to 7 and so on.
+        let values = [
+            50.0, 60.0, 40.0, // first, highest, and lowest and last
+            50.0, 90.0, 10.0, 50.0, // all four kept
+            50.0, 52.0, 51.0, 48.0, // 51 is neither, so it's dropped
+            50.0,
+        ];
+        let drawn = line(
+            &closes(&values),
+            "close",
+            &time_scale(0, 40, 0.0, 10.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![polyline(&[
+                (0.25, 50.0),
+                (0.5, 40.0),
+                (0.75, 60.0),
+                (1.0, 50.0),
+                (1.25, 10.0),
+                (1.5, 90.0),
+                (1.75, 50.0),
+                (2.0, 50.0),
+                (2.25, 48.0),
+                (2.75, 52.0),
+                (3.0, 50.0),
+            ])]),
+            "every row but the one at time 10"
+        );
+    }
+
+    #[test]
+    fn a_gap_inside_a_pixel_column_still_breaks_the_line() {
+        // 8 ns per pixel: times 1 to 7 share a column, and 8 starts the next.
+        let values = [50.0, 55.0, 52.0, 53.0, f64::NAN, 60.0, 58.0, 40.0];
+        let drawn = line(
+            &closes(&values),
+            "close",
+            &time_scale(0, 80, 0.0, 10.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                polyline(&[(0.125, 50.0), (0.25, 45.0), (0.5, 47.0)]),
+                polyline(&[(0.75, 40.0), (0.875, 42.0), (1.0, 60.0)]),
+            ]),
+            "each side of the gap keeps its own extremes, and 52 is dropped"
+        );
+    }
+
+    #[test]
+    fn points_whose_x_overflows_f32_are_dropped() {
+        // 10^38 pixels per nanosecond: times 4 and 5 land past f32's largest value.
+        let drawn = line(
+            &closes(&[50.0, 60.0, 70.0, 80.0, 90.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 1e39),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![polyline(&[(1e38, 50.0), (2e38, 40.0), (3e38, 30.0)])]),
+            "only the points with a finite x"
+        );
+    }
+
+    #[test]
+    fn many_rows_draw_a_few_points_per_column_and_keep_their_spikes() {
+        let mut values: Vec<f64> = (0..10_000).map(|i| f64::from(i % 7)).collect();
+        values[6_543] = 99.0;
+        let drawn = line(
+            &closes(&values),
+            "close",
+            &time_scale(0, 10_000, 0.0, 10.0),
+            &price_scale(),
+            STYLE,
+        )
+        .unwrap();
+        let [Command::Polyline { points, .. }] = drawn.as_slice() else {
+            panic!("expected one line, got {drawn:?}");
+        };
+        assert!(
+            points.len() <= 4 * 11,
+            "at most four points in each of 11 columns, got {}",
+            points.len()
+        );
+        assert!(
+            points.contains(&Point::new(6.544, 1.0)),
+            "the spike at time 6544 stays: {points:?}"
         );
     }
 }

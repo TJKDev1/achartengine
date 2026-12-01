@@ -6,7 +6,7 @@ use achart_draw::{Color, Command, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{Ohlc, bar_width, to_f32, visible};
+use crate::rows::{Columns, Ohlc, bar_width, merged_bars};
 use crate::{SeriesError, ValueScale};
 
 /// How OHLC bars look.
@@ -43,7 +43,7 @@ impl Default for OhlcStyle {
 /// and the close tick starting there to the right. The two ticks together span
 /// `style.tick_fraction` of the smallest gap between neighbouring bars, and at least one pixel,
 /// as candle bodies do. A bar is left out when a price, or the pixel a scale gives it, is NaN or
-/// infinite.
+/// infinite. Bars in one pixel column merge into one bar, as [`candles`](crate::candles()) merge.
 ///
 /// The up bars come first as one [`Command::Segments`], then the down bars as another. An empty
 /// one is left out.
@@ -59,20 +59,12 @@ pub fn ohlc_bars(
     style: OhlcStyle,
 ) -> Result<Vec<Command>, SeriesError> {
     let prices = Ohlc::read(bars)?;
-    let rows = visible(prices.times, x);
-    let tick = bar_width(prices.times, rows.clone(), x, style.tick_fraction) / 2.0;
+    let columns = Columns::in_view(prices.times, x);
     let (mut up, mut down) = (Vec::new(), Vec::new());
-    for (time, ohlc) in rows.filter_map(|row| prices.at(row)) {
-        let center = to_f32(x.pixel_of(time));
-        let [open_y, high_y, low_y, close_y] = ohlc.map(|price| to_f32(y.pixel_of(price)));
-        if ![center, open_y, high_y, low_y, close_y]
-            .iter()
-            .all(|pixel| pixel.is_finite())
-        {
-            continue;
-        }
-        let [open, _, _, close] = ohlc;
-        let segments = if close >= open { &mut up } else { &mut down };
+    let tick = bar_width(columns.spacing, style.tick_fraction) / 2.0;
+    for bar in merged_bars(&prices, &columns, x, y) {
+        let (center, [open_y, high_y, low_y, close_y]) = (bar.center, bar.pixels);
+        let segments = if bar.up { &mut up } else { &mut down };
         segments.extend([
             [Point::new(center, high_y), Point::new(center, low_y)],
             [
@@ -270,6 +262,25 @@ mod tests {
             ),
             Err(SeriesError::MissingColumn(String::from("open"))),
             "no open column"
+        );
+    }
+
+    #[test]
+    fn bars_in_one_pixel_column_merge_into_one_bar() {
+        // 4 ns per pixel, so times 1 and 3 share a column and merge into a down bar at x = 0.5.
+        let bars = bars(&[(1, [40.0, 60.0, 30.0, 50.0]), (3, [48.0, 55.0, 20.0, 35.0])]);
+        let drawn = ohlc_bars(&bars, &time_scale(0, 40, 0.0, 10.0), &price_scale(), STYLE);
+        assert_eq!(
+            drawn,
+            Ok(vec![segments(
+                STYLE.down,
+                &[
+                    [(0.5, 40.0), (0.5, 80.0)],
+                    [(0.0, 60.0), (0.5, 60.0)],
+                    [(0.5, 65.0), (1.0, 65.0)],
+                ]
+            )]),
+            "open 40, high 60, low 20 and close 35"
         );
     }
 }

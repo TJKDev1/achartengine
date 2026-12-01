@@ -7,7 +7,9 @@
 //! [`histogram()`] draws the column as bars from a base value. Each takes a time-keyed dataset,
 //! a [`TimeScale`](achart_view::TimeScale) for x, and a [`ValueScale`] for y, so prices can be
 //! on a linear or a log scale. They draw only the rows in the time scale's domain and one row
-//! past each end.
+//! past each end, and a bounded number of marks per pixel column however many rows it holds
+//! ([`pixel_columns`](achart_view::pixel_columns)): lines keep each column's extremes, bars
+//! merge, and a histogram keeps its tallest bars.
 //!
 //! [`markers()`] draws an event dataset, such as signals or earnings dates, as triangles above
 //! or below the bars of another dataset, with optional labels.
