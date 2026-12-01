@@ -92,7 +92,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.
 - A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports it, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
-- Still to come (#95): a manifest with the plugin's id, version and permissions, host calls, and a harness that runs a plugin in the wasmtime backend.
+- `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
+- Still to come (#95): a manifest with the plugin's id, version and permissions, and host calls.
 
 ## 5. Data model
 

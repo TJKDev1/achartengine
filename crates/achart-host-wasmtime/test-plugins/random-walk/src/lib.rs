@@ -19,3 +19,6 @@ fn random_walk(settings: &[u8]) -> Result<RandomWalk, String> {
 }
 
 achart_sdk::compute_plugin!(random_walk);
+
+#[cfg(test)]
+mod tests;
