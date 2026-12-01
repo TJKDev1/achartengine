@@ -64,8 +64,8 @@ impl StableHasher {
     fn write_column(&mut self, column: &Column) {
         // A tag per type, so an i64 column and a timestamp column of the same numbers differ:
         // F64 0, I64 1, Timestamp 2, Str 3, Bool 4. A column with missing rows adds
-        // `WITH_VALIDITY` to its tag and writes its bitmap after it, which leaves the hash of a
-        // column without missing rows as it was before columns had them.
+        // `WITH_VALIDITY` to its tag and writes its bitmap after it, so the fixed hashes of datasets
+        // without gaps hold.
         let tag = type_tag(column.values.column_type());
         match &column.validity {
             Some(validity) => {
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_dataset_with_a_missing_value_hashes_to_a_fixed_value() {
-        // The same Python script, with the bitmap after the tag.
+        // Worked out with the script from the test above, writing the bitmap after the tag.
         let bars = Dataset::new(
             vec![
                 Column::new(

@@ -48,12 +48,10 @@ pub(crate) fn runs(
     let rows = visible(times, x);
     let mut runs = Vec::new();
     let mut run = Vec::new();
-    for (&time, value) in times
-        .iter()
-        .zip(values.iter())
-        .take(rows.end)
-        .skip(rows.start)
-    {
+    for row in rows {
+        let (Some(&time), Some(value)) = (times.get(row), values.get(row)) else {
+            continue;
+        };
         let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
         if point.x.is_finite() && point.y.is_finite() {
             run.push(LinePoint { point, value });

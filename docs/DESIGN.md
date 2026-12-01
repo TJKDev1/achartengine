@@ -335,8 +335,7 @@ stays out of the engine. The viewing, crosshair, hit-testing and formatting work
 | | Crosshair and the series values under the cursor | #114 |
 | | The bus (§6.4) | #117 |
 | | Undo and redo of host edits | #119 |
-| Data | Missing values in columns | #120 |
-| | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
+| Data | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
 | | Load older rows when the view reaches the start | #123 |
 | | Column metadata for display format and export rules | #124 |
 | Display | OHLC bars, area, histogram, baseline and marker series | #125 |
