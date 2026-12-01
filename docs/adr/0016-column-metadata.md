@@ -53,10 +53,10 @@ nothing new may still hold the rows.
 
 The record never relaxes while the node lives: the graph can't see which rows a node keeps, so
 any rule that relaxed on a reset could be undone by a node that resets to rows it read before.
-Only replacing or removing the node clears it. `Graph::licence(port)` combines an output's own
-columns with its node's record. A sink has no outputs, so `Graph::read_licence(node)` gives the
-record, and the host checks a sink's writes against it rather than trusting the plugin to
-check.
+Only replacing, restarting (#156) or removing the node clears it. `Graph::licence(port)`
+combines an output's own columns with its node's record. A sink has no outputs, so
+`Graph::read_licence(node)` gives the record, and the host checks a sink's writes against it
+rather than trusting the plugin to check.
 
 A sink writes from its host calls (ADR 0014), which come during its update, while the graph is
 busy. So the graph hands the record to the node as `Context::read_licence`, with the rules of
@@ -96,8 +96,8 @@ How the format grows:
   only the columns, so it misses rules a node dropped.
 - Aligning onto a licensed feed's times forbids what the feed forbids, though no value comes
   from it.
-- Switching a chain from a licensed feed to a free one keeps every node downstream strict until
-  the host replaces each of them, which is how settings change anyway (ADR 0008). This fails
-  safe. #156 adds one operation that restarts a node and everything downstream of it.
+- Switching a chain from a licensed feed to a free one keeps every node downstream strict, which
+  fails safe, until the host replaces them or restarts them. `Graph::restart` (#156) builds the
+  feed's consumer and everything downstream of it again in one edit, which clears their records.
 - The graph keeps two rules per node. When a node's rules get stricter, it marks the nodes
   downstream.

@@ -238,6 +238,8 @@ pub achart_core::HostEdit::Remove::node: achart_core::NodeId
 pub achart_core::HostEdit::Replace
 pub achart_core::HostEdit::Replace::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Replace::node: achart_core::NodeId
+pub achart_core::HostEdit::Restart
+pub achart_core::HostEdit::Restart::node: achart_core::NodeId
 pub achart_core::HostEdit::Restore
 pub achart_core::HostEdit::Restore::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Restore::node: achart_core::NodeId
@@ -340,6 +342,8 @@ pub achart_core::ReplayError::Build
 pub achart_core::ReplayError::Build::error: achart_core::NodeError
 pub achart_core::ReplayError::Diverged
 pub achart_core::ReplayError::Diverged::edit: achart_core::HostEdit
+pub achart_core::ReplayError::OtherPorts
+pub achart_core::ReplayError::OtherPorts::edit: achart_core::HostEdit
 pub achart_core::ReplayError::Run(alloc::vec::Vec<achart_core::RunError>)
 impl core::clone::Clone for achart_core::ReplayError
 pub fn achart_core::ReplayError::clone(&self) -> Self
@@ -360,6 +364,34 @@ impl core::marker::Unpin for achart_core::ReplayError
 impl core::marker::UnsafeUnpin for achart_core::ReplayError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ReplayError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::ReplayError
+pub enum achart_core::RestartError
+pub achart_core::RestartError::Build
+pub achart_core::RestartError::Build::error: achart_core::NodeError
+pub achart_core::RestartError::Build::node: achart_core::NodeId
+pub achart_core::RestartError::NoSuchNode
+pub achart_core::RestartError::NoSuchNode::node: achart_core::NodeId
+pub achart_core::RestartError::OtherPorts
+pub achart_core::RestartError::OtherPorts::node: achart_core::NodeId
+impl core::clone::Clone for achart_core::RestartError
+pub fn achart_core::RestartError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::RestartError
+impl core::cmp::PartialEq for achart_core::RestartError
+pub fn achart_core::RestartError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::RestartError
+impl core::fmt::Debug for achart_core::RestartError
+pub fn achart_core::RestartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::RestartError
+pub fn achart_core::RestartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::RestartError
+impl core::marker::Forget for achart_core::RestartError
+impl core::marker::Freeze for achart_core::RestartError
+impl core::marker::Move for achart_core::RestartError
+impl core::marker::Send for achart_core::RestartError
+impl core::marker::Sync for achart_core::RestartError
+impl core::marker::Unpin for achart_core::RestartError
+impl core::marker::UnsafeUnpin for achart_core::RestartError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RestartError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::RestartError
 pub enum achart_core::RunError
 pub achart_core::RunError::Edit
 pub achart_core::RunError::Edit::error: achart_core::EditError
@@ -617,6 +649,7 @@ pub fn achart_core::Graph::read_licence(&self, achart_core::NodeId) -> core::opt
 pub fn achart_core::Graph::remove(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::replace(&mut self, achart_core::NodeId, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplaceError>
 pub fn achart_core::Graph::replay(&mut self, &achart_core::JournalStep, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplayError>
+pub fn achart_core::Graph::restart(&mut self, achart_core::NodeId, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::RestartError>
 pub fn achart_core::Graph::step(&mut self, achart_core::Timestamp) -> core::result::Result<(), alloc::vec::Vec<achart_core::RunError>>
 pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool
