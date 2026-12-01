@@ -13,9 +13,6 @@ dependencies = [
 [[package]]
 name = "achart-core"
 version = "0.0.0"
-dependencies = [
- "libm",
-]
 
 [[package]]
 name = "achart-draw"
@@ -31,6 +28,7 @@ dependencies = [
  "achart-series",
  "achart-sources",
  "achart-transforms",
+ "achart-view",
  "harfrust",
  "pollster",
  "skrifa",
@@ -102,6 +100,7 @@ dependencies = [
  "achart-indicators",
  "achart-sources",
  "achart-transforms",
+ "achart-view",
 ]
 
 [[package]]
@@ -125,6 +124,14 @@ name = "achart-transforms"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+]
+
+[[package]]
+name = "achart-view"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "libm",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 //! Datasets and scales the tests share.
 
-use achart_core::{Column, ColumnValues, Dataset, LinearScale, Span, TimeScale, Timestamp};
+use achart_core::{Column, ColumnValues, Dataset, Timestamp};
+use achart_view::{LinearScale, Span, TimeScale};
 use alloc::vec;
 use alloc::vec::Vec;
 

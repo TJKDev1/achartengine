@@ -1,0 +1,20 @@
+[package]
+name = "achart-view"
+description = "View layer of AChartEngine: scales and ticks, and later the viewport, layout and hit-testing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-core = { path = "../achart-core", version = "0.0.0" }
+# Float maths that gives the same bits on every platform (DESIGN §7), for scales and ticks.
+libm = { version = "0.2.16", default-features = false }

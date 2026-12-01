@@ -7,11 +7,12 @@
 //! in the walk, updates the hashes; the failure message prints the new ones.
 
 use crate::{CandleStyle, ProfileStyle, ValueScale, candles, line, volume_profile};
-use achart_core::{Graph, LinearScale, LogScale, NodeId, Recomputed, Span, TimeScale, Timestamp};
+use achart_core::{Graph, NodeId, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
+use achart_view::{LinearScale, LogScale, Span, TimeScale};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 

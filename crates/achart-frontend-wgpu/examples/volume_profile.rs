@@ -7,14 +7,13 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use achart_core::{
-    ColumnValues, Dataset, Graph, LinearScale, Recomputed, Span, TimeScale, Timestamp,
-};
+use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point};
 use achart_frontend_wgpu::WindowRenderer;
 use achart_series::{CandleStyle, ProfileStyle, candles, volume_profile};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
+use achart_view::{LinearScale, Span, TimeScale};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;

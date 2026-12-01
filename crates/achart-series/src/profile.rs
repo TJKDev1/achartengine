@@ -1,7 +1,8 @@
 //! The volume profile series: one horizontal bar per row of prices, as long as its volume.
 
-use achart_core::{Dataset, LinearScale};
+use achart_core::Dataset;
 use achart_draw::{Color, Command, Rect};
+use achart_view::LinearScale;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -116,8 +117,9 @@ mod tests {
     use super::{ProfileStyle, volume_profile};
     use crate::SeriesError;
     use crate::test_support::price_scale;
-    use achart_core::{Column, ColumnValues, Dataset, LinearScale, LogScale, Span};
+    use achart_core::{Column, ColumnValues, Dataset};
     use achart_draw::{Color, Command, Rect};
+    use achart_view::{LinearScale, LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;

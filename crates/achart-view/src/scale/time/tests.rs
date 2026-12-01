@@ -1,7 +1,7 @@
 use super::{SECOND, TimeLabel, TimeScale, TimeStep, fixed_ticks, month_ticks};
-use crate::calendar::{Date, NANOS_PER_DAY, days_from_date};
-use crate::column::Timestamp;
 use crate::scale::{ScaleError, Span, Tick};
+use achart_core::Timestamp;
+use achart_core::calendar::{Date, NANOS_PER_DAY, days_from_date};
 use alloc::string::String;
 use alloc::vec::Vec;
 

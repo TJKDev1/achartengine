@@ -1,10 +1,10 @@
 //! First-party series of AChartEngine (DESIGN §10, T4 and T5).
 //!
-//! A series turns a dataset into draw commands, given the scales that place its rows on screen.
-//! [`candles()`] draws bars as candlesticks and [`line()`] draws one column as a line. Both take a
-//! time-keyed dataset, a [`TimeScale`](achart_core::TimeScale) for x, and a [`ValueScale`] for y,
-//! so prices can be on a linear or a log scale. They draw only the rows in the time scale's
-//! domain and one row past each end.
+//! A series turns a dataset into draw commands, given the scales from `achart-view` that place its
+//! rows on screen. [`candles()`] draws bars as candlesticks and [`line()`] draws one column as a
+//! line. Both take a time-keyed dataset, a [`TimeScale`](achart_view::TimeScale) for x, and a
+//! [`ValueScale`] for y, so prices can be on a linear or a log scale. They draw only the rows in
+//! the time scale's domain and one row past each end.
 //!
 //! [`volume_profile()`] draws a dataset keyed by price instead of time: one bar per row of
 //! prices, placed by a [`ValueScale`] for price and a [`LinearScale`] for volume.
@@ -19,7 +19,7 @@
 
 extern crate alloc;
 
-use achart_core::{LinearScale, LogScale};
+use achart_view::{LinearScale, LogScale};
 use alloc::string::String;
 use core::fmt;
 
@@ -80,7 +80,7 @@ mod test_support;
 #[cfg(test)]
 mod tests {
     use super::{SeriesError, ValueScale};
-    use achart_core::{LinearScale, LogScale, Span};
+    use achart_view::{LinearScale, LogScale, Span};
     use alloc::string::{String, ToString};
 
     #[test]

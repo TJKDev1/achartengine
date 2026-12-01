@@ -12,7 +12,9 @@ set -euo pipefail
 
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
-  [achart-core]="achart-draw"
+  [achart-core]=""
+  # The view: scales now, and the viewport, layout and hit-testing later (ADR 0013).
+  [achart-view]="achart-core achart-draw"
   [achart-abi]="achart-core"
   [achart-host]="achart-core achart-abi"
   [achart-host-wasmtime]="achart-host achart-core"
@@ -20,7 +22,7 @@ declare -A allowed=(
   [achart-indicators]="achart-core"
   [achart-transforms]="achart-core"
   [achart-draw]=""
-  [achart-series]="achart-core achart-draw"
+  [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
@@ -43,6 +45,7 @@ declare -A forbidden=(
   [achart-indicators]="$engine_forbidden"
   [achart-transforms]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
+  [achart-view]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"

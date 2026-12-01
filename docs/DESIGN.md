@@ -42,22 +42,23 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 │ Reference app (native)        Python (PyO3)        CLI / headless    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ Frontend adapter: wgpu + winit — rasterizes draw lists, sends input  │
-├──────────────────────────────────────────────────────────────────────┤
-│ Plugin host: ABI, permissions, I/O broker, secrets, storage;         │
-│ runs WASM through a runtime backend (wasmtime on native)             │
-├──────────────────────────────────────────────────────────────────────┤
+├───────────────────────────────────┬──────────────────────────────────┤
+│ Plugin host: ABI, permissions,    │ View: scales · viewport ·        │
+│ I/O broker, secrets, storage;     │ layout · draw lists ·            │
+│ runs WASM through a runtime       │ hit-testing                      │
+│ backend (wasmtime on native)      │                                  │
+├───────────────────────────────────┴──────────────────────────────────┤
 │ Engine core: data model · dataflow graph · scheduler · logical clock │
-│ · layout · scales · draw-list generation · hit-testing · state/undo  │
+│ · state/undo                                                         │
 └──────────────────────────────────────────────────────────────────────┘
         ▲ plugins (WASM): sources, transforms, indicators, strategies,
           brokers, sinks, series renderers, drawing tools, panels, shells
 ```
 
-### 4.1 Engine core (`achart-core`)
-- Column store for series data, the dataflow graph, the scheduler and the logical clock.
-- Scales and axes, viewport and layout, and draw-list generation.
-- No I/O, no threads required, no OS APIs. This is what keeps D1's `wasm32` guarantee.
-- `#![no_std]` + `alloc` ([ADR 0002](adr/0002-no-std-core.md)), so the rule above is a compile error. CI checks it on `wasm32v1-none`, which has no `std`.
+### 4.1 Engine core (`achart-core`) and view (`achart-view`)
+- The core holds the column store, the dataflow graph, the scheduler, the logical clock and the calendar arithmetic that timestamps use.
+- The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales.
+- Neither crate does I/O, needs threads or calls OS APIs, which keeps D1's `wasm32` guarantee. Both are `#![no_std]` + `alloc` ([ADR 0002](adr/0002-no-std-core.md)), so breaking that rule is a compile error. CI checks it on `wasm32v1-none`, which has no `std`.
 
 ### 4.2 Draw commands (`achart-draw`)
 A small, stable set of retained primitives:
@@ -106,7 +107,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
   - Columns have no nulls yet (#120).
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
 - **Bars** are just a dataset with `t, open, high, low, close, volume` columns. Ticks, order book snapshots and events are other datasets. Charts like point & figure, depth and volume profile use non-time key columns.
-- Downsampling and level of detail for huge datasets is a **core** responsibility, not a plugin one.
+- Downsampling and level of detail for huge datasets is an **engine** responsibility (`achart-view`), not a plugin one.
 
 ## 6. Plugin model
 
@@ -277,7 +278,8 @@ Each one is the **smallest version** that proves its extension point works end t
 
 ```
 crates/
-  achart-core/            data model, graph, scheduler, clock, scales, layout
+  achart-core/            data model, graph, scheduler, clock, calendar
+  achart-view/            scales, and later the viewport, layout and hit-testing (ADR 0013)
   achart-draw/            draw-command types (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
@@ -315,7 +317,8 @@ The full app lives in the private `TJKDev1/achart-app` repo and depends on these
 The v0 tests (§10) prove each extension point once. A usable chart also needs the pieces below,
 which belong in the engine because every app and plugin on top would otherwise rebuild them. What
 an app builds from them (legends, brokers, order lines, a scripting language, a plugin registry)
-stays out of the engine.
+stays out of the engine. The viewing, crosshair, hit-testing and formatting work goes in
+`achart-view` ([ADR 0013](adr/0013-view-crate.md)).
 
 | Area | Work | Issue |
 |------|------|-------|

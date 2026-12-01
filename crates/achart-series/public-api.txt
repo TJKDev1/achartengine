@@ -70,10 +70,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_series::ProfileStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::ProfileStyle
 pub trait achart_series::ValueScale
 pub fn achart_series::ValueScale::pixel_of(&self, f64) -> f64
-impl achart_series::ValueScale for achart_core::scale::linear::LinearScale
-pub fn achart_core::scale::linear::LinearScale::pixel_of(&self, f64) -> f64
-impl achart_series::ValueScale for achart_core::scale::log::LogScale
-pub fn achart_core::scale::log::LogScale::pixel_of(&self, f64) -> f64
-pub fn achart_series::candles(&achart_core::dataset::Dataset, &achart_core::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_core::scale::time::TimeScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_series::volume_profile(&achart_core::dataset::Dataset, &impl achart_series::ValueScale, &achart_core::scale::linear::LinearScale, achart_series::ProfileStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+impl achart_series::ValueScale for achart_view::scale::linear::LinearScale
+pub fn achart_view::scale::linear::LinearScale::pixel_of(&self, f64) -> f64
+impl achart_series::ValueScale for achart_view::scale::log::LogScale
+pub fn achart_view::scale::log::LogScale::pixel_of(&self, f64) -> f64
+pub fn achart_series::candles(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::volume_profile(&achart_core::dataset::Dataset, &impl achart_series::ValueScale, &achart_view::scale::linear::LinearScale, achart_series::ProfileStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>

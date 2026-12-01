@@ -3,19 +3,24 @@
 //! The algorithms are Howard Hinnant's `days_from_civil` and `civil_from_days`
 //! (<https://howardhinnant.github.io/date_algorithms.html>). They use the proleptic Gregorian
 //! calendar and only integer arithmetic, so they give the same answer on every platform.
+//!
+//! [`Timestamp::from_date`](crate::Timestamp::from_date) uses them, and so do the time scale's
+//! ticks and labels in `achart-view`. The functions work for dates far outside the years a
+//! `Timestamp` covers, which a tick past the last timestamp needs.
 
 /// A calendar date in the proleptic Gregorian calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Date {
-    pub(crate) year: i64,
+pub struct Date {
+    /// The year, which may be 0 or negative: year 0 is 1 BC.
+    pub year: i64,
     /// 1 to 12.
-    pub(crate) month: i64,
+    pub month: i64,
     /// 1 to 31.
-    pub(crate) day: i64,
+    pub day: i64,
 }
 
 /// Nanoseconds in a day. Timestamps ignore leap seconds, as Unix time does.
-pub(crate) const NANOS_PER_DAY: i64 = 86_400 * 1_000_000_000;
+pub const NANOS_PER_DAY: i64 = 86_400 * 1_000_000_000;
 
 // The calendar repeats every 400 years, which are 146,097 days.
 const DAYS_PER_ERA: i64 = 146_097;
@@ -23,8 +28,12 @@ const DAYS_PER_ERA: i64 = 146_097;
 // falls at the end of their year.
 const EPOCH_SHIFT: i64 = 719_468;
 
-/// Days since 1970-01-01 of a date. The month must be 1 to 12.
-pub(crate) fn days_from_date(date: Date) -> i64 {
+/// Days since 1970-01-01 of a date.
+///
+/// The month must be 1 to 12; a day past the end of its month rolls into the next month. Years
+/// beyond about ±2×10¹⁶ overflow, which is far past any timestamp.
+#[must_use]
+pub fn days_from_date(date: Date) -> i64 {
     let year = if date.month <= 2 {
         date.year - 1
     } else {
@@ -39,7 +48,11 @@ pub(crate) fn days_from_date(date: Date) -> i64 {
 }
 
 /// The date `days` days after 1970-01-01.
-pub(crate) fn date_from_days(days: i64) -> Date {
+///
+/// `days` must be at most `i64::MAX - 719_468`, because the arithmetic counts from March of
+/// year 0.
+#[must_use]
+pub fn date_from_days(days: i64) -> Date {
     let days = days + EPOCH_SHIFT;
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days - era * DAYS_PER_ERA;

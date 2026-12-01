@@ -1,0 +1,174 @@
+pub mod achart_view
+pub enum achart_view::ScaleError
+pub achart_view::ScaleError::EmptyDomain
+pub achart_view::ScaleError::NotFinite
+pub achart_view::ScaleError::NotPositive
+pub achart_view::ScaleError::PaddingOutOfRange
+impl core::clone::Clone for achart_view::ScaleError
+pub fn achart_view::ScaleError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ScaleError
+impl core::cmp::PartialEq for achart_view::ScaleError
+pub fn achart_view::ScaleError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::ScaleError
+impl core::fmt::Debug for achart_view::ScaleError
+pub fn achart_view::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::ScaleError
+pub fn achart_view::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ScaleError
+impl core::marker::StructuralPartialEq for achart_view::ScaleError
+impl core::marker::Forget for achart_view::ScaleError
+impl core::marker::Freeze for achart_view::ScaleError
+impl core::marker::Move for achart_view::ScaleError
+impl core::marker::Send for achart_view::ScaleError
+impl core::marker::Sync for achart_view::ScaleError
+impl core::marker::Unpin for achart_view::ScaleError
+impl core::marker::UnsafeUnpin for achart_view::ScaleError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ScaleError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ScaleError
+pub struct achart_view::BandScale
+impl achart_view::BandScale
+pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
+pub fn achart_view::BandScale::bandwidth(&self) -> f64
+pub fn achart_view::BandScale::center(&self, usize) -> core::option::Option<f64>
+pub const fn achart_view::BandScale::count(&self) -> usize
+pub fn achart_view::BandScale::index_at(&self, f64) -> core::option::Option<usize>
+pub fn achart_view::BandScale::new(usize, achart_view::Span, f64) -> core::result::Result<Self, achart_view::ScaleError>
+pub const fn achart_view::BandScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::BandScale::tick_indices(&self, usize) -> alloc::vec::Vec<usize>
+impl core::clone::Clone for achart_view::BandScale
+pub fn achart_view::BandScale::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::BandScale
+pub fn achart_view::BandScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::BandScale
+pub fn achart_view::BandScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::BandScale
+impl core::marker::StructuralPartialEq for achart_view::BandScale
+impl core::marker::Forget for achart_view::BandScale
+impl core::marker::Freeze for achart_view::BandScale
+impl core::marker::Move for achart_view::BandScale
+impl core::marker::Send for achart_view::BandScale
+impl core::marker::Sync for achart_view::BandScale
+impl core::marker::Unpin for achart_view::BandScale
+impl core::marker::UnsafeUnpin for achart_view::BandScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::BandScale
+impl core::panic::unwind_safe::UnwindSafe for achart_view::BandScale
+pub struct achart_view::LinearScale
+impl achart_view::LinearScale
+pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span
+pub fn achart_view::LinearScale::new(achart_view::Span, achart_view::Span) -> core::result::Result<Self, achart_view::ScaleError>
+pub fn achart_view::LinearScale::pixel_of(&self, f64) -> f64
+pub const fn achart_view::LinearScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::LinearScale::ticks(&self, usize) -> alloc::vec::Vec<achart_view::Tick<f64>>
+pub fn achart_view::LinearScale::value_at(&self, f64) -> f64
+impl core::clone::Clone for achart_view::LinearScale
+pub fn achart_view::LinearScale::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::LinearScale
+pub fn achart_view::LinearScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::LinearScale
+pub fn achart_view::LinearScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::LinearScale
+impl core::marker::StructuralPartialEq for achart_view::LinearScale
+impl core::marker::Forget for achart_view::LinearScale
+impl core::marker::Freeze for achart_view::LinearScale
+impl core::marker::Move for achart_view::LinearScale
+impl core::marker::Send for achart_view::LinearScale
+impl core::marker::Sync for achart_view::LinearScale
+impl core::marker::Unpin for achart_view::LinearScale
+impl core::marker::UnsafeUnpin for achart_view::LinearScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LinearScale
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LinearScale
+pub struct achart_view::LogScale
+impl achart_view::LogScale
+pub const fn achart_view::LogScale::domain(&self) -> achart_view::Span
+pub fn achart_view::LogScale::new(achart_view::Span, achart_view::Span) -> core::result::Result<Self, achart_view::ScaleError>
+pub fn achart_view::LogScale::pixel_of(&self, f64) -> f64
+pub const fn achart_view::LogScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::LogScale::ticks(&self, usize) -> alloc::vec::Vec<achart_view::Tick<f64>>
+pub fn achart_view::LogScale::value_at(&self, f64) -> f64
+impl core::clone::Clone for achart_view::LogScale
+pub fn achart_view::LogScale::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::LogScale
+pub fn achart_view::LogScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::LogScale
+pub fn achart_view::LogScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::LogScale
+impl core::marker::StructuralPartialEq for achart_view::LogScale
+impl core::marker::Forget for achart_view::LogScale
+impl core::marker::Freeze for achart_view::LogScale
+impl core::marker::Move for achart_view::LogScale
+impl core::marker::Send for achart_view::LogScale
+impl core::marker::Sync for achart_view::LogScale
+impl core::marker::Unpin for achart_view::LogScale
+impl core::marker::UnsafeUnpin for achart_view::LogScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LogScale
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LogScale
+pub struct achart_view::Span
+pub achart_view::Span::end: f64
+pub achart_view::Span::start: f64
+impl achart_view::Span
+pub const fn achart_view::Span::max(self) -> f64
+pub const fn achart_view::Span::min(self) -> f64
+pub const fn achart_view::Span::new(f64, f64) -> Self
+impl core::clone::Clone for achart_view::Span
+pub fn achart_view::Span::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Span
+pub fn achart_view::Span::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Span
+pub fn achart_view::Span::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Span
+impl core::marker::StructuralPartialEq for achart_view::Span
+impl core::marker::Forget for achart_view::Span
+impl core::marker::Freeze for achart_view::Span
+impl core::marker::Move for achart_view::Span
+impl core::marker::Send for achart_view::Span
+impl core::marker::Sync for achart_view::Span
+impl core::marker::Unpin for achart_view::Span
+impl core::marker::UnsafeUnpin for achart_view::Span
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Span
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Span
+pub struct achart_view::Tick<T>
+pub achart_view::Tick::label: alloc::string::String
+pub achart_view::Tick::value: T
+impl<T: core::clone::Clone> core::clone::Clone for achart_view::Tick<T>
+pub fn achart_view::Tick<T>::clone(&self) -> Self
+impl<T: core::cmp::PartialEq> core::cmp::PartialEq for achart_view::Tick<T>
+pub fn achart_view::Tick<T>::eq(&self, &Self) -> bool
+impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for achart_view::Tick<T>
+impl<T: core::fmt::Debug> core::fmt::Debug for achart_view::Tick<T>
+pub fn achart_view::Tick<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::marker::Forget for achart_view::Tick<T>
+impl<T> core::marker::Freeze for achart_view::Tick<T> where T: core::marker::Freeze
+impl<T> core::marker::Move for achart_view::Tick<T>
+impl<T> core::marker::Send for achart_view::Tick<T> where T: core::marker::Send
+impl<T> core::marker::Sync for achart_view::Tick<T> where T: core::marker::Sync
+impl<T> core::marker::Unpin for achart_view::Tick<T> where T: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for achart_view::Tick<T> where T: core::marker::UnsafeUnpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_view::Tick<T> where T: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for achart_view::Tick<T> where T: core::panic::unwind_safe::UnwindSafe
+pub struct achart_view::TimeScale
+impl achart_view::TimeScale
+pub const fn achart_view::TimeScale::end(&self) -> achart_core::column::Timestamp
+pub fn achart_view::TimeScale::new(achart_core::column::Timestamp, achart_core::column::Timestamp, achart_view::Span) -> core::result::Result<Self, achart_view::ScaleError>
+pub fn achart_view::TimeScale::pixel_of(&self, achart_core::column::Timestamp) -> f64
+pub const fn achart_view::TimeScale::pixels(&self) -> achart_view::Span
+pub const fn achart_view::TimeScale::start(&self) -> achart_core::column::Timestamp
+pub fn achart_view::TimeScale::ticks(&self, usize) -> alloc::vec::Vec<achart_view::Tick<achart_core::column::Timestamp>>
+pub fn achart_view::TimeScale::time_at(&self, f64) -> achart_core::column::Timestamp
+impl core::clone::Clone for achart_view::TimeScale
+pub fn achart_view::TimeScale::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::TimeScale
+pub fn achart_view::TimeScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::TimeScale
+pub fn achart_view::TimeScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::TimeScale
+impl core::marker::StructuralPartialEq for achart_view::TimeScale
+impl core::marker::Forget for achart_view::TimeScale
+impl core::marker::Freeze for achart_view::TimeScale
+impl core::marker::Move for achart_view::TimeScale
+impl core::marker::Send for achart_view::TimeScale
+impl core::marker::Sync for achart_view::TimeScale
+impl core::marker::Unpin for achart_view::TimeScale
+impl core::marker::UnsafeUnpin for achart_view::TimeScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::TimeScale
+impl core::panic::unwind_safe::UnwindSafe for achart_view::TimeScale
+pub const achart_view::VERSION: &str

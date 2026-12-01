@@ -1,4 +1,30 @@
 pub mod achart_core
+pub mod achart_core::calendar
+pub struct achart_core::calendar::Date
+pub achart_core::calendar::Date::day: i64
+pub achart_core::calendar::Date::month: i64
+pub achart_core::calendar::Date::year: i64
+impl core::clone::Clone for achart_core::calendar::Date
+pub fn achart_core::calendar::Date::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::calendar::Date
+impl core::cmp::PartialEq for achart_core::calendar::Date
+pub fn achart_core::calendar::Date::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::calendar::Date
+pub fn achart_core::calendar::Date::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::calendar::Date
+impl core::marker::StructuralPartialEq for achart_core::calendar::Date
+impl core::marker::Forget for achart_core::calendar::Date
+impl core::marker::Freeze for achart_core::calendar::Date
+impl core::marker::Move for achart_core::calendar::Date
+impl core::marker::Send for achart_core::calendar::Date
+impl core::marker::Sync for achart_core::calendar::Date
+impl core::marker::Unpin for achart_core::calendar::Date
+impl core::marker::UnsafeUnpin for achart_core::calendar::Date
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::calendar::Date
+impl core::panic::unwind_safe::UnwindSafe for achart_core::calendar::Date
+pub const achart_core::calendar::NANOS_PER_DAY: i64
+pub fn achart_core::calendar::date_from_days(i64) -> achart_core::calendar::Date
+pub fn achart_core::calendar::days_from_date(achart_core::calendar::Date) -> i64
 pub enum achart_core::Change
 pub achart_core::Change::Append(achart_core::Dataset)
 pub achart_core::Change::Reset(achart_core::Dataset)
@@ -308,32 +334,6 @@ impl core::marker::Unpin for achart_core::RunError
 impl core::marker::UnsafeUnpin for achart_core::RunError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RunError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::RunError
-pub enum achart_core::ScaleError
-pub achart_core::ScaleError::EmptyDomain
-pub achart_core::ScaleError::NotFinite
-pub achart_core::ScaleError::NotPositive
-pub achart_core::ScaleError::PaddingOutOfRange
-impl core::clone::Clone for achart_core::ScaleError
-pub fn achart_core::ScaleError::clone(&self) -> Self
-impl core::cmp::Eq for achart_core::ScaleError
-impl core::cmp::PartialEq for achart_core::ScaleError
-pub fn achart_core::ScaleError::eq(&self, &Self) -> bool
-impl core::error::Error for achart_core::ScaleError
-impl core::fmt::Debug for achart_core::ScaleError
-pub fn achart_core::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for achart_core::ScaleError
-pub fn achart_core::ScaleError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::ScaleError
-impl core::marker::StructuralPartialEq for achart_core::ScaleError
-impl core::marker::Forget for achart_core::ScaleError
-impl core::marker::Freeze for achart_core::ScaleError
-impl core::marker::Move for achart_core::ScaleError
-impl core::marker::Send for achart_core::ScaleError
-impl core::marker::Sync for achart_core::ScaleError
-impl core::marker::Unpin for achart_core::ScaleError
-impl core::marker::UnsafeUnpin for achart_core::ScaleError
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ScaleError
-impl core::panic::unwind_safe::UnwindSafe for achart_core::ScaleError
 pub enum achart_core::SchemaMismatch
 pub achart_core::SchemaMismatch::ColumnType
 pub achart_core::SchemaMismatch::ColumnType::column: alloc::string::String
@@ -366,33 +366,6 @@ impl core::marker::Unpin for achart_core::SchemaMismatch
 impl core::marker::UnsafeUnpin for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
-pub struct achart_core::BandScale
-impl achart_core::BandScale
-pub fn achart_core::BandScale::band(&self, usize) -> core::option::Option<achart_core::Span>
-pub fn achart_core::BandScale::bandwidth(&self) -> f64
-pub fn achart_core::BandScale::center(&self, usize) -> core::option::Option<f64>
-pub const fn achart_core::BandScale::count(&self) -> usize
-pub fn achart_core::BandScale::index_at(&self, f64) -> core::option::Option<usize>
-pub fn achart_core::BandScale::new(usize, achart_core::Span, f64) -> core::result::Result<Self, achart_core::ScaleError>
-pub const fn achart_core::BandScale::pixels(&self) -> achart_core::Span
-pub fn achart_core::BandScale::tick_indices(&self, usize) -> alloc::vec::Vec<usize>
-impl core::clone::Clone for achart_core::BandScale
-pub fn achart_core::BandScale::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_core::BandScale
-pub fn achart_core::BandScale::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_core::BandScale
-pub fn achart_core::BandScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::BandScale
-impl core::marker::StructuralPartialEq for achart_core::BandScale
-impl core::marker::Forget for achart_core::BandScale
-impl core::marker::Freeze for achart_core::BandScale
-impl core::marker::Move for achart_core::BandScale
-impl core::marker::Send for achart_core::BandScale
-impl core::marker::Sync for achart_core::BandScale
-impl core::marker::Unpin for achart_core::BandScale
-impl core::marker::UnsafeUnpin for achart_core::BandScale
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::BandScale
-impl core::panic::unwind_safe::UnwindSafe for achart_core::BandScale
 pub struct achart_core::Column
 pub achart_core::Column::name: alloc::string::String
 pub achart_core::Column::values: achart_core::ColumnValues
@@ -620,56 +593,6 @@ impl core::marker::Unpin for achart_core::JournalStep
 impl core::marker::UnsafeUnpin for achart_core::JournalStep
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::JournalStep
 impl core::panic::unwind_safe::UnwindSafe for achart_core::JournalStep
-pub struct achart_core::LinearScale
-impl achart_core::LinearScale
-pub const fn achart_core::LinearScale::domain(&self) -> achart_core::Span
-pub fn achart_core::LinearScale::new(achart_core::Span, achart_core::Span) -> core::result::Result<Self, achart_core::ScaleError>
-pub fn achart_core::LinearScale::pixel_of(&self, f64) -> f64
-pub const fn achart_core::LinearScale::pixels(&self) -> achart_core::Span
-pub fn achart_core::LinearScale::ticks(&self, usize) -> alloc::vec::Vec<achart_core::Tick<f64>>
-pub fn achart_core::LinearScale::value_at(&self, f64) -> f64
-impl core::clone::Clone for achart_core::LinearScale
-pub fn achart_core::LinearScale::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_core::LinearScale
-pub fn achart_core::LinearScale::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_core::LinearScale
-pub fn achart_core::LinearScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::LinearScale
-impl core::marker::StructuralPartialEq for achart_core::LinearScale
-impl core::marker::Forget for achart_core::LinearScale
-impl core::marker::Freeze for achart_core::LinearScale
-impl core::marker::Move for achart_core::LinearScale
-impl core::marker::Send for achart_core::LinearScale
-impl core::marker::Sync for achart_core::LinearScale
-impl core::marker::Unpin for achart_core::LinearScale
-impl core::marker::UnsafeUnpin for achart_core::LinearScale
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LinearScale
-impl core::panic::unwind_safe::UnwindSafe for achart_core::LinearScale
-pub struct achart_core::LogScale
-impl achart_core::LogScale
-pub const fn achart_core::LogScale::domain(&self) -> achart_core::Span
-pub fn achart_core::LogScale::new(achart_core::Span, achart_core::Span) -> core::result::Result<Self, achart_core::ScaleError>
-pub fn achart_core::LogScale::pixel_of(&self, f64) -> f64
-pub const fn achart_core::LogScale::pixels(&self) -> achart_core::Span
-pub fn achart_core::LogScale::ticks(&self, usize) -> alloc::vec::Vec<achart_core::Tick<f64>>
-pub fn achart_core::LogScale::value_at(&self, f64) -> f64
-impl core::clone::Clone for achart_core::LogScale
-pub fn achart_core::LogScale::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_core::LogScale
-pub fn achart_core::LogScale::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_core::LogScale
-pub fn achart_core::LogScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::LogScale
-impl core::marker::StructuralPartialEq for achart_core::LogScale
-impl core::marker::Forget for achart_core::LogScale
-impl core::marker::Freeze for achart_core::LogScale
-impl core::marker::Move for achart_core::LogScale
-impl core::marker::Send for achart_core::LogScale
-impl core::marker::Sync for achart_core::LogScale
-impl core::marker::Unpin for achart_core::LogScale
-impl core::marker::UnsafeUnpin for achart_core::LogScale
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LogScale
-impl core::panic::unwind_safe::UnwindSafe for achart_core::LogScale
 pub struct achart_core::NodeDescription
 pub achart_core::NodeDescription::kind: alloc::string::String
 pub achart_core::NodeDescription::settings: alloc::vec::Vec<u8>
@@ -840,30 +763,6 @@ impl core::marker::Unpin for achart_core::Schema
 impl core::marker::UnsafeUnpin for achart_core::Schema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Schema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Schema
-pub struct achart_core::Span
-pub achart_core::Span::end: f64
-pub achart_core::Span::start: f64
-impl achart_core::Span
-pub const fn achart_core::Span::max(self) -> f64
-pub const fn achart_core::Span::min(self) -> f64
-pub const fn achart_core::Span::new(f64, f64) -> Self
-impl core::clone::Clone for achart_core::Span
-pub fn achart_core::Span::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_core::Span
-pub fn achart_core::Span::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_core::Span
-pub fn achart_core::Span::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::Span
-impl core::marker::StructuralPartialEq for achart_core::Span
-impl core::marker::Forget for achart_core::Span
-impl core::marker::Freeze for achart_core::Span
-impl core::marker::Move for achart_core::Span
-impl core::marker::Send for achart_core::Span
-impl core::marker::Sync for achart_core::Span
-impl core::marker::Unpin for achart_core::Span
-impl core::marker::UnsafeUnpin for achart_core::Span
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Span
-impl core::panic::unwind_safe::UnwindSafe for achart_core::Span
 pub struct achart_core::StrValues
 impl achart_core::StrValues
 pub fn achart_core::StrValues::codes(&self) -> &[u32]
@@ -890,51 +789,6 @@ impl core::marker::Unpin for achart_core::StrValues
 impl core::marker::UnsafeUnpin for achart_core::StrValues
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::StrValues
 impl core::panic::unwind_safe::UnwindSafe for achart_core::StrValues
-pub struct achart_core::Tick<T>
-pub achart_core::Tick::label: alloc::string::String
-pub achart_core::Tick::value: T
-impl<T: core::clone::Clone> core::clone::Clone for achart_core::Tick<T>
-pub fn achart_core::Tick<T>::clone(&self) -> Self
-impl<T: core::cmp::PartialEq> core::cmp::PartialEq for achart_core::Tick<T>
-pub fn achart_core::Tick<T>::eq(&self, &Self) -> bool
-impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for achart_core::Tick<T>
-impl<T: core::fmt::Debug> core::fmt::Debug for achart_core::Tick<T>
-pub fn achart_core::Tick<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<T> core::marker::Forget for achart_core::Tick<T>
-impl<T> core::marker::Freeze for achart_core::Tick<T> where T: core::marker::Freeze
-impl<T> core::marker::Move for achart_core::Tick<T>
-impl<T> core::marker::Send for achart_core::Tick<T> where T: core::marker::Send
-impl<T> core::marker::Sync for achart_core::Tick<T> where T: core::marker::Sync
-impl<T> core::marker::Unpin for achart_core::Tick<T> where T: core::marker::Unpin
-impl<T> core::marker::UnsafeUnpin for achart_core::Tick<T> where T: core::marker::UnsafeUnpin
-impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_core::Tick<T> where T: core::panic::unwind_safe::RefUnwindSafe
-impl<T> core::panic::unwind_safe::UnwindSafe for achart_core::Tick<T> where T: core::panic::unwind_safe::UnwindSafe
-pub struct achart_core::TimeScale
-impl achart_core::TimeScale
-pub const fn achart_core::TimeScale::end(&self) -> achart_core::Timestamp
-pub fn achart_core::TimeScale::new(achart_core::Timestamp, achart_core::Timestamp, achart_core::Span) -> core::result::Result<Self, achart_core::ScaleError>
-pub fn achart_core::TimeScale::pixel_of(&self, achart_core::Timestamp) -> f64
-pub const fn achart_core::TimeScale::pixels(&self) -> achart_core::Span
-pub const fn achart_core::TimeScale::start(&self) -> achart_core::Timestamp
-pub fn achart_core::TimeScale::ticks(&self, usize) -> alloc::vec::Vec<achart_core::Tick<achart_core::Timestamp>>
-pub fn achart_core::TimeScale::time_at(&self, f64) -> achart_core::Timestamp
-impl core::clone::Clone for achart_core::TimeScale
-pub fn achart_core::TimeScale::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_core::TimeScale
-pub fn achart_core::TimeScale::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_core::TimeScale
-pub fn achart_core::TimeScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_core::TimeScale
-impl core::marker::StructuralPartialEq for achart_core::TimeScale
-impl core::marker::Forget for achart_core::TimeScale
-impl core::marker::Freeze for achart_core::TimeScale
-impl core::marker::Move for achart_core::TimeScale
-impl core::marker::Send for achart_core::TimeScale
-impl core::marker::Sync for achart_core::TimeScale
-impl core::marker::Unpin for achart_core::TimeScale
-impl core::marker::UnsafeUnpin for achart_core::TimeScale
-impl core::panic::unwind_safe::RefUnwindSafe for achart_core::TimeScale
-impl core::panic::unwind_safe::UnwindSafe for achart_core::TimeScale
 pub struct achart_core::Timestamp(pub i64)
 impl achart_core::Timestamp
 pub fn achart_core::Timestamp::from_date(i64, u8, u8) -> core::option::Option<Self>
