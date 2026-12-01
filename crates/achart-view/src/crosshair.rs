@@ -7,6 +7,7 @@ use core::ops::Range;
 use achart_core::{ColumnValues, Dataset, Timestamp};
 
 use crate::scale::TimeScale;
+use crate::viewport::rows_between;
 
 /// Where the crosshair is: a time and the visible row nearest to it.
 ///
@@ -37,7 +38,8 @@ impl Crosshair {
     /// The nearest row is chosen among the rows inside `x`'s range, so the crosshair never
     /// points at a row off screen. Halfway between two rows it picks the earlier one, and among
     /// rows that share a key the last, which is the latest value at that time. With no visible
-    /// rows the line follows the cursor even with [`Snap::ToRow`].
+    /// rows the line follows the cursor even with [`Snap::ToRow`]. The cursor's time is rounded
+    /// to a whole nanosecond before distances are compared, so a tie is decided after rounding.
     ///
     /// The y position isn't here: the y scale's `value_at` gives it.
     ///
@@ -77,32 +79,28 @@ impl Crosshair {
     }
 }
 
-/// The rows of `times` inside `x`'s range, ends included.
+/// The rows of `times` inside `x`'s range, ends included. An axis can run right to left, so
+/// the range's ends are put in order first.
 fn visible_rows(x: &TimeScale, times: &[Timestamp]) -> Range<usize> {
-    let (start, end) = (x.start().min(x.end()), x.start().max(x.end()));
-    let first_row = times.partition_point(|&time| time < start);
-    let end_row = times.partition_point(|&time| time <= end);
-    first_row..end_row
+    rows_between(times, x.start().min(x.end()), x.start().max(x.end()))
 }
 
-/// The row in `rows` whose key is nearest `time`, the earlier one on a tie.
+/// The row in `rows` whose key is nearest `time`. Halfway between two keys it picks the earlier
+/// key, and among rows that share the chosen key the last.
 fn nearest_row(times: &[Timestamp], rows: Range<usize>, time: Timestamp) -> Option<usize> {
     let visible = times.get(rows.clone())?;
     // The first row after `time`; the row before it is the last one at or before `time`.
     let after = visible.partition_point(|&key| key <= time);
-    let distance = |row: usize| {
-        visible
-            .get(row)
-            .map(|key| (i128::from(key.0) - i128::from(time.0)).abs())
-    };
-    let before = after.checked_sub(1);
-    let nearest = match (before.and_then(distance), distance(after)) {
-        (Some(to_before), Some(to_after)) if to_after < to_before => Some(after),
-        (Some(_), _) => before,
-        (None, Some(_)) => Some(after),
-        (None, None) => None,
-    };
-    nearest.map(|row| rows.start + row)
+    // `min_by_key` keeps the first of equal distances, so a tie goes to the earlier key.
+    let nearest_key = [after.checked_sub(1), Some(after)]
+        .into_iter()
+        .flatten()
+        .filter_map(|row| visible.get(row))
+        .min_by_key(|key| (i128::from(key.0) - i128::from(time.0)).abs())?;
+    let last_with_key = visible
+        .partition_point(|key| key <= nearest_key)
+        .checked_sub(1)?;
+    Some(rows.start + last_with_key)
 }
 
 /// The value at `row` as a finite `f64`, if the column holds numbers.
@@ -150,6 +148,7 @@ mod tests {
             (15.0, (10, Some(1)), "halfway picks the earlier row"),
             (14.6, (10, Some(1)), "the cursor time rounds to 15 first"),
             (20.0, (20, Some(2)), "on a row"),
+            (27.0, (30, Some(4)), "just before shared keys"),
             (30.0, (30, Some(4)), "the last of two rows with one key"),
             (31.0, (30, Some(4)), "just after shared keys"),
             (0.0, (10, Some(1)), "before the first visible row"),
