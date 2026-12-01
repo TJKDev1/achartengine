@@ -18,7 +18,8 @@ use std::sync::{Mutex, PoisonError};
 use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeError, NodeId, Schema, Timestamp,
 };
-use achart_host::{HostCall, Limits, Plugin, PluginError, PluginNode, Runtime};
+use achart_host::manifest::Role;
+use achart_host::{HostCall, Limits, Plugin, PluginError, PluginNode, Runtime, read_manifest};
 
 use crate::WasmtimeRuntime;
 
@@ -107,10 +108,29 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 /// The plugin `wasm` as a graph node, set up with `settings`. Each request gets `fuel`, and
 /// the plugin may use up to 64 MiB of memory. Host calls fail.
 ///
+/// The harness reads the plugin's manifest first, as a host does (ADR 0012).
+///
 /// # Errors
 ///
-/// If wasmtime can't load or start the module, or the plugin's Init fails.
+/// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
+/// start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
+    let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
+    if !manifest.roles.contains(&Role::Compute) {
+        return Err(NodeError {
+            message: format!("`{}` isn't a compute plugin", manifest.id),
+        });
+    }
+    node_without_manifest(wasm, settings, fuel)
+}
+
+/// [`plugin_node`] without reading the manifest, for tests whose modules are written in the
+/// text format and so have none.
+fn node_without_manifest(
+    wasm: &[u8],
+    settings: &[u8],
+    fuel: u64,
+) -> Result<Box<dyn Node>, NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let limits = Limits {

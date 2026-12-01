@@ -13,7 +13,7 @@ fn random_walk(settings: &Settings) -> Result<RandomWalk, String> {
         .ok_or_else(|| "the start must be positive and the volatility in [0, 1)".into())
 }
 
-achart_sdk::compute_plugin!(random_walk);
+achart_sdk::compute_plugin!(random_walk, id = "test.random-walk");
 
 #[cfg(test)]
 mod tests;

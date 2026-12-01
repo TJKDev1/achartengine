@@ -77,6 +77,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.4 Plugin host (`achart-host`)
 - Implements the plugin ABI ([ADR 0001](adr/0001-plugin-abi.md)), validates modules and enforces permissions.
+- Reads a plugin's manifest, its id, version, roles and permissions, from the module's `achart.manifest` section without running it ([ADR 0012](adr/0012-plugin-manifest.md)).
 - The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so the host and a plugin SDK share the encoding without depending on each other.
 - `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run. The node's generator travels with each update (§7).
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
@@ -94,7 +95,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Settings are a MessagePack map from names to bools, integers, `f64`s and strs (ADR 0008). `achart-abi`'s `Settings` encodes it, and the SDK decodes it before the plugin sees it.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
-- Still to come (#95): a manifest with the plugin's id, version and permissions, and host calls.
+- `compute_plugin!` also takes the plugin's id and permissions, and writes them with the crate's version into the module's manifest at compile time. A manifest that breaks ADR 0012's rules doesn't compile.
+- Still to come (#95): host calls (#108).
 
 ## 5. Data model
 
@@ -184,7 +186,7 @@ A node says it is a source or broker with `Node::journaled`. For every step the 
 
 ## 8. Permissions (D9)
 
-Plugins declare these in their manifest. The user approves them at install time, and the host enforces them.
+Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)), which the host reads before running them. The user approves them at install time, and the host enforces them (#127).
 
 - `net: [hosts]`: outbound network to the listed hosts only.
 - `storage`: a private key-value store and file area.

@@ -14,6 +14,9 @@
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
 //!
+//! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
+//! module (ADR 0012), which the [`manifest`] module describes.
+//!
 //! # Layout
 //!
 //! Every message is an array whose first element is a tag. Requests and responses number their
@@ -22,6 +25,7 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
 //! | Init request | `[0, abi_version, settings: bin]` |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...]]` |
@@ -53,11 +57,13 @@
 extern crate alloc;
 
 mod data;
+pub mod manifest;
 mod message;
 mod read;
 mod settings;
 mod write;
 
+pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
 pub use settings::{Setting, SettingError, Settings};
 

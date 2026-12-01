@@ -11,7 +11,7 @@ use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -176,7 +176,7 @@ fn read_rng(reader: &mut Reader<'_>) -> Result<Rng, DecodeError> {
 }
 
 /// Reads an Init's version, which must fit in a `u32`.
-fn read_abi_version(reader: &mut Reader<'_>) -> Result<u32, DecodeError> {
+pub(crate) fn read_abi_version(reader: &mut Reader<'_>) -> Result<u32, DecodeError> {
     let at = reader.at();
     let version = reader.uint("an ABI version")?;
     u32::try_from(version).map_err(|_overflow| DecodeError::Malformed {

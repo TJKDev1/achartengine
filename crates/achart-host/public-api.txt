@@ -1,4 +1,5 @@
 pub mod achart_host
+pub use achart_host::manifest
 pub enum achart_host::PluginError
 pub achart_host::PluginError::Abi(alloc::string::String)
 pub achart_host::PluginError::DeadlineExceeded
@@ -108,3 +109,4 @@ pub fn achart_host::Runtime::instantiate<H: achart_host::HostCall + 'static>(&se
 pub fn achart_host::Runtime::load(&self, &[u8]) -> core::result::Result<Self::Module, achart_host::PluginError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
+pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>

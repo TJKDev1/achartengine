@@ -1,4 +1,178 @@
 pub mod achart_abi
+pub mod achart_abi::manifest
+pub enum achart_abi::manifest::ManifestError
+pub achart_abi::manifest::ManifestError::AbiVersion(u32)
+pub achart_abi::manifest::ManifestError::Decode(achart_abi::DecodeError)
+impl core::clone::Clone for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::ManifestError
+impl core::cmp::PartialEq for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_abi::DecodeError> for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::from(achart_abi::DecodeError) -> Self
+impl core::error::Error for achart_abi::manifest::ManifestError
+impl core::fmt::Debug for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::manifest::ManifestError
+impl core::marker::Forget for achart_abi::manifest::ManifestError
+impl core::marker::Freeze for achart_abi::manifest::ManifestError
+impl core::marker::Move for achart_abi::manifest::ManifestError
+impl core::marker::Send for achart_abi::manifest::ManifestError
+impl core::marker::Sync for achart_abi::manifest::ManifestError
+impl core::marker::Unpin for achart_abi::manifest::ManifestError
+impl core::marker::UnsafeUnpin for achart_abi::manifest::ManifestError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::ManifestError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::ManifestError
+pub enum achart_abi::manifest::Orders
+pub achart_abi::manifest::Orders::Live
+pub achart_abi::manifest::Orders::Paper
+impl core::clone::Clone for achart_abi::manifest::Orders
+pub fn achart_abi::manifest::Orders::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::Orders
+impl core::cmp::PartialEq for achart_abi::manifest::Orders
+pub fn achart_abi::manifest::Orders::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::Orders
+pub fn achart_abi::manifest::Orders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::manifest::Orders
+impl core::marker::StructuralPartialEq for achart_abi::manifest::Orders
+impl core::marker::Forget for achart_abi::manifest::Orders
+impl core::marker::Freeze for achart_abi::manifest::Orders
+impl core::marker::Move for achart_abi::manifest::Orders
+impl core::marker::Send for achart_abi::manifest::Orders
+impl core::marker::Sync for achart_abi::manifest::Orders
+impl core::marker::Unpin for achart_abi::manifest::Orders
+impl core::marker::UnsafeUnpin for achart_abi::manifest::Orders
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Orders
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Orders
+pub enum achart_abi::manifest::Permission
+pub achart_abi::manifest::Permission::Clipboard
+pub achart_abi::manifest::Permission::FilesPick
+pub achart_abi::manifest::Permission::Net(alloc::vec::Vec<alloc::string::String>)
+pub achart_abi::manifest::Permission::Notify
+pub achart_abi::manifest::Permission::Orders(achart_abi::manifest::Orders)
+pub achart_abi::manifest::Permission::ReadGraph
+pub achart_abi::manifest::Permission::Secrets(alloc::vec::Vec<alloc::string::String>)
+pub achart_abi::manifest::Permission::Storage
+impl core::clone::Clone for achart_abi::manifest::Permission
+pub fn achart_abi::manifest::Permission::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::Permission
+impl core::cmp::PartialEq for achart_abi::manifest::Permission
+pub fn achart_abi::manifest::Permission::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::Permission
+pub fn achart_abi::manifest::Permission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::manifest::Permission
+impl core::marker::Forget for achart_abi::manifest::Permission
+impl core::marker::Freeze for achart_abi::manifest::Permission
+impl core::marker::Move for achart_abi::manifest::Permission
+impl core::marker::Send for achart_abi::manifest::Permission
+impl core::marker::Sync for achart_abi::manifest::Permission
+impl core::marker::Unpin for achart_abi::manifest::Permission
+impl core::marker::UnsafeUnpin for achart_abi::manifest::Permission
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Permission
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Permission
+pub enum achart_abi::manifest::Role
+pub achart_abi::manifest::Role::Compute
+impl core::clone::Clone for achart_abi::manifest::Role
+pub fn achart_abi::manifest::Role::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::Role
+impl core::cmp::PartialEq for achart_abi::manifest::Role
+pub fn achart_abi::manifest::Role::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::Role
+pub fn achart_abi::manifest::Role::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::manifest::Role
+impl core::marker::StructuralPartialEq for achart_abi::manifest::Role
+impl core::marker::Forget for achart_abi::manifest::Role
+impl core::marker::Freeze for achart_abi::manifest::Role
+impl core::marker::Move for achart_abi::manifest::Role
+impl core::marker::Send for achart_abi::manifest::Role
+impl core::marker::Sync for achart_abi::manifest::Role
+impl core::marker::Unpin for achart_abi::manifest::Role
+impl core::marker::UnsafeUnpin for achart_abi::manifest::Role
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Role
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Role
+pub enum achart_abi::manifest::StaticPermission
+pub achart_abi::manifest::StaticPermission::Clipboard
+pub achart_abi::manifest::StaticPermission::FilesPick
+pub achart_abi::manifest::StaticPermission::Net(&'static [&'static str])
+pub achart_abi::manifest::StaticPermission::Notify
+pub achart_abi::manifest::StaticPermission::Orders(achart_abi::manifest::Orders)
+pub achart_abi::manifest::StaticPermission::ReadGraph
+pub achart_abi::manifest::StaticPermission::Secrets(&'static [&'static str])
+pub achart_abi::manifest::StaticPermission::Storage
+impl core::clone::Clone for achart_abi::manifest::StaticPermission
+pub fn achart_abi::manifest::StaticPermission::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::StaticPermission
+impl core::cmp::PartialEq for achart_abi::manifest::StaticPermission
+pub fn achart_abi::manifest::StaticPermission::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::StaticPermission
+pub fn achart_abi::manifest::StaticPermission::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::manifest::StaticPermission
+impl core::marker::StructuralPartialEq for achart_abi::manifest::StaticPermission
+impl core::marker::Forget for achart_abi::manifest::StaticPermission
+impl core::marker::Freeze for achart_abi::manifest::StaticPermission
+impl core::marker::Move for achart_abi::manifest::StaticPermission
+impl core::marker::Send for achart_abi::manifest::StaticPermission
+impl core::marker::Sync for achart_abi::manifest::StaticPermission
+impl core::marker::Unpin for achart_abi::manifest::StaticPermission
+impl core::marker::UnsafeUnpin for achart_abi::manifest::StaticPermission
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::StaticPermission
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticPermission
+pub struct achart_abi::manifest::Manifest
+pub achart_abi::manifest::Manifest::id: alloc::string::String
+pub achart_abi::manifest::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
+pub achart_abi::manifest::Manifest::roles: alloc::vec::Vec<achart_abi::manifest::Role>
+pub achart_abi::manifest::Manifest::version: alloc::string::String
+impl achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::decode(&[u8]) -> core::result::Result<Self, achart_abi::manifest::ManifestError>
+impl core::clone::Clone for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::Manifest
+impl core::cmp::PartialEq for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::manifest::Manifest
+impl core::marker::Forget for achart_abi::manifest::Manifest
+impl core::marker::Freeze for achart_abi::manifest::Manifest
+impl core::marker::Move for achart_abi::manifest::Manifest
+impl core::marker::Send for achart_abi::manifest::Manifest
+impl core::marker::Sync for achart_abi::manifest::Manifest
+impl core::marker::Unpin for achart_abi::manifest::Manifest
+impl core::marker::UnsafeUnpin for achart_abi::manifest::Manifest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Manifest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Manifest
+pub struct achart_abi::manifest::StaticManifest
+pub achart_abi::manifest::StaticManifest::id: &'static str
+pub achart_abi::manifest::StaticManifest::permissions: &'static [achart_abi::manifest::StaticPermission]
+pub achart_abi::manifest::StaticManifest::roles: &'static [achart_abi::manifest::Role]
+pub achart_abi::manifest::StaticManifest::version: &'static str
+impl achart_abi::manifest::StaticManifest
+pub const fn achart_abi::manifest::StaticManifest::check(&self) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::manifest::StaticManifest::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
+pub const fn achart_abi::manifest::StaticManifest::encoded_len(&self) -> usize
+impl core::clone::Clone for achart_abi::manifest::StaticManifest
+pub fn achart_abi::manifest::StaticManifest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::StaticManifest
+impl core::cmp::PartialEq for achart_abi::manifest::StaticManifest
+pub fn achart_abi::manifest::StaticManifest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::StaticManifest
+pub fn achart_abi::manifest::StaticManifest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::manifest::StaticManifest
+impl core::marker::StructuralPartialEq for achart_abi::manifest::StaticManifest
+impl core::marker::Forget for achart_abi::manifest::StaticManifest
+impl core::marker::Freeze for achart_abi::manifest::StaticManifest
+impl core::marker::Move for achart_abi::manifest::StaticManifest
+impl core::marker::Send for achart_abi::manifest::StaticManifest
+impl core::marker::Sync for achart_abi::manifest::StaticManifest
+impl core::marker::Unpin for achart_abi::manifest::StaticManifest
+impl core::marker::UnsafeUnpin for achart_abi::manifest::StaticManifest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::StaticManifest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManifest
+pub const achart_abi::manifest::MAX_ID_LEN: usize
+pub const achart_abi::manifest::SECTION: &str
+pub const fn achart_abi::manifest::valid_id(&str) -> bool
 pub enum achart_abi::DecodeError
 pub achart_abi::DecodeError::InvalidDataset(achart_core::dataset::DatasetError)
 pub achart_abi::DecodeError::Malformed
@@ -11,6 +185,8 @@ pub fn achart_abi::DecodeError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::DecodeError
 impl core::cmp::PartialEq for achart_abi::DecodeError
 pub fn achart_abi::DecodeError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_abi::DecodeError> for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::from(achart_abi::DecodeError) -> Self
 impl core::error::Error for achart_abi::DecodeError
 impl core::fmt::Debug for achart_abi::DecodeError
 pub fn achart_abi::DecodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -26,6 +202,31 @@ impl core::marker::Unpin for achart_abi::DecodeError
 impl core::marker::UnsafeUnpin for achart_abi::DecodeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::DecodeError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::DecodeError
+pub enum achart_abi::ManifestError
+pub achart_abi::ManifestError::AbiVersion(u32)
+pub achart_abi::ManifestError::Decode(achart_abi::DecodeError)
+impl core::clone::Clone for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::ManifestError
+impl core::cmp::PartialEq for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_abi::DecodeError> for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::from(achart_abi::DecodeError) -> Self
+impl core::error::Error for achart_abi::manifest::ManifestError
+impl core::fmt::Debug for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::manifest::ManifestError
+pub fn achart_abi::manifest::ManifestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::manifest::ManifestError
+impl core::marker::Forget for achart_abi::manifest::ManifestError
+impl core::marker::Freeze for achart_abi::manifest::ManifestError
+impl core::marker::Move for achart_abi::manifest::ManifestError
+impl core::marker::Send for achart_abi::manifest::ManifestError
+impl core::marker::Sync for achart_abi::manifest::ManifestError
+impl core::marker::Unpin for achart_abi::manifest::ManifestError
+impl core::marker::UnsafeUnpin for achart_abi::manifest::ManifestError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::ManifestError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::ManifestError
 pub enum achart_abi::Request
 pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
@@ -112,6 +313,30 @@ impl core::marker::Unpin for achart_abi::Setting
 impl core::marker::UnsafeUnpin for achart_abi::Setting
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
+pub struct achart_abi::Manifest
+pub achart_abi::Manifest::id: alloc::string::String
+pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
+pub achart_abi::Manifest::roles: alloc::vec::Vec<achart_abi::manifest::Role>
+pub achart_abi::Manifest::version: alloc::string::String
+impl achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::decode(&[u8]) -> core::result::Result<Self, achart_abi::manifest::ManifestError>
+impl core::clone::Clone for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::manifest::Manifest
+impl core::cmp::PartialEq for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::manifest::Manifest
+pub fn achart_abi::manifest::Manifest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::manifest::Manifest
+impl core::marker::Forget for achart_abi::manifest::Manifest
+impl core::marker::Freeze for achart_abi::manifest::Manifest
+impl core::marker::Move for achart_abi::manifest::Manifest
+impl core::marker::Send for achart_abi::manifest::Manifest
+impl core::marker::Sync for achart_abi::manifest::Manifest
+impl core::marker::Unpin for achart_abi::manifest::Manifest
+impl core::marker::UnsafeUnpin for achart_abi::manifest::Manifest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Manifest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Manifest
 pub struct achart_abi::SettingError
 impl core::clone::Clone for achart_abi::SettingError
 pub fn achart_abi::SettingError::clone(&self) -> Self

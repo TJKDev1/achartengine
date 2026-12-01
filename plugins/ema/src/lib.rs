@@ -17,7 +17,7 @@ fn ema(settings: &Settings) -> Result<Ema, String> {
     Ema::new(column, period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
 }
 
-achart_sdk::compute_plugin!(ema);
+achart_sdk::compute_plugin!(ema, id = "achart.ema");
 
 #[cfg(test)]
 mod tests;

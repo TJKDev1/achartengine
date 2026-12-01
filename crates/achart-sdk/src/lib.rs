@@ -2,7 +2,8 @@
 //!
 //! A plugin is a WASM module that speaks the plugin ABI (ADR 0001). With this crate, a compute
 //! plugin is an ordinary [`Node`](achart_core::Node) and a function that builds it from the
-//! node's settings. [`compute_plugin!`] exports that function to the host:
+//! node's settings. [`compute_plugin!`] exports that function to the host, with the plugin's id
+//! and the permissions it asks for:
 //!
 //! ```
 //! use achart_sdk::Settings;
@@ -35,7 +36,7 @@
 //!     Ok(Recomputed::new(Nothing))
 //! }
 //!
-//! achart_sdk::compute_plugin!(nothing);
+//! achart_sdk::compute_plugin!(nothing, id = "example.nothing");
 //! ```
 //!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
@@ -62,24 +63,111 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 
+pub use achart_abi::manifest::Orders;
+/// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as
+/// `achart_host::manifest::Permission`, which owns its strings.
+pub use achart_abi::manifest::StaticPermission as Permission;
 pub use achart_abi::{Setting, SettingError, Settings};
 pub use compute::ComputePlugin;
 
 /// The engine's core, which a plugin builds its nodes from.
 pub use achart_core as core;
 
-/// Exports a compute plugin whose node `make` builds from its settings.
+/// Items that [`compute_plugin!`]'s expansion uses. They aren't part of the SDK's API: a
+/// plugin declares its manifest through the macro, not with these types.
+#[doc(hidden)]
+pub mod __private {
+    pub use achart_abi::manifest::{Role, StaticManifest};
+}
+
+/// Exports a compute plugin and writes its manifest. `make` builds the plugin's node from its
+/// settings.
 ///
 /// `make` is a function `fn(&Settings) -> Result<N, String>`, where `N` is a
 /// [`Node`](achart_core::Node). The plugin calls it when the host sets it up, with the
 /// [`Settings`] from Init (ADR 0008). An error refuses the settings, and so do settings that
 /// don't decode.
 ///
-/// The macro defines the ABI's `alloc`, `free` and `call` exports when the target is wasm32,
-/// and nothing otherwise. Use it once per plugin.
+/// `id` is the plugin's id, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, such as
+/// `"achart.sma"`. `permissions`, which may be left out, lists the [`Permission`]s the plugin
+/// asks for, each kind once:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", permissions = [
+///     achart_sdk::Permission::Net(&["api.example.com"]),
+///     achart_sdk::Permission::Storage,
+/// ]);
+/// ```
+///
+/// The macro writes the manifest, with the version from the crate's `Cargo.toml`, into the
+/// module's `achart.manifest` section, where the host reads it before running the plugin
+/// (ADR 0012). An id outside that format, or a kind of permission listed twice, doesn't
+/// compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "Example Quotes");
+/// ```
+///
+/// The macro defines the section and the ABI's `alloc`, `free` and `call` exports when the
+/// target is wasm32, and checks the manifest on every target. Use it once per plugin.
 #[macro_export]
 macro_rules! compute_plugin {
-    ($make:path) => {
+    (
+        $make:path,
+        id = $id:literal
+        $(, permissions = [$($permission:expr),* $(,)?])?
+        $(,)?
+    ) => {
+        const _: () = {
+            const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
+                id: $id,
+                version: env!("CARGO_PKG_VERSION"),
+                roles: &[$crate::__private::Role::Compute],
+                permissions: &[$($($permission),*)?],
+            };
+
+            // Checked on every target, so a plugin's native build refuses a bad manifest too.
+            const _: () = if let Err(message) = MANIFEST.check() {
+                panic!("{}", message)
+            };
+
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(link_section = "achart.manifest")]
+            #[used]
+            static SECTION: [u8; MANIFEST.encoded_len()] = match MANIFEST.encode() {
+                Ok(bytes) => bytes,
+                Err(message) => panic!("{}", message),
+            };
+        };
+
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
         // unused.
         #[cfg(not(target_arch = "wasm32"))]
