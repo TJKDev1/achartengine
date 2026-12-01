@@ -1,0 +1,61 @@
+[package]
+name = "achart-fuzz"
+description = "libFuzzer targets for the bytes the host decodes from a plugin (#33)."
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace, so the engine's workspace, lockfile and `cargo deny` never see libfuzzer-sys.
+[workspace]
+
+[dependencies]
+achart-abi = { path = "../crates/achart-abi" }
+achart-core = { path = "../crates/achart-core" }
+achart-host = { path = "../crates/achart-host" }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "response"
+path = "fuzz_targets/response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings"
+path = "fuzz_targets/settings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "module_manifest"
+path = "fuzz_targets/module_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_memory"
+path = "fuzz_targets/plugin_memory.rs"
+test = false
+doc = false
+bench = false
