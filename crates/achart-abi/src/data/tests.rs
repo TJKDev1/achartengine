@@ -236,7 +236,7 @@ fn malformed_columns_are_refused() {
         ),
         ("type 5", one_column(5, &[]), "a column type: 0 to 4", 5),
         (
-            "a column of 3 fields, as in ABI version 3",
+            "a column of 3 fields, as in ABI version 4",
             vec![0x92, 0x91, 0x93, 0xa1, b'x', 0, 0xc4, 0],
             "a column: an array of 4 fields",
             2,

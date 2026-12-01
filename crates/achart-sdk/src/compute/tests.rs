@@ -1,4 +1,6 @@
-use achart_abi::{ABI_VERSION, Request, Response, Settings, encode_init, encode_update};
+use achart_abi::{
+    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_update,
+};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Rng, Schema, Timestamp, Validity,
@@ -86,7 +88,7 @@ fn initialized() -> ComputePlugin {
 fn update(plugin: &mut ComputePlugin, rng: &Rng, inputs: &[&[Change]]) -> Response {
     answer(
         plugin,
-        &encode_update(Timestamp(9), true, rng, inputs).unwrap(),
+        &encode_update(Timestamp(9), true, rng, inputs, &[]).unwrap(),
     )
 }
 
@@ -277,5 +279,20 @@ fn missing_values_reach_the_node_and_come_back() {
         outputs,
         [[Change::Reset(gaps(&[Some(1.0), None, None, Some(4.0)]))]],
         "the plugin's copy of the input keeps the missing rows of both changes"
+    );
+}
+
+#[test]
+fn a_result_no_call_waits_for_is_refused() {
+    let mut plugin = initialized();
+    let results = [CallResult {
+        id: 4,
+        outcome: Ok(Vec::new()),
+    }];
+    let request = encode_update(Timestamp(9), true, &Rng::new(1), &[&[], &[]], &results);
+    assert_eq!(
+        answer(&mut plugin, &request.unwrap()),
+        error("no host call is waiting for result 4"),
+        "no call is pending, so no result is expected"
     );
 }

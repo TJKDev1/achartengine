@@ -45,11 +45,11 @@ bitmap's bytes before the values. Columns without missing rows hash as before.
 
 In the ABI a column becomes `[name, type, values, validity]`, where validity is `nil` or a `bin`
 of `rows.div_ceil(8)` bytes. Bits past the last row are ignored. This changes the layout of
-every dataset, so `ABI_VERSION` goes from 3 to 4.
+every dataset, so `ABI_VERSION` goes from 4 to 5.
 
 ## Consequences
 
-- Plugins built for ABI version 3 no longer load. They need a rebuild against the new SDK; their
+- Plugins built for ABI version 4 no longer load. They need a rebuild against the new SDK; their
   code doesn't change.
 - Series read a missing `f64` value as NaN, so a missing value breaks a line or leaves out a bar
   as NaN does. `Crosshair::values` gives `None` for it.

@@ -61,7 +61,15 @@ impl ComputePlugin {
                 starting_over,
                 rng,
                 inputs,
-            } => self.update(now, starting_over, rng, &inputs),
+                results,
+            } => {
+                // No host call returns Pending yet, so no result can be for this plugin. Remove
+                // with the first I/O call, #127.
+                if let Some(result) = results.first() {
+                    return Err(format!("no host call is waiting for result {}", result.id));
+                }
+                self.update(now, starting_over, rng, &inputs)
+            }
         }
     }
 
