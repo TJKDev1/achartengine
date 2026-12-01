@@ -105,6 +105,9 @@ pub enum LayoutError {
     NoSuchPane(PaneId),
     /// No axis has this id.
     NoSuchAxis(AxisId),
+    /// Every id has been handed out. An id is below `u64::MAX`, so the layout always has a next
+    /// one to give.
+    OutOfIds,
 }
 
 impl fmt::Display for LayoutError {
@@ -117,6 +120,7 @@ impl fmt::Display for LayoutError {
             Self::DuplicateAxis(AxisId(id)) => write!(f, "two axes have the id {id}"),
             Self::NoSuchPane(PaneId(id)) => write!(f, "no pane has the id {id}"),
             Self::NoSuchAxis(AxisId(id)) => write!(f, "no axis has the id {id}"),
+            Self::OutOfIds => write!(f, "every id has been handed out"),
         }
     }
 }
@@ -222,7 +226,8 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::InvalidHeight`] if `height` isn't finite and above zero.
+    /// [`LayoutError::InvalidHeight`] if `height` isn't finite and above zero or the heights
+    /// would add up to infinity, and [`LayoutError::OutOfIds`] if every id has been handed out.
     pub fn add_pane(&mut self, index: usize, height: f64) -> Result<(PaneId, AxisId), LayoutError> {
         let pane_id = PaneId(self.next_id);
         let axis_id = AxisId(self.next_id.saturating_add(1));
@@ -245,11 +250,13 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::InvalidHeight`] if its height isn't finite and above zero,
-    /// [`LayoutError::NoAxes`] if it has no axis, and [`LayoutError::DuplicatePane`] or
-    /// [`LayoutError::DuplicateAxis`] if an id is already in use.
+    /// [`LayoutError::InvalidHeight`] if its height isn't finite and above zero or the heights
+    /// would add up to infinity, [`LayoutError::NoAxes`] if it has no axis,
+    /// [`LayoutError::DuplicatePane`] or [`LayoutError::DuplicateAxis`] if an id is already in
+    /// use, and [`LayoutError::OutOfIds`] if an id is `u64::MAX`.
     pub fn insert_pane(&mut self, index: usize, pane: Pane) -> Result<(), LayoutError> {
-        check_height(pane.height)?;
+        self.check_total(None, pane.height)?;
+        check_id(pane.id.0)?;
         if pane.axes.is_empty() {
             return Err(LayoutError::NoAxes);
         }
@@ -261,6 +268,7 @@ impl PaneLayout {
             if self.axis(axis.id).is_some() || earlier.any(|one| one.id == axis.id) {
                 return Err(LayoutError::DuplicateAxis(axis.id));
             }
+            check_id(axis.id.0)?;
         }
         self.use_id(pane.id.0);
         for axis in &pane.axes {
@@ -304,10 +312,10 @@ impl PaneLayout {
     /// # Errors
     ///
     /// [`LayoutError::NoSuchPane`] if no pane has the id, and [`LayoutError::InvalidHeight`] if
-    /// `height` isn't finite and above zero.
+    /// `height` isn't finite and above zero or the heights would add up to infinity.
     pub fn set_height(&mut self, id: PaneId, height: f64) -> Result<f64, LayoutError> {
-        check_height(height)?;
         let index = self.pane_index(id)?;
+        self.check_total(Some(index), height)?;
         let pane = self
             .panes
             .get_mut(index)
@@ -320,9 +328,10 @@ impl PaneLayout {
     /// `pixels` is the chart's height as given to [`pane_spans`](Self::pane_spans), and `by`
     /// counts from its start towards its end, so with a span from top to bottom a positive `by`
     /// moves the divider down. Only the panes on either side of the divider change, and each
-    /// keeps at least `min_height` pixels. The divider stays where it is if they can't both
-    /// keep it, if `above` is the bottom pane, if `by` is NaN or infinite, or if `pixels` has
-    /// no height.
+    /// keeps at least `min_height` pixels. Returns each of the two panes with the height it had,
+    /// to set back with [`set_height`](Self::set_height). Returns `None` if the divider stays
+    /// where it is: when the panes can't both keep `min_height` or are at it already, when
+    /// `above` is the bottom pane, when `by` is NaN or infinite, or when `pixels` has no height.
     ///
     /// # Errors
     ///
@@ -334,27 +343,39 @@ impl PaneLayout {
         by: f64,
         pixels: Span,
         min_height: f64,
-    ) -> Result<(), LayoutError> {
+    ) -> Result<Option<[(PaneId, f64); 2]>, LayoutError> {
         check_height(min_height)?;
         let index = self.pane_index(above)?;
         let total_pixels = (pixels.end - pixels.start).abs();
         let pixels_per_height = total_pixels / self.total_height();
         let pair = self.panes.get_mut(index..=index.saturating_add(1));
         let Some([upper, lower]) = pair else {
-            return Ok(());
+            return Ok(None);
         };
         // With no pixels, no pane can keep `min_height`, which is above zero, so nothing moves.
         if !(by.is_finite() && pixels_per_height.is_finite()) {
-            return Ok(());
+            return Ok(None);
         }
-        let pair_pixels = (upper.height + lower.height) * pixels_per_height;
-        let highest = pair_pixels - min_height;
-        if min_height <= highest {
-            let upper_pixels = (upper.height * pixels_per_height + by).clamp(min_height, highest);
-            upper.height = upper_pixels / pixels_per_height;
-            lower.height = (pair_pixels - upper_pixels) / pixels_per_height;
+        let pair_height = upper.height + lower.height;
+        let highest = pair_height * pixels_per_height - min_height;
+        if min_height > highest {
+            return Ok(None);
         }
-        Ok(())
+        let upper_pixels = (upper.height * pixels_per_height + by).clamp(min_height, highest);
+        let new_upper = upper_pixels / pixels_per_height;
+        #[expect(
+            clippy::float_cmp,
+            reason = "any change at all is a move the app may want to take back"
+        )]
+        if new_upper == upper.height {
+            return Ok(None);
+        }
+        let old = [(upper.id, upper.height), (lower.id, lower.height)];
+        upper.height = new_upper;
+        // Taken from the pair's total rather than from pixels, so the pair keeps its share of
+        // the chart however many times the divider is dragged.
+        lower.height = pair_height - new_upper;
+        Ok(Some(old))
     }
 
     /// Adds a y-axis that fits its series to the pane named `pane`, after its other axes, and
@@ -362,7 +383,8 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::NoSuchPane`] if no pane has the id.
+    /// [`LayoutError::NoSuchPane`] if no pane has the id, and [`LayoutError::OutOfIds`] if every
+    /// id has been handed out.
     pub fn add_axis(&mut self, pane: PaneId, side: AxisSide) -> Result<AxisId, LayoutError> {
         let axis = YAxis {
             id: AxisId(self.next_id),
@@ -378,14 +400,15 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::NoSuchPane`] if no pane has the id, and [`LayoutError::DuplicateAxis`] if
-    /// the axis's id is already in use.
+    /// [`LayoutError::NoSuchPane`] if no pane has the id, [`LayoutError::DuplicateAxis`] if the
+    /// axis's id is already in use, and [`LayoutError::OutOfIds`] if it is `u64::MAX`.
     pub fn insert_axis(
         &mut self,
         pane: PaneId,
         index: usize,
         axis: YAxis,
     ) -> Result<(), LayoutError> {
+        check_id(axis.id.0)?;
         if self.axis(axis.id).is_some() {
             return Err(LayoutError::DuplicateAxis(axis.id));
         }
@@ -511,7 +534,26 @@ impl PaneLayout {
         self.panes.iter().map(|pane| pane.height).sum()
     }
 
-    /// Keeps `id` from being handed out again.
+    /// Checks `height` for a new pane, or for the pane at `replacing`, and that the heights
+    /// would still add up to a finite total.
+    fn check_total(&self, replacing: Option<usize>, height: f64) -> Result<(), LayoutError> {
+        check_height(height)?;
+        let others: f64 = self
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| Some(i) != replacing)
+            .map(|(_, pane)| pane.height)
+            .sum();
+        if (others + height).is_finite() {
+            Ok(())
+        } else {
+            Err(LayoutError::InvalidHeight)
+        }
+    }
+
+    /// Keeps `id` from being handed out again. [`check_id`] keeps `id` below `u64::MAX`, so the
+    /// next id is always one no pane or axis has had.
     fn use_id(&mut self, id: u64) {
         self.next_id = self.next_id.max(id.saturating_add(1));
     }
@@ -524,6 +566,16 @@ fn check_height(height: f64) -> Result<(), LayoutError> {
         Err(LayoutError::InvalidHeight)
     }
 }
+
+/// `u64::MAX` is never an id, so that every id in a layout has a next one.
+fn check_id(id: u64) -> Result<(), LayoutError> {
+    if id == u64::MAX {
+        Err(LayoutError::OutOfIds)
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
@@ -899,7 +951,7 @@ mod tests {
         // Heights 1, 1 and 2 on 400 pixels: 100, 100 and 200 pixels.
         // (pane above, pixels to move, chart, heights after, case); the
         // bottom pane has no divider below, and a pane stops 20 pixels from
-        // the next divider.
+        // the next divider. The lower pane gets what is left of the pair, 2 - 1.8 in floats.
         let top_up = Span::new(400.0, 0.0);
         let half = Span::new(0.0, 200.0);
         let lower = Span::new(100.0, 500.0);
@@ -908,7 +960,13 @@ mod tests {
             (10, 50.0, CHART, [1.5, 0.5, 2.0], "down 50 pixels"),
             (10, -30.0, CHART, [0.7, 1.3, 2.0], "up 30 pixels"),
             (20, 50.0, CHART, [1.0, 1.5, 1.5], "the second divider"),
-            (10, 500.0, CHART, [1.8, 0.2, 2.0], "stops above the next"),
+            (
+                10,
+                500.0,
+                CHART,
+                [1.8, 2.0 - 1.8, 2.0],
+                "stops above the next",
+            ),
             (10, -500.0, CHART, [0.2, 1.8, 2.0], "stops below the top"),
             (
                 10,
@@ -925,27 +983,126 @@ mod tests {
             (10, 50.0, flat, [1.0, 1.0, 2.0], "a chart with no height"),
         ];
         for (above, by, chart, expected, case) in cases {
-            let mut layout = three_panes();
-            assert_eq!(
-                layout.move_divider(PaneId(above), by, chart, 20.0),
-                Ok(()),
-                "{case}"
-            );
+            let before = three_panes();
+            let mut layout = before.clone();
+            let moved = layout.move_divider(PaneId(above), by, chart, 20.0).unwrap();
             assert_eq!(heights(&layout), expected, "{case}");
+            assert_eq!(
+                moved.is_some(),
+                heights(&layout) != heights(&before),
+                "{case}: says whether it moved"
+            );
+            for (id, height) in moved.into_iter().flatten() {
+                layout.set_height(id, height).unwrap();
+            }
+            assert_eq!(layout, before, "{case}: set back");
         }
+    }
+
+    #[test]
+    fn dragging_a_divider_keeps_the_pair_share() {
+        // Thirds don't divide evenly into pixels, so heights recomputed from pixels would
+        // drift away from a total of 2.
+        let mut layout = three_panes();
+        for by in [33.3, -71.9, 12.7, 5.1, -40.0, 66.6, -0.3] {
+            layout.move_divider(PaneId(10), by, CHART, 20.0).unwrap();
+        }
+        let [upper, lower, last] = heights(&layout)[..] else {
+            panic!("three panes");
+        };
+        assert_eq!(upper + lower, 2.0, "the pair");
+        assert_eq!(last, 2.0, "the pane below");
+    }
+
+    #[test]
+    fn heights_that_add_up_to_infinity_are_refused() {
+        let huge = f64::MAX;
+        assert_eq!(
+            PaneLayout::new(vec![pane(1, huge, &[2]), pane(3, huge, &[4])]),
+            Err(LayoutError::InvalidHeight),
+            "a saved layout"
+        );
+        let mut layout = PaneLayout::new(vec![pane(1, huge, &[2]), pane(3, 1.0, &[4])]).unwrap();
+        let before = layout.clone();
+        assert_eq!(
+            layout.add_pane(0, huge),
+            Err(LayoutError::InvalidHeight),
+            "a new pane"
+        );
+        assert_eq!(
+            layout.set_height(PaneId(3), huge),
+            Err(LayoutError::InvalidHeight),
+            "a new height"
+        );
+        assert_eq!(layout, before, "failures change nothing");
+        assert_eq!(
+            layout.set_height(PaneId(1), huge),
+            Ok(huge),
+            "the same height again fits"
+        );
+        let big = 1e200;
+        assert!(
+            PaneLayout::new(vec![pane(1, big, &[2]), pane(3, big, &[4])]).is_ok(),
+            "large heights with a finite total"
+        );
+    }
+
+    #[test]
+    fn ids_run_out_without_being_reused() {
+        let last = u64::MAX - 1;
+        assert_eq!(
+            PaneLayout::new(vec![pane(u64::MAX, 1.0, &[1])]),
+            Err(LayoutError::OutOfIds),
+            "a pane at the last id"
+        );
+        assert_eq!(
+            PaneLayout::new(vec![pane(1, 1.0, &[u64::MAX])]),
+            Err(LayoutError::OutOfIds),
+            "an axis at the last id"
+        );
+        let mut layout = PaneLayout::new(vec![pane(1, 1.0, &[last])]).unwrap();
+        let before = layout.clone();
+        assert_eq!(layout.add_pane(0, 1.0), Err(LayoutError::OutOfIds), "pane");
+        assert_eq!(
+            layout.add_axis(PaneId(1), AxisSide::Left),
+            Err(LayoutError::OutOfIds),
+            "axis"
+        );
+        assert_eq!(
+            layout.insert_axis(PaneId(1), 0, axis(u64::MAX)),
+            Err(LayoutError::OutOfIds),
+            "an axis put back at the last id"
+        );
+        assert_eq!(layout, before, "failures change nothing");
+        let mut layout = PaneLayout::new(vec![pane(1, 1.0, &[last - 2])]).unwrap();
+        assert_eq!(
+            layout.add_pane(0, 1.0),
+            Ok((PaneId(last - 1), AxisId(last))),
+            "the last two ids"
+        );
     }
 
     #[test]
     fn a_divider_stays_if_the_panes_are_too_small() {
         let mut layout = three_panes();
-        layout.move_divider(PaneId(10), 10.0, CHART, 100.0).unwrap();
         assert_eq!(
-            heights(&layout),
-            [1.0, 1.0, 2.0],
+            layout.move_divider(PaneId(10), 10.0, CHART, 100.0),
+            Ok(None),
             "both at the minimum already"
         );
-        layout.move_divider(PaneId(10), 10.0, CHART, 101.0).unwrap();
-        assert_eq!(heights(&layout), [1.0, 1.0, 2.0], "both below the minimum");
+        assert_eq!(
+            layout.move_divider(PaneId(10), 10.0, CHART, 101.0),
+            Ok(None),
+            "both below the minimum"
+        );
+        assert_eq!(heights(&layout), [1.0, 1.0, 2.0], "nothing moved");
+        // The second pair has 100 and 200 pixels: just room for both at 150.
+        assert_eq!(
+            layout.move_divider(PaneId(20), 10.0, CHART, 150.0),
+            Ok(Some([(PaneId(20), 1.0), (PaneId(30), 2.0)])),
+            "room for both at the minimum"
+        );
+        assert_eq!(heights(&layout), [1.0, 1.5, 1.5], "both at the minimum");
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(
                 layout.move_divider(PaneId(10), 10.0, CHART, bad),

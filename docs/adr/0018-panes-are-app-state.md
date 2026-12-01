@@ -22,8 +22,8 @@ can't depend on `achart-view`, and nothing decides yet how view state would ente
 1. **A layout tree** of rows and columns, as a docking UI has. It covers more than a chart
    needs: the panes of a chart only stack, and #60 covers several charts side by side.
 2. **A stack of panes in `achart-view`, as plain data with ids.** Each pane has a height and
-   y-axes, and series name their axis by id. Heights are shares, not pixels, so a resized
-   window keeps the proportions. The app owns the state, like the viewport.
+   y-axes, and series name their axis by id. A height is a share of the chart's pixels, so a
+   resized window keeps the proportions. The app owns the state, like the viewport.
 3. **Option 2, with edits recorded by the graph's history.** Undo would cover layout too, but
    core would need a way to hold view edits it can't name, which is a decision about the history
    this change doesn't need to make.

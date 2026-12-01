@@ -29,6 +29,7 @@ pub achart_view::LayoutError::NoAxes
 pub achart_view::LayoutError::NoPanes
 pub achart_view::LayoutError::NoSuchAxis(achart_view::AxisId)
 pub achart_view::LayoutError::NoSuchPane(achart_view::PaneId)
+pub achart_view::LayoutError::OutOfIds
 impl core::clone::Clone for achart_view::LayoutError
 pub fn achart_view::LayoutError::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::LayoutError
@@ -414,7 +415,7 @@ pub fn achart_view::PaneLayout::axis(&self, achart_view::AxisId) -> core::option
 pub fn achart_view::PaneLayout::axis_pixels(&self, achart_view::AxisId, achart_view::Span) -> core::option::Option<achart_view::Span>
 pub fn achart_view::PaneLayout::insert_axis(&mut self, achart_view::PaneId, usize, achart_view::YAxis) -> core::result::Result<(), achart_view::LayoutError>
 pub fn achart_view::PaneLayout::insert_pane(&mut self, usize, achart_view::Pane) -> core::result::Result<(), achart_view::LayoutError>
-pub fn achart_view::PaneLayout::move_divider(&mut self, achart_view::PaneId, f64, achart_view::Span, f64) -> core::result::Result<(), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::move_divider(&mut self, achart_view::PaneId, f64, achart_view::Span, f64) -> core::result::Result<core::option::Option<[(achart_view::PaneId, f64); 2]>, achart_view::LayoutError>
 pub fn achart_view::PaneLayout::move_pane(&mut self, achart_view::PaneId, usize) -> core::result::Result<usize, achart_view::LayoutError>
 pub fn achart_view::PaneLayout::new(alloc::vec::Vec<achart_view::Pane>) -> core::result::Result<Self, achart_view::LayoutError>
 pub fn achart_view::PaneLayout::pane(&self, achart_view::PaneId) -> core::option::Option<&achart_view::Pane>
