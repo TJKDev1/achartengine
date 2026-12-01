@@ -14,7 +14,7 @@ set -euo pipefail
 declare -A allowed=(
   [achart-core]="achart-draw"
   [achart-abi]="achart-core"
-  [achart-host]="achart-core"
+  [achart-host]="achart-core achart-abi"
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-sources]="achart-core"
   [achart-indicators]="achart-core"
@@ -22,6 +22,8 @@ declare -A allowed=(
   [achart-draw]=""
   [achart-series]="achart-core achart-draw"
   [achart-frontend-wgpu]="achart-draw"
+  # A test fixture: achart-indicators' SMA behind the ABI, until the SDK exists (#95).
+  [achart-test-plugin-sma]="achart-core achart-abi achart-indicators"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -37,6 +39,7 @@ declare -A forbidden=(
   [achart-transforms]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-test-plugin-sma]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.
   [achart-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"

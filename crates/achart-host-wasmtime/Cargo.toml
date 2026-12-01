@@ -21,6 +21,9 @@ wasmtime = { version = "51", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# The plugin node's test runs the native SMA beside the plugin's.
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-indicators = { path = "../achart-indicators", version = "0.0.0" }
 # Lets the tests write their plugins as WebAssembly text.
 wasmtime = { version = "51", default-features = false, features = ["wat"] }
 

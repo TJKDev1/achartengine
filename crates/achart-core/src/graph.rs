@@ -84,6 +84,21 @@ pub struct Context<'a> {
     starting_over: bool,
 }
 
+impl<'a> Context<'a> {
+    /// Builds a context for updating a node outside a [`Graph`], as a plugin does with the
+    /// time and [`starting_over`](Self::starting_over) from the host's request. The caller
+    /// seeds `rng`, so the node draws the same numbers as in a graph only if the caller seeds
+    /// it the same way.
+    #[must_use]
+    pub fn new(now: Timestamp, rng: &'a mut Rng, starting_over: bool) -> Self {
+        Self {
+            now,
+            rng,
+            starting_over,
+        }
+    }
+}
+
 impl Context<'_> {
     /// The engine's time for this step, as passed to [`Graph::step`].
     #[must_use]

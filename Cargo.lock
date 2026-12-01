@@ -42,12 +42,18 @@ dependencies = [
 [[package]]
 name = "achart-host"
 version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+]
 
 [[package]]
 name = "achart-host-wasmtime"
 version = "0.0.0"
 dependencies = [
+ "achart-core",
  "achart-host",
+ "achart-indicators",
  "wasmtime",
 ]
 
@@ -74,6 +80,15 @@ name = "achart-sources"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+]
+
+[[package]]
+name = "achart-test-plugin-sma"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+ "achart-indicators",
 ]
 
 [[package]]

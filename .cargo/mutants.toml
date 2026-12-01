@@ -15,4 +15,9 @@ exclude_re = [
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
 # without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
 # The `candles` example is the check for the rest.
-exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs"]
+exclude_globs = [
+  "crates/achart-frontend-wgpu/src/renderer.rs",
+  # The test plugin's exports build only for wasm32, and cargo-mutants runs only the mutated
+  # crate's tests. achart-host-wasmtime's `plugin_node` tests are the ones that run the exports.
+  "crates/achart-host-wasmtime/test-plugins/sma/src/exports.rs",
+]
