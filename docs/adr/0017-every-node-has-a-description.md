@@ -12,7 +12,7 @@ runs, but a replay stops at it, since nothing says how to build it again.
 Undo and redo (#119, DESIGN §4.1) hit the same gap. Removing or replacing a node takes the
 node's description to put it back, so an undescribed node made those edits impossible to undo.
 The first version cleared the whole history then, because the older steps expected a graph with
-the node in it. A host edit could wipe the user's history with nothing to show for it.
+the node in it. Removing such a node wiped the user's whole undo history.
 
 Every caller of `add_node` is a test, an example or the plugin test harness. The app doesn't use
 the graph yet, and its nodes will come from workspace files and the UI, which hold descriptions.
@@ -29,7 +29,7 @@ the graph yet, and its nodes will come from workspace files and the UI, which ho
 
 Option 2. Every node in a graph has a description, so no edit loses its inverse and the history
 needs no path that clears it. Callers that build nodes themselves, such as tests, pass a
-description that names the node, and never ask a factory for it.
+description their factory can build the same node from.
 
 ## Consequences
 

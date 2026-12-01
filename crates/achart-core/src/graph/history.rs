@@ -11,16 +11,18 @@
 //! journal doesn't say which edits were undos or which were grouped. The history keeps the
 //! latest 1000 steps unless the host sets another [limit](Graph::set_undo_limit).
 //!
-//! An undo or a redo is made whole or not at all. It builds every node it needs first, then
-//! tries its edits on a copy of the graph's wiring, and only then makes them.
+//! An undo or a redo is made whole or not at all. The history keeps the ports of each node an
+//! inverse puts back, and the undo builds every node it needs before it makes any edit. A
+//! factory that fails, or builds a node with other ports, stops it there. Otherwise every edit
+//! fits: the history matches the graph, and each node it puts back has the ports it had.
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::wiring::{self, Built, Ports};
-use super::{Graph, InputPort, NodeError, NodeId, OutputPort, UndoError};
+use super::wiring::{Built, Signature};
+use super::{Graph, NodeError, NodeId, UndoError};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
 
@@ -40,9 +42,6 @@ impl Graph {
 
     /// Ends the group the latest [`begin_group`](Self::begin_group) started. A group with no
     /// edits leaves no step.
-    ///
-    /// Does nothing if no group is open, which is also the case after an [`undo`](Self::undo)
-    /// or a [`redo`](Self::redo) ended the groups that were open.
     pub fn end_group(&mut self) {
         self.history.group_depth = self.history.group_depth.saturating_sub(1);
         if self.history.group_depth == 0 {
@@ -50,9 +49,12 @@ impl Graph {
         }
     }
 
-    /// Takes back the latest step, ending an open group first. Returns `false` if there is
-    /// nothing to undo. Nodes it puts back or rewires start over, as after
-    /// [`replace`](Self::replace).
+    /// Takes back the latest step. Returns `false` if there is nothing to undo. Nodes it puts
+    /// back or rewires start over, as after [`replace`](Self::replace).
+    ///
+    /// In an open group, the group's edits so far become a step, which is the one taken back.
+    /// The group stays open, and the edits after the undo are a step of their own when the
+    /// outermost group ends.
     ///
     /// # Errors
     ///
@@ -60,7 +62,7 @@ impl Graph {
     /// before. Nothing changes then: the step stays to be undone, and a later undo with a
     /// factory that works takes it back.
     pub fn undo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
-        self.history.end_groups();
+        self.history.close_group();
         let Some(step) = self.history.undo.back().cloned() else {
             return Ok(false);
         };
@@ -76,7 +78,8 @@ impl Graph {
     ///
     /// As for [`undo`](Self::undo).
     pub fn redo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
-        self.history.end_groups();
+        // Unlike an undo, this leaves an open group's edits alone: an edit clears the redo, so
+        // there is a step to redo only while the open group has no edits.
         let Some(step) = self.history.redo.last().cloned() else {
             return Ok(false);
         };
@@ -98,8 +101,9 @@ impl Graph {
         !self.history.redo.is_empty()
     }
 
-    /// Keeps at most `limit` steps to undo, dropping the oldest ones. The default is 1000.
-    /// With 0 nothing can be undone.
+    /// Keeps at most `limit` steps to undo and `limit` to redo, dropping the ones furthest
+    /// from the present. The default is 1000. With 0 nothing is recorded, and nothing can be
+    /// undone.
     pub fn set_undo_limit(&mut self, limit: usize) {
         self.history.limit = limit;
         self.history.trim();
@@ -107,37 +111,63 @@ impl Graph {
 
     /// Makes `step`'s edits for an undo or a redo, and returns what takes them back.
     ///
-    /// Builds the nodes and tries the edits first, so a factory that fails or builds a node
-    /// with other ports leaves the graph, the journal and the history as they were.
+    /// Builds the nodes first, so a factory that fails or builds a node with other ports
+    /// leaves the graph, the journal and the history as they were.
     fn apply_step(
         &mut self,
-        step: &[HostEdit],
+        step: &[InverseEdit],
         factory: &mut dyn NodeFactory,
-    ) -> Result<Vec<HostEdit>, UndoError> {
-        let built = build_nodes(step, factory)?;
-        rehearse(self.ports.clone(), step, &built)?;
-        let mut built = built.into_iter();
+    ) -> Result<Vec<InverseEdit>, UndoError> {
+        let mut built = build_nodes(step, factory)?.into_iter();
         let mut next_built = |_: &NodeDescription| {
             built.next().ok_or_else(|| NodeError {
                 message: String::from("the undo built fewer nodes than it puts in place"),
             })
         };
-        self.history.making = Some(Inverse::default());
+        self.history.applying = Some(Inverse::default());
         let mut failed = None;
-        for edit in step {
-            if self.apply(edit, &mut next_built).is_err() {
-                failed = Some(edit);
+        for inverse in step {
+            if self.apply(&inverse.edit, &mut next_built).is_err() {
+                failed = Some(&inverse.edit);
                 break;
             }
         }
-        let making = self.history.making.take().unwrap_or_default();
+        let applying = self.history.applying.take().unwrap_or_default();
         if let Some(edit) = failed {
-            // Can't happen: `rehearse` made the same edits on a copy. If it does, part of the
-            // step is made and the history no longer matches the graph.
+            // Can't happen: the history matches the graph, and every node the step put in
+            // place has the ports the node it stands for had. If it does, part of the step is
+            // made and the history no longer matches the graph.
             self.history.clear();
             return Err(UndoError::Diverged { edit: edit.clone() });
         }
-        Ok(making.finish())
+        Ok(applying.finish())
+    }
+}
+
+/// An edit that takes back part of an edit, as the history keeps it.
+#[derive(Clone, Debug)]
+pub(super) struct InverseEdit {
+    pub(super) edit: HostEdit,
+    /// For an edit that puts a node in place, the ports the node declared before, which the
+    /// node built for it has to declare too.
+    signature: Option<Signature>,
+}
+
+impl InverseEdit {
+    /// An edit that puts no node in place.
+    pub(super) fn new(edit: HostEdit) -> Self {
+        Self {
+            edit,
+            signature: None,
+        }
+    }
+
+    /// An edit that puts back a node that declared `signature`.
+    pub(super) fn rebuilding(edit: HostEdit, signature: Signature) -> Self {
+        Self {
+            edit,
+            signature: Some(signature),
+        }
     }
 }
 
@@ -145,18 +175,18 @@ impl Graph {
 #[derive(Debug)]
 pub(super) struct History {
     /// What takes back each step, the latest last. At most `limit` long.
-    undo: VecDeque<Vec<HostEdit>>,
-    /// What makes each undone step again, the latest undone last.
-    redo: Vec<Vec<HostEdit>>,
-    /// What takes back the open group so far. Empty when no group is open.
+    undo: VecDeque<Vec<InverseEdit>>,
+    /// What makes each undone step again, the latest undone last. At most `limit` long.
+    redo: Vec<Vec<InverseEdit>>,
+    /// What takes back the open group's edits so far. Empty when no group is open.
     group: Inverse,
     /// How many groups are open, counting the ones inside others.
     group_depth: usize,
-    /// What takes back the undo or redo being made.
-    making: Option<Inverse>,
+    /// What takes back the undo or redo being applied.
+    applying: Option<Inverse>,
     /// Whether a replay is making edits, which stay out of the history.
     replaying: bool,
-    /// How many steps `undo` keeps.
+    /// How many steps `undo` and `redo` each keep.
     limit: usize,
 }
 
@@ -167,7 +197,7 @@ impl Default for History {
             redo: Vec::new(),
             group: Inverse::default(),
             group_depth: 0,
-            making: None,
+            applying: None,
             replaying: false,
             limit: DEFAULT_UNDO_LIMIT,
         }
@@ -176,12 +206,12 @@ impl Default for History {
 
 impl History {
     /// Adds `inverse`, the edits that undo the edit just made.
-    pub(super) fn record(&mut self, inverse: Vec<HostEdit>) {
-        if self.replaying {
+    pub(super) fn record(&mut self, inverse: Vec<InverseEdit>) {
+        if self.replaying || self.limit == 0 {
             return;
         }
-        if let Some(making) = &mut self.making {
-            making.add(inverse);
+        if let Some(applying) = &mut self.applying {
+            applying.add(inverse);
             return;
         }
         self.redo.clear();
@@ -211,13 +241,8 @@ impl History {
         };
     }
 
-    /// Ends every open group, for an undo or a redo.
-    fn end_groups(&mut self) {
-        self.group_depth = 0;
-        self.close_group();
-    }
-
-    /// Puts the open group on the undo stack, unless it has no edits.
+    /// Puts the open group's edits so far on the undo stack, unless there are none. The group
+    /// stays open, if one is.
     fn close_group(&mut self) {
         let group = mem::take(&mut self.group);
         self.push_undo(group.finish());
@@ -225,17 +250,24 @@ impl History {
 
     /// Puts `step` on top of the undo stack, unless it is empty, and drops the oldest step if
     /// that makes too many.
-    fn push_undo(&mut self, step: Vec<HostEdit>) {
+    fn push_undo(&mut self, step: Vec<InverseEdit>) {
         if !step.is_empty() {
             self.undo.push_back(step);
             self.trim();
         }
     }
 
-    /// Drops the oldest steps until there are at most `limit`.
+    /// Drops steps until each stack has at most `limit`: the oldest steps to undo, and the
+    /// first undone of the steps to redo. With a limit of 0 it drops the open group's edits
+    /// too.
     fn trim(&mut self) {
         let excess = self.undo.len().saturating_sub(self.limit);
         self.undo.drain(..excess);
+        let excess = self.redo.len().saturating_sub(self.limit);
+        self.redo.drain(..excess);
+        if self.limit == 0 {
+            self.group = Inverse::default();
+        }
     }
 }
 
@@ -245,8 +277,8 @@ struct Inverse {
     /// The edits in the reverse of the order to make them. The inverse of the latest edit
     /// goes on the end, and `finish` reverses the whole list once, which keeps adding O(1)
     /// per edit.
-    reversed: Vec<HostEdit>,
-    /// The node the latest inverse added replaces, if it starts with a replace.
+    reversed: Vec<InverseEdit>,
+    /// The node that the most recently added inverse starts by replacing, if any.
     replaced: Option<NodeId>,
 }
 
@@ -257,12 +289,12 @@ impl Inverse {
 
     /// Adds `inverse`, the edits that take back the edit made after the others.
     ///
-    /// A bare replace of the node the previous inverse replaces is skipped, so dragging a
-    /// setting through 100 values undoes with one replace. The previous inverse runs right
-    /// after it and puts the node back as it was before both, keeping its wires, since the
-    /// skipped replace dropped none.
-    fn add(&mut self, inverse: Vec<HostEdit>) {
-        let replaced = match inverse.first() {
+    /// An inverse that is only a replace of the node the previous inverse replaces (no
+    /// connects follow it) is skipped, so dragging a setting through 100 values undoes with
+    /// one replace. The previous inverse runs right after it and puts the node back as it was
+    /// before both, keeping its wires, since the skipped replace dropped none.
+    fn add(&mut self, inverse: Vec<InverseEdit>) {
+        let replaced = match inverse.first().map(|first| &first.edit) {
             Some(HostEdit::Replace { node, .. }) => Some(*node),
             Some(
                 HostEdit::Add { .. }
@@ -282,17 +314,22 @@ impl Inverse {
     }
 
     /// The edits, in the order to make them.
-    fn finish(self) -> Vec<HostEdit> {
+    fn finish(self) -> Vec<InverseEdit> {
         let mut edits = self.reversed;
         edits.reverse();
         edits
     }
 }
 
-/// Builds the node for each edit in `step` that puts one in place, in order.
-fn build_nodes(step: &[HostEdit], factory: &mut dyn NodeFactory) -> Result<Vec<Built>, UndoError> {
+/// Builds the node for each edit in `step` that puts one in place, in order, and checks that
+/// each declares the ports the node it stands for did.
+fn build_nodes(
+    step: &[InverseEdit],
+    factory: &mut dyn NodeFactory,
+) -> Result<Vec<Built>, UndoError> {
     let mut built = Vec::new();
-    for edit in step {
+    for inverse in step {
+        let edit = &inverse.edit;
         let description = match edit {
             HostEdit::Restore { description, .. } | HostEdit::Replace { description, .. } => {
                 description
@@ -309,74 +346,15 @@ fn build_nodes(step: &[HostEdit], factory: &mut dyn NodeFactory) -> Result<Vec<B
                 edit: edit.clone(),
                 error,
             })?;
-        built.push(Built::new(node, description.clone()));
+        let node = Built::new(node, description.clone());
+        if !inverse
+            .signature
+            .as_ref()
+            .is_some_and(|signature| node.has(signature))
+        {
+            return Err(UndoError::OtherPorts { edit: edit.clone() });
+        }
+        built.push(node);
     }
     Ok(built)
-}
-
-/// Makes `step`'s edits on `ports`, a copy of the graph's wiring, with `built` the nodes from
-/// [`build_nodes`]. Fails at the first edit the graph would refuse, or the first replace that
-/// would drop a connection.
-fn rehearse(mut ports: Vec<Ports>, step: &[HostEdit], built: &[Built]) -> Result<(), UndoError> {
-    let mut built = built.iter();
-    for edit in step {
-        if !rehearse_edit(&mut ports, edit, &mut built) {
-            return Err(UndoError::Diverged { edit: edit.clone() });
-        }
-    }
-    Ok(())
-}
-
-/// Makes `edit` on `ports`, and returns whether it fits.
-fn rehearse_edit<'a>(
-    ports: &mut [Ports],
-    edit: &HostEdit,
-    built: &mut impl Iterator<Item = &'a Built>,
-) -> bool {
-    match edit {
-        HostEdit::Connect { from, to } => wiring::connect(ports, *from, *to).is_ok(),
-        HostEdit::Disconnect { input } => wiring::disconnect(ports, *input).is_some(),
-        HostEdit::Remove { node } => put(ports, *node, Present::Yes, None).is_some(),
-        HostEdit::Restore { node, .. } => put(ports, *node, Present::No, built.next()).is_some(),
-        HostEdit::Replace { node, .. } => put(ports, *node, Present::Yes, built.next())
-            .is_some_and(|wires| {
-                // The graph would drop the connections that don't fit the new node, and that
-                // only happens if it has other ports than the node built before.
-                wires
-                    .into_iter()
-                    .all(|(from, to)| wiring::connect(ports, from, to).is_ok())
-            }),
-        // An inverse never adds a node or wakes one.
-        HostEdit::Add { .. } | HostEdit::Wake { .. } => false,
-    }
-}
-
-/// Whether a slot must hold a node for an edit to fit.
-#[derive(Clone, Copy)]
-enum Present {
-    Yes,
-    No,
-}
-
-/// Empties slot `node` of `ports` and puts `new`'s ports in it, or leaves it empty with
-/// `None`. Returns the connections it had, or `None` if the slot doesn't exist or isn't
-/// `present`.
-fn put(
-    ports: &mut [Ports],
-    node: NodeId,
-    present: Present,
-    new: Option<&Built>,
-) -> Option<Vec<(OutputPort, InputPort)>> {
-    let holds_node = ports.get(node.0)?.description.is_some();
-    let fits = match present {
-        Present::Yes => holds_node,
-        Present::No => !holds_node,
-    };
-    if !fits {
-        return None;
-    }
-    let wires = wiring::disconnect_all(ports, node);
-    let slot = ports.get_mut(node.0)?;
-    *slot = new.map_or_else(Ports::default, Built::slot_ports);
-    Some(wires)
 }

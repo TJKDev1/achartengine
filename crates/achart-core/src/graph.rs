@@ -30,9 +30,9 @@ mod run;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RunError, UndoError};
-use history::History;
+use history::{History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
-use wiring::{Built, Ports};
+use wiring::{Built, Ports, Signature};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
 ///
@@ -300,7 +300,7 @@ impl Graph {
         description: NodeDescription,
         factory: &mut dyn NodeFactory,
     ) -> Result<(), ReplaceError> {
-        let Some(old) = self.description(node) else {
+        let Some(old) = self.recipe(node) else {
             return Err(ReplaceError::NoSuchNode { node });
         };
         let new = factory
@@ -316,15 +316,13 @@ impl Graph {
     /// The nodes it fed wait, as after [`disconnect`](Self::disconnect). The other nodes keep
     /// their ids.
     pub fn remove(&mut self, node: NodeId) -> bool {
-        let Some(description) = self.description(node) else {
+        let Some((description, signature)) = self.recipe(node) else {
             return false;
         };
         let wires = wiring::disconnect_all(&mut self.ports, node);
         self.reset_slot(node, None);
-        self.record(
-            HostEdit::Remove { node },
-            then_connect(HostEdit::Restore { node, description }, wires),
-        );
+        let restore = InverseEdit::rebuilding(HostEdit::Restore { node, description }, signature);
+        self.record(HostEdit::Remove { node }, then_connect(restore, wires));
         true
     }
 
@@ -344,7 +342,7 @@ impl Graph {
         self.wire(from, to)?;
         self.record(
             HostEdit::Connect { from, to },
-            vec![HostEdit::Disconnect { input: to }],
+            vec![InverseEdit::new(HostEdit::Disconnect { input: to })],
         );
         Ok(())
     }
@@ -358,7 +356,7 @@ impl Graph {
         let from = wiring::disconnect(&mut self.ports, port)?;
         self.record(
             HostEdit::Disconnect { input: port },
-            vec![HostEdit::Connect { from, to: port }],
+            vec![InverseEdit::new(HostEdit::Connect { from, to: port })],
         );
         Some(from)
     }
@@ -386,14 +384,14 @@ impl Graph {
                 node: id,
                 description,
             },
-            vec![HostEdit::Remove { node: id }],
+            vec![InverseEdit::new(HostEdit::Remove { node: id })],
         );
         id
     }
 
     /// Puts `new` in `node`'s place, for [`replace`](Self::replace) and for an undo or a replay
-    /// of one. `old` describes the node it replaces.
-    fn replace_with(&mut self, node: NodeId, old: NodeDescription, new: Built) {
+    /// of one. `old` is how to build the node it replaces, and the ports that node declared.
+    fn replace_with(&mut self, node: NodeId, old: (NodeDescription, Signature), new: Built) {
         let description = new.description.clone();
         let wires = wiring::disconnect_all(&mut self.ports, node);
         self.reset_slot(node, Some(new));
@@ -408,13 +406,15 @@ impl Graph {
             .into_iter()
             .filter(|&(from, to)| !wiring::is_wired(&self.ports, from, to))
             .collect();
-        let inverse = then_connect(
+        let (old, signature) = old;
+        let put_back = InverseEdit::rebuilding(
             HostEdit::Replace {
                 node,
                 description: old,
             },
-            dropped,
+            signature,
         );
+        let inverse = then_connect(put_back, dropped);
         self.record(HostEdit::Replace { node, description }, inverse);
     }
 
@@ -424,12 +424,12 @@ impl Graph {
         self.reset_slot(node, Some(new));
         self.record(
             HostEdit::Restore { node, description },
-            vec![HostEdit::Remove { node }],
+            vec![InverseEdit::new(HostEdit::Remove { node })],
         );
     }
 
     /// Journals `edit`, and adds `inverse`, the edits that undo it, to the history.
-    fn record(&mut self, edit: HostEdit, inverse: Vec<HostEdit>) {
+    fn record(&mut self, edit: HostEdit, inverse: Vec<InverseEdit>) {
         self.edits.push(edit);
         self.history.record(inverse);
     }
@@ -443,9 +443,11 @@ impl Graph {
         Ok(())
     }
 
-    /// How to build `node` again. `None` if there is no such node.
-    fn description(&self, node: NodeId) -> Option<NodeDescription> {
-        self.ports.get(node.0)?.description.clone()
+    /// How to build `node` again, and the ports it declared, which a node built again has to
+    /// declare too. `None` if there is no such node.
+    fn recipe(&self, node: NodeId) -> Option<(NodeDescription, Signature)> {
+        let ports = self.ports.get(node.0)?;
+        Some((ports.description.clone()?, ports.signature()))
     }
 
     /// Adds `node` with no connections and a fresh state, and returns its id.
@@ -513,6 +515,7 @@ impl Graph {
             inbox.woken = true;
         }
     }
+
     /// The order [`step`](Self::step) visits the nodes in.
     ///
     /// Every node comes after the nodes feeding it. Among nodes that are ready at the same
@@ -595,8 +598,8 @@ impl Graph {
     ///
     /// The first edit that can't be applied, in which case the edits before it stay applied and
     /// the step doesn't run. The graph then no longer matches the recorded one, so a new replay
-    /// has to start from an empty graph. Otherwise the node failures, as for [`step`](Self::step): a
-    /// recorded error is reported again.
+    /// has to start from an empty graph. Otherwise the node failures, as for
+    /// [`step`](Self::step): a recorded error is reported again.
     pub fn replay(
         &mut self,
         recorded: &JournalStep,
@@ -638,7 +641,7 @@ impl Graph {
                 Ok(())
             }
             HostEdit::Replace { node, description } => {
-                let Some(old) = self.description(*node) else {
+                let Some(old) = self.recipe(*node) else {
                     return Err(diverged());
                 };
                 self.replace_with(*node, old, build_node(description)?);
@@ -952,14 +955,14 @@ impl Graph {
 
 /// `first`, then a `Connect` for each of `wires`.
 fn then_connect(
-    first: HostEdit,
+    first: InverseEdit,
     wires: impl IntoIterator<Item = (OutputPort, InputPort)>,
-) -> Vec<HostEdit> {
+) -> Vec<InverseEdit> {
     let mut edits = vec![first];
     edits.extend(
         wires
             .into_iter()
-            .map(|(from, to)| HostEdit::Connect { from, to }),
+            .map(|(from, to)| InverseEdit::new(HostEdit::Connect { from, to })),
     );
     edits
 }

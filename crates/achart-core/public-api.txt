@@ -381,6 +381,8 @@ pub achart_core::UndoError::Build::edit: achart_core::HostEdit
 pub achart_core::UndoError::Build::error: achart_core::NodeError
 pub achart_core::UndoError::Diverged
 pub achart_core::UndoError::Diverged::edit: achart_core::HostEdit
+pub achart_core::UndoError::OtherPorts
+pub achart_core::UndoError::OtherPorts::edit: achart_core::HostEdit
 impl core::clone::Clone for achart_core::UndoError
 pub fn achart_core::UndoError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::UndoError

@@ -210,10 +210,8 @@ impl core::error::Error for ReplayError {}
 
 /// Why [`Graph::undo`](super::Graph::undo) or [`Graph::redo`](super::Graph::redo) stopped.
 ///
-/// Nothing changed: the graph, the journal and the history are as they were. The undo checks
-/// every edit before it makes any. If an edit it checked fails anyway, which would be a bug in
-/// the graph, the edits before it stay made and the history is cleared, since it no longer
-/// matches the graph.
+/// Apart from [`Diverged`](Self::Diverged), nothing changed: the graph, the journal and the
+/// history are as they were.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UndoError {
     /// The factory couldn't build the node an edit puts in place.
@@ -223,8 +221,15 @@ pub enum UndoError {
         /// What the factory reported.
         error: NodeError,
     },
-    /// An edit no longer fits the graph, because the factory built a node with other ports
-    /// than it built from the same description before.
+    /// The factory built the node an edit puts in place with other ports than the node had
+    /// before, so the edits after it might not fit.
+    OtherPorts {
+        /// The edit.
+        edit: HostEdit,
+    },
+    /// An edit didn't fit the graph, though the history matched it. This would be a bug in the
+    /// graph. The edits before it stay made, and the history is cleared, since it no longer
+    /// matches the graph.
     Diverged {
         /// The edit.
         edit: HostEdit,
@@ -235,9 +240,13 @@ impl fmt::Display for UndoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Build { edit, error } => write!(f, "can't {edit}: {error}"),
-            Self::Diverged { edit } => write!(
+            Self::OtherPorts { edit } => write!(
                 f,
                 "can't {edit}, because the factory built a node with other ports than before"
+            ),
+            Self::Diverged { edit } => write!(
+                f,
+                "can't {edit}, because the undo history doesn't match the graph, so it was cleared"
             ),
         }
     }

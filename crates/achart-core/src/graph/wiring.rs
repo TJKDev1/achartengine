@@ -1,8 +1,8 @@
 //! The graph's structure, apart from the nodes themselves: each node's ports and the
 //! connections between them.
 //!
-//! These are free functions over the list of [`Ports`] so an undo can try its edits on a copy
-//! before it makes them (`history.rs`).
+//! These are free functions over the list of [`Ports`], apart from the graph's other per-node
+//! lists, since they only read and change the connections.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -28,10 +28,31 @@ pub(super) struct Ports {
     pub(super) consumers: Vec<Vec<InputPort>>,
 }
 
+impl Ports {
+    /// The ports the node declared.
+    pub(super) fn signature(&self) -> Signature {
+        Signature {
+            inputs: self.inputs.clone(),
+            outputs: self.outputs.clone(),
+            journaled: self.journaled,
+        }
+    }
+}
+
+/// The ports a node declared when it was added: what it reads, what it produces, and whether
+/// it is journaled. The history keeps it for each node an undo builds again, and the rebuilt
+/// node has to declare the same, or the connections the undo makes might not fit it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Signature {
+    inputs: Vec<Schema>,
+    outputs: Vec<Schema>,
+    journaled: bool,
+}
+
 /// A node built from its description, with the ports it declared, before it goes in a slot.
 ///
-/// The ports are read when it is built, so an undo can check its connections before making
-/// any edit, and the node is asked for them only once.
+/// The ports are read when it is built, so an undo can check them before making any edit, and
+/// the node is asked for them only once.
 #[derive(Debug)]
 pub(super) struct Built {
     pub(super) node: Box<dyn Node>,
@@ -59,12 +80,9 @@ impl Built {
         }
     }
 
-    /// The ports the node has in its slot, for trying an edit on a copy of the graph.
-    pub(super) fn slot_ports(&self) -> Ports {
-        Ports {
-            description: Some(self.description.clone()),
-            ..self.ports.clone()
-        }
+    /// Whether the node declared `signature`.
+    pub(super) fn has(&self, signature: &Signature) -> bool {
+        self.ports.signature() == *signature
     }
 
     /// The node and the ports it has in its slot.
