@@ -110,19 +110,11 @@ impl TimeScale {
         let min_step = (nanos_between(min, max) + parts - 1) / parts;
         let step = TimeStep::at_least(min_step);
         let limit = target.saturating_add(1);
-        let times = match step {
-            TimeStep::Clock { nanos, .. } => clock_ticks(min, max, nanos, zone, limit),
-            TimeStep::Days(days) => day_ticks(min, max, zone, days, limit),
-            TimeStep::Months { every, .. } => month_ticks(min, max, zone, every, limit),
-        };
-        times
+        step.times(min, max, zone, limit)
             .into_iter()
-            .map(|time| {
-                let (day, time_of_day) = local_day_and_time(time, zone.offset_seconds_at(time));
-                Tick {
-                    value: time,
-                    label: step.label().format(day, time_of_day),
-                }
+            .map(|time| Tick {
+                value: time,
+                label: step.label().at(time, zone),
             })
             .collect()
     }
@@ -158,6 +150,10 @@ const CLOCK_STEPS: [(i64, TimeLabel); 17] = [
     (12 * HOUR, TimeLabel::Minute),
 ];
 
+/// Sub-second steps are 1, 2 and 5 times each power of ten nanoseconds from 10^0 to 10^8.
+const SUB_SECOND_POWERS: u32 = 9;
+const SUB_SECOND_MULTIPLES: [i64; 3] = [1, 2, 5];
+
 /// Steps of whole local days: one day, two days, and a week from Monday.
 const DAY_STEPS: [DayStep; 3] = [
     DayStep { every: 1, first: 0 },
@@ -168,9 +164,16 @@ const DAY_STEPS: [DayStep; 3] = [
     },
 ];
 
+/// Steps of whole months.
+const MONTH_STEPS: [i64; 3] = [1, 3, 6];
+/// Steps of whole years, up to the longest.
+const YEAR_STEPS: [i64; 9] = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+/// A `Timestamp` spans 584 years, so this step is always long enough.
+const LONGEST_YEAR_STEP: i64 = 1000;
+
 /// How far apart time ticks are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TimeStep {
+pub(super) enum TimeStep {
     /// A fixed length of local clock time, under a day.
     Clock {
         /// The length in nanoseconds. A day divides by it.
@@ -189,7 +192,7 @@ enum TimeStep {
 
 /// A step of whole local days, with the days ticks fall on numbered since 1970-01-01.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DayStep {
+pub(super) struct DayStep {
     /// How many days apart the ticks are.
     every: i64,
     /// A day a tick falls on. Every `every`th day from it, before or after, gets one too.
@@ -197,12 +200,19 @@ struct DayStep {
 }
 
 impl TimeStep {
+    /// How many steps there are, from the step tables above.
+    pub(super) const COUNT: usize = SUB_SECOND_POWERS as usize * SUB_SECOND_MULTIPLES.len()
+        + CLOCK_STEPS.len()
+        + DAY_STEPS.len()
+        + MONTH_STEPS.len()
+        + YEAR_STEPS.len()
+        + 1;
+
     /// The shortest step that is at least `min_step` nanoseconds long.
-    fn at_least(min_step: i128) -> Self {
-        // 10^0 to 10^8 ns: every power of ten below a second.
-        for exponent in 0..9 {
+    pub(super) fn at_least(min_step: i128) -> Self {
+        for exponent in 0..SUB_SECOND_POWERS {
             let power = 10_i64.pow(exponent);
-            for nanos in [power, 2 * power, 5 * power] {
+            for nanos in SUB_SECOND_MULTIPLES.map(|multiple| multiple * power) {
                 if i128::from(nanos) >= min_step {
                     let label = TimeLabel::for_sub_second(nanos);
                     return Self::Clock { nanos, label };
@@ -224,7 +234,7 @@ impl TimeStep {
 
     /// The shortest step of whole months or years that is at least `min_step` long.
     fn months_or_years(min_step: i128) -> Self {
-        for every in [1, 3, 6] {
+        for every in MONTH_STEPS {
             if i128::from(every) * AVERAGE_MONTH >= min_step {
                 return Self::Months {
                     every,
@@ -232,18 +242,42 @@ impl TimeStep {
                 };
             }
         }
-        // A Timestamp spans 584 years, so 1000 years is always enough.
-        let years = [1, 2, 5, 10, 20, 50, 100, 200, 500]
+        let years = YEAR_STEPS
             .into_iter()
             .find(|&years| i128::from(years) * AVERAGE_YEAR >= min_step)
-            .unwrap_or(1000);
+            .unwrap_or(LONGEST_YEAR_STEP);
         Self::Months {
             every: 12 * years,
             label: TimeLabel::Year,
         }
     }
 
-    const fn label(self) -> TimeLabel {
+    /// The step's length in nanoseconds, with months and years at their average length.
+    pub(super) fn nanos(self) -> i128 {
+        match self {
+            Self::Clock { nanos, .. } => i128::from(nanos),
+            Self::Days(days) => i128::from(days.every) * i128::from(NANOS_PER_DAY),
+            Self::Months { every, .. } => i128::from(every) * AVERAGE_MONTH,
+        }
+    }
+
+    /// The times from `min` to `max` this step puts a tick on in `zone`, at most `limit` of
+    /// them. `min` must not be after `max`.
+    pub(super) fn times(
+        self,
+        min: Timestamp,
+        max: Timestamp,
+        zone: &ZoneOffsets,
+        limit: usize,
+    ) -> Vec<Timestamp> {
+        match self {
+            Self::Clock { nanos, .. } => clock_ticks(min, max, nanos, zone, limit),
+            Self::Days(days) => day_ticks(min, max, zone, days, limit),
+            Self::Months { every, .. } => month_ticks(min, max, zone, every, limit),
+        }
+    }
+
+    pub(super) const fn label(self) -> TimeLabel {
         match self {
             Self::Clock { label, .. } | Self::Months { label, .. } => label,
             Self::Days(_) => TimeLabel::Date,
@@ -255,7 +289,7 @@ impl TimeStep {
 /// step changes. Steps under a day show only the time of day, so a tick after midnight looks
 /// like one at the same time the day before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TimeLabel {
+pub(super) enum TimeLabel {
     /// `2026`
     Year,
     /// `2026-03`
@@ -283,6 +317,12 @@ impl TimeLabel {
         } else {
             Self::Millisecond
         }
+    }
+
+    /// The label of `time` in local time in `zone`.
+    pub(super) fn at(self, time: Timestamp, zone: &ZoneOffsets) -> String {
+        let (day, time_of_day) = local_day_and_time(time, zone.offset_seconds_at(time));
+        self.format(day, time_of_day)
     }
 
     /// The label of the time `time_of_day` nanoseconds after the start of the day `days` days
@@ -460,7 +500,7 @@ const fn last_day_starting_by(max: Timestamp) -> i64 {
 }
 
 /// The local day number of `time` in `zone`, since 1970-01-01.
-fn local_day(time: Timestamp, zone: &ZoneOffsets) -> i64 {
+pub(super) fn local_day(time: Timestamp, zone: &ZoneOffsets) -> i64 {
     local_day_and_time(time, zone.offset_seconds_at(time)).0
 }
 
@@ -492,7 +532,7 @@ fn nanos_between(from: Timestamp, to: Timestamp) -> i128 {
     clippy::cast_precision_loss,
     reason = "a time only needs to map to within a fraction of a pixel"
 )]
-const fn nanos_as_f64(nanos: i128) -> f64 {
+pub(super) const fn nanos_as_f64(nanos: i128) -> f64 {
     nanos as f64
 }
 

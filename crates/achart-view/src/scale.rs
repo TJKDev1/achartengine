@@ -12,11 +12,13 @@ mod band;
 mod decimal;
 mod linear;
 mod log;
+mod session;
 mod time;
 
 pub use band::BandScale;
 pub use linear::LinearScale;
 pub use log::LogScale;
+pub use session::SessionScale;
 pub use time::TimeScale;
 
 /// An interval from `start` to `end`.
