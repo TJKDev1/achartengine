@@ -1,8 +1,9 @@
 //! Plugin host of AChartEngine.
 //!
 //! The host implements the plugin ABI (ADR 0001): the [`Runtime`] trait that backends implement,
-//! [`copy_in`] and [`copy_out`], which move buffers through plugin memory, and [`PluginNode`],
-//! which runs a compute plugin as a node of the graph. Permissions will
+//! [`copy_in`] and [`copy_out`], which move buffers through plugin memory, [`read_manifest`],
+//! which reads what a plugin is before it runs, and [`PluginNode`], which runs a compute plugin
+//! as a node of the graph. Permissions will
 //! live here too (DESIGN §8). The host doesn't execute WASM itself: a [`Runtime`] backend does,
 //! so this crate has no wasmtime dependency and builds for `wasm32` (ADR 0005).
 //! `achart-host-wasmtime` is the native backend.
@@ -13,12 +14,16 @@
 
 extern crate alloc;
 
+mod manifest_section;
 mod memory;
 mod node;
 mod runtime;
 #[cfg(test)]
 mod test_runtime;
 
+/// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
+pub use achart_abi::manifest;
+pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};

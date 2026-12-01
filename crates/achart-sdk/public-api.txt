@@ -1,4 +1,6 @@
 pub mod achart_sdk
+pub use achart_sdk::Orders
+pub use achart_sdk::Permission
 pub use achart_sdk::Setting
 pub use achart_sdk::SettingError
 pub use achart_sdk::Settings

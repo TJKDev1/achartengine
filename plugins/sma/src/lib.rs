@@ -18,7 +18,7 @@ fn sma(settings: &Settings) -> Result<Recomputed<Sma>, String> {
     Ok(Recomputed::new(sma))
 }
 
-achart_sdk::compute_plugin!(sma);
+achart_sdk::compute_plugin!(sma, id = "achart.sma");
 
 #[cfg(test)]
 mod tests;
