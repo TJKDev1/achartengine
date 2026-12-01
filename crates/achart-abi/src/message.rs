@@ -5,13 +5,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::data::{read_port_changes, read_schema, write_port_changes, write_schema};
+use crate::host_call::{CallResult, read_results, write_results};
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 5;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -44,6 +45,9 @@ pub enum Request {
         rng: Rng,
         /// The changes on each input port since the last update.
         inputs: Vec<Vec<Change>>,
+        /// The results of the plugin's I/O calls that finished since the last update, in the
+        /// order the host received them (ADR 0014).
+        results: Vec<CallResult>,
     },
 }
 
@@ -64,7 +68,8 @@ impl Request {
                 starting_over,
                 rng,
                 inputs,
-            } => encode_update_of(*now, *starting_over, rng, inputs),
+                results,
+            } => encode_update_of(*now, *starting_over, rng, inputs, results),
         }
     }
 
@@ -82,11 +87,12 @@ impl Request {
                 abi_version: read_abi_version(&mut reader)?,
                 settings: reader.bin("settings: a bin")?.to_vec(),
             },
-            (UPDATE, 5) => Self::Update {
+            (UPDATE, 6) => Self::Update {
                 now: Timestamp(reader.int("a time: an integer")?),
                 starting_over: reader.bool("whether the node starts over: a bool")?,
                 rng: read_rng(&mut reader)?,
                 inputs: read_port_changes(&mut reader)?,
+                results: read_results(&mut reader)?,
             },
             _ => {
                 return Err(DecodeError::Malformed {
@@ -131,8 +137,9 @@ pub fn encode_update(
     starting_over: bool,
     rng: &Rng,
     inputs: &[&[Change]],
+    results: &[CallResult],
 ) -> Result<Vec<u8>, TooLarge> {
-    encode_update_of(now, starting_over, rng, inputs)
+    encode_update_of(now, starting_over, rng, inputs, results)
 }
 
 /// [`encode_update`] for changes held either way, borrowed or in a [`Request`].
@@ -141,14 +148,16 @@ fn encode_update_of<C: AsRef<[Change]>>(
     starting_over: bool,
     rng: &Rng,
     inputs: &[C],
+    results: &[CallResult],
 ) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
-    writer.array(5);
+    writer.array(6);
     writer.uint(UPDATE);
     writer.int(now.0);
     writer.bool(starting_over);
     write_rng(&mut writer, rng);
     write_port_changes(&mut writer, inputs);
+    write_results(&mut writer, results);
     writer.finish()
 }
 

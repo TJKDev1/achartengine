@@ -14,10 +14,12 @@ extern crate alloc;
 mod crosshair;
 mod scale;
 mod viewport;
+mod zone;
 
 pub use crosshair::{Crosshair, Snap};
 pub use scale::{BandScale, LinearScale, LogScale, ScaleError, Span, Tick, TimeScale};
 pub use viewport::{Viewport, ViewportError, YRange};
+pub use zone::{OffsetChange, ZoneError, ZoneOffsets};
 
 /// Version of this crate, as set in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

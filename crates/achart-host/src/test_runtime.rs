@@ -9,8 +9,9 @@ use core::ops::Range;
 
 use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime};
 
-/// Plugin memory size: one WASM page.
-const MEMORY_BYTES: u32 = 64 * 1024;
+/// Plugin memory size: two WASM pages, so a host call longer than
+/// [`MAX_HOST_CALL_BYTES`](crate::MAX_HOST_CALL_BYTES) can still lie inside it.
+const MEMORY_BYTES: u32 = 2 * 64 * 1024;
 
 pub(crate) struct TestRuntime;
 

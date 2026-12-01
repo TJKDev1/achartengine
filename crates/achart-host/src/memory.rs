@@ -69,7 +69,10 @@ pub fn copy_out(plugin: &mut dyn Plugin, region: Region) -> Result<Vec<u8>, Plug
 
 /// Reads the region's last byte, so a plugin claiming 4 GiB can't make [`copy_out`] allocate
 /// that much. An empty region covers no byte and always passes.
-fn check_inside_memory(plugin: &mut dyn Plugin, region: Region) -> Result<(), PluginError> {
+pub(crate) fn check_inside_memory(
+    plugin: &mut dyn Plugin,
+    region: Region,
+) -> Result<(), PluginError> {
     let Some(last) = region.len.checked_sub(1) else {
         return Ok(());
     };

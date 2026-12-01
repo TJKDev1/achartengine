@@ -2,6 +2,7 @@
 
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues, Timestamp,
+    Validity,
 };
 use alloc::vec::Vec;
 
@@ -44,10 +45,17 @@ pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
     writer.array(2);
     writer.array(dataset.columns().len());
     for column in dataset.columns() {
-        writer.array(3);
+        writer.array(4);
         writer.str(&column.name);
         writer.uint(type_tag(column.values.column_type()).into());
         write_values(writer, &column.values);
+        match &column.validity {
+            Some(validity) => {
+                writer.bin_len(validity.as_bytes().len());
+                writer.raw(validity.as_bytes());
+            }
+            None => writer.nil(),
+        }
     }
     match dataset.key() {
         Some(key) => writer.str(&key.name),
@@ -60,11 +68,13 @@ pub(crate) fn read_dataset(reader: &mut Reader<'_>) -> Result<Dataset, DecodeErr
     let len = reader.array("a dataset's columns: an array")?;
     let mut columns = reader.vec_for(len);
     for _ in 0..len {
-        reader.fields(3, "a column: an array of 3 fields")?;
+        reader.fields(4, "a column: an array of 4 fields")?;
         let name = reader.str("a column name: a str")?;
         let column_type = read_type(reader)?;
         let values = read_values(reader, column_type)?;
-        columns.push(Column::new(name, values));
+        let mut column = Column::new(name, values);
+        column.validity = read_validity(reader, column.values.len())?;
+        columns.push(column);
     }
     let key = if reader.nil() {
         None
@@ -281,6 +291,23 @@ fn read_values(
         }
         ColumnType::Str => ColumnValues::Str(read_strs(reader)?),
     })
+}
+
+/// A column's validity bitmap for `rows` rows: a `bin` of one bit a row, or nil when every row
+/// has a value.
+fn read_validity(reader: &mut Reader<'_>, rows: usize) -> Result<Option<Validity>, DecodeError> {
+    const EXPECTED: &str = "a validity bitmap: a bin of one bit a row, or nil";
+    if reader.nil() {
+        return Ok(None);
+    }
+    let at = reader.at();
+    let bytes = reader.bin(EXPECTED)?;
+    Validity::from_bytes(bytes, rows)
+        .map(Some)
+        .ok_or(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        })
 }
 
 /// A `bin` of 8-byte little-endian values.

@@ -48,6 +48,9 @@
 //! from whole inputs to whole outputs into a node, for a plugin that doesn't want to handle
 //! changes (DESIGN §6.3).
 //!
+//! The [`host`] module calls the host as ordinary functions, such as [`host::log`], which adds
+//! a line to the node's log.
+//!
 //! [`Recomputed`]: achart_core::Recomputed
 
 #![cfg_attr(
@@ -62,6 +65,7 @@ mod compute;
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod export;
+pub mod host;
 
 pub use achart_abi::manifest::Orders;
 /// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as

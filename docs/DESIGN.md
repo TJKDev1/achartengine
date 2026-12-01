@@ -82,7 +82,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Reads a plugin's manifest, its id, version, roles and permissions, from the module's `achart.manifest` section without running it ([ADR 0012](adr/0012-plugin-manifest.md)).
 - The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so the host and a plugin SDK share the encoding without depending on each other.
 - `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run. The node's generator travels with each update (§7).
-- Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
+- Answers a plugin's host calls with `HostServices`, one per node; today the only call is `log` ([ADR 0014](adr/0014-host-calls.md)).
+- Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O. An I/O call answers with a request id at once, and its result reaches the plugin in a later Update (ADR 0014); the calls themselves come with #127.
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
 
@@ -98,14 +99,15 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
 - `compute_plugin!` also takes the plugin's id and permissions, and writes them with the crate's version into the module's manifest at compile time. A manifest that breaks ADR 0012's rules doesn't compile.
-- Still to come (#95): host calls (#108).
+- Host calls are ordinary functions in `achart_sdk::host`, so a plugin never touches `host_call`, pointers or MessagePack. Today that's `log(level, message)`, which does nothing natively. An I/O function will return a typed token at once, and the SDK will pass the result with its token to the plugin's node before its next update, without async (ADR 0014, #127).
 
 ## 5. Data model
 
 - A **dataset** is a set of named, typed **columns** of equal length: `f64`, `i64`, timestamp, string-dictionary, bool. One column may be the **key** (often time). It must be an `f64`, `i64` or timestamp column in ascending order. Equal neighbours are allowed because ticks can share a timestamp, but NaN is not. A dataset checks this when it is built, so the rest of the engine can rely on it.
   - A timestamp is an `i64` of nanoseconds since the Unix epoch, UTC, which covers 1677–2262. Time zones are a display concern.
+  - The display zone reaches the view as a `ZoneOffsets` (`achart-view`): the UTC offset in seconds before the first change, and the changes in time order, each a UTC `Timestamp` and the offset from then on. The app builds it from the OS or a time zone library, and a calendar plugin (#121) may build one too. The engine bundles no zone rules. `TimeScale::ticks` takes the zone, so day and longer ticks fall on the first instant of a local day, shorter ticks on round local clock times, and labels show local time.
   - String columns store each distinct string once, plus a `u32` code per row.
-  - Columns have no nulls yet (#120).
+  - A column can have missing values: an optional validity bitmap in Arrow's layout, one bit per row, set where the row has a value ([ADR 0015](adr/0015-missing-values.md)). A column without one has a value in every row, and a dataset drops a bitmap that has no missing row. The key can't have missing values. The value under a missing row is a placeholder; series draw it as a gap, as they do NaN.
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
 - **Bars** are just a dataset with `t, open, high, low, close, volume` columns. Ticks, order book snapshots and events are other datasets. Charts like point & figure, depth and volume profile use non-time key columns.
 - Downsampling and level of detail for huge datasets is an **engine** responsibility (`achart-view`), not a plugin one.
@@ -145,6 +147,8 @@ A node is described by its kind (a plugin's id and role, or a built-in name) and
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
 ### 6.3 Update protocol (D7)
+A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives.
+
 Messages a node receives on each input port, as `Change` values:
 
 ```
@@ -332,8 +336,7 @@ stays out of the engine. The viewing, crosshair, hit-testing and formatting work
 | | Crosshair and the series values under the cursor | #114 |
 | | The bus (§6.4) | #117 |
 | | Undo and redo of host edits | #119 |
-| Data | Missing values in columns | #120 |
-| | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
+| Data | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
 | | Load older rows when the view reaches the start | #123 |
 | | Column metadata for display format and export rules | #124 |
 | Display | OHLC bars, area, histogram, baseline and marker series | #125 |

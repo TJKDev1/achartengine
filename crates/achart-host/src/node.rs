@@ -80,6 +80,8 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             context.starting_over(),
             context.rng(),
             &changes,
+            // No host call needs I/O yet, so no results wait (ADR 0014).
+            &[],
         )
         .map_err(|error| node_error(&error))?;
         match exchange(&mut self.plugin, self.fuel, &request)? {

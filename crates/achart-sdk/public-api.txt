@@ -5,6 +5,9 @@ pub use achart_sdk::Setting
 pub use achart_sdk::SettingError
 pub use achart_sdk::Settings
 pub use achart_sdk::core
+pub mod achart_sdk::host
+pub use achart_sdk::host::LogLevel
+pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub macro achart_sdk::compute_plugin!
 pub struct achart_sdk::ComputePlugin
 impl achart_sdk::ComputePlugin

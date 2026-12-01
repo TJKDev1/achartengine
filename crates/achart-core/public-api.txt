@@ -146,6 +146,9 @@ pub achart_core::DatasetError::DuplicateName::column: alloc::string::String
 pub achart_core::DatasetError::KeyContainsNan
 pub achart_core::DatasetError::KeyContainsNan::column: alloc::string::String
 pub achart_core::DatasetError::KeyContainsNan::row: usize
+pub achart_core::DatasetError::KeyHasMissing
+pub achart_core::DatasetError::KeyHasMissing::column: alloc::string::String
+pub achart_core::DatasetError::KeyHasMissing::row: usize
 pub achart_core::DatasetError::KeyNotFound
 pub achart_core::DatasetError::KeyNotFound::column: alloc::string::String
 pub achart_core::DatasetError::KeyNotSorted
@@ -158,6 +161,10 @@ pub achart_core::DatasetError::LengthMismatch
 pub achart_core::DatasetError::LengthMismatch::column: alloc::string::String
 pub achart_core::DatasetError::LengthMismatch::expected: usize
 pub achart_core::DatasetError::LengthMismatch::found: usize
+pub achart_core::DatasetError::ValidityLengthMismatch
+pub achart_core::DatasetError::ValidityLengthMismatch::column: alloc::string::String
+pub achart_core::DatasetError::ValidityLengthMismatch::expected: usize
+pub achart_core::DatasetError::ValidityLengthMismatch::found: usize
 impl core::clone::Clone for achart_core::DatasetError
 pub fn achart_core::DatasetError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::DatasetError
@@ -368,9 +375,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
 pub struct achart_core::Column
 pub achart_core::Column::name: alloc::string::String
+pub achart_core::Column::validity: core::option::Option<achart_core::Validity>
 pub achart_core::Column::values: achart_core::ColumnValues
 impl achart_core::Column
+pub fn achart_core::Column::is_valid(&self, usize) -> bool
 pub fn achart_core::Column::new(impl core::convert::Into<alloc::string::String>, achart_core::ColumnValues) -> Self
+pub fn achart_core::Column::with_validity(impl core::convert::Into<alloc::string::String>, achart_core::ColumnValues, achart_core::Validity) -> Self
 impl core::clone::Clone for achart_core::Column
 pub fn achart_core::Column::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::Column
@@ -816,6 +826,35 @@ impl core::marker::Unpin for achart_core::Timestamp
 impl core::marker::UnsafeUnpin for achart_core::Timestamp
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Timestamp
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Timestamp
+pub struct achart_core::Validity
+impl achart_core::Validity
+pub fn achart_core::Validity::all_valid(usize) -> Self
+pub fn achart_core::Validity::as_bytes(&self) -> &[u8]
+pub fn achart_core::Validity::first_missing(&self) -> core::option::Option<usize>
+pub fn achart_core::Validity::from_bools(impl core::iter::traits::collect::IntoIterator<Item = bool>) -> Self
+pub fn achart_core::Validity::from_bytes(&[u8], usize) -> core::option::Option<Self>
+pub fn achart_core::Validity::get(&self, usize) -> core::option::Option<bool>
+pub fn achart_core::Validity::is_empty(&self) -> bool
+pub fn achart_core::Validity::len(&self) -> usize
+impl core::clone::Clone for achart_core::Validity
+pub fn achart_core::Validity::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Validity
+impl core::cmp::PartialEq for achart_core::Validity
+pub fn achart_core::Validity::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::Validity
+pub fn achart_core::Validity::default() -> Self
+impl core::fmt::Debug for achart_core::Validity
+pub fn achart_core::Validity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Validity
+impl core::marker::Forget for achart_core::Validity
+impl core::marker::Freeze for achart_core::Validity
+impl core::marker::Move for achart_core::Validity
+impl core::marker::Send for achart_core::Validity
+impl core::marker::Sync for achart_core::Validity
+impl core::marker::Unpin for achart_core::Validity
+impl core::marker::UnsafeUnpin for achart_core::Validity
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Validity
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Validity
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>

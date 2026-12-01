@@ -7,6 +7,7 @@ use core::ops::Range;
 
 use crate::column::{Column, ColumnType, ColumnValues, StrEdit};
 use crate::schema::{ColumnSpec, Schema};
+use crate::validity::Validity;
 
 /// A set of named columns of equal length, optionally ordered by a key column.
 ///
@@ -25,8 +26,11 @@ pub struct Dataset {
 impl Dataset {
     /// Creates a dataset from `columns`, ordered by the column named `key` if there is one.
     ///
-    /// A key must be an `f64`, `i64` or timestamp column, sorted ascending. Equal neighbours are
-    /// allowed, because ticks can share a timestamp. An `f64` key must not contain NaN.
+    /// A key must be an `f64`, `i64` or timestamp column, sorted ascending, with a value in
+    /// every row. Equal neighbours are allowed, because ticks can share a timestamp. An `f64`
+    /// key must not contain NaN.
+    ///
+    /// A column whose [`validity`](Column::validity) has no missing row gets `None` instead.
     ///
     /// # Errors
     ///
@@ -34,13 +38,19 @@ impl Dataset {
     ///
     /// 1. two columns share a name,
     /// 2. the columns differ in length,
-    /// 3. `key` names no column,
-    /// 4. the key is a string or bool column,
-    /// 5. an `f64` key contains NaN,
-    /// 6. the key is out of order.
-    pub fn new(columns: Vec<Column>, key: Option<&str>) -> Result<Self, DatasetError> {
+    /// 3. a column's validity bitmap has a different number of rows from its values,
+    /// 4. `key` names no column,
+    /// 5. the key is a string or bool column,
+    /// 6. the key has a missing value,
+    /// 7. an `f64` key contains NaN,
+    /// 8. the key is out of order.
+    pub fn new(mut columns: Vec<Column>, key: Option<&str>) -> Result<Self, DatasetError> {
         check_unique_names(&columns)?;
         let row_count = check_equal_lengths(&columns)?;
+        check_validity_lengths(&columns)?;
+        for column in &mut columns {
+            drop_full_validity(column);
+        }
         let key = match key {
             Some(name) => Some(find_sorted_key(&columns, name)?),
             None => None,
@@ -150,6 +160,7 @@ impl Dataset {
             edits.push(encode_strings(column, &new.values)?);
         }
         for ((column, new), edit) in self.columns.iter_mut().zip(&with.columns).zip(edits) {
+            splice_validity(column, rows.clone(), new);
             splice(&mut column.values, rows.clone(), &new.values, edit);
         }
         self.row_count = self.row_count - rows.len() + with.row_count;
@@ -165,11 +176,17 @@ impl Dataset {
             .columns
             .iter()
             .map(|column| {
-                let values = column.values.copy_rows(rows.clone())?;
-                Some(Column::new(column.name.clone(), values))
+                let mut copy =
+                    Column::new(column.name.clone(), column.values.copy_rows(rows.clone())?);
+                if let Some(validity) = &column.validity {
+                    copy.validity = Some(validity.copy_rows(rows.clone())?);
+                    drop_full_validity(&mut copy);
+                }
+                Some(copy)
             })
             .collect::<Option<Vec<_>>>()?;
-        // A run of rows from a sorted key is still sorted, so the checks of `new` still hold.
+        // A run of rows from a sorted key is still sorted and has no missing value, so the
+        // checks of `new` still hold.
         Some(Self {
             columns,
             key: self.key,
@@ -178,7 +195,8 @@ impl Dataset {
     }
 
     /// How many rows at the start `self` and `other` share, or 0 if their columns or key
-    /// differ. Floats match when their bits do.
+    /// differ. Floats match when their bits do, and a missing value only matches a missing
+    /// value.
     pub(crate) fn common_prefix(&self, other: &Self) -> usize {
         if !self.has_same_columns(other) {
             return 0;
@@ -186,7 +204,7 @@ impl Dataset {
         self.columns
             .iter()
             .zip(&other.columns)
-            .map(|(mine, theirs)| mine.values.common_prefix(&theirs.values))
+            .map(|(mine, theirs)| mine.common_prefix(theirs))
             .min()
             .unwrap_or(0)
     }
@@ -266,6 +284,22 @@ pub enum DatasetError {
         /// Its type.
         column_type: ColumnType,
     },
+    /// A column's validity bitmap has a different number of rows from its values.
+    ValidityLengthMismatch {
+        /// The column.
+        column: String,
+        /// Number of values.
+        expected: usize,
+        /// Number of rows in the bitmap.
+        found: usize,
+    },
+    /// The key column has a row without a value, which has no place in an order.
+    KeyHasMissing {
+        /// The key column.
+        column: String,
+        /// The first row without a value.
+        row: usize,
+    },
     /// The key column is not sorted ascending.
     KeyNotSorted {
         /// The key column.
@@ -294,6 +328,14 @@ impl fmt::Display for DatasetError {
                 f,
                 "column `{column}` has {found} rows, but the first column has {expected}"
             ),
+            Self::ValidityLengthMismatch {
+                column,
+                expected,
+                found,
+            } => write!(
+                f,
+                "column `{column}` has {expected} values, but its validity bitmap has {found} rows"
+            ),
             Self::KeyNotFound { column } => write!(f, "no column named `{column}` for the key"),
             Self::KeyTypeNotSortable {
                 column,
@@ -307,6 +349,9 @@ impl fmt::Display for DatasetError {
             }
             Self::KeyContainsNan { column, row } => {
                 write!(f, "key column `{column}` is NaN at row {row}")
+            }
+            Self::KeyHasMissing { column, row } => {
+                write!(f, "key column `{column}` has no value at row {row}")
             }
         }
     }
@@ -436,6 +481,35 @@ fn splice(
     }
 }
 
+/// Replaces the validity of `rows` of `column` with `new`'s. Runs before the values are
+/// spliced, while `column.values` still has its old length.
+///
+/// Does nothing if `rows` is out of range; `Dataset::replace` checks that.
+fn splice_validity(column: &mut Column, rows: Range<usize>, new: &Column) {
+    if column.validity.is_none() && new.validity.is_none() {
+        return;
+    }
+    let mut validity = column
+        .validity
+        .take()
+        .unwrap_or_else(|| Validity::all_valid(column.values.len()));
+    validity.splice(rows, (0..new.values.len()).map(|row| new.is_valid(row)));
+    column.validity = Some(validity);
+    drop_full_validity(column);
+}
+
+/// Sets `column`'s validity to `None` if no row is missing, so equal columns compare and hash
+/// the same.
+fn drop_full_validity(column: &mut Column) {
+    if column
+        .validity
+        .as_ref()
+        .is_some_and(|validity| validity.first_missing().is_none())
+    {
+        column.validity = None;
+    }
+}
+
 fn splice_vec<T: Clone>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
     if old.get(rows.clone()).is_some() {
         old.splice(rows, new.iter().cloned());
@@ -477,8 +551,24 @@ fn check_equal_lengths(columns: &[Column]) -> Result<usize, DatasetError> {
     }
 }
 
-/// Finds the key column by name, checks that its type has an order and its values ascend, and
-/// returns its index.
+fn check_validity_lengths(columns: &[Column]) -> Result<(), DatasetError> {
+    for column in columns {
+        let Some(validity) = &column.validity else {
+            continue;
+        };
+        if validity.len() != column.values.len() {
+            return Err(DatasetError::ValidityLengthMismatch {
+                column: column.name.clone(),
+                expected: column.values.len(),
+                found: validity.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Finds the key column by name, checks that its type has an order, every row has a value and
+/// the values ascend, and returns its index.
 fn find_sorted_key(columns: &[Column], name: &str) -> Result<usize, DatasetError> {
     let Some((index, column)) = columns.iter().enumerate().find(|(_, c)| c.name == name) else {
         return Err(DatasetError::KeyNotFound {
@@ -486,18 +576,29 @@ fn find_sorted_key(columns: &[Column], name: &str) -> Result<usize, DatasetError
         });
     };
     match &column.values {
-        ColumnValues::F64(values) => {
-            check_no_nan(column, values)?;
-            check_sorted(column, values)?;
-        }
-        ColumnValues::I64(values) => check_sorted(column, values)?,
-        ColumnValues::Timestamp(values) => check_sorted(column, values)?,
+        ColumnValues::F64(_) | ColumnValues::I64(_) | ColumnValues::Timestamp(_) => {}
         ColumnValues::Str(_) | ColumnValues::Bool(_) => {
             return Err(DatasetError::KeyTypeNotSortable {
                 column: column.name.clone(),
                 column_type: column.values.column_type(),
             });
         }
+    }
+    if let Some(row) = column.validity.as_ref().and_then(Validity::first_missing) {
+        return Err(DatasetError::KeyHasMissing {
+            column: column.name.clone(),
+            row,
+        });
+    }
+    match &column.values {
+        ColumnValues::F64(values) => {
+            check_no_nan(column, values)?;
+            check_sorted(column, values)?;
+        }
+        ColumnValues::I64(values) => check_sorted(column, values)?,
+        ColumnValues::Timestamp(values) => check_sorted(column, values)?,
+        // Rejected above.
+        ColumnValues::Str(_) | ColumnValues::Bool(_) => {}
     }
     Ok(index)
 }
@@ -822,3 +923,6 @@ mod tests {
 // short.
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod validity_tests;

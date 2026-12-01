@@ -1,13 +1,13 @@
 //! The marker series: a triangle over or under a bar for each row of an event dataset, such as
 //! a signal, a fill or an earnings date, with an optional label.
 
-use achart_core::{Dataset, StrValues, Timestamp};
+use achart_core::{Dataset, Timestamp};
 use achart_draw::{Color, Command, Point};
 use achart_view::TimeScale;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::rows::{f64_column, str_column, time_key, to_f32};
+use crate::rows::{F64Column, StrColumn, f64_column, str_column, time_key, to_f32};
 use crate::{SeriesError, ValueScale};
 
 /// How markers look.
@@ -45,9 +45,10 @@ impl Default for MarkerStyle {
 /// pointing back at it, or past its low.
 ///
 /// `events` needs a time key and a string column `position` whose values are `above` or
-/// `below`; a row with any other value is left out. If `events` has a string column `text`,
-/// each row's text is drawn as a label next to its marker, and an empty string draws no label.
-/// `bars` needs a time key and `f64` columns `high` and `low`.
+/// `below`; a row with any other value, or none, is left out. If `events` has a string column
+/// `text`, each row's text is drawn as a label next to its marker, and an empty or missing text
+/// draws no label. `bars` needs a time key and `f64` columns `high` and `low`; a missing price
+/// counts as NaN.
 ///
 /// An event belongs to the last bar at or before its time: a bar's time is when it opens, so an
 /// event between two bars happened during the earlier one. Among bars that share a time it takes
@@ -112,8 +113,8 @@ enum Position {
 /// The columns [`markers`] reads from the event dataset.
 struct Events<'a> {
     times: &'a [Timestamp],
-    positions: &'a StrValues,
-    texts: Option<&'a StrValues>,
+    positions: StrColumn<'a>,
+    texts: Option<StrColumn<'a>>,
 }
 
 impl<'a> Events<'a> {
@@ -148,8 +149,8 @@ impl<'a> Events<'a> {
 /// The columns [`markers`] reads from the bars the markers point at.
 struct Bars<'a> {
     times: &'a [Timestamp],
-    highs: &'a [f64],
-    lows: &'a [f64],
+    highs: F64Column<'a>,
+    lows: F64Column<'a>,
 }
 
 impl<'a> Bars<'a> {
@@ -182,8 +183,8 @@ impl<'a> Bars<'a> {
         if bar_time < x.start().min(x.end()) || bar_time > x.start().max(x.end()) {
             return None;
         }
-        let high = to_f32(y.pixel_of(*self.highs.get(row)?));
-        let low = to_f32(y.pixel_of(*self.lows.get(row)?));
+        let high = to_f32(y.pixel_of(self.highs.get(row)?));
+        let low = to_f32(y.pixel_of(self.lows.get(row)?));
         // Price scales usually put higher prices up the screen, but a reversed one puts them down.
         let away_from_low = if high > low {
             Direction::Down
@@ -312,7 +313,7 @@ impl Drawn {
 mod tests {
     use super::{MarkerStyle, markers};
     use crate::SeriesError;
-    use crate::test_support::{bars, price_scale, time_scale};
+    use crate::test_support::{bars, price_scale, time_scale, without};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
     use achart_draw::{Color, Command, Point};
     use achart_view::{LinearScale, Span};
@@ -601,6 +602,32 @@ mod tests {
             draw(&events(&[], None)),
             Ok(vec![]),
             "no events draw nothing"
+        );
+    }
+
+    #[test]
+    fn missing_values_draw_no_marker_or_label() {
+        let events = events(
+            &[(1, "above"), (2, "above"), (3, "below")],
+            Some(&["sell", "lost", "hidden"]),
+        );
+        let events = without(&without(&events, "position", &[1]), "text", &[2]);
+        let bars = without(&five_bars(), "high", &[0]);
+        let drawn = markers(
+            &events,
+            &bars,
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![triangles(
+                STYLE.below,
+                &[[(30.0, 62.0), (28.0, 66.0), (32.0, 66.0)]]
+            )]),
+            "no marker above a bar without a high or for an event without a position, and no \
+             label for an event without text"
         );
     }
 

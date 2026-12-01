@@ -29,7 +29,9 @@ declare -A allowed=(
   # First-party plugins: a native crate's node, built as a plugin with the SDK.
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
-  # A test fixture: achart-sources' random walk as a plugin, built with the SDK.
+  # Test fixtures: achart-sources' random walk as a plugin, built with the SDK, and one that
+  # logs as it walks.
+  [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
 )
 
@@ -50,6 +52,7 @@ declare -A forbidden=(
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
+  [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.

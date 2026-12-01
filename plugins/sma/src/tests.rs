@@ -37,7 +37,8 @@ fn init(plugin: &mut ComputePlugin, settings: &[u8]) -> Response {
 }
 
 fn update(plugin: &mut ComputePlugin, starting_over: bool, changes: &[Change]) -> Response {
-    let request = encode_update(Timestamp(0), starting_over, &Rng::new(0), &[changes]).unwrap();
+    let request =
+        encode_update(Timestamp(0), starting_over, &Rng::new(0), &[changes], &[]).unwrap();
     answer(plugin, &request)
 }
 

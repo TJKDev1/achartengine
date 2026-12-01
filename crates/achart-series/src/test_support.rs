@@ -1,6 +1,6 @@
 //! Datasets and scales the tests share.
 
-use achart_core::{Column, ColumnValues, Dataset, Timestamp};
+use achart_core::{Column, ColumnValues, Dataset, Timestamp, Validity};
 use achart_view::{LinearScale, Span, TimeScale};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -29,6 +29,23 @@ pub(crate) fn closes(closes: &[f64]) -> Dataset {
         .map(|(t, &close)| (t, [close; 4]))
         .collect();
     bars(&rows)
+}
+
+/// `dataset` with no value in `rows` of the column `name`.
+pub(crate) fn without(dataset: &Dataset, name: &str, rows: &[usize]) -> Dataset {
+    let columns = dataset
+        .columns()
+        .iter()
+        .cloned()
+        .map(|mut column| {
+            if column.name == name {
+                let valid = (0..column.values.len()).map(|row| !rows.contains(&row));
+                column.validity = Some(Validity::from_bools(valid));
+            }
+            column
+        })
+        .collect();
+    Dataset::new(columns, dataset.key().map(|key| key.name.as_str())).unwrap()
 }
 
 /// A time scale from `start` to `end` over the pixels `left` to `right`.
