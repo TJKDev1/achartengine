@@ -181,7 +181,7 @@ mod tests {
         let cases: [(&[f64], &[Color], &str); 5] = [
             (&[50.0, 60.0], &[GREEN], "leaving the base upward"),
             (&[40.0, 50.0], &[RED], "reaching the base from below"),
-            (&[50.0, 50.0], &[GREEN], "along the base counts as above"),
+            (&[50.0, 50.0], &[], "along the base fills nothing"),
             (&[60.0, 60.0, 40.0, 40.0], &[GREEN, RED], "both sides"),
             (&[30.0, 40.0], &[RED], "only below, so no empty green"),
         ];

@@ -128,15 +128,15 @@ fn the_other_marks_give_the_same_bits_everywhere() {
         },
         ..HistogramStyle::default()
     };
-    let from_start = |base| BaselineStyle {
-        base,
+    let around_100 = BaselineStyle {
+        base: 100.0,
         ..BaselineStyle::default()
     };
     let drawn = [
         ohlc_bars(bars, &x, &log, OhlcStyle::default()),
         histogram(bars, "volume", &x, &volume, by_bar),
         area(bars, "close", &x, &linear, AreaStyle::default()),
-        baseline(bars, "close", &x, &log, from_start(100.0)),
+        baseline(bars, "close", &x, &log, around_100),
     ]
     .map(Result::unwrap);
     // Otherwise a hash of nothing could pass: OHLC bars and the histogram give one or two

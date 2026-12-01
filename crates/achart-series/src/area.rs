@@ -94,26 +94,57 @@ pub(crate) fn fill_between(
         let on_base = |point: Point| Point::new(point.x, base_y);
         let (a, b) = (from.point, to.point);
         let (from_side, to_side) = (from.value - base, to.value - base);
+        if from_side == 0.0 && to_side == 0.0 {
+            continue;
+        }
         // A value on the base doesn't cross it: the segment fills on the side of the other value.
-        let crosses = from_side.min(to_side) < 0.0 && from_side.max(to_side) > 0.0;
+        // Values closer to the base than an f32 pixel step can straddle it while both pixels sit
+        // on the base, and splitting those would divide 0 by 0.
+        let rise = a.y - b.y;
+        let crosses = from_side.min(to_side) < 0.0 && from_side.max(to_side) > 0.0 && rise != 0.0;
         if crosses {
-            let t = (a.y - base_y) / (a.y - b.y);
+            let t = (a.y - base_y) / rise;
             let crossing = Point::new(a.x + t * (b.x - a.x), base_y);
-            // Neither value is 0 here, so its sign says which side it is on.
-            side(&mut sides, from_side.is_sign_positive()).push([a, crossing, on_base(a)]);
-            side(&mut sides, to_side.is_sign_positive()).push([crossing, b, on_base(b)]);
+            Side::of(from_side)
+                .of_mut(&mut sides)
+                .push([a, crossing, on_base(a)]);
+            Side::of(to_side)
+                .of_mut(&mut sides)
+                .push([crossing, b, on_base(b)]);
         } else {
-            side(&mut sides, from_side + to_side >= 0.0)
+            Side::of(from_side + to_side)
+                .of_mut(&mut sides)
                 .extend([[a, b, on_base(b)], [a, on_base(b), on_base(a)]]);
         }
     }
     sides
 }
 
-/// The triangles at or above the base from `sides` if `above`, and those under it if not.
-fn side(sides: &mut [Vec<[Point; 3]>; 2], above: bool) -> &mut Vec<[Point; 3]> {
-    let [at_or_above, under] = sides;
-    if above { at_or_above } else { under }
+/// Which side of the base a part of the fill is on.
+#[derive(Clone, Copy)]
+enum Side {
+    AtOrAbove,
+    Under,
+}
+
+impl Side {
+    /// The side of a value `distance` from the base, positive above it.
+    fn of(distance: f64) -> Self {
+        if distance >= 0.0 {
+            Self::AtOrAbove
+        } else {
+            Self::Under
+        }
+    }
+
+    /// This side's triangles in `sides`, which holds those at or above the base, then those under.
+    fn of_mut(self, sides: &mut [Vec<[Point; 3]>; 2]) -> &mut Vec<[Point; 3]> {
+        let [at_or_above, under] = sides;
+        match self {
+            Self::AtOrAbove => at_or_above,
+            Self::Under => under,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -125,6 +156,7 @@ mod tests {
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
+    use alloc::vec::Vec;
 
     const LINE: Stroke = Stroke {
         color: Color::rgb(0, 0, 255),
@@ -185,7 +217,7 @@ mod tests {
     #[test]
     fn touching_the_base_isnt_crossing_it() {
         let drawn = area(
-            &closes(&[0.0, 10.0, 0.0, -10.0]),
+            &closes(&[0.0, 0.0, 10.0, 0.0, -10.0]),
             "close",
             &time_scale(0, 10, 0.0, 100.0),
             &price_scale(),
@@ -197,17 +229,62 @@ mod tests {
                 triangles(
                     FILL,
                     &[
-                        [(10.0, 100.0), (20.0, 90.0), (20.0, 100.0)],
-                        [(10.0, 100.0), (20.0, 100.0), (10.0, 100.0)],
-                        [(20.0, 90.0), (30.0, 100.0), (30.0, 100.0)],
-                        [(20.0, 90.0), (30.0, 100.0), (20.0, 100.0)],
-                        [(30.0, 100.0), (40.0, 110.0), (40.0, 100.0)],
-                        [(30.0, 100.0), (40.0, 100.0), (30.0, 100.0)],
+                        [(20.0, 100.0), (30.0, 90.0), (30.0, 100.0)],
+                        [(20.0, 100.0), (30.0, 100.0), (20.0, 100.0)],
+                        [(30.0, 90.0), (40.0, 100.0), (40.0, 100.0)],
+                        [(30.0, 90.0), (40.0, 100.0), (30.0, 100.0)],
+                        [(40.0, 100.0), (50.0, 110.0), (50.0, 100.0)],
+                        [(40.0, 100.0), (50.0, 100.0), (40.0, 100.0)],
                     ]
                 ),
-                polyline(&[(10.0, 100.0), (20.0, 90.0), (30.0, 100.0), (40.0, 110.0)]),
+                polyline(&[
+                    (10.0, 100.0),
+                    (20.0, 100.0),
+                    (30.0, 90.0),
+                    (40.0, 100.0),
+                    (50.0, 110.0)
+                ]),
             ]),
-            "each segment from or to 0 fills whole on the side of its other value"
+            "nothing for the segment along 0, and each segment from or to 0 fills whole on the              side of its other value"
+        );
+        let flat = area(
+            &closes(&[0.0, 0.0]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            flat,
+            Ok(vec![polyline(&[(10.0, 100.0), (20.0, 100.0)])]),
+            "a line along the base fills nothing, so there is no empty fill command"
+        );
+    }
+
+    #[test]
+    fn values_a_hair_either_side_of_the_base_dont_split() {
+        let drawn = area(
+            &closes(&[50.0 + 1e-9, 50.0 - 1e-9, 50.0 + 1e-9]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            AreaStyle {
+                base: 50.0,
+                ..STYLE
+            },
+        );
+        let Ok([Command::FillTriangles { triangles, .. }, _]) = drawn.as_deref() else {
+            panic!("expected a fill and a line, got {drawn:?}");
+        };
+        let corners: Vec<Point> = triangles.iter().flatten().copied().collect();
+        assert_eq!(
+            corners.len(),
+            12,
+            "two triangles for each of the two segments"
+        );
+        assert!(
+            corners.iter().all(|c| c.x.is_finite() && c.y.is_finite()),
+            "the values cross 50 but their pixels don't, so nothing divides 0 by 0: {corners:?}"
         );
     }
 

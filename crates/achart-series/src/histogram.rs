@@ -58,7 +58,8 @@ impl Default for HistogramStyle {
 /// Bars fill `style.bar_fraction` of the smallest gap between neighbouring rows, and are at
 /// least one pixel wide, as candle bodies are. A value equal to the base gives a bar with no
 /// height, which draws nothing. A row is left out when its value, or the pixel a scale gives it
-/// or the base, is NaN or infinite. On a log scale the base has to be above 0.
+/// or the base, is NaN or infinite, and with [`HistogramColors::ByBar`] when its open or close
+/// is. On a log scale the base has to be above 0.
 ///
 /// The bars of each colour are one [`Command::FillRects`]: the `above` or `up` bars first, then
 /// the `below` or `down` bars. An empty one is left out.
@@ -76,11 +77,11 @@ pub fn histogram(
 ) -> Result<Vec<Command>, SeriesError> {
     let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
-    let sorting = Sorting::new(dataset, style)?;
+    let (sorting, colors) = Sorting::new(dataset, style)?;
     let rows = visible(times, x);
     let width = bar_width(times, rows.clone(), x, style.bar_fraction);
     let base = to_f32(y.pixel_of(style.base));
-    let (mut first, mut second) = (Vec::new(), Vec::new());
+    let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
     for row in rows {
         let (Some(&time), Some(&value)) = (times.get(row), values.get(row)) else {
             continue;
@@ -96,57 +97,90 @@ pub fn histogram(
             width,
             height: (top - base).abs(),
         };
-        match sorting.is_first(row, value) {
-            Some(true) => first.push(bar),
-            Some(false) => second.push(bar),
+        match sorting.group(row, value) {
+            Some(Group::AboveOrUp) => above_or_up.push(bar),
+            Some(Group::BelowOrDown) => below_or_down.push(bar),
             None => {}
         }
     }
-    let [first_color, second_color] = colors(style.colors);
-    let commands = [(first, first_color), (second, second_color)]
-        .into_iter()
-        .filter(|(rects, _)| !rects.is_empty())
-        .map(|(rects, color)| Command::FillRects { color, rects });
+    let commands = [
+        (above_or_up, colors.above_or_up),
+        (below_or_down, colors.below_or_down),
+    ]
+    .into_iter()
+    .filter(|(rects, _)| !rects.is_empty())
+    .map(|(rects, color)| Command::FillRects { color, rects });
     Ok(commands.collect())
 }
 
-/// How [`histogram`] sorts bars into its first and second colour, with the columns it reads.
+/// The two groups [`histogram`] sorts bars into, each drawn in one colour.
+#[derive(Clone, Copy)]
+enum Group {
+    /// Values at or above the base, rows that close at or above their open, or every bar when
+    /// there is one colour.
+    AboveOrUp,
+    /// Values under the base, or rows that close below their open.
+    BelowOrDown,
+}
+
+/// The colour of each [`Group`].
+struct GroupColors {
+    above_or_up: Color,
+    below_or_down: Color,
+}
+
+/// How [`histogram`] sorts bars into [`Group`]s, with the columns it reads.
 enum Sorting<'a> {
-    AllFirst,
+    AllAboveOrUp,
     AtOrAbove(f64),
     UpOrDown { opens: &'a [f64], closes: &'a [f64] },
 }
 
 impl<'a> Sorting<'a> {
-    /// The sorting for `style`, reading the columns it needs from `dataset`.
-    fn new(dataset: &'a Dataset, style: HistogramStyle) -> Result<Self, SeriesError> {
+    /// The sorting for `style` and the colour of each group, reading the columns the sorting
+    /// needs from `dataset`.
+    fn new(
+        dataset: &'a Dataset,
+        style: HistogramStyle,
+    ) -> Result<(Self, GroupColors), SeriesError> {
+        let both = |above_or_up, below_or_down| GroupColors {
+            above_or_up,
+            below_or_down,
+        };
         Ok(match style.colors {
-            HistogramColors::One(_) => Self::AllFirst,
-            HistogramColors::BySign { .. } => Self::AtOrAbove(style.base),
-            HistogramColors::ByBar { .. } => Self::UpOrDown {
-                opens: f64_column(dataset, "open")?,
-                closes: f64_column(dataset, "close")?,
-            },
+            HistogramColors::One(color) => (Self::AllAboveOrUp, both(color, color)),
+            HistogramColors::BySign { above, below } => {
+                (Self::AtOrAbove(style.base), both(above, below))
+            }
+            HistogramColors::ByBar { up, down } => (
+                Self::UpOrDown {
+                    opens: f64_column(dataset, "open")?,
+                    closes: f64_column(dataset, "close")?,
+                },
+                both(up, down),
+            ),
         })
     }
 
-    /// Whether the bar for `value` at `row` takes the first colour, or `None` if the row has no
-    /// open or close to decide by.
-    fn is_first(&self, row: usize, value: f64) -> Option<bool> {
-        match *self {
-            Self::AllFirst => Some(true),
-            Self::AtOrAbove(base) => Some(value >= base),
-            Self::UpOrDown { opens, closes } => Some(closes.get(row)? >= opens.get(row)?),
-        }
-    }
-}
-
-/// The first and second colours of `colors`, in the order [`histogram`] draws them.
-const fn colors(colors: HistogramColors) -> [Color; 2] {
-    match colors {
-        HistogramColors::One(color) => [color, color],
-        HistogramColors::BySign { above, below } => [above, below],
-        HistogramColors::ByBar { up, down } => [up, down],
+    /// The group of the bar for `value` at `row`, or `None` if the row has no finite open and
+    /// close to decide by, as candles leave such a row out.
+    fn group(&self, row: usize, value: f64) -> Option<Group> {
+        let above_or_up = match *self {
+            Self::AllAboveOrUp => true,
+            Self::AtOrAbove(base) => value >= base,
+            Self::UpOrDown { opens, closes } => {
+                let (&open, &close) = (opens.get(row)?, closes.get(row)?);
+                if !(open.is_finite() && close.is_finite()) {
+                    return None;
+                }
+                close >= open
+            }
+        };
+        Some(if above_or_up {
+            Group::AboveOrUp
+        } else {
+            Group::BelowOrDown
+        })
     }
 }
 
@@ -274,6 +308,16 @@ mod tests {
                 fill(RED, &[[17.5, 80.0, 5.0, 20.0]]),
             ]),
             "a bar that closes at its open is up"
+        );
+        let unpriced = volumes(&[
+            (f64::NAN, 1.0, 10.0),
+            (1.0, f64::NAN, 20.0),
+            (2.0, 1.0, 30.0),
+        ]);
+        assert_eq!(
+            draw(&unpriced, style),
+            Ok(vec![fill(RED, &[[27.5, 70.0, 5.0, 30.0]])]),
+            "rows with a NaN open or close are left out, as candles leave them out"
         );
         assert_eq!(
             draw(&volumes(&[(2.0, 1.0, 10.0)]), style),

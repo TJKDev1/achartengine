@@ -64,20 +64,25 @@ pub fn ohlc_bars(
     let (mut up, mut down) = (Vec::new(), Vec::new());
     for (time, ohlc) in rows.filter_map(|row| prices.at(row)) {
         let center = to_f32(x.pixel_of(time));
-        let [open, high, low, close] = ohlc.map(|price| to_f32(y.pixel_of(price)));
-        if !center.is_finite() || ![open, high, low, close].iter().all(|p| p.is_finite()) {
+        let [open_y, high_y, low_y, close_y] = ohlc.map(|price| to_f32(y.pixel_of(price)));
+        if ![center, open_y, high_y, low_y, close_y]
+            .iter()
+            .all(|pixel| pixel.is_finite())
+        {
             continue;
         }
-        let [open_price, _, _, close_price] = ohlc;
-        let segments = if close_price >= open_price {
-            &mut up
-        } else {
-            &mut down
-        };
+        let [open, _, _, close] = ohlc;
+        let segments = if close >= open { &mut up } else { &mut down };
         segments.extend([
-            [Point::new(center, high), Point::new(center, low)],
-            [Point::new(center - tick, open), Point::new(center, open)],
-            [Point::new(center, close), Point::new(center + tick, close)],
+            [Point::new(center, high_y), Point::new(center, low_y)],
+            [
+                Point::new(center - tick, open_y),
+                Point::new(center, open_y),
+            ],
+            [
+                Point::new(center, close_y),
+                Point::new(center + tick, close_y),
+            ],
         ]);
     }
     let commands = [(up, style.up), (down, style.down)]
