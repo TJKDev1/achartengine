@@ -45,8 +45,8 @@ pub unsafe fn free(ptr: u32, len: u32) {
 }
 
 /// Answers the request in `len` bytes at `ptr` with the plugin, which the first call creates
-/// with `new`, frees the request, and returns the response's buffer as `ptr << 32 | len`. The host frees the
-/// response.
+/// with `new`, frees the request, and returns the response's buffer as `ptr << 32 | len`. The
+/// host frees the response.
 ///
 /// # Safety
 ///

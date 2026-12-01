@@ -155,7 +155,8 @@ fn updates_send_the_changes_and_return_the_plugins() {
     assert_eq!(
         requests(&node).get(1),
         Some(&update_request),
-        "Update carries the time, whether the node starts over, the generator, and only the          changes"
+        "Update carries the time, whether the node starts over, the generator, and only \
+         the changes"
     );
     assert_eq!(
         node.plugin.fuel(),
