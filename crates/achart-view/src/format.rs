@@ -1,7 +1,7 @@
-//! Numbers and times as text in the user's locale (ADR 0018).
+//! Numbers and times as text in the user's locale (ADR 0019).
 //!
 //! The engine bundles no locale data. The app fills a [`Locale`] from the OS, and
-//! `Locale::default()` is US English, so a chart without one still reads well. Axis ticks, the
+//! `Locale::default()` is US English, so a chart works without a host. Axis ticks, the
 //! crosshair's labels and the app's own tooltips all format through it.
 
 use alloc::string::String;
@@ -13,7 +13,7 @@ use crate::zone::{ZoneOffsets, local_day_and_time};
 mod number;
 mod time;
 
-pub(crate) use number::axis_label;
+pub(crate) use number::TickLabels;
 pub use number::{Notation, NumberFormat};
 pub use time::{ClockPrecision, TimeParts};
 
@@ -51,7 +51,8 @@ pub struct Locale {
     pub time_separator: char,
     /// A 12- or 24-hour clock.
     pub clock: Clock,
-    /// Short month names from January to December, which month ticks show: `Mar 2026`.
+    /// Short month names from January to December, which month ticks show unless the
+    /// [`date_order`](Self::date_order) puts the year first: `Mar 2026`.
     pub month_names: [String; 12],
 }
 

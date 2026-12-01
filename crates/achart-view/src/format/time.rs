@@ -16,7 +16,9 @@ use crate::zone::NANOS_PER_SECOND;
 pub enum TimeParts {
     /// `2026`
     Year,
-    /// `Mar 2026`, with the locale's [`month_names`](Locale::month_names).
+    /// `Mar 2026`, with the locale's [`month_names`](Locale::month_names). A locale whose
+    /// [`date_order`](Locale::date_order) puts the year first gets the year and the month's
+    /// number instead, in its date separator and padding: `2026-03` in ISO 8601.
     Month,
     /// `3/15/2026`
     Date,
@@ -50,11 +52,7 @@ pub(super) fn write(locale: &Locale, days: i64, time_of_day: i64, parts: TimePar
     let date = date_from_days(days);
     match parts {
         TimeParts::Year => format!("{:04}", date.year),
-        TimeParts::Month => {
-            let index = usize::try_from(date.month - 1).unwrap_or(0);
-            let name = locale.month_names.get(index).map_or("", String::as_str);
-            format!("{name} {:04}", date.year)
-        }
+        TimeParts::Month => month_text(locale, date),
         TimeParts::Date => date_text(locale, date),
         TimeParts::Clock(precision) => clock_text(locale, time_of_day, precision),
         TimeParts::DateAndClock(precision) => format!(
@@ -62,6 +60,27 @@ pub(super) fn write(locale: &Locale, days: i64, time_of_day: i64, parts: TimePar
             date_text(locale, date),
             clock_text(locale, time_of_day, precision)
         ),
+    }
+}
+
+/// The month and year of `date`: in a locale that writes the year first, the year and the
+/// month's number in the locale's separator and padding, and otherwise the month's name and
+/// the year.
+fn month_text(locale: &Locale, date: Date) -> String {
+    match locale.date_order {
+        DateOrder::YearMonthDay => {
+            let month = if locale.pad_day_and_month {
+                format!("{:02}", date.month)
+            } else {
+                format!("{}", date.month)
+            };
+            format!("{:04}{}{month}", date.year, locale.date_separator)
+        }
+        DateOrder::MonthDayYear | DateOrder::DayMonthYear => {
+            let index = usize::try_from(date.month - 1).unwrap_or(0);
+            let name = locale.month_names.get(index).map_or("", String::as_str);
+            format!("{name} {:04}", date.year)
+        }
     }
 }
 

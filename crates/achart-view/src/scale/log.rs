@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use super::decimal::{decimal, leading_exponent, round_ticks};
 use super::{ScaleError, Span, Tick, check_domain};
-use crate::format::{Locale, NumberFormat, axis_label};
+use crate::format::{Locale, NumberFormat, TickLabels};
 
 /// Maps positive numbers to pixels by their logarithm, so equal ratios get equal distances.
 ///
@@ -78,7 +78,9 @@ impl LogScale {
     /// 5 × 10ⁿ; every power of ten; every k-th power of ten. A domain that covers less than a
     /// factor of ten, such as 20 to 80, gets [`LinearScale`](super::LinearScale) ticks
     /// instead, which may number `target + 1`. Labels are written in `locale` as `format`
-    /// says, as on [`LinearScale::ticks`](super::LinearScale::ticks).
+    /// says, as on [`LinearScale::ticks`](super::LinearScale::ticks), except that in compact
+    /// notation each power of ten takes its own suffix, since one suffix can't fit them all:
+    /// `100K`, `1M`, `10M`.
     #[must_use]
     pub fn ticks(&self, target: usize, locale: &Locale, format: &NumberFormat) -> Vec<Tick<f64>> {
         if target == 0 {
@@ -121,7 +123,7 @@ impl LogScale {
                 if (min..=max).contains(&value) {
                     ticks.push(Tick {
                         value,
-                        label: axis_label(locale, format, value, exponent),
+                        label: TickLabels::new(locale, format, value, exponent).label(value),
                     });
                 }
             }

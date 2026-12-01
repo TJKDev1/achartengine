@@ -1,8 +1,9 @@
-use super::{Notation, NumberFormat, axis_label};
+use super::{Notation, NumberFormat, TickLabels};
 use crate::format::testing::{german, iso};
 use crate::format::{Grouping, Locale};
 use achart_core::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 use alloc::string::String;
+use alloc::vec::Vec;
 
 fn with_precision(precision: Precision) -> NumberFormat {
     NumberFormat {
@@ -17,6 +18,12 @@ fn compact(precision: Precision) -> NumberFormat {
         notation: Notation::Compact,
         ..NumberFormat::default()
     }
+}
+
+/// The label of a tick at `value` on an axis in steps of 10^`exponent` whose largest tick is
+/// `value` itself.
+fn axis_label(locale: &Locale, format: &NumberFormat, value: f64, exponent: i32) -> String {
+    TickLabels::new(locale, format, value.abs(), exponent).label(value)
 }
 
 fn indian() -> Locale {
@@ -88,18 +95,66 @@ fn negatives_take_the_minus_sign_unless_they_round_to_zero() {
 }
 
 #[test]
-fn decimals_round_to_nearest_and_halves_to_even() {
+fn exact_halves_round_away_from_zero() {
     let us = &Locale::default();
     check(&[
-        (us, 0.125, Precision::Decimals(2), "0.12"),
+        (us, 0.125, Precision::Decimals(2), "0.13"),
+        (us, -0.125, Precision::Decimals(2), "-0.13"),
         (us, 0.375, Precision::Decimals(2), "0.38"),
-        (us, 2.5, Precision::Decimals(0), "2"),
+        (us, 2.5, Precision::Decimals(0), "3"),
+        (us, -2.5, Precision::Decimals(0), "-3"),
         (us, 3.5, Precision::Decimals(0), "4"),
-        // 1.005 is stored a hair below.
+        (us, 0.5, Precision::Decimals(0), "1"),
+        (us, 1.0625, Precision::Decimals(3), "1.063"),
+        (us, 9.5, Precision::Decimals(0), "10"),
+        (us, 99.95, Precision::Decimals(1), "100.0"),
+        (us, 999.5, Precision::Decimals(0), "1,000"),
+        (us, -0.0625, Precision::Decimals(3), "-0.063"),
+        // A tick size of 0.125 puts prices on exact eighths, and two decimals cut the last.
+        (us, 100.0625, Precision::Step(0.125), "100.063"),
+        (us, 100.125, Precision::Decimals(2), "100.13"),
+        // 2^-10 has ten decimals, so nine leave an exact half.
+        (us, 0.000_976_562_5, Precision::Auto, "0.000976563"),
+    ]);
+}
+
+#[test]
+fn values_off_a_half_round_to_the_nearer_side() {
+    let us = &Locale::default();
+    check(&[
+        // Stored as 0.11500000000000000499, above the half.
+        (us, 0.115, Precision::Decimals(2), "0.12"),
+        // Stored as 0.13500000000000000888.
+        (us, 0.135, Precision::Decimals(2), "0.14"),
+        // Stored as 1.00499999999999989342, below the half.
         (us, 1.005, Precision::Decimals(2), "1.00"),
+        (us, -1.005, Precision::Decimals(2), "-1.00"),
+        // Stored as 0.14999999999999999445.
+        (us, 0.15, Precision::Decimals(1), "0.1"),
+        // A 5 one digit further down isn't a half: the digits after it count.
+        (us, 0.12451, Precision::Decimals(2), "0.12"),
+        (us, 0.124_99, Precision::Decimals(3), "0.125"),
+        (us, 0.124_49, Precision::Decimals(3), "0.124"),
         (us, 0.999, Precision::Decimals(2), "1.00"),
         (us, 999.999, Precision::Decimals(2), "1,000.00"),
         (us, 7.0, Precision::Decimals(3), "7.000"),
+        (us, 0.0, Precision::Decimals(2), "0.00"),
+        (us, 5e-324, Precision::Decimals(2), "0.00"),
+    ]);
+}
+
+#[test]
+fn decimals_past_the_f64s_digits_are_zeros() {
+    let us = &Locale::default();
+    check(&[
+        (us, 0.1, Precision::Decimals(20), "0.10000000000000000000"),
+        (
+            us,
+            0.1 + 0.2,
+            Precision::Decimals(17),
+            "0.30000000000000004",
+        ),
+        (us, 2.5, Precision::Decimals(18), "2.500000000000000000"),
     ]);
 }
 
@@ -108,10 +163,18 @@ fn a_step_gives_its_decimals() {
     let us = &Locale::default();
     check(&[
         (us, 101.5, Precision::Step(0.25), "101.50"),
-        (us, 1.25, Precision::Step(0.1), "1.2"),
+        (us, 1.25, Precision::Step(0.1), "1.3"),
         (us, 0.000_123_45, Precision::Step(1e-8), "0.00012345"),
         (us, 1235.0, Precision::Step(5.0), "1,235"),
         (us, 1.0, Precision::Step(0.5), "1.0"),
+        (us, 1.0, Precision::Step(1e20), "1"),
+        // Steps computed with floats are a hair off their decimal.
+        (us, 1.0, Precision::Step(0.1 * 3.0), "1.0"),
+        (us, 1.0, Precision::Step(0.07 * 3.0), "1.00"),
+        (us, 1.0, Precision::Step(1e-9), "1.000000000"),
+        // A step with no short decimal gets the most decimals there are.
+        (us, 1.0, Precision::Step(1.0 / 3.0), "1.000000000"),
+        (us, 1.0, Precision::Step(1e-12), "1.000000000"),
     ]);
 }
 
@@ -145,7 +208,9 @@ fn compact_numbers_switch_suffix_at_each_power() {
         (999.5, "999.5"),
         (1000.0, "1K"),
         (1234.0, "1.2K"),
-        (1250.0, "1.2K"),
+        (1250.0, "1.3K"),
+        (1150.0, "1.2K"),
+        (-1150.0, "-1.2K"),
         (999_949.0, "999.9K"),
         (999_960.0, "1M"),
         (1_000_000.0, "1M"),
@@ -174,6 +239,14 @@ fn compact_numbers_ignore_the_precision_from_a_thousand_up() {
         (1_500_000.0, Precision::Decimals(0), "1.5M"),
         (12.3456, Precision::Decimals(2), "12.35"),
         (-0.004, Precision::Decimals(2), "0.00"),
+        (1.5e-12, Precision::Auto, "1.5e-12"),
+        // The switch tests the value as the precision rounds it.
+        (999.4, Precision::Decimals(0), "999"),
+        (999.6, Precision::Decimals(0), "1K"),
+        (-999.6, Precision::Decimals(0), "-1K"),
+        (999.96, Precision::Decimals(1), "1K"),
+        (999.94, Precision::Decimals(1), "999.9"),
+        (999.999_999_999_9, Precision::Auto, "1K"),
     ];
     for (value, precision, expected) in cases {
         assert_eq!(
@@ -187,6 +260,31 @@ fn compact_numbers_ignore_the_precision_from_a_thousand_up() {
         "1,2\u{a0}Mio.",
         "German"
     );
+}
+
+#[test]
+fn values_that_round_to_a_quadrillion_switch_to_scientific() {
+    let us = &Locale::default();
+    check(&[
+        (
+            us,
+            999_999_999_999_999.0,
+            Precision::Decimals(0),
+            "999,999,999,999,999",
+        ),
+        (
+            us,
+            999_999_999_999_999.9,
+            Precision::Decimals(0),
+            "9.999999999999999e14",
+        ),
+        (
+            us,
+            -999_999_999_999_999.9,
+            Precision::Decimals(0),
+            "-9.999999999999999e14",
+        ),
+    ]);
 }
 
 #[test]
@@ -328,8 +426,10 @@ fn compact_axis_labels_show_the_decimals_the_step_needs() {
     let cases = [
         (0.0, 5, "0"),
         (999.0, 0, "999"),
-        (1000.0, 0, "1.000K"),
+        (1000.0, 0, "1,000"),
+        (1000.0, 2, "1.0K"),
         (5e5, 5, "500K"),
+        (5e5, 2, "500.0K"),
         (1e6, 5, "1.0M"),
         (1.5e6, 5, "1.5M"),
         (-2e6, 6, "-2M"),
@@ -341,6 +441,57 @@ fn compact_axis_labels_show_the_decimals_the_step_needs() {
             axis_label(us, format, value, exponent),
             expected,
             "{value:e} in steps of 10^{exponent}"
+        );
+    }
+}
+
+#[test]
+fn axis_precision_adds_at_most_nine_decimals() {
+    let us = &Locale::default();
+    let cases = [
+        (Precision::Decimals(20), 1.5, -1, "1.500000000"),
+        (Precision::Step(0.1 * 3.0), 1.0, 0, "1.0"),
+        (Precision::Decimals(0), 0.5, -10, "5e-1"),
+    ];
+    for (precision, value, exponent, expected) in cases {
+        assert_eq!(
+            axis_label(us, &with_precision(precision), value, exponent),
+            expected,
+            "{value} with {precision:?}"
+        );
+    }
+}
+
+#[test]
+fn compact_axis_ticks_share_one_suffix() {
+    let us = &Locale::default();
+    let format = &compact(Precision::Auto);
+    // (largest tick, exponent of the step, ticks, labels)
+    let cases: [(f64, i32, &[f64], &str); 5] = [
+        (
+            1_001_000.0,
+            2,
+            &[999_000.0, 999_500.0, 1_000_000.0, 1_000_500.0, 1_001_000.0],
+            "999.0K 999.5K 1,000.0K 1,000.5K 1,001.0K",
+        ),
+        (
+            2_000_000.0,
+            5,
+            &[0.0, 500_000.0, 1_000_000.0, 1_500_000.0, 2_000_000.0],
+            "0.0M 0.5M 1.0M 1.5M 2.0M",
+        ),
+        (3e9, 9, &[-1e9, 0.0, 1e9, 3e9], "-1B 0B 1B 3B"),
+        // Steps of 0.2 would need four decimals in thousands.
+        (1001.0, -1, &[1000.0, 1000.2], "1,000.0 1,000.2"),
+        (999.0, 2, &[0.0, 500.0], "0 500"),
+    ];
+    for (largest, exponent, values, expected) in cases {
+        let labels = TickLabels::new(us, format, largest, exponent);
+        let written: Vec<String> = values.iter().map(|&value| labels.label(value)).collect();
+        assert_eq!(
+            written.join(" "),
+            expected,
+            "up to {largest:e} in steps of 10^{exponent}"
         );
     }
 }

@@ -5,7 +5,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use super::{Tick, count_as_f64};
-use crate::format::{Locale, NumberFormat, axis_label};
+use crate::format::{Locale, NumberFormat, TickLabels};
 
 /// Ticks at multiples of the smallest round step that splits `min..=max` into at most `target`
 /// parts. `min` and `max` must be finite. There are never more than `target + 1`, because
@@ -25,24 +25,31 @@ pub(super) fn round_ticks(
     }
     let (mantissa, exponent) = round_step(min_step);
     let mut multiple = libm::ceil(min / decimal(mantissa, exponent));
-    let mut ticks: Vec<Tick<f64>> = Vec::new();
+    let mut values: Vec<f64> = Vec::new();
     for _ in 0..=target {
         // Rounding the multiple once keeps 0.3 as 0.3 (see `decimal`). Adding zero turns -0.0
         // into 0.0, so a tick at zero has one value whichever side it was reached from.
         let value = decimal(multiple * mantissa, exponent) + 0.0;
         // A domain far from zero, such as 1e17..1e17 + 10, can have steps finer than an f64
         // resolves there. Then the values stop increasing, and there is nothing more to show.
-        let stalled = ticks.last().is_some_and(|last| value <= last.value);
+        let stalled = values.last().is_some_and(|&last| value <= last);
         if value > max || stalled {
             break;
         }
-        ticks.push(Tick {
-            value,
-            label: axis_label(locale, format, value, exponent),
-        });
+        values.push(value);
         multiple += 1.0;
     }
-    ticks
+    let largest = values
+        .iter()
+        .fold(0.0, |largest: f64, value| largest.max(value.abs()));
+    let labels = TickLabels::new(locale, format, largest, exponent);
+    values
+        .into_iter()
+        .map(|value| Tick {
+            value,
+            label: labels.label(value),
+        })
+        .collect()
 }
 
 /// `mantissa × 10^exponent`, rounded once.

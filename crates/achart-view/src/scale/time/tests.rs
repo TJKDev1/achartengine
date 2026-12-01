@@ -163,7 +163,7 @@ fn month_ticks_fall_on_the_first() {
             at(2026, 1, 1, 0, 0),
             at(2026, 12, 31, 0, 0),
             4,
-            "Jan 2026 Apr 2026 Jul 2026 Oct 2026",
+            "2026-01 2026-04 2026-07 2026-10",
             at(2026, 1, 1, 0, 0),
         ),
         (
@@ -171,7 +171,7 @@ fn month_ticks_fall_on_the_first() {
             // A tick on the last time counts.
             at(2026, 2, 1, 0, 0),
             3,
-            "Dec 2025 Jan 2026 Feb 2026",
+            "2025-12 2026-01 2026-02",
             at(2025, 12, 1, 0, 0),
         ),
     ];
@@ -473,7 +473,7 @@ fn month_ticks_fall_on_local_firsts_across_several_changes() {
     let (start, end) = (at(2026, 1, 1, 5, 0), at(2026, 12, 31, 5, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "Jan 2026 Apr 2026 Jul 2026 Oct 2026",
+        "2026-01 2026-04 2026-07 2026-10",
         "labels"
     );
     assert_eq!(

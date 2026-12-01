@@ -1,4 +1,26 @@
 pub mod achart_view
+pub enum achart_view::AxisSide
+pub achart_view::AxisSide::Hidden
+pub achart_view::AxisSide::Left
+pub achart_view::AxisSide::Right
+impl core::clone::Clone for achart_view::AxisSide
+pub fn achart_view::AxisSide::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::AxisSide
+impl core::cmp::PartialEq for achart_view::AxisSide
+pub fn achart_view::AxisSide::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::AxisSide
+pub fn achart_view::AxisSide::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::AxisSide
+impl core::marker::StructuralPartialEq for achart_view::AxisSide
+impl core::marker::Forget for achart_view::AxisSide
+impl core::marker::Freeze for achart_view::AxisSide
+impl core::marker::Move for achart_view::AxisSide
+impl core::marker::Send for achart_view::AxisSide
+impl core::marker::Sync for achart_view::AxisSide
+impl core::marker::Unpin for achart_view::AxisSide
+impl core::marker::UnsafeUnpin for achart_view::AxisSide
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisSide
+impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisSide
 pub enum achart_view::Clock
 pub achart_view::Clock::TwelveHour
 pub achart_view::Clock::TwelveHour::am: alloc::string::String
@@ -89,6 +111,36 @@ impl core::marker::Unpin for achart_view::Grouping
 impl core::marker::UnsafeUnpin for achart_view::Grouping
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Grouping
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Grouping
+pub enum achart_view::LayoutError
+pub achart_view::LayoutError::DuplicateAxis(achart_view::AxisId)
+pub achart_view::LayoutError::DuplicatePane(achart_view::PaneId)
+pub achart_view::LayoutError::InvalidHeight
+pub achart_view::LayoutError::NoAxes
+pub achart_view::LayoutError::NoPanes
+pub achart_view::LayoutError::NoSuchAxis(achart_view::AxisId)
+pub achart_view::LayoutError::NoSuchPane(achart_view::PaneId)
+pub achart_view::LayoutError::OutOfIds
+impl core::clone::Clone for achart_view::LayoutError
+pub fn achart_view::LayoutError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::LayoutError
+impl core::cmp::PartialEq for achart_view::LayoutError
+pub fn achart_view::LayoutError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::LayoutError
+impl core::fmt::Debug for achart_view::LayoutError
+pub fn achart_view::LayoutError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::LayoutError
+pub fn achart_view::LayoutError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::LayoutError
+impl core::marker::StructuralPartialEq for achart_view::LayoutError
+impl core::marker::Forget for achart_view::LayoutError
+impl core::marker::Freeze for achart_view::LayoutError
+impl core::marker::Move for achart_view::LayoutError
+impl core::marker::Send for achart_view::LayoutError
+impl core::marker::Sync for achart_view::LayoutError
+impl core::marker::Unpin for achart_view::LayoutError
+impl core::marker::UnsafeUnpin for achart_view::LayoutError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LayoutError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LayoutError
 pub enum achart_view::Notation
 pub achart_view::Notation::Compact
 pub achart_view::Notation::Standard
@@ -275,6 +327,31 @@ impl core::marker::Unpin for achart_view::ZoneError
 impl core::marker::UnsafeUnpin for achart_view::ZoneError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneError
+pub struct achart_view::AxisId(pub u64)
+impl core::clone::Clone for achart_view::AxisId
+pub fn achart_view::AxisId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::AxisId
+impl core::cmp::Ord for achart_view::AxisId
+pub fn achart_view::AxisId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::AxisId
+pub fn achart_view::AxisId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::AxisId
+pub fn achart_view::AxisId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::AxisId
+pub fn achart_view::AxisId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::AxisId
+pub fn achart_view::AxisId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::AxisId
+impl core::marker::StructuralPartialEq for achart_view::AxisId
+impl core::marker::Forget for achart_view::AxisId
+impl core::marker::Freeze for achart_view::AxisId
+impl core::marker::Move for achart_view::AxisId
+impl core::marker::Send for achart_view::AxisId
+impl core::marker::Sync for achart_view::AxisId
+impl core::marker::Unpin for achart_view::AxisId
+impl core::marker::UnsafeUnpin for achart_view::AxisId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisId
 pub struct achart_view::BandScale
 impl achart_view::BandScale
 pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
@@ -484,6 +561,90 @@ impl core::marker::Unpin for achart_view::OffsetChange
 impl core::marker::UnsafeUnpin for achart_view::OffsetChange
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::OffsetChange
 impl core::panic::unwind_safe::UnwindSafe for achart_view::OffsetChange
+pub struct achart_view::Pane
+pub achart_view::Pane::axes: alloc::vec::Vec<achart_view::YAxis>
+pub achart_view::Pane::height: f64
+pub achart_view::Pane::id: achart_view::PaneId
+impl core::clone::Clone for achart_view::Pane
+pub fn achart_view::Pane::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Pane
+pub fn achart_view::Pane::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Pane
+pub fn achart_view::Pane::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::Pane
+impl core::marker::Forget for achart_view::Pane
+impl core::marker::Freeze for achart_view::Pane
+impl core::marker::Move for achart_view::Pane
+impl core::marker::Send for achart_view::Pane
+impl core::marker::Sync for achart_view::Pane
+impl core::marker::Unpin for achart_view::Pane
+impl core::marker::UnsafeUnpin for achart_view::Pane
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Pane
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Pane
+pub struct achart_view::PaneId(pub u64)
+impl core::clone::Clone for achart_view::PaneId
+pub fn achart_view::PaneId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::PaneId
+impl core::cmp::Ord for achart_view::PaneId
+pub fn achart_view::PaneId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::PaneId
+pub fn achart_view::PaneId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::PaneId
+pub fn achart_view::PaneId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::PaneId
+pub fn achart_view::PaneId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::PaneId
+pub fn achart_view::PaneId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::PaneId
+impl core::marker::StructuralPartialEq for achart_view::PaneId
+impl core::marker::Forget for achart_view::PaneId
+impl core::marker::Freeze for achart_view::PaneId
+impl core::marker::Move for achart_view::PaneId
+impl core::marker::Send for achart_view::PaneId
+impl core::marker::Sync for achart_view::PaneId
+impl core::marker::Unpin for achart_view::PaneId
+impl core::marker::UnsafeUnpin for achart_view::PaneId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::PaneId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::PaneId
+pub struct achart_view::PaneLayout
+impl achart_view::PaneLayout
+pub fn achart_view::PaneLayout::add_axis(&mut self, achart_view::PaneId, achart_view::AxisSide) -> core::result::Result<achart_view::AxisId, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::add_pane(&mut self, usize, f64) -> core::result::Result<(achart_view::PaneId, achart_view::AxisId), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::axis(&self, achart_view::AxisId) -> core::option::Option<&achart_view::YAxis>
+pub fn achart_view::PaneLayout::axis_pixels(&self, achart_view::AxisId, achart_view::Span) -> core::option::Option<achart_view::Span>
+pub fn achart_view::PaneLayout::insert_axis(&mut self, achart_view::PaneId, usize, achart_view::YAxis) -> core::result::Result<(), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::insert_pane(&mut self, usize, achart_view::Pane) -> core::result::Result<(), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::move_divider(&mut self, achart_view::PaneId, f64, achart_view::Span, f64) -> core::result::Result<core::option::Option<[(achart_view::PaneId, f64); 2]>, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::move_pane(&mut self, achart_view::PaneId, usize) -> core::result::Result<usize, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::new(alloc::vec::Vec<achart_view::Pane>) -> core::result::Result<Self, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::pane(&self, achart_view::PaneId) -> core::option::Option<&achart_view::Pane>
+pub fn achart_view::PaneLayout::pane_at(&self, f64, achart_view::Span) -> core::option::Option<achart_view::PaneId>
+pub fn achart_view::PaneLayout::pane_of(&self, achart_view::AxisId) -> core::option::Option<achart_view::PaneId>
+pub fn achart_view::PaneLayout::pane_span(&self, achart_view::PaneId, achart_view::Span) -> core::option::Option<achart_view::Span>
+pub fn achart_view::PaneLayout::pane_spans(&self, achart_view::Span) -> alloc::vec::Vec<achart_view::Span>
+pub fn achart_view::PaneLayout::panes(&self) -> &[achart_view::Pane]
+pub fn achart_view::PaneLayout::remove_axis(&mut self, achart_view::AxisId) -> core::result::Result<(achart_view::PaneId, usize, achart_view::YAxis), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::remove_pane(&mut self, achart_view::PaneId) -> core::result::Result<(usize, achart_view::Pane), achart_view::LayoutError>
+pub fn achart_view::PaneLayout::set_axis(&mut self, achart_view::YAxis) -> core::result::Result<achart_view::YAxis, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::set_height(&mut self, achart_view::PaneId, f64) -> core::result::Result<f64, achart_view::LayoutError>
+impl core::clone::Clone for achart_view::PaneLayout
+pub fn achart_view::PaneLayout::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::PaneLayout
+pub fn achart_view::PaneLayout::eq(&self, &Self) -> bool
+impl core::default::Default for achart_view::PaneLayout
+pub fn achart_view::PaneLayout::default() -> Self
+impl core::fmt::Debug for achart_view::PaneLayout
+pub fn achart_view::PaneLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::PaneLayout
+impl core::marker::Forget for achart_view::PaneLayout
+impl core::marker::Freeze for achart_view::PaneLayout
+impl core::marker::Move for achart_view::PaneLayout
+impl core::marker::Send for achart_view::PaneLayout
+impl core::marker::Sync for achart_view::PaneLayout
+impl core::marker::Unpin for achart_view::PaneLayout
+impl core::marker::UnsafeUnpin for achart_view::PaneLayout
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::PaneLayout
+impl core::panic::unwind_safe::UnwindSafe for achart_view::PaneLayout
 pub struct achart_view::PixelColumns<'a>
 impl achart_view::PixelColumns<'_>
 pub fn achart_view::PixelColumns<'_>::width(&self) -> f64
@@ -503,6 +664,23 @@ impl<'a> core::marker::Unpin for achart_view::PixelColumns<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::PixelColumns<'a>
+pub struct achart_view::SeriesValues<'a>
+pub achart_view::SeriesValues::columns: &'a [&'a [f64]]
+pub achart_view::SeriesValues::times: &'a [achart_core::column::Timestamp]
+impl<'a> core::clone::Clone for achart_view::SeriesValues<'a>
+pub fn achart_view::SeriesValues<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_view::SeriesValues<'a>
+pub fn achart_view::SeriesValues<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Forget for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Freeze for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Move for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Send for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Sync for achart_view::SeriesValues<'a>
+impl<'a> core::marker::Unpin for achart_view::SeriesValues<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_view::SeriesValues<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::SeriesValues<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::SeriesValues<'a>
 pub struct achart_view::Session
 pub achart_view::Session::close: achart_core::column::Timestamp
 pub achart_view::Session::open: achart_core::column::Timestamp
@@ -674,6 +852,29 @@ impl core::marker::Unpin for achart_view::Viewport
 impl core::marker::UnsafeUnpin for achart_view::Viewport
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Viewport
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Viewport
+pub struct achart_view::YAxis
+pub achart_view::YAxis::id: achart_view::AxisId
+pub achart_view::YAxis::side: achart_view::AxisSide
+pub achart_view::YAxis::y: achart_view::YRange
+impl achart_view::YAxis
+pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesValues<'_>]) -> core::option::Option<achart_view::Span>
+impl core::clone::Clone for achart_view::YAxis
+pub fn achart_view::YAxis::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::YAxis
+pub fn achart_view::YAxis::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::YAxis
+pub fn achart_view::YAxis::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::YAxis
+impl core::marker::StructuralPartialEq for achart_view::YAxis
+impl core::marker::Forget for achart_view::YAxis
+impl core::marker::Freeze for achart_view::YAxis
+impl core::marker::Move for achart_view::YAxis
+impl core::marker::Send for achart_view::YAxis
+impl core::marker::Sync for achart_view::YAxis
+impl core::marker::Unpin for achart_view::YAxis
+impl core::marker::UnsafeUnpin for achart_view::YAxis
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::YAxis
+impl core::panic::unwind_safe::UnwindSafe for achart_view::YAxis
 pub struct achart_view::ZoneOffsets
 impl achart_view::ZoneOffsets
 pub const achart_view::ZoneOffsets::UTC: Self

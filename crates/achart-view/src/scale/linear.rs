@@ -69,8 +69,9 @@ impl LinearScale {
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
     use super::LinearScale;
-    use crate::format::{Locale, NumberFormat};
+    use crate::format::{Locale, Notation, NumberFormat};
     use crate::scale::{ScaleError, Span};
+    use alloc::string::String;
     use alloc::vec::Vec;
 
     #[test]
@@ -119,6 +120,36 @@ mod tests {
                 Err(error),
                 "domain {domain:?}, pixels {pixels:?}"
             );
+        }
+    }
+
+    #[test]
+    fn compact_ticks_keep_one_suffix_across_a_million() {
+        let compact = NumberFormat {
+            notation: Notation::Compact,
+            ..NumberFormat::default()
+        };
+        let cases = [
+            (
+                999_000.0,
+                1_001_000.0,
+                "999.0K 999.5K 1,000.0K 1,000.5K 1,001.0K",
+            ),
+            (0.0, 2_500_000.0, "0.0M 0.5M 1.0M 1.5M 2.0M 2.5M"),
+            (
+                1000.0,
+                1001.0,
+                "1,000.0 1,000.2 1,000.4 1,000.6 1,000.8 1,001.0",
+            ),
+        ];
+        for (start, end, expected) in cases {
+            let scale = LinearScale::new(Span::new(start, end), Span::new(0.0, 100.0)).unwrap();
+            let labels: Vec<String> = scale
+                .ticks(5, &Locale::default(), &compact)
+                .into_iter()
+                .map(|tick| tick.label)
+                .collect();
+            assert_eq!(labels.join(" "), expected, "{start}..{end}");
         }
     }
 

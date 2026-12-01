@@ -110,7 +110,8 @@ impl Crosshair {
 
     /// The [`values`](Self::values) of `columns` as text, each written in `locale` as its
     /// column's metadata says, with [`NumberFormat::of`]. A `None` value shows the locale's
-    /// [`missing`](Locale::missing) text.
+    /// [`missing`](Locale::missing) text, and so do timestamp, string and bool columns, which
+    /// have no number: `["—", "101.50"]` for the columns `["t", "close"]`.
     ///
     /// For the crosshair's time, call [`Locale::time`] with the display zone.
     #[must_use]
@@ -549,15 +550,15 @@ mod tests {
             row: Some(0),
             row_time: Some(Timestamp(10)),
         };
-        let columns = ["close", "rsi", "volume", "nothing"];
+        let columns = ["t", "close", "rsi", "volume", "nothing"];
         assert_eq!(
             hair.labels(&dataset, &columns, &Locale::default()),
-            ["1,234.50", "55.5%", "1,500,000", "—"],
+            ["—", "1,234.50", "55.5%", "1,500,000", "—"],
             "US English"
         );
         assert_eq!(
             hair.labels(&dataset, &columns, &german()),
-            ["1.234,50", "55,5\u{a0}%", "1.500.000", "k. A."],
+            ["k. A.", "1.234,50", "55,5\u{a0}%", "1.500.000", "k. A."],
             "German"
         );
         let later = Crosshair {

@@ -349,7 +349,7 @@ fn month_ticks_skip_holidays_and_weekends() {
         ],
         "times"
     );
-    assert_eq!(labels(&x, 2), "Jan 2026 Feb 2026 Mar 2026", "labels");
+    assert_eq!(labels(&x, 2), "2026-01 2026-02 2026-03", "labels");
 }
 
 #[test]

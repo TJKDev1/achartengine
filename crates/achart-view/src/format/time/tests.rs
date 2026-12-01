@@ -115,6 +115,19 @@ fn years_and_months() {
         (Locale::default(), 12, TimeParts::Month, "Dec 2026"),
         (german(), 3, TimeParts::Month, "März 2026"),
         (german(), 3, TimeParts::Year, "2026"),
+        // A year-first locale writes the month as a number.
+        (iso(), 3, TimeParts::Month, "2026-03"),
+        (iso(), 12, TimeParts::Month, "2026-12"),
+        (
+            Locale {
+                date_separator: '/',
+                pad_day_and_month: false,
+                ..iso()
+            },
+            3,
+            TimeParts::Month,
+            "2026/3",
+        ),
     ];
     for (locale, month, parts, expected) in cases {
         let time = at(2026, month, 15, (12, 0), 0);
