@@ -1,7 +1,8 @@
 //! The candlestick series: a body from open to close and a wick from high to low for each bar.
 
-use achart_core::{Dataset, TimeScale, Timestamp};
+use achart_core::{Dataset, Timestamp};
 use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_view::TimeScale;
 use alloc::vec::Vec;
 
 use crate::rows::{f64_column, time_key, to_f32, visible};
@@ -151,8 +152,9 @@ mod tests {
     use super::{CandleStyle, candles};
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
-    use achart_core::{Dataset, LogScale, Span};
+    use achart_core::Dataset;
     use achart_draw::{Color, Command, Point, Rect, Stroke};
+    use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;

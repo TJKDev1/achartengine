@@ -1,7 +1,8 @@
 //! The line series: one column drawn as a line through its values.
 
-use achart_core::{Dataset, TimeScale};
+use achart_core::Dataset;
 use achart_draw::{Command, Point, Stroke};
+use achart_view::TimeScale;
 use alloc::vec::Vec;
 
 use crate::rows::{f64_column, time_key, to_f32, visible};
@@ -54,8 +55,8 @@ mod tests {
     use super::line;
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
-    use achart_core::{LogScale, Span};
     use achart_draw::{Color, Command, Point, Stroke};
+    use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;

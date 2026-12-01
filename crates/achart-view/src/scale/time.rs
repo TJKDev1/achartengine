@@ -5,8 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{ScaleError, Span, Tick};
-use crate::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
-use crate::column::Timestamp;
+use achart_core::Timestamp;
+use achart_core::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
 
 /// Maps timestamps to pixels in proportion, as on the x axis of a bar chart.
 #[derive(Clone, Copy, Debug, PartialEq)]

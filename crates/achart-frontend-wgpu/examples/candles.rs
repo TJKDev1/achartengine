@@ -6,14 +6,13 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use achart_core::{
-    ColumnValues, Dataset, Graph, LinearScale, Recomputed, Span, TimeScale, Timestamp,
-};
+use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_frontend_wgpu::WindowRenderer;
 use achart_indicators::Sma;
 use achart_series::{CandleStyle, candles, line};
 use achart_sources::RandomWalk;
+use achart_view::{LinearScale, Span, TimeScale};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;

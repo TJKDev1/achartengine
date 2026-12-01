@@ -1,6 +1,7 @@
 //! Reading a dataset for a series: its time key, its `f64` columns and the rows in view.
 
-use achart_core::{ColumnValues, Dataset, TimeScale, Timestamp};
+use achart_core::{ColumnValues, Dataset, Timestamp};
+use achart_view::TimeScale;
 use alloc::string::String;
 use core::ops::Range;
 
