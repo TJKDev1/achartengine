@@ -120,10 +120,15 @@ impl Manifest {
     /// [`ManifestError::Decode`] if `bytes` isn't exactly one manifest that follows ADR 0012.
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
         let mut reader = Reader::new(bytes);
-        reader.fields(5, "a manifest: an array of 5")?;
+        // The field count is checked after the ABI version, because another version's manifest
+        // may have a different number of fields.
+        let fields = reader.array(MANIFEST)?;
         let abi_version = read_abi_version(&mut reader)?;
         if abi_version != ABI_VERSION {
             return Err(ManifestError::AbiVersion(abi_version));
+        }
+        if fields != 5 {
+            return Err(malformed(MANIFEST, 0).into());
         }
         let at = reader.at();
         let id = reader.str("an id: a str")?;
@@ -145,6 +150,9 @@ impl Manifest {
         Ok(manifest)
     }
 }
+
+/// What a manifest is, as an error says it.
+const MANIFEST: &str = "a manifest: an array of 5";
 
 /// What a valid id is, as an error says it.
 const ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";

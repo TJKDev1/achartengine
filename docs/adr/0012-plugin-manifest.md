@@ -58,7 +58,8 @@ the id and the permissions, and fills in the rest.
 
 The host can list a plugin's roles and permissions from the file, so an app can show an install
 dialog or an "add indicator" menu without running plugin code. Enforcing the permissions is
-#127.
+#127, and so is checking what a host or secret name may be: for now each is any string. Until
+then a host calls `read_manifest` itself. Loading a module doesn't require a manifest.
 
 Writing the manifest at compile time means a `const` MessagePack encoder in `achart-abi`, beside
 the `rmp` one, and a test that the decoder reads back what it writes. The same `const` code

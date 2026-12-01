@@ -63,7 +63,10 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 
-pub use achart_abi::manifest::{Orders, StaticPermission as Permission};
+pub use achart_abi::manifest::Orders;
+/// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as
+/// `achart_host::manifest::Permission`, which owns its strings.
+pub use achart_abi::manifest::StaticPermission as Permission;
 pub use achart_abi::{Setting, SettingError, Settings};
 pub use compute::ComputePlugin;
 

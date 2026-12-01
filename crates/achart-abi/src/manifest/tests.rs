@@ -167,6 +167,9 @@ fn decode_refuses_another_abi_version_before_reading_the_rest() {
     // [2, then fields that ABI version 3 wouldn't accept]
     let bytes = [0x95, 2, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(2)));
+    // [4, then six fields where version 3 has four]
+    let bytes = [0x97, 4, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
+    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(4)));
 }
 
 /// The SMA's manifest with `roles` and `permissions` replaced by raw MessagePack.
@@ -243,6 +246,10 @@ fn decode_refuses_a_bad_id_or_version() {
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
     assert_eq!(malformed_at(&[0x94, 3]), 0, "four fields");
+    let mut six_fields = encode(&SMA);
+    six_fields[0] = 0x96;
+    six_fields.push(0xc0);
+    assert_eq!(malformed_at(&six_fields), 0, "six fields");
     let mut bytes = encode(&SMA);
     let len = bytes.len();
     bytes.push(0);
