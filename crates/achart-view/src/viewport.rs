@@ -135,10 +135,7 @@ impl Viewport {
     /// dataset's key always is.
     #[must_use]
     pub fn visible_rows(&self, times: &[Timestamp]) -> Range<usize> {
-        let first_row = times.partition_point(|&time| time < self.start);
-        // The range's start is before its end, so this is never below `first_row`.
-        let end_row = times.partition_point(|&time| time <= self.end);
-        first_row..end_row
+        rows_between(times, self.start, self.end)
     }
 
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
@@ -155,6 +152,15 @@ impl Viewport {
             YRange::Auto => fit(columns, self.visible_rows(times)),
         }
     }
+}
+
+/// The rows of the ascending `times` from `start` to `end`, ends included. The viewport and the
+/// crosshair both use it, so they agree on which rows are visible.
+pub(crate) fn rows_between(times: &[Timestamp], start: Timestamp, end: Timestamp) -> Range<usize> {
+    let first_row = times.partition_point(|&time| time < start);
+    // With `start` at or before `end`, this is never below `first_row`.
+    let end_row = times.partition_point(|&time| time <= end);
+    first_row..end_row
 }
 
 /// The lowest to the highest finite value of `columns` in `rows`, widened if they are equal.

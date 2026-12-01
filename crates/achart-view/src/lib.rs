@@ -1,9 +1,9 @@
 //! View layer of AChartEngine: what places data on screen (ADR 0013).
 //!
 //! Today that is the scales, which map data values to pixels and back and choose the ticks an
-//! axis shows, and the [`Viewport`], which says which keys are visible and fits the y range to
-//! them. Layout, hit-testing, and number and date formatting join them as they are built
-//! (DESIGN §13).
+//! axis shows, the [`Viewport`], which says which keys are visible and fits the y range to
+//! them, and the [`Crosshair`], which finds the row under the cursor and its values. Layout,
+//! hit-testing, and number and date formatting join them as they are built (DESIGN §13).
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -11,9 +11,11 @@
 
 extern crate alloc;
 
+mod crosshair;
 mod scale;
 mod viewport;
 
+pub use crosshair::{Crosshair, Snap};
 pub use scale::{BandScale, LinearScale, LogScale, ScaleError, Span, Tick, TimeScale};
 pub use viewport::{Viewport, ViewportError, YRange};
 
