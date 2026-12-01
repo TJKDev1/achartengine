@@ -139,12 +139,11 @@ fn uneven_bars(times: Range<i64>) -> Dataset {
 #[test]
 fn the_wasm_build_matches_the_native_one_to_the_bit() {
     const PERIOD: u32 = 5;
-    let forming = bars(40, &[123.456]);
     // Every kind of change: a reset, appends, a forming bar, a late correction and a new reset.
     let steps = [
         Change::Reset(uneven_bars(0..30)),
         Change::Append(uneven_bars(30..41)),
-        Change::UpdateLast(forming),
+        Change::UpdateLast(bars(40, &[123.456])),
         Change::Revise {
             rows: 10..12,
             with: uneven_bars(10..13),

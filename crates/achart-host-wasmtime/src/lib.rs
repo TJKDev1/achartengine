@@ -9,14 +9,14 @@
 
 use core::fmt;
 
-#[cfg(feature = "testing")]
-pub mod testing;
-
 use achart_host::{HostCall, Limits, Plugin, PluginError, Runtime};
 use wasmtime::{
     AsContext, AsContextMut, Caller, Config, Engine, Extern, Func, Instance, Linker, Memory,
     Module, Store, StoreLimits, StoreLimitsBuilder, Trap, Val, ValType,
 };
+
+#[cfg(feature = "testing")]
+pub mod testing;
 
 /// Maximum table elements a plugin may hold. [`Limits::memory_bytes`] covers linear memory only,
 /// and a table of funcrefs costs the host about 8 bytes per element, so this caps tables at

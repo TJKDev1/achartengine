@@ -30,6 +30,7 @@ fn wasm_sma(period: u32, column: &str) -> Box<dyn Node> {
     plugin_node(&sma_wasm(), &settings(period, column), FUEL).unwrap()
 }
 
+/// Bars with `time` and `close`, and an `open` column for the ports test to point an SMA at.
 fn bars(times: Range<i64>) -> Dataset {
     let closes = times
         .clone()
@@ -99,7 +100,7 @@ fn a_step_without_changes_for_every_input_fails() {
 }
 
 #[test]
-fn a_failed_step_names_the_node_that_failed() {
+fn a_failed_step_reports_the_native_node_first() {
     // A revision past the end of the input fails in the source, before either SMA runs, so
     // both graphs fail; the native one is reported first.
     let steps = vec![vec![vec![Change::Revise {
@@ -109,7 +110,7 @@ fn a_failed_step_names_the_node_that_failed() {
     let error = compare(native_sma(3, "close"), wasm_sma(3, "close"), &steps).unwrap_err();
     assert!(
         error.starts_with("step 0: the native node failed"),
-        "{error}"
+        "the native node fails first: {error}"
     );
 }
 
@@ -148,7 +149,7 @@ fn host_calls_fail() {
         error
             .message
             .contains("the test harness doesn't answer host calls"),
-        "{}",
+        "the trap reaches the node's error: {}",
         error.message
     );
 }

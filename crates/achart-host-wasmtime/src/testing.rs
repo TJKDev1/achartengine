@@ -32,11 +32,10 @@ const START_FUEL: u64 = 1_000_000;
 /// The seed of both graphs in [`compare`].
 const SEED: u64 = 7;
 
-/// Builds the plugin in the calling crate for wasm32 and returns its module, or builds the
-/// package named by the argument instead.
+/// Builds the calling crate for wasm32 and returns its module.
 ///
-/// It calls [`build`](crate::testing::build) with the `cargo` and the crate directory of the
-/// crate that uses the macro.
+/// `build_plugin!("package")` builds that package of the workspace instead. See
+/// [`build`](crate::testing::build).
 #[macro_export]
 macro_rules! build_plugin {
     () => {
@@ -47,10 +46,11 @@ macro_rules! build_plugin {
     };
 }
 
-/// Builds `package`, a `cdylib` in the workspace around `dir`, for `wasm32-unknown-unknown`
-/// with `cargo`, and returns its module. Each package is built once per test run, with the
-/// `dev` profile. The module is found by the package's name, so its library must keep that
-/// name: no `[lib] name`.
+/// Builds `package` for `wasm32-unknown-unknown` and returns its module.
+///
+/// `dir` is any directory in the package's workspace, and `cargo` is the cargo to run. Each
+/// package is built once per test run, with the `dev` profile. The module is found by the
+/// package's name, so its library must not set `[lib] name`.
 ///
 /// The build goes to `target/test-plugins` in the workspace, because the `cargo test` running
 /// the tests holds the lock on the workspace's own target directory.
@@ -61,8 +61,9 @@ macro_rules! build_plugin {
 /// read.
 pub fn build(cargo: &str, dir: &str, package: &str) -> Result<Vec<u8>, String> {
     static BUILT: Mutex<BTreeMap<String, Vec<u8>>> = Mutex::new(BTreeMap::new());
-    // Nothing panics while holding the lock, but a panic elsewhere in a test can't poison it
-    // for the other tests either way.
+    // Held through the build, so tests that need the same plugin wait for it instead of
+    // building it twice. A poisoned lock is still fine to use: the map only gets an entry
+    // once a build succeeds.
     let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(wasm) = built.get(package) {
         return Ok(wasm.clone());
@@ -171,15 +172,20 @@ pub fn compare(
             plugin.outputs()
         ));
     }
-    if let Some(step) = steps.iter().position(|step| step.len() != inputs.len()) {
+    let wrong_length = steps
+        .iter()
+        .enumerate()
+        .find(|(_, changes)| changes.len() != inputs.len());
+    if let Some((step, changes)) = wrong_length {
         return Err(format!(
             "step {step} has changes for {} inputs, but the node has {}",
-            steps.get(step).map_or(0, Vec::len),
+            changes.len(),
             inputs.len()
         ));
     }
-    let mut native = Run::new(native, steps)?;
-    let mut plugin = Run::new(plugin, steps)?;
+    let mut native = TestGraph::new(native, steps)?;
+    let mut plugin = TestGraph::new(plugin, steps)?;
+    // The clock ticks once per step, so `now` counts the steps, as an `i64`.
     for (step, now) in (0..steps.len()).zip(0..) {
         native
             .step(Timestamp(now))
@@ -205,17 +211,17 @@ pub fn compare(
 }
 
 /// A graph that runs one node, with a source feeding each of its inputs.
-struct Run {
+struct TestGraph {
     graph: Graph,
     sources: Vec<NodeId>,
     node: NodeId,
-    outputs: usize,
+    output_count: usize,
 }
 
-impl Run {
+impl TestGraph {
     fn new(node: Box<dyn Node>, steps: &[Vec<Vec<Change>>]) -> Result<Self, String> {
         let inputs = node.inputs();
-        let outputs = node.outputs().len();
+        let output_count = node.outputs().len();
         let mut graph = Graph::with_seed(SEED);
         let mut sources = Vec::with_capacity(inputs.len());
         for (port, required) in inputs.into_iter().enumerate() {
@@ -223,16 +229,7 @@ impl Run {
                 .iter()
                 .map(|step| step.get(port).cloned().unwrap_or_default())
                 .collect();
-            // The source declares the schema of what it sends, which may have more columns
-            // than the node needs.
-            let schema = batches
-                .iter()
-                .flatten()
-                .find_map(|change| match change {
-                    Change::Reset(dataset) => Some(dataset.schema()),
-                    Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
-                })
-                .unwrap_or(required);
+            let schema = declared_schema(&batches, required);
             sources.push(graph.add_node(Box::new(Script { schema, batches })));
         }
         let node = graph.add_node(node);
@@ -245,7 +242,7 @@ impl Run {
             graph,
             sources,
             node,
-            outputs,
+            output_count,
         })
     }
 
@@ -268,10 +265,20 @@ impl Run {
 
     /// The node's output datasets.
     fn outputs(&self) -> Vec<Option<&Dataset>> {
-        (0..self.outputs)
+        (0..self.output_count)
             .map(|port| self.graph.output(self.node.output(port)))
             .collect()
     }
+}
+
+/// The schema a source declares: that of its first reset, which may have more columns than
+/// the node requires, or `required` if it never resets.
+fn declared_schema(batches: &VecDeque<Vec<Change>>, required: Schema) -> Schema {
+    let first_reset = batches.iter().flatten().find_map(|change| match change {
+        Change::Reset(dataset) => Some(dataset.schema()),
+        Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
+    });
+    first_reset.unwrap_or(required)
 }
 
 /// A source that sends the next batch of changes each time it updates.
