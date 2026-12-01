@@ -63,10 +63,19 @@ Host calls number their tags apart from requests and responses, and so do the an
   no fuel, no room for the answer) stop the plugin's call, as they do for any request.
 - **Buffers.** The host frees the call through the plugin's `free` and places its answer with
   the plugin's `alloc`, which the plugin frees after reading it, as ADR 0001 does for requests.
+  A call outside plugin memory is the exception: it can't be a buffer from `alloc`, and `free`
+  could trap on it, so the host answers Error without freeing it. The host checks this before
+  the size limit, so a call that is also too long isn't freed.
 - **`log`.** `achart-host`'s `HostServices` answers host calls for one plugin instance, so one
   node. It writes log lines to a `Logs`, which the app keeps a clone of and drains with `take`.
-  A `Logs` keeps its newest `MAX_LOG_LINES` (1000) lines and counts the ones it dropped. `log`
-  needs no permission and answers Done.
+  A `Logs` keeps its newest lines, at most `MAX_LOG_LINES` (1000) of them and `MAX_LOG_BYTES`
+  (1 MiB) of messages, and counts the ones it dropped. Lines alone would allow 1000 lines of
+  64 KiB, 64 MiB per node. A line longer than 1 MiB on its own is dropped whole. `log` needs no
+  permission and answers Done.
+- **Log text.** The app may print a line to a terminal or show it in a window, so `Logs`
+  replaces control characters (escape, carriage return, newline, NUL) and the bidi embedding,
+  override and isolate characters (U+202A to U+202E, U+2066 to U+2069) with U+FFFD. A plugin
+  can't move a terminal's cursor, overwrite earlier output or reverse the text after its line.
 - **The SDK.** `achart_sdk::host::log(level, message)` encodes the call, makes it and frees the
   answer. It returns nothing: a refused line has no one to tell. Natively, as in a plugin's own
   tests, it does nothing.
@@ -99,11 +108,11 @@ new call must say so in its manifest or ABI version.
 
 - **Typed errors.** Should the Error answer and a failed result carry a kind, such as denied or
   too large, beside the message? Options: a string only (today); `[2, kind, message]` with a
-  fixed list of kinds; or kinds per call. My pick: a fixed list, decided in #127 with the
+  fixed list of kinds; or kinds per call. Proposed: a fixed list, decided in #127 with the
   permission checks, since "denied" is the kind a plugin would act on.
 - **Logs in native tests.** `log` does nothing natively, so a plugin's native tests can't check
   what it logs. Options: leave it; print to stderr under `std`; or let `ComputePlugin` collect
-  the lines. My pick: let `ComputePlugin` collect them, once a plugin's tests need it.
-- **The caps.** 64 KiB a call and 1000 lines a node are guesses. They are constants in
-  `achart-host`, so an app can't change them yet. Options: keep them; or make them fields of
-  `HostServices`. My pick: keep them until an app needs others.
+  the lines. Proposed: let `ComputePlugin` collect them, once a plugin's tests need it.
+- **The caps.** 64 KiB a call, and 1000 lines and 1 MiB a node, are guesses. They are
+  constants in `achart-host`, so an app can't change them yet. Options: keep them; or make them
+  fields of `HostServices`. Proposed: keep them until an app needs others.
