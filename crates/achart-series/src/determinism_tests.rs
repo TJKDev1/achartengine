@@ -144,6 +144,14 @@ fn draw_hash(commands: &[Command]) -> u64 {
                     }
                 }
             }
+            Command::FillTriangles { color, triangles } => {
+                hash.bytes(&[4]);
+                hash.color(*color);
+                hash.len(triangles.len());
+                for &corner in triangles.iter().flatten() {
+                    hash.point(corner);
+                }
+            }
             Command::Segments { stroke, segments } => {
                 hash.bytes(&[1]);
                 hash.stroke(*stroke);
