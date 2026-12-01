@@ -186,7 +186,7 @@ pub enum RestartError {
     /// The factory built a node of the restarted set with other ports than it had, so its
     /// connections might not fit.
     OtherPorts {
-        /// The node.
+        /// The node built with other ports.
         node: NodeId,
     },
 }
@@ -220,8 +220,8 @@ pub enum ReplayError {
         /// The edit.
         edit: HostEdit,
     },
-    /// The factory built a node a recorded restart puts back with other ports than the node
-    /// had, so its connections might not fit. No node of the restart was put in place.
+    /// A recorded restart's factory built a node with other ports than the node it stands for,
+    /// so its connections might not fit. The restart put no node in place.
     OtherPorts {
         /// The edit.
         edit: HostEdit,

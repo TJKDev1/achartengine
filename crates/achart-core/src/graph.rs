@@ -355,8 +355,8 @@ impl Graph {
     /// outside the restarted set keep their records.
     ///
     /// The journal records it as one edit, and a replay restarts the same nodes from the
-    /// descriptions its graph holds. An [undo](Self::undo) takes it back as one step, by
-    /// restarting the same nodes again: what they held before can't come back.
+    /// descriptions its graph holds. An [undo](Self::undo) restarts the same nodes again, as
+    /// one step, since what they held before can't come back.
     ///
     /// # Errors
     ///
@@ -504,18 +504,17 @@ impl Graph {
     /// [`restart`](Self::restart) and for an undo or a replay of one. `node` is the node the
     /// restart started from.
     fn restart_with(&mut self, node: NodeId, set: Vec<Rebuild>, built: Vec<Built>) {
-        for (&(id, ..), new) in set.iter().zip(built) {
-            self.restart_slot(id, new);
+        for (rebuild, new) in set.iter().zip(built) {
+            self.restart_slot(rebuild.node, new);
         }
         // The restarted nodes have the descriptions and ports of the ones they replace, so
-        // restarting the same set again takes the restart back.
-        let rebuilds = set
-            .into_iter()
-            .map(|(_, description, signature)| (description, signature))
-            .collect();
+        // restarting the same set again is the undo.
         self.record(
             HostEdit::Restart { node },
-            vec![InverseEdit::Restart { node, rebuilds }],
+            vec![InverseEdit::Restart {
+                node,
+                rebuilds: set,
+            }],
         );
     }
 
@@ -556,7 +555,11 @@ impl Graph {
         set.into_iter()
             .map(|id| {
                 let (description, signature) = self.recipe(id)?;
-                Some((id, description, signature))
+                Some(Rebuild {
+                    node: id,
+                    description,
+                    signature,
+                })
             })
             .collect()
     }
@@ -1139,8 +1142,16 @@ impl Graph {
     }
 }
 
-/// A node a restart builds again: its id, its description, and the ports it declared.
-type Rebuild = (NodeId, NodeDescription, Signature);
+/// A node a restart builds again.
+#[derive(Debug)]
+struct Rebuild {
+    /// The node's id.
+    node: NodeId,
+    /// How to build it.
+    description: NodeDescription,
+    /// The ports it declared, which the node built for it has to declare too.
+    signature: Signature,
+}
 
 /// Builds a node for each entry of `set` with `build`, in order, and checks that each declares
 /// the ports the node it stands for did. Stops at the first that fails, before anything is put
@@ -1150,13 +1161,14 @@ fn build_restart(
     build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
 ) -> Result<Vec<Built>, RestartError> {
     set.iter()
-        .map(|(node, description, signature)| {
+        .map(|rebuild| {
+            let node = rebuild.node;
             let new =
-                build(description).map_err(|error| RestartError::Build { node: *node, error })?;
-            if new.has(signature) {
+                build(&rebuild.description).map_err(|error| RestartError::Build { node, error })?;
+            if new.has(&rebuild.signature) {
                 Ok(new)
             } else {
-                Err(RestartError::OtherPorts { node: *node })
+                Err(RestartError::OtherPorts { node })
             }
         })
         .collect()

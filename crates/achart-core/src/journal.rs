@@ -67,8 +67,8 @@ pub enum HostEdit {
         description: NodeDescription,
     },
     /// [`Graph::restart`](crate::Graph::restart) built `node` and every node downstream of it
-    /// again from their descriptions. A replay restarts the nodes downstream of `node` in its
-    /// own graph, which match the recorded ones.
+    /// again from their descriptions. A replay works out the nodes downstream of `node` from its
+    /// own graph, which has the recorded graph's wiring at that point.
     Restart {
         /// The node the restart started from.
         node: NodeId,

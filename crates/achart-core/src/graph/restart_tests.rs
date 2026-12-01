@@ -250,6 +250,9 @@ fn a_restart_that_cant_build_every_node_changes_nothing() {
     let all = [chain.feed, chain.first, chain.second, chain.other];
     for (case, fault, expected) in cases {
         let (mut graph, _) = switched_chain();
+        // Only the restart could be a step to undo.
+        graph.set_undo_limit(0);
+        graph.set_undo_limit(10);
         assert_eq!(
             graph.restart(chain.first, &mut faulty(1, fault)),
             Err(expected),
@@ -266,6 +269,7 @@ fn a_restart_that_cant_build_every_node_changes_nothing() {
             "{case}: first wasn't put in place"
         );
         assert!(graph.edits.is_empty(), "{case}: nothing journaled");
+        assert!(!graph.can_undo(), "{case}: nothing to undo");
     }
     let (mut graph, _) = switched_chain();
     assert_eq!(
@@ -274,38 +278,73 @@ fn a_restart_that_cant_build_every_node_changes_nothing() {
     );
 }
 
-#[test]
-fn undo_and_redo_restart_the_same_nodes_again() {
+/// `chain` after `first` is restarted and the graph has stepped, with the restart the only step
+/// to undo.
+fn restarted_chain() -> (Graph, Chain) {
     let (mut graph, chain) = switched_chain();
-    // Only the restart is a step to undo.
     graph.set_undo_limit(0);
     graph.set_undo_limit(10);
     graph.restart(chain.first, &mut nodes).unwrap();
     graph.step(Timestamp(30)).unwrap();
-    let restarted = [chain.first, chain.second];
-    let outputs = |graph: &Graph| -> Vec<bool> {
-        [chain.feed, chain.first, chain.second, chain.other]
-            .iter()
-            .map(|node| graph.output(node.output(0)).is_some())
-            .collect()
-    };
+    (graph, chain)
+}
+
+/// Whether each node of `chain` has a dataset on its output.
+fn outputs(graph: &Graph, chain: &Chain) -> Vec<bool> {
+    [chain.feed, chain.first, chain.second, chain.other]
+        .iter()
+        .map(|node| graph.output(node.output(0)).is_some())
+        .collect()
+}
+
+#[test]
+fn an_undo_that_cant_build_every_node_changes_nothing() {
+    let (mut graph, chain) = restarted_chain();
+    let outputs = |graph: &Graph| outputs(graph, &chain);
     assert_eq!(outputs(&graph), [true; 4], "ran again");
-    let undo = graph.undo(&mut faulty(0, Fault::Refuses));
-    assert_eq!(
-        undo,
-        Err(UndoError::Build {
-            edit: HostEdit::Restart { node: chain.first },
-            error: NodeError {
-                message: "out of memory".to_owned(),
-            },
-        }),
-        "a factory that fails"
-    );
-    assert_eq!(
-        outputs(&graph),
-        [true; 4],
-        "the failed undo changed nothing"
-    );
+    // The undo builds `first`, then `second`. Failing on either changes nothing, so an undo
+    // that put each node in place as it built it would fail the second cases.
+    let edit = HostEdit::Restart { node: chain.first };
+    let refused = |edit: &HostEdit| UndoError::Build {
+        edit: edit.clone(),
+        error: NodeError {
+            message: "out of memory".to_owned(),
+        },
+    };
+    let cases = [
+        ("the first refused", 0, Fault::Refuses, refused(&edit)),
+        ("the second refused", 1, Fault::Refuses, refused(&edit)),
+        (
+            "the first with other ports",
+            0,
+            Fault::BuildsOtherPorts,
+            UndoError::OtherPorts { edit: edit.clone() },
+        ),
+        (
+            "the second with other ports",
+            1,
+            Fault::BuildsOtherPorts,
+            UndoError::OtherPorts { edit: edit.clone() },
+        ),
+    ];
+    for (case, working, fault, expected) in cases {
+        assert_eq!(
+            graph.undo(&mut faulty(working, fault)),
+            Err(expected),
+            "{case}"
+        );
+        assert_eq!(outputs(&graph), [true; 4], "{case}: changed nothing");
+        assert!(graph.edits.is_empty(), "{case}: nothing journaled");
+        assert!(graph.can_undo(), "{case}: still a step to undo");
+    }
+}
+
+#[test]
+fn undo_and_redo_restart_the_same_nodes_again() {
+    let (mut graph, chain) = restarted_chain();
+    let restarted = [chain.first, chain.second];
+    let outputs = |graph: &Graph| outputs(graph, &chain);
+    assert_eq!(outputs(&graph), [true; 4], "ran again");
     assert_eq!(graph.undo(&mut nodes), Ok(true), "undo");
     assert_eq!(outputs(&graph), [true, false, false, true], "undone");
     assert!(!graph.can_undo(), "the restart was one step");

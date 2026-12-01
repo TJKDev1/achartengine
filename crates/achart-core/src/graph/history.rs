@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use super::wiring::{Built, Signature};
-use super::{Graph, NodeError, NodeId, UndoError};
+use super::{Graph, NodeError, NodeId, Rebuild, UndoError};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
 use crate::{InputPort, OutputPort};
@@ -190,7 +190,7 @@ pub(super) enum InverseEdit {
     /// every node downstream of it, by id.
     Restart {
         node: NodeId,
-        rebuilds: Vec<(NodeDescription, Signature)>,
+        rebuilds: Vec<Rebuild>,
     },
     /// [`HostEdit::Connect`].
     Connect { from: OutputPort, to: InputPort },
@@ -215,7 +215,7 @@ impl InverseEdit {
             } => vec![(description, signature)],
             Self::Restart { rebuilds, .. } => rebuilds
                 .iter()
-                .map(|(description, signature)| (description, signature))
+                .map(|rebuild| (&rebuild.description, &rebuild.signature))
                 .collect(),
             Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => Vec::new(),
         }
