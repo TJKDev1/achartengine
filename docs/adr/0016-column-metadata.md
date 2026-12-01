@@ -42,14 +42,25 @@ Option 2. `Column` has a `meta: ColumnMeta` of precision, unit and licence.
   `Forbidden`. Licences often allow one and not the other. DESIGN doesn't separate showing
   values from other uses, so there's no display rule. `Dataset::licence` forbids a use when any
   column does.
-- **Nodes can't lower a rule.** A plugin could drop a column's metadata, so the graph keeps, per
-  output, the rules of the datasets that fed it. Each run combines them with the inputs' rules,
-  so they only get stricter, and a reset sets them to the inputs' current rules, since it
-  rebuilds the output from them. `Graph::licence` combines these with the output's own columns.
-  Aligning onto a licensed feed's times forbids what the feed forbids, though no value comes
-  from it.
 
-Default metadata costs nothing: in the stable hash, a column with metadata other than the
+A node can build its output without its input's metadata, by mistake or on purpose, so the
+graph keeps one record per node of the licence rules of everything it has read. Before a node
+runs, the graph adds its inputs' rules to that record: each input's columns and the record of
+the node behind it. The same rules go at once to every node downstream, whether or not they
+run, since a node that sends nothing new may still hold the rows.
+
+The record never relaxes while the node lives: the graph can't see which rows a node keeps, so
+any rule that relaxed on a reset could be undone by a node that resets to rows it read before.
+Only replacing or removing the node clears it. `Graph::licence(port)` combines an output's own
+columns with its node's record. A sink has no outputs, so `Graph::read_licence(node)` gives the
+record, and the host checks it in the sink's host call (ADR 0014) rather than trusting the
+plugin to check.
+
+The record covers what reaches a node through its inputs. Rows a plugin brings in through
+`storage`, `read-graph` or the bus aren't counted; approving those permissions covers them
+(DESIGN §8).
+
+Default metadata leaves hashes and messages as they were: in the stable hash, a column with metadata other than the
 default sets bit `0x40` of the type tag and writes it after the validity bitmap, so the pinned
 hashes of other columns hold. In the ABI a column becomes `[name, type, values, validity, meta]`
 with meta `nil` for the default, or `[precision, unit, [export, redistribute]]`. `ABI_VERSION`
@@ -57,10 +68,11 @@ goes from 5 to 6.
 
 How the format grows:
 
-- A reader takes a licence rule of 0 as allowed and any other integer as forbidden, so a rule
-  value added later fails safe.
-- An unknown precision or unit tag, or a licence with more or fewer than two rules, is an error.
-  A new kind of precision, unit or rule needs a new `ABI_VERSION`.
+- An unknown precision or unit tag, a licence rule other than 0 or 1, or a licence with more or
+  fewer than two rules, is an error. A new kind of precision, unit or rule needs a new
+  `ABI_VERSION`. A plugin's manifest must name the host's exact `ABI_VERSION`, so a reader never
+  sees values from a later one, and decoding them leniently would be dead code. If minor ABI
+  versions come later (DESIGN §6.5), how lenient the whole format is gets decided then.
 - The enums have no `#[non_exhaustive]`. Before v0.1, adding a variant or a rule is a breaking
   API change, the same as the ABI bump it needs.
 
@@ -69,6 +81,10 @@ How the format grows:
 - Plugins built for ABI version 5 no longer load. They need a rebuild against the new SDK.
 - Every node that builds a column chooses its metadata. The built-in indicators take
   `derived()` from their input, and the transforms pass columns through.
-- Exports and sinks ask `Graph::licence` for a graph's output. `Dataset::licence` sees only the
-  columns, so it misses rules a node dropped.
-- The graph keeps two rules per output port; a dataset keeps none beyond its columns.
+- Exports ask `Graph::licence` for a graph's output, and the host asks `Graph::read_licence` for
+  a sink. `Dataset::licence` sees only the columns, so it misses rules a node dropped.
+- Aligning onto a licensed feed's times forbids what the feed forbids, though no value comes
+  from it.
+- Switching a chain from a licensed feed to a free one keeps every node downstream strict until
+  the host replaces it, which is how settings change anyway (ADR 0008). This fails safe.
+- The graph keeps two rules per node, and walks the nodes downstream when one gets stricter.

@@ -111,7 +111,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
   - Each column has **metadata** (`ColumnMeta`, [ADR 0016](adr/0016-column-metadata.md)) that says how to show its values and what may be done with them: a precision, a unit, and a licence. The default shows values as they come and allows every use, so a column built without metadata has it. Locale formatting (#126) reads the metadata and adds the separators.
   - The precision is as many decimals as needed, a fixed number, or a step such as a price's tick size of 0.25. Only `f64` and `i64` columns take one other than the first. A step must be finite and above 0, and whole on an `i64` column.
   - The unit is none, percent, or a label such as `USD`. A percent column holds percentages, so 50.0 shows as 50% and nothing multiplies the values.
-  - The licence has a rule for each use, `Allowed` or `Forbidden`: **export** (saving the values on the user's machine, to a file or the clipboard) and **redistribute** (sending them outside the app: a webhook, a network sink or a share). Market data licences often allow showing a feed and forbid one or both of these. `Dataset::licence` forbids a use if any column forbids it. The graph also keeps, for each output, the rules of the datasets that fed it, and `Graph::licence` combines both, so no node can lower a rule (§8). Exports and sinks check `Graph::licence` for their use before they write a dataset (#152).
+  - The licence has a rule for each use, `Allowed` or `Forbidden`: **export** (saving the values on the user's machine, to a file or the clipboard) and **redistribute** (sending them outside the app: a webhook, a network sink or a share). Market data licences often allow showing a feed and forbid one or both of these. `Dataset::licence` forbids a use if any column forbids it. The graph also records, for each node, the rules of everything it has read, and marks every node downstream at once when that gets stricter, whether or not they run. The record never relaxes while the node lives, since the graph can't see which rows a node keeps; only replacing or removing the node clears it. `Graph::licence` combines an output's columns with its node's record (§8). Exports check `Graph::licence` for their use; a sink has no outputs, so the host checks `Graph::read_licence` in the sink's host call (#152).
   - Metadata lives on the column, and schemas have none, because a port's schema is fixed when the node is added (§6.2) and a tick size comes with the data. It counts for a dataset's equality and its hash, and crosses the ABI with the column. Only a reset can change it: an append or revise whose columns have other metadata is an error.
   - A column worked out from another keeps its unit and licence, and its precision unless that is a step, which a sum or average would leave (`ColumnMeta::derived`). The built-in transforms do this: a resample keeps each column's metadata, an alignment keeps the taken columns' metadata, and an SMA, an EMA or a volume profile keeps what `derived` keeps. A source sets the metadata from what it knows of the feed; the bundled CSV and random-walk sources leave the default.
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
@@ -209,7 +209,7 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `notify`: OS notifications and sounds.
 - `clipboard`, `files: pick` (a file chosen by the user through a dialog).
 
-A plugin can't lower a data licence's rules either: the graph combines the rules of every dataset that fed a node with those of its outputs (§5), so an output built without its input's metadata is still forbidden where the input is.
+The graph records the licence rules of everything a node has read, and `Graph::licence` counts them, so an output built without its input's metadata is still forbidden where the input is (§5). It doesn't see rows a plugin brings in another way: through `storage`, `read-graph` or the bus. Approving those permissions covers that data.
 
 Every plugin also gets fuel/time limits per call and memory caps, so a broken plugin can't freeze the app. The runtime backend enforces them. Fuel counts, and so the point where a plugin is stopped, differ between backends ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 
@@ -225,7 +225,7 @@ Everything the architecture must make possible. → names the role or core featu
 - Symbol search and instrument metadata (tick/lot size, multipliers, options chains, futures rollover) → `service`
 - Market calendars: sessions, holidays, half-days, timezones → `service` + session-time scale
 - Local cache, history backfill, gap fill, live/history merge → core + `source`
-- Data licensing flags (no redistribution or export) → column metadata, a rule for each, which the graph passes downstream (§5, §8)
+- Data licensing flags (no redistribution or export) → column metadata, a rule for each, which the graph records for every node that reads them (§5, §8)
 
 **Transforms**
 - Resampling, tick→bar, Heikin-Ashi, Renko, range, Kagi
