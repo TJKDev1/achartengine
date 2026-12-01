@@ -1,6 +1,6 @@
 //! Reading a dataset for a series: its time key, its `f64` columns and the rows in view.
 
-use achart_core::{ColumnValues, Dataset, Timestamp};
+use achart_core::{ColumnValues, Dataset, StrValues, Timestamp};
 use achart_view::TimeScale;
 use alloc::string::String;
 use core::ops::Range;
@@ -32,6 +32,23 @@ pub(crate) fn f64_column<'a>(dataset: &'a Dataset, name: &str) -> Result<&'a [f6
             | ColumnValues::Bool(_),
         )
         | None => Err(SeriesError::MissingColumn(String::from(name))),
+    }
+}
+
+/// The string column of `dataset` called `name`.
+pub(crate) fn str_column<'a>(
+    dataset: &'a Dataset,
+    name: &str,
+) -> Result<&'a StrValues, SeriesError> {
+    match dataset.column(name).map(|column| &column.values) {
+        Some(ColumnValues::Str(values)) => Ok(values),
+        Some(
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Timestamp(_)
+            | ColumnValues::Bool(_),
+        )
+        | None => Err(SeriesError::MissingStrColumn(String::from(name))),
     }
 }
 

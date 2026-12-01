@@ -9,6 +9,9 @@
 //! on a linear or a log scale. They draw only the rows in the time scale's domain and one row
 //! past each end.
 //!
+//! [`markers()`] draws an event dataset, such as signals or earnings dates, as triangles above
+//! or below the bars of another dataset, with optional labels.
+//!
 //! [`volume_profile()`] draws a dataset keyed by price instead of time: one bar per row of
 //! prices, placed by a [`ValueScale`] for price and a [`LinearScale`] for volume.
 //!
@@ -31,6 +34,7 @@ mod baseline;
 mod candles;
 mod histogram;
 mod line;
+mod markers;
 mod ohlc;
 mod profile;
 mod rows;
@@ -40,6 +44,7 @@ pub use baseline::{BaselineStyle, baseline};
 pub use candles::{CandleStyle, candles};
 pub use histogram::{HistogramColors, HistogramStyle, histogram};
 pub use line::line;
+pub use markers::{MarkerStyle, markers};
 pub use ohlc::{OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, volume_profile};
 
@@ -70,6 +75,8 @@ pub enum SeriesError {
     NoTimeKey,
     /// The dataset has no `f64` column with this name.
     MissingColumn(String),
+    /// The dataset has no string column with this name.
+    MissingStrColumn(String),
 }
 
 impl fmt::Display for SeriesError {
@@ -77,6 +84,7 @@ impl fmt::Display for SeriesError {
         match self {
             Self::NoTimeKey => write!(f, "the dataset isn't keyed by time"),
             Self::MissingColumn(name) => write!(f, "the dataset has no f64 column `{name}`"),
+            Self::MissingStrColumn(name) => write!(f, "the dataset has no string column `{name}`"),
         }
     }
 }
@@ -101,6 +109,10 @@ mod tests {
             (
                 SeriesError::MissingColumn(String::from("close")),
                 "the dataset has no f64 column `close`",
+            ),
+            (
+                SeriesError::MissingStrColumn(String::from("text")),
+                "the dataset has no string column `text`",
             ),
         ];
         for (error, message) in cases {
