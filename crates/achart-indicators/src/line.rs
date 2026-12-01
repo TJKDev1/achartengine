@@ -1,8 +1,11 @@
 //! The schemas and datasets both indicators share. Each reads one `f64` column of a time-keyed
 //! input and writes one value per time.
+//!
+//! Both indicators read a missing input row as having no value, and leave an output row missing
+//! when they have no value for it (ADR 0015).
 
 use achart_core::{
-    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema, Timestamp,
+    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema, Timestamp, Validity,
 };
 use alloc::format;
 use alloc::string::String;
@@ -27,7 +30,7 @@ pub(crate) fn output_schema(name: &str) -> Schema {
     }
 }
 
-/// The time key and the `f64` column called `column` of `input`.
+/// The time key and the `f64` column called `name` of `input`.
 ///
 /// # Errors
 ///
@@ -35,22 +38,48 @@ pub(crate) fn output_schema(name: &str) -> Schema {
 /// against [`input_schema`] when it is connected.
 pub(crate) fn time_and_values<'a>(
     input: &'a Dataset,
-    column: &str,
-) -> Result<(&'a [Timestamp], &'a [f64]), NodeError> {
+    name: &str,
+) -> Result<(&'a [Timestamp], InputValues<'a>), NodeError> {
     let Some(ColumnValues::Timestamp(times)) = input.key().map(|key| &key.values) else {
         return Err(NodeError {
             message: String::from("the input has no time key"),
         });
     };
-    let Some(ColumnValues::F64(values)) = input.column(column).map(|c| &c.values) else {
+    let Some((column, ColumnValues::F64(values))) = input.column(name).map(|c| (c, &c.values))
+    else {
         return Err(NodeError {
-            message: format!("the input has no f64 column `{column}`"),
+            message: format!("the input has no f64 column `{name}`"),
         });
     };
-    Ok((times, values))
+    Ok((times, InputValues { column, values }))
 }
 
-/// A dataset of [`output_schema`] with the values in a column called `name`.
+/// The `f64` column an indicator reads, which gives no value for a missing row instead of its
+/// placeholder.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InputValues<'a> {
+    column: &'a Column,
+    values: &'a [f64],
+}
+
+impl InputValues<'_> {
+    /// Number of rows.
+    pub(crate) fn len(self) -> usize {
+        self.values.len()
+    }
+
+    /// The value of `row`, or `None` if the row is missing or past the last row.
+    pub(crate) fn get(self, row: usize) -> Option<f64> {
+        let value = *self.values.get(row)?;
+        self.column.is_valid(row).then_some(value)
+    }
+}
+
+/// A dataset of [`output_schema`] with the values in a column called `name`, missing where a
+/// value is `None`.
+///
+/// A missing row stores 0 as its placeholder. NaN would make the output unequal to itself,
+/// because `==` on datasets compares placeholders too (ADR 0015) and NaN never equals NaN.
 ///
 /// # Errors
 ///
@@ -59,12 +88,14 @@ pub(crate) fn time_and_values<'a>(
 pub(crate) fn output(
     name: &str,
     times: &[Timestamp],
-    values: &[f64],
+    values: &[Option<f64>],
 ) -> Result<Dataset, NodeError> {
+    let placeholders = values.iter().map(|value| value.unwrap_or(0.0));
+    let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Dataset::new(
         vec![
             Column::new("time", ColumnValues::Timestamp(times.to_vec())),
-            Column::new(name, ColumnValues::F64(values.to_vec())),
+            Column::with_validity(name, ColumnValues::F64(placeholders.collect()), validity),
         ],
         Some("time"),
     )
