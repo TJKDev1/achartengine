@@ -1,11 +1,11 @@
 //! The candlestick series: a body from open to close and a wick from high to low for each bar.
 
-use achart_core::{Dataset, Timestamp};
+use achart_core::Dataset;
 use achart_draw::{Color, Command, Point, Rect, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{f64_column, time_key, to_f32, visible};
+use crate::rows::{Ohlc, bar_width, to_f32, visible};
 use crate::{SeriesError, ValueScale};
 
 /// How candles look.
@@ -59,23 +59,11 @@ pub fn candles(
     y: &impl ValueScale,
     style: CandleStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let times = time_key(bars)?;
-    let [opens, highs, lows, closes] =
-        ["open", "high", "low", "close"].map(|name| f64_column(bars, name));
-    let (opens, highs, lows, closes) = (opens?, highs?, lows?, closes?);
-    let bar_at = |row| {
-        let ohlc = [opens, highs, lows, closes].map(|prices| prices.get(row).copied());
-        let [Some(open), Some(high), Some(low), Some(close)] = ohlc else {
-            return None;
-        };
-        Some((*times.get(row)?, [open, high, low, close]))
-    };
-
-    let rows = visible(times, x);
-    let gap = spacing(times.iter().take(rows.end).skip(rows.start), x);
-    let body_width = (gap * style.body_fraction.clamp(0.0, 1.0)).max(1.0);
+    let prices = Ohlc::read(bars)?;
+    let rows = visible(prices.times, x);
+    let body_width = bar_width(prices.times, rows.clone(), x, style.body_fraction);
     let (mut up, mut down) = (CandleGroup::default(), CandleGroup::default());
-    for (time, ohlc) in rows.filter_map(bar_at) {
+    for (time, ohlc) in rows.filter_map(|row| prices.at(row)) {
         let center = to_f32(x.pixel_of(time));
         let pixels = ohlc.map(|price| to_f32(y.pixel_of(price)));
         if !center.is_finite() || !pixels.iter().all(|pixel| pixel.is_finite()) {
@@ -129,18 +117,6 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
         }
     }
     commands
-}
-
-/// The smallest distance in pixels between neighbouring bars in `times`, ignoring bars that
-/// share a time. With fewer than two distinct times it is the width of the whole scale.
-fn spacing<'a>(times: impl Iterator<Item = &'a Timestamp> + Clone, x: &TimeScale) -> f32 {
-    times
-        .clone()
-        .zip(times.skip(1))
-        .filter(|(a, b)| a != b)
-        .map(|(&a, &b)| to_f32((x.pixel_of(b) - x.pixel_of(a)).abs()))
-        .reduce(f32::min)
-        .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
 }
 
 #[cfg(test)]

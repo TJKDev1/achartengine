@@ -1,10 +1,13 @@
 //! First-party series of AChartEngine (DESIGN §10, T4 and T5).
 //!
 //! A series turns a dataset into draw commands, given the scales from `achart-view` that place its
-//! rows on screen. [`candles()`] draws bars as candlesticks and [`line()`] draws one column as a
-//! line. Both take a time-keyed dataset, a [`TimeScale`](achart_view::TimeScale) for x, and a
-//! [`ValueScale`] for y, so prices can be on a linear or a log scale. They draw only the rows in
-//! the time scale's domain and one row past each end.
+//! rows on screen. [`candles()`] draws bars as candlesticks and [`ohlc_bars()`] as OHLC bars.
+//! [`line()`] draws one column as a line, [`area()`] fills between that line and a base value,
+//! [`baseline()`] fills it in one colour above the base and another under it, and
+//! [`histogram()`] draws the column as bars from a base value. Each takes a time-keyed dataset,
+//! a [`TimeScale`](achart_view::TimeScale) for x, and a [`ValueScale`] for y, so prices can be
+//! on a linear or a log scale. They draw only the rows in the time scale's domain and one row
+//! past each end.
 //!
 //! [`volume_profile()`] draws a dataset keyed by price instead of time: one bar per row of
 //! prices, placed by a [`ValueScale`] for price and a [`LinearScale`] for volume.
@@ -23,13 +26,21 @@ use achart_view::{LinearScale, LogScale};
 use alloc::string::String;
 use core::fmt;
 
+mod area;
+mod baseline;
 mod candles;
+mod histogram;
 mod line;
+mod ohlc;
 mod profile;
 mod rows;
 
+pub use area::{AreaStyle, area};
+pub use baseline::{BaselineStyle, baseline};
 pub use candles::{CandleStyle, candles};
+pub use histogram::{HistogramColors, HistogramStyle, histogram};
 pub use line::line;
+pub use ohlc::{OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, volume_profile};
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.

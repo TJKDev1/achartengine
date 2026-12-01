@@ -25,55 +25,68 @@ pub fn line(
     y: &impl ValueScale,
     stroke: Stroke,
 ) -> Result<Vec<Command>, SeriesError> {
+    Ok(polylines(&runs(dataset, column, x, y)?, stroke))
+}
+
+/// A point of a line and the value it was placed from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LinePoint {
+    pub(crate) point: Point,
+    pub(crate) value: f64,
+}
+
+/// The rows of `column` in view, placed by `x` and `y`, split into runs wherever a value's pixel
+/// position is NaN or infinite. Every run has at least one point.
+pub(crate) fn runs(
+    dataset: &Dataset,
+    column: &str,
+    x: &TimeScale,
+    y: &impl ValueScale,
+) -> Result<Vec<Vec<LinePoint>>, SeriesError> {
     let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
     let rows = visible(times, x);
-    let mut commands = Vec::new();
+    let mut runs = Vec::new();
     let mut run = Vec::new();
     for (&time, &value) in times.iter().zip(values).take(rows.end).skip(rows.start) {
         let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
         if point.x.is_finite() && point.y.is_finite() {
-            run.push(point);
-        } else {
-            end_run(&mut commands, &mut run, stroke);
+            run.push(LinePoint { point, value });
+        } else if !run.is_empty() {
+            runs.push(core::mem::take(&mut run));
         }
     }
-    end_run(&mut commands, &mut run, stroke);
-    Ok(commands)
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    Ok(runs)
 }
 
-/// Adds `run` to `commands` as a polyline if it has at least two points, and empties it.
-fn end_run(commands: &mut Vec<Command>, run: &mut Vec<Point>, stroke: Stroke) {
-    let points = core::mem::take(run);
-    if points.len() >= 2 {
-        commands.push(Command::Polyline { stroke, points });
-    }
+/// One polyline per run of `runs` that has at least two points.
+pub(crate) fn polylines(runs: &[Vec<LinePoint>], stroke: Stroke) -> Vec<Command> {
+    runs.iter()
+        .filter(|run| run.len() >= 2)
+        .map(|run| Command::Polyline {
+            stroke,
+            points: run.iter().map(|point| point.point).collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::line;
     use crate::SeriesError;
-    use crate::test_support::{bars, price_scale, time_scale};
+    use crate::test_support::{closes, price_scale, time_scale};
     use achart_draw::{Color, Command, Point, Stroke};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
-    use alloc::vec::Vec;
 
     const STYLE: Stroke = Stroke {
         color: Color::rgb(0, 0, 255),
         width: 2.0,
     };
-
-    /// Bars whose closes are `closes`, at times 1, 2, 3 and so on.
-    fn closes(closes: &[f64]) -> achart_core::Dataset {
-        let rows: Vec<(i64, [f64; 4])> = (1..)
-            .zip(closes)
-            .map(|(t, &close)| (t, [close; 4]))
-            .collect();
-        bars(&rows)
-    }
 
     fn polyline(points: &[(f32, f32)]) -> Command {
         Command::Polyline {

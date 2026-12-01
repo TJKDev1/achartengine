@@ -3,6 +3,9 @@ pub enum achart_draw::Command
 pub achart_draw::Command::FillRects
 pub achart_draw::Command::FillRects::color: achart_draw::Color
 pub achart_draw::Command::FillRects::rects: alloc::vec::Vec<achart_draw::Rect>
+pub achart_draw::Command::FillTriangles
+pub achart_draw::Command::FillTriangles::color: achart_draw::Color
+pub achart_draw::Command::FillTriangles::triangles: alloc::vec::Vec<[achart_draw::Point; 3]>
 pub achart_draw::Command::Polyline
 pub achart_draw::Command::Polyline::points: alloc::vec::Vec<achart_draw::Point>
 pub achart_draw::Command::Polyline::stroke: achart_draw::Stroke

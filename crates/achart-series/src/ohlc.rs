@@ -1,0 +1,275 @@
+//! The OHLC bar series: a line from high to low for each bar, with a tick to the left at the
+//! open and a tick to the right at the close.
+
+use achart_core::Dataset;
+use achart_draw::{Color, Command, Point, Stroke};
+use achart_view::TimeScale;
+use alloc::vec::Vec;
+
+use crate::rows::{Ohlc, bar_width, to_f32, visible};
+use crate::{SeriesError, ValueScale};
+
+/// How OHLC bars look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OhlcStyle {
+    /// The colour of bars that close at or above their open.
+    pub up: Color,
+    /// The colour of bars that close below their open.
+    pub down: Color,
+    /// How much of the space between neighbouring bars the open and close ticks span together,
+    /// from 0 to 1.
+    pub tick_fraction: f32,
+    /// The width of the lines, in pixels.
+    pub line_width: f32,
+}
+
+impl Default for OhlcStyle {
+    /// The colours of [`CandleStyle::default`](crate::CandleStyle::default), with ticks that
+    /// span 70% of the space between bars and 1-pixel lines.
+    fn default() -> Self {
+        Self {
+            up: Color::rgb(38, 166, 154),
+            down: Color::rgb(239, 83, 80),
+            tick_fraction: 0.7,
+            line_width: 1.0,
+        }
+    }
+}
+
+/// Draws the bars of `bars` as OHLC bars.
+///
+/// `bars` needs a time key and `f64` columns called `open`, `high`, `low` and `close`. Each bar
+/// is three segments: high to low at the bar's time, the open tick ending there from the left,
+/// and the close tick starting there to the right. The two ticks together span
+/// `style.tick_fraction` of the smallest gap between neighbouring bars, and at least one pixel,
+/// as candle bodies do. A bar is left out when a price, or the pixel a scale gives it, is NaN or
+/// infinite.
+///
+/// The up bars come first as one [`Command::Segments`], then the down bars as another. An empty
+/// one is left out.
+///
+/// # Errors
+///
+/// [`SeriesError::NoTimeKey`] or [`SeriesError::MissingColumn`] when `bars` lacks the key or a
+/// price column.
+pub fn ohlc_bars(
+    bars: &Dataset,
+    x: &TimeScale,
+    y: &impl ValueScale,
+    style: OhlcStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    let prices = Ohlc::read(bars)?;
+    let rows = visible(prices.times, x);
+    let tick = bar_width(prices.times, rows.clone(), x, style.tick_fraction) / 2.0;
+    let (mut up, mut down) = (Vec::new(), Vec::new());
+    for (time, ohlc) in rows.filter_map(|row| prices.at(row)) {
+        let center = to_f32(x.pixel_of(time));
+        let [open_y, high_y, low_y, close_y] = ohlc.map(|price| to_f32(y.pixel_of(price)));
+        if ![center, open_y, high_y, low_y, close_y]
+            .iter()
+            .all(|pixel| pixel.is_finite())
+        {
+            continue;
+        }
+        let [open, _, _, close] = ohlc;
+        let segments = if close >= open { &mut up } else { &mut down };
+        segments.extend([
+            [Point::new(center, high_y), Point::new(center, low_y)],
+            [
+                Point::new(center - tick, open_y),
+                Point::new(center, open_y),
+            ],
+            [
+                Point::new(center, close_y),
+                Point::new(center + tick, close_y),
+            ],
+        ]);
+    }
+    let commands = [(up, style.up), (down, style.down)]
+        .into_iter()
+        .filter(|(segments, _)| !segments.is_empty())
+        .map(|(segments, color)| Command::Segments {
+            stroke: Stroke {
+                color,
+                width: style.line_width,
+            },
+            segments,
+        });
+    Ok(commands.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OhlcStyle, ohlc_bars};
+    use crate::SeriesError;
+    use crate::test_support::{bars, price_scale, time_scale};
+    use achart_core::Dataset;
+    use achart_draw::{Color, Command, Point, Stroke};
+    use achart_view::{LogScale, Span};
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    const STYLE: OhlcStyle = OhlcStyle {
+        up: Color::rgb(0, 255, 0),
+        down: Color::rgb(255, 0, 0),
+        tick_fraction: 0.5,
+        line_width: 2.0,
+    };
+
+    fn segments(color: Color, segments: &[[(f32, f32); 2]]) -> Command {
+        Command::Segments {
+            stroke: Stroke { color, width: 2.0 },
+            segments: segments
+                .iter()
+                .map(|[a, b]| [Point::new(a.0, a.1), Point::new(b.0, b.1)])
+                .collect(),
+        }
+    }
+
+    /// The x of each bar's high-to-low line in the first command.
+    fn first_centers(drawn: &[Command]) -> Vec<f32> {
+        match drawn.first() {
+            Some(Command::Segments { segments, .. }) => {
+                segments.iter().step_by(3).map(|[top, _]| top.x).collect()
+            }
+            other => panic!("expected segments first, got {other:?}"),
+        }
+    }
+
+    /// How far the open tick of the first bar reaches left of the bar.
+    fn first_tick(drawn: &[Command]) -> Option<f32> {
+        match drawn.first() {
+            Some(Command::Segments { segments, .. }) => {
+                segments.get(1).map(|[from, to]| to.x - from.x)
+            }
+            other => panic!("expected segments first, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn up_and_down_bars() {
+        // Bars 10 pixels apart, so each tick is 2.5 long. Prices map to 100 minus the price.
+        let bars = bars(&[(1, [40.0, 60.0, 30.0, 50.0]), (2, [50.0, 55.0, 20.0, 25.0])]);
+        let drawn = ohlc_bars(&bars, &time_scale(0, 10, 0.0, 100.0), &price_scale(), STYLE);
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                segments(
+                    STYLE.up,
+                    &[
+                        [(10.0, 40.0), (10.0, 70.0)],
+                        [(7.5, 60.0), (10.0, 60.0)],
+                        [(10.0, 50.0), (12.5, 50.0)],
+                    ]
+                ),
+                segments(
+                    STYLE.down,
+                    &[
+                        [(20.0, 45.0), (20.0, 80.0)],
+                        [(17.5, 50.0), (20.0, 50.0)],
+                        [(20.0, 75.0), (22.5, 75.0)],
+                    ]
+                ),
+            ]),
+            "one up bar and one down bar"
+        );
+    }
+
+    #[test]
+    fn a_bar_that_closes_at_its_open_is_up() {
+        let bars = bars(&[(1, [50.0, 60.0, 40.0, 50.0])]);
+        let drawn =
+            ohlc_bars(&bars, &time_scale(0, 10, 0.0, 100.0), &price_scale(), STYLE).unwrap();
+        assert!(
+            matches!(drawn.as_slice(), [Command::Segments { stroke, .. }] if stroke.color == STYLE.up),
+            "one up command: {drawn:?}"
+        );
+    }
+
+    #[test]
+    fn ticks_follow_the_spacing_and_the_fraction() {
+        let flat = |time| (time, [1.0; 4]);
+        let x = time_scale(0, 10, 0.0, 100.0);
+        let ticks = [0.5, 3.0, -1.0].map(|tick_fraction| {
+            let style = OhlcStyle {
+                tick_fraction,
+                ..STYLE
+            };
+            let drawn = ohlc_bars(&bars(&[flat(1), flat(2)]), &x, &price_scale(), style).unwrap();
+            first_tick(&drawn)
+        });
+        assert_eq!(
+            ticks,
+            [Some(2.5), Some(5.0), Some(0.5)],
+            "half of 0.5 times 10 pixels, 3 clamped to 1, and -1 to the 1-pixel minimum"
+        );
+        let lone = ohlc_bars(
+            &bars(&[flat(5)]),
+            &time_scale(0, 10, 20.0, 120.0),
+            &price_scale(),
+            STYLE,
+        )
+        .unwrap();
+        assert_eq!(
+            first_tick(&lone),
+            Some(25.0),
+            "a lone bar spaces by the 100-pixel scale"
+        );
+    }
+
+    #[test]
+    fn only_bars_in_view_and_with_finite_prices_are_drawn() {
+        let flat = |time| (time, [10.0; 4]);
+        let bars = bars(&[
+            flat(1),
+            flat(2),
+            (3, [10.0, 10.0, f64::NAN, 10.0]),
+            (4, [10.0, 10.0, 10.0, f64::NEG_INFINITY]),
+            flat(5),
+            flat(6),
+            flat(7),
+        ]);
+        let drawn = ohlc_bars(&bars, &time_scale(3, 5, 0.0, 20.0), &price_scale(), STYLE).unwrap();
+        assert_eq!(
+            first_centers(&drawn),
+            [-10.0, 20.0, 30.0],
+            "bars 2, 5 and 6: one each side of the view, without the NaN and infinite ones"
+        );
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let on_log = ohlc_bars(
+            &bars_with_low(0.0),
+            &time_scale(0, 10, 0.0, 100.0),
+            &log,
+            STYLE,
+        )
+        .unwrap();
+        assert_eq!(
+            first_centers(&on_log),
+            [20.0],
+            "the bar with a low of 0 has no log pixel"
+        );
+    }
+
+    /// Two bars, the first with a low of `low`.
+    fn bars_with_low(low: f64) -> Dataset {
+        bars(&[(1, [10.0, 20.0, low, 15.0]), (2, [10.0, 20.0, 5.0, 15.0])])
+    }
+
+    #[test]
+    fn missing_columns_are_errors() {
+        let mut columns = bars(&[(1, [1.0; 4])]).columns().to_vec();
+        columns.retain(|column| column.name != "open");
+        let without_open = Dataset::new(columns, Some("time")).unwrap();
+        assert_eq!(
+            ohlc_bars(
+                &without_open,
+                &time_scale(0, 1, 0.0, 1.0),
+                &price_scale(),
+                STYLE
+            ),
+            Err(SeriesError::MissingColumn(String::from("open"))),
+            "no open column"
+        );
+    }
+}

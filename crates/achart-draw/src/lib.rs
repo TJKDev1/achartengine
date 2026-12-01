@@ -4,8 +4,8 @@
 //! [`Command`]s, and every frontend draws exactly these. Positions are in pixels from the top
 //! left of the surface, with y growing downward.
 //!
-//! These are the primitives candles and lines need. Circles, images, clips, transforms and
-//! layer groups from DESIGN §4.2 get added when something draws them.
+//! These are the primitives the series need. Circles, general paths, images, clips, transforms
+//! and layer groups from DESIGN §4.2 get added when something draws them.
 //!
 //! Positions are `f32`, which GPUs take directly and which resolves a pixel position to well
 //! under a hundredth of a pixel on any screen. The scales work in `f64`, and the series round
@@ -34,6 +34,14 @@ pub enum Command {
         color: Color,
         /// The rectangles to fill.
         rects: Vec<Rect>,
+    },
+    /// Fills each triangle with `color`. Series build filled areas, such as the space under a
+    /// line, out of triangles, and a frontend hands them to the GPU as they are.
+    FillTriangles {
+        /// The fill colour.
+        color: Color,
+        /// The corners of each triangle, in either winding order.
+        triangles: Vec<[Point; 3]>,
     },
     /// Strokes each segment, a straight line from its first point to its second.
     Segments {

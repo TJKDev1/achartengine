@@ -63,7 +63,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 ### 4.2 Draw commands (`achart-draw`)
 A small, stable set of retained primitives:
-- path / polyline / rect / circle
+- path / polyline / rect / circle / triangles. Filled areas, such as the space under a line, are triangles the series build, which a frontend draws as they are. A general path that the frontend triangulates can come later, when something needs curves or shapes a series can't split up itself.
 - **text**: the host does shaping and font handling, so plugins never ship fonts
 - image
 - clip / transform / layer groups
