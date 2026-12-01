@@ -108,8 +108,12 @@ impl Viewport {
         let anchor_nanos = i128::from(anchor.0);
         let before = scaled(anchor_nanos - i128::from(self.start.0), factor);
         let after = scaled(i128::from(self.end.0) - anchor_nanos, factor);
-        let start = (anchor_nanos - before).clamp(i128::from(i64::MIN), i128::from(i64::MAX) - 1);
-        let end = (anchor_nanos + after).clamp(start + 1, i128::from(i64::MAX));
+        let start = anchor_nanos
+            .saturating_sub(before)
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX) - 1);
+        let end = anchor_nanos
+            .saturating_add(after)
+            .clamp(start + 1, i128::from(i64::MAX));
         self.start = to_timestamp(start);
         self.end = to_timestamp(end);
         Ok(())
@@ -169,8 +173,8 @@ fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
     Some(Span::new(low - margin, high + margin))
 }
 
-/// `nanos` times `factor`, rounded to the nearest nanosecond. The cast saturates, and every
-/// caller clamps the result to the `Timestamp` range.
+/// `nanos` times `factor`, rounded to the nearest nanosecond. The cast saturates at the `i128`
+/// limits, so callers add the result with saturating arithmetic before clamping it.
 #[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -284,6 +288,13 @@ mod tests {
                 0,
                 (i64::MIN, i64::MAX),
                 "never wider than every time",
+            ),
+            (
+                (0, 10),
+                f64::MAX,
+                5,
+                (i64::MIN, i64::MAX),
+                "a factor past i128's range still gives every time",
             ),
             (
                 (i64::MAX - 10, i64::MAX),
