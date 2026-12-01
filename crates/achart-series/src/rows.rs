@@ -1,6 +1,6 @@
 //! Reading a dataset for a series: its time key, its `f64` columns and the rows in view.
 
-use achart_core::{Column, ColumnValues, Dataset, Timestamp};
+use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
 use achart_view::TimeScale;
 use alloc::string::String;
 use core::ops::Range;
@@ -37,6 +37,42 @@ pub(crate) fn f64_column<'a>(
             | ColumnValues::Bool(_),
         ))
         | None => Err(SeriesError::MissingColumn(String::from(name))),
+    }
+}
+
+/// The string column of `dataset` called `name`.
+pub(crate) fn str_column<'a>(
+    dataset: &'a Dataset,
+    name: &str,
+) -> Result<StrColumn<'a>, SeriesError> {
+    let column = dataset.column(name);
+    match column.map(|column| (column, &column.values)) {
+        Some((column, ColumnValues::Str(values))) => Ok(StrColumn { column, values }),
+        Some((
+            _,
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Timestamp(_)
+            | ColumnValues::Bool(_),
+        ))
+        | None => Err(SeriesError::MissingStrColumn(String::from(name))),
+    }
+}
+
+/// A string column that reads a missing row as no string.
+#[derive(Clone, Copy)]
+pub(crate) struct StrColumn<'a> {
+    column: &'a Column,
+    values: &'a StrValues,
+}
+
+impl<'a> StrColumn<'a> {
+    /// The string in `row`, or `None` if the row has none or is past the last row.
+    pub(crate) fn get(self, row: usize) -> Option<&'a str> {
+        self.column
+            .is_valid(row)
+            .then(|| self.values.get(row))
+            .flatten()
     }
 }
 

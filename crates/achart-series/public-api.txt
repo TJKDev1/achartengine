@@ -26,6 +26,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_series::HistogramColors
 impl core::panic::unwind_safe::UnwindSafe for achart_series::HistogramColors
 pub enum achart_series::SeriesError
 pub achart_series::SeriesError::MissingColumn(alloc::string::String)
+pub achart_series::SeriesError::MissingStrColumn(alloc::string::String)
 pub achart_series::SeriesError::NoTimeKey
 impl core::clone::Clone for achart_series::SeriesError
 pub fn achart_series::SeriesError::clone(&self) -> Self
@@ -141,6 +142,31 @@ impl core::marker::Unpin for achart_series::HistogramStyle
 impl core::marker::UnsafeUnpin for achart_series::HistogramStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::HistogramStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::HistogramStyle
+pub struct achart_series::MarkerStyle
+pub achart_series::MarkerStyle::above: achart_draw::Color
+pub achart_series::MarkerStyle::below: achart_draw::Color
+pub achart_series::MarkerStyle::gap: f32
+pub achart_series::MarkerStyle::size: f32
+pub achart_series::MarkerStyle::text_size: f32
+impl core::clone::Clone for achart_series::MarkerStyle
+pub fn achart_series::MarkerStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::MarkerStyle
+pub fn achart_series::MarkerStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::MarkerStyle
+pub fn achart_series::MarkerStyle::default() -> Self
+impl core::fmt::Debug for achart_series::MarkerStyle
+pub fn achart_series::MarkerStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::MarkerStyle
+impl core::marker::StructuralPartialEq for achart_series::MarkerStyle
+impl core::marker::Forget for achart_series::MarkerStyle
+impl core::marker::Freeze for achart_series::MarkerStyle
+impl core::marker::Move for achart_series::MarkerStyle
+impl core::marker::Send for achart_series::MarkerStyle
+impl core::marker::Sync for achart_series::MarkerStyle
+impl core::marker::Unpin for achart_series::MarkerStyle
+impl core::marker::UnsafeUnpin for achart_series::MarkerStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::MarkerStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_series::MarkerStyle
 pub struct achart_series::OhlcStyle
 pub achart_series::OhlcStyle::down: achart_draw::Color
 pub achart_series::OhlcStyle::line_width: f32
@@ -198,5 +224,6 @@ pub fn achart_series::baseline(&achart_core::dataset::Dataset, &str, &achart_vie
 pub fn achart_series::candles(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::histogram(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::HistogramStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::markers(&achart_core::dataset::Dataset, &achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::MarkerStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::ohlc_bars(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::OhlcStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::volume_profile(&achart_core::dataset::Dataset, &impl achart_series::ValueScale, &achart_view::scale::linear::LinearScale, achart_series::ProfileStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>

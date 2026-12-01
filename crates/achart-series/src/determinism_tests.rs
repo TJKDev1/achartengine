@@ -7,16 +7,20 @@
 //! in the walk, updates the hashes; the failure message prints the new ones.
 
 use crate::{
-    AreaStyle, BaselineStyle, CandleStyle, HistogramColors, HistogramStyle, OhlcStyle,
-    ProfileStyle, ValueScale, area, baseline, candles, histogram, line, ohlc_bars, volume_profile,
+    AreaStyle, BaselineStyle, CandleStyle, HistogramColors, HistogramStyle, MarkerStyle, OhlcStyle,
+    ProfileStyle, ValueScale, area, baseline, candles, histogram, line, markers, ohlc_bars,
+    volume_profile,
 };
-use achart_core::{Graph, NodeId, Recomputed, Timestamp};
+use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
 use achart_view::{LinearScale, LogScale, Span, TimeScale};
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
@@ -25,6 +29,7 @@ const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0xe677_3860_d3bf_5461;
 const MARKS_DRAW_HASH: u64 = 0x0f88_3772_1b27_6ef6;
+const MARKERS_DRAW_HASH: u64 = 0xe9f7_b318_4bcd_209f;
 
 struct Slice {
     graph: Graph,
@@ -148,6 +153,69 @@ fn the_other_marks_give_the_same_bits_everywhere() {
     let actual = draw_hash(&drawn.concat());
     assert_eq!(
         actual, MARKS_DRAW_HASH,
+        "the outputs changed; if that was meant, the new hash is {actual:#x}"
+    );
+}
+
+#[test]
+fn markers_give_the_same_bits_everywhere() {
+    let slice = run();
+    let bars = slice.graph.output(slice.walk.output(0)).unwrap();
+    // An event every 7 minutes from minute 50, so some fall before the view and some between
+    // bars, alternately above and below, with every third label empty.
+    let minutes: Vec<i64> = (50..=300).step_by(7).collect();
+    let positions = minutes
+        .iter()
+        .map(|m| if m % 2 == 0 { "above" } else { "below" });
+    let texts: Vec<String> = minutes
+        .iter()
+        .map(|m| {
+            if m % 3 == 0 {
+                String::new()
+            } else {
+                format!("event {m}")
+            }
+        })
+        .collect();
+    let events = Dataset::new(
+        vec![
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(
+                    minutes
+                        .iter()
+                        .map(|m| Timestamp(m * 60_000 + 30_000))
+                        .collect(),
+                ),
+            ),
+            Column::new(
+                "position",
+                ColumnValues::Str(StrValues::from_strs(positions).unwrap()),
+            ),
+            Column::new(
+                "text",
+                ColumnValues::Str(StrValues::from_strs(texts.iter().map(String::as_str)).unwrap()),
+            ),
+        ],
+        Some("time"),
+    )
+    .unwrap();
+    let log = LogScale::new(Span::new(1.0, 10_000.0), Span::new(600.0, 0.0)).unwrap();
+    let drawn = markers(
+        &events,
+        bars,
+        &last_200_minutes(),
+        &log,
+        MarkerStyle::default(),
+    )
+    .unwrap();
+    // Otherwise a hash of nothing could pass: two triangle commands and a label for most events
+    // in view.
+    assert!(drawn.len() >= 20, "only {} commands", drawn.len());
+
+    let actual = draw_hash(&drawn);
+    assert_eq!(
+        actual, MARKERS_DRAW_HASH,
         "the outputs changed; if that was meant, the new hash is {actual:#x}"
     );
 }

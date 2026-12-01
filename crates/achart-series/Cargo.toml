@@ -1,6 +1,6 @@
 [package]
 name = "achart-series"
-description = "First-party series of AChartEngine: candles, lines and volume profiles drawn from datasets."
+description = "First-party series of AChartEngine: candles, lines, markers and other marks drawn from datasets."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
