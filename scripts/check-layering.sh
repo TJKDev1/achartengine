@@ -24,8 +24,9 @@ declare -A allowed=(
   [achart-frontend-wgpu]="achart-draw"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
-  # A test fixture: achart-indicators' SMA as a plugin, built with the SDK.
-  [achart-test-plugin-sma]="achart-indicators achart-sdk"
+  # First-party plugins: a native crate's node, built as a plugin with the SDK.
+  [achart-plugin-sma]="achart-indicators achart-sdk"
+  [achart-plugin-ema]="achart-indicators achart-sdk"
   # A test fixture: achart-sources' random walk as a plugin, built with the SDK.
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
 )
@@ -44,7 +45,8 @@ declare -A forbidden=(
   [achart-draw]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
-  [achart-test-plugin-sma]="$engine_forbidden"
+  [achart-plugin-sma]="$engine_forbidden"
+  [achart-plugin-ema]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.

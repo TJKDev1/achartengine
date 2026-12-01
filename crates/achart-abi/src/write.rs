@@ -37,6 +37,16 @@ impl Writer {
         ignore_infallible_value(&encode::write_array_len(&mut self.bytes, len));
     }
 
+    /// Starts a map of `len` key-value pairs, which the caller then writes, key first.
+    pub(crate) fn map(&mut self, len: usize) {
+        let len = self.fit_u32(len);
+        ignore_infallible_value(&encode::write_map_len(&mut self.bytes, len));
+    }
+
+    pub(crate) fn f64(&mut self, value: f64) {
+        ignore_infallible_value(&encode::write_f64(&mut self.bytes, value));
+    }
+
     pub(crate) fn uint(&mut self, value: u64) {
         ignore_infallible_value(&encode::write_uint(&mut self.bytes, value));
     }

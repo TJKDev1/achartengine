@@ -1,0 +1,31 @@
+[package]
+name = "achart-plugin-sma"
+description = "First-party AChartEngine plugin: the simple moving average of achart-indicators as a plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+# Plugins ship as wasm modules, not as crates.
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-indicators = { path = "../../crates/achart-indicators", version = "0.0.0" }
+achart-sdk = { path = "../../crates/achart-sdk", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build beside its native node.
+achart-host-wasmtime = { path = "../../crates/achart-host-wasmtime", version = "0.0.0", features = [
+  "testing",
+] }
+achart-abi = { path = "../../crates/achart-abi", version = "0.0.0" }

@@ -2,11 +2,11 @@
 
 use core::fmt;
 
-use achart_abi::{ABI_VERSION, Request, Response};
+use achart_abi::{ABI_VERSION, Request, Response, Settings};
 use achart_core::{Change, Context, Dataset, Input, Node, Rng, Timestamp};
 
 /// Builds the plugin's node from its settings, or says why it can't.
-type MakeNode = Box<dyn Fn(&[u8]) -> Result<Box<dyn Node>, String>>;
+type MakeNode = Box<dyn Fn(&Settings) -> Result<Box<dyn Node>, String>>;
 
 /// A compute plugin's state between requests: its node, and its copy of each input.
 ///
@@ -24,7 +24,7 @@ pub struct ComputePlugin {
 impl ComputePlugin {
     /// A plugin whose node `make` builds from the settings in Init.
     #[must_use]
-    pub fn new<N: Node + 'static>(make: fn(&[u8]) -> Result<N, String>) -> Self {
+    pub fn new<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> Self {
         Self {
             make: Box::new(move |settings| {
                 let node: Box<dyn Node> = Box::new(make(settings)?);
@@ -72,7 +72,9 @@ impl ComputePlugin {
                 "built for ABI version {ABI_VERSION}, but the host speaks {abi_version}"
             ));
         }
-        let node = (self.make)(settings)?;
+        let settings = Settings::decode(settings)
+            .map_err(|error| format!("couldn't decode the settings: {error}"))?;
+        let node = (self.make)(&settings)?;
         let inputs = node.inputs();
         self.inputs = vec![None; inputs.len()];
         let ports = Response::Ports {

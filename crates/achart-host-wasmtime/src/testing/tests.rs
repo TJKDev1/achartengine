@@ -1,4 +1,4 @@
-//! The harness's own tests, with the SMA test plugin. The test plugins' tests show it passing
+//! The harness's own tests, with the SMA plugin. The test plugins' tests show it passing
 //! when the builds agree; these show that it fails when they don't.
 
 use std::ops::Range;
@@ -12,14 +12,16 @@ use crate::testing::{compare, plugin_node, workspace_dir};
 const FUEL: u64 = 10_000_000;
 
 fn sma_wasm() -> Vec<u8> {
-    crate::build_plugin!("achart-test-plugin-sma").unwrap()
+    crate::build_plugin!("achart-plugin-sma").unwrap()
 }
 
-/// The SMA test plugin's settings: the period as a little-endian `u32`, then the column.
+/// The SMA plugin's settings.
 fn settings(period: u32, column: &str) -> Vec<u8> {
-    let mut settings = period.to_le_bytes().to_vec();
-    settings.extend_from_slice(column.as_bytes());
-    settings
+    achart_abi::Settings::new()
+        .with("period", i64::from(period))
+        .with("column", column)
+        .encode()
+        .unwrap()
 }
 
 fn native_sma(period: u32, column: &str) -> Box<dyn Node> {

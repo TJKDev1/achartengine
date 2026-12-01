@@ -90,7 +90,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.6 Plugin SDK (`achart-sdk`)
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.
-- A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports it, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
+- A compute plugin is a `Node` and a function that builds it from its settings. Settings are a MessagePack map from names to bools, integers, `f64`s and strs, which `achart-abi`'s `Settings` encodes, and the SDK decodes them before the plugin sees them (ADR 0008). `compute_plugin!` exports the plugin, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
 - Still to come (#95): a manifest with the plugin's id, version and permissions, and host calls.
@@ -280,18 +280,18 @@ crates/
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
-    test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-indicators' SMA,
-                          achart-sources' random walk
+    test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
-  achart-indicators/      first-party indicators, native until the SDK exists (T3)
+  achart-indicators/      first-party indicators as native nodes; plugins/ builds them as plugins (T3)
   achart-sources/         first-party sources, native until the SDK exists (T1)
   achart-transforms/      first-party transforms (resample, volume profile), native for now (T2, T5)
   achart-series/          first-party series (candles, lines, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)
-plugins/                  first-party plugins (T1–T10)
+plugins/                  first-party plugins (T1–T10), each a native crate's node built with achart-sdk:
+                          sma, ema
 app/                      reference app
 ```
 
