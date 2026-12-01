@@ -1,8 +1,5 @@
-//! The viewport: which part of a dataset a chart shows.
-//!
-//! A viewport is plain state that the app owns and saves with its workspace. It changes no graph
-//! output, so the journal doesn't record it (DESIGN §4.1). Anything it makes the app do to the
-//! graph, such as waking a source to load older rows, is a host edit and is journaled already.
+//! The viewport: which part of a dataset a chart shows. It is app state that the journal doesn't
+//! record (DESIGN §4.1).
 
 use achart_core::Timestamp;
 use core::fmt;
@@ -10,7 +7,7 @@ use core::ops::Range;
 
 use crate::scale::{ScaleError, Span, TimeScale};
 
-/// The visible range of keys, which pan and zoom change, and how the y range is chosen.
+/// The part of a dataset a chart shows: a range of keys, and how the y range is chosen.
 ///
 /// The range is in key units (time), so it can reach past the last row: a chart scrolled past
 /// its end shows empty space on the right.
@@ -19,7 +16,7 @@ pub struct Viewport {
     // Invariant: `start` is before `end`, so the range is at least 1 ns wide.
     start: Timestamp,
     end: Timestamp,
-    /// How the y range is chosen.
+    /// Auto-scaled by default.
     pub y: YRange,
 }
 
@@ -38,14 +35,16 @@ pub enum ViewportError {
     /// The range's end isn't after its start.
     EmptyRange,
     /// A zoom factor is zero, negative, NaN or infinite.
-    BadZoomFactor,
+    InvalidZoomFactor,
 }
 
 impl fmt::Display for ViewportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyRange => write!(f, "the viewport's end must be after its start"),
-            Self::BadZoomFactor => write!(f, "a zoom factor must be a finite number above zero"),
+            Self::InvalidZoomFactor => {
+                write!(f, "a zoom factor must be a finite number above zero")
+            }
         }
     }
 }
@@ -85,34 +84,38 @@ impl Viewport {
     /// move stops at the earliest or latest `Timestamp`.
     pub fn pan(&mut self, by: i64) {
         let (start, end) = (i128::from(self.start.0), i128::from(self.end.0));
-        let by = i128::from(by).clamp(i128::from(i64::MIN) - start, i128::from(i64::MAX) - end);
+        // How far the range can move each way before an end would pass the `Timestamp` limits.
+        let (earlier, later) = (i128::from(i64::MIN) - start, i128::from(i64::MAX) - end);
+        let by = i128::from(by).clamp(earlier, later);
         self.start = to_timestamp(start + by);
         self.end = to_timestamp(end + by);
     }
 
-    /// Multiplies the range's width by `factor`, keeping `anchor` where it is on screen. A
-    /// factor above 1 shows more and below 1 shows less.
+    /// Multiplies the range's width by `factor`, keeping `anchor` at the same pixel. A factor
+    /// above 1 shows more and below 1 shows less.
     ///
-    /// The anchor is usually the time under the cursor. The range stays at least 1 ns wide
-    /// and inside the times a `Timestamp` can hold. Ends are rounded to the nanosecond through
-    /// `f64`, so a range over about 104 days (2⁵³ ns) can move by a few nanoseconds.
+    /// The anchor is usually the time under the cursor. The range stays at least 1 ns wide and
+    /// inside the times a `Timestamp` can hold. Zoom works in `f64`, which holds whole
+    /// nanoseconds exactly only up to 2⁵³ (about 104 days), so on a wider range an end can land
+    /// a few nanoseconds off.
     ///
     /// # Errors
     ///
-    /// [`ViewportError::BadZoomFactor`] if `factor` isn't finite and above zero. The viewport
-    /// is left as it was.
+    /// [`ViewportError::InvalidZoomFactor`] if `factor` isn't finite and above zero. The
+    /// viewport is left as it was.
     pub fn zoom(&mut self, factor: f64, anchor: Timestamp) -> Result<(), ViewportError> {
         if !(factor.is_finite() && factor > 0.0) {
-            return Err(ViewportError::BadZoomFactor);
+            return Err(ViewportError::InvalidZoomFactor);
         }
-        let anchor_nanos = i128::from(anchor.0);
-        let before = scaled(anchor_nanos - i128::from(self.start.0), factor);
-        let after = scaled(i128::from(self.end.0) - anchor_nanos, factor);
-        let start = anchor_nanos
-            .saturating_sub(before)
+        let anchor = i128::from(anchor.0);
+        let to_start = scaled(anchor - i128::from(self.start.0), factor);
+        let to_end = scaled(i128::from(self.end.0) - anchor, factor);
+        // `start` stays below the latest time, so `end` has room to be after it.
+        let start = anchor
+            .saturating_sub(to_start)
             .clamp(i128::from(i64::MIN), i128::from(i64::MAX) - 1);
-        let end = anchor_nanos
-            .saturating_add(after)
+        let end = anchor
+            .saturating_add(to_end)
             .clamp(start + 1, i128::from(i64::MAX));
         self.start = to_timestamp(start);
         self.end = to_timestamp(end);
@@ -132,21 +135,21 @@ impl Viewport {
     /// dataset's key always is.
     #[must_use]
     pub fn visible_rows(&self, times: &[Timestamp]) -> Range<usize> {
-        let start = times.partition_point(|&time| time < self.start);
-        let end = times.partition_point(|&time| time <= self.end);
-        // `start` is before `end`, so `end` is never below `start`.
-        start..end
+        let first_row = times.partition_point(|&time| time < self.start);
+        // The range's start is before its end, so this is never below `first_row`.
+        let end_row = times.partition_point(|&time| time <= self.end);
+        first_row..end_row
     }
 
-    /// The y range to show: the fixed one, or for [`YRange::Auto`] the lowest to the highest
-    /// value of `columns` in the visible rows of `times`.
+    /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
+    /// the highest finite value of `columns` in the visible rows of `times`.
     ///
-    /// Candles pass their highs and lows, a line its one column. NaN and infinite values are
-    /// skipped, and so are rows past the end of a column shorter than `times`. With no values
-    /// to fit, the answer is `None`. When every value is the same, the range is widened by 1%
-    /// of it each way (or by 1 around zero), because a scale needs a range with some width.
+    /// Candles pass their highs and lows, a line its one column. Rows past the end of a column
+    /// shorter than `times` are skipped, and with no values to fit the answer is `None`. When
+    /// every value is the same, the range is widened by 1% of its absolute value each way (or
+    /// by 1 around zero), because a scale needs a range with some width.
     #[must_use]
-    pub fn y_range(&self, times: &[Timestamp], columns: &[&[f64]]) -> Option<Span> {
+    pub fn y_span(&self, times: &[Timestamp], columns: &[&[f64]]) -> Option<Span> {
         match self.y {
             YRange::Fixed(span) => Some(span),
             YRange::Auto => fit(columns, self.visible_rows(times)),
@@ -156,16 +159,15 @@ impl Viewport {
 
 /// The lowest to the highest finite value of `columns` in `rows`, widened if they are equal.
 fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
-    let values = columns
+    let mut values = columns
         .iter()
         .flat_map(|column| column.iter().take(rows.end).skip(rows.start))
         .copied()
         .filter(|value| value.is_finite());
-    let (low, high) = values.fold(None, |range: Option<(f64, f64)>, value| {
-        Some(range.map_or((value, value), |(low, high)| {
-            (low.min(value), high.max(value))
-        }))
-    })?;
+    let first = values.next()?;
+    let (low, high) = values.fold((first, first), |(low, high), value| {
+        (low.min(value), high.max(value))
+    });
     if low < high {
         return Some(Span::new(low, high));
     }
@@ -173,8 +175,8 @@ fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
     Some(Span::new(low - margin, high + margin))
 }
 
-/// `nanos` times `factor`, rounded to the nearest nanosecond. The cast saturates at the `i128`
-/// limits, so callers add the result with saturating arithmetic before clamping it.
+/// `nanos` times `factor`, rounded to the nearest nanosecond. Huge factors saturate at the
+/// `i128` limits, so `zoom` combines the result with saturating arithmetic.
 #[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -184,7 +186,8 @@ fn scaled(nanos: i128, factor: f64) -> i128 {
     libm::round(nanos as f64 * factor) as i128
 }
 
-/// `nanos` as a `Timestamp`, saturating. Callers have already clamped it into range.
+/// Narrows `nanos` to a `Timestamp`. Callers clamp it into range first, and the saturating
+/// fallback only keeps this free of panics.
 fn to_timestamp(nanos: i128) -> Timestamp {
     let saturated = if nanos.is_negative() {
         i64::MIN
@@ -206,8 +209,8 @@ mod tests {
         Viewport::new(Timestamp(start), Timestamp(end)).unwrap()
     }
 
-    fn range(viewport: &Viewport) -> (i64, i64) {
-        (viewport.start().0, viewport.end().0)
+    fn range(view: &Viewport) -> (i64, i64) {
+        (view.start().0, view.end().0)
     }
 
     #[test]
@@ -256,6 +259,7 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_anchor_in_place() {
+        // (range, factor, anchor, the range after, case)
         let cases = [
             ((100, 200), 2.0, 150, (50, 250), "out around the middle"),
             ((100, 200), 0.5, 100, (100, 150), "in at the start"),
@@ -317,7 +321,7 @@ mod tests {
             let mut zoomed = viewport(100, 200);
             assert_eq!(
                 zoomed.zoom(factor, Timestamp(150)),
-                Err(ViewportError::BadZoomFactor),
+                Err(ViewportError::InvalidZoomFactor),
                 "factor {factor}"
             );
             assert_eq!(
@@ -370,17 +374,17 @@ mod tests {
         let lows = [-100.0, 5.0, f64::NAN, -100.0];
         let view = viewport(20, 30);
         assert_eq!(
-            view.y_range(&times, &[&highs, &lows]),
+            view.y_span(&times, &[&highs, &lows]),
             Some(Span::new(5.0, 9.0)),
             "rows 20 and 30 only, skipping NaN"
         );
         assert_eq!(
-            view.y_range(&times, &[&[1.0, 2.0]]),
+            view.y_span(&times, &[&[1.0, 2.0]]),
             Some(Span::new(2.0 - 0.02, 2.0 + 0.02)),
             "a short column fits the rows it has"
         );
         assert_eq!(
-            view.y_range(
+            view.y_span(
                 &times,
                 &[&[f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.0]]
             ),
@@ -388,7 +392,7 @@ mod tests {
             "no finite value in view"
         );
         assert_eq!(
-            viewport(50, 60).y_range(&times, &[&highs]),
+            viewport(50, 60).y_span(&times, &[&highs]),
             None,
             "no rows in view"
         );
@@ -404,7 +408,7 @@ mod tests {
         ];
         for (value, expected) in cases {
             assert_eq!(
-                viewport(0, 10).y_range(&times, &[&[value, value]]),
+                viewport(0, 10).y_span(&times, &[&[value, value]]),
                 Some(expected),
                 "flat at {value}"
             );
@@ -416,7 +420,7 @@ mod tests {
         let mut view = viewport(0, 10);
         view.y = YRange::Fixed(Span::new(3.0, 4.0));
         assert_eq!(
-            view.y_range(&[Timestamp(1)], &[&[100.0]]),
+            view.y_span(&[Timestamp(1)], &[&[100.0]]),
             Some(Span::new(3.0, 4.0)),
             "the fixed range"
         );
@@ -430,7 +434,7 @@ mod tests {
                 "the viewport's end must be after its start",
             ),
             (
-                ViewportError::BadZoomFactor,
+                ViewportError::InvalidZoomFactor,
                 "a zoom factor must be a finite number above zero",
             ),
         ];

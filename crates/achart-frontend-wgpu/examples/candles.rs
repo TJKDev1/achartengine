@@ -99,7 +99,7 @@ impl Chart {
         )?;
         let x = viewport.x_scale(Span::new(MARGIN, width - MARGIN))?;
         let prices = viewport
-            .y_range(times, &[self.column("high")?, self.column("low")?])
+            .y_span(times, &[self.column("high")?, self.column("low")?])
             .ok_or("no prices in view")?;
         let y = LinearScale::new(prices, Span::new(height - MARGIN, MARGIN))?;
         let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;

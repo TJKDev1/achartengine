@@ -26,8 +26,8 @@ impl core::marker::UnsafeUnpin for achart_view::ScaleError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ScaleError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ScaleError
 pub enum achart_view::ViewportError
-pub achart_view::ViewportError::BadZoomFactor
 pub achart_view::ViewportError::EmptyRange
+pub achart_view::ViewportError::InvalidZoomFactor
 impl core::clone::Clone for achart_view::ViewportError
 pub fn achart_view::ViewportError::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::ViewportError
@@ -224,7 +224,7 @@ pub fn achart_view::Viewport::pan(&mut self, i64)
 pub const fn achart_view::Viewport::start(&self) -> achart_core::column::Timestamp
 pub fn achart_view::Viewport::visible_rows(&self, &[achart_core::column::Timestamp]) -> core::ops::range::Range<usize>
 pub fn achart_view::Viewport::x_scale(&self, achart_view::Span) -> core::result::Result<achart_view::TimeScale, achart_view::ScaleError>
-pub fn achart_view::Viewport::y_range(&self, &[achart_core::column::Timestamp], &[&[f64]]) -> core::option::Option<achart_view::Span>
+pub fn achart_view::Viewport::y_span(&self, &[achart_core::column::Timestamp], &[&[f64]]) -> core::option::Option<achart_view::Span>
 pub fn achart_view::Viewport::zoom(&mut self, f64, achart_core::column::Timestamp) -> core::result::Result<(), achart_view::ViewportError>
 impl core::clone::Clone for achart_view::Viewport
 pub fn achart_view::Viewport::clone(&self) -> Self
