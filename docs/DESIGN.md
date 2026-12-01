@@ -82,7 +82,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Reads a plugin's manifest, its id, version, roles and permissions, from the module's `achart.manifest` section without running it ([ADR 0012](adr/0012-plugin-manifest.md)).
 - The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so the host and a plugin SDK share the encoding without depending on each other.
 - `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run. The node's generator travels with each update (§7).
-- Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O.
+- Answers a plugin's host calls with `HostServices`, one per node; today the only call is `log` ([ADR 0014](adr/0014-host-calls.md)).
+- Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O. An I/O call answers with a request id at once, and its result reaches the plugin in a later Update (ADR 0014); the calls themselves come with #127.
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
 
@@ -98,7 +99,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
 - `compute_plugin!` also takes the plugin's id and permissions, and writes them with the crate's version into the module's manifest at compile time. A manifest that breaks ADR 0012's rules doesn't compile.
-- Still to come (#95): host calls (#108).
+- Host calls are ordinary functions in `achart_sdk::host`, so a plugin never touches `host_call`, pointers or MessagePack. Today that's `log(level, message)`, which does nothing natively. An I/O function will return a typed token at once, and the SDK will pass the result with its token to the plugin's node before its next update, without async (ADR 0014, #127).
 
 ## 5. Data model
 
@@ -146,6 +147,8 @@ A node is described by its kind (a plugin's id and role, or a built-in name) and
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
 ### 6.3 Update protocol (D7)
+A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives.
+
 Messages a node receives on each input port, as `Change` values:
 
 ```

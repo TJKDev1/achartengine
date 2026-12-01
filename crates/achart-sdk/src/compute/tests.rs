@@ -1,4 +1,6 @@
-use achart_abi::{ABI_VERSION, Request, Response, Settings, encode_init, encode_update};
+use achart_abi::{
+    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_update,
+};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Rng, Schema, Timestamp,
@@ -86,7 +88,7 @@ fn initialized() -> ComputePlugin {
 fn update(plugin: &mut ComputePlugin, rng: &Rng, inputs: &[&[Change]]) -> Response {
     answer(
         plugin,
-        &encode_update(Timestamp(9), true, rng, inputs).unwrap(),
+        &encode_update(Timestamp(9), true, rng, inputs, &[]).unwrap(),
     )
 }
 
@@ -221,5 +223,20 @@ fn debug_output_shows_the_node_and_inputs() {
     assert_eq!(
         format!("{:?}", initialized()),
         "ComputePlugin { node: Some(Probe), inputs: [None, None], .. }"
+    );
+}
+
+#[test]
+fn a_result_no_call_waits_for_is_refused() {
+    let mut plugin = initialized();
+    let results = [CallResult {
+        id: 4,
+        outcome: Ok(Vec::new()),
+    }];
+    let request = encode_update(Timestamp(9), true, &Rng::new(1), &[&[], &[]], &results);
+    assert_eq!(
+        answer(&mut plugin, &request.unwrap()),
+        error("no host call is waiting for result 4"),
+        "no call is pending, so no result is expected"
     );
 }

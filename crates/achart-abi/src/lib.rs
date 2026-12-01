@@ -6,29 +6,35 @@
 //!
 //! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
-//! - **Update**, with the step's time, the node's random number generator and the changes on
-//!   each input port since the last update (DESIGN §6.3). The plugin answers with its changes
-//!   per output port and the generator after it drew from it, [`Response::Changes`], or
-//!   [`Response::Error`]. The host keeps the generator (DESIGN §7).
+//! - **Update**, with the step's time, the node's random number generator, the changes on
+//!   each input port since the last update (DESIGN §6.3) and the results of the plugin's I/O
+//!   calls that finished since then. The plugin answers with its changes per output port and
+//!   the generator after it drew from it, [`Response::Changes`], or [`Response::Error`]. The
+//!   host keeps the generator (DESIGN §7).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
+//!
+//! While it answers, a plugin can call the host with a [`HostRequest`], such as a log line,
+//! through its `achart::host_call` import, and the host answers with a [`HostResponse`]
+//! (ADR 0014).
 //!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes.
 //!
 //! # Layout
 //!
-//! Every message is an array whose first element is a tag. Requests and responses number their
-//! tags separately. Lengths, counts and times (milliseconds,
-//! [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
+//! Every message is an array whose first element is a tag. Requests, responses, host calls
+//! and the host's answers to them each number their tags separately. Lengths, counts and times
+//! (milliseconds, [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
 //!
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
 //! | Init request | `[0, abi_version, settings: bin]` |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
-//! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...]]` |
+//! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
+//! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
@@ -41,6 +47,10 @@
 //! | Dataset | `[columns: [[name, type, values], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
 //! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
+//! | Log host call | `[0, level, message: str]`; level `0` error, `1` warn, `2` info, `3` debug, `4` trace |
+//! | Done answer to a host call | `[0]` |
+//! | Pending answer to a host call | `[1, id]` |
+//! | Error answer to a host call | `[2, message: str]` |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -57,12 +67,14 @@
 extern crate alloc;
 
 mod data;
+mod host_call;
 pub mod manifest;
 mod message;
 mod read;
 mod settings;
 mod write;
 
+pub use host_call::{CallResult, HostRequest, HostResponse, LogLevel};
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
 pub use settings::{Setting, SettingError, Settings};

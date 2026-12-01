@@ -151,6 +151,7 @@ fn updates_send_the_changes_and_return_the_plugins() {
         starting_over: false,
         rng: Rng::new(1),
         inputs: vec![input],
+        results: Vec::new(),
     };
     assert_eq!(
         requests(&node).get(1),

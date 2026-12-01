@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
-use achart_abi::{Request, Response, Settings};
+use achart_abi::{CallResult, Request, Response, Settings};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, StrValues,
     Timestamp,
@@ -44,6 +44,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
         starting_over: true,
         rng: Rng::new(3),
         inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0])?)], Vec::new()],
+        results: Vec::new(),
     };
     let revise = Request::Update {
         now: Timestamp(i64::MAX),
@@ -56,6 +57,16 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             },
             Change::Append(every_type()?),
         ]],
+        results: vec![
+            CallResult {
+                id: 1,
+                outcome: Ok(b"value".to_vec()),
+            },
+            CallResult {
+                id: 2,
+                outcome: Err("refused".into()),
+            },
+        ],
     };
     Ok(vec![
         ("init", init.encode()?),
