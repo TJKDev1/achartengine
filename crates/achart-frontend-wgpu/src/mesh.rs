@@ -1,8 +1,9 @@
 //! Turning draw commands into triangles the GPU can fill.
 //!
-//! Every shape becomes one or more quads, each split into two triangles, so the whole draw list
-//! draws with one pipeline and one draw call. A line is a quad around each segment, as wide as
-//! the stroke. Polylines have no joins yet, which shows as a notch at the corners of thick lines.
+//! Every shape becomes triangles, filled triangles as they are and everything else as quads split
+//! in two, so the whole draw list draws with one pipeline and one draw call. A line is a quad
+//! around each segment, as wide as the stroke. Polylines have no joins yet, which shows as a
+//! notch at the corners of thick lines.
 //!
 //! Every vertex also points into the glyph atlas, and the pipeline multiplies the alpha of its
 //! colour by the coverage there. A glyph's quad points at the glyph's mask. A solid shape points
@@ -80,6 +81,11 @@ impl Mesh<'_> {
                     self.push_quad(corners(*rect), *color);
                 }
             }
+            Command::FillTriangles { color, triangles } => {
+                for &[a, b, c] in triangles {
+                    self.push_solid(&[a, b, c], *color);
+                }
+            }
             Command::Segments { stroke, segments } => {
                 for [from, to] in segments {
                     self.push_segment(*from, *to, *stroke);
@@ -128,9 +134,15 @@ impl Mesh<'_> {
 
     /// Adds two triangles filling the quad `corners`, listed in order around it, in one solid
     /// colour.
-    fn push_quad(&mut self, corners: [Point; 4], color: Color) {
+    fn push_quad(&mut self, [a, b, c, d]: [Point; 4], color: Color) {
+        self.push_solid(&[a, b, c, a, c, d], color);
+    }
+
+    /// Adds the triangles whose corners are `corners`, three at a time, in one solid colour.
+    fn push_solid(&mut self, corners: &[Point], color: Color) {
         let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
-        self.push_vertices(corners, [Point::new(x, y); 4], color);
+        let solid = Point::new(x, y);
+        self.push_vertices(corners.iter().map(|&corner| (corner, solid)), color);
     }
 
     /// Adds two triangles filling `rect` with the glyph whose `mask` is in the atlas.
@@ -142,22 +154,33 @@ impl Mesh<'_> {
             width: texels(mask.width) / atlas_size,
             height: texels(mask.height) / atlas_size,
         };
-        self.push_vertices(corners(rect), corners(in_atlas), color);
+        let [a, b, c, d] = corners(rect);
+        let [atlas_a, atlas_b, atlas_c, atlas_d] = corners(in_atlas);
+        let triangles = [
+            (a, atlas_a),
+            (b, atlas_b),
+            (c, atlas_c),
+            (a, atlas_a),
+            (c, atlas_c),
+            (d, atlas_d),
+        ];
+        self.push_vertices(triangles.into_iter(), color);
     }
 
-    /// Adds two triangles covering the quad with corners `a`, `b`, `c`, `d` in order around it.
-    /// Each corner samples the atlas at the matching point of `atlas`. A quad with a corner that
-    /// isn't finite has no place on the surface, so it draws nothing.
-    fn push_vertices(&mut self, [a, b, c, d]: [Point; 4], atlas: [Point; 4], color: Color) {
-        let finite = |point: Point| point.x.is_finite() && point.y.is_finite();
-        if ![a, b, c, d].into_iter().all(finite) {
+    /// Adds triangles from `corners`, three at a time, each with the point of the atlas it
+    /// samples. A shape with a corner that isn't finite has no place on the surface, so it draws
+    /// nothing.
+    fn push_vertices(
+        &mut self,
+        corners: impl Iterator<Item = (Point, Point)> + Clone,
+        color: Color,
+    ) {
+        let finite = |(point, _): (Point, Point)| point.x.is_finite() && point.y.is_finite();
+        if !corners.clone().all(finite) {
             return;
         }
         let color = [color.r, color.g, color.b, color.a];
-        let [atlas_a, atlas_b, atlas_c, atlas_d] = atlas;
-        let triangle_corners = [a, b, c, a, c, d];
-        let samples = [atlas_a, atlas_b, atlas_c, atlas_a, atlas_c, atlas_d];
-        for (corner, sample) in triangle_corners.into_iter().zip(samples) {
+        for (corner, sample) in corners {
             let position = [
                 corner.x / self.width * 2.0 - 1.0,
                 1.0 - corner.y / self.height * 2.0,
@@ -326,6 +349,34 @@ mod tests {
             xs,
             [left, left, right, left, right, right],
             "a vertical line widens left and right"
+        );
+    }
+
+    #[test]
+    fn a_triangle_becomes_three_vertices_in_clip_space() {
+        let triangle = [
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 0.0),
+            Point::new(0.0, 25.0),
+        ];
+        let off_surface = [
+            Point::new(0.0, 0.0),
+            Point::new(f32::NAN, 0.0),
+            Point::new(0.0, 25.0),
+        ];
+        let command = Command::FillTriangles {
+            color: SEE_THROUGH,
+            triangles: vec![triangle, off_surface],
+        };
+        let vertices = draw(&[command], 100.0, 100.0);
+        assert_eq!(
+            positions(&vertices),
+            [[-1.0, 1.0], [0.0, 1.0], [-1.0, 0.5]],
+            "the corners in order, y flipped, without the triangle that has a NaN corner"
+        );
+        assert!(
+            vertices.iter().all(|vertex| vertex.color == [1, 2, 3, 4]),
+            "every corner has the fill colour"
         );
     }
 

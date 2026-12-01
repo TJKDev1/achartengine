@@ -131,7 +131,7 @@ jobs:
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           # Pinned, because new releases print the same API differently and fail this check.
-          # Update it together with the nightly in scripts/public-api.sh.
+          # Update it together with the nightly in scripts/public-api.sh and fuzz.yml.
           tool: cargo-public-api@0.52.0
       - run: bash scripts/public-api.sh
       - run: git diff --exit-code -- '*public-api.txt'
@@ -146,6 +146,18 @@ jobs:
         with:
           tool: cargo-shear
       - run: cargo shear
+
+  # `fuzz/` is its own workspace, so the jobs above don't build it. This catches an API change
+  # that breaks a target before the weekly fuzz run does.
+  fuzz-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - run: cargo check --locked --all-targets
+        working-directory: fuzz
 
   # Mutation testing: breaks the changed code on purpose and fails if no test notices. Catches
   # tests that pass without really checking anything. Manual runs test the whole workspace.

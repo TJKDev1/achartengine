@@ -3,3 +3,4 @@
 *.jpg binary
 *.wasm binary
 *.snap text eol=lf
+fuzz/corpus/** binary

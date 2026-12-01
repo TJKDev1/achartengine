@@ -35,6 +35,35 @@ pub(crate) fn f64_column<'a>(dataset: &'a Dataset, name: &str) -> Result<&'a [f6
     }
 }
 
+/// The time key and the `open`, `high`, `low` and `close` columns of a dataset of bars.
+pub(crate) struct Ohlc<'a> {
+    pub(crate) times: &'a [Timestamp],
+    prices: [&'a [f64]; 4],
+}
+
+impl<'a> Ohlc<'a> {
+    /// Finds the key and the price columns of `bars`.
+    pub(crate) fn read(bars: &'a Dataset) -> Result<Self, SeriesError> {
+        let times = time_key(bars)?;
+        let [open, high, low, close] =
+            ["open", "high", "low", "close"].map(|name| f64_column(bars, name));
+        Ok(Self {
+            times,
+            prices: [open?, high?, low?, close?],
+        })
+    }
+
+    /// The time of `row` and its open, high, low and close, or `None` past the last row.
+    pub(crate) fn at(&self, row: usize) -> Option<(Timestamp, [f64; 4])> {
+        let [Some(open), Some(high), Some(low), Some(close)] =
+            self.prices.map(|column| column.get(row).copied())
+        else {
+            return None;
+        };
+        Some((*self.times.get(row)?, [open, high, low, close]))
+    }
+}
+
 /// The rows of `times` inside the domain of `x`, plus one row on each side if there is one.
 ///
 /// The extra rows let a line run to the edge of the view instead of stopping at the last row
@@ -44,6 +73,34 @@ pub(crate) fn visible(times: &[Timestamp], x: &TimeScale) -> Range<usize> {
     let start = times.partition_point(|&time| time < first);
     let end = times.partition_point(|&time| time <= last);
     start.saturating_sub(1)..end.saturating_add(1).min(times.len())
+}
+
+/// The width of a bar drawn at each row of `rows`: `fraction` of the smallest gap between
+/// neighbouring rows, and at least one pixel. A `fraction` outside 0 to 1 is clamped to that
+/// range.
+///
+/// One pair of rows much closer than the rest narrows every bar. With fewer than two distinct
+/// times in `rows`, the gap is the width of the whole time scale.
+pub(crate) fn bar_width(
+    times: &[Timestamp],
+    rows: Range<usize>,
+    x: &TimeScale,
+    fraction: f32,
+) -> f32 {
+    let in_rows = times.iter().take(rows.end).skip(rows.start);
+    (spacing(in_rows, x) * fraction.clamp(0.0, 1.0)).max(1.0)
+}
+
+/// The smallest distance in pixels between neighbouring bars in `times`, ignoring bars that
+/// share a time. With fewer than two distinct times it is the width of the whole scale.
+fn spacing<'a>(times: impl Iterator<Item = &'a Timestamp> + Clone, x: &TimeScale) -> f32 {
+    times
+        .clone()
+        .zip(times.skip(1))
+        .filter(|(a, b)| a != b)
+        .map(|(&a, &b)| to_f32((x.pixel_of(b) - x.pixel_of(a)).abs()))
+        .reduce(f32::min)
+        .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
 }
 
 /// Narrows a pixel position from the `f64` of the scales to the `f32` of draw commands.

@@ -1,5 +1,9 @@
 # cargo-mutants settings (CI's `mutants` job, CONTRIBUTING.md).
 
+# Mutants often leave a variable unused or code unreachable. With CI's `-D warnings` that stops
+# them building, and they count as unviable instead of being tested.
+cap_lints = true
+
 exclude_re = [
   # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
   # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.

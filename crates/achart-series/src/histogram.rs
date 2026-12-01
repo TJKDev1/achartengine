@@ -1,0 +1,438 @@
+//! The histogram series: one column drawn as vertical bars from a base value, such as volume
+//! from 0 or a MACD histogram around 0.
+
+use achart_core::Dataset;
+use achart_draw::{Color, Command, Rect};
+use achart_view::TimeScale;
+use alloc::vec::Vec;
+
+use crate::rows::{bar_width, f64_column, time_key, to_f32, visible};
+use crate::{SeriesError, ValueScale};
+
+/// How a histogram looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HistogramStyle {
+    /// How the bars are coloured.
+    pub colors: HistogramColors,
+    /// How much of the space between neighbouring bars a bar fills, from 0 to 1.
+    pub bar_fraction: f32,
+    /// The value the bars start from.
+    pub base: f64,
+}
+
+/// How a histogram picks the colour of each bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HistogramColors {
+    /// Every bar in one colour.
+    One(Color),
+    /// `above` for values at or above the base, `below` for values under it.
+    BySign {
+        /// The colour of bars at or above the base.
+        above: Color,
+        /// The colour of bars under the base.
+        below: Color,
+    },
+    /// `up` for rows that close at or above their open, `down` for the others, as candles are
+    /// coloured. The dataset needs `f64` columns `open` and `close`.
+    ByBar {
+        /// The colour of rows that close at or above their open.
+        up: Color,
+        /// The colour of rows that close below their open.
+        down: Color,
+    },
+}
+
+impl Default for HistogramStyle {
+    /// Grey-blue bars from 0 that fill 70% of the space between bars.
+    fn default() -> Self {
+        Self {
+            colors: HistogramColors::One(Color::rgb(120, 144, 156)),
+            bar_fraction: 0.7,
+            base: 0.0,
+        }
+    }
+}
+
+/// Draws the `f64` column `column` of `dataset` as bars from `style.base` to each value.
+///
+/// Bars fill `style.bar_fraction` of the smallest gap between neighbouring rows, and are at
+/// least one pixel wide, as candle bodies are. A value equal to the base gives a bar with no
+/// height, which draws nothing. A row is left out when its value, or the pixel a scale gives it
+/// or the base, is NaN or infinite, and with [`HistogramColors::ByBar`] when its open or close
+/// is. On a log scale the base has to be above 0.
+///
+/// The bars of each colour are one [`Command::FillRects`]: the `above` or `up` bars first, then
+/// the `below` or `down` bars. An empty one is left out.
+///
+/// # Errors
+///
+/// [`SeriesError::NoTimeKey`] or [`SeriesError::MissingColumn`] when `dataset` lacks the key,
+/// the column, or the `open` and `close` columns [`HistogramColors::ByBar`] needs.
+pub fn histogram(
+    dataset: &Dataset,
+    column: &str,
+    x: &TimeScale,
+    y: &impl ValueScale,
+    style: HistogramStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    let times = time_key(dataset)?;
+    let values = f64_column(dataset, column)?;
+    let (sorting, colors) = Sorting::new(dataset, style)?;
+    let rows = visible(times, x);
+    let width = bar_width(times, rows.clone(), x, style.bar_fraction);
+    let base = to_f32(y.pixel_of(style.base));
+    let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
+    for row in rows {
+        let (Some(&time), Some(&value)) = (times.get(row), values.get(row)) else {
+            continue;
+        };
+        let center = to_f32(x.pixel_of(time));
+        let top = to_f32(y.pixel_of(value));
+        if ![center, top, base].iter().all(|pixel| pixel.is_finite()) {
+            continue;
+        }
+        let bar = Rect {
+            x: center - width / 2.0,
+            y: top.min(base),
+            width,
+            height: (top - base).abs(),
+        };
+        match sorting.group(row, value) {
+            Some(Group::AboveOrUp) => above_or_up.push(bar),
+            Some(Group::BelowOrDown) => below_or_down.push(bar),
+            None => {}
+        }
+    }
+    let commands = [
+        (above_or_up, colors.above_or_up),
+        (below_or_down, colors.below_or_down),
+    ]
+    .into_iter()
+    .filter(|(rects, _)| !rects.is_empty())
+    .map(|(rects, color)| Command::FillRects { color, rects });
+    Ok(commands.collect())
+}
+
+/// The two groups [`histogram`] sorts bars into, each drawn in one colour.
+#[derive(Clone, Copy)]
+enum Group {
+    /// Values at or above the base, rows that close at or above their open, or every bar when
+    /// there is one colour.
+    AboveOrUp,
+    /// Values under the base, or rows that close below their open.
+    BelowOrDown,
+}
+
+/// The colour of each [`Group`].
+struct GroupColors {
+    above_or_up: Color,
+    below_or_down: Color,
+}
+
+/// How [`histogram`] sorts bars into [`Group`]s, with the columns it reads.
+enum Sorting<'a> {
+    AllAboveOrUp,
+    AtOrAbove(f64),
+    UpOrDown { opens: &'a [f64], closes: &'a [f64] },
+}
+
+impl<'a> Sorting<'a> {
+    /// The sorting for `style` and the colour of each group, reading the columns the sorting
+    /// needs from `dataset`.
+    fn new(
+        dataset: &'a Dataset,
+        style: HistogramStyle,
+    ) -> Result<(Self, GroupColors), SeriesError> {
+        let both = |above_or_up, below_or_down| GroupColors {
+            above_or_up,
+            below_or_down,
+        };
+        Ok(match style.colors {
+            HistogramColors::One(color) => (Self::AllAboveOrUp, both(color, color)),
+            HistogramColors::BySign { above, below } => {
+                (Self::AtOrAbove(style.base), both(above, below))
+            }
+            HistogramColors::ByBar { up, down } => (
+                Self::UpOrDown {
+                    opens: f64_column(dataset, "open")?,
+                    closes: f64_column(dataset, "close")?,
+                },
+                both(up, down),
+            ),
+        })
+    }
+
+    /// The group of the bar for `value` at `row`, or `None` if the row has no finite open and
+    /// close to decide by, as candles leave such a row out.
+    fn group(&self, row: usize, value: f64) -> Option<Group> {
+        let above_or_up = match *self {
+            Self::AllAboveOrUp => true,
+            Self::AtOrAbove(base) => value >= base,
+            Self::UpOrDown { opens, closes } => {
+                let (&open, &close) = (opens.get(row)?, closes.get(row)?);
+                if !(open.is_finite() && close.is_finite()) {
+                    return None;
+                }
+                close >= open
+            }
+        };
+        Some(if above_or_up {
+            Group::AboveOrUp
+        } else {
+            Group::BelowOrDown
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HistogramColors, HistogramStyle, histogram};
+    use crate::SeriesError;
+    use crate::test_support::{bars, price_scale, time_scale};
+    use achart_core::{Column, ColumnValues, Dataset, Timestamp};
+    use achart_draw::{Color, Command, Rect};
+    use achart_view::{LogScale, Span};
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    const GREY: Color = Color::rgb(128, 128, 128);
+    const GREEN: Color = Color::rgb(0, 255, 0);
+    const RED: Color = Color::rgb(255, 0, 0);
+
+    const STYLE: HistogramStyle = HistogramStyle {
+        colors: HistogramColors::One(GREY),
+        bar_fraction: 0.5,
+        base: 0.0,
+    };
+
+    /// Bars at times 1, 2, 3 and so on, each `(open, close, volume)`, with a `volume` column.
+    fn volumes(rows: &[(f64, f64, f64)]) -> Dataset {
+        let ohlc: Vec<(i64, [f64; 4])> = (1..)
+            .zip(rows)
+            .map(|(t, &(open, close, _))| (t, [open, open.max(close), open.min(close), close]))
+            .collect();
+        let mut columns = bars(&ohlc).columns().to_vec();
+        let volume = rows.iter().map(|&(_, _, volume)| volume).collect();
+        columns.push(Column::new("volume", ColumnValues::F64(volume)));
+        Dataset::new(columns, Some("time")).unwrap()
+    }
+
+    /// The volumes of `dataset` on a scale with rows 10 pixels apart, where a value is 100
+    /// minus its pixel.
+    fn draw(dataset: &Dataset, style: HistogramStyle) -> Result<Vec<Command>, SeriesError> {
+        histogram(
+            dataset,
+            "volume",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            style,
+        )
+    }
+
+    fn fill(color: Color, rects: &[[f32; 4]]) -> Command {
+        Command::FillRects {
+            color,
+            rects: rects
+                .iter()
+                .map(|&[x, y, width, height]| Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+                .collect(),
+        }
+    }
+
+    /// The left edges of the bars in `drawn`, which has to be one command.
+    fn lefts(drawn: &[Command]) -> Vec<f32> {
+        match drawn {
+            [Command::FillRects { rects, .. }] => rects.iter().map(|r| r.x).collect(),
+            other => panic!("expected one command of bars, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bars_run_from_the_base_to_each_value() {
+        let dataset = volumes(&[(1.0, 2.0, 30.0), (2.0, 1.0, 10.0), (1.0, 1.0, 0.0)]);
+        assert_eq!(
+            draw(&dataset, STYLE),
+            Ok(vec![fill(
+                GREY,
+                &[
+                    [7.5, 70.0, 5.0, 30.0],
+                    [17.5, 90.0, 5.0, 10.0],
+                    [27.5, 100.0, 5.0, 0.0],
+                ]
+            )]),
+            "one colour for every bar, and a value at the base has no height"
+        );
+    }
+
+    #[test]
+    fn bars_under_the_base_hang_from_it() {
+        let dataset = volumes(&[(1.0, 1.0, 60.0), (1.0, 1.0, 20.0), (1.0, 1.0, 50.0)]);
+        let style = HistogramStyle {
+            colors: HistogramColors::BySign {
+                above: GREEN,
+                below: RED,
+            },
+            base: 50.0,
+            ..STYLE
+        };
+        assert_eq!(
+            draw(&dataset, style),
+            Ok(vec![
+                fill(GREEN, &[[7.5, 40.0, 5.0, 10.0], [27.5, 50.0, 5.0, 0.0]]),
+                fill(RED, &[[17.5, 50.0, 5.0, 30.0]]),
+            ]),
+            "60 and 50 are at or above the base of 50, and 20 is under it"
+        );
+    }
+
+    #[test]
+    fn bars_take_the_colour_of_their_candle() {
+        let dataset = volumes(&[(1.0, 2.0, 10.0), (2.0, 1.0, 20.0), (3.0, 3.0, 30.0)]);
+        let style = HistogramStyle {
+            colors: HistogramColors::ByBar {
+                up: GREEN,
+                down: RED,
+            },
+            ..STYLE
+        };
+        assert_eq!(
+            draw(&dataset, style),
+            Ok(vec![
+                fill(GREEN, &[[7.5, 90.0, 5.0, 10.0], [27.5, 70.0, 5.0, 30.0]]),
+                fill(RED, &[[17.5, 80.0, 5.0, 20.0]]),
+            ]),
+            "a bar that closes at its open is up"
+        );
+        let unpriced = volumes(&[
+            (f64::NAN, 1.0, 10.0),
+            (1.0, f64::NAN, 20.0),
+            (2.0, 1.0, 30.0),
+        ]);
+        assert_eq!(
+            draw(&unpriced, style),
+            Ok(vec![fill(RED, &[[27.5, 70.0, 5.0, 30.0]])]),
+            "rows with a NaN open or close are left out, as candles leave them out"
+        );
+        assert_eq!(
+            draw(&volumes(&[(2.0, 1.0, 10.0)]), style),
+            Ok(vec![fill(RED, &[[-15.0, 90.0, 50.0, 10.0]])]),
+            "no empty up command, and a lone bar spaces by the whole scale"
+        );
+    }
+
+    #[test]
+    fn bar_widths_follow_the_spacing_and_the_fraction() {
+        let dataset = volumes(&[(1.0, 1.0, 10.0), (1.0, 1.0, 10.0)]);
+        let widths = [0.5, 3.0, -1.0].map(|bar_fraction| {
+            let drawn = draw(
+                &dataset,
+                HistogramStyle {
+                    bar_fraction,
+                    ..STYLE
+                },
+            )
+            .unwrap();
+            match drawn.first() {
+                Some(Command::FillRects { rects, .. }) => rects.first().map(|r| r.width),
+                other => panic!("expected bars, got {other:?}"),
+            }
+        });
+        assert_eq!(
+            widths,
+            [Some(5.0), Some(10.0), Some(1.0)],
+            "half the 10-pixel gap, 3 clamped to the whole gap, and -1 to the 1-pixel minimum"
+        );
+    }
+
+    #[test]
+    fn only_rows_in_view_that_can_be_placed_are_drawn() {
+        let dataset = volumes(&[
+            (1.0, 1.0, 10.0),
+            (1.0, 1.0, 10.0),
+            (1.0, 1.0, f64::NAN),
+            (1.0, 1.0, f64::INFINITY),
+            (1.0, 1.0, 10.0),
+            (1.0, 1.0, 10.0),
+            (1.0, 1.0, 10.0),
+        ]);
+        let drawn = histogram(
+            &dataset,
+            "volume",
+            &time_scale(3, 5, 0.0, 20.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn.as_deref().map(lefts),
+            Ok(vec![-12.5, 17.5, 27.5]),
+            "rows 2, 5 and 6: one each side of the view, without the NaN and infinite ones"
+        );
+        let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+        let x = time_scale(0, 10, 0.0, 100.0);
+        assert_eq!(
+            histogram(&dataset, "volume", &x, &log, STYLE),
+            Ok(vec![]),
+            "a base of 0 has no place on a log scale"
+        );
+        let from_one = HistogramStyle { base: 1.0, ..STYLE };
+        assert_eq!(
+            histogram(&dataset, "volume", &x, &log, from_one)
+                .as_deref()
+                .map(lefts),
+            Ok(vec![7.5, 17.5, 47.5, 57.5, 67.5]),
+            "a base of 1 has one"
+        );
+    }
+
+    #[test]
+    fn missing_columns_are_errors() {
+        let only_volume = Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(vec![Timestamp(1)])),
+                Column::new("volume", ColumnValues::F64(vec![1.0])),
+            ],
+            Some("time"),
+        )
+        .unwrap();
+        let by_bar = HistogramStyle {
+            colors: HistogramColors::ByBar {
+                up: GREEN,
+                down: RED,
+            },
+            ..STYLE
+        };
+        let other_column = histogram(
+            &only_volume,
+            "macd",
+            &time_scale(0, 1, 0.0, 1.0),
+            &price_scale(),
+            STYLE,
+        );
+        let cases = [
+            (
+                draw(&only_volume, STYLE).map(|drawn| drawn.len()),
+                Ok(1),
+                "one colour needs no prices",
+            ),
+            (
+                draw(&only_volume, by_bar).map(|drawn| drawn.len()),
+                Err(SeriesError::MissingColumn(String::from("open"))),
+                "colouring by bar needs the open",
+            ),
+            (
+                other_column.map(|drawn| drawn.len()),
+                Err(SeriesError::MissingColumn(String::from("macd"))),
+                "no macd column",
+            ),
+        ];
+        for (actual, expected, case) in cases {
+            assert_eq!(actual, expected, "{case}");
+        }
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "achart-view"
-description = "View layer of AChartEngine: scales and ticks, and later the viewport, layout and hit-testing."
+description = "View layer of AChartEngine: scales and ticks, the viewport and the crosshair, and later layout and hit-testing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

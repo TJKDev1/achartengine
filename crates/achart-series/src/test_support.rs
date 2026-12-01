@@ -22,6 +22,15 @@ pub(crate) fn bars(rows: &[(i64, [f64; 4])]) -> Dataset {
     .unwrap()
 }
 
+/// Bars whose prices are all `closes`, at times 1, 2, 3 and so on.
+pub(crate) fn closes(closes: &[f64]) -> Dataset {
+    let rows: Vec<(i64, [f64; 4])> = (1..)
+        .zip(closes)
+        .map(|(t, &close)| (t, [close; 4]))
+        .collect();
+    bars(&rows)
+}
+
 /// A time scale from `start` to `end` over the pixels `left` to `right`.
 pub(crate) fn time_scale(start: i64, end: i64, left: f64, right: f64) -> TimeScale {
     TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap()
