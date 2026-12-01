@@ -3,7 +3,8 @@
 //!
 //! It needs the `testing` feature, so a plugin adds this crate as a dev-dependency with
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
-//! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. The test
+//! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
+//! checks what the plugin logs makes the node with [`plugin_node_with_logs`] instead. The test
 //! plugins under `plugins/` and `crates/achart-host-wasmtime/test-plugins` do this.
 //!
 //! [`build_plugin!`]: crate::build_plugin
@@ -19,7 +20,9 @@ use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeError, NodeId, Schema, Timestamp,
 };
 use achart_host::manifest::Role;
-use achart_host::{HostCall, Limits, Plugin, PluginError, PluginNode, Runtime, read_manifest};
+use achart_host::{HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
+/// The log [`plugin_node_with_logs`] writes to, and its lines.
+pub use achart_host::{LogLine, Logs};
 
 use crate::WasmtimeRuntime;
 
@@ -106,7 +109,8 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 }
 
 /// The plugin `wasm` as a graph node, set up with `settings`. Each request gets `fuel`, and
-/// the plugin may use up to 64 MiB of memory. Host calls fail.
+/// the plugin may use up to 64 MiB of memory. The host answers its host calls as an app's
+/// would, and drops its log lines.
 ///
 /// The harness reads the plugin's manifest first, as a host does (ADR 0012).
 ///
@@ -115,13 +119,28 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 /// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
 /// start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
+    plugin_node_with_logs(wasm, settings, fuel, Logs::new())
+}
+
+/// [`plugin_node`], with the plugin's log lines written to `logs`. Keep a clone of `logs` to
+/// read them.
+///
+/// # Errors
+///
+/// As [`plugin_node`].
+pub fn plugin_node_with_logs(
+    wasm: &[u8],
+    settings: &[u8],
+    fuel: u64,
+    logs: Logs,
+) -> Result<Box<dyn Node>, NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if !manifest.roles.contains(&Role::Compute) {
         return Err(NodeError {
             message: format!("`{}` isn't a compute plugin", manifest.id),
         });
     }
-    node_without_manifest(wasm, settings, fuel)
+    node_without_manifest(wasm, settings, fuel, logs)
 }
 
 /// [`plugin_node`] without reading the manifest, for tests whose modules are written in the
@@ -130,6 +149,7 @@ fn node_without_manifest(
     wasm: &[u8],
     settings: &[u8],
     fuel: u64,
+    logs: Logs,
 ) -> Result<Box<dyn Node>, NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
@@ -139,7 +159,7 @@ fn node_without_manifest(
         deadline_ticks: None,
     };
     let plugin = runtime
-        .instantiate(&module, limits, NoHostCalls)
+        .instantiate(&module, limits, HostServices::new(logs))
         .map_err(|error| node_error(&error))?;
     Ok(Box::new(PluginNode::new(plugin, settings, fuel)?))
 }
@@ -147,18 +167,6 @@ fn node_without_manifest(
 fn node_error(error: &PluginError) -> NodeError {
     NodeError {
         message: error.to_string(),
-    }
-}
-
-/// Fails every host call: the harness has no services to offer yet.
-#[derive(Debug)]
-struct NoHostCalls;
-
-impl HostCall for NoHostCalls {
-    fn host_call(&mut self, _: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
-        Err(PluginError::Trap(
-            "the test harness doesn't answer host calls".into(),
-        ))
     }
 }
 
