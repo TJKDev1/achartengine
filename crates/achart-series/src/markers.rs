@@ -3,11 +3,12 @@
 
 use achart_core::{Dataset, Timestamp};
 use achart_draw::{Color, Command, Point};
-use achart_view::TimeScale;
+use achart_view::{TimeScale, pixel_columns};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use crate::rows::{F64Column, StrColumn, f64_column, str_column, time_key, to_f32};
+use crate::rows::{F64Column, StrColumn, f64_column, str_column, time_key, to_f32, visible};
 use crate::{SeriesError, ValueScale};
 
 /// How markers look.
@@ -42,7 +43,8 @@ impl Default for MarkerStyle {
 }
 
 /// Draws a marker for each row of `events` at a bar of `bars`: a triangle past the bar's high
-/// pointing back at it, or past its low.
+/// pointing back at it, or past its low, where [`candles`](crate::candles) and
+/// [`ohlc_bars`](crate::ohlc_bars) draw that bar.
 ///
 /// `events` needs a time key and a string column `position` whose values are `above` or
 /// `below`; a row with any other value, or none, is left out. If `events` has a string column
@@ -56,8 +58,13 @@ impl Default for MarkerStyle {
 /// run as long as the gap between its time and the time of the bar before it; an event at or
 /// after that end has no bar. With a single bar there is no gap to measure, and every event
 /// from its time on belongs to it. An event without a bar is left out, and so is one whose bar
-/// is outside the time scale's domain, or whose bar's price, or the pixel a scale gives it, is
-/// NaN or infinite.
+/// is outside the time scale's domain, or whose column has no bar to place it at.
+///
+/// Zoomed out, those series merge the bars in each pixel column of [`pixel_columns`] into one,
+/// so a marker goes past the highest high or the lowest low among the bars in its bar's column,
+/// halfway between the first and last of those bars. A column of one bar keeps that bar's place.
+/// Bars whose price on the marker's side, or the pixel a scale gives it, is NaN or infinite take
+/// no part. Markers on the same side of one column are drawn on top of each other.
 ///
 /// A marker above the bar goes on the side of its high away from its low, and one below on the
 /// side of its low away from its high, so markers stay outside the bar on a price scale that
@@ -88,7 +95,7 @@ pub fn markers(
     style: MarkerStyle,
 ) -> Result<Vec<Command>, SeriesError> {
     let events = Events::read(events)?;
-    let bars = Bars::read(bars)?;
+    let bars = Bars::read(bars, x)?;
     let mut drawn = Drawn::default();
     for (row, &time) in events.times.iter().enumerate() {
         let Some(position) = events.position(row) else {
@@ -146,19 +153,23 @@ impl<'a> Events<'a> {
     }
 }
 
-/// The columns [`markers`] reads from the bars the markers point at.
+/// The columns [`markers`] reads from the bars the markers point at, and the rows in view
+/// grouped by pixel column.
 struct Bars<'a> {
     times: &'a [Timestamp],
     highs: F64Column<'a>,
     lows: F64Column<'a>,
+    columns: Vec<Range<usize>>,
 }
 
 impl<'a> Bars<'a> {
-    fn read(bars: &'a Dataset) -> Result<Self, SeriesError> {
+    fn read(bars: &'a Dataset, x: &TimeScale) -> Result<Self, SeriesError> {
+        let times = time_key(bars)?;
         Ok(Self {
-            times: time_key(bars)?,
+            times,
             highs: f64_column(bars, "high")?,
             lows: f64_column(bars, "low")?,
+            columns: pixel_columns(times, visible(times, x), x).collect(),
         })
     }
 
@@ -183,28 +194,42 @@ impl<'a> Bars<'a> {
         if bar_time < x.start().min(x.end()) || bar_time > x.start().max(x.end()) {
             return None;
         }
-        let high = to_f32(y.pixel_of(self.highs.get(row)?));
-        let low = to_f32(y.pixel_of(self.lows.get(row)?));
+        let column = self.column_of(row)?;
+        let highest = extreme(self.highs, column.clone(), y, f64::max);
+        let lowest = extreme(self.lows, column, y, f64::min);
+        let pixel = |extreme: Option<&Extreme>| {
+            extreme.map_or(f32::NAN, |extreme| to_f32(y.pixel_of(extreme.price)))
+        };
+        let (high, low) = (pixel(highest.as_ref()), pixel(lowest.as_ref()));
         // Price scales usually put higher prices up the screen, but a reversed one puts them down.
         let away_from_low = if high > low {
             Direction::Down
         } else {
             Direction::Up
         };
-        let (edge, direction) = match position {
-            Position::Above => (high, away_from_low),
-            Position::Below => (low, away_from_low.opposite()),
+        let (bars, edge, direction) = match position {
+            Position::Above => (highest?, high, away_from_low),
+            Position::Below => (lowest?, low, away_from_low.opposite()),
         };
-        let center = to_f32(x.pixel_of(bar_time));
-        if !edge.is_finite() || !center.is_finite() {
-            return None;
-        }
-        Some(Marker {
+        let center = f32::midpoint(
+            to_f32(x.pixel_of(*self.times.get(bars.first)?)),
+            to_f32(x.pixel_of(*self.times.get(bars.last)?)),
+        );
+        center.is_finite().then_some(Marker {
             center,
             edge,
             position,
             direction,
         })
+    }
+
+    /// The rows of the pixel column that holds `row`.
+    fn column_of(&self, row: usize) -> Option<Range<usize>> {
+        let index = self.columns.partition_point(|column| column.end <= row);
+        self.columns
+            .get(index)
+            .filter(|column| column.contains(&row))
+            .cloned()
     }
 
     /// Whether the last bar has ended by `time`. With no next bar to end it, the last bar runs
@@ -227,8 +252,37 @@ impl<'a> Bars<'a> {
     }
 }
 
-/// Where a marker goes: the x of its bar, the y of the bar's high or low, which side of the bar
-/// it is on, and which way that is on screen.
+/// The highest or lowest price among some bars, and the first and last of those bars.
+struct Extreme {
+    price: f64,
+    first: usize,
+    last: usize,
+}
+
+/// The price `pick` keeps from `prices` in `rows`, `f64::max` for the highest or `f64::min` for
+/// the lowest, over the rows whose price `y` places at a finite pixel; `None` if there are none.
+fn extreme(
+    prices: F64Column<'_>,
+    rows: Range<usize>,
+    y: &impl ValueScale,
+    pick: fn(f64, f64) -> f64,
+) -> Option<Extreme> {
+    let mut placed = rows.filter_map(|row| {
+        let price = prices.get(row)?;
+        to_f32(y.pixel_of(price))
+            .is_finite()
+            .then_some((row, price))
+    });
+    let (first, mut price) = placed.next()?;
+    let mut last = first;
+    for (row, next) in placed {
+        (price, last) = (pick(price, next), row);
+    }
+    Some(Extreme { price, first, last })
+}
+
+/// Where a marker goes: the x of its bar, the y of the high or low it points at, which side of
+/// the bar it is on, and which way that is on screen.
 struct Marker {
     center: f32,
     edge: f32,
@@ -312,8 +366,8 @@ impl Drawn {
 #[cfg(test)]
 mod tests {
     use super::{MarkerStyle, markers};
-    use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale, without};
+    use crate::{CandleStyle, SeriesError};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
     use achart_draw::{Color, Command, Point};
     use achart_view::{LinearScale, Span};
@@ -513,6 +567,111 @@ mod tests {
             ]),
             "a bar whose high and low share a pixel, with markers above going up the screen and \
              markers below going down it"
+        );
+    }
+
+    /// Bars at times 1 and 2, the second with the higher high and the lower low, and a third at
+    /// time 9 with a high of 60 and a low of 40.
+    fn bars_to_merge() -> Dataset {
+        bars(&[
+            (1, [50.0, 60.0, 40.0, 50.0]),
+            (2, [50.0, 70.0, 30.0, 50.0]),
+            (9, [50.0, 60.0, 40.0, 50.0]),
+        ])
+    }
+
+    #[test]
+    fn markers_point_at_the_merged_bar_of_their_pixel_column() {
+        let events = events(&[(1, "above"), (1, "below"), (2, "above")], None);
+        let x = time_scale(0, 40, 0.0, 10.0);
+        let drawn = markers(&events, &bars_to_merge(), &x, &price_scale(), STYLE);
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(
+                    STYLE.above,
+                    &[
+                        [(0.375, 28.0), (-1.625, 24.0), (2.375, 24.0)],
+                        [(0.375, 28.0), (-1.625, 24.0), (2.375, 24.0)],
+                    ]
+                ),
+                triangles(
+                    STYLE.below,
+                    &[[(0.375, 72.0), (-1.625, 76.0), (2.375, 76.0)]]
+                ),
+            ]),
+            "4 ns to a pixel, so bars 1 and 2 share a column: markers go over the high of 70 and \
+             under the low of 30, halfway between x 0.25 and 0.5, and both markers above stack"
+        );
+        let candles = crate::candles(&bars_to_merge(), &x, &price_scale(), CandleStyle::default());
+        let wick_xs: Vec<f32> = candles
+            .unwrap()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Segments { segments, .. } => Some(segments),
+                Command::FillRects { .. }
+                | Command::FillTriangles { .. }
+                | Command::Polyline { .. }
+                | Command::Text { .. } => None,
+            })
+            .flatten()
+            .map(|[top, _]| top.x)
+            .collect();
+        assert!(
+            wick_xs.contains(&0.375),
+            "the merged candle's wick is at the markers' x, found {wick_xs:?}"
+        );
+    }
+
+    #[test]
+    fn zoomed_in_markers_stay_at_their_own_bar() {
+        let events = events(&[(1, "above"), (2, "below")], None);
+        let drawn = markers(
+            &events,
+            &bars_to_merge(),
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(STYLE.above, &[[(10.0, 38.0), (8.0, 34.0), (12.0, 34.0)]]),
+                triangles(STYLE.below, &[[(20.0, 72.0), (18.0, 76.0), (22.0, 76.0)]]),
+            ]),
+            "a bar to each column: over bar 1's high of 60 at x 10 and under bar 2's low of 30              at x 20"
+        );
+    }
+
+    #[test]
+    fn a_merged_column_skips_bars_without_a_finite_price() {
+        let bars = bars(&[
+            (1, [50.0, f64::NAN, 40.0, 50.0]),
+            (2, [50.0, 70.0, 30.0, 50.0]),
+            (3, [50.0, 65.0, f64::INFINITY, 50.0]),
+        ]);
+        let events = events(&[(1, "above"), (3, "below")], None);
+        let drawn = markers(
+            &events,
+            &bars,
+            &time_scale(0, 40, 0.0, 10.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(
+                    STYLE.above,
+                    &[[(0.625, 28.0), (-1.375, 24.0), (2.625, 24.0)]]
+                ),
+                triangles(
+                    STYLE.below,
+                    &[[(0.375, 72.0), (-1.625, 76.0), (2.375, 76.0)]]
+                ),
+            ]),
+            "over the high of 70 halfway between bars 2 and 3, the bars with a high, and under \
+             the low of 30 halfway between bars 1 and 2, the bars with a low"
         );
     }
 

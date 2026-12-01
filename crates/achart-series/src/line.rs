@@ -41,8 +41,9 @@ pub(crate) struct LinePoint {
     pub(crate) value: f64,
 }
 
-/// The rows of `column` in view, placed by `x` and `y`, split into runs wherever a value's pixel
-/// position is NaN or infinite. Every run has at least one point.
+/// The rows of `column` in view, placed by `x` and `y`, split into runs wherever `y` places a
+/// value at a NaN or infinite pixel. A row whose time `x` places at a NaN or infinite pixel is
+/// left out without splitting its run. Every run has at least one point.
 ///
 /// Each pixel column of `x` keeps only its [`Extremes`] between two breaks, so a line through
 /// millions of rows has at most four points per column and still shows every spike.

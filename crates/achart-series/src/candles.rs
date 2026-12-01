@@ -341,7 +341,8 @@ mod tests {
                 bodies(STYLE.up, &[[0.75, 85.0, 1.0, 5.0]]),
                 bodies(STYLE.down, &[[0.0, 60.0, 1.0, 5.0]]),
             ]),
-            "the first open, highest high, lowest low and last close, halfway between the              first and last bar; bars with a NaN price take no part, and a column of them draws              nothing"
+            "the first open, highest high, lowest low and last close, halfway between the first \
+             and last bar; bars with a NaN price take no part, and a column of them draws nothing"
         );
     }
 }
