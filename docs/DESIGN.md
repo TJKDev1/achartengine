@@ -100,7 +100,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - A **dataset** is a set of named, typed **columns** of equal length: `f64`, `i64`, timestamp, string-dictionary, bool. One column may be the **key** (often time). It must be an `f64`, `i64` or timestamp column in ascending order. Equal neighbours are allowed because ticks can share a timestamp, but NaN is not. A dataset checks this when it is built, so the rest of the engine can rely on it.
   - A timestamp is an `i64` of nanoseconds since the Unix epoch, UTC, which covers 1677–2262. Time zones are a display concern.
   - String columns store each distinct string once, plus a `u32` code per row.
-  - Columns have no nulls yet.
+  - Columns have no nulls yet (#120).
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
 - **Bars** are just a dataset with `t, open, high, low, close, volume` columns. Ticks, order book snapshots and events are other datasets. Charts like point & figure, depth and volume profile use non-time key columns.
 - Downsampling and level of detail for huge datasets is a **core** responsibility, not a plugin one.
@@ -306,3 +306,33 @@ The full app lives in the private `TJKDev1/achart-app` repo and depends on these
 4. ~~Workspace/storage format~~ **Resolved** ([ADR 0010](adr/0010-workspace-folder.md)): a folder with `workspace.json`, MessagePack journals and a storage area per plugin.
 5. ~~Plugin languages beyond Rust~~ **Resolved:** v0 ships a Rust SDK only. ADR 0001 gave up Extism's SDKs for other languages, so the ABI gets documented well enough for others to write SDKs later. Python bindings for the host are separate (D11).
 6. ~~Project name~~ **Resolved** ([ADR 0011](adr/0011-crate-names.md)): keep AChartEngine, and rename the crates to `achart-*` before the first release.
+
+## 13. Engine work after v0
+
+The v0 tests (§10) prove each extension point once. A usable chart also needs the pieces below,
+which belong in the engine because every app and plugin on top would otherwise rebuild them. What
+an app builds from them (legends, brokers, order lines, a scripting language, a plugin registry)
+stays out of the engine.
+
+| Area | Work | Issue |
+|------|------|-------|
+| Viewing | Viewport with pan, zoom and an auto-scaled y range | #112 |
+| | Panes in a chart that share the x-axis, and several y-axes | #116 |
+| | Level of detail for large datasets (§5) | #118 |
+| | Session-time scale that hides closed periods (§5) | #121 |
+| Interaction | Input events from the frontend, and hit-testing in the core | #113 |
+| | Crosshair and the series values under the cursor | #114 |
+| | The bus (§6.4) | #117 |
+| | Undo and redo of host edits | #119 |
+| Data | Missing values in columns | #120 |
+| | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
+| | Load older rows when the view reaches the start | #123 |
+| | Column metadata for display format and export rules | #124 |
+| Display | OHLC bars, area, histogram, baseline and marker series | #125 |
+| | Number and date formatting per locale | #126 |
+| Host | Enforce permissions (§8), and the storage and secrets host calls | #127 |
+| | Save a graph into a workspace and rebuild it (ADR 0010) | #128 |
+| | Plugin logs, per-node timing and hot reload | #129 |
+| | Plugin signatures, versions and dependencies | #130 |
+| Frontend | Several windows on one engine | #131 |
+| | Accessibility: the semantic tree (§4.3) and screen-reader tables | #132 |
