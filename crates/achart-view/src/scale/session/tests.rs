@@ -403,15 +403,13 @@ fn steps_know_their_length() {
 
 #[test]
 fn the_step_count_covers_every_step() {
-    let mut steps = vec![TimeStep::at_least(0)];
-    while let Some(&step) = steps.last() {
+    // One more than the count, so a chain that loops shows up as too long.
+    let steps = core::iter::successors(Some(TimeStep::at_least(0)), |&step| {
         let longer = TimeStep::at_least(step.nanos() + 1);
-        if longer == step {
-            break;
-        }
-        steps.push(longer);
-    }
-    assert_eq!(steps.len(), TimeStep::COUNT, "from 1 ns to 1000 years");
+        (longer != step).then_some(longer)
+    })
+    .take(TimeStep::COUNT + 1);
+    assert_eq!(steps.count(), TimeStep::COUNT, "from 1 ns to 1000 years");
 }
 
 #[test]
