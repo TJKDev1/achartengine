@@ -3,8 +3,14 @@
 //! [`WasmtimeRuntime`] implements `achart-host`'s [`Runtime`] trait on wasmtime (ADR 0005). It
 //! meters fuel on every call and applies an epoch deadline in live use (ADR 0001). The epoch
 //! advances only when the app calls [`Ticker::tick`], so this crate never reads a clock.
+//!
+//! With the `testing` feature, the `testing` module helps a plugin's tests run its wasm
+//! build beside its native one.
 
 use core::fmt;
+
+#[cfg(feature = "testing")]
+pub mod testing;
 
 use achart_host::{HostCall, Limits, Plugin, PluginError, Runtime};
 use wasmtime::{

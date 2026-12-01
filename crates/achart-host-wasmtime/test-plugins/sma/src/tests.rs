@@ -1,6 +1,10 @@
+use std::ops::Range;
+
 use achart_abi::{Response, encode_init, encode_update};
+use achart_host_wasmtime::testing::{compare, plugin_node};
+use achart_indicators::Sma;
 use achart_sdk::ComputePlugin;
-use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Rng, Timestamp};
+use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Recomputed, Rng, Timestamp};
 
 use crate::sma;
 
@@ -120,4 +124,45 @@ fn line(pairs: &[(i64, f64)]) -> Dataset {
         Some("time"),
     )
     .unwrap()
+}
+
+/// Bars at `times` with closes that don't add up exactly in binary, so a difference in the
+/// order of additions would show in the last bits.
+fn uneven_bars(times: Range<i64>) -> Dataset {
+    let closes: Vec<f64> = times
+        .clone()
+        .map(|t| 100.0 + f64::from(i32::try_from(t).unwrap()) / 7.0)
+        .collect();
+    bars(times.start, &closes)
+}
+
+#[test]
+fn the_wasm_build_matches_the_native_one_to_the_bit() {
+    const PERIOD: u32 = 5;
+    let forming = bars(40, &[123.456]);
+    // Every kind of change: a reset, appends, a forming bar, a late correction and a new reset.
+    let steps = [
+        Change::Reset(uneven_bars(0..30)),
+        Change::Append(uneven_bars(30..41)),
+        Change::UpdateLast(forming),
+        Change::Revise {
+            rows: 10..12,
+            with: uneven_bars(10..13),
+        },
+        Change::Reset(uneven_bars(5..12)),
+        Change::Append(uneven_bars(12..20)),
+    ]
+    .map(|change| vec![vec![change]]);
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let plugin = plugin_node(&wasm, &settings(PERIOD, "close"), 10_000_000).unwrap();
+    let native = Recomputed::new(Sma::new("close", PERIOD).unwrap());
+    let outputs = compare(Box::new(native), plugin, &steps).unwrap();
+    let [Some(averages)] = &outputs[..] else {
+        panic!("the SMA reset its output: {outputs:?}");
+    };
+    assert_eq!(
+        averages.row_count(),
+        11,
+        "the last reset and append leave 5..20, minus 4 warm-up bars"
+    );
 }
