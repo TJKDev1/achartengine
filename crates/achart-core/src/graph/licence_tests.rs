@@ -10,9 +10,11 @@ use crate::meta::{ColumnMeta, Licence, LicenceRule};
 use crate::recompute::{Recompute, Recomputed};
 use crate::schema::Schema;
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 const NOW: Timestamp = Timestamp(0);
 
@@ -104,6 +106,34 @@ impl Node for Hold {
     }
 }
 
+/// Resets its output to the first reset it is handed in each update, without its metadata, and
+/// ignores the rest.
+#[derive(Debug)]
+struct First;
+
+impl Node for First {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let first = inputs
+            .iter()
+            .flat_map(|input| input.changes)
+            .find_map(|change| match change {
+                Change::Reset(dataset) => Some(Change::Reset(stripped(dataset))),
+                Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
+            });
+        Ok(vec![first.into_iter().collect()])
+    }
+}
+
 /// Answers a reset with one empty reset, and anything else with no changes.
 #[derive(Debug)]
 struct Ignore;
@@ -148,9 +178,12 @@ impl Node for Join {
     }
 }
 
-/// Reads one input and has no outputs, like a sink.
-#[derive(Debug)]
-struct Sink;
+/// Reads one input and has no outputs, like a sink. Records its context's
+/// [`read_licence`](Context::read_licence) at each update.
+#[derive(Debug, Default)]
+struct Sink {
+    seen: Rc<RefCell<Vec<Licence>>>,
+}
 
 impl Node for Sink {
     fn inputs(&self) -> Vec<Schema> {
@@ -161,11 +194,19 @@ impl Node for Sink {
     }
     fn update(
         &mut self,
-        _: &mut Context<'_>,
+        context: &mut Context<'_>,
         _: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.seen.borrow_mut().push(context.read_licence());
         Ok(Vec::new())
     }
+}
+
+/// Adds a [`Sink`] fed by `source`, and returns it with what it sees.
+fn add_sink(graph: &mut Graph, source: NodeId) -> (NodeId, Rc<RefCell<Vec<Licence>>>) {
+    let sink = Sink::default();
+    let seen = Rc::clone(&sink.seen);
+    (add_after(graph, source, Box::new(sink)), seen)
 }
 
 /// Adds `node` fed by `source`'s first output.
@@ -369,7 +410,7 @@ fn a_sink_reports_what_it_has_read() {
         &[1.0],
         NO_REDISTRIBUTION,
     ))]]));
-    let sink = add_after(&mut graph, source, Box::new(Sink));
+    let (sink, _) = add_sink(&mut graph, source);
     assert_eq!(
         graph.read_licence(sink),
         Some(Licence::default()),
@@ -378,6 +419,70 @@ fn a_sink_reports_what_it_has_read() {
     graph.step(NOW).unwrap();
     assert_eq!(graph.read_licence(sink), Some(NO_REDISTRIBUTION), "run");
     assert_eq!(graph.licence(sink.output(0)), None, "no outputs");
+}
+
+/// A source that sends free bars, then a licensed reset that a free one replaces at once.
+fn superseded_reset() -> Box<dyn Node> {
+    script([
+        vec![Change::Reset(bars(&[1.0]))],
+        vec![
+            Change::Reset(licensed_bars(&[1.0], NO_EXPORT)),
+            Change::Reset(bars(&[2.0])),
+        ],
+    ])
+}
+
+#[test]
+fn a_node_that_keeps_a_replaced_reset_stays_licensed() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(superseded_reset());
+    let first = add_after(&mut graph, source, Box::new(First));
+    graph.step(NOW).unwrap();
+    send_next(&mut graph, source);
+    assert_eq!(
+        graph.output(source.output(0)).map(close_column),
+        Some([2.0].as_slice()),
+        "the source ends free"
+    );
+    assert_eq!(
+        graph.output(first.output(0)).map(close_column),
+        Some([1.0].as_slice()),
+        "the node kept the licensed rows"
+    );
+    assert_eq!(licence(&graph, first), Some(NO_EXPORT));
+}
+
+#[test]
+fn a_sink_handed_a_replaced_reset_reads_its_licence() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(superseded_reset());
+    let (sink, seen) = add_sink(&mut graph, source);
+    graph.step(NOW).unwrap();
+    send_next(&mut graph, source);
+    assert_eq!(graph.read_licence(sink), Some(NO_EXPORT));
+    assert_eq!(
+        *seen.borrow(),
+        [Licence::default(), NO_EXPORT],
+        "what the sink's context said during each update"
+    );
+}
+
+#[test]
+fn a_node_sees_what_it_has_read_during_its_update() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(script([
+        vec![Change::Reset(licensed_bars(&[1.0], NO_REDISTRIBUTION))],
+        vec![Change::Append(licensed_bars(&[2.0], NO_REDISTRIBUTION))],
+    ]));
+    let stripped = add_after(&mut graph, source, strip());
+    let (_, seen) = add_sink(&mut graph, stripped);
+    graph.step(NOW).unwrap();
+    send_next(&mut graph, source);
+    assert_eq!(
+        *seen.borrow(),
+        [NO_REDISTRIBUTION, NO_REDISTRIBUTION],
+        "the licence of the rows behind the stripped ones, in the update that hands them over"
+    );
 }
 
 #[test]
@@ -404,4 +509,13 @@ fn an_output_without_a_dataset_has_no_licence() {
     assert_eq!(licence(&graph, source), None, "no reset sent");
     assert_eq!(graph.licence(source.output(1)), None, "no such port");
     assert_eq!(graph.read_licence(NodeId(9)), None, "no such node");
+}
+
+#[test]
+fn a_context_built_outside_a_graph_carries_the_licence_it_is_given() {
+    let mut rng = crate::rng::Rng::new(0);
+    let context = Context::new(NOW, &mut rng, false);
+    assert_eq!(context.read_licence(), Licence::default(), "by default");
+    let context = context.with_read_licence(NO_EXPORT);
+    assert_eq!(context.read_licence(), NO_EXPORT, "given");
 }
