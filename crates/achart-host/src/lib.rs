@@ -33,5 +33,5 @@ pub use memory::{Region, copy_in, copy_out};
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use services::{
-    HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
+    HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES, ReadLicence,
 };

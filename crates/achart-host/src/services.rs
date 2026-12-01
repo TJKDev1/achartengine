@@ -1,12 +1,13 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
 use achart_abi::{HostRequest, HostResponse, LogLevel};
+use achart_core::Licence;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 use crate::memory::check_inside_memory;
 use crate::{HostCall, Plugin, PluginError, Region, copy_in, copy_out};
@@ -34,6 +35,7 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
+    read_licence: ReadLicence,
 }
 
 impl HostServices {
@@ -41,7 +43,17 @@ impl HostServices {
     /// them.
     #[must_use]
     pub fn new(logs: Logs) -> Self {
-        Self { logs }
+        Self {
+            logs,
+            read_licence: ReadLicence::default(),
+        }
+    }
+
+    /// The handle these services read the node's licence rules from during an update. Give it
+    /// to the node with [`PluginNode::with_read_licence`](crate::PluginNode::with_read_licence).
+    #[must_use]
+    pub fn read_licence(&self) -> ReadLicence {
+        self.read_licence.clone()
     }
 }
 
@@ -94,6 +106,33 @@ impl HostServices {
             }
             Err(error) => HostResponse::Error(format!("couldn't decode the host call: {error}")),
         })
+    }
+}
+
+/// The licence rules of what a node has read, while its plugin updates (ADR 0016).
+///
+/// A [`PluginNode`](crate::PluginNode) sets it to the update's
+/// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
+/// handles the Update request, and clears it after. The graph is busy during the update, so
+/// this is how a host call made then, such as a sink's write (#152), learns what the plugin
+/// may do with the rows it holds.
+///
+/// Clones share one value, like [`Logs`]: [`HostServices`] keeps one and the node gets another.
+#[derive(Clone, Debug, Default)]
+pub struct ReadLicence {
+    current: Rc<Cell<Option<Licence>>>,
+}
+
+impl ReadLicence {
+    /// The rules of the update running now. `None` outside an update, such as during Init, or
+    /// when no node was given this handle, so a check should refuse on `None`.
+    #[must_use]
+    pub fn get(&self) -> Option<Licence> {
+        self.current.get()
+    }
+
+    pub(crate) fn set(&self, licence: Option<Licence>) {
+        self.current.set(licence);
     }
 }
 

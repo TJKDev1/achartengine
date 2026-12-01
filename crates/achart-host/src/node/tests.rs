@@ -1,14 +1,14 @@
 use achart_abi::{ABI_VERSION, Request, Response};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
-    Rng, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
+    LicenceRule, Node, NodeError, Rng, Schema, Timestamp,
 };
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::PluginNode;
-use crate::Plugin;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
+use crate::{Plugin, PluginError, ReadLicence};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -210,5 +210,78 @@ fn a_plugin_out_of_fuel_fails_the_request() {
         node_answering_with_fuel(&[ports()], 1).unwrap_err(),
         error("plugin ran out of fuel"),
         "one fuel pays for `alloc` but not `call`"
+    );
+}
+
+/// A test plugin that notes what its node's [`ReadLicence`] holds each time `call` runs, as a
+/// host call made during the request would see it.
+#[derive(Debug)]
+struct Watching {
+    plugin: TestPlugin<RefuseHostCalls>,
+    read_licence: ReadLicence,
+    seen: Vec<Option<Licence>>,
+}
+
+impl Plugin for Watching {
+    fn call(&mut self, name: &str, args: &[u64]) -> Result<Vec<u64>, PluginError> {
+        if name == "call" {
+            self.seen.push(self.read_licence.get());
+        }
+        self.plugin.call(name, args)
+    }
+    fn read(&mut self, ptr: u32, buffer: &mut [u8]) -> Result<(), PluginError> {
+        self.plugin.read(ptr, buffer)
+    }
+    fn write(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), PluginError> {
+        self.plugin.write(ptr, bytes)
+    }
+    fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
+        self.plugin.set_fuel(fuel)
+    }
+    fn fuel(&self) -> Result<u64, PluginError> {
+        self.plugin.fuel()
+    }
+}
+
+#[test]
+fn host_calls_during_an_update_see_what_the_node_has_read() {
+    let read_licence = ReadLicence::default();
+    let mut plugin = TestPlugin::new();
+    let answer = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    plugin.responses = [ports(), answer.clone(), answer]
+        .iter()
+        .map(|r| r.encode().unwrap())
+        .collect();
+    let watching = Watching {
+        plugin,
+        read_licence: read_licence.clone(),
+        seen: Vec::new(),
+    };
+    let mut node = PluginNode::new(watching, b"", FUEL)
+        .unwrap()
+        .with_read_licence(read_licence.clone());
+    let licence = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let dataset = bars(&[1.0]);
+    let reset = [Change::Reset(dataset.clone())];
+    let input = [Input {
+        dataset: &dataset,
+        changes: &reset,
+    }];
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(licence);
+    node.update(&mut context, &input).unwrap();
+    assert_eq!(read_licence.get(), None, "cleared after the update");
+    let mut context = Context::new(Timestamp(8), &mut rng, false);
+    node.update(&mut context, &input).unwrap();
+    assert_eq!(
+        node.plugin.seen,
+        [None, Some(licence), Some(Licence::default())],
+        "nothing during Init, then each update's rules"
     );
 }

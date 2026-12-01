@@ -1,4 +1,5 @@
 use achart_abi::{HostRequest, HostResponse, LogLevel};
+use achart_core::{Licence, LicenceRule};
 use alloc::vec::Vec;
 
 use super::{HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES};
@@ -308,4 +309,17 @@ fn control_and_bidi_characters_are_replaced() {
         };
         assert_eq!(line.message, shown, "{message:?}");
     }
+}
+
+#[test]
+fn the_services_and_the_node_share_one_read_licence() {
+    let services = HostServices::new(Logs::new());
+    let given_to_the_node = services.read_licence();
+    assert_eq!(services.read_licence().get(), None, "outside an update");
+    let licence = Licence {
+        export: LicenceRule::Allowed,
+        redistribute: LicenceRule::Forbidden,
+    };
+    given_to_the_node.set(Some(licence));
+    assert_eq!(services.read_licence().get(), Some(licence));
 }
