@@ -220,6 +220,7 @@ Everything the architecture must make possible. → names the role or core featu
 
 **Transforms**
 - Resampling, tick→bar, Heikin-Ashi, Renko, range, Kagi
+- Aligning a dataset onto another's times (an as-of join), for multi-timeframe and multi-symbol inputs
 - Split/dividend adjustment, FX conversion, normalization/indexing
 - Synthetic instruments: ratios, spreads, baskets; comparing and overlaying symbols
 
@@ -297,7 +298,8 @@ crates/
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
   achart-indicators/      first-party indicators as native nodes; plugins/ builds them as plugins (T3)
   achart-sources/         first-party sources, native until the SDK exists (T1)
-  achart-transforms/      first-party transforms (resample, volume profile), native for now (T2, T5)
+  achart-transforms/      first-party transforms (resample, volume profile, align), native for now
+                          (T2, T5)
   achart-series/          first-party series (candles, OHLC bars, lines, area, baseline, histogram,
                           markers, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)
