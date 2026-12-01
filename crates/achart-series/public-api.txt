@@ -70,6 +70,30 @@ impl core::marker::Unpin for achart_series::AreaStyle
 impl core::marker::UnsafeUnpin for achart_series::AreaStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::AreaStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::AreaStyle
+pub struct achart_series::BaselineStyle
+pub achart_series::BaselineStyle::above: achart_draw::Color
+pub achart_series::BaselineStyle::base: f64
+pub achart_series::BaselineStyle::below: achart_draw::Color
+pub achart_series::BaselineStyle::line: achart_draw::Stroke
+impl core::clone::Clone for achart_series::BaselineStyle
+pub fn achart_series::BaselineStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::BaselineStyle
+pub fn achart_series::BaselineStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::BaselineStyle
+pub fn achart_series::BaselineStyle::default() -> Self
+impl core::fmt::Debug for achart_series::BaselineStyle
+pub fn achart_series::BaselineStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::BaselineStyle
+impl core::marker::StructuralPartialEq for achart_series::BaselineStyle
+impl core::marker::Forget for achart_series::BaselineStyle
+impl core::marker::Freeze for achart_series::BaselineStyle
+impl core::marker::Move for achart_series::BaselineStyle
+impl core::marker::Send for achart_series::BaselineStyle
+impl core::marker::Sync for achart_series::BaselineStyle
+impl core::marker::Unpin for achart_series::BaselineStyle
+impl core::marker::UnsafeUnpin for achart_series::BaselineStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::BaselineStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_series::BaselineStyle
 pub struct achart_series::CandleStyle
 pub achart_series::CandleStyle::body_fraction: f32
 pub achart_series::CandleStyle::down: achart_draw::Color
@@ -170,6 +194,7 @@ pub fn achart_view::scale::linear::LinearScale::pixel_of(&self, f64) -> f64
 impl achart_series::ValueScale for achart_view::scale::log::LogScale
 pub fn achart_view::scale::log::LogScale::pixel_of(&self, f64) -> f64
 pub fn achart_series::area(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::AreaStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::baseline(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::BaselineStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::candles(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::histogram(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::HistogramStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
