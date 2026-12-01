@@ -42,12 +42,12 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 │ Reference app (native)        Python (PyO3)        CLI / headless    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ Frontend adapter: wgpu + winit — rasterizes draw lists, sends input  │
-├──────────────────────────────────────────────────────────────────────┤
-│ Plugin host: ABI, permissions, I/O broker, secrets, storage;         │
-│ runs WASM through a runtime backend (wasmtime on native)             │
-├──────────────────────────────────────────────────────────────────────┤
-│ View: scales · viewport · layout · draw lists · hit-testing          │
-├──────────────────────────────────────────────────────────────────────┤
+├───────────────────────────────────┬──────────────────────────────────┤
+│ Plugin host: ABI, permissions,    │ View: scales · viewport ·        │
+│ I/O broker, secrets, storage;     │ layout · draw lists ·            │
+│ runs WASM through a runtime       │ hit-testing                      │
+│ backend (wasmtime on native)      │                                  │
+├───────────────────────────────────┴──────────────────────────────────┤
 │ Engine core: data model · dataflow graph · scheduler · logical clock │
 │ · state/undo                                                         │
 └──────────────────────────────────────────────────────────────────────┘
@@ -58,8 +58,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 ### 4.1 Engine core (`achart-core`) and view (`achart-view`)
 - The core holds the column store, the dataflow graph, the scheduler, the logical clock and the calendar arithmetic that timestamps use.
 - The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales.
-- Both crates: no I/O, no threads required, no OS APIs. This is what keeps D1's `wasm32` guarantee.
-- Both are `#![no_std]` + `alloc` ([ADR 0002](adr/0002-no-std-core.md)), so the rule above is a compile error. CI checks it on `wasm32v1-none`, which has no `std`.
+- Neither crate does I/O, needs threads or calls OS APIs, which keeps D1's `wasm32` guarantee. Both are `#![no_std]` + `alloc` ([ADR 0002](adr/0002-no-std-core.md)), so breaking that rule is a compile error. CI checks it on `wasm32v1-none`, which has no `std`.
 
 ### 4.2 Draw commands (`achart-draw`)
 A small, stable set of retained primitives:

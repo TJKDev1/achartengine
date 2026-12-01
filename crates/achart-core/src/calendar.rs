@@ -31,7 +31,7 @@ const EPOCH_SHIFT: i64 = 719_468;
 /// Days since 1970-01-01 of a date.
 ///
 /// The month must be 1 to 12; a day past the end of its month rolls into the next month. Years
-/// beyond ±10¹⁵ overflow, which is far past any timestamp.
+/// beyond about ±2×10¹⁶ overflow, which is far past any timestamp.
 #[must_use]
 pub fn days_from_date(date: Date) -> i64 {
     let year = if date.month <= 2 {
@@ -47,7 +47,10 @@ pub fn days_from_date(date: Date) -> i64 {
     era * DAYS_PER_ERA + day_of_era - EPOCH_SHIFT
 }
 
-/// The date `days` days after 1970-01-01. It overflows only within 719,468 days of `i64::MAX`.
+/// The date `days` days after 1970-01-01.
+///
+/// `days` must be at most `i64::MAX - 719_468`, because the arithmetic counts from March of
+/// year 0.
 #[must_use]
 pub fn date_from_days(days: i64) -> Date {
     let days = days + EPOCH_SHIFT;

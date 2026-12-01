@@ -1,6 +1,6 @@
 [package]
 name = "achart-core"
-description = "Headless core of AChartEngine: data model, dataflow graph and draw-command output."
+description = "Headless core of AChartEngine: data model, dataflow graph and journal."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
