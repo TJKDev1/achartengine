@@ -11,6 +11,8 @@ use crate::rows::{f64_column, str_column, time_key, to_f32};
 use crate::{SeriesError, ValueScale};
 
 /// How markers look.
+///
+/// `size`, `gap` and `text_size` must be finite: they go into pixel positions unchecked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MarkerStyle {
     /// The colour of markers above their bar, and of their labels.
@@ -39,8 +41,8 @@ impl Default for MarkerStyle {
     }
 }
 
-/// Draws a marker for each row of `events` at a bar of `bars`: a triangle above the bar's high
-/// pointing down at it, or below its low pointing up.
+/// Draws a marker for each row of `events` at a bar of `bars`: a triangle past the bar's high
+/// pointing back at it, or past its low.
 ///
 /// `events` needs a time key and a string column `position` whose values are `above` or
 /// `below`; a row with any other value is left out. If `events` has a string column `text`,
@@ -49,15 +51,23 @@ impl Default for MarkerStyle {
 ///
 /// An event belongs to the last bar at or before its time: a bar's time is when it opens, so an
 /// event between two bars happened during the earlier one. Among bars that share a time it takes
-/// the last, as the crosshair does. An event before the first bar has no bar and is left out.
-/// So is one whose bar is outside the time scale's domain, and one whose bar's price, or the
-/// pixel a scale gives it, is NaN or infinite.
+/// the last, as the crosshair does. The last bar has no next bar to end it, so it is taken to
+/// run as long as the gap between its time and the time of the bar before it; an event at or
+/// after that end has no bar. With a single bar there is no gap to measure, and every event
+/// from its time on belongs to it. An event without a bar is left out, and so is one whose bar
+/// is outside the time scale's domain, or whose bar's price, or the pixel a scale gives it, is
+/// NaN or infinite.
+///
+/// A marker above the bar goes on the side of its high away from its low, and one below on the
+/// side of its low away from its high, so markers stay outside the bar on a price scale that
+/// puts higher prices lower down. When the high and low are at the same pixel, or either pixel
+/// isn't finite, markers above go up the screen and markers below go down it.
 ///
 /// The tip of each triangle sits `style.gap` pixels from the bar. A label starts at the left
-/// corner of its triangle, `style.gap` pixels past the triangle's flat side: its baseline is
-/// that far above a marker above the bar, and its top is that far below a marker below the
-/// bar, taking the font size as the text's height. Labels aren't measured, so they can overlap
-/// each other or other marks.
+/// corner of its triangle, `style.gap` pixels past the triangle's flat side, taking the font size
+/// as the text's height. For a marker up the screen from its bar, the label's baseline is that
+/// far above the triangle. For one down the screen, the label's top is that far below it. Labels
+/// aren't measured, so they can overlap each other or other marks.
 ///
 /// The markers above bars come first as one [`Command::FillTriangles`], then those below as
 /// another, then one [`Command::Text`] per label in the order of `events`. Empty triangle
@@ -79,8 +89,8 @@ pub fn markers(
     let events = Events::read(events)?;
     let bars = Bars::read(bars)?;
     let mut drawn = Drawn::default();
-    for row in 0..events.times.len() {
-        let (Some(&time), Some(position)) = (events.times.get(row), events.position(row)) else {
+    for (row, &time) in events.times.iter().enumerate() {
+        let Some(position) = events.position(row) else {
             continue;
         };
         let Some(marker) = bars.marker(time, position, x, y) else {
@@ -108,13 +118,15 @@ struct Events<'a> {
 
 impl<'a> Events<'a> {
     fn read(events: &'a Dataset) -> Result<Self, SeriesError> {
+        let times = time_key(events)?;
+        let positions = str_column(events, "position")?;
         let texts = match events.column("text") {
             Some(_) => Some(str_column(events, "text")?),
             None => None,
         };
         Ok(Self {
-            times: time_key(events)?,
-            positions: str_column(events, "position")?,
+            times,
+            positions,
             texts,
         })
     }
@@ -140,14 +152,6 @@ struct Bars<'a> {
     lows: &'a [f64],
 }
 
-/// Where a marker goes: the x of its bar, the y of the bar's high or low, and which side of the
-/// bar it is on.
-struct Marker {
-    center: f32,
-    edge: f32,
-    position: Position,
-}
-
 impl<'a> Bars<'a> {
     fn read(bars: &'a Dataset) -> Result<Self, SeriesError> {
         Ok(Self {
@@ -166,6 +170,9 @@ impl<'a> Bars<'a> {
         x: &TimeScale,
         y: &impl ValueScale,
     ) -> Option<Marker> {
+        if self.last_bar_ends_by(time) {
+            return None;
+        }
         // The first bar after `time`; the one before it is the last at or before `time`.
         let row = self
             .times
@@ -175,11 +182,18 @@ impl<'a> Bars<'a> {
         if bar_time < x.start().min(x.end()) || bar_time > x.start().max(x.end()) {
             return None;
         }
-        let prices = match position {
-            Position::Above => self.highs,
-            Position::Below => self.lows,
+        let high = to_f32(y.pixel_of(*self.highs.get(row)?));
+        let low = to_f32(y.pixel_of(*self.lows.get(row)?));
+        // Price scales usually put higher prices up the screen, but a reversed one puts them down.
+        let away_from_low = if high > low {
+            Direction::Down
+        } else {
+            Direction::Up
         };
-        let edge = to_f32(y.pixel_of(*prices.get(row)?));
+        let (edge, direction) = match position {
+            Position::Above => (high, away_from_low),
+            Position::Below => (low, away_from_low.opposite()),
+        };
         let center = to_f32(x.pixel_of(bar_time));
         if !edge.is_finite() || !center.is_finite() {
             return None;
@@ -188,7 +202,60 @@ impl<'a> Bars<'a> {
             center,
             edge,
             position,
+            direction,
         })
+    }
+
+    /// Whether the last bar has ended by `time`. With no next bar to end it, the last bar runs
+    /// for as long as the gap since the bar before it, so an event long after the data isn't
+    /// pinned to it. A single bar never ends.
+    fn last_bar_ends_by(&self, time: Timestamp) -> bool {
+        let Some(&last) = self.times.last() else {
+            return false;
+        };
+        let Some(&previous) = self
+            .times
+            .partition_point(|&bar| bar < last)
+            .checked_sub(1)
+            .and_then(|row| self.times.get(row))
+        else {
+            return false;
+        };
+        let interval = last.0.saturating_sub(previous.0);
+        time.0 >= last.0.saturating_add(interval)
+    }
+}
+
+/// Where a marker goes: the x of its bar, the y of the bar's high or low, which side of the bar
+/// it is on, and which way that is on screen.
+struct Marker {
+    center: f32,
+    edge: f32,
+    position: Position,
+    direction: Direction,
+}
+
+/// Which way on screen a marker lies from its bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Up,
+    Down,
+}
+
+impl Direction {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Up => Self::Down,
+            Self::Down => Self::Up,
+        }
+    }
+
+    /// The sign of a step this way, in pixels: pixel rows grow downwards.
+    fn sign(self) -> f32 {
+        match self {
+            Self::Up => -1.0,
+            Self::Down => 1.0,
+        }
     }
 }
 
@@ -202,11 +269,11 @@ struct Drawn {
 
 impl Drawn {
     fn add(&mut self, marker: &Marker, label: Option<&str>, style: MarkerStyle) {
-        // Pixel rows grow downwards, so above the bar is towards smaller y.
-        let (toward_marker, triangles, color) = match marker.position {
-            Position::Above => (-1.0, &mut self.above, style.above),
-            Position::Below => (1.0, &mut self.below, style.below),
+        let (triangles, color) = match marker.position {
+            Position::Above => (&mut self.above, style.above),
+            Position::Below => (&mut self.below, style.below),
         };
+        let toward_marker = marker.direction.sign();
         let tip = marker.edge + toward_marker * style.gap;
         let flat_side = tip + toward_marker * style.size;
         let half = style.size / 2.0;
@@ -219,9 +286,9 @@ impl Drawn {
         let Some(content) = label else {
             return;
         };
-        let baseline = match marker.position {
-            Position::Above => flat_side - style.gap,
-            Position::Below => flat_side + style.gap + style.text_size,
+        let baseline = match marker.direction {
+            Direction::Up => flat_side - style.gap,
+            Direction::Down => flat_side + style.gap + style.text_size,
         };
         self.labels.push(Command::Text {
             origin: Point::new(left, baseline),
@@ -248,6 +315,7 @@ mod tests {
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
     use achart_draw::{Color, Command, Point};
+    use achart_view::{LinearScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -355,7 +423,14 @@ mod tests {
             (30, [5.0, 90.0, 40.0, 5.0]),
         ]);
         let events = events(
-            &[(5, "above"), (10, "above"), (25, "above"), (99, "above")],
+            &[
+                (5, "above"),
+                (10, "above"),
+                (25, "above"),
+                (35, "above"),
+                (40, "above"),
+                (99, "above"),
+            ],
             None,
         );
         let drawn = markers(
@@ -379,7 +454,64 @@ mod tests {
                 &[tip(10.0, 60.0), tip(20.0, 80.0), tip(30.0, 90.0)]
             )]),
             "nothing before the first bar, the bar at the event's time, the later of the two bars \
-             at 20 for an event at 25, and the last bar for an event after it"
+             at 20 for an event at 25, the last bar for an event within one bar interval after \
+             it, and nothing from 40 on, where the last bar's interval ends"
+        );
+    }
+
+    #[test]
+    fn a_single_bar_takes_every_event_from_its_time_on() {
+        let drawn = markers(
+            &events(&[(5, "above"), (10, "above"), (99, "above")], None),
+            &bars(&[(10, [5.0, 60.0, 40.0, 5.0])]),
+            &time_scale(0, 100, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        )
+        .unwrap();
+        assert_eq!(
+            tips(&drawn),
+            [10.0, 10.0],
+            "with no bar before it to give an interval, the bar has no end"
+        );
+    }
+
+    #[test]
+    fn markers_stay_outside_the_bar_on_a_reversed_price_scale() {
+        let upside_down = LinearScale::new(Span::new(0.0, 100.0), Span::new(0.0, 100.0)).unwrap();
+        let drawn = markers(
+            &events(&[(2, "above"), (3, "below")], Some(&["sell", "buy"])),
+            &five_bars(),
+            &time_scale(0, 10, 0.0, 100.0),
+            &upside_down,
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                triangles(STYLE.above, &[[(20.0, 62.0), (18.0, 66.0), (22.0, 66.0)]]),
+                triangles(STYLE.below, &[[(30.0, 38.0), (28.0, 34.0), (32.0, 34.0)]]),
+                label("sell", (18.0, 78.0), STYLE.above),
+                label("buy", (28.0, 32.0), STYLE.below),
+            ]),
+            "the high at pixel 60 and the low at pixel 40, so markers above go down the screen \
+             and markers below go up it, each with its label past it"
+        );
+        let flat = markers(
+            &events(&[(1, "above"), (1, "below")], None),
+            &bars(&[(1, [50.0, 50.0, 50.0, 50.0])]),
+            &time_scale(0, 10, 0.0, 100.0),
+            &upside_down,
+            STYLE,
+        );
+        assert_eq!(
+            flat,
+            Ok(vec![
+                triangles(STYLE.above, &[[(10.0, 48.0), (8.0, 44.0), (12.0, 44.0)]]),
+                triangles(STYLE.below, &[[(10.0, 52.0), (8.0, 56.0), (12.0, 56.0)]]),
+            ]),
+            "a bar whose high and low share a pixel, with markers above going up the screen and \
+             markers below going down it"
         );
     }
 
@@ -473,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_columns_are_errors() {
+    fn datasets_without_the_needed_columns_are_errors() {
         let without_position = Dataset::new(
             vec![Column::new(
                 "time",
@@ -496,17 +628,14 @@ mod tests {
             "a text column of numbers"
         );
         let unkeyed = Dataset::new(
-            vec![Column::new(
-                "position",
-                ColumnValues::Str(StrValues::from_strs(["above"]).unwrap()),
-            )],
+            vec![Column::new("text", ColumnValues::F64(vec![1.0]))],
             None,
         )
         .unwrap();
         assert_eq!(
             draw(&unkeyed),
             Err(SeriesError::NoTimeKey),
-            "unkeyed events"
+            "unkeyed events, reported before their missing position and numeric text"
         );
         let mut columns = five_bars().columns().to_vec();
         columns.retain(|column| column.name != "low");
