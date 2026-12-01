@@ -1,0 +1,214 @@
+//! Why a graph operation failed: one error type per [`Graph`](super::Graph) method that can
+//! fail.
+
+use alloc::vec::Vec;
+use core::fmt;
+
+use super::{InputPort, NodeError, NodeId, OutputPort};
+use crate::dataset::EditError;
+use crate::journal::HostEdit;
+use crate::schema::SchemaMismatch;
+
+/// Why [`Graph::connect`](super::Graph::connect) refused a connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectError {
+    /// The output port doesn't exist.
+    NoSuchOutput {
+        /// The port asked for.
+        output: OutputPort,
+    },
+    /// The input port doesn't exist.
+    NoSuchInput {
+        /// The port asked for.
+        input: InputPort,
+    },
+    /// The input port already has a connection.
+    InputTaken {
+        /// The input that already has a source.
+        input: InputPort,
+    },
+    /// The output doesn't produce what the input needs.
+    Mismatch {
+        /// The output port.
+        from: OutputPort,
+        /// The input port.
+        to: InputPort,
+        /// What is missing or has the wrong type.
+        mismatch: SchemaMismatch,
+    },
+    /// The input's node already feeds the output's node, directly or through others.
+    Cycle {
+        /// The output port.
+        from: OutputPort,
+        /// The input port.
+        to: InputPort,
+    },
+}
+
+impl fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchOutput { output } => write!(f, "there is no {output}"),
+            Self::NoSuchInput { input } => write!(f, "there is no {input}"),
+            Self::InputTaken { input } => write!(f, "{input} is already connected"),
+            Self::Mismatch { from, to, mismatch } => {
+                write!(f, "can't feed {from} into {to}: the output {mismatch}")
+            }
+            Self::Cycle { from, to } => {
+                write!(f, "feeding {from} into {to} would make a cycle")
+            }
+        }
+    }
+}
+
+impl core::error::Error for ConnectError {}
+
+/// Why a node failed in [`Graph::step`](super::Graph::step).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunError {
+    /// A node returned an error.
+    Node {
+        /// The node that failed.
+        node: NodeId,
+        /// What the node reported.
+        error: NodeError,
+    },
+    /// A node returned a different number of change lists than it has output ports.
+    WrongOutputCount {
+        /// The node that returned them.
+        node: NodeId,
+        /// Number of output ports.
+        expected: usize,
+        /// Number of change lists returned.
+        found: usize,
+    },
+    /// A node reset an output to a dataset that doesn't match the schema it declared for it.
+    OutputMismatch {
+        /// The output that doesn't match.
+        output: OutputPort,
+        /// What is missing or has the wrong type.
+        mismatch: SchemaMismatch,
+    },
+    /// A node sent a change other than a reset on an output that has no dataset yet. Compare
+    /// [`UnansweredReset`](Self::UnansweredReset), where the node was starting over.
+    MissingReset {
+        /// The output.
+        output: OutputPort,
+    },
+    /// A node that was [starting over](super::Context::starting_over) began this output with a
+    /// change other than a reset, though the output may already have a dataset.
+    UnansweredReset {
+        /// The output.
+        output: OutputPort,
+    },
+    /// A node sent a change that doesn't fit its output's dataset.
+    Edit {
+        /// The output.
+        output: OutputPort,
+        /// Why the change doesn't fit.
+        error: EditError,
+    },
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Node { node, error } => write!(f, "{node} failed: {error}"),
+            Self::WrongOutputCount {
+                node,
+                expected,
+                found,
+            } => write!(
+                f,
+                "{node} returned {found} change lists for {expected} output ports"
+            ),
+            Self::OutputMismatch { output, mismatch } => {
+                write!(
+                    f,
+                    "{output} doesn't match its declared schema: it {mismatch}"
+                )
+            }
+            Self::MissingReset { output } => {
+                write!(f, "{output} was changed before its first reset")
+            }
+            Self::UnansweredReset { output } => write!(
+                f,
+                "{output} didn't start with a reset, which its node had to send after getting resets"
+            ),
+            Self::Edit { output, error } => write!(f, "{output} can't take the change: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for RunError {}
+
+/// Why [`Graph::replace`](super::Graph::replace) couldn't replace a node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplaceError {
+    /// There is no such node.
+    NoSuchNode {
+        /// The node asked for.
+        node: NodeId,
+    },
+    /// The factory couldn't build the new node.
+    Build {
+        /// What the factory reported.
+        error: NodeError,
+    },
+}
+
+impl fmt::Display for ReplaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchNode { node } => write!(f, "there is no {node}"),
+            Self::Build { error } => write!(f, "can't build the new node: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for ReplaceError {}
+
+/// Why [`Graph::replay`](super::Graph::replay) couldn't repeat a step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplayError {
+    /// The recorded run added a node without a description, so the replay can't build it.
+    Undescribed,
+    /// The factory couldn't build a recorded node.
+    Build {
+        /// What the factory reported.
+        error: NodeError,
+    },
+    /// A recorded edit can't be applied, because this graph differs from the recorded one.
+    /// It didn't start empty, or the steps came out of order.
+    Diverged {
+        /// The edit.
+        edit: HostEdit,
+    },
+    /// Nodes failed while the step ran, as in [`Graph::step`](super::Graph::step).
+    Run(Vec<RunError>),
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Undescribed => f.write_str(
+                "the recorded run added a node without a description, so it can't be built again",
+            ),
+            Self::Build { error } => write!(f, "can't build a recorded node: {error}"),
+            Self::Diverged { edit } => {
+                write!(f, "can't {edit}, so this isn't the graph that was recorded")
+            }
+            Self::Run(errors) => {
+                for (i, error) in errors.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "{error}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl core::error::Error for ReplayError {}
