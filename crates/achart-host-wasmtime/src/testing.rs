@@ -48,7 +48,9 @@ macro_rules! build_plugin {
 }
 
 /// Builds `package`, a `cdylib` in the workspace around `dir`, for `wasm32-unknown-unknown`
-/// with `cargo`, and returns its module. Each package is built once per test run.
+/// with `cargo`, and returns its module. Each package is built once per test run, with the
+/// `dev` profile. The module is found by the package's name, so its library must keep that
+/// name: no `[lib] name`.
 ///
 /// The build goes to `target/test-plugins` in the workspace, because the `cargo test` running
 /// the tests holds the lock on the workspace's own target directory.
@@ -143,8 +145,9 @@ impl HostCall for NoHostCalls {
 /// outputs are the same to the bit.
 ///
 /// Step `i` sends the changes in `steps[i][port]` to each input port. A node without inputs is
-/// woken each step instead, so `steps` then holds an empty list per step. Both graphs have the
-/// same seed, so the two nodes draw the same random numbers.
+/// woken each step instead, so `steps` then holds an empty list per step. The first reset on
+/// each input sets the schema its source declares, so later resets must keep that shape. Both
+/// graphs have the same seed, so the two nodes draw the same random numbers.
 ///
 /// Returns the native node's outputs after the last step, so the test can check that they hold
 /// what it expects. Two nodes that output nothing agree, too.
