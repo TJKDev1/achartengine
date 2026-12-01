@@ -1,5 +1,5 @@
 use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
-use crate::DecodeError;
+use crate::{CallResult, DecodeError};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
 };
@@ -31,12 +31,23 @@ fn requests() -> [Request; 3] {
             starting_over: true,
             rng: Rng::new(3),
             inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0]))], Vec::new()],
+            results: vec![
+                CallResult {
+                    id: 7,
+                    outcome: Ok(vec![0xc3]),
+                },
+                CallResult {
+                    id: u64::MAX,
+                    outcome: Err("the host is offline".into()),
+                },
+            ],
         },
         Request::Update {
             now: Timestamp(i64::MAX),
             starting_over: false,
             rng: Rng::from_state([u64::MAX, 0, 1, 0]).unwrap(),
             inputs: Vec::new(),
+            results: Vec::new(),
         },
     ]
 }
@@ -99,9 +110,23 @@ fn the_borrowing_encoders_match_the_requests() {
         starting_over: false,
         rng: Rng::new(6),
         inputs: vec![changes.to_vec(), Vec::new()],
+        results: vec![CallResult {
+            id: 2,
+            outcome: Ok(Vec::new()),
+        }],
     };
+    let results = [CallResult {
+        id: 2,
+        outcome: Ok(Vec::new()),
+    }];
     assert_eq!(
-        encode_update(Timestamp(9), false, &Rng::new(6), &[&changes, &[]]),
+        encode_update(
+            Timestamp(9),
+            false,
+            &Rng::new(6),
+            &[&changes, &[]],
+            &results
+        ),
         update.encode()
     );
 }
@@ -119,10 +144,24 @@ fn the_layout_is_fixed() {
         starting_over: true,
         rng: rng.clone(),
         inputs: vec![Vec::new()],
+        results: vec![
+            CallResult {
+                id: 5,
+                outcome: Ok(vec![0xab]),
+            },
+            CallResult {
+                id: 6,
+                outcome: Err("no".into()),
+            },
+        ],
     };
     assert_eq!(
         update.encode().unwrap(),
-        [0x95, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90]
+        [
+            0x96, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90, // as before results
+            0x92, 0x93, 5, 0, 0xc4, 1, 0xab, // a value
+            0x93, 6, 1, 0xa2, b'n', b'o', // a failure
+        ]
     );
     let error = Response::Error("no".into());
     assert_eq!(error.encode().unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
@@ -146,9 +185,9 @@ fn unknown_messages_are_refused() {
     let expected_request = "a request: tag 0 or 1, with its fields";
     let expected_response = "a response: tag 0 to 2, with its fields";
     for bytes in [
-        &[0x92, 2, 0][..],   // tag 2
-        &[0x94, 1, 0, 0, 0], // an update of 4 fields
-        &[0x92, 0, 0],       // an init of 2 fields
+        &[0x92, 2, 0][..],      // tag 2
+        &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
+        &[0x92, 0, 0],          // an init of 2 fields
     ] {
         assert!(
             matches!(
@@ -241,6 +280,33 @@ fn a_generator_state_of_all_zeros_or_the_wrong_length_is_refused() {
         Err(DecodeError::Malformed {
             expected: "a generator's state: an array of 4 integers",
             at: 3,
+        })
+    );
+}
+
+#[test]
+fn a_call_result_with_an_unknown_outcome_is_refused() {
+    let mut bytes = Request::Update {
+        now: Timestamp(0),
+        starting_over: false,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: vec![CallResult {
+            id: 3,
+            outcome: Ok(Vec::new()),
+        }],
+    }
+    .encode()
+    .unwrap();
+    // The bytes end with the result's outcome, 0, and its empty `bin`.
+    let outcome = bytes.len() - 3;
+    assert_eq!(bytes[outcome..], [0, 0xc4, 0], "the result's tail");
+    bytes[outcome] = 2;
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a call result's outcome: 0 or 1",
+            at: outcome,
         })
     );
 }
