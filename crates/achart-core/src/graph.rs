@@ -93,7 +93,7 @@ pub struct Context<'a> {
     now: Timestamp,
     rng: &'a mut Rng,
     starting_over: bool,
-    read_licence: Licence,
+    read_licence: Option<Licence>,
 }
 
 impl<'a> Context<'a> {
@@ -107,16 +107,16 @@ impl<'a> Context<'a> {
             now,
             rng,
             starting_over,
-            read_licence: Licence::default(),
+            read_licence: None,
         }
     }
 
-    /// The same context, with `licence` as [`read_licence`](Context::read_licence). The default
-    /// allows every use.
+    /// The same context, with `licence` as [`read_licence`](Context::read_licence). Without it,
+    /// the context doesn't know what the node has read.
     #[must_use]
     pub fn with_read_licence(self, licence: Licence) -> Self {
         Self {
-            read_licence: licence,
+            read_licence: Some(licence),
             ..self
         }
     }
@@ -145,8 +145,12 @@ impl Context<'_> {
     /// what [`Graph::read_licence`] gives for it once the update returns. A plugin host hands
     /// it to the host calls the plugin makes during the update, so a sink's write can be
     /// checked against it (ADR 0016).
+    ///
+    /// `None` if the context doesn't know, as when it was built with [`Context::new`] and no
+    /// [`with_read_licence`](Self::with_read_licence). A check must then refuse, as it would for
+    /// rules that forbid the use.
     #[must_use]
-    pub fn read_licence(&self) -> Licence {
+    pub fn read_licence(&self) -> Option<Licence> {
         self.read_licence
     }
 }
@@ -721,7 +725,7 @@ impl Graph {
     /// A sink has no outputs, so the host checks the sink's writes against this rather than
     /// trusting the plugin to check. During the sink's update the graph is busy, so the node
     /// gets the same rules as [`Context::read_licence`], and a plugin host hands them to the
-    /// host calls made during it (`achart_host::ReadLicence`). Rows a plugin brings in another
+    /// host calls made during it. Rows a plugin brings in another
     /// way, through `storage`, `read-graph` or the bus, aren't counted: approving those
     /// permissions covers them (DESIGN §8). `None` if there is no such node.
     #[must_use]
@@ -865,7 +869,7 @@ impl Graph {
             now,
             rng,
             starting_over,
-            read_licence: read.get(id.0).copied().unwrap_or_default(),
+            read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
         };
         Update::Ran {
             result: node.update(&mut context, &inputs),
@@ -1038,8 +1042,9 @@ impl Graph {
 ///
 /// A reset counts even when a later one on the same input replaced it, since the node gets
 /// both and may keep the first one's rows. Other changes bring no new rules: an edit has the
-/// metadata of the dataset it edits, which reached the node in an earlier reset, as a node's
-/// first update and every update after it waited start with resets.
+/// metadata of the dataset it edits, which reached the node in an earlier reset. A node gets
+/// resets on every input in its first update, after it waited or failed, and after it was
+/// connected again.
 fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Change>]) -> Licence {
     let upstream = ports
         .get(id.0)
@@ -1060,8 +1065,8 @@ fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Cha
 ///
 /// The nodes downstream are marked whether or not they run: one whose output didn't change may
 /// still hold rows worked out from `from`'s. The walk stops at a node whose record already has
-/// the rules. That node got them earlier and passed them on then, and a node connected to it
-/// since gets its record when it first runs.
+/// the rules. That node passed them on when it got them, and a node connected to it since then
+/// gets its record in its next update, which starts with a reset.
 ///
 /// The record never relaxes: the graph can't see what rows a node keeps, so a node that read
 /// licensed rows may still hold them after any reset. Only replacing or removing the node

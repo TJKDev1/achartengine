@@ -66,8 +66,8 @@ impl<P: Plugin> PluginNode<P> {
         }
     }
 
-    /// The same node, setting `read_licence` during each update. Pass the handle from the
-    /// [`HostServices`](crate::HostServices) that answers the plugin's host calls.
+    /// The same node, setting `read_licence` during each update. Pass the handle from the same
+    /// plugin's [`HostServices`](crate::HostServices).
     #[must_use]
     pub fn with_read_licence(self, read_licence: ReadLicence) -> Self {
         Self {
@@ -101,7 +101,7 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             &[],
         )
         .map_err(|error| node_error(&error))?;
-        self.read_licence.set(Some(context.read_licence()));
+        self.read_licence.set(context.read_licence());
         let response = exchange(&mut self.plugin, self.fuel, &request);
         self.read_licence.set(None);
         match response? {

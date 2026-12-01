@@ -182,7 +182,7 @@ impl Node for Join {
 /// [`read_licence`](Context::read_licence) at each update.
 #[derive(Debug, Default)]
 struct Sink {
-    seen: Rc<RefCell<Vec<Licence>>>,
+    seen: Rc<RefCell<Vec<Option<Licence>>>>,
 }
 
 impl Node for Sink {
@@ -203,7 +203,7 @@ impl Node for Sink {
 }
 
 /// Adds a [`Sink`] fed by `source`, and returns it with what it sees.
-fn add_sink(graph: &mut Graph, source: NodeId) -> (NodeId, Rc<RefCell<Vec<Licence>>>) {
+fn add_sink(graph: &mut Graph, source: NodeId) -> (NodeId, Rc<RefCell<Vec<Option<Licence>>>>) {
     let sink = Sink::default();
     let seen = Rc::clone(&sink.seen);
     (add_after(graph, source, Box::new(sink)), seen)
@@ -462,7 +462,7 @@ fn a_sink_handed_a_replaced_reset_reads_its_licence() {
     assert_eq!(graph.read_licence(sink), Some(NO_EXPORT));
     assert_eq!(
         *seen.borrow(),
-        [Licence::default(), NO_EXPORT],
+        [Some(Licence::default()), Some(NO_EXPORT)],
         "what the sink's context said during each update"
     );
 }
@@ -480,7 +480,7 @@ fn a_node_sees_what_it_has_read_during_its_update() {
     send_next(&mut graph, source);
     assert_eq!(
         *seen.borrow(),
-        [NO_REDISTRIBUTION, NO_REDISTRIBUTION],
+        [Some(NO_REDISTRIBUTION), Some(NO_REDISTRIBUTION)],
         "the licence of the rows behind the stripped ones, in the update that hands them over"
     );
 }
@@ -515,7 +515,7 @@ fn an_output_without_a_dataset_has_no_licence() {
 fn a_context_built_outside_a_graph_carries_the_licence_it_is_given() {
     let mut rng = crate::rng::Rng::new(0);
     let context = Context::new(NOW, &mut rng, false);
-    assert_eq!(context.read_licence(), Licence::default(), "by default");
+    assert_eq!(context.read_licence(), None, "unknown by default");
     let context = context.with_read_licence(NO_EXPORT);
-    assert_eq!(context.read_licence(), NO_EXPORT, "given");
+    assert_eq!(context.read_licence(), Some(NO_EXPORT), "given");
 }

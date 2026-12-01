@@ -113,7 +113,8 @@ impl HostServices {
 ///
 /// A [`PluginNode`](crate::PluginNode) sets it to the update's
 /// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
-/// handles the Update request, and clears it after. The graph is busy during the update, so
+/// handles the Update request, and clears it after. It stays empty during an update whose
+/// context doesn't know the rules. The graph is busy during the update, so
 /// this is how a host call made then, such as a sink's write (#152), learns what the plugin
 /// may do with the rows it holds.
 ///

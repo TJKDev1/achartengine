@@ -263,6 +263,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     let mut node = PluginNode::new(watching, b"", FUEL)
         .unwrap()
         .with_read_licence(read_licence.clone());
+    node.plugin.seen.clear();
     let licence = Licence {
         export: LicenceRule::Forbidden,
         redistribute: LicenceRule::Allowed,
@@ -281,7 +282,37 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     node.update(&mut context, &input).unwrap();
     assert_eq!(
         node.plugin.seen,
-        [None, Some(licence), Some(Licence::default())],
-        "nothing during Init, then each update's rules"
+        [Some(licence), None],
+        "the first update's rules, then nothing for a context that doesn't know them"
+    );
+}
+
+#[test]
+fn a_failed_update_clears_the_read_licence() {
+    let read_licence = ReadLicence::default();
+    let mut plugin = TestPlugin::new();
+    plugin.responses.push_back(ports().encode().unwrap());
+    plugin.responses.push_back(vec![0xc1]);
+    let mut node = PluginNode::new(plugin, b"", FUEL)
+        .unwrap()
+        .with_read_licence(read_licence.clone());
+    let dataset = bars(&[1.0]);
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Forbidden,
+    });
+    let input = [Input {
+        dataset: &dataset,
+        changes: &[],
+    }];
+    assert!(
+        node.update(&mut context, &input).is_err(),
+        "0xc1 isn't a response"
+    );
+    assert_eq!(
+        read_licence.get(),
+        None,
+        "cleared though the request failed"
     );
 }

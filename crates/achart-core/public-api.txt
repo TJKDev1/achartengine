@@ -526,7 +526,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::ColumnSpec
 pub struct achart_core::Context<'a>
 impl achart_core::Context<'_>
 pub fn achart_core::Context<'_>::now(&self) -> achart_core::Timestamp
-pub fn achart_core::Context<'_>::read_licence(&self) -> achart_core::Licence
+pub fn achart_core::Context<'_>::read_licence(&self) -> core::option::Option<achart_core::Licence>
 pub fn achart_core::Context<'_>::rng(&mut self) -> &mut achart_core::Rng
 pub fn achart_core::Context<'_>::starting_over(&self) -> bool
 impl<'a> achart_core::Context<'a>
