@@ -1,16 +1,22 @@
-//! Round decimal numbers for tick values, their labels, and the round-number ticks the linear
-//! and log scales share.
+//! Round decimal numbers for tick values, and the round-number ticks the linear and log scales
+//! share.
 
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Tick, count_as_f64};
+use crate::format::{Locale, NumberFormat, axis_label};
 
 /// Ticks at multiples of the smallest round step that splits `min..=max` into at most `target`
 /// parts. `min` and `max` must be finite. There are never more than `target + 1`, because
-/// `target` parts have `target + 1` ends.
-pub(super) fn round_ticks(min: f64, max: f64, target: usize) -> Vec<Tick<f64>> {
+/// `target` parts have `target + 1` ends. Their labels are written in `locale` as `format` says.
+pub(super) fn round_ticks(
+    min: f64,
+    max: f64,
+    target: usize,
+    locale: &Locale,
+    format: &NumberFormat,
+) -> Vec<Tick<f64>> {
     let min_step = (max - min) / count_as_f64(target);
     // Zero ticks were asked for, the domain is empty, or it is so narrow that the step
     // underflows. None of those has a round step to show.
@@ -32,7 +38,7 @@ pub(super) fn round_ticks(min: f64, max: f64, target: usize) -> Vec<Tick<f64>> {
         }
         ticks.push(Tick {
             value,
-            label: label(value, exponent),
+            label: axis_label(locale, format, value, exponent),
         });
         multiple += 1.0;
     }
@@ -94,35 +100,16 @@ fn round_step(min_step: f64) -> (f64, i32) {
     (1.0, exponent.saturating_add(1))
 }
 
-// Labels with more decimals than this, or values at least this large, switch to `1e-12` form.
-const MAX_DECIMALS: usize = 9;
-const SCIENTIFIC_FROM: f64 = 1e15;
-
-/// Label for a tick at `value` on an axis whose steps are multiples of 10^`exponent`.
-///
-/// It shows as many decimals as the step needs, so an axis in steps of 0.5 reads "1.0", "1.5",
-/// "2.0". Values that would need more than nine decimals or sixteen digits are shown as `1e-12`.
-pub(super) fn label(value: f64, exponent: i32) -> String {
-    // Adding zero turns -0.0 into 0.0, so an axis never shows "-0".
-    let value = value + 0.0;
-    let decimals = usize::try_from(exponent.saturating_neg()).unwrap_or(0);
-    if decimals <= MAX_DECIMALS && value.abs() < SCIENTIFIC_FROM {
-        format!("{value:.decimals$}")
-    } else if value == 0.0 {
-        String::from("0")
-    } else {
-        format!("{value:e}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{decimal, label, leading_exponent, round_step, round_ticks};
+    use super::{decimal, leading_exponent, round_step, round_ticks};
+    use crate::format::NumberFormat;
+    use crate::format::testing::iso;
     use alloc::string::String;
     use alloc::vec::Vec;
 
     fn tick_labels(min: f64, max: f64, target: usize) -> String {
-        let labels: Vec<String> = round_ticks(min, max, target)
+        let labels: Vec<String> = round_ticks(min, max, target, &iso(), &NumberFormat::default())
             .into_iter()
             .map(|tick| tick.label)
             .collect();
@@ -130,7 +117,7 @@ mod tests {
     }
 
     fn tick_values(min: f64, max: f64, target: usize) -> Vec<f64> {
-        round_ticks(min, max, target)
+        round_ticks(min, max, target, &iso(), &NumberFormat::default())
             .iter()
             .map(|tick| tick.value)
             .collect()
@@ -180,7 +167,7 @@ mod tests {
     #[test]
     fn ticks_never_exceed_target_plus_one() {
         for target in 1..40 {
-            let count = round_ticks(-17.3, 1234.5, target).len();
+            let count = round_ticks(-17.3, 1234.5, target, &iso(), &NumberFormat::default()).len();
             assert!(count <= target + 1, "{count} ticks for target {target}");
             // Rounding the step up to 1, 2 or 5 × 10ⁿ can at most multiply it by 2.5, which
             // leaves at least a third of the target.
@@ -193,9 +180,21 @@ mod tests {
 
     #[test]
     fn no_ticks_without_a_target_or_a_width() {
-        assert_eq!(round_ticks(0.0, 1.0, 0), [], "target 0");
-        assert_eq!(round_ticks(1.0, 1.0, 5), [], "empty domain");
-        assert_eq!(round_ticks(0.0, 1e-310, 5), [], "step underflows");
+        assert_eq!(
+            round_ticks(0.0, 1.0, 0, &iso(), &NumberFormat::default()),
+            [],
+            "target 0"
+        );
+        assert_eq!(
+            round_ticks(1.0, 1.0, 5, &iso(), &NumberFormat::default()),
+            [],
+            "empty domain"
+        );
+        assert_eq!(
+            round_ticks(0.0, 1e-310, 5, &iso(), &NumberFormat::default()),
+            [],
+            "step underflows"
+        );
     }
 
     #[test]
@@ -262,26 +261,6 @@ mod tests {
         ];
         for (min_step, expected) in cases {
             assert_eq!(round_step(min_step), expected, "step for {min_step}");
-        }
-    }
-
-    #[test]
-    fn labels() {
-        let cases = [
-            (1.5, -1, "1.5"),
-            (2.0, -1, "2.0"),
-            (-0.0, 0, "0"),
-            (2500.0, 2, "2500"),
-            (0.000_001_5, -7, "0.0000015"),
-            (1e-9, -9, "0.000000001"),
-            (1e-12, -12, "1e-12"),
-            (0.0, -12, "0"),
-            (999_999_999_999_999.0, 0, "999999999999999"),
-            (1e15, 15, "1e15"),
-            (2e20, 20, "2e20"),
-        ];
-        for (value, exponent, expected) in cases {
-            assert_eq!(label(value, exponent), expected, "label of {value:e}");
         }
     }
 }

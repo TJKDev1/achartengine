@@ -1,10 +1,9 @@
 //! The time scale, with ticks on calendar boundaries in a display time zone.
 
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{ScaleError, Span, Tick};
+use crate::format::{ClockPrecision, Locale, TimeParts};
 use crate::zone::{NANOS_PER_SECOND as SECOND, ZoneOffsets, local_day_and_time, offset_nanos};
 use achart_core::Timestamp;
 use achart_core::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
@@ -80,8 +79,9 @@ impl TimeScale {
 
     /// About `target` ticks inside the domain, on round local times in `zone`.
     ///
-    /// The ticks ascend and their labels show local time. Pass [`ZoneOffsets::UTC`] for UTC. A
-    /// tick on `start` or `end` counts. There are never more than `target + 1`.
+    /// The ticks ascend and their labels show local time, written as `locale` writes it. Pass
+    /// [`ZoneOffsets::UTC`] for UTC. A tick on `start` or `end` counts. There are never more
+    /// than `target + 1`.
     ///
     /// The step is the shortest one at least `1 / target` of the domain long. Below a second
     /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to 12 hours, one and two
@@ -97,7 +97,12 @@ impl TimeScale {
     /// local day. A day whose midnight clocks skip starts at the instant they skip it, and
     /// a day that clocks skip whole shares its tick with the next day.
     #[must_use]
-    pub fn ticks(&self, target: usize, zone: &ZoneOffsets) -> Vec<Tick<Timestamp>> {
+    pub fn ticks(
+        &self,
+        target: usize,
+        zone: &ZoneOffsets,
+        locale: &Locale,
+    ) -> Vec<Tick<Timestamp>> {
         let (min, max) = (self.start.min(self.end), self.start.max(self.end));
         let Ok(parts) = i128::try_from(target) else {
             return Vec::new();
@@ -114,7 +119,7 @@ impl TimeScale {
             .into_iter()
             .map(|time| Tick {
                 value: time,
-                label: step.label().at(time, zone),
+                label: locale.time(time, zone, step.label()),
             })
             .collect()
     }
@@ -129,25 +134,28 @@ const FIRST_MONDAY: i64 = 4;
 const AVERAGE_YEAR: i128 = 31_556_952_000_000_000;
 const AVERAGE_MONTH: i128 = AVERAGE_YEAR / 12;
 
-/// Steps from a second to 12 hours, with the labels they get.
-const CLOCK_STEPS: [(i64, TimeLabel); 17] = [
-    (SECOND, TimeLabel::Second),
-    (2 * SECOND, TimeLabel::Second),
-    (5 * SECOND, TimeLabel::Second),
-    (10 * SECOND, TimeLabel::Second),
-    (15 * SECOND, TimeLabel::Second),
-    (30 * SECOND, TimeLabel::Second),
-    (MINUTE, TimeLabel::Minute),
-    (2 * MINUTE, TimeLabel::Minute),
-    (5 * MINUTE, TimeLabel::Minute),
-    (10 * MINUTE, TimeLabel::Minute),
-    (15 * MINUTE, TimeLabel::Minute),
-    (30 * MINUTE, TimeLabel::Minute),
-    (HOUR, TimeLabel::Minute),
-    (2 * HOUR, TimeLabel::Minute),
-    (3 * HOUR, TimeLabel::Minute),
-    (6 * HOUR, TimeLabel::Minute),
-    (12 * HOUR, TimeLabel::Minute),
+const SECONDS: TimeParts = TimeParts::Clock(ClockPrecision::Second);
+const MINUTES: TimeParts = TimeParts::Clock(ClockPrecision::Minute);
+
+/// Steps from a second to 12 hours, with the parts their labels show.
+const CLOCK_STEPS: [(i64, TimeParts); 17] = [
+    (SECOND, SECONDS),
+    (2 * SECOND, SECONDS),
+    (5 * SECOND, SECONDS),
+    (10 * SECOND, SECONDS),
+    (15 * SECOND, SECONDS),
+    (30 * SECOND, SECONDS),
+    (MINUTE, MINUTES),
+    (2 * MINUTE, MINUTES),
+    (5 * MINUTE, MINUTES),
+    (10 * MINUTE, MINUTES),
+    (15 * MINUTE, MINUTES),
+    (30 * MINUTE, MINUTES),
+    (HOUR, MINUTES),
+    (2 * HOUR, MINUTES),
+    (3 * HOUR, MINUTES),
+    (6 * HOUR, MINUTES),
+    (12 * HOUR, MINUTES),
 ];
 
 /// Sub-second steps are 1, 2 and 5 times each power of ten nanoseconds from 10^0 to 10^8.
@@ -178,7 +186,7 @@ pub(super) enum TimeStep {
     Clock {
         /// The length in nanoseconds. A day divides by it.
         nanos: i64,
-        label: TimeLabel,
+        label: TimeParts,
     },
     /// Whole local days.
     Days(DayStep),
@@ -186,7 +194,7 @@ pub(super) enum TimeStep {
     Months {
         /// How many months apart the ticks are.
         every: i64,
-        label: TimeLabel,
+        label: TimeParts,
     },
 }
 
@@ -214,7 +222,7 @@ impl TimeStep {
             let power = 10_i64.pow(exponent);
             for nanos in SUB_SECOND_MULTIPLES.map(|multiple| multiple * power) {
                 if i128::from(nanos) >= min_step {
-                    let label = TimeLabel::for_sub_second(nanos);
+                    let label = sub_second_parts(nanos);
                     return Self::Clock { nanos, label };
                 }
             }
@@ -238,7 +246,7 @@ impl TimeStep {
             if i128::from(every) * AVERAGE_MONTH >= min_step {
                 return Self::Months {
                     every,
-                    label: TimeLabel::Month,
+                    label: TimeParts::Month,
                 };
             }
         }
@@ -248,7 +256,7 @@ impl TimeStep {
             .unwrap_or(LONGEST_YEAR_STEP);
         Self::Months {
             every: 12 * years,
-            label: TimeLabel::Year,
+            label: TimeParts::Year,
         }
     }
 
@@ -277,79 +285,28 @@ impl TimeStep {
         }
     }
 
-    pub(super) const fn label(self) -> TimeLabel {
+    /// The parts of a time its ticks' labels show: down to the finest unit the step changes.
+    /// Steps under a day show only the time of day, so a tick after midnight looks like one at
+    /// the same time the day before.
+    pub(super) const fn label(self) -> TimeParts {
         match self {
             Self::Clock { label, .. } | Self::Months { label, .. } => label,
-            Self::Days(_) => TimeLabel::Date,
+            Self::Days(_) => TimeParts::Date,
         }
     }
 }
 
-/// The parts of a time a tick label shows, chosen by the step: down to the finest unit the
-/// step changes. Steps under a day show only the time of day, so a tick after midnight looks
-/// like one at the same time the day before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TimeLabel {
-    /// `2026`
-    Year,
-    /// `2026-03`
-    Month,
-    /// `2026-03-15`
-    Date,
-    /// `14:30`
-    Minute,
-    /// `14:30:15`
-    Second,
-    /// `14:30:15.250`
-    Millisecond,
-    /// `14:30:15.250125`
-    Microsecond,
-    /// `14:30:15.250125375`
-    Nanosecond,
-}
-
-impl TimeLabel {
-    const fn for_sub_second(step: i64) -> Self {
-        if step < 1_000 {
-            Self::Nanosecond
-        } else if step < 1_000_000 {
-            Self::Microsecond
-        } else {
-            Self::Millisecond
-        }
-    }
-
-    /// The label of `time` in local time in `zone`.
-    pub(super) fn at(self, time: Timestamp, zone: &ZoneOffsets) -> String {
-        let (day, time_of_day) = local_day_and_time(time, zone.offset_seconds_at(time));
-        self.format(day, time_of_day)
-    }
-
-    /// The label of the time `time_of_day` nanoseconds after the start of the day `days` days
-    /// after 1970-01-01.
-    fn format(self, days: i64, time_of_day: i64) -> String {
-        let Date { year, month, day } = date_from_days(days);
-        let hour = time_of_day / HOUR;
-        let minute = time_of_day / MINUTE % 60;
-        let second = time_of_day / SECOND % 60;
-        let nanos = time_of_day % SECOND;
-        match self {
-            Self::Year => format!("{year:04}"),
-            Self::Month => format!("{year:04}-{month:02}"),
-            Self::Date => format!("{year:04}-{month:02}-{day:02}"),
-            Self::Minute => format!("{hour:02}:{minute:02}"),
-            Self::Second => format!("{hour:02}:{minute:02}:{second:02}"),
-            Self::Millisecond => {
-                let millis = nanos / 1_000_000;
-                format!("{hour:02}:{minute:02}:{second:02}.{millis:03}")
-            }
-            Self::Microsecond => {
-                let micros = nanos / 1_000;
-                format!("{hour:02}:{minute:02}:{second:02}.{micros:06}")
-            }
-            Self::Nanosecond => format!("{hour:02}:{minute:02}:{second:02}.{nanos:09}"),
-        }
-    }
+/// The parts of a time the label of a tick `step` nanoseconds apart shows, for a step under a
+/// second.
+const fn sub_second_parts(step: i64) -> TimeParts {
+    let precision = if step < 1_000 {
+        ClockPrecision::Nanosecond
+    } else if step < 1_000_000 {
+        ClockPrecision::Microsecond
+    } else {
+        ClockPrecision::Millisecond
+    };
+    TimeParts::Clock(precision)
 }
 
 /// Times from `min` to `max` at which the local clock in `zone` shows a whole number of

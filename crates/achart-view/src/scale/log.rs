@@ -2,8 +2,9 @@
 
 use alloc::vec::Vec;
 
-use super::decimal::{decimal, label, leading_exponent, round_ticks};
+use super::decimal::{decimal, leading_exponent, round_ticks};
 use super::{ScaleError, Span, Tick, check_domain};
+use crate::format::{Locale, NumberFormat, axis_label};
 
 /// Maps positive numbers to pixels by their logarithm, so equal ratios get equal distances.
 ///
@@ -74,33 +75,41 @@ impl LogScale {
     /// About `target` ticks inside the domain, in ascending order, never more than `target`.
     ///
     /// It tries three sets in turn and returns the first with at most `target` ticks: 1, 2 and
-    /// 5 × 10ⁿ; every power of ten; every k-th power of ten. A domain that covers less than a factor of ten, such as 20 to 80,
-    /// gets [`LinearScale`](super::LinearScale) ticks instead, which may number `target + 1`.
+    /// 5 × 10ⁿ; every power of ten; every k-th power of ten. A domain that covers less than a
+    /// factor of ten, such as 20 to 80, gets [`LinearScale`](super::LinearScale) ticks
+    /// instead, which may number `target + 1`. Labels are written in `locale` as `format`
+    /// says, as on [`LinearScale::ticks`](super::LinearScale::ticks).
     #[must_use]
-    pub fn ticks(&self, target: usize) -> Vec<Tick<f64>> {
+    pub fn ticks(&self, target: usize, locale: &Locale, format: &NumberFormat) -> Vec<Tick<f64>> {
         if target == 0 {
             return Vec::new();
         }
         let (min, max) = (self.domain.min(), self.domain.max());
         if max < min * 10.0 {
-            return round_ticks(min, max, target);
+            return round_ticks(min, max, target, locale, format);
         }
-        let fine = self.decade_ticks(&[1.0, 2.0, 5.0], 1);
+        let fine = self.decade_ticks(&[1.0, 2.0, 5.0], 1, locale, format);
         if fine.len() <= target {
             return fine;
         }
-        let powers = self.decade_ticks(&[1.0], 1);
+        let powers = self.decade_ticks(&[1.0], 1, locale, format);
         if powers.len() <= target {
             return powers;
         }
         // A domain spans at most about 630 powers of ten, so the count fits in an `i32` and
         // the fallback is only there for the lint.
         let every = i32::try_from(powers.len().div_ceil(target)).unwrap_or(i32::MAX);
-        self.decade_ticks(&[1.0], every)
+        self.decade_ticks(&[1.0], every, locale, format)
     }
 
     /// Ticks at each `mantissa × 10ⁿ` inside the domain, for every n divisible by `every`.
-    fn decade_ticks(&self, mantissas: &[f64], every: i32) -> Vec<Tick<f64>> {
+    fn decade_ticks(
+        &self,
+        mantissas: &[f64],
+        every: i32,
+        locale: &Locale,
+        format: &NumberFormat,
+    ) -> Vec<Tick<f64>> {
         let (min, max) = (self.domain.min(), self.domain.max());
         let mut ticks = Vec::new();
         for exponent in leading_exponent(min)..=leading_exponent(max) {
@@ -112,7 +121,7 @@ impl LogScale {
                 if (min..=max).contains(&value) {
                     ticks.push(Tick {
                         value,
-                        label: label(value, exponent),
+                        label: axis_label(locale, format, value, exponent),
                     });
                 }
             }
@@ -124,12 +133,17 @@ impl LogScale {
 #[cfg(test)]
 mod tests {
     use super::LogScale;
+    use crate::format::{Locale, NumberFormat};
     use crate::scale::{ScaleError, Span};
     use alloc::vec::Vec;
 
     fn tick_values(domain: Span, target: usize) -> Vec<f64> {
         let scale = LogScale::new(domain, Span::new(0.0, 100.0)).unwrap();
-        scale.ticks(target).iter().map(|tick| tick.value).collect()
+        scale
+            .ticks(target, &Locale::default(), &NumberFormat::default())
+            .iter()
+            .map(|tick| tick.value)
+            .collect()
     }
 
     #[test]
@@ -219,7 +233,11 @@ mod tests {
     #[test]
     fn labels_show_the_decimals_each_value_needs() {
         let scale = LogScale::new(Span::new(0.01, 10.0), Span::new(0.0, 1.0)).unwrap();
-        let labels: Vec<_> = scale.ticks(4).into_iter().map(|tick| tick.label).collect();
+        let labels: Vec<_> = scale
+            .ticks(4, &Locale::default(), &NumberFormat::default())
+            .into_iter()
+            .map(|tick| tick.label)
+            .collect();
         assert_eq!(labels, ["0.01", "0.1", "1", "10"], "labels");
     }
 }

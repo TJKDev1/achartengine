@@ -6,8 +6,8 @@
 //! them, the [`PaneLayout`], which stacks the chart's panes and gives each y-axis its pixels,
 //! the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
-//! few marks per column. Hit-testing, and number and date formatting join them as they are built
-//! (DESIGN §13).
+//! few marks per column. A [`Locale`] writes the numbers and times that tick labels and
+//! tooltips show. Hit-testing joins them when it is built (DESIGN §13).
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -17,6 +17,7 @@ extern crate alloc;
 
 mod crosshair;
 mod detail;
+mod format;
 mod panes;
 mod scale;
 mod session;
@@ -25,6 +26,9 @@ mod zone;
 
 pub use crosshair::{Crosshair, Snap};
 pub use detail::{Extremes, PixelColumns, pixel_columns};
+pub use format::{
+    Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
+};
 pub use panes::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,

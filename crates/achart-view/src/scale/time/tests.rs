@@ -1,7 +1,8 @@
 use super::{
-    HOUR, SECOND, TimeLabel, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start,
-    month_ticks,
+    HOUR, SECOND, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start, month_ticks,
 };
+use crate::format::testing::iso;
+use crate::format::{ClockPrecision, TimeParts};
 use crate::scale::{ScaleError, Span, Tick};
 use crate::zone::{OffsetChange, ZoneOffsets};
 use achart_core::Timestamp;
@@ -23,7 +24,7 @@ fn zoned_ticks(
     zone: &ZoneOffsets,
 ) -> Vec<Tick<Timestamp>> {
     let scale = TimeScale::new(start, end, Span::new(0.0, 1000.0)).unwrap();
-    scale.ticks(target, zone)
+    scale.ticks(target, zone, &iso())
 }
 
 /// The times of the ticks from `start` to `end`.
@@ -162,7 +163,7 @@ fn month_ticks_fall_on_the_first() {
             at(2026, 1, 1, 0, 0),
             at(2026, 12, 31, 0, 0),
             4,
-            "2026-01 2026-04 2026-07 2026-10",
+            "Jan 2026 Apr 2026 Jul 2026 Oct 2026",
             at(2026, 1, 1, 0, 0),
         ),
         (
@@ -170,7 +171,7 @@ fn month_ticks_fall_on_the_first() {
             // A tick on the last time counts.
             at(2026, 2, 1, 0, 0),
             3,
-            "2025-12 2026-01 2026-02",
+            "Dec 2025 Jan 2026 Feb 2026",
             at(2025, 12, 1, 0, 0),
         ),
     ];
@@ -345,11 +346,11 @@ fn fixed_steps_grow_through_the_table() {
 #[test]
 fn labels_change_at_the_microsecond_millisecond_and_second() {
     let cases = [
-        (500, TimeLabel::Nanosecond),
-        (1_000, TimeLabel::Microsecond),
-        (500_000, TimeLabel::Microsecond),
-        (1_000_000, TimeLabel::Millisecond),
-        (1_000_000_001, TimeLabel::Second),
+        (500, TimeParts::Clock(ClockPrecision::Nanosecond)),
+        (1_000, TimeParts::Clock(ClockPrecision::Microsecond)),
+        (500_000, TimeParts::Clock(ClockPrecision::Microsecond)),
+        (1_000_000, TimeParts::Clock(ClockPrecision::Millisecond)),
+        (1_000_000_001, TimeParts::Clock(ClockPrecision::Second)),
     ];
     for (nanos, label) in cases {
         assert_eq!(
@@ -472,7 +473,7 @@ fn month_ticks_fall_on_local_firsts_across_several_changes() {
     let (start, end) = (at(2026, 1, 1, 5, 0), at(2026, 12, 31, 5, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "2026-01 2026-04 2026-07 2026-10",
+        "Jan 2026 Apr 2026 Jul 2026 Oct 2026",
         "labels"
     );
     assert_eq!(

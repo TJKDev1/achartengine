@@ -1,11 +1,13 @@
 //! The crosshair: the key under the cursor, and the row whose values legends and tooltips show
 //! (DESIGN §4.1).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::{Range, RangeInclusive};
 
 use achart_core::{ColumnValues, Dataset, Timestamp};
 
+use crate::format::{Locale, NumberFormat};
 use crate::scale::TimeScale;
 use crate::viewport::rows_between;
 
@@ -106,6 +108,33 @@ impl Crosshair {
         values_at(dataset, row, columns)
     }
 
+    /// The [`values`](Self::values) of `columns` as text, each written in `locale` as its
+    /// column's metadata says, with [`NumberFormat::of`]. A `None` value shows the locale's
+    /// [`missing`](Locale::missing) text.
+    ///
+    /// For the crosshair's time, call [`Locale::time`] with the display zone.
+    #[must_use]
+    pub fn labels(&self, dataset: &Dataset, columns: &[&str], locale: &Locale) -> Vec<String> {
+        labels_of(dataset, columns, &self.values(dataset, columns), locale)
+    }
+
+    /// The [`values_as_of`](Self::values_as_of) of `columns` in another dataset, written as in
+    /// [`labels`](Self::labels).
+    #[must_use]
+    pub fn labels_as_of(
+        &self,
+        dataset: &Dataset,
+        columns: &[&str],
+        locale: &Locale,
+    ) -> Vec<String> {
+        labels_of(
+            dataset,
+            columns,
+            &self.values_as_of(dataset, columns),
+            locale,
+        )
+    }
+
     /// The crosshair for a cursor at `cursor_time`, already known to be on the plot.
     fn near(x: &TimeScale, cursor_time: Timestamp, times: &[Timestamp], snap: Snap) -> Self {
         let row = nearest_row(times, visible_rows(x, times), cursor_time);
@@ -133,6 +162,27 @@ fn values_at(dataset: &Dataset, row: Option<usize>, columns: &[&str]) -> Vec<Opt
                 return None;
             }
             number_at(&column.values, row)
+        })
+        .collect()
+}
+
+/// `values` of `columns` in `dataset` as text, as described on [`Crosshair::labels`].
+fn labels_of(
+    dataset: &Dataset,
+    columns: &[&str],
+    values: &[Option<f64>],
+    locale: &Locale,
+) -> Vec<String> {
+    columns
+        .iter()
+        .zip(values)
+        .map(|(&name, &value)| {
+            let format = dataset
+                .column(name)
+                .map_or_else(NumberFormat::default, |column| {
+                    NumberFormat::of(&column.meta)
+                });
+            locale.number(value, &format)
         })
         .collect()
 }
@@ -197,8 +247,12 @@ fn number_at(values: &ColumnValues, row: usize) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::{Crosshair, Snap};
+    use crate::format::Locale;
+    use crate::format::testing::german;
     use crate::scale::{Span, TimeScale};
-    use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp, Validity};
+    use achart_core::{
+        Column, ColumnMeta, ColumnValues, Dataset, Precision, StrValues, Timestamp, Unit, Validity,
+    };
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -462,5 +516,64 @@ mod tests {
         for (dataset, case) in [(unkeyed, "no key"), (by_number, "an f64 key")] {
             assert_eq!(as_of(Some(10), &dataset), vec![None, None], "{case}");
         }
+    }
+
+    #[test]
+    fn labels_follow_each_columns_metadata() {
+        let price = ColumnMeta {
+            precision: Precision::Step(0.25),
+            ..ColumnMeta::default()
+        };
+        let rsi = ColumnMeta {
+            precision: Precision::Decimals(1),
+            unit: Unit::Percent,
+            ..ColumnMeta::default()
+        };
+        let dataset = Dataset::new(
+            vec![
+                Column::new("t", ColumnValues::Timestamp(times(&[10, 20]))),
+                Column::new("close", ColumnValues::F64(vec![1234.5, 2.0])).with_meta(price),
+                Column::with_validity(
+                    "rsi",
+                    ColumnValues::F64(vec![55.55, 60.0]),
+                    Validity::from_bools([true, false]),
+                )
+                .with_meta(rsi),
+                Column::new("volume", ColumnValues::I64(vec![1_500_000, 7])),
+            ],
+            Some("t"),
+        )
+        .unwrap();
+        let hair = Crosshair {
+            time: Timestamp(10),
+            row: Some(0),
+            row_time: Some(Timestamp(10)),
+        };
+        let columns = ["close", "rsi", "volume", "nothing"];
+        assert_eq!(
+            hair.labels(&dataset, &columns, &Locale::default()),
+            ["1,234.50", "55.5%", "1,500,000", "—"],
+            "US English"
+        );
+        assert_eq!(
+            hair.labels(&dataset, &columns, &german()),
+            ["1.234,50", "55,5\u{a0}%", "1.500.000", "k. A."],
+            "German"
+        );
+        let later = Crosshair {
+            row: Some(1),
+            row_time: Some(Timestamp(25)),
+            ..hair
+        };
+        assert_eq!(
+            later.labels(&dataset, &["close", "rsi"], &Locale::default()),
+            ["2.00", "—"],
+            "a missing value"
+        );
+        assert_eq!(
+            later.labels_as_of(&other(), &["close", "nothing"], &german()),
+            ["3", "k. A."],
+            "another dataset, read as of row 20"
+        );
     }
 }
