@@ -1,4 +1,5 @@
 use super::{OpenStretch, SessionScale, open_stretches};
+use crate::format::testing::iso;
 use crate::scale::time::TimeStep;
 use crate::scale::{ScaleError, Span, TimeScale};
 use crate::session::{Session, Sessions};
@@ -57,7 +58,7 @@ fn weekdays(
 
 fn labels(scale: &SessionScale<'_>, target: usize) -> String {
     let labels: Vec<String> = scale
-        .ticks(target, &ZoneOffsets::UTC)
+        .ticks(target, &ZoneOffsets::UTC, &iso())
         .into_iter()
         .map(|tick| tick.label)
         .collect();
@@ -66,7 +67,7 @@ fn labels(scale: &SessionScale<'_>, target: usize) -> String {
 
 fn times(scale: &SessionScale<'_>, target: usize) -> Vec<Timestamp> {
     scale
-        .ticks(target, &ZoneOffsets::UTC)
+        .ticks(target, &ZoneOffsets::UTC, &iso())
         .into_iter()
         .map(|tick| tick.value)
         .collect()
@@ -421,8 +422,8 @@ fn without_sessions_the_ticks_are_the_time_scales() {
     let time = TimeScale::new(start, end, pixels).unwrap();
     for target in [1, 5, 10, 40] {
         assert_eq!(
-            x.ticks(target, &ZoneOffsets::UTC),
-            time.ticks(target, &ZoneOffsets::UTC),
+            x.ticks(target, &ZoneOffsets::UTC, &iso()),
+            time.ticks(target, &ZoneOffsets::UTC, &iso()),
             "target {target}"
         );
     }
@@ -438,7 +439,10 @@ fn ticks_stay_within_the_target_and_ascend() {
         Span::new(1000.0, 0.0),
     )
     .unwrap();
-    assert!(x.ticks(0, &ZoneOffsets::UTC).is_empty(), "no target");
+    assert!(
+        x.ticks(0, &ZoneOffsets::UTC, &iso()).is_empty(),
+        "no target"
+    );
     for target in [1, 2, 3, 5, 8, 13, 50, 200] {
         let ticks = times(&x, target);
         assert!(

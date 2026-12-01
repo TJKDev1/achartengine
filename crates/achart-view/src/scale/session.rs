@@ -2,8 +2,9 @@
 
 use alloc::vec::Vec;
 
-use super::time::{TimeLabel, TimeStep, local_day, nanos_as_f64};
+use super::time::{TimeStep, local_day, nanos_as_f64};
 use super::{ScaleError, Span, Tick};
+use crate::format::{Locale, TimeParts};
 use crate::session::{Sessions, to_timestamp};
 use crate::zone::ZoneOffsets;
 use achart_core::Timestamp;
@@ -121,7 +122,7 @@ impl<'a> SessionScale<'a> {
     /// About `target` ticks inside the domain, on round local times in `zone`, preferring
     /// session opens.
     ///
-    /// The ticks ascend and their labels show local time, as with
+    /// The ticks ascend and their labels show local time in `locale`, as with
     /// [`TimeScale::ticks`](crate::TimeScale::ticks). There are never more than `target + 1`.
     ///
     /// The step is the shortest of the time scale's steps that is at least `1 / target` of the
@@ -136,7 +137,12 @@ impl<'a> SessionScale<'a> {
     /// On steps under a day, of two crowded opens the one that starts a new local day stays,
     /// or the later one if neither or both do.
     #[must_use]
-    pub fn ticks(&self, target: usize, zone: &ZoneOffsets) -> Vec<Tick<Timestamp>> {
+    pub fn ticks(
+        &self,
+        target: usize,
+        zone: &ZoneOffsets,
+        locale: &Locale,
+    ) -> Vec<Tick<Timestamp>> {
         let (min, max) = (self.start.min(self.end), self.start.max(self.end));
         let Ok(parts) = i128::try_from(target) else {
             return Vec::new();
@@ -166,7 +172,9 @@ impl<'a> SessionScale<'a> {
         steps
             .map(|step| (step, plan.candidates(step, limit)))
             .find(|(_, candidates)| candidates.len() <= limit)
-            .map(|(step, candidates)| plan.label(step, &plan.thin(candidates, min_step, step)))
+            .map(|(step, candidates)| {
+                plan.label(step, &plan.thin(candidates, min_step, step), locale)
+            })
             .unwrap_or_default()
     }
 }
@@ -301,18 +309,23 @@ impl TickPlan<'_> {
 
     /// The ticks at `candidates`, with labels for `step`. Opens on steps under a day show
     /// their date.
-    fn label(&self, step: TimeStep, candidates: &[Candidate]) -> Vec<Tick<Timestamp>> {
+    fn label(
+        &self,
+        step: TimeStep,
+        candidates: &[Candidate],
+        locale: &Locale,
+    ) -> Vec<Tick<Timestamp>> {
         candidates
             .iter()
             .map(|tick| {
-                let label = if tick.opening && matches!(step, TimeStep::Clock { .. }) {
-                    TimeLabel::Date
+                let parts = if tick.opening && matches!(step, TimeStep::Clock { .. }) {
+                    TimeParts::Date
                 } else {
                     step.label()
                 };
                 Tick {
                     value: tick.time,
-                    label: label.at(tick.time, self.zone),
+                    label: locale.time(tick.time, self.zone, parts),
                 }
             })
             .collect()

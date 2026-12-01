@@ -1,0 +1,138 @@
+//! Dates and times of day as text.
+
+use alloc::format;
+use alloc::string::String;
+
+use achart_core::calendar::{Date, date_from_days};
+
+use super::{Clock, DateOrder, Locale};
+use crate::zone::NANOS_PER_SECOND;
+
+/// Which parts of a time a label shows. The examples are in US English.
+///
+/// Time ticks choose them by their step, and an app chooses them for a tooltip, often by the
+/// bars' interval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeParts {
+    /// `2026`
+    Year,
+    /// `Mar 2026`, with the locale's [`month_names`](Locale::month_names). A locale whose
+    /// [`date_order`](Locale::date_order) puts the year first gets the year and the month's
+    /// number instead, in its date separator and padding: `2026-03` in ISO 8601.
+    Month,
+    /// `3/15/2026`
+    Date,
+    /// The time of day: `2:30 PM`.
+    Clock(ClockPrecision),
+    /// The date, a space and the time of day: `3/15/2026 2:30 PM`.
+    DateAndClock(ClockPrecision),
+}
+
+/// The finest unit a time of day shows. The examples use a 24-hour clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockPrecision {
+    /// `14:30`
+    Minute,
+    /// `14:30:15`
+    Second,
+    /// `14:30:15.250`, with the locale's decimal separator.
+    Millisecond,
+    /// `14:30:15.250125`
+    Microsecond,
+    /// `14:30:15.250125375`
+    Nanosecond,
+}
+
+const MINUTE: i64 = 60 * NANOS_PER_SECOND;
+const HOUR: i64 = 60 * MINUTE;
+
+/// The time `time_of_day` nanoseconds after the start of the day `days` days after
+/// 1970-01-01, showing `parts`.
+pub(super) fn write(locale: &Locale, days: i64, time_of_day: i64, parts: TimeParts) -> String {
+    let date = date_from_days(days);
+    match parts {
+        TimeParts::Year => format!("{:04}", date.year),
+        TimeParts::Month => month_text(locale, date),
+        TimeParts::Date => date_text(locale, date),
+        TimeParts::Clock(precision) => clock_text(locale, time_of_day, precision),
+        TimeParts::DateAndClock(precision) => format!(
+            "{} {}",
+            date_text(locale, date),
+            clock_text(locale, time_of_day, precision)
+        ),
+    }
+}
+
+/// The month and year of `date`: in a locale that writes the year first, the year and the
+/// month's number in the locale's separator and padding, and otherwise the month's name and
+/// the year.
+fn month_text(locale: &Locale, date: Date) -> String {
+    match locale.date_order {
+        DateOrder::YearMonthDay => {
+            let month = if locale.pad_day_and_month {
+                format!("{:02}", date.month)
+            } else {
+                format!("{}", date.month)
+            };
+            format!("{:04}{}{month}", date.year, locale.date_separator)
+        }
+        DateOrder::MonthDayYear | DateOrder::DayMonthYear => {
+            let index = usize::try_from(date.month - 1).unwrap_or(0);
+            let name = locale.month_names.get(index).map_or("", String::as_str);
+            format!("{name} {:04}", date.year)
+        }
+    }
+}
+
+/// `date` in the locale's order, separator and padding.
+fn date_text(locale: &Locale, date: Date) -> String {
+    let Date { year, month, day } = date;
+    let (month, day) = if locale.pad_day_and_month {
+        (format!("{month:02}"), format!("{day:02}"))
+    } else {
+        (format!("{month}"), format!("{day}"))
+    };
+    let year = format!("{year:04}");
+    let parts = match locale.date_order {
+        DateOrder::YearMonthDay => [year, month, day],
+        DateOrder::MonthDayYear => [month, day, year],
+        DateOrder::DayMonthYear => [day, month, year],
+    };
+    let separator = String::from(locale.date_separator);
+    parts.join(&separator)
+}
+
+/// The time of day `time_of_day` nanoseconds after midnight, down to `precision`.
+fn clock_text(locale: &Locale, time_of_day: i64, precision: ClockPrecision) -> String {
+    let hour = time_of_day / HOUR;
+    let minute = time_of_day / MINUTE % 60;
+    let second = time_of_day / NANOS_PER_SECOND % 60;
+    let nanos = time_of_day % NANOS_PER_SECOND;
+    let separator = locale.time_separator;
+    let mut text = match locale.clock {
+        Clock::TwentyFourHour => format!("{hour:02}{separator}{minute:02}"),
+        // Hour 0 is 12 AM and hour 12 is 12 PM.
+        Clock::TwelveHour { .. } => format!("{}{separator}{minute:02}", (hour + 11) % 12 + 1),
+    };
+    if precision != ClockPrecision::Minute {
+        text = format!("{text}{separator}{second:02}");
+    }
+    let fraction = match precision {
+        ClockPrecision::Minute | ClockPrecision::Second => None,
+        ClockPrecision::Millisecond => Some(format!("{:03}", nanos / 1_000_000)),
+        ClockPrecision::Microsecond => Some(format!("{:06}", nanos / 1_000)),
+        ClockPrecision::Nanosecond => Some(format!("{nanos:09}")),
+    };
+    if let Some(fraction) = fraction {
+        text.push(locale.decimal_separator);
+        text.push_str(&fraction);
+    }
+    if let Clock::TwelveHour { am, pm } = &locale.clock {
+        text.push(' ');
+        text.push_str(if hour < 12 { am } else { pm });
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests;

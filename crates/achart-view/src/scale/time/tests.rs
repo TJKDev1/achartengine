@@ -1,7 +1,8 @@
 use super::{
-    HOUR, SECOND, TimeLabel, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start,
-    month_ticks,
+    HOUR, SECOND, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start, month_ticks,
 };
+use crate::format::testing::iso;
+use crate::format::{ClockPrecision, TimeParts};
 use crate::scale::{ScaleError, Span, Tick};
 use crate::zone::{OffsetChange, ZoneOffsets};
 use achart_core::Timestamp;
@@ -23,7 +24,7 @@ fn zoned_ticks(
     zone: &ZoneOffsets,
 ) -> Vec<Tick<Timestamp>> {
     let scale = TimeScale::new(start, end, Span::new(0.0, 1000.0)).unwrap();
-    scale.ticks(target, zone)
+    scale.ticks(target, zone, &iso())
 }
 
 /// The times of the ticks from `start` to `end`.
@@ -345,11 +346,11 @@ fn fixed_steps_grow_through_the_table() {
 #[test]
 fn labels_change_at_the_microsecond_millisecond_and_second() {
     let cases = [
-        (500, TimeLabel::Nanosecond),
-        (1_000, TimeLabel::Microsecond),
-        (500_000, TimeLabel::Microsecond),
-        (1_000_000, TimeLabel::Millisecond),
-        (1_000_000_001, TimeLabel::Second),
+        (500, TimeParts::Clock(ClockPrecision::Nanosecond)),
+        (1_000, TimeParts::Clock(ClockPrecision::Microsecond)),
+        (500_000, TimeParts::Clock(ClockPrecision::Microsecond)),
+        (1_000_000, TimeParts::Clock(ClockPrecision::Millisecond)),
+        (1_000_000_001, TimeParts::Clock(ClockPrecision::Second)),
     ];
     for (nanos, label) in cases {
         assert_eq!(

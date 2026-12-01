@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use super::decimal::round_ticks;
 use super::{ScaleError, Span, Tick, check_domain};
+use crate::format::{Locale, NumberFormat};
 
 /// Maps numbers to pixels in proportion, as on a price axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,9 +56,12 @@ impl LinearScale {
     /// About `target` ticks at round values (1, 2 or 5 × 10ⁿ apart) inside the domain, in
     /// ascending order. There are never more than `target + 1`, because `target` parts have
     /// `target + 1` ends.
+    ///
+    /// Labels are written in `locale` as `format` says, with as many decimals as the step
+    /// needs or the precision gives, whichever is more.
     #[must_use]
-    pub fn ticks(&self, target: usize) -> Vec<Tick<f64>> {
-        round_ticks(self.domain.min(), self.domain.max(), target)
+    pub fn ticks(&self, target: usize, locale: &Locale, format: &NumberFormat) -> Vec<Tick<f64>> {
+        round_ticks(self.domain.min(), self.domain.max(), target, locale, format)
     }
 }
 
@@ -65,7 +69,9 @@ impl LinearScale {
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
     use super::LinearScale;
+    use crate::format::{Locale, Notation, NumberFormat};
     use crate::scale::{ScaleError, Span};
+    use alloc::string::String;
     use alloc::vec::Vec;
 
     #[test]
@@ -118,9 +124,43 @@ mod tests {
     }
 
     #[test]
+    fn compact_ticks_keep_one_suffix_across_a_million() {
+        let compact = NumberFormat {
+            notation: Notation::Compact,
+            ..NumberFormat::default()
+        };
+        let cases = [
+            (
+                999_000.0,
+                1_001_000.0,
+                "999.0K 999.5K 1,000.0K 1,000.5K 1,001.0K",
+            ),
+            (0.0, 2_500_000.0, "0.0M 0.5M 1.0M 1.5M 2.0M 2.5M"),
+            (
+                1000.0,
+                1001.0,
+                "1,000.0 1,000.2 1,000.4 1,000.6 1,000.8 1,001.0",
+            ),
+        ];
+        for (start, end, expected) in cases {
+            let scale = LinearScale::new(Span::new(start, end), Span::new(0.0, 100.0)).unwrap();
+            let labels: Vec<String> = scale
+                .ticks(5, &Locale::default(), &compact)
+                .into_iter()
+                .map(|tick| tick.label)
+                .collect();
+            assert_eq!(labels.join(" "), expected, "{start}..{end}");
+        }
+    }
+
+    #[test]
     fn ticks_are_ascending_for_a_reversed_domain() {
         let scale = LinearScale::new(Span::new(10.0, 0.0), Span::new(0.0, 100.0)).unwrap();
-        let values: Vec<f64> = scale.ticks(2).iter().map(|tick| tick.value).collect();
+        let values: Vec<f64> = scale
+            .ticks(2, &Locale::default(), &NumberFormat::default())
+            .iter()
+            .map(|tick| tick.value)
+            .collect();
         assert_eq!(values, [0.0, 5.0, 10.0], "ascending values");
     }
 }
