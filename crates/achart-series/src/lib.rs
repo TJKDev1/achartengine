@@ -25,12 +25,14 @@ use alloc::string::String;
 use core::fmt;
 
 mod candles;
+mod histogram;
 mod line;
 mod ohlc;
 mod profile;
 mod rows;
 
 pub use candles::{CandleStyle, candles};
+pub use histogram::{HistogramColors, HistogramStyle, histogram};
 pub use line::line;
 pub use ohlc::{OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, volume_profile};
