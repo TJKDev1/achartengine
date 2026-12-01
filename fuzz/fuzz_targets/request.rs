@@ -1,5 +1,5 @@
-//! `Request::decode` on any bytes. A plugin decodes requests, so this is the plugin's side of
-//! the ABI, but the column decoder it reaches is the one the host uses on responses.
+//! `Request::decode` on any bytes. Plugins decode requests, but the column decoder this reaches
+//! is the one the host runs on every response.
 
 #![no_main]
 

@@ -26,8 +26,24 @@ fuzz_target!(|bytes: &[u8]| {
                 "copy_out returns the region's bytes"
             );
         }
-        Err(PluginError::OutOfBounds { .. }) => {}
-        Err(error) => panic!("only an out-of-bounds region may fail, got {error}"),
+        Err(PluginError::OutOfBounds { .. }) => {
+            let start = region.ptr as usize;
+            let inside = start
+                .checked_add(region.len as usize)
+                .and_then(|end| memory.get(start..end));
+            assert!(
+                region.len > 0 && inside.is_none(),
+                "only a non-empty region past the end of memory is out of bounds"
+            );
+        }
+        Err(
+            error @ (PluginError::InvalidModule(_)
+            | PluginError::NoSuchExport(_)
+            | PluginError::Abi(_)
+            | PluginError::OutOfFuel
+            | PluginError::DeadlineExceeded
+            | PluginError::Trap(_)),
+        ) => panic!("only an out-of-bounds region may fail, got {error}"),
     }
 });
 

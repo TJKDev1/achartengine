@@ -90,12 +90,14 @@ list` names them. It is its own workspace, so `libfuzzer-sys` stays out of the e
 rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz
 cd fuzz
-cargo +nightly fuzz run response -- -max_total_time=60
+mkdir -p corpus-local/response
+cargo +nightly fuzz run response corpus-local/response corpus/response -- -max_total_time=60
 ```
 
-The fuzzer adds the inputs it finds to `fuzz/corpus/<target>/`. Commit only the seeds, which
-`cargo run --example seeds` writes. A crash lands in `fuzz/artifacts/<target>/`: fix the
-decoder, and add the input as a regression test in the crate's own tests.
+The fuzzer reads the seeds in `fuzz/corpus/<target>/` and writes the inputs it finds to the
+first directory, `corpus-local/`, which git ignores. `cargo run --example seeds` writes the
+seeds. A crash lands in `fuzz/artifacts/<target>/`: fix the decoder, and add the input as a
+regression test in the crate's own tests.
 
 ## Commits and workflow
 

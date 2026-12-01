@@ -55,11 +55,14 @@ pub fn copy_in(plugin: &mut dyn Plugin, bytes: &[u8]) -> Result<Region, PluginEr
 /// # Errors
 ///
 /// [`PluginError::OutOfBounds`] if the region isn't inside plugin memory, or any error from
-/// calling `free`.
+/// calling `free`. An empty region holds no bytes, so its pointer isn't checked.
 pub fn copy_out(plugin: &mut dyn Plugin, region: Region) -> Result<Vec<u8>, PluginError> {
     check_inside_memory(plugin, region)?;
     let mut bytes = vec![0; region.len as usize];
-    plugin.read(region.ptr, &mut bytes)?;
+    // A backend may refuse even an empty read at a pointer past the end of memory.
+    if !bytes.is_empty() {
+        plugin.read(region.ptr, &mut bytes)?;
+    }
     plugin.call("free", &[u64::from(region.ptr), u64::from(region.len)])?;
     Ok(bytes)
 }
@@ -103,6 +106,7 @@ mod tests {
     use super::{Region, copy_in, copy_out};
     use crate::PluginError;
     use crate::test_runtime::TestPlugin;
+    use alloc::vec::Vec;
 
     #[test]
     fn regions_pack_high_pointer_and_low_length() {
@@ -165,6 +169,21 @@ mod tests {
             plugin.freed.is_empty(),
             "nothing is freed after a failed read"
         );
+    }
+
+    #[test]
+    fn an_empty_region_is_empty_wherever_it_points() {
+        let mut plugin = TestPlugin::new();
+        let region = Region {
+            ptr: u32::MAX,
+            len: 0,
+        };
+        assert_eq!(
+            copy_out(&mut plugin, region),
+            Ok(Vec::new()),
+            "no bytes, even past the end of memory"
+        );
+        assert_eq!(plugin.freed, [region], "the empty buffer is still freed");
     }
 
     #[test]
