@@ -6,6 +6,7 @@ use core::fmt;
 use core::ops::Range;
 
 use crate::column::{Column, ColumnType, ColumnValues, StrEdit};
+use crate::meta::{Export, Precision};
 use crate::schema::{ColumnSpec, Schema};
 use crate::validity::Validity;
 
@@ -39,15 +40,17 @@ impl Dataset {
     /// 1. two columns share a name,
     /// 2. the columns differ in length,
     /// 3. a column's validity bitmap has a different number of rows from its values,
-    /// 4. `key` names no column,
-    /// 5. the key is a string or bool column,
-    /// 6. the key has a missing value,
-    /// 7. an `f64` key contains NaN,
-    /// 8. the key is out of order.
+    /// 4. a column's [`Precision::Step`] isn't finite and above 0,
+    /// 5. `key` names no column,
+    /// 6. the key is a string or bool column,
+    /// 7. the key has a missing value,
+    /// 8. an `f64` key contains NaN,
+    /// 9. the key is out of order.
     pub fn new(mut columns: Vec<Column>, key: Option<&str>) -> Result<Self, DatasetError> {
         check_unique_names(&columns)?;
         let row_count = check_equal_lengths(&columns)?;
         check_validity_lengths(&columns)?;
+        check_steps(&columns)?;
         for column in &mut columns {
             drop_full_validity(column);
         }
@@ -84,6 +87,20 @@ impl Dataset {
     #[must_use]
     pub fn key(&self) -> Option<&Column> {
         self.columns.get(self.key?)
+    }
+
+    /// Whether the dataset may be exported: [`Export::Forbidden`] if any column forbids it.
+    #[must_use]
+    pub fn export(&self) -> Export {
+        if self
+            .columns
+            .iter()
+            .any(|column| column.meta.export == Export::Forbidden)
+        {
+            Export::Forbidden
+        } else {
+            Export::Allowed
+        }
     }
 
     /// The names and types of the columns, and the type of the key.
@@ -128,7 +145,8 @@ impl Dataset {
 
     /// Replaces `rows` with the rows of `with`, which may have a different number of rows.
     ///
-    /// `with` must have the same columns in the same order, and the same key. The key has to
+    /// `with` must have the same columns in the same order, with the same metadata, and the same
+    /// key. Only a reset changes a column's metadata (DESIGN §5). The key has to
     /// stay in order, so the new rows must fit between the rows on either side of `rows`. An
     /// empty range inserts, and an empty `with` deletes.
     ///
@@ -137,7 +155,7 @@ impl Dataset {
     /// The checks run in this order, and the first failure is returned:
     ///
     /// 1. `rows` ends before it starts or reaches past the last row,
-    /// 2. `with` has different columns or a different key,
+    /// 2. `with` has different columns, column metadata or a different key,
     /// 3. the key would be out of order,
     /// 4. a string column would pass `u32::MAX` distinct strings.
     ///
@@ -178,6 +196,7 @@ impl Dataset {
             .map(|column| {
                 let mut copy =
                     Column::new(column.name.clone(), column.values.copy_rows(rows.clone())?);
+                copy.meta = column.meta.clone();
                 if let Some(validity) = &column.validity {
                     copy.validity = Some(validity.copy_rows(rows.clone())?);
                     drop_full_validity(&mut copy);
@@ -209,7 +228,8 @@ impl Dataset {
             .unwrap_or(0)
     }
 
-    /// Whether both have the same column names and types, in the same order, and the same key.
+    /// Whether both have the same column names, types and metadata, in the same order, and the
+    /// same key.
     pub(crate) fn has_same_columns(&self, other: &Self) -> bool {
         self.key == other.key
             && self.columns.len() == other.columns.len()
@@ -220,6 +240,7 @@ impl Dataset {
                 .all(|(mine, theirs)| {
                     mine.name == theirs.name
                         && mine.values.column_type() == theirs.values.column_type()
+                        && mine.meta == theirs.meta
                 })
     }
 
@@ -307,6 +328,11 @@ pub enum DatasetError {
         /// The first row that is smaller than the row before it.
         row: usize,
     },
+    /// A column's [`Precision::Step`] is 0, negative, infinite or NaN.
+    InvalidStep {
+        /// The column.
+        column: String,
+    },
     /// The `f64` key column contains NaN, which has no place in an order.
     KeyContainsNan {
         /// The key column.
@@ -336,6 +362,12 @@ impl fmt::Display for DatasetError {
                 f,
                 "column `{column}` has {expected} values, but its validity bitmap has {found} rows"
             ),
+            Self::InvalidStep { column } => {
+                write!(
+                    f,
+                    "column `{column}` has a step that isn't a number above 0"
+                )
+            }
             Self::KeyNotFound { column } => write!(f, "no column named `{column}` for the key"),
             Self::KeyTypeNotSortable {
                 column,
@@ -369,7 +401,8 @@ pub enum EditError {
         /// Number of rows in the dataset.
         row_count: usize,
     },
-    /// The new rows have different columns, column types or key from the dataset.
+    /// The new rows have different columns, column types, column metadata or key from the
+    /// dataset.
     ColumnsDiffer,
     /// The new rows don't fit between their neighbours, so the key would be out of order.
     KeyNotSorted {
@@ -565,6 +598,19 @@ fn check_validity_lengths(columns: &[Column]) -> Result<(), DatasetError> {
         }
     }
     Ok(())
+}
+
+fn check_steps(columns: &[Column]) -> Result<(), DatasetError> {
+    let invalid = columns.iter().find(|column| match column.meta.precision {
+        Precision::Step(step) => !(step.is_finite() && step > 0.0),
+        Precision::Auto | Precision::Decimals(_) => false,
+    });
+    match invalid {
+        Some(column) => Err(DatasetError::InvalidStep {
+            column: column.name.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Finds the key column by name, checks that its type has an order, every row has a value and
@@ -926,3 +972,6 @@ mod edit_tests;
 
 #[cfg(test)]
 mod validity_tests;
+
+#[cfg(test)]
+mod meta_tests;

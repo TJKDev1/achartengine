@@ -1,8 +1,8 @@
 use super::{Align, AlignError};
-use crate::test_support::{Probe, script};
+use crate::test_support::{Probe, meta_of, script, with_meta};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
-    NodeId, Rng, StrValues, Timestamp, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Export,
+    Graph, Input, Node, NodeId, Precision, Rng, StrValues, Timestamp, Unit, Validity,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -908,4 +908,22 @@ fn random_changes_give_the_same_output_as_aligning_from_scratch() {
         check_random_changes(align_close, seed);
         check_random_changes(align_completed_close, seed);
     }
+}
+
+#[test]
+fn the_taken_columns_keep_their_metadata() {
+    let close = ColumnMeta {
+        precision: Precision::Step(0.25),
+        unit: Unit::Label(String::from("USD")),
+        export: Export::Forbidden,
+    };
+    let other = with_meta(&closes(&[(1, 10.0)]), &[("close", close.clone())]);
+    let mut graph = AlignGraph::new(
+        [vec![Change::Reset(times(&[1, 2]))]],
+        [vec![Change::Reset(other)]],
+    );
+    graph.step(Wake::Both);
+    let output = graph.output().unwrap();
+    assert_eq!(meta_of(output, "close"), close, "the close");
+    assert_eq!(meta_of(output, "time"), ColumnMeta::default(), "the time");
 }

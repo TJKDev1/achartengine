@@ -143,6 +143,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::ConnectError
 pub enum achart_core::DatasetError
 pub achart_core::DatasetError::DuplicateName
 pub achart_core::DatasetError::DuplicateName::column: alloc::string::String
+pub achart_core::DatasetError::InvalidStep
+pub achart_core::DatasetError::InvalidStep::column: alloc::string::String
 pub achart_core::DatasetError::KeyContainsNan
 pub achart_core::DatasetError::KeyContainsNan::column: alloc::string::String
 pub achart_core::DatasetError::KeyContainsNan::row: usize
@@ -217,6 +219,29 @@ impl core::marker::Unpin for achart_core::EditError
 impl core::marker::UnsafeUnpin for achart_core::EditError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::EditError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
+pub enum achart_core::Export
+pub achart_core::Export::Allowed
+pub achart_core::Export::Forbidden
+impl core::clone::Clone for achart_core::Export
+pub fn achart_core::Export::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Export
+impl core::cmp::PartialEq for achart_core::Export
+pub fn achart_core::Export::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::Export
+pub fn achart_core::Export::default() -> Self
+impl core::fmt::Debug for achart_core::Export
+pub fn achart_core::Export::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::Export
+impl core::marker::StructuralPartialEq for achart_core::Export
+impl core::marker::Forget for achart_core::Export
+impl core::marker::Freeze for achart_core::Export
+impl core::marker::Move for achart_core::Export
+impl core::marker::Send for achart_core::Export
+impl core::marker::Sync for achart_core::Export
+impl core::marker::Unpin for achart_core::Export
+impl core::marker::UnsafeUnpin for achart_core::Export
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Export
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Export
 pub enum achart_core::HostEdit
 pub achart_core::HostEdit::Add
 pub achart_core::HostEdit::Add::description: core::option::Option<achart_core::NodeDescription>
@@ -252,6 +277,29 @@ impl core::marker::Unpin for achart_core::HostEdit
 impl core::marker::UnsafeUnpin for achart_core::HostEdit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::HostEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_core::HostEdit
+pub enum achart_core::Precision
+pub achart_core::Precision::Auto
+pub achart_core::Precision::Decimals(u8)
+pub achart_core::Precision::Step(f64)
+impl core::clone::Clone for achart_core::Precision
+pub fn achart_core::Precision::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::Precision
+pub fn achart_core::Precision::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::Precision
+pub fn achart_core::Precision::default() -> Self
+impl core::fmt::Debug for achart_core::Precision
+pub fn achart_core::Precision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::Precision
+impl core::marker::StructuralPartialEq for achart_core::Precision
+impl core::marker::Forget for achart_core::Precision
+impl core::marker::Freeze for achart_core::Precision
+impl core::marker::Move for achart_core::Precision
+impl core::marker::Send for achart_core::Precision
+impl core::marker::Sync for achart_core::Precision
+impl core::marker::Unpin for achart_core::Precision
+impl core::marker::UnsafeUnpin for achart_core::Precision
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Precision
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Precision
 pub enum achart_core::ReplaceError
 pub achart_core::ReplaceError::Build
 pub achart_core::ReplaceError::Build::error: achart_core::NodeError
@@ -373,13 +421,38 @@ impl core::marker::Unpin for achart_core::SchemaMismatch
 impl core::marker::UnsafeUnpin for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
+pub enum achart_core::Unit
+pub achart_core::Unit::Label(alloc::string::String)
+pub achart_core::Unit::None
+pub achart_core::Unit::Percent
+impl core::clone::Clone for achart_core::Unit
+pub fn achart_core::Unit::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Unit
+impl core::cmp::PartialEq for achart_core::Unit
+pub fn achart_core::Unit::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::Unit
+pub fn achart_core::Unit::default() -> Self
+impl core::fmt::Debug for achart_core::Unit
+pub fn achart_core::Unit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Unit
+impl core::marker::Forget for achart_core::Unit
+impl core::marker::Freeze for achart_core::Unit
+impl core::marker::Move for achart_core::Unit
+impl core::marker::Send for achart_core::Unit
+impl core::marker::Sync for achart_core::Unit
+impl core::marker::Unpin for achart_core::Unit
+impl core::marker::UnsafeUnpin for achart_core::Unit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unit
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Unit
 pub struct achart_core::Column
+pub achart_core::Column::meta: achart_core::ColumnMeta
 pub achart_core::Column::name: alloc::string::String
 pub achart_core::Column::validity: core::option::Option<achart_core::Validity>
 pub achart_core::Column::values: achart_core::ColumnValues
 impl achart_core::Column
 pub fn achart_core::Column::is_valid(&self, usize) -> bool
 pub fn achart_core::Column::new(impl core::convert::Into<alloc::string::String>, achart_core::ColumnValues) -> Self
+pub fn achart_core::Column::with_meta(self, achart_core::ColumnMeta) -> Self
 pub fn achart_core::Column::with_validity(impl core::convert::Into<alloc::string::String>, achart_core::ColumnValues, achart_core::Validity) -> Self
 impl core::clone::Clone for achart_core::Column
 pub fn achart_core::Column::clone(&self) -> Self
@@ -397,6 +470,30 @@ impl core::marker::Unpin for achart_core::Column
 impl core::marker::UnsafeUnpin for achart_core::Column
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Column
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Column
+pub struct achart_core::ColumnMeta
+pub achart_core::ColumnMeta::export: achart_core::Export
+pub achart_core::ColumnMeta::precision: achart_core::Precision
+pub achart_core::ColumnMeta::unit: achart_core::Unit
+impl achart_core::ColumnMeta
+pub fn achart_core::ColumnMeta::derived(&self) -> Self
+impl core::clone::Clone for achart_core::ColumnMeta
+pub fn achart_core::ColumnMeta::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::ColumnMeta
+pub fn achart_core::ColumnMeta::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::ColumnMeta
+pub fn achart_core::ColumnMeta::default() -> Self
+impl core::fmt::Debug for achart_core::ColumnMeta
+pub fn achart_core::ColumnMeta::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::ColumnMeta
+impl core::marker::Forget for achart_core::ColumnMeta
+impl core::marker::Freeze for achart_core::ColumnMeta
+impl core::marker::Move for achart_core::ColumnMeta
+impl core::marker::Send for achart_core::ColumnMeta
+impl core::marker::Sync for achart_core::ColumnMeta
+impl core::marker::Unpin for achart_core::ColumnMeta
+impl core::marker::UnsafeUnpin for achart_core::ColumnMeta
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ColumnMeta
+impl core::panic::unwind_safe::UnwindSafe for achart_core::ColumnMeta
 pub struct achart_core::ColumnSpec
 pub achart_core::ColumnSpec::column_type: achart_core::ColumnType
 pub achart_core::ColumnSpec::name: alloc::string::String
@@ -442,6 +539,7 @@ impl achart_core::Dataset
 pub fn achart_core::Dataset::append(&mut self, &Self) -> core::result::Result<(), achart_core::EditError>
 pub fn achart_core::Dataset::column(&self, &str) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::columns(&self) -> &[achart_core::Column]
+pub fn achart_core::Dataset::export(&self) -> achart_core::Export
 pub fn achart_core::Dataset::key(&self) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::new(alloc::vec::Vec<achart_core::Column>, core::option::Option<&str>) -> core::result::Result<Self, achart_core::DatasetError>
 pub fn achart_core::Dataset::replace(&mut self, core::ops::range::Range<usize>, &Self) -> core::result::Result<(), achart_core::EditError>

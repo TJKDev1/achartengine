@@ -1,9 +1,11 @@
 use super::{LARGEST_ROW, MAX_ROWS, VolumeProfile, ceil, floor};
-use crate::test_support::{Row, bars, script, with_missing};
+use crate::test_support::{Row, bars, meta_of, script, with_meta, with_missing};
 use achart_core::{
-    Change, ColumnValues, ConnectError, Dataset, Graph, Recompute, Recomputed, Rng, Timestamp,
+    Change, ColumnMeta, ColumnValues, ConnectError, Dataset, Export, Graph, Precision, Recompute,
+    Recomputed, Rng, Timestamp, Unit,
 };
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -321,4 +323,34 @@ fn a_bar_with_a_missing_value_is_left_out() {
         [(0.0, 1.0, 1.0), (1.0, 2.0, 2.0), (2.0, 3.0, 1.0)],
         "only the first bar, which has every value"
     );
+}
+
+#[test]
+fn the_rows_keep_the_metadata_but_steps() {
+    let meta = |precision, unit: &str| ColumnMeta {
+        precision,
+        unit: Unit::Label(String::from(unit)),
+        export: Export::Forbidden,
+    };
+    let metas = [
+        ("low", meta(Precision::Step(0.25), "USD")),
+        ("high", meta(Precision::Decimals(2), "EUR")),
+        ("volume", meta(Precision::Step(0.01), "BTC")),
+    ];
+    let input = with_meta(&bars_of(&[(1.0, 2.0, 4.0)]), &metas);
+    let profile = profile_of_bars(0.5, input).unwrap();
+    for (name, meta) in &metas {
+        assert_eq!(meta_of(&profile, name), meta.derived(), "{name}");
+    }
+}
+
+#[test]
+fn an_empty_profile_keeps_the_metadata_too() {
+    let volume = ColumnMeta {
+        export: Export::Forbidden,
+        ..ColumnMeta::default()
+    };
+    let input = with_meta(&bars_of(&[]), &[("volume", volume.clone())]);
+    let profile = profile_of_bars(0.5, input).unwrap();
+    assert_eq!(meta_of(&profile, "volume"), volume, "no rows");
 }

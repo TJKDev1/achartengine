@@ -44,8 +44,12 @@
 //! | Update last | `[2, dataset]` |
 //! | Revise | `[3, start, end, dataset]` |
 //! | Schema | `[columns: [[name, type], ...], key: type or nil]` |
-//! | Dataset | `[columns: [[name, type, values, validity], ...], key: name or nil]` |
+//! | Dataset | `[columns: [[name, type, values, validity, meta], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
+//! | Column metadata | nil for the default, or `[precision, unit, export]` |
+//! | Precision | `[0]` auto, `[1, decimals]`, or `[2, step: f64]` |
+//! | Unit | `[0]` none, `[1]` percent, or `[2, label: str]` |
+//! | Export | `0` allowed, `1` forbidden |
 //! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
 //! | Log host call | `[0, level, message: str]`; level `0` error, `1` warn, `2` info, `3` debug, `4` trace |
 //! | Done answer to a host call | `[0]` |
@@ -61,6 +65,10 @@
 //! `n / 8`, counting from the least significant bit, and a set bit means the value is there
 //! (ADR 0015). It must have exactly `rows.div_ceil(8)` bytes, and the bits past the last row are
 //! ignored. The values still hold a placeholder in a missing row.
+//!
+//! A column's metadata, [`ColumnMeta`](achart_core::ColumnMeta), says how to show its values
+//! and whether they may be exported. It is nil when every part has its default: precision auto,
+//! no unit, export allowed. A writer may also spell the default out.
 //!
 //! Decoding reads bytes the other side wrote, so it returns an error instead of panicking and
 //! never reserves room for values the input claims but lacks. It also turns every NaN into the

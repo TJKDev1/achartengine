@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
+use crate::meta::ColumnMeta;
 use crate::validity::Validity;
 
 /// A named column of values, all of one type.
@@ -20,6 +21,8 @@ pub struct Column {
     /// A dataset keeps this `None` when no row is missing, so two columns with the same values
     /// and the same missing rows are equal.
     pub validity: Option<Validity>,
+    /// How to show the values, and whether they may be exported.
+    pub meta: ColumnMeta,
 }
 
 impl Column {
@@ -30,6 +33,7 @@ impl Column {
             name: name.into(),
             values,
             validity: None,
+            meta: ColumnMeta::default(),
         }
     }
 
@@ -46,7 +50,14 @@ impl Column {
             name: name.into(),
             values,
             validity: Some(validity),
+            meta: ColumnMeta::default(),
         }
+    }
+
+    /// The column with `meta` as its metadata.
+    #[must_use]
+    pub fn with_meta(self, meta: ColumnMeta) -> Self {
+        Self { meta, ..self }
     }
 
     /// Whether `row` holds a value. `false` if `row` is out of range.

@@ -16,8 +16,8 @@ use core::fmt;
 ///
 /// Input 0 gives the times and needs only a time key. Input 1 gives the values: it needs a time
 /// key and the columns passed to [`Align::new`]. The output has a row for each row of input 0,
-/// with the key called `time` and those columns. Of several input-1 rows with the same time, the
-/// last one counts.
+/// with the key called `time` and those columns, which keep their metadata. Of several input-1
+/// rows with the same time, the last one counts.
 ///
 /// A row of input 0 earlier than every row of input 1 has nothing to take, so its columns are
 /// missing (ADR 0015), with 0, `false` or `""` as the placeholder. A value that is missing in the
@@ -286,7 +286,8 @@ fn last_at_or_before(times: &[Timestamp], time: Timestamp) -> Option<usize> {
 }
 
 /// The column `spec` of `other`, with row `n` taken from row `matches[n]` of `other`. It is
-/// missing where that is `None` or that row of `other` is missing.
+/// missing where that is `None` or that row of `other` is missing, and keeps the column's
+/// metadata.
 ///
 /// # Errors
 ///
@@ -329,11 +330,10 @@ fn take_rows(
         }
     };
     let validity = matches.iter().map(Option::is_some);
-    Ok(Column::with_validity(
-        spec.name.clone(),
-        values,
-        Validity::from_bools(validity),
-    ))
+    Ok(
+        Column::with_validity(spec.name.clone(), values, Validity::from_bools(validity))
+            .with_meta(column.meta.clone()),
+    )
 }
 
 /// Row `n` of the result is `values[matches[n]]`, or `placeholder` where that is `None`.

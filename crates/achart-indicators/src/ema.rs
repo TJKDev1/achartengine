@@ -22,7 +22,8 @@ use crate::line::{F64Column, input_schema, output, output_schema, time_and_value
 /// away its history over a single dropped bar.
 ///
 /// The input needs a time key and the `f64` column the average was created with. The output
-/// has `time` and `ema`, keyed by `time`, with one row per input row.
+/// has `time` and `ema`, keyed by `time`, with one row per input row. The `ema` column has the
+/// metadata of the input column's [`derived`](achart_core::ColumnMeta::derived) values.
 ///
 /// Each update recomputes from the first input row that changed and sends the rows from there
 /// on, so a new bar or a forming bar costs one value. Every value depends on all the ones
@@ -62,12 +63,18 @@ impl Ema {
         }
     }
 
-    /// The output rows from row `first` on, at `times`.
-    fn output_from(&self, first: usize, times: &[Timestamp]) -> Result<Dataset, NodeError> {
+    /// The output rows from row `first` on, at `times`, for values of `column`.
+    fn output_from(
+        &self,
+        first: usize,
+        times: &[Timestamp],
+        column: F64Column<'_>,
+    ) -> Result<Dataset, NodeError> {
         output(
             "ema",
             times.get(first..).unwrap_or_default(),
             self.values.get(first..).unwrap_or_default(),
+            column.meta().derived(),
         )
     }
 }
@@ -100,11 +107,13 @@ impl Node for Ema {
         };
         let Some(first) = changed else {
             self.recompute_from(0, column);
-            return Ok(vec![vec![Change::Reset(self.output_from(0, times)?)]]);
+            return Ok(vec![vec![Change::Reset(
+                self.output_from(0, times, column)?,
+            )]]);
         };
         let first = first.min(column.len());
         self.recompute_from(first, column);
-        let rows = self.output_from(first, times)?;
+        let rows = self.output_from(first, times, column)?;
         // `Recomputed` in achart-core picks its change the same way.
         let change = if first == sent {
             Change::Append(rows)

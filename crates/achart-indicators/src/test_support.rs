@@ -2,8 +2,8 @@
 //! it gets. `achart-core` has its own versions for its tests, which other crates can't use.
 
 use achart_core::{
-    Change, Column, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema,
-    Timestamp, Validity,
+    Change, Column, ColumnMeta, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Schema, Timestamp, Validity,
 };
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -81,6 +81,31 @@ pub(crate) fn closes_with_gaps(closes: &[Option<f64>]) -> Dataset {
         Some("time"),
     )
     .unwrap()
+}
+
+/// `dataset` with each column named in `metas` given that metadata.
+pub(crate) fn with_meta(dataset: &Dataset, metas: &[(&str, ColumnMeta)]) -> Dataset {
+    let columns = dataset
+        .columns()
+        .iter()
+        .map(|column| {
+            let meta = metas.iter().find(|(name, _)| *name == column.name);
+            match meta {
+                Some((_, meta)) => column.clone().with_meta(meta.clone()),
+                None => column.clone(),
+            }
+        })
+        .collect();
+    let key = dataset.key().map(|key| key.name.clone());
+    Dataset::new(columns, key.as_deref()).unwrap()
+}
+
+/// The metadata of the column `name` of `dataset`.
+pub(crate) fn meta_of(dataset: &Dataset, name: &str) -> ColumnMeta {
+    match dataset.column(name) {
+        Some(column) => column.meta.clone(),
+        None => panic!("no column {name} in {dataset:?}"),
+    }
 }
 
 /// The values in the `f64` column `name` of `dataset`.
