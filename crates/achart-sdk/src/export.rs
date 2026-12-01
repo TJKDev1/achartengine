@@ -83,6 +83,11 @@ pub(crate) fn call_host(request: &[u8]) -> Option<Vec<u8>> {
     // SAFETY: the request is in a buffer from `alloc`, which the host takes over and frees.
     let answer = unsafe { host_call(ptr, len) };
     let (ptr, len) = unpack(answer);
+    // A host answers in a buffer from `alloc`, and 0 is never one. Reading at 0 would be
+    // undefined behaviour, so a host that broke the ABI gets no answer read.
+    if ptr == 0 {
+        return None;
+    }
     // SAFETY: the host wrote its answer, `len` bytes at `ptr`, into a buffer from `alloc`.
     let bytes =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };

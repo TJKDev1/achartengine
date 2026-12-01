@@ -19,8 +19,8 @@ pub use achart_abi::LogLevel;
 /// log(LogLevel::Info, "warming up: 20 bars to go");
 /// ```
 ///
-/// Logging never fails the node: a line the host refuses, such as one longer than the
-/// 64 KiB the host reads, is dropped.
+/// Logging never fails the node: a line the host refuses, such as one that makes the call
+/// longer than the 64 KiB the host reads, is dropped.
 pub fn log(level: LogLevel, message: &str) {
     let Ok(request) = (HostRequest::Log { level, message }).encode() else {
         return;
