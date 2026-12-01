@@ -2,7 +2,9 @@
 //!
 //! [`Resample`] turns bars into bars of a longer period, such as 1-minute bars into 5-minute
 //! ones. [`VolumeProfile`] adds up how much volume traded at each price, giving a dataset keyed
-//! by price instead of time.
+//! by price instead of time. [`Align`] places one dataset on another's times, taking for each
+//! row the last value at or before it, so an indicator can read bars of another period or
+//! symbol.
 //!
 //! Like `achart-sources` and `achart-indicators`, the transforms are native nodes until the
 //! plugin SDK can build them as plugins. The crate is `no_std` + `alloc` under the same rules as
@@ -12,10 +14,12 @@
 
 extern crate alloc;
 
+mod align;
 mod f64_column;
 mod resample;
 mod volume_profile;
 
+pub use align::{Align, AlignError};
 pub use resample::Resample;
 pub use volume_profile::VolumeProfile;
 

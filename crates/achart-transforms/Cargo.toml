@@ -1,6 +1,6 @@
 [package]
 name = "achart-transforms"
-description = "First-party transforms of AChartEngine: resampling bars and volume profiles."
+description = "First-party transforms of AChartEngine: resampling bars, volume profiles and aligning datasets."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
