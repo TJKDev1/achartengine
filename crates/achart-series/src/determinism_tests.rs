@@ -6,7 +6,10 @@
 //! to give the same bits. A change that means to alter these outputs, such as a new formula
 //! in the walk, updates the hashes; the failure message prints the new ones.
 
-use crate::{CandleStyle, ProfileStyle, ValueScale, candles, line, volume_profile};
+use crate::{
+    AreaStyle, BaselineStyle, CandleStyle, HistogramColors, HistogramStyle, OhlcStyle,
+    ProfileStyle, ValueScale, area, baseline, candles, histogram, line, ohlc_bars, volume_profile,
+};
 use achart_core::{Graph, NodeId, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
@@ -21,6 +24,7 @@ const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
 const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0xe677_3860_d3bf_5461;
+const MARKS_DRAW_HASH: u64 = 0x0f88_3772_1b27_6ef6;
 
 struct Slice {
     graph: Graph,
@@ -54,15 +58,20 @@ fn run() -> Slice {
     }
 }
 
-/// The candles and the three lines on a 1200 by 600 surface, showing the last 200 minutes.
-fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
-    let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
-    let x = TimeScale::new(
+/// The last 200 minutes of the walk across a 1200-pixel-wide surface.
+fn last_200_minutes() -> TimeScale {
+    TimeScale::new(
         Timestamp(100 * 60_000),
         Timestamp(300 * 60_000),
         Span::new(0.0, 1200.0),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The candles and the three lines on a 1200 by 600 surface, showing the last 200 minutes.
+fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
+    let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
+    let x = last_200_minutes();
     let stroke = Stroke {
         color: Color::rgb(41, 98, 255),
         width: 1.5,
@@ -100,6 +109,46 @@ fn the_vertical_slice_gives_the_same_bits_everywhere() {
         actual,
         [GRAPH_HASH, LINEAR_DRAW_HASH, LOG_DRAW_HASH],
         "the outputs changed; if that was meant, the new hashes are {actual:#x?}"
+    );
+}
+
+#[test]
+fn the_other_marks_give_the_same_bits_everywhere() {
+    let slice = run();
+    let bars = slice.graph.output(slice.walk.output(0)).unwrap();
+    let x = last_200_minutes();
+    let prices = Span::new(1.0, 10_000.0);
+    let linear = LinearScale::new(prices, Span::new(450.0, 0.0)).unwrap();
+    let log = LogScale::new(prices, Span::new(450.0, 0.0)).unwrap();
+    let volume = LinearScale::new(Span::new(0.0, 50_000.0), Span::new(600.0, 450.0)).unwrap();
+    let by_bar = HistogramStyle {
+        colors: HistogramColors::ByBar {
+            up: Color::rgb(38, 166, 154),
+            down: Color::rgb(239, 83, 80),
+        },
+        ..HistogramStyle::default()
+    };
+    let from_start = |base| BaselineStyle {
+        base,
+        ..BaselineStyle::default()
+    };
+    let drawn = [
+        ohlc_bars(bars, &x, &log, OhlcStyle::default()),
+        histogram(bars, "volume", &x, &volume, by_bar),
+        area(bars, "close", &x, &linear, AreaStyle::default()),
+        baseline(bars, "close", &x, &log, from_start(100.0)),
+    ]
+    .map(Result::unwrap);
+    // Otherwise a hash of nothing could pass: OHLC bars and the histogram give one or two
+    // commands, and area and baseline a fill and a line at least.
+    for (commands, least) in drawn.iter().zip([1, 1, 2, 2]) {
+        assert!(commands.len() >= least, "only {} commands", commands.len());
+    }
+
+    let actual = draw_hash(&drawn.concat());
+    assert_eq!(
+        actual, MARKS_DRAW_HASH,
+        "the outputs changed; if that was meant, the new hash is {actual:#x}"
     );
 }
 
