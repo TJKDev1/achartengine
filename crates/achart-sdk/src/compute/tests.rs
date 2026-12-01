@@ -1,4 +1,4 @@
-use achart_abi::{ABI_VERSION, Request, Response, encode_init, encode_update};
+use achart_abi::{ABI_VERSION, Request, Response, Settings, encode_init, encode_update};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Rng, Schema, Timestamp,
@@ -59,12 +59,18 @@ fn values(column: &str, values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-/// Builds a [`Probe`], unless the settings are `b"no"`.
-fn make(settings: &[u8]) -> Result<Probe, String> {
-    if settings == b"no" {
+/// Builds a [`Probe`], unless the setting `no` is true.
+fn make(settings: &Settings) -> Result<Probe, String> {
+    // A `no` that isn't a bool gets the getter's error, which one of the Init cases checks.
+    if settings.get("no").is_some() && settings.bool("no")? {
         return Err("the settings say no".into());
     }
     Ok(Probe)
+}
+
+/// An Init request with `settings`.
+fn init(settings: &Settings) -> Vec<u8> {
+    encode_init(&settings.encode().unwrap()).unwrap()
 }
 
 fn answer(plugin: &mut ComputePlugin, request: &[u8]) -> Response {
@@ -73,7 +79,7 @@ fn answer(plugin: &mut ComputePlugin, request: &[u8]) -> Response {
 
 fn initialized() -> ComputePlugin {
     let mut plugin = ComputePlugin::new(make);
-    answer(&mut plugin, &encode_init(b"").unwrap());
+    answer(&mut plugin, &init(&Settings::new()));
     plugin
 }
 
@@ -92,7 +98,7 @@ fn error(message: &str) -> Response {
 fn init_builds_the_node_and_answers_with_its_ports() {
     let mut plugin = ComputePlugin::new(make);
     assert_eq!(
-        answer(&mut plugin, &encode_init(b"").unwrap()),
+        answer(&mut plugin, &init(&Settings::new())),
         Response::Ports {
             inputs: vec![schema("x"), schema("y")],
             outputs: vec![report(&[]).schema()],
@@ -104,13 +110,23 @@ fn init_builds_the_node_and_answers_with_its_ports() {
 fn init_refuses_what_make_refuses_and_other_abi_versions() {
     let other_version = Request::Init {
         abi_version: ABI_VERSION + 1,
-        settings: Vec::new(),
+        settings: Settings::new().encode().unwrap(),
     };
     let cases = [
         (
             "make's error",
-            encode_init(b"no").unwrap(),
+            init(&Settings::new().with("no", true)),
             "the settings say no".into(),
+        ),
+        (
+            "a getter's error",
+            init(&Settings::new().with("no", 1_i64)),
+            "the setting `no` must be a bool".into(),
+        ),
+        (
+            "settings that don't decode",
+            encode_init(b"").unwrap(),
+            "couldn't decode the settings: expected settings: a map at byte 0".into(),
         ),
         (
             "another ABI version",

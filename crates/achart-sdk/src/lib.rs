@@ -5,6 +5,7 @@
 //! node's settings. [`compute_plugin!`] exports that function to the host:
 //!
 //! ```
+//! use achart_sdk::Settings;
 //! use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
 //!
 //! /// A node with no ports, to keep the example short.
@@ -30,7 +31,7 @@
 //! }
 //!
 //! /// Builds the node from its settings, which this plugin has none of.
-//! fn nothing(_settings: &[u8]) -> Result<Recomputed<Nothing>, String> {
+//! fn nothing(_settings: &Settings) -> Result<Recomputed<Nothing>, String> {
 //!     Ok(Recomputed::new(Nothing))
 //! }
 //!
@@ -61,6 +62,7 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 
+pub use achart_abi::{Setting, SettingError, Settings};
 pub use compute::ComputePlugin;
 
 /// The engine's core, which a plugin builds its nodes from.
@@ -68,9 +70,10 @@ pub use achart_core as core;
 
 /// Exports a compute plugin whose node `make` builds from its settings.
 ///
-/// `make` is a function `fn(&[u8]) -> Result<N, String>`, where `N` is a
-/// [`Node`](achart_core::Node). The plugin calls it when the host sets it up, with settings in
-/// whatever encoding the plugin chose (ADR 0008). An error refuses the settings.
+/// `make` is a function `fn(&Settings) -> Result<N, String>`, where `N` is a
+/// [`Node`](achart_core::Node). The plugin calls it when the host sets it up, with the
+/// [`Settings`] from Init (ADR 0008). An error refuses the settings, and so do settings that
+/// don't decode.
 ///
 /// The macro defines the ABI's `alloc`, `free` and `call` exports when the target is wasm32,
 /// and nothing otherwise. Use it once per plugin.

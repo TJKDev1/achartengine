@@ -1,6 +1,7 @@
 //! Reads MessagePack values from bytes the other side of the ABI wrote.
 
 use alloc::vec::Vec;
+use rmp::Marker;
 use rmp::decode::{self, Bytes};
 
 use crate::DecodeError;
@@ -60,6 +61,18 @@ impl<'a> Reader<'a> {
         usize::try_from(len).map_err(|_overflow| DecodeError::Malformed { expected, at })
     }
 
+    /// A map's length, in key-value pairs.
+    pub(crate) fn map(&mut self, expected: &'static str) -> Result<usize, DecodeError> {
+        let at = self.at();
+        let len = self.rmp(expected, decode::read_map_len)?;
+        usize::try_from(len).map_err(|_overflow| DecodeError::Malformed { expected, at })
+    }
+
+    /// The marker of the next value, without reading it, or `None` at the end.
+    pub(crate) fn peek(&self) -> Option<Marker> {
+        self.bytes.first().map(|&byte| Marker::from_u8(byte))
+    }
+
     /// An array of exactly `len` fields.
     pub(crate) fn fields(&mut self, len: usize, expected: &'static str) -> Result<(), DecodeError> {
         let at = self.at();
@@ -76,6 +89,10 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn int(&mut self, expected: &'static str) -> Result<i64, DecodeError> {
         self.rmp(expected, decode::read_int)
+    }
+
+    pub(crate) fn f64(&mut self, expected: &'static str) -> Result<f64, DecodeError> {
+        self.rmp(expected, decode::read_f64)
     }
 
     pub(crate) fn bool(&mut self, expected: &'static str) -> Result<bool, DecodeError> {

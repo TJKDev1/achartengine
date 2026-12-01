@@ -4,7 +4,7 @@
 //! encodes and decodes them, so the host (`achart-host`) and plugins agree on every byte without
 //! a plugin linking the host. A compute plugin answers two [`Request`]s:
 //!
-//! - **Init**, with the node's settings, once after the plugin is loaded. The plugin answers
+//! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
 //! - **Update**, with the step's time, the node's random number generator and the changes on
 //!   each input port since the last update (DESIGN §6.3). The plugin answers with its changes
@@ -23,6 +23,7 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Init request | `[0, abi_version, settings: bin]` |
+//! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...]]` |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
@@ -54,9 +55,11 @@ extern crate alloc;
 mod data;
 mod message;
 mod read;
+mod settings;
 mod write;
 
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
+pub use settings::{Setting, SettingError, Settings};
 
 use achart_core::DatasetError;
 use core::fmt;

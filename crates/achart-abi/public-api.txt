@@ -81,6 +81,89 @@ impl core::marker::Unpin for achart_abi::Response
 impl core::marker::UnsafeUnpin for achart_abi::Response
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Response
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Response
+pub enum achart_abi::Setting
+pub achart_abi::Setting::Bool(bool)
+pub achart_abi::Setting::F64(f64)
+pub achart_abi::Setting::Int(i64)
+pub achart_abi::Setting::Str(alloc::string::String)
+impl core::clone::Clone for achart_abi::Setting
+pub fn achart_abi::Setting::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::Setting
+pub fn achart_abi::Setting::eq(&self, &Self) -> bool
+impl core::convert::From<&str> for achart_abi::Setting
+pub fn achart_abi::Setting::from(&str) -> Self
+impl core::convert::From<alloc::string::String> for achart_abi::Setting
+pub fn achart_abi::Setting::from(alloc::string::String) -> Self
+impl core::convert::From<bool> for achart_abi::Setting
+pub fn achart_abi::Setting::from(bool) -> Self
+impl core::convert::From<f64> for achart_abi::Setting
+pub fn achart_abi::Setting::from(f64) -> Self
+impl core::convert::From<i64> for achart_abi::Setting
+pub fn achart_abi::Setting::from(i64) -> Self
+impl core::fmt::Debug for achart_abi::Setting
+pub fn achart_abi::Setting::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::Setting
+impl core::marker::Forget for achart_abi::Setting
+impl core::marker::Freeze for achart_abi::Setting
+impl core::marker::Move for achart_abi::Setting
+impl core::marker::Send for achart_abi::Setting
+impl core::marker::Sync for achart_abi::Setting
+impl core::marker::Unpin for achart_abi::Setting
+impl core::marker::UnsafeUnpin for achart_abi::Setting
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
+pub struct achart_abi::SettingError
+impl core::clone::Clone for achart_abi::SettingError
+pub fn achart_abi::SettingError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::SettingError
+impl core::cmp::PartialEq for achart_abi::SettingError
+pub fn achart_abi::SettingError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_abi::SettingError> for alloc::string::String
+pub fn alloc::string::String::from(achart_abi::SettingError) -> Self
+impl core::error::Error for achart_abi::SettingError
+impl core::fmt::Debug for achart_abi::SettingError
+pub fn achart_abi::SettingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::SettingError
+pub fn achart_abi::SettingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::SettingError
+impl core::marker::Forget for achart_abi::SettingError
+impl core::marker::Freeze for achart_abi::SettingError
+impl core::marker::Move for achart_abi::SettingError
+impl core::marker::Send for achart_abi::SettingError
+impl core::marker::Sync for achart_abi::SettingError
+impl core::marker::Unpin for achart_abi::SettingError
+impl core::marker::UnsafeUnpin for achart_abi::SettingError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::SettingError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::SettingError
+pub struct achart_abi::Settings
+impl achart_abi::Settings
+pub fn achart_abi::Settings::bool(&self, &str) -> core::result::Result<bool, achart_abi::SettingError>
+pub fn achart_abi::Settings::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::Settings::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::Settings::f64(&self, &str) -> core::result::Result<f64, achart_abi::SettingError>
+pub fn achart_abi::Settings::get(&self, &str) -> core::option::Option<&achart_abi::Setting>
+pub fn achart_abi::Settings::int(&self, &str) -> core::result::Result<i64, achart_abi::SettingError>
+pub fn achart_abi::Settings::new() -> Self
+pub fn achart_abi::Settings::str(&self, &str) -> core::result::Result<&str, achart_abi::SettingError>
+pub fn achart_abi::Settings::with(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<achart_abi::Setting>) -> Self
+impl core::clone::Clone for achart_abi::Settings
+pub fn achart_abi::Settings::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::Settings
+pub fn achart_abi::Settings::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::Settings
+pub fn achart_abi::Settings::default() -> Self
+impl core::fmt::Debug for achart_abi::Settings
+pub fn achart_abi::Settings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::Settings
+impl core::marker::Forget for achart_abi::Settings
+impl core::marker::Freeze for achart_abi::Settings
+impl core::marker::Move for achart_abi::Settings
+impl core::marker::Send for achart_abi::Settings
+impl core::marker::Sync for achart_abi::Settings
+impl core::marker::Unpin for achart_abi::Settings
+impl core::marker::UnsafeUnpin for achart_abi::Settings
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Settings
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::Settings
 pub struct achart_abi::TooLarge
 impl core::clone::Clone for achart_abi::TooLarge
 pub fn achart_abi::TooLarge::clone(&self) -> Self

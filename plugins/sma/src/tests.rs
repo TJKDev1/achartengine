@@ -3,15 +3,17 @@ use std::ops::Range;
 use achart_abi::{Response, encode_init, encode_update};
 use achart_host_wasmtime::testing::{compare, plugin_node};
 use achart_indicators::Sma;
-use achart_sdk::ComputePlugin;
 use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Recomputed, Rng, Timestamp};
+use achart_sdk::{ComputePlugin, Settings};
 
 use crate::sma;
 
-fn settings(period: u32, column: &str) -> Vec<u8> {
-    let mut settings = period.to_le_bytes().to_vec();
-    settings.extend_from_slice(column.as_bytes());
-    settings
+fn settings(period: i64, column: &str) -> Vec<u8> {
+    Settings::new()
+        .with("period", period)
+        .with("column", column)
+        .encode()
+        .unwrap()
 }
 
 fn bars(first_time: i64, closes: &[f64]) -> Dataset {
@@ -67,21 +69,33 @@ fn init_answers_with_the_smas_ports() {
 
 #[test]
 fn init_refuses_bad_settings() {
+    let no_column = Settings::new().with("period", 3_i64).encode().unwrap();
+    let no_period = Settings::new().with("column", "close").encode().unwrap();
     let cases = [
         (
-            "short settings",
-            encode_init(&[3, 0]).unwrap(),
-            "the settings start with a 4-byte period",
+            "no column",
+            encode_init(&no_column).unwrap(),
+            "the setting `column` is missing",
+        ),
+        (
+            "no period",
+            encode_init(&no_period).unwrap(),
+            "the setting `period` is missing",
         ),
         (
             "period 0",
             encode_init(&settings(0, "close")).unwrap(),
-            "the period is 0",
+            "the period must be from 1 to u32::MAX",
         ),
         (
-            "column name not UTF-8",
-            encode_init(&[3, 0, 0, 0, 0xff]).unwrap(),
-            "the column name: invalid utf-8 sequence of 1 bytes from index 0",
+            "period below 0",
+            encode_init(&settings(-1, "close")).unwrap(),
+            "the period must be from 1 to u32::MAX",
+        ),
+        (
+            "period past u32::MAX",
+            encode_init(&settings(1 << 32, "close")).unwrap(),
+            "the period must be from 1 to u32::MAX",
         ),
     ];
     for (case, request, message) in cases {
@@ -153,7 +167,7 @@ fn the_wasm_build_matches_the_native_one_to_the_bit() {
     ]
     .map(|change| vec![vec![change]]);
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let plugin = plugin_node(&wasm, &settings(PERIOD, "close"), 10_000_000).unwrap();
+    let plugin = plugin_node(&wasm, &settings(PERIOD.into(), "close"), 10_000_000).unwrap();
     let native = Recomputed::new(Sma::new("close", PERIOD).unwrap());
     let outputs = compare(Box::new(native), plugin, &steps).unwrap();
     let [Some(averages)] = &outputs[..] else {

@@ -4,7 +4,7 @@
 //! It needs the `testing` feature, so a plugin adds this crate as a dev-dependency with
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. The test
-//! plugins under `crates/achart-host-wasmtime/test-plugins` do this.
+//! plugins under `plugins/` and `crates/achart-host-wasmtime/test-plugins` do this.
 //!
 //! [`build_plugin!`]: crate::build_plugin
 

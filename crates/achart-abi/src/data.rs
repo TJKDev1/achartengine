@@ -346,7 +346,7 @@ fn read_codes<'a>(
 }
 
 /// Every NaN as the same NaN (ADR 0005).
-fn canonical(value: f64) -> f64 {
+pub(crate) fn canonical(value: f64) -> f64 {
     if value.is_nan() { f64::NAN } else { value }
 }
 
