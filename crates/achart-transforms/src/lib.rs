@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+mod f64_column;
 mod resample;
 mod volume_profile;
 

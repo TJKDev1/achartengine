@@ -8,13 +8,18 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::line::{input_schema, output, output_schema, time_and_values};
+use crate::line::{F64Column, input_schema, output, output_schema, time_and_values};
 
 /// Exponential moving average of one column, updated from the changes on its input.
 ///
 /// The first value is the column's first value, and each one after is
 /// `alpha * value + (1 - alpha) * previous`, with `alpha = 2 / (period + 1)`. A NaN in the
 /// column makes every value from then on NaN.
+///
+/// A missing row is skipped: its output row is missing, and the next row with a value carries on
+/// from the last value before the gap, as if the missing row weren't there. The output rows
+/// before the first value are missing too. Restarting the average after each gap would throw
+/// away its history over a single dropped bar.
 ///
 /// The input needs a time key and the `f64` column the average was created with. The output
 /// has `time` and `ema`, keyed by `time`, with one row per input row.
@@ -26,8 +31,8 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 pub struct Ema {
     column: String,
     alpha: f64,
-    /// The values sent so far, one per input row.
-    values: Vec<f64>,
+    /// The values sent so far, one per input row, `None` where the output row is missing.
+    values: Vec<Option<f64>>,
 }
 
 impl Ema {
@@ -44,16 +49,16 @@ impl Ema {
     }
 
     /// Works out the values from row `first` to the end of `column`, keeping those before it.
-    fn recompute_from(&mut self, first: usize, column: &[f64]) {
+    fn recompute_from(&mut self, first: usize, column: F64Column<'_>) {
         self.values.truncate(first);
-        let mut previous = self.values.last().copied();
-        for &value in column.get(first..).unwrap_or_default() {
-            let ema = match previous {
+        let mut previous = self.values.iter().rev().find_map(|&ema| ema);
+        for row in first..column.len() {
+            let ema = column.get(row).map(|value| match previous {
                 Some(previous) => self.alpha * value + (1.0 - self.alpha) * previous,
                 None => value,
-            };
+            });
+            previous = ema.or(previous);
             self.values.push(ema);
-            previous = Some(ema);
         }
     }
 

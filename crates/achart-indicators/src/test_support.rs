@@ -3,7 +3,7 @@
 
 use achart_core::{
     Change, Column, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema,
-    Timestamp,
+    Timestamp, Validity,
 };
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -40,6 +40,43 @@ pub(crate) fn line(name: &str, pairs: &[(i64, f64)]) -> Dataset {
         vec![
             Column::new("time", ColumnValues::Timestamp(times)),
             Column::new(name, ColumnValues::F64(values)),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+/// Like [`line`], but missing where the value is `None`, with the 0 placeholder that indicators
+/// write.
+pub(crate) fn line_with_gaps(name: &str, pairs: &[(i64, Option<f64>)]) -> Dataset {
+    let times = pairs.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let values = pairs
+        .iter()
+        .map(|&(_, value)| value.unwrap_or(0.0))
+        .collect();
+    let validity = Validity::from_bools(pairs.iter().map(|(_, value)| value.is_some()));
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::with_validity(name, ColumnValues::F64(values), validity),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+/// Bars at times 1, 2, 3 and so on, with the close missing where it is `None`.
+///
+/// A missing close holds the placeholder 1000, far from the other closes, so an indicator
+/// that reads it gives a value the tests notice.
+pub(crate) fn closes_with_gaps(closes: &[Option<f64>]) -> Dataset {
+    let times = (1..).take(closes.len()).map(Timestamp).collect();
+    let values = closes.iter().map(|close| close.unwrap_or(1000.0)).collect();
+    let validity = Validity::from_bools(closes.iter().map(Option::is_some));
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::with_validity("close", ColumnValues::F64(values), validity),
         ],
         Some("time"),
     )

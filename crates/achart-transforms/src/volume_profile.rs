@@ -7,6 +7,8 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::f64_column::F64Column;
+
 /// How much volume traded in each row of prices, the data behind a volume profile chart.
 ///
 /// The rows are `row_size` tall and start at multiples of it, so a row size of 0.5 gives rows
@@ -19,9 +21,9 @@ use alloc::vec::Vec;
 /// the volume traded in it. The rows run from the lowest low to the highest high, evenly
 /// spaced, with a volume of 0 where no bar reached.
 ///
-/// Bars it can't place are left out, so one bad bar from a feed doesn't stop the profile: a NaN
-/// or infinite price or volume, a negative volume, a high below the low, or a price more than
-/// 2^53 rows from 0.
+/// Bars it can't place are left out, so one bad bar from a feed doesn't stop the profile: a
+/// missing, NaN or infinite price or volume, a negative volume, a high below the low, or a price
+/// more than 2^53 rows from 0.
 ///
 /// A profile has at most 10,000 rows. If the prices span more rows than that, the rows grow to
 /// 2, 5, 10, 20, 50 and so on times `row_size`, the first of those that fits, and still start
@@ -173,11 +175,16 @@ impl Recompute for VolumeProfile {
                 message: format!("a volume profile has one input, got {}", inputs.len()),
             });
         };
-        let lows = f64_column(input, "low")?;
-        let highs = f64_column(input, "high")?;
-        let volumes = f64_column(input, "volume")?;
+        let lows = F64Column::read(input, "low")?;
+        let highs = F64Column::read(input, "high")?;
+        let volumes = F64Column::read(input, "volume")?;
         let mut bars = Vec::new();
-        for ((&low, &high), &volume) in lows.iter().zip(highs).zip(volumes) {
+        for row in 0..input.row_count() {
+            let (Some(low), Some(high), Some(volume)) =
+                (lows.get(row), highs.get(row), volumes.get(row))
+            else {
+                continue;
+            };
             // `rows_of` gives `None` for a bar that is left out, so `extend` adds nothing for it.
             bars.extend(self.rows_of(low, high, volume));
         }
@@ -246,27 +253,6 @@ fn rows_per_row(first: i64, last: i64) -> Option<i64> {
             }
         }
         tens = tens.checked_mul(10)?;
-    }
-}
-
-/// The `f64` column called `name` of `input`.
-///
-/// # Errors
-///
-/// When `input` lacks it. It doesn't happen in practice, because the graph checks the input
-/// against [`VolumeProfile::inputs`] when it is connected.
-fn f64_column<'a>(input: &'a Dataset, name: &str) -> Result<&'a [f64], NodeError> {
-    match input.column(name).map(|column| &column.values) {
-        Some(ColumnValues::F64(values)) => Ok(values),
-        Some(
-            ColumnValues::I64(_)
-            | ColumnValues::Timestamp(_)
-            | ColumnValues::Str(_)
-            | ColumnValues::Bool(_),
-        )
-        | None => Err(NodeError {
-            message: format!("the input has no f64 column `{name}`"),
-        }),
     }
 }
 

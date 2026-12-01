@@ -1,5 +1,5 @@
 use super::Sma;
-use crate::test_support::{bars, closes, line, script, values};
+use crate::test_support::{bars, closes, closes_with_gaps, line, line_with_gaps, script, values};
 use achart_core::{
     Change, Column, ColumnValues, ConnectError, Dataset, Graph, Recomputed, Timestamp,
 };
@@ -86,5 +86,37 @@ fn it_needs_the_column_it_averages() {
             Err(ConnectError::Mismatch { .. })
         ),
         "bars without highs"
+    );
+}
+
+#[test]
+fn a_window_with_a_missing_row_has_no_average() {
+    let sma = sma_of(
+        closes_with_gaps(&[Some(1.0), Some(2.0), None, Some(4.0), Some(5.0), Some(6.0)]),
+        2,
+    );
+    assert_eq!(
+        sma,
+        line_with_gaps(
+            "sma",
+            &[
+                (2, Some(1.5)),
+                (3, None),
+                (4, None),
+                (5, Some(4.5)),
+                (6, Some(5.5)),
+            ]
+        ),
+        "the windows ending at times 3 and 4 hold the missing close at time 3"
+    );
+}
+
+#[test]
+fn an_input_without_missing_rows_gives_an_output_without_a_bitmap() {
+    let sma = sma_of(closes(&[1.0, 2.0]), 1);
+    assert_eq!(
+        sma.column("sma").map(|column| &column.validity),
+        Some(&None),
+        "every row has a value"
     );
 }

@@ -15,6 +15,11 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 /// The first value is for the `period`-th input row, so the output has `period - 1` fewer rows
 /// than the input, and is empty while the input has fewer than `period` rows.
 ///
+/// A window with a missing row has no average, so its output row is missing. The `period` rows
+/// from a missing row on are missing, and the average starts again once a window is whole.
+/// Averaging the rows that have values instead would give a mean of fewer than `period` rows
+/// under the same name.
+///
 /// It works out every average again on each update. Wrap it in a
 /// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the
 /// averages that changed.
@@ -73,9 +78,11 @@ impl Recompute for Sma {
         let (times, values) = time_and_values(input, &self.column)?;
         // Summing each window afresh costs `period` additions per row. A running sum would cost
         // two, but its rounding errors would build up over a long series.
-        let averages: Vec<f64> = values
+        let values: Vec<Option<f64>> = (0..values.len()).map(|row| values.get(row)).collect();
+        // Summing `Option`s gives `None` if any of them is `None`.
+        let averages: Vec<Option<f64>> = values
             .windows(self.period)
-            .map(|window| window.iter().sum::<f64>() / self.divisor)
+            .map(|window| Some(window.iter().copied().sum::<Option<f64>>()? / self.divisor))
             .collect();
         let window_ends = times.get(self.period - 1..).unwrap_or_default();
         Ok(vec![output("sma", window_ends, &averages)?])

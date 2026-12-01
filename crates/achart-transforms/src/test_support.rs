@@ -4,7 +4,7 @@
 
 use achart_core::{
     Change, Column, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema,
-    Timestamp,
+    Timestamp, Validity,
 };
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -34,6 +34,43 @@ pub(crate) fn bars(rows: &[Row]) -> Dataset {
         Some("time"),
     )
     .unwrap()
+}
+
+/// `dataset` with the `f64` column `name` missing in `rows`, which hold `placeholder` instead.
+///
+/// A test picks a placeholder that changes the result if a node reads it.
+pub(crate) fn with_missing(
+    dataset: &Dataset,
+    name: &str,
+    rows: &[usize],
+    placeholder: f64,
+) -> Dataset {
+    let columns = dataset
+        .columns()
+        .iter()
+        .map(|column| {
+            if column.name != name {
+                return column.clone();
+            }
+            let ColumnValues::F64(values) = &column.values else {
+                panic!("{name} isn't an f64 column");
+            };
+            let missing = |row: usize| rows.contains(&row) || !column.is_valid(row);
+            let values = (0..values.len())
+                .map(|row| {
+                    if missing(row) {
+                        placeholder
+                    } else {
+                        values[row]
+                    }
+                })
+                .collect();
+            let validity = Validity::from_bools((0..column.values.len()).map(|row| !missing(row)));
+            Column::with_validity(name, ColumnValues::F64(values), validity)
+        })
+        .collect();
+    let key = dataset.key().map(|key| key.name.as_str());
+    Dataset::new(columns, key).unwrap()
 }
 
 /// A source that sends its next batch of changes each time it updates, and nothing once they

@@ -54,5 +54,6 @@ every dataset, so `ABI_VERSION` goes from 4 to 5.
 - Series read a missing `f64` value as NaN, so a missing value breaks a line or leaves out a bar
   as NaN does. `Crosshair::values` gives `None` for it.
 - Code that reads a column's values directly must check `Column::is_valid` or it reads
-  placeholders. The native indicators and transforms don't check yet (#144).
+  placeholders. The native indicators and transforms skip missing rows, each by a rule its docs
+  give (#144).
 - A column with gaps costs one bit per row: 125 KB for a million rows.

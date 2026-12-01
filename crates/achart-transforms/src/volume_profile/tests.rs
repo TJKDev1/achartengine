@@ -1,5 +1,5 @@
 use super::{LARGEST_ROW, MAX_ROWS, VolumeProfile, ceil, floor};
-use crate::test_support::{Row, bars, script};
+use crate::test_support::{Row, bars, script, with_missing};
 use achart_core::{
     Change, ColumnValues, ConnectError, Dataset, Graph, Recompute, Recomputed, Rng, Timestamp,
 };
@@ -10,14 +10,25 @@ use alloc::vec::Vec;
 /// What a profile with rows `row_size` tall makes of bars with these `(low, high, volume)`,
 /// or `None` if the graph reports an error.
 fn profile_of(row_size: f64, ranges: &[(f64, f64, f64)]) -> Option<Dataset> {
+    profile_of_bars(row_size, bars_of(ranges))
+}
+
+/// Bars with these `(low, high, volume)`.
+fn bars_of(ranges: &[(f64, f64, f64)]) -> Dataset {
     // A `Row` is (time, open, high, low, close, volume). The profile reads only the high, low
     // and volume, so the open and close repeat the low and high.
     let rows: Vec<Row> = (0..)
         .zip(ranges)
         .map(|(time, &(low, high, volume))| (time, low, high, low, high, volume))
         .collect();
+    bars(&rows)
+}
+
+/// What a profile with rows `row_size` tall makes of `input`, or `None` if the graph reports an
+/// error.
+fn profile_of_bars(row_size: f64, input: Dataset) -> Option<Dataset> {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(bars(&rows))]]));
+    let source = graph.add_node(script([vec![Change::Reset(input)]]));
     let profile = VolumeProfile::new(row_size).unwrap();
     let profile = graph.add_node(Box::new(Recomputed::new(profile)));
     graph.connect(source.output(0), profile.input(0)).unwrap();
@@ -291,4 +302,23 @@ fn the_profile_keeps_every_bar_s_volume() {
             last.1
         );
     }
+}
+
+#[test]
+fn a_bar_with_a_missing_value_is_left_out() {
+    let mut input = bars_of(&[(0.5, 2.5, 4.0); 4]);
+    // Each placeholder would widen the profile or add volume if it were read.
+    for (column, row, placeholder) in [
+        ("volume", 1, 1000.0),
+        ("low", 2, -1000.0),
+        ("high", 3, 1000.0),
+    ] {
+        input = with_missing(&input, column, &[row], placeholder);
+    }
+    let profile = profile_of_bars(1.0, input).unwrap();
+    assert_eq!(
+        rows(&profile),
+        [(0.0, 1.0, 1.0), (1.0, 2.0, 2.0), (2.0, 3.0, 1.0)],
+        "only the first bar, which has every value"
+    );
 }

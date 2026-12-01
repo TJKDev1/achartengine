@@ -1,5 +1,5 @@
 use super::Resample;
-use crate::test_support::{Probe, Row, bars, script};
+use crate::test_support::{Probe, Row, bars, script, with_missing};
 use achart_core::{
     Change, Column, ColumnValues, ConnectError, Dataset, Graph, NodeId, Rng, Timestamp,
 };
@@ -423,4 +423,40 @@ fn time_values(input: &Dataset) -> Vec<i64> {
         Some(ColumnValues::Timestamp(times)) => times.iter().map(|t| t.0).collect(),
         other => panic!("expected a time key, got {other:?}"),
     }
+}
+
+#[test]
+fn a_missing_value_is_skipped() {
+    let mut input = bars(&FIRST_BARS);
+    for (column, row, placeholder) in [
+        ("open", 0, 1000.0),
+        ("volume", 0, 1000.0),
+        ("high", 1, 1000.0),
+        ("low", 1, -1000.0),
+        ("close", 1, 1000.0),
+    ] {
+        input = with_missing(&input, column, &[row], placeholder);
+    }
+    let mut graph = ResampleGraph::new([vec![Change::Reset(input)]]);
+    graph.step();
+    assert_eq!(
+        graph.output(),
+        Some(&bars(&[
+            (0, 11.0, 12.0, 9.0, 11.0, 2.0),
+            (5, 13.0, 15.0, 12.0, 14.0, 3.0),
+        ])),
+        "the bucket at 0 takes each value from the row that has it"
+    );
+}
+
+#[test]
+fn a_value_no_row_of_its_bucket_has_is_missing() {
+    let input = with_missing(&bars(&FIRST_BARS), "volume", &[2], 1000.0);
+    let mut graph = ResampleGraph::new([vec![Change::Reset(input)]]);
+    graph.step();
+    assert_eq!(
+        graph.output(),
+        Some(&with_missing(&bars(&FIRST_OUTPUT), "volume", &[1], 0.0)),
+        "the bucket at 5 has one row, which has no volume"
+    );
 }

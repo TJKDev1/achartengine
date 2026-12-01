@@ -1,5 +1,5 @@
 use super::Ema;
-use crate::test_support::{Probe, bars, closes, line, script};
+use crate::test_support::{Probe, bars, closes, closes_with_gaps, line, line_with_gaps, script};
 use achart_core::{Change, ConnectError, Dataset, Graph, NodeId, Timestamp};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -209,5 +209,39 @@ fn a_nan_lasts_until_it_is_replaced() {
         graph.output(),
         Some(&line("ema", &[(1, 2.0), (2, 3.0), (3, 5.5)])),
         "the revise replaces the NaN and the rows after it"
+    );
+}
+
+#[test]
+fn a_missing_row_is_skipped() {
+    let mut graph = EmaGraph::new([vec![Change::Reset(closes_with_gaps(&[
+        None,
+        Some(2.0),
+        None,
+        Some(8.0),
+    ]))]]);
+    graph.step();
+    assert_eq!(
+        graph.output(),
+        Some(&line_with_gaps(
+            "ema",
+            &[(1, None), (2, Some(2.0)), (3, None), (4, Some(5.0))]
+        )),
+        "starts at the first close, and goes from 2 halfway to 8 across the gap"
+    );
+}
+
+#[test]
+fn a_new_bar_after_a_gap_carries_on_from_before_it() {
+    let mut graph = EmaGraph::new([
+        vec![Change::Reset(closes_with_gaps(&[Some(2.0), None]))],
+        vec![Change::Append(bars(&[(3, 8.0)]))],
+    ]);
+    graph.step();
+    graph.step();
+    assert_eq!(
+        graph.last_sent(),
+        vec![Change::Append(line("ema", &[(3, 5.0)]))],
+        "halfway from 2, the value before the missing row, to 8"
     );
 }

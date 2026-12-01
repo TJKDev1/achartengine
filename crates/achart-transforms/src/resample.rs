@@ -9,12 +9,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::f64_column::{F64Column, output_column};
+
 /// Bars of a longer period made from shorter ones, such as 5-minute bars from 1-minute bars.
 ///
 /// Each output bar covers one bucket of `period` nanoseconds, counted from the Unix epoch in
-/// UTC, and its `time` is when the bucket starts. Its open is the first open in the bucket, its
-/// high and low the highest high and lowest low, its close the last close and its volume the sum
-/// of the volumes. Buckets with no input bars have no output bar.
+/// UTC, and its `time` is when the bucket starts. Each value comes from the input rows in the
+/// bucket that have it: the open is the first open, the high and low the highest high and lowest
+/// low, the close the last close and the volume the sum of the volumes. Buckets with no input
+/// bars have no output bar.
 ///
 /// Buckets are fixed lengths of time, so a period of a day gives UTC days. Days, weeks and
 /// months in a display time zone need its rules (#78).
@@ -25,6 +28,9 @@ use alloc::vec::Vec;
 /// Each update rebuilds the output from the first bucket the input's changes touched, so a new
 /// or forming input bar costs one output bar. A new input bar in the last bucket updates its
 /// output bar in place, and one that starts a bucket appends a bar.
+///
+/// A value is missing in the output bar when no row of its bucket has it. The bar is still there, so a bucket whose rows all miss every value gives a bar
+/// with only a time.
 ///
 /// `f64::max` and `f64::min` skip NaN, so a NaN high or low only shows when the whole bucket
 /// has one. A NaN open, close or volume carries through.
@@ -194,25 +200,25 @@ fn change_for(first_bar: usize, sent: usize, now: usize, rows: Dataset) -> Chang
 /// The columns of a bar besides its time, in output order.
 const BAR_COLUMNS: [&str; 5] = ["open", "high", "low", "close", "volume"];
 
-/// One input bar.
+/// One input bar, with `None` for a missing value.
 #[derive(Clone, Copy, Debug)]
 struct Bar {
     time: Timestamp,
-    open: f64,
-    high: f64,
-    low: f64,
-    close: f64,
-    volume: f64,
+    open: Option<f64>,
+    high: Option<f64>,
+    low: Option<f64>,
+    close: Option<f64>,
+    volume: Option<f64>,
 }
 
 /// The time key and bar columns of the input.
 struct InputBars<'a> {
     time: &'a [Timestamp],
-    open: &'a [f64],
-    high: &'a [f64],
-    low: &'a [f64],
-    close: &'a [f64],
-    volume: &'a [f64],
+    open: F64Column<'a>,
+    high: F64Column<'a>,
+    low: F64Column<'a>,
+    close: F64Column<'a>,
+    volume: F64Column<'a>,
 }
 
 impl<'a> InputBars<'a> {
@@ -228,11 +234,11 @@ impl<'a> InputBars<'a> {
         };
         Ok(Self {
             time,
-            open: f64_column(input, "open")?,
-            high: f64_column(input, "high")?,
-            low: f64_column(input, "low")?,
-            close: f64_column(input, "close")?,
-            volume: f64_column(input, "volume")?,
+            open: F64Column::read(input, "open")?,
+            high: F64Column::read(input, "high")?,
+            low: F64Column::read(input, "low")?,
+            close: F64Column::read(input, "close")?,
+            volume: F64Column::read(input, "volume")?,
         })
     }
 
@@ -240,34 +246,24 @@ impl<'a> InputBars<'a> {
     fn bar(&self, row: usize) -> Option<Bar> {
         Some(Bar {
             time: *self.time.get(row)?,
-            open: *self.open.get(row)?,
-            high: *self.high.get(row)?,
-            low: *self.low.get(row)?,
-            close: *self.close.get(row)?,
-            volume: *self.volume.get(row)?,
+            open: self.open.get(row),
+            high: self.high.get(row),
+            low: self.low.get(row),
+            close: self.close.get(row),
+            volume: self.volume.get(row),
         })
     }
 }
 
-/// The `f64` column called `name` of `input`.
-fn f64_column<'a>(input: &'a Dataset, name: &str) -> Result<&'a [f64], NodeError> {
-    match input.column(name).map(|column| &column.values) {
-        Some(ColumnValues::F64(values)) => Ok(values),
-        _ => Err(NodeError {
-            message: format!("the input has no f64 column `{name}`"),
-        }),
-    }
-}
-
-/// Output bars stored as columns.
+/// Output bars stored as columns, with `None` for a missing value.
 #[derive(Default)]
 struct OutputBars {
     time: Vec<Timestamp>,
-    open: Vec<f64>,
-    high: Vec<f64>,
-    low: Vec<f64>,
-    close: Vec<f64>,
-    volume: Vec<f64>,
+    open: Vec<Option<f64>>,
+    high: Vec<Option<f64>>,
+    low: Vec<Option<f64>>,
+    close: Vec<Option<f64>>,
+    volume: Vec<Option<f64>>,
 }
 
 impl OutputBars {
@@ -283,17 +279,20 @@ impl OutputBars {
 
     /// Adds a later input bar of the same bucket to the last bar.
     fn merge_into_last(&mut self, bar: Bar) {
+        if let Some(open) = self.open.last_mut() {
+            *open = open.or(bar.open);
+        }
         if let Some(high) = self.high.last_mut() {
-            *high = high.max(bar.high);
+            *high = combine(*high, bar.high, f64::max);
         }
         if let Some(low) = self.low.last_mut() {
-            *low = low.min(bar.low);
+            *low = combine(*low, bar.low, f64::min);
         }
         if let Some(close) = self.close.last_mut() {
-            *close = bar.close;
+            *close = bar.close.or(*close);
         }
         if let Some(volume) = self.volume.last_mut() {
-            *volume += bar.volume;
+            *volume = combine(*volume, bar.volume, |sum, volume| sum + volume);
         }
     }
 
@@ -304,17 +303,25 @@ impl OutputBars {
         Dataset::new(
             vec![
                 Column::new("time", ColumnValues::Timestamp(self.time)),
-                Column::new("open", ColumnValues::F64(self.open)),
-                Column::new("high", ColumnValues::F64(self.high)),
-                Column::new("low", ColumnValues::F64(self.low)),
-                Column::new("close", ColumnValues::F64(self.close)),
-                Column::new("volume", ColumnValues::F64(self.volume)),
+                output_column("open", &self.open),
+                output_column("high", &self.high),
+                output_column("low", &self.low),
+                output_column("close", &self.close),
+                output_column("volume", &self.volume),
             ],
             Some("time"),
         )
         .map_err(|error| NodeError {
             message: format!("couldn't build the resampled bars: {error}"),
         })
+    }
+}
+
+/// `a` and `b` combined by `f`, or whichever of them has a value if only one does.
+fn combine(a: Option<f64>, b: Option<f64>, f: fn(f64, f64) -> f64) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(f(a, b)),
+        (a, b) => a.or(b),
     }
 }
 
