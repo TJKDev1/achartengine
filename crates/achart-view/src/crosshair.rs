@@ -11,8 +11,8 @@ use crate::viewport::rows_between;
 
 /// Where the crosshair is: a time and the visible row nearest to it.
 ///
-/// Every legend, tooltip and data window reads its numbers from [`values`](Self::values), so
-/// they all show the same row.
+/// Every legend, tooltip and data window reads its numbers from [`values`](Self::values) and
+/// [`values_as_of`](Self::values_as_of), so they all show the same row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crosshair {
     /// The time the vertical line marks: the row's key with [`Snap::ToRow`], or the time under
@@ -20,6 +20,9 @@ pub struct Crosshair {
     pub time: Timestamp,
     /// The visible row nearest to the cursor, or `None` if no row is visible.
     pub row: Option<usize>,
+    /// The key of [`row`](Self::row), which [`values_as_of`](Self::values_as_of) reads other
+    /// datasets at. It differs from [`time`](Self::time) only with [`Snap::Free`].
+    pub row_time: Option<Timestamp>,
 }
 
 /// Whether the crosshair's line jumps to the nearest row or follows the cursor.
@@ -52,13 +55,24 @@ impl Crosshair {
         if !(pixels.min()..=pixels.max()).contains(&cursor) {
             return None;
         }
-        let cursor_time = x.time_at(cursor);
-        let row = nearest_row(times, visible_rows(x, times), cursor_time);
-        let time = match (snap, row.and_then(|row| times.get(row))) {
-            (Snap::ToRow, Some(&key)) => key,
-            (Snap::ToRow | Snap::Free, _) => cursor_time,
-        };
-        Some(Self { time, row })
+        Some(Self::near(x, x.time_at(cursor), times, snap))
+    }
+
+    /// The crosshair for a cursor at time `cursor` instead of a pixel, as when another chart
+    /// shares its cursor or a key moves the crosshair. Rows are chosen as in [`at`](Self::at).
+    ///
+    /// Returns `None` if `cursor` is outside `x`'s range, ends included.
+    #[must_use]
+    pub fn at_time(
+        x: &TimeScale,
+        cursor: Timestamp,
+        times: &[Timestamp],
+        snap: Snap,
+    ) -> Option<Self> {
+        if !(x.start().min(x.end())..=x.start().max(x.end())).contains(&cursor) {
+            return None;
+        }
+        Some(Self::near(x, cursor, times, snap))
     }
 
     /// The value of each of `columns` in `dataset` at the crosshair's row, in the same order.
@@ -69,18 +83,66 @@ impl Crosshair {
     /// indicator before it has enough rows. `i64` columns convert to `f64`, exact up to 2⁵³.
     #[must_use]
     pub fn values(&self, dataset: &Dataset, columns: &[&str]) -> Vec<Option<f64>> {
-        columns
-            .iter()
-            .map(|&name| {
-                let column = dataset.column(name)?;
-                let row = self.row?;
-                if !column.is_valid(row) {
-                    return None;
-                }
-                number_at(&column.values, row)
-            })
-            .collect()
+        values_at(dataset, self.row, columns)
     }
+
+    /// The value of each of `columns` in another dataset on the same chart, such as an
+    /// indicator on a higher timeframe, read at its last row at or before
+    /// [`row_time`](Self::row_time).
+    ///
+    /// This is the as-of rule of the `Align` transform: a row never shows a value from after
+    /// its time. Among rows that share a key the last is read. The row may be off screen, since
+    /// a daily value still holds at an hourly row later that day. Every value is `None` when the
+    /// crosshair has no row, `dataset` has no timestamp key, or all its rows come after
+    /// `row_time`. Otherwise a value is `None` for the same reasons as in
+    /// [`values`](Self::values); a missing value is not replaced by an earlier row's.
+    #[must_use]
+    pub fn values_as_of(&self, dataset: &Dataset, columns: &[&str]) -> Vec<Option<f64>> {
+        let row = self.row_time.and_then(|time| row_as_of(dataset, time));
+        values_at(dataset, row, columns)
+    }
+
+    /// The crosshair for a cursor at `cursor_time`, already known to be on the plot.
+    fn near(x: &TimeScale, cursor_time: Timestamp, times: &[Timestamp], snap: Snap) -> Self {
+        let row = nearest_row(times, visible_rows(x, times), cursor_time);
+        let row_time = row.and_then(|row| times.get(row)).copied();
+        let time = match (snap, row_time) {
+            (Snap::ToRow, Some(key)) => key,
+            (Snap::ToRow | Snap::Free, _) => cursor_time,
+        };
+        Self {
+            time,
+            row,
+            row_time,
+        }
+    }
+}
+
+/// The value of each of `columns` in `dataset` at `row`, as described on [`Crosshair::values`].
+fn values_at(dataset: &Dataset, row: Option<usize>, columns: &[&str]) -> Vec<Option<f64>> {
+    columns
+        .iter()
+        .map(|&name| {
+            let column = dataset.column(name)?;
+            let row = row?;
+            if !column.is_valid(row) {
+                return None;
+            }
+            number_at(&column.values, row)
+        })
+        .collect()
+}
+
+/// The last row of `dataset` whose timestamp key is at or before `time`.
+fn row_as_of(dataset: &Dataset, time: Timestamp) -> Option<usize> {
+    let times = match &dataset.key()?.values {
+        ColumnValues::Timestamp(times) => times,
+        ColumnValues::F64(_)
+        | ColumnValues::I64(_)
+        | ColumnValues::Str(_)
+        | ColumnValues::Bool(_) => return None,
+    };
+    times.partition_point(|&key| key <= time).checked_sub(1)
 }
 
 /// The rows of `times` inside `x`'s range, ends included. An axis can run right to left, so
@@ -203,6 +265,7 @@ mod tests {
             Some(Crosshair {
                 time: Timestamp(10),
                 row: Some(1),
+                row_time: Some(Timestamp(10)),
             }),
             "a domain from late to early"
         );
@@ -249,6 +312,7 @@ mod tests {
         let hair = Crosshair {
             time: Timestamp(0),
             row,
+            row_time: None,
         };
         hair.values(&dataset(), columns)
     }
@@ -284,5 +348,108 @@ mod tests {
             assert_eq!(values_at(row, &[column]), vec![None], "{case}");
         }
         assert!(values_at(Some(0), &[]).is_empty(), "no columns asked");
+    }
+
+    #[test]
+    fn row_time_is_the_rows_key() {
+        let keys = times(&[10, 20]);
+        for (snap, cursor, expected, case) in [
+            (Snap::ToRow, 13.0, Some(10), "snapped"),
+            (Snap::Free, 17.0, Some(20), "free, nearer 20"),
+        ] {
+            let hair = Crosshair::at(&axis(), cursor, &keys, snap).unwrap();
+            assert_eq!(hair.row_time.map(|time| time.0), expected, "{case}");
+        }
+        let empty = Crosshair::at(&axis(), 40.0, &[], Snap::Free).unwrap();
+        assert_eq!(empty.row_time, None, "no row");
+    }
+
+    #[test]
+    fn a_cursor_time_picks_rows_like_a_pixel() {
+        let keys = times(&[-10, 10, 20, 30, 30, 50, 110]);
+        for cursor in [0_i32, 12, 15, 18, 27, 30, 100] {
+            for snap in [Snap::ToRow, Snap::Free] {
+                assert_eq!(
+                    Crosshair::at_time(&axis(), Timestamp(i64::from(cursor)), &keys, snap),
+                    Crosshair::at(&axis(), f64::from(cursor), &keys, snap),
+                    "cursor {cursor}, {snap:?}"
+                );
+            }
+        }
+        let free = Crosshair::at_time(&axis(), Timestamp(13), &keys, Snap::Free).unwrap();
+        assert_eq!(free.time, Timestamp(13), "free follows the cursor time");
+    }
+
+    #[test]
+    fn no_crosshair_at_a_time_off_the_axis() {
+        let keys = times(&[10, 20]);
+        let reversed = TimeScale::new(Timestamp(100), Timestamp(0), Span::new(0.0, 100.0)).unwrap();
+        for x in [axis(), reversed] {
+            for (cursor, on_axis) in [(-1, false), (0, true), (100, true), (101, false)] {
+                assert_eq!(
+                    Crosshair::at_time(&x, Timestamp(cursor), &keys, Snap::ToRow).is_some(),
+                    on_axis,
+                    "cursor {cursor} on {x:?}"
+                );
+            }
+        }
+    }
+
+    /// Another dataset on the chart, keyed by 5, 15, 15 and 40, with `close` missing at 40.
+    fn other() -> Dataset {
+        Dataset::new(
+            vec![
+                Column::new("t", ColumnValues::Timestamp(times(&[5, 15, 15, 40]))),
+                Column::with_validity(
+                    "close",
+                    ColumnValues::F64(vec![1.0, 2.0, 3.0, 4.0]),
+                    Validity::from_bools([true, true, true, false]),
+                ),
+            ],
+            Some("t"),
+        )
+        .unwrap()
+    }
+
+    fn as_of(row_time: Option<i64>, dataset: &Dataset) -> Vec<Option<f64>> {
+        let hair = Crosshair {
+            // A time that differs from the row's, as with `Snap::Free`, to show it is unused.
+            time: Timestamp(1_000),
+            row: Some(0),
+            row_time: row_time.map(Timestamp),
+        };
+        hair.values_as_of(dataset, &["close", "nothing"])
+    }
+
+    #[test]
+    fn other_datasets_are_read_at_their_last_row_at_or_before() {
+        // (row time, close, case)
+        let cases = [
+            (Some(4), None, "before every row"),
+            (Some(5), Some(1.0), "on a row"),
+            (Some(14), Some(1.0), "between rows takes the earlier"),
+            (Some(15), Some(3.0), "the last of two rows with one key"),
+            (Some(39), Some(3.0), "just before the next row"),
+            (Some(40), None, "a missing value stays missing"),
+            (Some(500), None, "after the last row, which is missing"),
+            (None, None, "no row"),
+        ];
+        for (row_time, close, case) in cases {
+            assert_eq!(as_of(row_time, &other()), vec![close, None], "{case}");
+        }
+    }
+
+    #[test]
+    fn other_datasets_need_a_time_key() {
+        let close = || Column::new("close", ColumnValues::F64(vec![1.0]));
+        let unkeyed = Dataset::new(vec![close()], None).unwrap();
+        let by_number = Dataset::new(
+            vec![Column::new("t", ColumnValues::F64(vec![5.0])), close()],
+            Some("t"),
+        )
+        .unwrap();
+        for (dataset, case) in [(unkeyed, "no key"), (by_number, "an f64 key")] {
+            assert_eq!(as_of(Some(10), &dataset), vec![None, None], "{case}");
+        }
     }
 }
