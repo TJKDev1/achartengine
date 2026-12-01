@@ -22,7 +22,7 @@ fn bars(first_time: i64, closes: &[f64]) -> Dataset {
 }
 
 fn answer(plugin: &mut SmaPlugin, request: &[u8]) -> Response {
-    Response::decode(&plugin.answer(request)).unwrap()
+    Response::decode(&plugin.answer_bytes(request)).unwrap()
 }
 
 fn init(plugin: &mut SmaPlugin, settings: &[u8]) -> Response {

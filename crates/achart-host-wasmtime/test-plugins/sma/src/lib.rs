@@ -46,19 +46,20 @@ impl Default for SmaPlugin {
 
 impl SmaPlugin {
     /// Answers an encoded request with an encoded response.
-    pub fn answer(&mut self, request: &[u8]) -> Vec<u8> {
+    pub fn answer_bytes(&mut self, request: &[u8]) -> Vec<u8> {
         let response = match Request::decode(request) {
-            Ok(request) => self.respond(request).unwrap_or_else(Response::Error),
+            Ok(request) => self.answer_request(request).unwrap_or_else(Response::Error),
             Err(error) => Response::Error(format!("couldn't decode the request: {error}")),
         };
-        // Only a column past 4 GiB is too large to encode, and plugin memory can't hold one.
+        // Encoding fails only for a column over 4 GiB, which wasm32 memory can't hold, so the
+        // empty fallback never runs.
         response
             .encode()
             .or_else(|too_large| Response::Error(too_large.to_string()).encode())
             .unwrap_or_default()
     }
 
-    fn respond(&mut self, request: Request) -> Result<Response, String> {
+    fn answer_request(&mut self, request: Request) -> Result<Response, String> {
         match request {
             Request::Init {
                 abi_version,
@@ -72,6 +73,7 @@ impl SmaPlugin {
         }
     }
 
+    /// Handles Init: sets up the SMA and answers with its ports.
     fn init(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
         if abi_version != ABI_VERSION {
             return Err(format!(
@@ -88,6 +90,8 @@ impl SmaPlugin {
         Ok(ports)
     }
 
+    /// Handles Update: applies the changes to the plugin's copy of the input and answers with
+    /// the SMA's changes.
     fn update(
         &mut self,
         now: Timestamp,

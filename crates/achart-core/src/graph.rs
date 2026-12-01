@@ -85,8 +85,10 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
-    /// A context for updating a node outside a [`Graph`], such as inside a plugin, which
-    /// gets the time from the host's request and keeps its own random number generator.
+    /// Builds a context for updating a node outside a [`Graph`], as a plugin does with the
+    /// time and [`starting_over`](Self::starting_over) from the host's request. The caller
+    /// seeds `rng`, so the node draws the same numbers as in a graph only if the caller seeds
+    /// it the same way.
     #[must_use]
     pub fn new(now: Timestamp, rng: &'a mut Rng, starting_over: bool) -> Self {
         Self {

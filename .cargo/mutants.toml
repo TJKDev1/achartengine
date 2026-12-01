@@ -18,6 +18,6 @@ exclude_re = [
 exclude_globs = [
   "crates/achart-frontend-wgpu/src/renderer.rs",
   # The test plugin's exports build only for wasm32, and cargo-mutants runs only the mutated
-  # crate's tests. achart-host-wasmtime's `plugin_node` tests are the ones that run them.
+  # crate's tests. achart-host-wasmtime's `plugin_node` tests are the ones that run the exports.
   "crates/achart-host-wasmtime/test-plugins/sma/src/exports.rs",
 ]

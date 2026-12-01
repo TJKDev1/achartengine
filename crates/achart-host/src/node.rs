@@ -9,8 +9,7 @@ use core::fmt;
 
 use crate::{Plugin, PluginError, Region, copy_in, copy_out};
 
-/// A graph node whose updates a WASM plugin computes, through the compute role's messages
-/// (`achart-abi`).
+/// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
 /// Each request goes to the plugin's `call(ptr, len) -> u64` export. The host places the
 /// request with the plugin's `alloc`, and `call` returns its response as a packed
@@ -21,7 +20,11 @@ use crate::{Plugin, PluginError, Region, copy_in, copy_out};
 /// them, so an update with one new bar sends one row.
 ///
 /// Every request starts with the same `fuel`, so a plugin stops at the same point on every run
-/// (DESIGN §7). Plugins don't get the node's random numbers yet.
+/// (DESIGN §7). Plugins don't get the node's random numbers yet (#105).
+///
+/// A failed request can leave the plugin's state, and buffers in its memory, behind. An
+/// error from the node means the plugin can't be trusted, so drop it rather than update it
+/// again.
 #[derive(Debug)]
 pub struct PluginNode<P> {
     plugin: P,
@@ -32,8 +35,8 @@ pub struct PluginNode<P> {
 }
 
 impl<P: Plugin> PluginNode<P> {
-    /// Sets `plugin` up as a node with `settings`, in the encoding the plugin chose
-    /// (ADR 0008), and asks for its ports. Every request, this one included, gets `fuel`.
+    /// Starts `plugin` with `settings`, encoded however the plugin chose (ADR 0008), and asks
+    /// it for its ports. Every request, this one included, gets `fuel`.
     ///
     /// # Errors
     ///
@@ -41,7 +44,7 @@ impl<P: Plugin> PluginNode<P> {
     /// limit, or a response that breaks the ABI.
     pub fn new(mut plugin: P, settings: &[u8], fuel: u64) -> Result<Self, NodeError> {
         let request = encode_init(settings).map_err(|error| node_error(&error))?;
-        match send(&mut plugin, fuel, &request)? {
+        match exchange(&mut plugin, fuel, &request)? {
             Response::Ports { inputs, outputs } => Ok(Self {
                 plugin,
                 fuel,
@@ -73,7 +76,7 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         let changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
         let request = encode_update(context.now(), context.starting_over(), &changes)
             .map_err(|error| node_error(&error))?;
-        match send(&mut self.plugin, self.fuel, &request)? {
+        match exchange(&mut self.plugin, self.fuel, &request)? {
             Response::Changes(outputs) => Ok(outputs),
             Response::Error(message) => Err(NodeError { message }),
             Response::Ports { .. } => Err(NodeError {
@@ -83,17 +86,16 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     }
 }
 
-/// Sends `request` to the plugin's `call` export with `fuel`, and decodes its response.
-fn send(plugin: &mut dyn Plugin, fuel: u64, request: &[u8]) -> Result<Response, NodeError> {
+/// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
+fn exchange(plugin: &mut dyn Plugin, fuel: u64, request: &[u8]) -> Result<Response, NodeError> {
     plugin.set_fuel(fuel).map_err(|error| node_error(&error))?;
-    let response = call(plugin, request).map_err(|error| node_error(&error))?;
-    Response::decode(&response).map_err(|error| NodeError {
-        message: format!("couldn't decode the plugin's response: {error}"),
-    })
+    let response = call_export(plugin, request).map_err(|error| node_error(&error))?;
+    Response::decode(&response)
+        .map_err(|error| node_error(&format!("couldn't decode the plugin's response: {error}")))
 }
 
-/// Hands `request` to `call` and copies its response out.
-fn call(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec<u8>, PluginError> {
+/// Copies `request` into the plugin, calls `call` with it, and copies the response out.
+fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec<u8>, PluginError> {
     let request = copy_in(plugin, request)?;
     let results = plugin.call("call", &[request.ptr.into(), request.len.into()])?;
     let [response] = results[..] else {

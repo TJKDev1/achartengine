@@ -22,6 +22,7 @@ pub(crate) extern "C" fn alloc(len: u32) -> u32 {
     };
     // SAFETY: `layout` has a size of at least 1.
     let buffer = unsafe { allocate(layout) };
+    // wasm32 pointers are plain `u32` addresses in the plugin's memory.
     u32::try_from(buffer.expose_provenance()).unwrap_or(0)
 }
 
@@ -32,10 +33,14 @@ pub(crate) extern "C" fn alloc(len: u32) -> u32 {
 /// `ptr` and `len` come from one earlier `alloc` call, and the buffer isn't freed yet.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn free(ptr: u32, len: u32) {
-    if let (Some(layout), false) = (layout(len), ptr == 0) {
-        // SAFETY: the caller passes a pointer and length from `alloc`, which used this layout.
-        unsafe { dealloc(ptr::with_exposed_provenance_mut(ptr as usize), layout) }
+    if ptr == 0 {
+        return;
     }
+    let Some(layout) = layout(len) else {
+        return;
+    };
+    // SAFETY: the caller passes a pointer and length from `alloc`, which used this layout.
+    unsafe { dealloc(ptr::with_exposed_provenance_mut(ptr as usize), layout) }
 }
 
 /// Answers the request in `len` bytes at `ptr`, frees it, and returns the response's buffer
@@ -49,7 +54,7 @@ pub(crate) unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
     // SAFETY: the host wrote `len` bytes at `ptr`, in a buffer `alloc` returned.
     let request =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };
-    let response = PLUGIN.with_borrow_mut(|plugin| plugin.answer(request));
+    let response = PLUGIN.with_borrow_mut(|plugin| plugin.answer_bytes(request));
     // SAFETY: the buffer came from `alloc(len)`, and `request` isn't used after this.
     unsafe {
         free(ptr, len);
@@ -57,8 +62,8 @@ pub(crate) unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
     into_buffer(&response)
 }
 
-/// Copies `bytes` into a buffer from [`alloc`], returning it packed. An empty region at 0 if
-/// memory is exhausted, which the host fails to decode.
+/// Copies `bytes` into a new buffer from [`alloc`] and returns it packed as `ptr << 32 | len`.
+/// Returns 0 if memory is exhausted, and the host then fails to decode the empty response.
 fn into_buffer(bytes: &[u8]) -> u64 {
     let Ok(len) = u32::try_from(bytes.len()) else {
         return 0;

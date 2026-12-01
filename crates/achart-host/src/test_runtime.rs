@@ -42,8 +42,8 @@ impl Runtime for TestRuntime {
     }
 }
 
-/// Exports `alloc`, `free`, `ask_host`, which passes its `(ptr, len)` to `host_call` and
-/// returns the answer, and `call`, which records its request and answers with the next of
+/// Exports `alloc`, `free`, `ask_host` and `call`. `ask_host` passes its `(ptr, len)` to
+/// `host_call` and returns the answer. `call` records its request and answers with the next of
 /// `responses`. Each call costs one fuel.
 #[derive(Debug)]
 pub(crate) struct TestPlugin<H> {

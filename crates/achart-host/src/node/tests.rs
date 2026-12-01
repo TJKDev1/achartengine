@@ -46,11 +46,11 @@ fn ports() -> Response {
 }
 
 /// A node whose plugin answers with `responses`, in order, starting with its answer to Init.
-fn node(responses: &[Response]) -> Result<TestNode, NodeError> {
-    node_with_fuel(responses, FUEL)
+fn node_answering(responses: &[Response]) -> Result<TestNode, NodeError> {
+    node_answering_with_fuel(responses, FUEL)
 }
 
-fn node_with_fuel(responses: &[Response], fuel: u64) -> Result<TestNode, NodeError> {
+fn node_answering_with_fuel(responses: &[Response], fuel: u64) -> Result<TestNode, NodeError> {
     let mut plugin = TestPlugin::new();
     plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
     PluginNode::new(plugin, b"settings", fuel)
@@ -72,7 +72,7 @@ fn requests(node: &TestNode) -> Vec<Request> {
 }
 
 /// Updates the node at time 7 with `changes` on its one input, which then holds `dataset`.
-fn update(
+fn update_at_time_7(
     node: &mut TestNode,
     dataset: &Dataset,
     changes: &[Change],
@@ -84,7 +84,7 @@ fn update(
 
 #[test]
 fn the_node_has_the_ports_the_plugin_answers_init_with() {
-    let node = node(&[ports()]).unwrap();
+    let node = node_answering(&[ports()]).unwrap();
     assert_eq!(node.inputs(), [schema("close")], "inputs");
     assert_eq!(node.outputs(), [schema("sma")], "outputs");
     assert_eq!(
@@ -117,17 +117,21 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
         ),
     ];
     for (case, response, message) in cases {
-        assert_eq!(node(&[response]).unwrap_err(), error(message), "{case}");
+        assert_eq!(
+            node_answering(&[response]).unwrap_err(),
+            error(message),
+            "{case}"
+        );
     }
 }
 
 #[test]
 fn updates_send_the_changes_and_return_the_plugins() {
     let sent = vec![vec![Change::Append(bars(&[2.0]))]];
-    let mut node = node(&[ports(), Response::Changes(sent.clone())]).unwrap();
+    let mut node = node_answering(&[ports(), Response::Changes(sent.clone())]).unwrap();
     let input = vec![Change::Append(bars(&[1.0]))];
     assert_eq!(
-        update(&mut node, &bars(&[1.0]), &input),
+        update_at_time_7(&mut node, &bars(&[1.0]), &input),
         Ok(sent),
         "the plugin's changes"
     );
@@ -163,10 +167,10 @@ fn an_update_fails_unless_the_plugin_answers_with_changes() {
         ),
     ];
     for (case, response, message) in cases {
-        let mut node = node(&[ports(), response]).unwrap();
+        let mut node = node_answering(&[ports(), response]).unwrap();
         let reset = [Change::Reset(bars(&[1.0]))];
         assert_eq!(
-            update(&mut node, &bars(&[1.0]), &reset),
+            update_at_time_7(&mut node, &bars(&[1.0]), &reset),
             Err(error(message)),
             "{case}"
         );
@@ -187,7 +191,7 @@ fn a_response_that_isnt_a_message_fails_the_request() {
 #[test]
 fn a_plugin_out_of_fuel_fails_the_request() {
     assert_eq!(
-        node_with_fuel(&[ports()], 1).unwrap_err(),
+        node_answering_with_fuel(&[ports()], 1).unwrap_err(),
         error("plugin ran out of fuel"),
         "one fuel pays for `alloc` but not `call`"
     );

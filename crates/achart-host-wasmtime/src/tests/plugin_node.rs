@@ -18,6 +18,9 @@ use crate::WasmtimeRuntime;
 
 const PERIOD: u32 = 5;
 
+/// Fuel for each request, far more than an SMA over 41 bars needs.
+const FUEL: u64 = 10_000_000;
+
 /// Builds the plugin once per test run. It gets its own target directory, because the
 /// `cargo test` running this holds the lock on the workspace's.
 fn sma_plugin() -> &'static [u8] {
@@ -32,7 +35,10 @@ fn sma_plugin() -> &'static [u8] {
             .current_dir(&workspace)
             .status()
             .unwrap();
-        assert!(status.success(), "building the SMA plugin failed");
+        assert!(
+            status.success(),
+            "building the SMA plugin for wasm32-unknown-unknown failed; see cargo's output above"
+        );
         let wasm = "wasm32-unknown-unknown/debug/achart_test_plugin_sma.wasm";
         std::fs::read(target_dir.join(wasm)).unwrap()
     })
@@ -132,7 +138,7 @@ impl Node for Script {
     }
 }
 
-/// The SMA's output as bits, so `-0.0` and `0.0` differ.
+/// The SMA's output: its times, and its averages as bits, so `-0.0` and `0.0` differ.
 fn bits(graph: &Graph, node: NodeId) -> (Vec<Timestamp>, Vec<u64>) {
     let output = graph.output(node.output(0)).unwrap();
     let Some(ColumnValues::Timestamp(times)) = output.key().map(|key| &key.values) else {
@@ -156,19 +162,19 @@ fn the_wasm_sma_matches_the_native_one_to_the_bit() {
         schema: bars(0..1).schema(),
         batches: batches.into(),
     }));
-    let native = graph.add_node(Box::new(Recomputed::new(
+    let native_node = graph.add_node(Box::new(Recomputed::new(
         Sma::new("close", PERIOD).unwrap(),
     )));
-    let wasm = graph.add_node(plugin_node(10_000_000).unwrap());
-    for node in [native, wasm] {
+    let wasm_node = graph.add_node(plugin_node(FUEL).unwrap());
+    for node in [native_node, wasm_node] {
         graph.connect(source.output(0), node.input(0)).unwrap();
     }
     for step in 0..steps {
         graph.wake(source);
         graph.step(Timestamp(0)).unwrap();
-        let native = bits(&graph, native);
-        assert!(!native.0.is_empty(), "step {step}: the SMA has averages");
-        assert_eq!(bits(&graph, wasm), native, "step {step}");
+        let (times, averages) = bits(&graph, native_node);
+        assert!(!times.is_empty(), "step {step}: the SMA has averages");
+        assert_eq!(bits(&graph, wasm_node), (times, averages), "step {step}");
     }
 }
 
