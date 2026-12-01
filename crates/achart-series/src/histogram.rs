@@ -6,7 +6,7 @@ use achart_draw::{Color, Command, Rect};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{bar_width, f64_column, time_key, to_f32, visible};
+use crate::rows::{F64Column, bar_width, f64_column, time_key, to_f32, visible};
 use crate::{SeriesError, ValueScale};
 
 /// How a histogram looks.
@@ -83,7 +83,7 @@ pub fn histogram(
     let base = to_f32(y.pixel_of(style.base));
     let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
     for row in rows {
-        let (Some(&time), Some(&value)) = (times.get(row), values.get(row)) else {
+        let (Some(&time), Some(value)) = (times.get(row), values.get(row)) else {
             continue;
         };
         let center = to_f32(x.pixel_of(time));
@@ -133,7 +133,10 @@ struct GroupColors {
 enum Sorting<'a> {
     AllAboveOrUp,
     AtOrAbove(f64),
-    UpOrDown { opens: &'a [f64], closes: &'a [f64] },
+    UpOrDown {
+        opens: F64Column<'a>,
+        closes: F64Column<'a>,
+    },
 }
 
 impl<'a> Sorting<'a> {
@@ -169,7 +172,7 @@ impl<'a> Sorting<'a> {
             Self::AllAboveOrUp => true,
             Self::AtOrAbove(base) => value >= base,
             Self::UpOrDown { opens, closes } => {
-                let (&open, &close) = (opens.get(row)?, closes.get(row)?);
+                let (open, close) = (opens.get(row)?, closes.get(row)?);
                 if !(open.is_finite() && close.is_finite()) {
                     return None;
                 }

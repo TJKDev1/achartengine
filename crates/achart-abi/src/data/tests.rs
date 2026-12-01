@@ -4,7 +4,7 @@ use crate::read::Reader;
 use crate::write::Writer;
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, DatasetError, Rng, Schema,
-    StrValues, Timestamp,
+    StrValues, Timestamp, Validity,
 };
 use alloc::vec;
 use alloc::vec::Vec;
@@ -35,19 +35,24 @@ fn decode_changes(bytes: &[u8]) -> Result<Vec<Change>, DecodeError> {
     Ok(changes)
 }
 
-/// A dataset with a column of every type, keyed by time.
+/// A dataset with a column of every type, keyed by time, two of them with a missing value.
 fn every_type() -> Dataset {
     Dataset::new(
         vec![
-            Column::new("price", ColumnValues::F64(vec![1.5, -0.0, f64::INFINITY])),
+            Column::with_validity(
+                "price",
+                ColumnValues::F64(vec![1.5, -0.0, f64::INFINITY]),
+                Validity::from_bools([true, false, true]),
+            ),
             Column::new("count", ColumnValues::I64(vec![i64::MIN, 0, i64::MAX])),
             Column::new(
                 "time",
                 ColumnValues::Timestamp(vec![Timestamp(-5), Timestamp(0), Timestamp(7)]),
             ),
-            Column::new(
+            Column::with_validity(
                 "symbol",
                 ColumnValues::Str(StrValues::from_strs(["BTC", "ÉTH", "BTC"]).unwrap()),
+                Validity::from_bools([false, true, true]),
             ),
             Column::new("open", ColumnValues::Bool(vec![true, false, true])),
         ],
@@ -106,7 +111,11 @@ fn the_layout_is_fixed() {
         vec![
             Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)])),
             Column::new("s", ColumnValues::Str(StrValues::from_strs(["a"]).unwrap())),
-            Column::new("b", ColumnValues::Bool(vec![true])),
+            Column::with_validity(
+                "b",
+                ColumnValues::Bool(vec![true]),
+                Validity::from_bools([false]),
+            ),
         ],
         Some("t"),
     )
@@ -115,9 +124,9 @@ fn the_layout_is_fixed() {
     let expected = [
         0x92, // [columns, key]
         0x93, // 3 columns
-        0x93, 0xa1, b't', 2, 0xc4, 8, 1, 0, 0, 0, 0, 0, 0, 0, // ["t", timestamp, bin 1]
-        0x93, 0xa1, b's', 3, 0x92, 0x91, 0xa1, b'a', 0xc4, 4, 0, 0, 0, 0, // ["s", str, [["a"], bin 0]]
-        0x93, 0xa1, b'b', 4, 0xc4, 1, 1, // ["b", bool, bin true]
+        0x94, 0xa1, b't', 2, 0xc4, 8, 1, 0, 0, 0, 0, 0, 0, 0, 0xc0, // ["t", timestamp, bin 1, nil]
+        0x94, 0xa1, b's', 3, 0x92, 0x91, 0xa1, b'a', 0xc4, 4, 0, 0, 0, 0, 0xc0, // ["s", str, [["a"], bin 0], nil]
+        0x94, 0xa1, b'b', 4, 0xc4, 1, 1, 0xc4, 1, 0, // ["b", bool, bin true, bin missing]
         0xa1, b't', // key "t"
     ];
     assert_eq!(encode_dataset(&dataset), expected);
@@ -184,10 +193,16 @@ fn str_columns_drop_entries_no_row_uses() {
     assert_eq!(values.dictionary(), ["a"]);
 }
 
-/// The bytes of `[["x", type, values]]` with no key.
+/// The bytes of `[["x", type, values, nil]]` with no key.
 fn one_column(column_type: u8, values: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0x92, 0x91, 0x93, 0xa1, b'x', column_type];
+    with_validity(column_type, values, &[0xc0])
+}
+
+/// The bytes of `[["x", type, values, validity]]` with no key.
+fn with_validity(column_type: u8, values: &[u8], validity: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x92, 0x91, 0x94, 0xa1, b'x', column_type];
     bytes.extend_from_slice(values);
+    bytes.extend_from_slice(validity);
     bytes.push(0xc0);
     bytes
 }
@@ -221,14 +236,14 @@ fn malformed_columns_are_refused() {
         ),
         ("type 5", one_column(5, &[]), "a column type: 0 to 4", 5),
         (
-            "a column of 2 fields",
-            vec![0x92, 0x91, 0x92, 0xa1, b'x', 0],
-            "a column: an array of 3 fields",
+            "a column of 3 fields, as in ABI version 4",
+            vec![0x92, 0x91, 0x93, 0xa1, b'x', 0, 0xc4, 0],
+            "a column: an array of 4 fields",
             2,
         ),
         (
             "a name that isn't UTF-8",
-            vec![0x92, 0x91, 0x93, 0xa2, 0xff, 0xfe, 0],
+            vec![0x92, 0x91, 0x94, 0xa2, 0xff, 0xfe, 0],
             "a column name: a str",
             3,
         ),
@@ -245,13 +260,128 @@ fn malformed_columns_are_refused() {
 #[test]
 fn values_that_break_a_dataset_are_refused() {
     // A key that runs backwards.
-    let mut bytes = vec![0x92, 0x91, 0x93, 0xa1, b't', 2, 0xc4, 16];
+    let mut bytes = vec![0x92, 0x91, 0x94, 0xa1, b't', 2, 0xc4, 16];
     bytes.extend_from_slice(&2_i64.to_le_bytes());
     bytes.extend_from_slice(&1_i64.to_le_bytes());
-    bytes.extend_from_slice(&[0xa1, b't']);
+    bytes.extend_from_slice(&[0xc0, 0xa1, b't']);
     assert_eq!(
         decode_dataset(&bytes),
         Err(DecodeError::InvalidDataset(DatasetError::KeyNotSorted {
+            column: "t".into(),
+            row: 1,
+        }))
+    );
+}
+
+#[test]
+fn validity_round_trips_for_random_columns() {
+    let mut rng = Rng::new(7);
+    for case in 0..200 {
+        let rows = usize::try_from(rng.next_u64() % 40).unwrap();
+        let mut bits = || {
+            (0..rows)
+                .map(|_| !rng.next_u64().is_multiple_of(3))
+                .collect::<Vec<_>>()
+        };
+        let (float_bits, int_bits, bool_bits) = (bits(), bits(), bits());
+        let dataset = Dataset::new(
+            vec![
+                Column::new(
+                    "t",
+                    ColumnValues::Timestamp(
+                        (0..rows)
+                            .map(|row| Timestamp(row.try_into().unwrap()))
+                            .collect(),
+                    ),
+                ),
+                Column::with_validity(
+                    "f",
+                    ColumnValues::F64(vec![0.5; rows]),
+                    Validity::from_bools(float_bits),
+                ),
+                Column::with_validity(
+                    "i",
+                    ColumnValues::I64(vec![3; rows]),
+                    Validity::from_bools(int_bits),
+                ),
+                Column::with_validity(
+                    "b",
+                    ColumnValues::Bool(vec![true; rows]),
+                    Validity::from_bools(bool_bits),
+                ),
+            ],
+            Some("t"),
+        )
+        .unwrap();
+        let decoded = decode_dataset(&encode_dataset(&dataset)).unwrap();
+        assert_eq!(decoded, dataset, "case {case}, {rows} rows");
+    }
+}
+
+#[test]
+fn a_validity_bitmap_of_the_wrong_size_is_refused() {
+    const EXPECTED: &str = "a validity bitmap: a bin of one bit a row, or nil";
+    // Two bool rows, then the bitmap at byte 10.
+    let values = [0xc4, 2, 1, 0];
+    let cases: [(&str, &[u8]); 4] = [
+        ("no bytes", &[0xc4, 0]),
+        ("two bytes", &[0xc4, 2, 1, 0]),
+        ("a str", &[0xa1, 1]),
+        ("an integer", &[1]),
+    ];
+    for (name, validity) in cases {
+        assert_eq!(
+            decode_dataset(&with_validity(4, &values, validity)),
+            Err(DecodeError::Malformed {
+                expected: EXPECTED,
+                at: 10
+            }),
+            "{name}"
+        );
+    }
+    let no_rows = with_validity(4, &[0xc4, 0], &[0xc4, 1, 0]);
+    assert_eq!(
+        decode_dataset(&no_rows),
+        Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at: 8
+        }),
+        "a byte for no rows"
+    );
+}
+
+#[test]
+fn bits_past_the_last_row_are_ignored() {
+    // Two bool rows; the bitmap has row 1 missing and the six bits after row 1 set.
+    let bytes = with_validity(4, &[0xc4, 2, 1, 0], &[0xc4, 1, 0b1111_1101]);
+    let decoded = decode_dataset(&bytes).unwrap();
+    let column = decoded.column("x").unwrap();
+    assert_eq!(
+        column.validity,
+        Some(Validity::from_bools([true, false])),
+        "padding cleared"
+    );
+    let all_set = with_validity(4, &[0xc4, 2, 1, 0], &[0xc4, 1, 0xff]);
+    assert_eq!(
+        decode_dataset(&all_set)
+            .unwrap()
+            .column("x")
+            .unwrap()
+            .validity,
+        None,
+        "a bitmap whose rows are all set decodes as none"
+    );
+}
+
+#[test]
+fn a_key_with_a_missing_value_is_refused() {
+    let mut bytes = vec![0x92, 0x91, 0x94, 0xa1, b't', 2, 0xc4, 16];
+    bytes.extend_from_slice(&1_i64.to_le_bytes());
+    bytes.extend_from_slice(&2_i64.to_le_bytes());
+    bytes.extend_from_slice(&[0xc4, 1, 0b01, 0xa1, b't']);
+    assert_eq!(
+        decode_dataset(&bytes),
+        Err(DecodeError::InvalidDataset(DatasetError::KeyHasMissing {
             column: "t".into(),
             row: 1,
         }))

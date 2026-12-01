@@ -107,7 +107,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
   - A timestamp is an `i64` of nanoseconds since the Unix epoch, UTC, which covers 1677–2262. Time zones are a display concern.
   - The display zone reaches the view as a `ZoneOffsets` (`achart-view`): the UTC offset in seconds before the first change, and the changes in time order, each a UTC `Timestamp` and the offset from then on. The app builds it from the OS or a time zone library, and a calendar plugin (#121) may build one too. The engine bundles no zone rules. `TimeScale::ticks` takes the zone, so day and longer ticks fall on the first instant of a local day, shorter ticks on round local clock times, and labels show local time.
   - String columns store each distinct string once, plus a `u32` code per row.
-  - Columns have no nulls yet (#120).
+  - A column can have missing values: an optional validity bitmap in Arrow's layout, one bit per row, set where the row has a value ([ADR 0015](adr/0015-missing-values.md)). A column without one has a value in every row, and a dataset drops a bitmap that has no missing row. The key can't have missing values. The value under a missing row is a placeholder; series draw it as a gap, as they do NaN.
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
 - **Bars** are just a dataset with `t, open, high, low, close, volume` columns. Ticks, order book snapshots and events are other datasets. Charts like point & figure, depth and volume profile use non-time key columns.
 - Downsampling and level of detail for huge datasets is an **engine** responsibility (`achart-view`), not a plugin one.
@@ -335,8 +335,7 @@ stays out of the engine. The viewing, crosshair, hit-testing and formatting work
 | | Crosshair and the series values under the cursor | #114 |
 | | The bus (§6.4) | #117 |
 | | Undo and redo of host edits | #119 |
-| Data | Missing values in columns | #120 |
-| | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
+| Data | Align a dataset onto another's key, for multi-timeframe and multi-symbol inputs | #122 |
 | | Load older rows when the view reaches the start | #123 |
 | | Column metadata for display format and export rules | #124 |
 | Display | OHLC bars, area, histogram, baseline and marker series | #125 |

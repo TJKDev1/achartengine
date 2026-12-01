@@ -65,15 +65,19 @@ impl Crosshair {
     ///
     /// `dataset` must be the one whose key the crosshair was built from. A value is `None` when
     /// there is no row, the column doesn't exist or has no number there (a string, bool or
-    /// timestamp column), or the number is NaN or infinite, such as an indicator before it has
-    /// enough rows. `i64` columns convert to `f64`, exact up to 2⁵³.
+    /// timestamp column), the row has no value, or the number is NaN or infinite, such as an
+    /// indicator before it has enough rows. `i64` columns convert to `f64`, exact up to 2⁵³.
     #[must_use]
     pub fn values(&self, dataset: &Dataset, columns: &[&str]) -> Vec<Option<f64>> {
         columns
             .iter()
             .map(|&name| {
-                let values = &dataset.column(name)?.values;
-                number_at(values, self.row?)
+                let column = dataset.column(name)?;
+                let row = self.row?;
+                if !column.is_valid(row) {
+                    return None;
+                }
+                number_at(&column.values, row)
             })
             .collect()
     }
@@ -121,7 +125,7 @@ fn number_at(values: &ColumnValues, row: usize) -> Option<f64> {
 mod tests {
     use super::{Crosshair, Snap};
     use crate::scale::{Span, TimeScale};
-    use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
+    use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp, Validity};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -225,7 +229,11 @@ mod tests {
                     "close",
                     ColumnValues::F64(vec![1.5, f64::NAN, f64::INFINITY]),
                 ),
-                Column::new("volume", ColumnValues::I64(vec![7, 8, 9])),
+                Column::with_validity(
+                    "volume",
+                    ColumnValues::I64(vec![7, 8, 9]),
+                    Validity::from_bools([true, false, true]),
+                ),
                 Column::new("up", ColumnValues::Bool(vec![true, false, true])),
                 Column::new(
                     "side",
@@ -268,6 +276,7 @@ mod tests {
             (Some(0), "up", "a bool column"),
             (Some(0), "side", "a string column"),
             (Some(0), "missing", "no such column"),
+            (Some(1), "volume", "a missing value, whose placeholder is 8"),
             (Some(3), "volume", "past the last row"),
             (None, "volume", "no row"),
         ];

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
+use crate::validity::Validity;
 
 /// A named column of values, all of one type.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,16 +15,56 @@ pub struct Column {
     pub name: String,
     /// The values, one per row.
     pub values: ColumnValues,
+    /// Which rows hold a value. `None` means every row does.
+    ///
+    /// A dataset keeps this `None` when no row is missing, so two columns with the same values
+    /// and the same missing rows are equal.
+    pub validity: Option<Validity>,
 }
 
 impl Column {
-    /// Creates a column from a name and its values.
+    /// Creates a column from a name and its values, with a value in every row.
     #[must_use]
     pub fn new(name: impl Into<String>, values: ColumnValues) -> Self {
         Self {
             name: name.into(),
             values,
+            validity: None,
         }
+    }
+
+    /// Creates a column whose rows hold a value where `validity` says so.
+    ///
+    /// [`Dataset::new`](crate::Dataset::new) checks that `validity` has a bit for every row.
+    #[must_use]
+    pub fn with_validity(
+        name: impl Into<String>,
+        values: ColumnValues,
+        validity: Validity,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            values,
+            validity: Some(validity),
+        }
+    }
+
+    /// Whether `row` holds a value. `false` if `row` is out of range.
+    #[must_use]
+    pub fn is_valid(&self, row: usize) -> bool {
+        match &self.validity {
+            Some(validity) => validity.get(row) == Some(true),
+            None => row < self.values.len(),
+        }
+    }
+
+    /// How many rows at the start `self` and `other` share, or 0 if their types differ. A row
+    /// matches when both have its value or both miss it, and the stored values match too, as
+    /// for `==`.
+    pub(crate) fn common_prefix(&self, other: &Self) -> usize {
+        let values = self.values.common_prefix(&other.values);
+        let mut validity = (0..values).map(|row| (self.is_valid(row), other.is_valid(row)));
+        validity.position(|(a, b)| a != b).unwrap_or(values)
     }
 }
 
