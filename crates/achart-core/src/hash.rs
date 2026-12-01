@@ -86,10 +86,9 @@ impl StableHasher {
         self.write_values(&column.values);
     }
 
-    /// Writes the precision and the unit, each as a tag byte and the value it holds, then a byte
-    /// for each licence rule: precision Auto 0, Decimals 1 and a byte, Step 2 and the float; unit
-    /// None 0, Percent 1, Label 2 and the string; export, then redistribute, Allowed 0 and
-    /// Forbidden 1.
+    /// Precision: Auto 0, Decimals 1 then the byte, Step 2 then the float. Unit: None 0,
+    /// Percent 1, Label 2 then the string. Then one byte per licence rule, export first:
+    /// Allowed 0, Forbidden 1.
     fn write_meta(&mut self, meta: &ColumnMeta) {
         match meta.precision {
             Precision::Auto => self.write_bytes(&[0]),

@@ -17,7 +17,7 @@ pub struct ColumnMeta {
     pub precision: Precision,
     /// What the values measure.
     pub unit: Unit,
-    /// What the source's data licence allows done with the values.
+    /// Which uses the source's data licence allows for the values.
     pub licence: Licence,
 }
 
@@ -70,14 +70,15 @@ pub enum Unit {
     Label(String),
 }
 
-/// What a data licence allows done with a column's values, one rule per use (DESIGN §9).
+/// Which uses a data licence allows for a column's values, one rule per use (DESIGN §9).
 ///
 /// Market data licences often allow showing a feed but not saving it or passing it on, and some
-/// allow one of those and not the other. Exports and sinks check the rule for their use with
-/// [`Graph::licence`] before they write a dataset (#152). It counts the datasets that fed an
-/// output as well as the output's own columns, so a node can't lower a rule.
+/// allow one of those and not the other. Exports check the rule for their use with
+/// [`Graph::licence`], and the host checks a sink's with [`Graph::read_licence`], before they
+/// write (#152). Both count what the node has read as well as a dataset's own columns.
 ///
 /// [`Graph::licence`]: crate::Graph::licence
+/// [`Graph::read_licence`]: crate::Graph::read_licence
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Licence {
     /// Saving the values on the user's machine, to a file such as a CSV or to the clipboard.

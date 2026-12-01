@@ -7,8 +7,8 @@ use std::path::Path;
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::{CallResult, Request, Response, Settings};
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision,
-    Rng, Schema, StrValues, Timestamp, Unit, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
+    LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;

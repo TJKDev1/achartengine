@@ -34,7 +34,7 @@ pub(super) fn needs_close() -> Schema {
     }
 }
 
-fn bars_at(times: &[Timestamp], closes: &[f64]) -> Dataset {
+pub(super) fn bars_at(times: &[Timestamp], closes: &[f64]) -> Dataset {
     Dataset::new(
         vec![
             Column::new("t", ColumnValues::Timestamp(times.to_vec())),
@@ -56,14 +56,14 @@ fn bar(t: i64, close: f64) -> Dataset {
     bars_at(&[Timestamp(t)], &[close])
 }
 
-fn time_column(dataset: &Dataset) -> &[Timestamp] {
+pub(super) fn time_column(dataset: &Dataset) -> &[Timestamp] {
     match dataset.column("t").map(|c| &c.values) {
         Some(ColumnValues::Timestamp(values)) => values,
         other => panic!("expected a t column, got {other:?}"),
     }
 }
 
-fn close_column(dataset: &Dataset) -> &[f64] {
+pub(super) fn close_column(dataset: &Dataset) -> &[f64] {
     match dataset.column("close").map(|c| &c.values) {
         Some(ColumnValues::F64(values)) => values,
         other => panic!("expected a close column, got {other:?}"),

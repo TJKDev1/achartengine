@@ -7,8 +7,8 @@
 //! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
 //! from (DESIGN §7).
 //!
-//! The graph also keeps, for each output, the licence rules of the datasets that fed it, so a
-//! node can't lower a rule by building its output without the input's metadata (ADR 0016).
+//! The graph also records the licence rules of everything each node has read, so an output
+//! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -227,9 +227,9 @@ pub struct Graph {
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
-    /// One entry per output port: the licence of the datasets that fed its rows, which
-    /// [`Graph::licence`] adds to the output's own.
-    inherited: Vec<Vec<Licence>>,
+    /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
+    /// its outputs' own. They only get stricter while the node lives (`tighten`).
+    read: Vec<Licence>,
     /// What each node has waiting for its next update.
     inboxes: Vec<Inbox>,
     /// Each node's random number generator.
@@ -468,7 +468,7 @@ impl Graph {
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
-        self.inherited.push(Vec::new());
+        self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
         self.reset_slot(id, Some(node));
@@ -482,11 +482,11 @@ impl Graph {
     /// The slot's connections must already be removed, from both ends. Every list has the
     /// slot, since `insert` pushes to all of them.
     fn reset_slot(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
-        let (Some(slot), Some(ports), Some(outputs), Some(inherited), Some(inbox), Some(rng)) = (
+        let (Some(slot), Some(ports), Some(outputs), Some(read), Some(inbox), Some(rng)) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
-            self.inherited.get_mut(id.0),
+            self.read.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
         ) else {
@@ -494,7 +494,7 @@ impl Graph {
         };
         *ports = node.as_deref().map_or_else(Ports::default, Ports::new);
         *outputs = vec![None; ports.outputs.len()];
-        *inherited = vec![Licence::default(); ports.outputs.len()];
+        *read = Licence::default();
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
         } else {
@@ -681,21 +681,34 @@ impl Graph {
         self.outputs.get(port.node.0)?.get(port.port)?.as_ref()
     }
 
-    /// What its licence allows done with output `port`'s dataset: a use is forbidden if any of
-    /// its columns forbids it, or any dataset that fed the rows does (ADR 0016).
+    /// Which uses the licence of output `port`'s dataset allows: a use is forbidden if any of
+    /// the dataset's columns forbids it, or anything its node has read does (ADR 0016).
     ///
-    /// Exports and sinks ask this rather than [`Dataset::licence`], which sees only the
-    /// dataset's own columns. `None` if the port doesn't exist or has no dataset yet.
+    /// Exports ask this rather than [`Dataset::licence`], which sees only the dataset's own
+    /// columns. `None` if the port doesn't exist or has no dataset yet.
     #[must_use]
     pub fn licence(&self, port: OutputPort) -> Option<Licence> {
         let dataset = self.output(port)?;
-        let inherited = self
-            .inherited
-            .get(port.node.0)
-            .and_then(|ports| ports.get(port.port))
-            .copied()
-            .unwrap_or_default();
-        Some(dataset.licence().and(inherited))
+        let read = self.read.get(port.node.0).copied().unwrap_or_default();
+        Some(dataset.licence().and(read))
+    }
+
+    /// Which uses the licences of everything `node` has read allow, since it was added or last
+    /// put in another's place (ADR 0016).
+    ///
+    /// A sink has no outputs, so the host checks this when the sink asks it to write
+    /// (ADR 0014), rather than trusting the plugin to check. The rules only get stricter: when
+    /// a node reads a licensed dataset, or one upstream of it does, it and every node it feeds
+    /// are marked at once, whether or not they run. Rows a plugin brings in another way, through
+    /// `storage`, `read-graph` or the bus, aren't counted (DESIGN §8). `None` if there is no
+    /// such node.
+    #[must_use]
+    pub fn read_licence(&self, node: NodeId) -> Option<Licence> {
+        if self.exists(node) {
+            self.read.get(node.0).copied()
+        } else {
+            None
+        }
     }
 
     /// The licence of everything node `id` reads now: each of its inputs' [`Graph::licence`].
@@ -708,16 +721,37 @@ impl Graph {
             .fold(Licence::default(), Licence::and)
     }
 
-    /// Adds what node `id` reads now to the licence its outputs inherit.
+    /// Adds `licence` to the record of node `from`, and of every node it feeds, directly or
+    /// through others.
     ///
-    /// Called each time the node runs, before its changes are published. Its outputs may hold
-    /// rows worked out from what it read before, so this only ever forbids more; a reset, which
-    /// rebuilds an output from the inputs, sets the output's to the inputs' (`publish_change`).
-    fn inherit_licence(&mut self, id: NodeId) {
-        let from_inputs = self.inputs_licence(id);
-        for inherited in self.inherited.get_mut(id.0).into_iter().flatten() {
-            *inherited = inherited.and(from_inputs);
+    /// The nodes downstream are marked even if they don't run: one whose output didn't change
+    /// may still hold rows worked out from `from`'s.
+    ///
+    /// The record never relaxes: the graph can't see what rows a node keeps, so a node that
+    /// read licensed rows may still hold them after any reset. Only `reset_slot` clears it.
+    fn tighten(&mut self, from: NodeId, licence: Licence) {
+        if licence == Licence::default() {
+            return;
         }
+        let downstream = self.downstream();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![from];
+        while let Some(node) = pending.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            if let Some(read) = self.read.get_mut(node.0) {
+                *read = read.and(licence);
+            }
+            pending.extend(downstream.get(node.0).into_iter().flatten());
+        }
+    }
+
+    /// Whether every input of node `id` has a dataset, so it can update.
+    fn can_read(&self, id: NodeId) -> bool {
+        self.ports
+            .get(id.0)
+            .is_some_and(|ports| input_datasets(ports, &self.outputs).is_some())
     }
 
     /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.
@@ -740,6 +774,10 @@ impl Graph {
                 }
                 Plan::Live | Plan::NotRecorded => continue,
             };
+            // Before the node runs, so a sink's host calls during its update see what it reads.
+            if self.can_read(id) {
+                self.tighten(id, self.inputs_licence(id));
+            }
             let (result, starting_over) = match self.update_node(id, now, replayed) {
                 Update::Waiting => {
                     self.wait_for_reset(id);
@@ -750,7 +788,6 @@ impl Graph {
                     starting_over,
                 } => (result, starting_over),
             };
-            self.inherit_licence(id);
             let published = match &result {
                 Ok(produced) => self.publish(id, produced, starting_over),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
@@ -911,16 +948,6 @@ impl Graph {
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
         self.apply_to_output(output, change)?;
-        if let Change::Reset(_) = change {
-            let from_inputs = self.inputs_licence(output.node);
-            if let Some(inherited) = self
-                .inherited
-                .get_mut(output.node.0)
-                .and_then(|ports| ports.get_mut(output.port))
-            {
-                *inherited = from_inputs;
-            }
-        }
         if !change.changes_nothing() {
             self.queue_for_consumers(output, change);
         }

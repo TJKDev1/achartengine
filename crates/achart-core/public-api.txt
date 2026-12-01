@@ -581,6 +581,7 @@ pub fn achart_core::Graph::new() -> Self
 pub fn achart_core::Graph::order(&self) -> alloc::vec::Vec<achart_core::NodeId>
 pub fn achart_core::Graph::output(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Dataset>
 pub fn achart_core::Graph::outputs_hash(&self) -> u64
+pub fn achart_core::Graph::read_licence(&self, achart_core::NodeId) -> core::option::Option<achart_core::Licence>
 pub fn achart_core::Graph::remove(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::replace(&mut self, achart_core::NodeId, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplaceError>
 pub fn achart_core::Graph::replay(&mut self, &achart_core::JournalStep, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplayError>

@@ -231,7 +231,7 @@ fn the_default_metadata_may_be_spelled_out() {
 /// Metadata that doesn't decode: a label, the bytes, what the error expects, and where.
 ///
 /// The metadata starts at byte 9, after the name, the type, an empty bin and a nil bitmap.
-const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 15] = [
+const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 17] = [
     (
         "2 fields",
         &[0x92, 0x91, 0, 0x91, 0],
@@ -301,13 +301,25 @@ const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 15] = [
     (
         "an export rule that isn't an integer",
         &[0x93, 0x91, 0, 0x91, 0, 0x92, 0xc0, 0],
-        "a licence rule: an integer",
+        "a licence rule: 0 allowed or 1 forbidden",
         15,
     ),
     (
         "a redistribution rule that isn't an integer",
         &[0x93, 0x91, 0, 0x91, 0, 0x92, 0, 0xa1, b'x'],
-        "a licence rule: an integer",
+        "a licence rule: 0 allowed or 1 forbidden",
+        16,
+    ),
+    (
+        "an export rule above 1",
+        &[0x93, 0x91, 0, 0x91, 0, 0x92, 2, 0],
+        "a licence rule: 0 allowed or 1 forbidden",
+        15,
+    ),
+    (
+        "a redistribution rule above 1",
+        &[0x93, 0x91, 0, 0x91, 0, 0x92, 0, 0xcc, 0xff],
+        "a licence rule: 0 allowed or 1 forbidden",
         16,
     ),
     (
@@ -323,41 +335,6 @@ const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 15] = [
         12,
     ),
 ];
-
-#[test]
-fn an_unknown_licence_rule_forbids() {
-    let forbids_both = Licence {
-        export: LicenceRule::Forbidden,
-        redistribute: LicenceRule::Forbidden,
-    };
-    let cases: [(&[u8], Licence); 3] = [
-        (
-            &[0x92, 2, 0],
-            Licence {
-                export: LicenceRule::Forbidden,
-                redistribute: LicenceRule::Allowed,
-            },
-        ),
-        (
-            &[0x92, 0, 0xcc, 0xff],
-            Licence {
-                export: LicenceRule::Allowed,
-                redistribute: LicenceRule::Forbidden,
-            },
-        ),
-        (&[0x92, 7, 1], forbids_both),
-    ];
-    for (licence, expected) in cases {
-        let mut meta = vec![0x93, 0x91, 0, 0x91, 0];
-        meta.extend_from_slice(licence);
-        let decoded = decode_dataset(&with_meta(0, &[0xc4, 0], &[0xc0], &meta)).unwrap();
-        assert_eq!(
-            decoded.column("x").map(|column| column.meta.licence),
-            Some(expected),
-            "{licence:?}"
-        );
-    }
-}
 
 #[test]
 fn malformed_metadata_is_refused() {

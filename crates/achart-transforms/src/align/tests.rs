@@ -80,6 +80,8 @@ struct AlignGraph {
     primary: NodeId,
     other: NodeId,
     align: NodeId,
+    /// The node the alignment feeds.
+    probe: NodeId,
     seen: Rc<RefCell<Vec<Vec<Change>>>>,
 }
 
@@ -112,6 +114,7 @@ impl AlignGraph {
             primary,
             other,
             align,
+            probe,
             seen,
         }
     }
@@ -962,5 +965,44 @@ fn aligning_onto_a_licensed_feeds_times_forbids_what_it_does() {
         graph.graph.licence(graph.align.output(0)),
         Some(no_export),
         "with what fed it"
+    );
+}
+
+#[test]
+fn relicensing_the_times_marks_what_reads_the_alignment() {
+    let no_export = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let licensed_times = with_meta(
+        &times(&[1, 2]),
+        &[(
+            "time",
+            ColumnMeta {
+                licence: no_export,
+                ..ColumnMeta::default()
+            },
+        )],
+    );
+    let mut graph = AlignGraph::new(
+        [
+            vec![Change::Reset(times(&[1, 2]))],
+            vec![Change::Reset(licensed_times)],
+        ],
+        [vec![Change::Reset(closes(&[(1, 10.0)]))]],
+    );
+    graph.step(Wake::Both);
+    let before = graph.output().cloned();
+    graph.step(Wake::Primary);
+    assert_eq!(graph.output().cloned(), before, "the same rows");
+    assert_eq!(
+        graph.graph.licence(graph.align.output(0)),
+        Some(no_export),
+        "the alignment"
+    );
+    assert_eq!(
+        graph.graph.read_licence(graph.probe),
+        Some(no_export),
+        "the node it feeds"
     );
 }

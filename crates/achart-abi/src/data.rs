@@ -438,12 +438,17 @@ fn read_licence(reader: &mut Reader<'_>) -> Result<Licence, DecodeError> {
     })
 }
 
-/// Reads a licence rule. Any value but 0 forbids, so a rule from a later ABI that this one
-/// doesn't know fails safe (ADR 0016).
+/// Reads a licence rule: 0 allowed or 1 forbidden.
 fn read_rule(reader: &mut Reader<'_>) -> Result<LicenceRule, DecodeError> {
-    match reader.uint("a licence rule: an integer")? {
+    const EXPECTED: &str = "a licence rule: 0 allowed or 1 forbidden";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
         0 => Ok(LicenceRule::Allowed),
-        _forbidden_or_unknown => Ok(LicenceRule::Forbidden),
+        1 => Ok(LicenceRule::Forbidden),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
     }
 }
 
