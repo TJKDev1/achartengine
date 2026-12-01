@@ -95,11 +95,9 @@ impl Sessions {
         if sessions.iter().any(|session| session.close <= session.open) {
             return Err(SessionError::EmptySession);
         }
-        let later = sessions.iter().skip(1);
         if sessions
-            .iter()
-            .zip(later)
-            .any(|(earlier, later)| later.open < earlier.close)
+            .windows(2)
+            .any(|pair| matches!(pair, [earlier, later] if later.open < earlier.close))
         {
             return Err(SessionError::SessionsOutOfOrder);
         }
@@ -161,12 +159,30 @@ impl Sessions {
         let opened = self
             .entries
             .partition_point(|entry| entry.session_open <= session_time);
-        opened
-            .checked_sub(1)
-            .and_then(|last| self.entries.get(last))
+        self.time_in(opened.checked_sub(1), session_time)
+    }
+
+    /// The earliest time with session time `session_time`, without narrowing the answer.
+    ///
+    /// It differs from [`Sessions::time_at_nanos`] only on the session time a gap shares with
+    /// the next open: this gives the close before the gap. An end of a range belongs there,
+    /// because the next open's bar is outside the range.
+    pub(crate) fn end_at_nanos(&self, session_time: i128) -> i128 {
+        let opened = self
+            .entries
+            .partition_point(|entry| entry.session_open < session_time);
+        self.time_in(opened.checked_sub(1), session_time)
+    }
+
+    /// The time with session time `session_time`, counted from the open of the session at
+    /// `index`, or `session_time` itself before the first session.
+    fn time_in(&self, index: Option<usize>, session_time: i128) -> i128 {
+        index
+            .and_then(|index| self.entries.get(index))
             .map_or(session_time, |entry| {
-                // The difference is at least 0, but `session_time` can be near the `i128` limit.
-                i128::from(entry.session.open.0).saturating_add(session_time - entry.session_open)
+                // `session_time` can be near the `i128` limits, and `session_open` below zero.
+                let since_open = session_time.saturating_sub(entry.session_open);
+                i128::from(entry.session.open.0).saturating_add(since_open)
             })
     }
 

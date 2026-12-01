@@ -183,6 +183,27 @@ fn pixels_map_back_to_open_times() {
 }
 
 #[test]
+fn pixels_far_outside_saturate_before_1970() {
+    let session = |open: i64, close: i64| Session {
+        open: Timestamp(open * HOUR),
+        close: Timestamp(close * HOUR),
+    };
+    let sessions = Sessions::new(vec![session(-10, -9), session(-5, -4)]).unwrap();
+    let x = SessionScale::new(
+        &sessions,
+        Timestamp(0),
+        Timestamp(HOUR),
+        Span::new(0.0, 1.0),
+    )
+    .unwrap();
+    assert_eq!(
+        [x.time_at(-1e300), x.time_at(1e300)],
+        [Timestamp(i64::MIN), Timestamp(i64::MAX)],
+        "sessions before the epoch"
+    );
+}
+
+#[test]
 fn intraday_ticks_mark_each_open_with_its_date() {
     let sessions = weekdays((2026, 3, 16), (2026, 3, 20), (16, 0), &[]);
     let x = SessionScale::new(
@@ -221,6 +242,57 @@ fn an_open_replaces_a_tick_just_before_it() {
         labels(&x, 10),
         "2026-03-16 12:00 14:00 2026-03-17 12:00 14:00 16:00",
         "labels"
+    );
+}
+
+/// A time of day as `(hour, minute)`.
+type ClockTime = (i64, i64);
+
+/// Sessions from `open` to `close` UTC each day from the 16th to the 18th of March 2026.
+fn daily(hours: &[(ClockTime, ClockTime)]) -> Sessions {
+    let sessions = (16..=18)
+        .flat_map(|day| {
+            hours.iter().map(move |&(open, close)| Session {
+                open: at(2026, 3, day, open.0, open.1),
+                close: at(2026, 3, day, close.0, close.1),
+            })
+        })
+        .collect();
+    Sessions::new(sessions).unwrap()
+}
+
+#[test]
+fn each_day_keeps_a_dated_open() {
+    let scale = |sessions, end| {
+        SessionScale::new(sessions, at(2026, 3, 16, 9, 0), end, Span::new(0.0, 1000.0)).unwrap()
+    };
+    // A night session closes 30 minutes of open time before the next day's open. The two opens
+    // crowd each other, and the next day's wins because it starts a new day.
+    let night = daily(&[((9, 0), (15, 0)), ((21, 0), (21, 30))]);
+    let x = scale(&night, at(2026, 3, 18, 21, 30));
+    for target in 13..=15 {
+        assert!(
+            times(&x, target).contains(&at(2026, 3, 17, 9, 0)),
+            "the 17th's first open with {target} ticks: {}",
+            labels(&x, target)
+        );
+    }
+    // Two sessions in one morning, 20 minutes of open time apart: the day's first open stays.
+    let morning = daily(&[((9, 0), (9, 20)), ((9, 30), (15, 0))]);
+    let x = scale(&morning, at(2026, 3, 18, 15, 0));
+    assert_eq!(
+        [times(&x, 10).first(), times(&x, 10).get(2)],
+        [Some(&at(2026, 3, 16, 9, 0)), Some(&at(2026, 3, 17, 9, 0))],
+        "the first open of the first day, and of the next"
+    );
+    // Two night sessions 10 minutes of open time apart: neither starts the day, so the later
+    // one stays.
+    let two_nights = daily(&[((9, 0), (15, 0)), ((21, 0), (21, 10)), ((21, 20), (21, 30))]);
+    let x = scale(&two_nights, at(2026, 3, 18, 21, 30));
+    assert_eq!(
+        times(&x, 13).last(),
+        Some(&at(2026, 3, 18, 21, 20)),
+        "the later night open"
     );
 }
 
@@ -327,6 +399,19 @@ fn steps_know_their_length() {
     for (min_step, nanos, case) in cases {
         assert_eq!(TimeStep::at_least(min_step).nanos(), nanos, "{case}");
     }
+}
+
+#[test]
+fn the_step_count_covers_every_step() {
+    let mut steps = vec![TimeStep::at_least(0)];
+    while let Some(&step) = steps.last() {
+        let longer = TimeStep::at_least(step.nanos() + 1);
+        if longer == step {
+            break;
+        }
+        steps.push(longer);
+    }
+    assert_eq!(steps.len(), TimeStep::COUNT, "from 1 ns to 1000 years");
 }
 
 #[test]

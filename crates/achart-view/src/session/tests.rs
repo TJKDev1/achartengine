@@ -1,4 +1,4 @@
-use super::{Session, SessionError, Sessions};
+use super::{Session, SessionError, Sessions, to_timestamp};
 use achart_core::Timestamp;
 use alloc::string::ToString;
 use alloc::vec;
@@ -141,6 +141,55 @@ fn the_ends_of_time_fit() {
         i64::MIN + 5,
         "a session that opens at the earliest time"
     );
+}
+
+#[test]
+fn session_times_far_past_sessions_before_1970_saturate() {
+    // Open from 10 to 9 hours before the epoch and from 5 to 4 hours before: the first
+    // session's session time is below zero, so subtracting it from a huge one overflows.
+    let before_1970 = Sessions::new(vec![session(-10, -9), session(-5, -4)]).unwrap();
+    assert_eq!(
+        to_timestamp(before_1970.time_at_nanos(i128::MAX)),
+        Timestamp(i64::MAX),
+        "the latest session time"
+    );
+    assert_eq!(
+        to_timestamp(before_1970.end_at_nanos(i128::MAX)),
+        Timestamp(i64::MAX),
+        "the latest session time, as an end"
+    );
+    assert_eq!(
+        before_1970.time_at(-9 * HOUR),
+        Timestamp(-5 * HOUR),
+        "the gap's session time gives the next open"
+    );
+    assert_eq!(
+        before_1970.session_time(Timestamp(-HOUR)),
+        -HOUR - 4 * HOUR,
+        "after them, less the closed time"
+    );
+}
+
+#[test]
+fn an_end_on_a_gap_stays_at_the_close() {
+    // (session time, time, case), in minutes.
+    let cases = [
+        (-60, -60, "before the first session"),
+        (60, 60, "the first open"),
+        (90, 90, "inside the first session"),
+        (120, 120, "a gap's session time gives the close before it"),
+        (150, 330, "inside the second session"),
+        (180, 360, "where two sessions meet"),
+        (420, 720, "after the last session"),
+    ];
+    let sessions = hours();
+    for (session_time, expected, case) in cases {
+        assert_eq!(
+            sessions.end_at_nanos(i128::from(session_time * MINUTE)),
+            i128::from(expected * MINUTE),
+            "{case}"
+        );
+    }
 }
 
 #[test]

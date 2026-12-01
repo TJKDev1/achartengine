@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::time::{TimeLabel, TimeStep, nanos_as_f64};
+use super::time::{TimeLabel, TimeStep, local_day, nanos_as_f64};
 use super::{ScaleError, Span, Tick};
 use crate::session::{Sessions, to_timestamp};
 use crate::zone::ZoneOffsets;
@@ -125,15 +125,16 @@ impl<'a> SessionScale<'a> {
     /// [`TimeScale::ticks`](crate::TimeScale::ticks). There are never more than `target + 1`.
     ///
     /// The step is the shortest of the time scale's steps that is at least `1 / target` of the
-    /// domain's open time long and gives at most `target + 1` distinct ticks. Ticks fall on the step's
+    /// domain's open time long and gives at most `target + 1` ticks. Ticks fall on the step's
     /// round local times in open periods. A round time in a closed period moves to the next
     /// open, so a weekend's day ticks become one tick on Monday's open. Steps under a day also
     /// put a tick on every session open, labelled with its date, because the clock time alone
     /// wouldn't show that a day was skipped.
     ///
-    /// Once the step is chosen, a tick less than half of `1 / target` of the open time after
-    /// the one before is dropped, unless it is a session open and the one before isn't; then
-    /// that one is dropped instead.
+    /// Ticks closer together than half the step's share of open time crowd each other, and the
+    /// later one is dropped. A session open instead replaces a tick before it that isn't one.
+    /// On steps under a day, of two crowded opens the one that starts a new local day stays,
+    /// or the later one if neither or both do.
     #[must_use]
     pub fn ticks(&self, target: usize, zone: &ZoneOffsets) -> Vec<Tick<Timestamp>> {
         let (min, max) = (self.start.min(self.end), self.start.max(self.end));
@@ -155,17 +156,17 @@ impl<'a> SessionScale<'a> {
         };
         // Steps are measured in calendar time and the domain in open time, so a step's tick
         // count can't be known before making them: try longer steps until they fit. The
-        // longest step makes at most one tick, so the search ends. There are far fewer than 64
-        // steps; the bound keeps a mistake in `TimeStep::nanos` from looping forever.
+        // longest step makes at most one tick, so the search ends. Taking at most every step
+        // once keeps a mistake in `TimeStep::nanos` from looping forever.
         let steps = core::iter::successors(Some(TimeStep::at_least(min_step)), |&step| {
             let longer = TimeStep::at_least(step.nanos() + 1);
             (longer != step).then_some(longer)
         })
-        .take(64);
+        .take(TimeStep::COUNT);
         steps
             .map(|step| (step, plan.candidates(step, limit)))
             .find(|(_, candidates)| candidates.len() <= limit)
-            .map(|(step, candidates)| plan.label(step, &plan.thin(candidates, min_step)))
+            .map(|(step, candidates)| plan.label(step, &plan.thin(candidates, min_step, step)))
             .unwrap_or_default()
     }
 }
@@ -192,8 +193,13 @@ impl TickPlan<'_> {
     fn candidates(&self, step: TimeStep, limit: usize) -> Vec<Candidate> {
         let mut candidates: Vec<Candidate> = Vec::new();
         for stretch in open_stretches(self.sessions, self.min, self.max) {
+            // A gap of 1 ns leaves out only ticks at the session time of the one before.
             if self.marks_open(step, stretch) {
-                self.push(&mut candidates, stretch.first, true, 1);
+                let open = Candidate {
+                    time: stretch.first,
+                    opening: true,
+                };
+                self.push(&mut candidates, open, 1, step);
             }
             let times = step.times(
                 stretch.first,
@@ -202,7 +208,11 @@ impl TickPlan<'_> {
                 limit.saturating_add(1),
             );
             for time in times {
-                self.push(&mut candidates, time, false, 1);
+                let round_time = Candidate {
+                    time,
+                    opening: false,
+                };
+                self.push(&mut candidates, round_time, 1, step);
             }
             if candidates.len() > limit {
                 break;
@@ -230,34 +240,62 @@ impl TickPlan<'_> {
 
     /// `candidates` without those less than half of `min_step` nanoseconds of open time after
     /// the tick before, because their labels would crowd it.
-    fn thin(&self, candidates: Vec<Candidate>, min_step: i128) -> Vec<Candidate> {
+    fn thin(&self, candidates: Vec<Candidate>, min_step: i128, step: TimeStep) -> Vec<Candidate> {
+        let min_gap = min_step / 2;
         let mut kept = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            self.push(&mut kept, candidate.time, candidate.opening, min_step);
+            self.push(&mut kept, candidate, min_gap, step);
         }
         kept
     }
 
-    /// Adds a tick at `time` after `ticks`, unless twice the open time from the last one is
-    /// below `crowded_below`. Then a session open replaces a tick that isn't one, and anything
-    /// else is left out.
+    /// Adds `candidate` after `ticks` if it is at least `min_gap` nanoseconds of open time after
+    /// the last one. If it is closer, it either replaces the last one or is left out; see
+    /// [`TickPlan::replaces`].
     fn push(
         &self,
         ticks: &mut Vec<Candidate>,
-        time: Timestamp,
-        opening: bool,
-        crowded_below: i128,
+        candidate: Candidate,
+        min_gap: i128,
+        step: TimeStep,
     ) {
-        let candidate = Candidate { time, opening };
-        let Some(before) = ticks.last_mut() else {
+        let Some((&before, earlier)) = ticks.split_last() else {
             ticks.push(candidate);
             return;
         };
-        let gap = self.sessions.session_nanos(time) - self.sessions.session_nanos(before.time);
-        if 2 * gap >= crowded_below {
+        let gap =
+            self.sessions.session_nanos(candidate.time) - self.sessions.session_nanos(before.time);
+        if gap >= min_gap {
             ticks.push(candidate);
-        } else if opening && !before.opening {
-            *before = candidate;
+        } else if self.replaces(earlier.last(), before, candidate, step) {
+            ticks.pop();
+            ticks.push(candidate);
+        }
+    }
+
+    /// Whether `candidate` replaces `before`, the tick it crowds on `step`. `previous` is the
+    /// tick before `before`, if there is one.
+    ///
+    /// A session open replaces a tick that isn't one. Of two opens the earlier one stays,
+    /// except on steps under a day, where an open is the only tick that shows its date. There
+    /// the later one wins unless the earlier one starts a new local day and the later one is
+    /// on the same day, so that no day loses the only tick with its date.
+    fn replaces(
+        &self,
+        previous: Option<&Candidate>,
+        before: Candidate,
+        candidate: Candidate,
+        step: TimeStep,
+    ) -> bool {
+        match (before.opening, candidate.opening) {
+            (_, false) => false,
+            (false, true) => true,
+            (true, true) => {
+                let day = local_day(before.time, self.zone);
+                let starts_day = previous.is_none_or(|tick| local_day(tick.time, self.zone) != day);
+                let later_day = local_day(candidate.time, self.zone) != day;
+                matches!(step, TimeStep::Clock { .. }) && (!starts_day || later_day)
+            }
         }
     }
 

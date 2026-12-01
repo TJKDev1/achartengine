@@ -150,6 +150,10 @@ const CLOCK_STEPS: [(i64, TimeLabel); 17] = [
     (12 * HOUR, TimeLabel::Minute),
 ];
 
+/// Sub-second steps are 1, 2 and 5 times each power of ten nanoseconds from 10^0 to 10^8.
+const SUB_SECOND_POWERS: u32 = 9;
+const SUB_SECOND_MULTIPLES: [i64; 3] = [1, 2, 5];
+
 /// Steps of whole local days: one day, two days, and a week from Monday.
 const DAY_STEPS: [DayStep; 3] = [
     DayStep { every: 1, first: 0 },
@@ -159,6 +163,13 @@ const DAY_STEPS: [DayStep; 3] = [
         first: FIRST_MONDAY,
     },
 ];
+
+/// Steps of whole months.
+const MONTH_STEPS: [i64; 3] = [1, 3, 6];
+/// Steps of whole years, up to the longest.
+const YEAR_STEPS: [i64; 9] = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+/// A `Timestamp` spans 584 years, so this step is always long enough.
+const LONGEST_YEAR_STEP: i64 = 1000;
 
 /// How far apart time ticks are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,12 +200,19 @@ pub(super) struct DayStep {
 }
 
 impl TimeStep {
+    /// How many steps there are, from the step tables above.
+    pub(super) const COUNT: usize = SUB_SECOND_POWERS as usize * SUB_SECOND_MULTIPLES.len()
+        + CLOCK_STEPS.len()
+        + DAY_STEPS.len()
+        + MONTH_STEPS.len()
+        + YEAR_STEPS.len()
+        + 1;
+
     /// The shortest step that is at least `min_step` nanoseconds long.
     pub(super) fn at_least(min_step: i128) -> Self {
-        // 10^0 to 10^8 ns: every power of ten below a second.
-        for exponent in 0..9 {
+        for exponent in 0..SUB_SECOND_POWERS {
             let power = 10_i64.pow(exponent);
-            for nanos in [power, 2 * power, 5 * power] {
+            for nanos in SUB_SECOND_MULTIPLES.map(|multiple| multiple * power) {
                 if i128::from(nanos) >= min_step {
                     let label = TimeLabel::for_sub_second(nanos);
                     return Self::Clock { nanos, label };
@@ -216,7 +234,7 @@ impl TimeStep {
 
     /// The shortest step of whole months or years that is at least `min_step` long.
     fn months_or_years(min_step: i128) -> Self {
-        for every in [1, 3, 6] {
+        for every in MONTH_STEPS {
             if i128::from(every) * AVERAGE_MONTH >= min_step {
                 return Self::Months {
                     every,
@@ -224,11 +242,10 @@ impl TimeStep {
                 };
             }
         }
-        // A Timestamp spans 584 years, so 1000 years is always enough.
-        let years = [1, 2, 5, 10, 20, 50, 100, 200, 500]
+        let years = YEAR_STEPS
             .into_iter()
             .find(|&years| i128::from(years) * AVERAGE_YEAR >= min_step)
-            .unwrap_or(1000);
+            .unwrap_or(LONGEST_YEAR_STEP);
         Self::Months {
             every: 12 * years,
             label: TimeLabel::Year,
@@ -483,7 +500,7 @@ const fn last_day_starting_by(max: Timestamp) -> i64 {
 }
 
 /// The local day number of `time` in `zone`, since 1970-01-01.
-fn local_day(time: Timestamp, zone: &ZoneOffsets) -> i64 {
+pub(super) fn local_day(time: Timestamp, zone: &ZoneOffsets) -> i64 {
     local_day_and_time(time, zone.offset_seconds_at(time)).0
 }
 

@@ -94,7 +94,9 @@ impl Viewport {
     /// as a chart on a [`SessionScale`] scrolls. The open time it shows stays the same, so the
     /// move stops at the earliest or latest `Timestamp`.
     ///
-    /// An end in a closed period moves from the next open. A range inside one closed period
+    /// An end in a closed period moves from the next open. Afterwards a start in a closed
+    /// period moves to the next open and an end to the close before it, so a pan of 0 leaves a
+    /// range that starts and ends in open time as it was. A range inside one closed period
     /// shows no open time; it widens to 1 ns of open time first.
     pub fn pan_sessions(&mut self, by: i64, sessions: &Sessions) {
         let range = at_least_one_nanosecond(self.session_range(sessions));
@@ -130,7 +132,7 @@ impl Viewport {
     /// 1 shows less.
     ///
     /// It works as [`Viewport::zoom`] does, in open time: the range shows at least 1 ns of it,
-    /// and an end in a closed period moves from the next open.
+    /// and its ends move out of closed periods as with [`Viewport::pan_sessions`].
     ///
     /// # Errors
     ///
@@ -208,9 +210,12 @@ impl Viewport {
 
     /// Sets the range to the times with session times `start` to `end`. `start` must be
     /// before `end`, and both inside [`session_limits`], so the times are too.
+    ///
+    /// A gap shares its session time with the next open. The start takes the open and the end
+    /// takes the close before the gap, so neither end adds a bar from the far side of it.
     fn set_session_range(&mut self, (start, end): (i128, i128), sessions: &Sessions) {
         self.start = to_timestamp(sessions.time_at_nanos(start));
-        self.end = to_timestamp(sessions.time_at_nanos(end));
+        self.end = to_timestamp(sessions.end_at_nanos(end));
     }
 }
 
@@ -634,6 +639,38 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_session_range_stays_put() {
+        let sessions = sessions();
+        // (range in minutes, case)
+        let cases = [
+            ((60, 120), "ending at a close"),
+            ((90, 330), "across a gap"),
+            ((300, 360), "ending where two sessions meet"),
+            ((600, 720), "ending after the last session"),
+        ];
+        for ((start, end), case) in cases {
+            let mut panned = viewport(start * MINUTE, end * MINUTE);
+            panned.pan_sessions(0, &sessions);
+            assert_eq!(minutes(&panned), (start, end), "a pan of 0, {case}");
+            let mut zoomed = viewport(start * MINUTE, end * MINUTE);
+            let anchor = Timestamp(start * MINUTE);
+            assert_eq!(
+                zoomed.zoom_sessions(1.0, anchor, &sessions),
+                Ok(()),
+                "{case}"
+            );
+            assert_eq!(minutes(&zoomed), (start, end), "a zoom of 1, {case}");
+        }
+        let mut in_a_gap = viewport(60 * MINUTE, 180 * MINUTE);
+        in_a_gap.pan_sessions(0, &sessions);
+        assert_eq!(
+            minutes(&in_a_gap),
+            (60, 120),
+            "an end in a gap moves to the close"
+        );
+    }
+
+    #[test]
     fn zoom_sessions_keeps_the_anchor_in_place() {
         // (range in minutes, factor, anchor in minutes, the range after, case)
         let cases = [
@@ -648,14 +685,14 @@ mod tests {
                 (300, 390),
                 2.0,
                 300,
-                (300, 600),
-                "out at the start, to the next open",
+                (300, 480),
+                "out at the start, to the close before a gap",
             ),
             (
                 (300, 390),
                 2.0,
                 180,
-                (300, 600),
+                (300, 480),
                 "an anchor in a gap is the next open",
             ),
             (
