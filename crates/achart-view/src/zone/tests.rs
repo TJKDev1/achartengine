@@ -1,11 +1,11 @@
-use super::{OffsetChange, Stretch, ZoneError, ZoneOffsets, local_day_and_time};
+use super::{
+    NANOS_PER_SECOND as SECOND, OffsetChange, Stretch, ZoneError, ZoneOffsets, local_day_and_time,
+};
 use achart_core::Timestamp;
 use achart_core::calendar::NANOS_PER_DAY;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
-
-const SECOND: i64 = 1_000_000_000;
 
 fn change(seconds: i64, offset_seconds: i32) -> OffsetChange {
     OffsetChange {
@@ -187,6 +187,26 @@ fn first_reaching_in_an_overlap_is_the_first_pass() {
         // Clocks never show 13,600 s before the change, so it comes after the repeat.
         (13_600, 13_600),
         (14_000, 14_000),
+    ];
+    for (local, utc) in cases {
+        assert_eq!(
+            built.first_reaching(i128::from(local * SECOND)),
+            i128::from(utc * SECOND),
+            "local {local} s"
+        );
+    }
+}
+
+#[test]
+fn first_reaching_finds_the_stretch_among_many_changes() {
+    let built = zone(0, &[(-200_000, 3600), (100_000, 0), (300_000, 7200)]);
+    let cases = [
+        // Before every change, more than a day before the first.
+        (-300_000, -300_000),
+        // In the stretch that ends at 100,000 s, less than a day before it ends.
+        (90_000, 86_400),
+        (150_000, 150_000),
+        (400_000, 392_800),
     ];
     for (local, utc) in cases {
         assert_eq!(

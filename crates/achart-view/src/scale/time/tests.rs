@@ -1,5 +1,5 @@
 use super::{
-    SECOND, TimeLabel, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start,
+    HOUR, SECOND, TimeLabel, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start,
     month_ticks,
 };
 use crate::scale::{ScaleError, Span, Tick};
@@ -60,7 +60,7 @@ fn zoned_labels(start: Timestamp, end: Timestamp, target: usize, zone: &ZoneOffs
 fn step_nanos(min_step: i128) -> Option<i64> {
     match TimeStep::at_least(min_step) {
         TimeStep::Clock { nanos, .. } => Some(nanos),
-        TimeStep::Days { every, .. } => Some(every * NANOS_PER_DAY),
+        TimeStep::Days(days) => Some(days.every * NANOS_PER_DAY),
         TimeStep::Months { .. } => None,
     }
 }
@@ -377,8 +377,6 @@ fn tick_lists_stop_at_the_limit() {
         "months"
     );
 }
-const HOUR: i64 = 3600 * SECOND;
-
 /// A zone at `initial` seconds from UTC that changes to `offset_seconds` at `at`.
 fn zone_changing(initial: i32, at: Timestamp, offset_seconds: i32) -> ZoneOffsets {
     ZoneOffsets::new(initial, vec![OffsetChange { at, offset_seconds }]).unwrap()
@@ -656,6 +654,106 @@ fn clock_ticks_stop_at_the_limit_across_offset_changes() {
         clock_ticks(min, max, HOUR, &zone, 3),
         [5, 6, 7].map(|hour| at(2026, 3, 8, hour, 0)),
         "two ticks before the change and one after"
+    );
+}
+
+/// `time` plus `seconds`.
+fn plus_seconds(time: Timestamp, seconds: i64) -> Timestamp {
+    Timestamp(time.0 + seconds * SECOND)
+}
+
+#[test]
+fn a_tick_less_than_half_a_step_after_the_one_before_is_dropped() {
+    // Clocks go back 6 min 32 s at 09:55 UTC, from UTC+01:06:32 to UTC+01:00, so hour ticks
+    // move from 53:28 past each UTC hour to on it. 11:00 local comes twice, 6 min 32 s apart.
+    let zone = zone_changing(3600 + 392, at(2026, 3, 15, 9, 55), 3600);
+    let (min, max) = (at(2026, 3, 15, 8, 0), at(2026, 3, 15, 12, 0));
+    let expected = [
+        plus_seconds(at(2026, 3, 15, 8, 53), 28),
+        plus_seconds(at(2026, 3, 15, 9, 53), 28),
+        at(2026, 3, 15, 11, 0),
+        at(2026, 3, 15, 12, 0),
+    ];
+    assert_eq!(
+        clock_ticks(min, max, HOUR, &zone, 10),
+        expected,
+        "the 10:00 UTC tick is dropped"
+    );
+    assert_eq!(
+        clock_ticks(min, max, HOUR, &zone, 4),
+        expected,
+        "the dropped tick leaves room for the last"
+    );
+    assert_eq!(
+        zoned_labels(min, max, 4, &zone),
+        "10:00 11:00 12:00 13:00",
+        "labels"
+    );
+}
+
+#[test]
+fn a_tick_half_a_step_after_the_one_before_is_kept() {
+    // Clocks go back from 03:00 to 02:00 at 01:00 UTC, as Europe's do in October.
+    let zone = zone_changing(2 * 3600, at(2026, 10, 25, 1, 0), 3600);
+    let (min, max) = (at(2026, 10, 24, 22, 0), at(2026, 10, 25, 3, 0));
+    assert_eq!(
+        clock_ticks(min, max, 2 * HOUR, &zone, 10),
+        [
+            at(2026, 10, 24, 22, 0),
+            at(2026, 10, 25, 0, 0),
+            at(2026, 10, 25, 1, 0),
+            at(2026, 10, 25, 3, 0),
+        ],
+        "02:00 local twice, an hour apart"
+    );
+}
+
+#[test]
+fn six_and_twelve_hour_ticks_skip_a_skipped_midnight() {
+    // Clocks jump from 2026-09-05 24:00 to 2026-09-06 01:00, as Chile's do in September.
+    let zone = zone_changing(-4 * 3600, at(2026, 9, 6, 4, 0), -3 * 3600);
+    let (start, end) = (at(2026, 9, 5, 16, 0), at(2026, 9, 6, 21, 0));
+    assert_eq!(
+        zoned_labels(start, end, 5, &zone),
+        "12:00 18:00 06:00 12:00 18:00",
+        "6 hours"
+    );
+    assert_eq!(
+        zoned_times(start, end, 5, &zone),
+        [
+            at(2026, 9, 5, 16, 0),
+            at(2026, 9, 5, 22, 0),
+            at(2026, 9, 6, 9, 0),
+            at(2026, 9, 6, 15, 0),
+            at(2026, 9, 6, 21, 0),
+        ],
+        "6 hours in UTC"
+    );
+    assert_eq!(
+        zoned_times(start, end, 3, &zone),
+        [at(2026, 9, 5, 16, 0), at(2026, 9, 6, 15, 0)],
+        "12 hours"
+    );
+}
+
+#[test]
+fn six_and_twelve_hour_ticks_mark_a_repeated_midnight_once() {
+    // Clocks go back from 01:00 to 00:00 on 2026-04-05, so midnight happens twice.
+    let zone = zone_changing(-3 * 3600, at(2026, 4, 5, 4, 0), -4 * 3600);
+    let (start, end) = (at(2026, 4, 4, 15, 0), at(2026, 4, 5, 16, 0));
+    assert_eq!(
+        zoned_labels(start, end, 5, &zone),
+        "12:00 18:00 00:00 06:00 12:00",
+        "6 hours"
+    );
+    assert_eq!(
+        zoned_times(start, end, 3, &zone),
+        [
+            at(2026, 4, 4, 15, 0),
+            at(2026, 4, 5, 3, 0),
+            at(2026, 4, 5, 16, 0)
+        ],
+        "12 hours, at the first midnight"
     );
 }
 

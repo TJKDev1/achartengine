@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{ScaleError, Span, Tick};
-use crate::zone::{ZoneOffsets, local_day_and_time, offset_nanos};
+use crate::zone::{NANOS_PER_SECOND as SECOND, ZoneOffsets, local_day_and_time, offset_nanos};
 use achart_core::Timestamp;
 use achart_core::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
 
@@ -78,9 +78,10 @@ impl TimeScale {
         Timestamp(i64::try_from(time).unwrap_or(past_the_range))
     }
 
-    /// About `target` ticks inside the domain, in ascending order, on round local times in
-    /// `zone`, with labels in local time. Pass [`ZoneOffsets::UTC`] for UTC. A tick on `start`
-    /// or `end` counts. There are never more than `target + 1`.
+    /// About `target` ticks inside the domain, on round local times in `zone`.
+    ///
+    /// The ticks ascend and their labels show local time. Pass [`ZoneOffsets::UTC`] for UTC. A
+    /// tick on `start` or `end` counts. There are never more than `target + 1`.
     ///
     /// The step is the shortest one at least `1 / target` of the domain long. Below a second
     /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to 12 hours, one and two
@@ -89,8 +90,11 @@ impl TimeScale {
     ///
     /// Steps under a day fall where the local clock shows a multiple of the step, counted from
     /// midnight. When clocks go back, a repeated hour gets its ticks twice, and both carry the
-    /// same label; an hour that clocks skip gets none. Longer steps fall on the first instant
-    /// of a local day. A day whose midnight clocks skip starts at the instant they skip it, and
+    /// same label; an hour that clocks skip gets none. A tick less than half a step after the
+    /// one before is dropped, so with 3, 6 or 12 hour steps a repeated midnight gets one tick.
+    /// Clock steps don't move to where a day starts: with a 6 hour step, a day whose midnight
+    /// clocks skip has its first tick at 06:00. Longer steps fall on the first instant of a
+    /// local day. A day whose midnight clocks skip starts at the instant they skip it, and
     /// a day that clocks skip whole shares its tick with the next day.
     #[must_use]
     pub fn ticks(&self, target: usize, zone: &ZoneOffsets) -> Vec<Tick<Timestamp>> {
@@ -108,12 +112,7 @@ impl TimeScale {
         let limit = target.saturating_add(1);
         let times = match step {
             TimeStep::Clock { nanos, .. } => clock_ticks(min, max, nanos, zone, limit),
-            TimeStep::Days { every, first } => {
-                let first_day = aligned_down(local_day(min, zone), every, first);
-                let days = core::iter::successors(Some(first_day), |day| day.checked_add(every))
-                    .take_while(|&day| day <= last_day_starting_by(max));
-                local_day_starts(min, max, zone, days, limit)
-            }
+            TimeStep::Days(days) => day_ticks(min, max, zone, days, limit),
             TimeStep::Months { every, .. } => month_ticks(min, max, zone, every, limit),
         };
         times
@@ -129,7 +128,6 @@ impl TimeScale {
     }
 }
 
-const SECOND: i64 = 1_000_000_000;
 const MINUTE: i64 = 60 * SECOND;
 const HOUR: i64 = 60 * MINUTE;
 // 1970-01-05 was the first Monday after the epoch, day 4. Week ticks count from it to fall on
@@ -160,8 +158,15 @@ const CLOCK_STEPS: [(i64, TimeLabel); 17] = [
     (12 * HOUR, TimeLabel::Minute),
 ];
 
-/// Steps of whole local days: one day, two days and a week, with a day a tick falls on.
-const DAY_STEPS: [(i64, i64); 3] = [(1, 0), (2, 0), (7, FIRST_MONDAY)];
+/// Steps of whole local days: one day, two days, and a week from Monday.
+const DAY_STEPS: [DayStep; 3] = [
+    DayStep { every: 1, first: 0 },
+    DayStep { every: 2, first: 0 },
+    DayStep {
+        every: 7,
+        first: FIRST_MONDAY,
+    },
+];
 
 /// How far apart time ticks are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,19 +177,23 @@ enum TimeStep {
         nanos: i64,
         label: TimeLabel,
     },
-    /// Whole local days, as days since 1970-01-01.
-    Days {
-        /// How many days apart the ticks are.
-        every: i64,
-        /// A day a tick falls on.
-        first: i64,
-    },
+    /// Whole local days.
+    Days(DayStep),
     /// Whole local months, counted from January of year 0.
     Months {
         /// How many months apart the ticks are.
         every: i64,
         label: TimeLabel,
     },
+}
+
+/// A step of whole local days, with the days ticks fall on numbered since 1970-01-01.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DayStep {
+    /// How many days apart the ticks are.
+    every: i64,
+    /// A day a tick falls on. Every `every`th day from it, before or after, gets one too.
+    first: i64,
 }
 
 impl TimeStep {
@@ -205,9 +214,9 @@ impl TimeStep {
                 return Self::Clock { nanos, label };
             }
         }
-        for (every, first) in DAY_STEPS {
-            if i128::from(every * NANOS_PER_DAY) >= min_step {
-                return Self::Days { every, first };
+        for days in DAY_STEPS {
+            if i128::from(days.every * NANOS_PER_DAY) >= min_step {
+                return Self::Days(days);
             }
         }
         Self::months_or_years(min_step)
@@ -237,7 +246,7 @@ impl TimeStep {
     const fn label(self) -> TimeLabel {
         match self {
             Self::Clock { label, .. } | Self::Months { label, .. } => label,
-            Self::Days { .. } => TimeLabel::Date,
+            Self::Days(_) => TimeLabel::Date,
         }
     }
 }
@@ -305,6 +314,11 @@ impl TimeLabel {
 
 /// Times from `min` to `max` at which the local clock in `zone` shows a whole number of
 /// `step`s since midnight, at most `limit` of them.
+///
+/// Where the offset changes by something other than a whole number of steps, the first tick
+/// after the change can land less than a step after the last one before it. A tick less than
+/// half a step after the one before is dropped, because its label would crowd that one's.
+/// Clocks going back an hour on an hourly or finer step keep both ticks, a full step apart.
 fn clock_ticks(
     min: Timestamp,
     max: Timestamp,
@@ -312,13 +326,32 @@ fn clock_ticks(
     zone: &ZoneOffsets,
     limit: usize,
 ) -> Vec<Timestamp> {
-    let mut times = Vec::new();
+    let mut times: Vec<Timestamp> = Vec::new();
     for stretch in zone.stretches(min, max) {
-        // A tick's local time, UTC plus the offset, is a whole number of steps after the
-        // epoch, so in UTC the ticks are whole steps after minus the offset.
-        let anchor = -offset_nanos(stretch.offset_seconds);
         let room = limit.saturating_sub(times.len());
-        times.extend(fixed_ticks(stretch.first, stretch.last, step, anchor, room));
+        if room == 0 {
+            break;
+        }
+        // Ticks go where local time is a whole number of steps past midnight. Within a stretch
+        // local time is UTC plus one offset, so in UTC the ticks are a whole number of steps
+        // from `-offset`, the UTC time of local midnight on 1970-01-01.
+        let anchor = -offset_nanos(stretch.offset_seconds);
+        // One more than there is room for, in case the first is dropped.
+        let ticks = fixed_ticks(
+            stretch.first,
+            stretch.last,
+            step,
+            anchor,
+            room.saturating_add(1),
+        );
+        for time in ticks {
+            let crowded = times
+                .last()
+                .is_some_and(|&before| 2 * nanos_between(before, time) < i128::from(step));
+            if !crowded && times.len() < limit {
+                times.push(time);
+            }
+        }
     }
     times
 }
@@ -351,6 +384,22 @@ fn fixed_ticks(
     times
 }
 
+/// Starts of the local days from `min` to `max` that `days` puts a tick on, at most `limit` of
+/// them.
+fn day_ticks(
+    min: Timestamp,
+    max: Timestamp,
+    zone: &ZoneOffsets,
+    days: DayStep,
+    limit: usize,
+) -> Vec<Timestamp> {
+    let first_day = aligned_down(local_day(min, zone), days.every, days.first);
+    let last_day = last_day_starting_by(max);
+    let day_numbers = core::iter::successors(Some(first_day), |day| day.checked_add(days.every))
+        .take_while(|&day| day <= last_day);
+    local_day_starts(min, max, zone, day_numbers, limit)
+}
+
 /// Starts of local months from `min` to `max` whose number since January of year 0 divides by
 /// `every`, at most `limit` of them.
 fn month_ticks(
@@ -369,10 +418,10 @@ fn month_ticks(
     local_day_starts(min, max, zone, months.map(month_start), limit)
 }
 
-/// The first instants of the local `days` from `min` to `max`, at most `limit` of them. `days`
-/// must ascend and end, and its first day must start at or before `min`.
+/// The first instants of the local `days` from `min` to `max`, at most `limit` of them.
 ///
-/// Clocks can skip a whole day, as Samoa's did on 2011-12-30. That day then starts at the same
+/// `days` must ascend and end, and its first day must start at or before `min`. Clocks can
+/// skip a whole day, as Samoa's did on 2011-12-30. That day then starts at the same
 /// instant as the next, and the two share one tick.
 fn local_day_starts(
     min: Timestamp,
@@ -404,8 +453,8 @@ fn local_day_starts(
 /// The last local day, as days since 1970-01-01, that can start by `max` in any zone.
 ///
 /// A local day starts less than a day before the same date's midnight in UTC, because offsets
-/// are under a day.
-/// Stopping there keeps the tick loops finite even when every day starts before `min`.
+/// are under a day. Stopping there keeps the tick loops finite even when every day starts
+/// before `min`.
 const fn last_day_starting_by(max: Timestamp) -> i64 {
     max.0.div_euclid(NANOS_PER_DAY) + 1
 }

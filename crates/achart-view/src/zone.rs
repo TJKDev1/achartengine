@@ -67,7 +67,8 @@ impl fmt::Display for ZoneError {
 impl core::error::Error for ZoneError {}
 
 const SECONDS_PER_DAY: i32 = 86_400;
-const NANOS_PER_SECOND: i64 = 1_000_000_000;
+/// The length of a second in nanoseconds, the unit of a `Timestamp`.
+pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 
 impl ZoneOffsets {
     /// Coordinated Universal Time: offset zero, which never changes.
@@ -141,15 +142,10 @@ impl ZoneOffsets {
     pub(crate) fn stretches(&self, min: Timestamp, max: Timestamp) -> Vec<Stretch> {
         let mut stretches = Vec::new();
         let mut first = min;
-        let mut offset_seconds = self.initial_offset_seconds;
-        for change in &self.changes {
-            if change.at <= min {
-                offset_seconds = change.offset_seconds;
-                continue;
-            }
-            if change.at > max {
-                break;
-            }
+        let mut offset_seconds = self.offset_seconds_at(min);
+        let applied = self.changes.partition_point(|change| change.at <= min);
+        let later = self.changes.get(applied..).unwrap_or_default();
+        for change in later.iter().take_while(|change| change.at <= max) {
             // `change.at` is after `min`, so it is above `i64::MIN`.
             let last = Timestamp(change.at.0 - 1);
             stretches.push(Stretch {
@@ -168,19 +164,30 @@ impl ZoneOffsets {
         stretches
     }
 
-    /// The earliest UTC time whose local time is `local` or later, both in nanoseconds since
-    /// the epoch.
+    /// The earliest UTC time whose local time is `local_nanos` or later, both in nanoseconds
+    /// since the epoch.
     ///
-    /// When clocks skip `local`, that is the instant they skip past it. When they show `local`
+    /// When clocks skip `local_nanos`, that is the instant they skip past it. When they show it
     /// twice, it is the first time. Near the ends of the `Timestamp` range the answer can be
     /// outside it, so it's an `i128`.
-    pub(crate) fn first_reaching(&self, local: i128) -> i128 {
+    pub(crate) fn first_reaching(&self, local_nanos: i128) -> i128 {
+        // Local time is less than a day ahead of UTC, so a stretch that ends a day or more
+        // before `local_nanos` never reaches it. Skip those.
+        let too_early = local_nanos - i128::from(NANOS_PER_DAY);
+        let skipped = self
+            .changes
+            .partition_point(|change| i128::from(change.at.0) <= too_early);
+        let previous = skipped
+            .checked_sub(1)
+            .and_then(|last| self.changes.get(last));
+        let mut start = previous.map_or(i128::MIN, |change| i128::from(change.at.0));
+        let mut offset_seconds =
+            previous.map_or(self.initial_offset_seconds, |change| change.offset_seconds);
+        let later = self.changes.get(skipped..).unwrap_or_default();
         // Within one offset, local time grows with UTC time, so each stretch either reaches
-        // `local` at `local - offset` or, if it starts later, at its own start.
-        let mut start = i128::MIN;
-        let mut offset_seconds = self.initial_offset_seconds;
-        for change in &self.changes {
-            let reached = start.max(local - offset_nanos(offset_seconds));
+        // `local_nanos` at `local_nanos - offset` or, if it starts later, at its own start.
+        for change in later {
+            let reached = start.max(local_nanos - offset_nanos(offset_seconds));
             let end = i128::from(change.at.0);
             if reached < end {
                 return reached;
@@ -188,7 +195,7 @@ impl ZoneOffsets {
             start = end;
             offset_seconds = change.offset_seconds;
         }
-        start.max(local - offset_nanos(offset_seconds))
+        start.max(local_nanos - offset_nanos(offset_seconds))
     }
 }
 
