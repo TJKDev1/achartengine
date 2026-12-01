@@ -1,10 +1,11 @@
 //! First-party series of AChartEngine (DESIGN §10, T4 and T5).
 //!
 //! A series turns a dataset into draw commands, given the scales from `achart-view` that place its
-//! rows on screen. [`candles()`] draws bars as candlesticks and [`line()`] draws one column as a
-//! line. Both take a time-keyed dataset, a [`TimeScale`](achart_view::TimeScale) for x, and a
-//! [`ValueScale`] for y, so prices can be on a linear or a log scale. They draw only the rows in
-//! the time scale's domain and one row past each end.
+//! rows on screen. [`candles()`] draws bars as candlesticks, [`ohlc_bars()`] draws them as OHLC
+//! bars, and [`line()`] draws one column as a line. Each takes a time-keyed dataset, a
+//! [`TimeScale`](achart_view::TimeScale) for x, and a [`ValueScale`] for y, so prices can be on
+//! a linear or a log scale. They draw only the rows in the time scale's domain and one row past
+//! each end.
 //!
 //! [`volume_profile()`] draws a dataset keyed by price instead of time: one bar per row of
 //! prices, placed by a [`ValueScale`] for price and a [`LinearScale`] for volume.
@@ -25,11 +26,13 @@ use core::fmt;
 
 mod candles;
 mod line;
+mod ohlc;
 mod profile;
 mod rows;
 
 pub use candles::{CandleStyle, candles};
 pub use line::line;
+pub use ohlc::{OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, volume_profile};
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.
