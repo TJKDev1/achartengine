@@ -245,7 +245,7 @@ mod tests {
                     (50.0, 110.0)
                 ]),
             ]),
-            "nothing for the segment along 0, and each segment from or to 0 fills whole on the              side of its other value"
+            "nothing along 0, and a segment from or to 0 fills on the side of its other value"
         );
         let flat = area(
             &closes(&[0.0, 0.0]),
