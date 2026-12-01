@@ -2,7 +2,8 @@
 //!
 //! The core owns the data model, the dataflow graph and the journal. Scales and the rest of the
 //! view live in `achart-view` (ADR 0013). The core never touches a window, a GPU or the wall
-//! clock, and it must compile to `wasm32-unknown-unknown`. See `docs/DESIGN.md` for the full architecture.
+//! clock, and it must compile to `wasm32-unknown-unknown`. See `docs/DESIGN.md` for the full
+//! architecture.
 //!
 //! The crate is `no_std` + `alloc` (ADR 0002), so I/O, threads and OS APIs are compile errors
 //! here rather than review comments.
