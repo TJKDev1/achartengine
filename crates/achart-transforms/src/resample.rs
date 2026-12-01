@@ -14,9 +14,10 @@ use crate::f64_column::{F64Column, output_column};
 /// Bars of a longer period made from shorter ones, such as 5-minute bars from 1-minute bars.
 ///
 /// Each output bar covers one bucket of `period` nanoseconds, counted from the Unix epoch in
-/// UTC, and its `time` is when the bucket starts. Its open is the first open in the bucket, its
-/// high and low the highest high and lowest low, its close the last close and its volume the sum
-/// of the volumes. Buckets with no input bars have no output bar.
+/// UTC, and its `time` is when the bucket starts. Each value comes from the input rows in the
+/// bucket that have it: the open is the first open, the high and low the highest high and lowest
+/// low, the close the last close and the volume the sum of the volumes. Buckets with no input
+/// bars have no output bar.
 ///
 /// Buckets are fixed lengths of time, so a period of a day gives UTC days. Days, weeks and
 /// months in a display time zone need its rules (#78).
@@ -28,10 +29,7 @@ use crate::f64_column::{F64Column, output_column};
 /// or forming input bar costs one output bar. A new input bar in the last bucket updates its
 /// output bar in place, and one that starts a bucket appends a bar.
 ///
-/// Each output value is built from the input rows that have that value, so a missing input row
-/// is skipped: the open is the first open the bucket has, the close the last, and the volume the
-/// sum of the volumes it has. A value is missing in the output bar when every row of the bucket
-/// misses it. The bar is still there, so a bucket whose rows all miss every value gives a bar
+/// A value is missing in the output bar when no row of its bucket has it. The bar is still there, so a bucket whose rows all miss every value gives a bar
 /// with only a time.
 ///
 /// `f64::max` and `f64::min` skip NaN, so a NaN high or low only shows when the whole bucket

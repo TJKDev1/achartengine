@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::line::{InputValues, input_schema, output, output_schema, time_and_values};
+use crate::line::{F64Column, input_schema, output, output_schema, time_and_values};
 
 /// Exponential moving average of one column, updated from the changes on its input.
 ///
@@ -49,9 +49,8 @@ impl Ema {
     }
 
     /// Works out the values from row `first` to the end of `column`, keeping those before it.
-    fn recompute_from(&mut self, first: usize, column: InputValues<'_>) {
+    fn recompute_from(&mut self, first: usize, column: F64Column<'_>) {
         self.values.truncate(first);
-        // Missing rows hold no value, so the average carries on from the last row that has one.
         let mut previous = self.values.iter().rev().find_map(|&ema| ema);
         for row in first..column.len() {
             let ema = column.get(row).map(|value| match previous {

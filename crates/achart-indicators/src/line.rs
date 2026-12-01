@@ -39,7 +39,7 @@ pub(crate) fn output_schema(name: &str) -> Schema {
 pub(crate) fn time_and_values<'a>(
     input: &'a Dataset,
     name: &str,
-) -> Result<(&'a [Timestamp], InputValues<'a>), NodeError> {
+) -> Result<(&'a [Timestamp], F64Column<'a>), NodeError> {
     let Some(ColumnValues::Timestamp(times)) = input.key().map(|key| &key.values) else {
         return Err(NodeError {
             message: String::from("the input has no time key"),
@@ -51,18 +51,18 @@ pub(crate) fn time_and_values<'a>(
             message: format!("the input has no f64 column `{name}`"),
         });
     };
-    Ok((times, InputValues { column, values }))
+    Ok((times, F64Column { column, values }))
 }
 
 /// The `f64` column an indicator reads, which gives no value for a missing row instead of its
 /// placeholder.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InputValues<'a> {
+pub(crate) struct F64Column<'a> {
     column: &'a Column,
     values: &'a [f64],
 }
 
-impl InputValues<'_> {
+impl F64Column<'_> {
     /// Number of rows.
     pub(crate) fn len(self) -> usize {
         self.values.len()
