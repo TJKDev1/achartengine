@@ -1,0 +1,194 @@
+use achart_abi::{ABI_VERSION, Request, Response};
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Rng, Schema, Timestamp,
+};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::PluginNode;
+use crate::Plugin;
+use crate::test_runtime::{RefuseHostCalls, TestPlugin};
+
+/// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
+/// shows the node refuelled it.
+const FUEL: u64 = 50;
+
+/// A request costs three fuel on the test plugin: `alloc`, `call` and `free`.
+const FUEL_PER_REQUEST: u64 = 3;
+
+type TestNode = PluginNode<TestPlugin<RefuseHostCalls>>;
+
+fn bars(closes: &[f64]) -> Dataset {
+    let times = (1..).take(closes.len()).map(Timestamp).collect();
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes.to_vec())),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+fn schema(column: &str) -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new(column, ColumnType::F64)],
+        key: Some(ColumnType::Timestamp),
+    }
+}
+
+fn ports() -> Response {
+    Response::Ports {
+        inputs: vec![schema("close")],
+        outputs: vec![schema("sma")],
+    }
+}
+
+/// A node whose plugin answers with `responses`, in order, starting with its answer to Init.
+fn node(responses: &[Response]) -> Result<TestNode, NodeError> {
+    node_with_fuel(responses, FUEL)
+}
+
+fn node_with_fuel(responses: &[Response], fuel: u64) -> Result<TestNode, NodeError> {
+    let mut plugin = TestPlugin::new();
+    plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
+    PluginNode::new(plugin, b"settings", fuel)
+}
+
+fn error(message: &str) -> NodeError {
+    NodeError {
+        message: message.into(),
+    }
+}
+
+/// The requests the node's plugin got, decoded.
+fn requests(node: &TestNode) -> Vec<Request> {
+    let requests = &node.plugin.requests;
+    requests
+        .iter()
+        .map(|r| Request::decode(r).unwrap())
+        .collect()
+}
+
+/// Updates the node at time 7 with `changes` on its one input, which then holds `dataset`.
+fn update(
+    node: &mut TestNode,
+    dataset: &Dataset,
+    changes: &[Change],
+) -> Result<Vec<Vec<Change>>, NodeError> {
+    let mut rng = Rng::new(0);
+    let mut context = Context::new(Timestamp(7), &mut rng, false);
+    node.update(&mut context, &[Input { dataset, changes }])
+}
+
+#[test]
+fn the_node_has_the_ports_the_plugin_answers_init_with() {
+    let node = node(&[ports()]).unwrap();
+    assert_eq!(node.inputs(), [schema("close")], "inputs");
+    assert_eq!(node.outputs(), [schema("sma")], "outputs");
+    assert_eq!(
+        requests(&node),
+        [Request::Init {
+            abi_version: ABI_VERSION,
+            settings: b"settings".to_vec(),
+        }],
+        "Init carries the ABI version and the settings"
+    );
+    assert_eq!(
+        node.plugin.fuel(),
+        Ok(FUEL - FUEL_PER_REQUEST),
+        "Init ran on the node's fuel"
+    );
+}
+
+#[test]
+fn init_fails_unless_the_plugin_answers_with_ports() {
+    let cases = [
+        (
+            "the plugin's error",
+            Response::Error("the period must be at least 1".into()),
+            "the period must be at least 1",
+        ),
+        (
+            "changes",
+            Response::Changes(Vec::new()),
+            "the plugin answered Init with changes instead of its ports",
+        ),
+    ];
+    for (case, response, message) in cases {
+        assert_eq!(node(&[response]).unwrap_err(), error(message), "{case}");
+    }
+}
+
+#[test]
+fn updates_send_the_changes_and_return_the_plugins() {
+    let sent = vec![vec![Change::Append(bars(&[2.0]))]];
+    let mut node = node(&[ports(), Response::Changes(sent.clone())]).unwrap();
+    let input = vec![Change::Append(bars(&[1.0]))];
+    assert_eq!(
+        update(&mut node, &bars(&[1.0]), &input),
+        Ok(sent),
+        "the plugin's changes"
+    );
+    let update_request = Request::Update {
+        now: Timestamp(7),
+        starting_over: false,
+        inputs: vec![input],
+    };
+    assert_eq!(
+        requests(&node).get(1),
+        Some(&update_request),
+        "Update carries the time, whether the node starts over, and only the changes"
+    );
+    assert_eq!(
+        node.plugin.fuel(),
+        Ok(FUEL - FUEL_PER_REQUEST),
+        "each request starts with the node's fuel"
+    );
+}
+
+#[test]
+fn an_update_fails_unless_the_plugin_answers_with_changes() {
+    let cases = [
+        (
+            "the plugin's error",
+            Response::Error("the input has no close".into()),
+            "the input has no close",
+        ),
+        (
+            "ports",
+            ports(),
+            "the plugin answered Update with its ports instead of changes",
+        ),
+    ];
+    for (case, response, message) in cases {
+        let mut node = node(&[ports(), response]).unwrap();
+        let reset = [Change::Reset(bars(&[1.0]))];
+        assert_eq!(
+            update(&mut node, &bars(&[1.0]), &reset),
+            Err(error(message)),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_response_that_isnt_a_message_fails_the_request() {
+    let mut plugin = TestPlugin::new();
+    plugin.responses.push_back(vec![0xc1]);
+    assert_eq!(
+        PluginNode::new(plugin, b"", FUEL).unwrap_err(),
+        error("couldn't decode the plugin's response: expected a response: an array at byte 0"),
+        "0xc1 is never valid MessagePack"
+    );
+}
+
+#[test]
+fn a_plugin_out_of_fuel_fails_the_request() {
+    assert_eq!(
+        node_with_fuel(&[ports()], 1).unwrap_err(),
+        error("plugin ran out of fuel"),
+        "one fuel pays for `alloc` but not `call`"
+    );
+}

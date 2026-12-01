@@ -1,0 +1,24 @@
+[package]
+name = "achart-test-plugin-sma"
+description = "A compute plugin for achart-host-wasmtime's tests: the native SMA, built for wasm32."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-abi = { path = "../../../achart-abi", version = "0.0.0" }
+achart-core = { path = "../../../achart-core", version = "0.0.0" }
+achart-indicators = { path = "../../../achart-indicators", version = "0.0.0" }

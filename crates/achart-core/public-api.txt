@@ -441,6 +441,8 @@ impl achart_core::Context<'_>
 pub fn achart_core::Context<'_>::now(&self) -> achart_core::Timestamp
 pub fn achart_core::Context<'_>::rng(&mut self) -> &mut achart_core::Rng
 pub fn achart_core::Context<'_>::starting_over(&self) -> bool
+impl<'a> achart_core::Context<'a>
+pub fn achart_core::Context<'a>::new(achart_core::Timestamp, &'a mut achart_core::Rng, bool) -> Self
 impl<'a> core::fmt::Debug for achart_core::Context<'a>
 pub fn achart_core::Context<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Forget for achart_core::Context<'a>

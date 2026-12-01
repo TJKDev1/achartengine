@@ -13,3 +13,7 @@ authors.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+achart-abi = { path = "../achart-abi", version = "0.0.0" }
+achart-core = { path = "../achart-core", version = "0.0.0" }

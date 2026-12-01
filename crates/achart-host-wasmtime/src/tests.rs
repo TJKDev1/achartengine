@@ -7,6 +7,8 @@ use achart_host::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_i
 
 use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, no_memory};
 
+mod plugin_node;
+
 /// A plugin with a bump allocator, an export that forwards to `host_call`, one that loops
 /// forever, and ones that grow its memory and its table.
 const PLUGIN: &str = r#"

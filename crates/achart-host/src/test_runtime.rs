@@ -1,6 +1,8 @@
 //! A [`Runtime`] without WASM, for testing the host. Its plugin is a few Rust functions over a
 //! byte vector, standing in for the exports a real plugin has.
 
+use alloc::collections::VecDeque;
+use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -32,14 +34,18 @@ impl Runtime for TestRuntime {
             freed: Vec::new(),
             memory_full: false,
             largest_read: 0,
+            requests: Vec::new(),
+            responses: VecDeque::new(),
             fuel: limits.fuel,
             host: Some(host),
         })
     }
 }
 
-/// Exports `alloc`, `free` and `ask_host`, which passes its `(ptr, len)` to `host_call` and
-/// returns the answer. Each call costs one fuel.
+/// Exports `alloc`, `free`, `ask_host`, which passes its `(ptr, len)` to `host_call` and
+/// returns the answer, and `call`, which records its request and answers with the next of
+/// `responses`. Each call costs one fuel.
+#[derive(Debug)]
 pub(crate) struct TestPlugin<H> {
     memory: Vec<u8>,
     /// Bump allocator: `alloc` hands out memory from here, and `free` only records the region.
@@ -49,6 +55,10 @@ pub(crate) struct TestPlugin<H> {
     pub(crate) memory_full: bool,
     /// Length of the largest buffer a `read` was asked to fill.
     pub(crate) largest_read: usize,
+    /// The requests `call` got, oldest first.
+    pub(crate) requests: Vec<Vec<u8>>,
+    /// What `call` answers, in order. It traps once they run out.
+    pub(crate) responses: VecDeque<Vec<u8>>,
     fuel: u64,
     /// Taken out while `host_call` runs, so the host can be given `&mut self` as the plugin.
     host: Option<H>,
@@ -93,6 +103,20 @@ impl<H: HostCall> TestPlugin<H> {
         answer
     }
 
+    fn answer(&mut self, ptr: u32, len: u32) -> Result<u64, PluginError> {
+        let range = self.range(ptr, len as usize)?;
+        self.requests.push(self.memory[range].to_vec());
+        let response = self
+            .responses
+            .pop_front()
+            .ok_or_else(|| PluginError::Trap("no response left".into()))?;
+        let len =
+            u32::try_from(response.len()).map_err(|error| PluginError::Abi(error.to_string()))?;
+        let ptr = self.alloc(len);
+        self.write(ptr, &response)?;
+        Ok(Region { ptr, len }.pack())
+    }
+
     fn range(&self, ptr: u32, len: usize) -> Result<Range<usize>, PluginError> {
         let start = ptr as usize;
         start
@@ -121,6 +145,7 @@ impl<H: HostCall> Plugin for TestPlugin<H> {
                 Ok(Vec::new())
             }
             ("ask_host", [ptr, len]) => Ok(vec![self.ask_host(*ptr, *len)?]),
+            ("call", [ptr, len]) => Ok(vec![self.answer(*ptr, *len)?]),
             _ => Err(no_such_export()),
         }
     }
@@ -149,6 +174,7 @@ impl<H: HostCall> Plugin for TestPlugin<H> {
 }
 
 /// A host that refuses every `host_call`.
+#[derive(Debug)]
 pub(crate) struct RefuseHostCalls;
 
 impl HostCall for RefuseHostCalls {

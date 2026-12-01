@@ -84,6 +84,19 @@ pub struct Context<'a> {
     starting_over: bool,
 }
 
+impl<'a> Context<'a> {
+    /// A context for updating a node outside a [`Graph`], such as inside a plugin, which
+    /// gets the time from the host's request and keeps its own random number generator.
+    #[must_use]
+    pub fn new(now: Timestamp, rng: &'a mut Rng, starting_over: bool) -> Self {
+        Self {
+            now,
+            rng,
+            starting_over,
+        }
+    }
+}
+
 impl Context<'_> {
     /// The engine's time for this step, as passed to [`Graph::step`].
     #[must_use]
