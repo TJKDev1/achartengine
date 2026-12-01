@@ -51,15 +51,16 @@ Option 1. The section holds one MessagePack value:
   | `clipboard` | `[6]` |
   | `files: pick` | `[7]` |
 
-A module with no `achart.manifest` section, or with two, isn't a plugin. `compute_plugin!` takes
-the id and the permissions, and fills in the rest.
+A module with no `achart.manifest` section, or with two, isn't a plugin, and `read_manifest`
+refuses it. `compute_plugin!` takes the id and the permissions, and fills in the rest.
 
 ## Consequences
 
 The host can list a plugin's roles and permissions from the file, so an app can show an install
 dialog or an "add indicator" menu without running plugin code. Enforcing the permissions is
-#127, and so is checking what a host or secret name may be: for now each is any string. Until
-then a host calls `read_manifest` itself. Loading a module doesn't require a manifest.
+#127, which will also say what a `net` hostname or a secret's name may be; for now each is any
+string. Loading a module doesn't read its manifest yet, so an app calls `read_manifest` before
+it loads a plugin, as the test harness does.
 
 Writing the manifest at compile time means a `const` MessagePack encoder in `achart-abi`, beside
 the `rmp` one, and a test that the decoder reads back what it writes. The same `const` code

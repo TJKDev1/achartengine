@@ -3,10 +3,11 @@
 //! The host implements the plugin ABI (ADR 0001): the [`Runtime`] trait that backends implement,
 //! [`copy_in`] and [`copy_out`], which move buffers through plugin memory, [`read_manifest`],
 //! which reads what a plugin is before it runs, and [`PluginNode`], which runs a compute plugin
-//! as a node of the graph. Permissions will
-//! live here too (DESIGN §8). The host doesn't execute WASM itself: a [`Runtime`] backend does,
-//! so this crate has no wasmtime dependency and builds for `wasm32` (ADR 0005).
-//! `achart-host-wasmtime` is the native backend.
+//! as a node of the graph. Permissions will live here too (DESIGN §8).
+//!
+//! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
+//! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
+//! backend.
 //!
 //! The crate is `no_std` + `alloc`, under the same rules as `achart-core` (ADR 0002).
 

@@ -150,7 +150,7 @@ pub achart_abi::manifest::StaticManifest::roles: &'static [achart_abi::manifest:
 pub achart_abi::manifest::StaticManifest::version: &'static str
 impl achart_abi::manifest::StaticManifest
 pub const fn achart_abi::manifest::StaticManifest::check(&self) -> core::result::Result<(), &'static str>
-pub const fn achart_abi::manifest::StaticManifest::encode<const N: usize>(&self) -> core::result::Result<[u8; N], achart_abi::TooLarge>
+pub const fn achart_abi::manifest::StaticManifest::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
 pub const fn achart_abi::manifest::StaticManifest::encoded_len(&self) -> usize
 impl core::clone::Clone for achart_abi::manifest::StaticManifest
 pub fn achart_abi::manifest::StaticManifest::clone(&self) -> Self

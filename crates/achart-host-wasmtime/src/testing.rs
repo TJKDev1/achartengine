@@ -112,8 +112,8 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 ///
 /// # Errors
 ///
-/// If the module has no valid manifest or its manifest lacks the compute role, wasmtime can't
-/// load or start the module, or the plugin's Init fails.
+/// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
+/// start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if !manifest.roles.contains(&Role::Compute) {
@@ -124,7 +124,8 @@ pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn No
     node_without_manifest(wasm, settings, fuel)
 }
 
-/// [`plugin_node`] without the manifest, for the harness's tests of modules written as text.
+/// [`plugin_node`] without reading the manifest, for tests whose modules are written in the
+/// text format and so have none.
 fn node_without_manifest(
     wasm: &[u8],
     settings: &[u8],

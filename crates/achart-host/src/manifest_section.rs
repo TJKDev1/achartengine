@@ -26,7 +26,8 @@ pub fn read_manifest(wasm: &[u8]) -> Result<Manifest, PluginError> {
         .ok_or_else(|| invalid("not a WebAssembly module"))?;
     let mut manifest = None;
     while let Some((&id, after_id)) = rest.split_first() {
-        let (size, after_size) = read_u32(after_id).ok_or_else(|| invalid("a section's size"))?;
+        let (size, after_size) = read_u32(after_id)
+            .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
         let (contents, after) = usize::try_from(size)
             .ok()
             .and_then(|size| after_size.split_at_checked(size))
@@ -55,8 +56,7 @@ fn read_name(contents: &[u8]) -> Option<(&[u8], &[u8])> {
 /// after it.
 fn read_u32(bytes: &[u8]) -> Option<(u32, &[u8])> {
     let mut value: u32 = 0;
-    for (index, &byte) in bytes.iter().enumerate().take(5) {
-        let shift = u32::try_from(index).ok()? * 7;
+    for (index, (shift, &byte)) in (0_u32..32).step_by(7).zip(bytes).enumerate() {
         let bits = u32::from(byte & 0x7f);
         // The fifth byte holds the top 4 bits; anything above them doesn't fit.
         if shift == 28 && bits > 0x0f {

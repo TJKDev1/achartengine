@@ -7,17 +7,20 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
+use core::{fmt, mem};
 
+use crate::DecodeError;
 use crate::message::{ABI_VERSION, read_abi_version};
 use crate::read::Reader;
-use crate::{DecodeError, TooLarge};
 
 /// The name of the custom section that holds the manifest.
 pub const SECTION: &str = "achart.manifest";
 
 /// The longest id a plugin may have, in bytes.
 pub const MAX_ID_LEN: usize = 64;
+
+/// How many fields a manifest has: the ABI version, id, version, roles and permissions.
+const FIELDS: usize = 5;
 
 /// The tags of [`Permission`]'s variants.
 const NET: u64 = 0;
@@ -82,21 +85,12 @@ pub enum Permission {
     FilesPick,
 }
 
-impl Permission {
-    /// The tag of the permission's kind.
-    const fn tag(&self) -> u64 {
-        match self {
-            Self::Net(_) => NET,
-            Self::Storage => STORAGE,
-            Self::Secrets(_) => SECRETS,
-            Self::Orders(_) => ORDERS,
-            Self::ReadGraph => READ_GRAPH,
-            Self::Notify => NOTIFY,
-            Self::Clipboard => CLIPBOARD,
-            Self::FilesPick => FILES_PICK,
-        }
-    }
-}
+/// What a manifest is, as a decode error says it.
+const EXPECTED_MANIFEST: &str = "a manifest: an array of 5";
+/// What a valid id is, as a decode error says it.
+const EXPECTED_ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+/// What a valid version is, as a decode error says it.
+const EXPECTED_VERSION: &str = "a version: a str that isn't empty";
 
 /// A plugin's manifest, as the host reads it from the module.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,23 +116,23 @@ impl Manifest {
         let mut reader = Reader::new(bytes);
         // The field count is checked after the ABI version, because another version's manifest
         // may have a different number of fields.
-        let fields = reader.array(MANIFEST)?;
+        let fields = reader.array(EXPECTED_MANIFEST)?;
         let abi_version = read_abi_version(&mut reader)?;
         if abi_version != ABI_VERSION {
             return Err(ManifestError::AbiVersion(abi_version));
         }
-        if fields != 5 {
-            return Err(malformed(MANIFEST, 0).into());
+        if fields != FIELDS {
+            return Err(malformed(EXPECTED_MANIFEST, 0).into());
         }
         let at = reader.at();
         let id = reader.str("an id: a str")?;
         if !valid_id(id) {
-            return Err(malformed(ID, at).into());
+            return Err(malformed(EXPECTED_ID, at).into());
         }
         let at = reader.at();
         let version = reader.str("a version: a str")?;
         if version.is_empty() {
-            return Err(malformed(VERSION, at).into());
+            return Err(malformed(EXPECTED_VERSION, at).into());
         }
         let manifest = Self {
             id: id.into(),
@@ -151,27 +145,20 @@ impl Manifest {
     }
 }
 
-/// What a manifest is, as an error says it.
-const MANIFEST: &str = "a manifest: an array of 5";
-
-/// What a valid id is, as an error says it.
-const ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
-/// What a valid version is, as an error says it.
-const VERSION: &str = "a version: a str that isn't empty";
-
 fn malformed(expected: &'static str, at: usize) -> DecodeError {
     DecodeError::Malformed { expected, at }
 }
 
 fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
+    const EXPECTED_ROLE: &str = "a role: 0";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
-        let tag = reader.uint("a role: 0")?;
-        let role = Role::from_tag(tag).ok_or_else(|| malformed("a role: 0", at))?;
+        let tag = reader.uint(EXPECTED_ROLE)?;
+        let role = Role::from_tag(tag).ok_or_else(|| malformed(EXPECTED_ROLE, at))?;
         if roles.contains(&role) {
             return Err(malformed(EXPECTED, at));
         }
@@ -190,7 +177,11 @@ fn read_permissions(reader: &mut Reader<'_>) -> Result<Vec<Permission>, DecodeEr
     for _ in 0..len {
         let at = reader.at();
         let permission = read_permission(reader)?;
-        if permissions.iter().any(|p| p.tag() == permission.tag()) {
+        let kind = mem::discriminant(&permission);
+        if permissions
+            .iter()
+            .any(|other| mem::discriminant(other) == kind)
+        {
             return Err(malformed(EXPECTED, at));
         }
         permissions.push(permission);
@@ -203,22 +194,22 @@ fn read_permission(reader: &mut Reader<'_>) -> Result<Permission, DecodeError> {
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let tag = reader.uint(EXPECTED)?;
-    let permission = match (tag, fields) {
+    Ok(match (tag, fields) {
         (NET, 2) => Permission::Net(read_strs(reader, "hosts: an array of strs")?),
         (STORAGE, 1) => Permission::Storage,
         (SECRETS, 2) => Permission::Secrets(read_strs(reader, "secret names: an array of strs")?),
-        (ORDERS, 2) => Permission::Orders(if reader.bool("whether orders may be live: a bool")? {
-            Orders::Live
-        } else {
-            Orders::Paper
-        }),
+        (ORDERS, 2) => Permission::Orders(read_orders(reader)?),
         (READ_GRAPH, 1) => Permission::ReadGraph,
         (NOTIFY, 1) => Permission::Notify,
         (CLIPBOARD, 1) => Permission::Clipboard,
         (FILES_PICK, 1) => Permission::FilesPick,
         _ => return Err(malformed(EXPECTED, at)),
-    };
-    Ok(permission)
+    })
+}
+
+fn read_orders(reader: &mut Reader<'_>) -> Result<Orders, DecodeError> {
+    let live = reader.bool("whether orders may be live: a bool")?;
+    Ok(if live { Orders::Live } else { Orders::Paper })
 }
 
 fn read_strs(reader: &mut Reader<'_>, expected: &'static str) -> Result<Vec<String>, DecodeError> {
@@ -250,7 +241,7 @@ pub const fn valid_id(id: &str) -> bool {
 /// Why a plugin's manifest couldn't be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManifestError {
-    /// The plugin was built for this ABI version, and the host speaks [`ABI_VERSION`].
+    /// The ABI version the plugin was built for, which isn't [`ABI_VERSION`].
     AbiVersion(u32),
     /// The manifest isn't one that ADR 0012 describes.
     Decode(DecodeError),
@@ -298,6 +289,7 @@ pub enum StaticPermission {
 }
 
 impl StaticPermission {
+    /// The tag of the permission's kind.
     const fn tag(&self) -> u64 {
         match self {
             Self::Net(_) => NET,
@@ -331,7 +323,7 @@ impl StaticManifest {
     ///
     /// # Errors
     ///
-    /// What is wrong with it.
+    /// A message naming the first rule the manifest breaks.
     pub const fn check(&self) -> Result<(), &'static str> {
         if !valid_id(self.id) {
             return Err("the id must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
@@ -342,6 +334,8 @@ impl StaticManifest {
         if self.roles.is_empty() {
             return Err("a plugin must export at least one role");
         }
+        // The two loops below differ only in the list they scan, but a `const fn` can't take a
+        // closure, or build a list of tags, to share one.
         let mut roles = self.roles;
         while let [role, rest @ ..] = roles {
             let mut others = rest;
@@ -378,22 +372,25 @@ impl StaticManifest {
     ///
     /// # Errors
     ///
-    /// [`TooLarge`] if the manifest fails [`StaticManifest::check`], a str or list is longer
-    /// than `u32::MAX`, or `N` isn't [`StaticManifest::encoded_len`].
-    pub const fn encode<const N: usize>(&self) -> Result<[u8; N], TooLarge> {
-        if self.check().is_err() {
-            return Err(TooLarge);
+    /// A message saying why: the manifest fails [`StaticManifest::check`], a str or list is
+    /// longer than `u32::MAX`, or `N` isn't [`StaticManifest::encoded_len`].
+    pub const fn encode<const N: usize>(&self) -> Result<[u8; N], &'static str> {
+        if let Err(message) = self.check() {
+            return Err(message);
         }
         let writer = self.write::<N>();
-        if writer.too_large || writer.len != N {
-            return Err(TooLarge);
+        if writer.too_large {
+            return Err("the manifest has a str or list longer than u32::MAX");
+        }
+        if writer.len != N {
+            return Err("N isn't the manifest's encoded length");
         }
         Ok(writer.bytes)
     }
 
     const fn write<const N: usize>(&self) -> ConstWriter<N> {
         let mut writer = ConstWriter::new();
-        writer.array(5);
+        writer.array(FIELDS);
         writer.uint(ABI_VERSION as u64);
         writer.str(self.id);
         writer.str(self.version);
@@ -448,6 +445,11 @@ const fn write_permission<const N: usize>(
 ///
 /// It counts every byte, and stores the ones that fit, so a writer with `N` = 0 measures how
 /// long the message is.
+///
+/// The hex bytes below are MessagePack's markers, from its spec. A marker such as `0xcd`
+/// ("uint 16") is followed by the value in that many big-endian bytes. The short forms keep a
+/// small value or length in the marker's own byte: `0x00..=0x7f` for a uint, `0xa0 + len` for a
+/// str and `0x90 + len` for an array.
 struct ConstWriter<const N: usize> {
     bytes: [u8; N],
     len: usize,
@@ -483,16 +485,16 @@ impl<const N: usize> ConstWriter<N> {
             self.byte(low_byte(value));
         } else if value <= 0xff {
             self.byte(0xcc);
-            self.last_bytes(value, 1);
+            self.big_endian(value, 1);
         } else if value <= 0xffff {
             self.byte(0xcd);
-            self.last_bytes(value, 2);
+            self.big_endian(value, 2);
         } else if value <= 0xffff_ffff {
             self.byte(0xce);
-            self.last_bytes(value, 4);
+            self.big_endian(value, 4);
         } else {
             self.byte(0xcf);
-            self.last_bytes(value, 8);
+            self.big_endian(value, 8);
         }
     }
 
@@ -506,13 +508,13 @@ impl<const N: usize> ConstWriter<N> {
             self.byte(0xa0 + low_byte(len));
         } else if len <= 0xff {
             self.byte(0xd9);
-            self.last_bytes(len, 1);
+            self.big_endian(len, 1);
         } else if len <= 0xffff {
             self.byte(0xda);
-            self.last_bytes(len, 2);
+            self.big_endian(len, 2);
         } else if len <= 0xffff_ffff {
             self.byte(0xdb);
-            self.last_bytes(len, 4);
+            self.big_endian(len, 4);
         } else {
             self.too_large = true;
         }
@@ -525,18 +527,17 @@ impl<const N: usize> ConstWriter<N> {
             self.byte(0x90 + low_byte(len));
         } else if len <= 0xffff {
             self.byte(0xdc);
-            self.last_bytes(len, 2);
+            self.big_endian(len, 2);
         } else if len <= 0xffff_ffff {
             self.byte(0xdd);
-            self.last_bytes(len, 4);
+            self.big_endian(len, 4);
         } else {
             self.too_large = true;
         }
     }
 
-    /// Writes the last `count` bytes of `value` in big-endian order, as MessagePack's integers
-    /// and lengths are.
-    const fn last_bytes(&mut self, value: u64, count: usize) {
+    /// Writes `value` as `count` big-endian bytes, dropping the higher ones, which are zero.
+    const fn big_endian(&mut self, value: u64, count: usize) {
         let bytes = value.to_be_bytes();
         if let Some((_, last)) = bytes.split_at_checked(bytes.len().saturating_sub(count)) {
             self.raw(last);

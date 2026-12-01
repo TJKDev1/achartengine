@@ -73,13 +73,15 @@ pub use compute::ComputePlugin;
 /// The engine's core, which a plugin builds its nodes from.
 pub use achart_core as core;
 
-/// What [`compute_plugin!`] expands to needs, which isn't part of the SDK's API.
+/// Items that [`compute_plugin!`]'s expansion uses. They aren't part of the SDK's API: a
+/// plugin declares its manifest through the macro, not with these types.
 #[doc(hidden)]
 pub mod __private {
     pub use achart_abi::manifest::{Role, StaticManifest};
 }
 
-/// Exports a compute plugin whose node `make` builds from its settings, with its manifest.
+/// Exports a compute plugin and writes its manifest. `make` builds the plugin's node from its
+/// settings.
 ///
 /// `make` is a function `fn(&Settings) -> Result<N, String>`, where `N` is a
 /// [`Node`](achart_core::Node). The plugin calls it when the host sets it up, with the
@@ -113,7 +115,8 @@ pub mod __private {
 ///
 /// The macro writes the manifest, with the version from the crate's `Cargo.toml`, into the
 /// module's `achart.manifest` section, where the host reads it before running the plugin
-/// (ADR 0012). A manifest that breaks those rules doesn't compile:
+/// (ADR 0012). An id outside that format, or a kind of permission listed twice, doesn't
+/// compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -161,7 +164,7 @@ macro_rules! compute_plugin {
             #[used]
             static SECTION: [u8; MANIFEST.encoded_len()] = match MANIFEST.encode() {
                 Ok(bytes) => bytes,
-                Err(_) => panic!("the manifest has a str or list longer than u32::MAX"),
+                Err(message) => panic!("{}", message),
             };
         };
 

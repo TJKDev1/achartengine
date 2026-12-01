@@ -82,34 +82,43 @@ fn paper_orders_survive_a_round_trip() {
 
 #[test]
 fn the_layout_matches_adr_0012() {
-    let mut expected = vec![0x95, 3, 0xaa];
-    expected.extend_from_slice(b"achart.sma");
-    expected.push(0xa5);
-    expected.extend_from_slice(b"0.1.0");
-    expected.extend_from_slice(&[0x91, 0, 0x90]);
     assert_eq!(
         ABI_VERSION, 3,
         "the expected bytes start with ABI version 3"
     );
+    // An array of 5, then ABI version 3
+    let mut expected = vec![0x95, 3];
+    // A str of 10 bytes, the id
+    expected.push(0xaa);
+    expected.extend_from_slice(b"achart.sma");
+    // A str of 5 bytes, the version
+    expected.push(0xa5);
+    expected.extend_from_slice(b"0.1.0");
+    // Roles: an array of 1, compute. Permissions: an empty array.
+    expected.extend_from_slice(&[0x91, 0, 0x90]);
     assert_eq!(encode(&SMA), expected);
 }
 
 #[test]
 fn encode_works_in_const_with_the_measured_length() {
-    const BYTES: Result<[u8; SMA.encoded_len()], crate::TooLarge> = SMA.encode();
+    const BYTES: Result<[u8; SMA.encoded_len()], &str> = SMA.encode();
     assert_eq!(BYTES.map(|bytes| bytes.to_vec()), Ok(encode(&SMA)));
 }
 
 #[test]
 fn encode_refuses_a_length_that_isnt_the_measured_one() {
-    assert!(SMA.encode::<4>().is_err(), "too short");
-    assert!(SMA.encode::<100>().is_err(), "too long");
+    let wrong_length = Some("N isn't the manifest's encoded length");
+    assert_eq!(SMA.encode::<4>().err(), wrong_length, "too short");
+    assert_eq!(SMA.encode::<100>().err(), wrong_length, "too long");
 }
 
 #[test]
 fn encode_refuses_a_manifest_that_fails_its_check() {
     const BAD: StaticManifest = StaticManifest { id: "Bad", ..SMA };
-    assert!(BAD.encode::<{ BAD.encoded_len() }>().is_err());
+    assert_eq!(
+        BAD.encode::<{ BAD.encoded_len() }>().err(),
+        BAD.check().err()
+    );
 }
 
 #[test]
@@ -167,7 +176,7 @@ fn decode_refuses_another_abi_version_before_reading_the_rest() {
     // [2, then fields that ABI version 3 wouldn't accept]
     let bytes = [0x95, 2, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(2)));
-    // [4, then six fields where version 3 has four]
+    // [4, then six fields where version 3 has four: an array of 7, not 5]
     let bytes = [0x97, 4, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(4)));
 }
@@ -245,11 +254,11 @@ fn decode_refuses_a_bad_id_or_version() {
 
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
-    assert_eq!(malformed_at(&[0x94, 3]), 0, "four fields");
+    assert_eq!(malformed_at(&[0x94, 3]), 0, "an array of 4");
     let mut six_fields = encode(&SMA);
     six_fields[0] = 0x96;
     six_fields.push(0xc0);
-    assert_eq!(malformed_at(&six_fields), 0, "six fields");
+    assert_eq!(malformed_at(&six_fields), 0, "an array of 6");
     let mut bytes = encode(&SMA);
     let len = bytes.len();
     bytes.push(0);
@@ -262,7 +271,7 @@ fn decode_refuses_other_shapes_and_trailing_bytes() {
 }
 
 #[test]
-fn the_const_writer_writes_what_rmp_does() {
+fn the_const_writer_writes_uints_as_rmp_does() {
     for value in [
         0,
         0x7f,
@@ -281,6 +290,10 @@ fn the_const_writer_writes_what_rmp_does() {
         encode::write_uint(&mut expected, value).unwrap();
         assert_eq!(&writer.bytes[..writer.len], expected, "uint {value:#x}");
     }
+}
+
+#[test]
+fn the_const_writer_writes_strs_as_rmp_does() {
     for len in [0, 31, 32, 0xff, 0x100, 0xffff, 0x1_0000] {
         let value = "x".repeat(len);
         let mut writer = ConstWriter::<0x1_0010>::new();
@@ -290,6 +303,10 @@ fn the_const_writer_writes_what_rmp_does() {
         assert_eq!(writer.len, expected.len(), "str of {len}");
         assert_eq!(&writer.bytes[..writer.len], expected, "str of {len}");
     }
+}
+
+#[test]
+fn the_const_writer_writes_array_lengths_as_rmp_does() {
     for len in [0, 15, 16, 0xffff, 0x1_0000] {
         let mut writer = ConstWriter::<8>::new();
         writer.array(len);
@@ -297,6 +314,10 @@ fn the_const_writer_writes_what_rmp_does() {
         encode::write_array_len(&mut expected, u32::try_from(len).unwrap()).unwrap();
         assert_eq!(&writer.bytes[..writer.len], expected, "array of {len}");
     }
+}
+
+#[test]
+fn the_const_writer_writes_bools_as_rmp_does() {
     for value in [false, true] {
         let mut writer = ConstWriter::<1>::new();
         writer.bool(value);
