@@ -1,5 +1,5 @@
 //! The bookkeeping behind [`Graph::step`](super::Graph::step): what each node has waiting, how
-//! a step gets its result, and why publishing it stopped.
+//! a step gets each node's result, and why publishing a result stopped.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -96,6 +96,7 @@ pub(super) enum Update {
 
 /// Why [`Graph::publish`](super::Graph::publish) stopped.
 pub(super) struct Failure {
+    /// The error that stopped publishing.
     pub(super) error: RunError,
     /// Whether a change that altered an output reached the consumers before the failure.
     pub(super) published_some: bool,
