@@ -7,7 +7,7 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Plugin, PluginError, Region, copy_in, copy_out};
+use crate::{Plugin, PluginError, ReadLicence, Region, copy_in, copy_out};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
@@ -23,6 +23,11 @@ use crate::{Plugin, PluginError, Region, copy_in, copy_out};
 /// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
 /// back after drawing from it. A failed update leaves the generator as it was.
 ///
+/// While the plugin handles an Update, the node puts the update's
+/// [`Context::read_licence`] in its [`ReadLicence`], so the host calls the plugin makes then
+/// can check it (ADR 0016). Give it the one from the plugin's [`HostServices`](crate::HostServices)
+/// with [`with_read_licence`](Self::with_read_licence).
+///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind. An
 /// error from the node means the plugin can't be trusted, so drop it rather than update it
 /// again.
@@ -33,6 +38,7 @@ pub struct PluginNode<P> {
     fuel: u64,
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
+    read_licence: ReadLicence,
 }
 
 impl<P: Plugin> PluginNode<P> {
@@ -51,11 +57,22 @@ impl<P: Plugin> PluginNode<P> {
                 fuel,
                 inputs,
                 outputs,
+                read_licence: ReadLicence::default(),
             }),
             Response::Error(message) => Err(NodeError { message }),
             Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
             }),
+        }
+    }
+
+    /// The same node, setting `read_licence` during each update. Pass the handle from the same
+    /// plugin's [`HostServices`](crate::HostServices).
+    #[must_use]
+    pub fn with_read_licence(self, read_licence: ReadLicence) -> Self {
+        Self {
+            read_licence,
+            ..self
         }
     }
 }
@@ -84,7 +101,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             &[],
         )
         .map_err(|error| node_error(&error))?;
-        match exchange(&mut self.plugin, self.fuel, &request)? {
+        self.read_licence.set(context.read_licence());
+        let response = exchange(&mut self.plugin, self.fuel, &request);
+        self.read_licence.set(None);
+        match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
                 Ok(outputs)

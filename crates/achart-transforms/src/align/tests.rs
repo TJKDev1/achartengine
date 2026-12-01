@@ -1,8 +1,9 @@
 use super::{Align, AlignError};
-use crate::test_support::{Probe, describe, script};
+use crate::test_support::{Probe, describe, meta_of, script, with_meta};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
-    NodeId, Rng, StrValues, Timestamp, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph,
+    Input, Licence, LicenceRule, Node, NodeId, Precision, Rng, StrValues, Timestamp, Unit,
+    Validity,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -79,6 +80,8 @@ struct AlignGraph {
     primary: NodeId,
     other: NodeId,
     align: NodeId,
+    /// The node the alignment feeds.
+    probe: NodeId,
     seen: Rc<RefCell<Vec<Vec<Change>>>>,
 }
 
@@ -111,6 +114,7 @@ impl AlignGraph {
             primary,
             other,
             align,
+            probe,
             seen,
         }
     }
@@ -908,4 +912,97 @@ fn random_changes_give_the_same_output_as_aligning_from_scratch() {
         check_random_changes(align_close, seed);
         check_random_changes(align_completed_close, seed);
     }
+}
+
+#[test]
+fn the_taken_columns_keep_their_metadata() {
+    let close = ColumnMeta {
+        precision: Precision::Step(0.25),
+        unit: Unit::Label(String::from("USD")),
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
+    };
+    let other = with_meta(&closes(&[(1, 10.0)]), &[("close", close.clone())]);
+    let mut graph = AlignGraph::new(
+        [vec![Change::Reset(times(&[1, 2]))]],
+        [vec![Change::Reset(other)]],
+    );
+    graph.step(Wake::Both);
+    let output = graph.output().unwrap();
+    assert_eq!(meta_of(output, "close"), close, "the close");
+    assert_eq!(meta_of(output, "time"), ColumnMeta::default(), "the time");
+}
+
+#[test]
+fn aligning_onto_a_licensed_feeds_times_forbids_what_it_does() {
+    let no_export = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let licensed_times = with_meta(
+        &times(&[1, 2]),
+        &[(
+            "time",
+            ColumnMeta {
+                licence: no_export,
+                ..ColumnMeta::default()
+            },
+        )],
+    );
+    let mut graph = AlignGraph::new(
+        [vec![Change::Reset(licensed_times)]],
+        [vec![Change::Reset(closes(&[(1, 10.0)]))]],
+    );
+    graph.step(Wake::Both);
+    assert_eq!(
+        graph.output().map(Dataset::licence),
+        Some(Licence::default()),
+        "the output's own columns"
+    );
+    assert_eq!(
+        graph.graph.licence(graph.align.output(0)),
+        Some(no_export),
+        "with what fed it"
+    );
+}
+
+#[test]
+fn relicensing_the_times_marks_what_reads_the_alignment() {
+    let no_export = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let licensed_times = with_meta(
+        &times(&[1, 2]),
+        &[(
+            "time",
+            ColumnMeta {
+                licence: no_export,
+                ..ColumnMeta::default()
+            },
+        )],
+    );
+    let mut graph = AlignGraph::new(
+        [
+            vec![Change::Reset(times(&[1, 2]))],
+            vec![Change::Reset(licensed_times)],
+        ],
+        [vec![Change::Reset(closes(&[(1, 10.0)]))]],
+    );
+    graph.step(Wake::Both);
+    let before = graph.output().cloned();
+    graph.step(Wake::Primary);
+    assert_eq!(graph.output().cloned(), before, "the same rows");
+    assert_eq!(
+        graph.graph.licence(graph.align.output(0)),
+        Some(no_export),
+        "the alignment"
+    );
+    assert_eq!(
+        graph.graph.read_licence(graph.probe),
+        Some(no_export),
+        "the node it feeds"
+    );
 }

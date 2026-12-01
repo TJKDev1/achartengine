@@ -23,7 +23,8 @@ use crate::f64_column::{F64Column, output_column};
 /// months in a display time zone need its rules (#78).
 ///
 /// The input needs a time key and `f64` columns `open`, `high`, `low`, `close` and `volume`.
-/// The output has the same columns, with the key called `time`.
+/// The output has the same columns, with the key called `time`, and each value column keeps the
+/// input column's metadata.
 ///
 /// Each update rebuilds the output from the first bucket the input's changes touched, so a new
 /// or forming input bar costs one output bar. A new input bar in the last bucket updates its
@@ -106,7 +107,7 @@ impl Resample {
                 output.push(bucket, bar);
             }
         }
-        output.into_dataset()
+        output.into_dataset(bars)
     }
 
     /// When the bucket holding `time` starts.
@@ -296,18 +297,25 @@ impl OutputBars {
         }
     }
 
+    /// The bars as a dataset. Each value column keeps the metadata of the input column it came
+    /// from: a high, low, open or close is one of the input's values, and a sum of volumes
+    /// that are multiples of a step is a multiple of it too.
+    ///
     /// # Errors
     ///
     /// Never in practice: bucket starts are in order because the input's times are.
-    fn into_dataset(self) -> Result<Dataset, NodeError> {
+    fn into_dataset(self, input: &InputBars<'_>) -> Result<Dataset, NodeError> {
+        let column = |name, values: &[Option<f64>], from: F64Column<'_>| {
+            output_column(name, values, from.meta().clone())
+        };
         Dataset::new(
             vec![
                 Column::new("time", ColumnValues::Timestamp(self.time)),
-                output_column("open", &self.open),
-                output_column("high", &self.high),
-                output_column("low", &self.low),
-                output_column("close", &self.close),
-                output_column("volume", &self.volume),
+                column("open", &self.open, input.open),
+                column("high", &self.high, input.high),
+                column("low", &self.low, input.low),
+                column("close", &self.close, input.close),
+                column("volume", &self.volume, input.volume),
             ],
             Some("time"),
         )

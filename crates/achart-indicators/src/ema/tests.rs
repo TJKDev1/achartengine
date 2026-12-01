@@ -1,10 +1,15 @@
 use super::Ema;
 use crate::test_support::{
-    Probe, bars, closes, closes_with_gaps, describe, line, line_with_gaps, script,
+    Probe, bars, closes, closes_with_gaps, describe, line, line_with_gaps, meta_of, script,
+    with_meta,
 };
-use achart_core::{Change, ConnectError, Dataset, Graph, NodeId, Timestamp};
+use achart_core::{
+    Change, ColumnMeta, ConnectError, Dataset, Graph, Licence, LicenceRule, NodeId, Precision,
+    Timestamp, Unit,
+};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -249,4 +254,30 @@ fn a_new_bar_after_a_gap_carries_on_from_before_it() {
         vec![Change::Append(line("ema", &[(3, 5.0)]))],
         "halfway from 2, the value before the missing row, to 8"
     );
+}
+
+#[test]
+fn the_values_keep_the_close_metadata_but_its_step() {
+    let close = ColumnMeta {
+        precision: Precision::Step(0.25),
+        unit: Unit::Label(String::from("USD")),
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
+    };
+    let licensed = |dataset: Dataset| with_meta(&dataset, &[("close", close.clone())]);
+    let mut graph = EmaGraph::new([
+        vec![Change::Reset(licensed(closes(&[2.0, 4.0])))],
+        vec![Change::Append(licensed(bars(&[(3, 8.0)])))],
+    ]);
+    graph.step();
+    let output = graph.output().unwrap();
+    assert_eq!(meta_of(output, "ema"), close.derived(), "after the reset");
+    graph.step();
+    let sent = graph.last_sent();
+    let [Change::Append(rows)] = sent.as_slice() else {
+        panic!("expected an append, got {sent:?}");
+    };
+    assert_eq!(meta_of(rows, "ema"), close.derived(), "the appended rows");
 }

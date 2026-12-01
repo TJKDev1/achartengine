@@ -7,8 +7,8 @@ use std::path::Path;
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::{CallResult, Request, Response, Settings};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, StrValues,
-    Timestamp, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
+    LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -202,7 +202,8 @@ fn closes(values: &[f64]) -> Result<Dataset, Box<dyn std::error::Error>> {
     )?)
 }
 
-/// Three rows with a column of each type, two of them with a missing value.
+/// Three rows with a column of each type, two of them with a missing value and two with
+/// metadata.
 fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
     let symbols = StrValues::from_strs(["BTC", "ETH", "BTC"]).ok_or("too many strs")?;
     Ok(Dataset::new(
@@ -211,12 +212,26 @@ fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
                 "time",
                 ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(3)]),
             ),
-            Column::new("close", ColumnValues::F64(vec![1.5, -0.0, f64::INFINITY])),
+            Column::new("close", ColumnValues::F64(vec![1.5, -0.0, f64::INFINITY])).with_meta(
+                ColumnMeta {
+                    precision: Precision::Step(0.5),
+                    unit: Unit::Label(String::from("USD")),
+                    licence: Licence {
+                        export: LicenceRule::Allowed,
+                        redistribute: LicenceRule::Forbidden,
+                    },
+                },
+            ),
             Column::with_validity(
                 "volume",
                 ColumnValues::I64(vec![10, 0, -1]),
                 Validity::from_bools([true, false, true]),
-            ),
+            )
+            .with_meta(ColumnMeta {
+                precision: Precision::Decimals(1),
+                unit: Unit::Percent,
+                licence: Licence::default(),
+            }),
             Column::with_validity(
                 "symbol",
                 ColumnValues::Str(symbols),

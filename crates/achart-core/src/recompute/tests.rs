@@ -4,6 +4,7 @@ use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::description::NodeDescription;
 use crate::graph::{Context, Graph, Input, Node, NodeError, NodeId, RunError};
+use crate::meta::LicenceRule;
 use crate::schema::{ColumnSpec, Schema};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -163,6 +164,28 @@ fn changes_between_resets_when_the_columns_differ() {
         changes_between(Some(&renamed), &new),
         vec![Change::Reset(new)],
         "a column was renamed"
+    );
+}
+
+#[test]
+fn changes_between_resets_when_the_metadata_changes() {
+    let old = bars(&[(1, 1.0), (2, 2.0)]);
+    let licensed = Dataset::new(
+        old.columns()
+            .iter()
+            .cloned()
+            .map(|mut column| {
+                column.meta.licence.redistribute = LicenceRule::Forbidden;
+                column
+            })
+            .collect(),
+        Some("t"),
+    )
+    .unwrap();
+    assert_eq!(
+        changes_between(Some(&old), &licensed),
+        vec![Change::Reset(licensed.clone())],
+        "the same rows, now forbidding redistribution"
     );
 }
 

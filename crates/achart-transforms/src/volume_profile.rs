@@ -1,7 +1,8 @@
 //! The volume profile, written in the [`Recompute`] style.
 
 use achart_core::{
-    Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, NodeError, Recompute, Schema,
+    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, NodeError,
+    Recompute, Schema,
 };
 use alloc::format;
 use alloc::vec;
@@ -19,7 +20,9 @@ use crate::f64_column::F64Column;
 /// The input needs a time key and `f64` columns `high`, `low` and `volume`. The output is keyed
 /// by price instead of time: `low` is where a row starts, `high` where it ends, and `volume` is
 /// the volume traded in it. The rows run from the lowest low to the highest high, evenly
-/// spaced, with a volume of 0 where no bar reached.
+/// spaced, with a volume of 0 where no bar reached. Each column has the metadata of the input
+/// column's [`derived`](achart_core::ColumnMeta::derived) values, since row edges fall between
+/// ticks and a bar's volume is split.
 ///
 /// Bars it can't place are left out, so one bad bar from a feed doesn't stop the profile: a
 /// missing, NaN or infinite price or volume, a negative volume, a high below the low, or a price
@@ -133,16 +136,24 @@ impl VolumeProfile {
     }
 
     /// The output dataset: one row per entry of `volumes`, the first being row `first`.
-    fn output(&self, first: i64, volumes: Vec<f64>) -> Result<Dataset, NodeError> {
+    ///
+    /// `meta` holds the metadata of `low`, `high` and `volume`, in that order.
+    fn output(
+        &self,
+        first: i64,
+        volumes: Vec<f64>,
+        meta: [ColumnMeta; 3],
+    ) -> Result<Dataset, NodeError> {
+        let [low_meta, high_meta, volume_meta] = meta;
         // The names and order must match `COLUMNS`, and the first is the key.
         let rows = (first..).take(volumes.len());
         let lows = rows.clone().map(|row| self.row_start(row)).collect();
         let highs = rows.map(|row| self.row_start(row + 1)).collect();
         Dataset::new(
             vec![
-                Column::new("low", ColumnValues::F64(lows)),
-                Column::new("high", ColumnValues::F64(highs)),
-                Column::new("volume", ColumnValues::F64(volumes)),
+                Column::new("low", ColumnValues::F64(lows)).with_meta(low_meta),
+                Column::new("high", ColumnValues::F64(highs)).with_meta(high_meta),
+                Column::new("volume", ColumnValues::F64(volumes)).with_meta(volume_meta),
             ],
             Some("low"),
         )
@@ -184,6 +195,7 @@ impl Recompute for VolumeProfile {
         let lows = F64Column::read(input, "low")?;
         let highs = F64Column::read(input, "high")?;
         let volumes = F64Column::read(input, "volume")?;
+        let meta = [lows, highs, volumes].map(|column| column.meta().derived());
         let mut bars = Vec::new();
         for row in 0..input.row_count() {
             let (Some(low), Some(high), Some(volume)) =
@@ -197,7 +209,7 @@ impl Recompute for VolumeProfile {
         let first = bars.iter().map(|bar| bar.first).min();
         let last = bars.iter().map(|bar| bar.last).max();
         let (Some(first), Some(last)) = (first, last) else {
-            return Ok(vec![self.output(0, Vec::new())?]);
+            return Ok(vec![self.output(0, Vec::new(), meta)?]);
         };
         let rows_per_row = rows_per_row(first, last).ok_or_else(|| NodeError {
             message: format!("couldn't fit prices from row {first} to row {last} into rows"),
@@ -218,7 +230,7 @@ impl Recompute for VolumeProfile {
         }
         let (first, last) = (in_grown_rows(first), in_grown_rows(last));
         let row_volumes = grown.row_volumes(&bars, first, last)?;
-        Ok(vec![grown.output(first, row_volumes)?])
+        Ok(vec![grown.output(first, row_volumes, meta)?])
     }
 }
 

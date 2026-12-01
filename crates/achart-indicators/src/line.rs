@@ -5,7 +5,8 @@
 //! when they have no value for it (ADR 0015).
 
 use achart_core::{
-    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema, Timestamp, Validity,
+    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema,
+    Timestamp, Validity,
 };
 use alloc::format;
 use alloc::string::String;
@@ -62,7 +63,12 @@ pub(crate) struct F64Column<'a> {
     values: &'a [f64],
 }
 
-impl F64Column<'_> {
+impl<'a> F64Column<'a> {
+    /// The column's metadata.
+    pub(crate) fn meta(self) -> &'a ColumnMeta {
+        &self.column.meta
+    }
+
     /// Number of rows.
     pub(crate) fn len(self) -> usize {
         self.values.len()
@@ -76,7 +82,7 @@ impl F64Column<'_> {
 }
 
 /// A dataset of [`output_schema`] with the values in a column called `name`, missing where a
-/// value is `None`.
+/// value is `None`, and with `meta` as that column's metadata.
 ///
 /// A missing row stores 0 as its placeholder. NaN would make the output unequal to itself,
 /// because `==` on datasets compares placeholders too (ADR 0015) and NaN never equals NaN.
@@ -89,13 +95,15 @@ pub(crate) fn output(
     name: &str,
     times: &[Timestamp],
     values: &[Option<f64>],
+    meta: ColumnMeta,
 ) -> Result<Dataset, NodeError> {
     let placeholders = values.iter().map(|value| value.unwrap_or(0.0));
     let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Dataset::new(
         vec![
             Column::new("time", ColumnValues::Timestamp(times.to_vec())),
-            Column::with_validity(name, ColumnValues::F64(placeholders.collect()), validity),
+            Column::with_validity(name, ColumnValues::F64(placeholders.collect()), validity)
+                .with_meta(meta),
         ],
         Some("time"),
     )

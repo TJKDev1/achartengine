@@ -2,6 +2,7 @@
 
 use crate::column::{Column, ColumnType, ColumnValues};
 use crate::dataset::Dataset;
+use crate::meta::{ColumnMeta, LicenceRule, Precision, Unit};
 
 /// 64-bit FNV-1a, over bytes in a fixed little-endian layout.
 ///
@@ -60,21 +61,55 @@ impl StableHasher {
         }
     }
 
-    /// Writes a column's type tag, its validity bitmap if it has one, and its values.
+    /// Writes a column's type tag, its validity bitmap if it has one, its metadata if it isn't
+    /// the default, and its values.
     fn write_column(&mut self, column: &Column) {
         // A tag per type, so an i64 column and a timestamp column of the same numbers differ:
         // F64 0, I64 1, Timestamp 2, Str 3, Bool 4. A column with missing rows adds
-        // `WITH_VALIDITY` to its tag and writes its bitmap after it, so the fixed hashes of datasets
-        // without gaps hold.
-        let tag = type_tag(column.values.column_type());
-        match &column.validity {
-            Some(validity) => {
-                self.write_bytes(&[tag + WITH_VALIDITY]);
-                self.write_bytes(validity.as_bytes());
-            }
-            None => self.write_bytes(&[tag]),
+        // `WITH_VALIDITY` to its tag, and one with metadata adds `WITH_META`. The bitmap, then
+        // the metadata, follow the tag, so the fixed hashes of columns without either hold.
+        let mut tag = type_tag(column.values.column_type());
+        if column.validity.is_some() {
+            tag |= WITH_VALIDITY;
+        }
+        let has_meta = column.meta != ColumnMeta::default();
+        if has_meta {
+            tag |= WITH_META;
+        }
+        self.write_bytes(&[tag]);
+        if let Some(validity) = &column.validity {
+            self.write_bytes(validity.as_bytes());
+        }
+        if has_meta {
+            self.write_meta(&column.meta);
         }
         self.write_values(&column.values);
+    }
+
+    /// Precision: Auto 0, Decimals 1 then the byte, Step 2 then the float. Unit: None 0,
+    /// Percent 1, Label 2 then the string. Then one byte per licence rule, export first:
+    /// Allowed 0, Forbidden 1.
+    fn write_meta(&mut self, meta: &ColumnMeta) {
+        match meta.precision {
+            Precision::Auto => self.write_bytes(&[0]),
+            Precision::Decimals(decimals) => self.write_bytes(&[1, decimals]),
+            Precision::Step(step) => {
+                self.write_bytes(&[2]);
+                self.write_u64(canonical_bits(step));
+            }
+        }
+        match &meta.unit {
+            Unit::None => self.write_bytes(&[0]),
+            Unit::Percent => self.write_bytes(&[1]),
+            Unit::Label(label) => {
+                self.write_bytes(&[2]);
+                self.write_str(label);
+            }
+        }
+        self.write_bytes(&[
+            rule_byte(meta.licence.export),
+            rule_byte(meta.licence.redistribute),
+        ]);
     }
 
     fn write_values(&mut self, values: &ColumnValues) {
@@ -112,6 +147,16 @@ impl StableHasher {
 /// Added to a column's type tag when a validity bitmap follows it.
 const WITH_VALIDITY: u8 = 0x80;
 
+/// Added to a column's type tag when its metadata follows it.
+const WITH_META: u8 = 0x40;
+
+fn rule_byte(rule: LicenceRule) -> u8 {
+    match rule {
+        LicenceRule::Allowed => 0,
+        LicenceRule::Forbidden => 1,
+    }
+}
+
 fn type_tag(column_type: ColumnType) -> u8 {
     match column_type {
         ColumnType::F64 => 0,
@@ -138,7 +183,9 @@ mod tests {
     use super::StableHasher;
     use crate::column::{Column, ColumnValues, StrValues, Timestamp};
     use crate::dataset::Dataset;
+    use crate::meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
     use crate::validity::Validity;
+    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -200,6 +247,88 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hash(&bars), 0x0cac_6f25_47f1_bbe9, "bars");
+    }
+
+    #[test]
+    fn a_dataset_with_metadata_hashes_to_a_fixed_value() {
+        // Worked out with the script from the tests above, writing the metadata after the tag.
+        let mut close = Column::new("close", ColumnValues::F64(vec![2.5]));
+        close.meta = ColumnMeta {
+            precision: Precision::Step(0.25),
+            unit: Unit::Label(String::from("USD")),
+            licence: Licence {
+                export: LicenceRule::Allowed,
+                redistribute: LicenceRule::Forbidden,
+            },
+        };
+        let bars = Dataset::new(
+            vec![
+                Column::new("t", ColumnValues::Timestamp(vec![Timestamp(1)])),
+                close,
+            ],
+            Some("t"),
+        )
+        .unwrap();
+        assert_eq!(hash(&bars), 0xf79c_5e48_0417_51d6, "bars");
+    }
+
+    fn licensed(export: LicenceRule, redistribute: LicenceRule) -> ColumnMeta {
+        ColumnMeta {
+            licence: Licence {
+                export,
+                redistribute,
+            },
+            ..ColumnMeta::default()
+        }
+    }
+
+    #[test]
+    fn each_part_of_the_metadata_changes_the_hash() {
+        let column = |meta: ColumnMeta| {
+            let mut column = Column::new("a", ColumnValues::F64(vec![1.0]));
+            column.meta = meta;
+            hash(&Dataset::new(vec![column], None).unwrap())
+        };
+        let metas = [
+            ColumnMeta::default(),
+            ColumnMeta {
+                precision: Precision::Decimals(2),
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                precision: Precision::Decimals(3),
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                precision: Precision::Step(0.5),
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                precision: Precision::Step(0.25),
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                unit: Unit::Percent,
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                unit: Unit::Label(String::from("USD")),
+                ..ColumnMeta::default()
+            },
+            ColumnMeta {
+                unit: Unit::Label(String::from("EUR")),
+                ..ColumnMeta::default()
+            },
+            licensed(LicenceRule::Forbidden, LicenceRule::Allowed),
+            licensed(LicenceRule::Allowed, LicenceRule::Forbidden),
+            licensed(LicenceRule::Forbidden, LicenceRule::Forbidden),
+        ];
+        let hashes: Vec<u64> = metas.iter().cloned().map(column).collect();
+        for (i, a) in hashes.iter().enumerate() {
+            for (j, b) in hashes.iter().enumerate().skip(i + 1) {
+                assert_ne!(a, b, "{:?} and {:?}", metas.get(i), metas.get(j));
+            }
+        }
     }
 
     #[test]

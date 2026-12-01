@@ -13,7 +13,8 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 /// The input needs a time key and the `f64` column the average was created with. The output
 /// has `time` and `sma`, keyed by `time`, where `time` is the time of the window's last row.
 /// The first value is for the `period`-th input row, so the output has `period - 1` fewer rows
-/// than the input, and is empty while the input has fewer than `period` rows.
+/// than the input, and is empty while the input has fewer than `period` rows. The `sma` column
+/// has the metadata of the input column's [`derived`](achart_core::ColumnMeta::derived) values.
 ///
 /// A window with a missing row has no average, so its output row is missing. The `period` rows
 /// from a missing row on are missing, and the average starts again once a window is whole.
@@ -82,6 +83,7 @@ impl Recompute for Sma {
             });
         };
         let (times, values) = time_and_values(input, &self.column)?;
+        let meta = values.meta().derived();
         // Summing each window afresh costs `period` additions per row. A running sum would cost
         // two, but its rounding errors would build up over a long series.
         let values: Vec<Option<f64>> = (0..values.len()).map(|row| values.get(row)).collect();
@@ -91,7 +93,7 @@ impl Recompute for Sma {
             .map(|window| Some(window.iter().copied().sum::<Option<f64>>()? / self.divisor))
             .collect();
         let window_ends = times.get(self.period - 1..).unwrap_or_default();
-        Ok(vec![output("sma", window_ends, &averages)?])
+        Ok(vec![output("sma", window_ends, &averages, meta)?])
     }
 }
 

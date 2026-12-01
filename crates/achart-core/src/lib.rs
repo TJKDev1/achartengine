@@ -20,6 +20,7 @@ mod description;
 mod graph;
 mod hash;
 mod journal;
+mod meta;
 mod recompute;
 mod rng;
 mod schema;
@@ -34,6 +35,7 @@ pub use graph::{
     ReplaceError, ReplayError, RunError, UndoError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
+pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};

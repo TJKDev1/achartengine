@@ -6,6 +6,7 @@ use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::description::NodeDescription;
+use crate::meta::{ColumnMeta, Licence, LicenceRule};
 use crate::schema::{ColumnSpec, Schema};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -55,6 +56,8 @@ pub(super) struct RandomWalk {
     start: f64,
     draws: usize,
     fail_at: Vec<Timestamp>,
+    /// The licence of its `close` column.
+    licence: Licence,
     calls: Rc<Cell<usize>>,
 }
 
@@ -65,6 +68,7 @@ impl RandomWalk {
             start,
             draws: 1,
             fail_at: Vec::new(),
+            licence: Licence::default(),
             calls: Rc::default(),
         }
     }
@@ -97,11 +101,28 @@ impl Node for RandomWalk {
             step = context.rng().next_f64() - 0.5;
         }
         let close = self.last.unwrap_or(self.start) + step;
+        let meta = ColumnMeta {
+            licence: self.licence,
+            ..ColumnMeta::default()
+        };
+        let columns = bar(now, close)
+            .columns()
+            .iter()
+            .cloned()
+            .map(|column| {
+                if column.name == "close" {
+                    column.with_meta(meta.clone())
+                } else {
+                    column
+                }
+            })
+            .collect();
+        let bar = Dataset::new(columns, Some("t")).unwrap();
         // A real feed would send its history again on a reset; this one has only the new bar.
         let change = if context.starting_over() {
-            Change::Reset(bar(now, close))
+            Change::Reset(bar)
         } else {
-            Change::Append(bar(now, close))
+            Change::Append(bar)
         };
         self.last = Some(close);
         Ok(vec![vec![change]])
@@ -288,6 +309,35 @@ fn replays_give_the_same_outputs_without_calling_journaled_nodes() {
         replayed.journal(),
         recorded.journal(),
         "a replay records the same journal"
+    );
+}
+
+#[test]
+fn replays_give_the_same_licences() {
+    let mut walk = RandomWalk::new(100.0);
+    walk.licence = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let (mut recorded, source, jitter) = walk_and_jitter(7, walk.clone());
+    run(&mut recorded, source, 3);
+    let (replayed, _) = replay_all(&recorded, RandomWalk::new(100.0));
+    for (name, node) in [("walk", source), ("jitter", jitter)] {
+        assert_eq!(
+            replayed.licence(node.output(0)),
+            recorded.licence(node.output(0)),
+            "{name}'s output"
+        );
+        assert_eq!(
+            replayed.read_licence(node),
+            recorded.read_licence(node),
+            "{name}'s record"
+        );
+    }
+    assert_eq!(
+        replayed.licence(jitter.output(0)),
+        Some(walk.licence),
+        "the jitter's output, built without the walk's metadata"
     );
 }
 

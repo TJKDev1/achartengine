@@ -6,6 +6,7 @@ use core::fmt;
 use core::ops::Range;
 
 use crate::column::{Column, ColumnType, ColumnValues, StrEdit};
+use crate::meta::{Licence, Precision};
 use crate::schema::{ColumnSpec, Schema};
 use crate::validity::Validity;
 
@@ -39,15 +40,19 @@ impl Dataset {
     /// 1. two columns share a name,
     /// 2. the columns differ in length,
     /// 3. a column's validity bitmap has a different number of rows from its values,
-    /// 4. `key` names no column,
-    /// 5. the key is a string or bool column,
-    /// 6. the key has a missing value,
-    /// 7. an `f64` key contains NaN,
-    /// 8. the key is out of order.
+    /// 4. a column's precision doesn't fit its type: a timestamp, string or bool column has a
+    ///    precision other than [`Precision::Auto`], a [`Precision::Step`] isn't finite and
+    ///    above 0, or an `i64` column's step isn't a whole number,
+    /// 5. `key` names no column,
+    /// 6. the key is a string or bool column,
+    /// 7. the key has a missing value,
+    /// 8. an `f64` key contains NaN,
+    /// 9. the key is out of order.
     pub fn new(mut columns: Vec<Column>, key: Option<&str>) -> Result<Self, DatasetError> {
         check_unique_names(&columns)?;
         let row_count = check_equal_lengths(&columns)?;
         check_validity_lengths(&columns)?;
+        check_precisions(&columns)?;
         for column in &mut columns {
             drop_full_validity(column);
         }
@@ -84,6 +89,20 @@ impl Dataset {
     #[must_use]
     pub fn key(&self) -> Option<&Column> {
         self.columns.get(self.key?)
+    }
+
+    /// What the licences of the dataset's columns allow: each use is forbidden if any column
+    /// forbids it.
+    ///
+    /// For a graph's output, ask [`Graph::licence`](crate::Graph::licence), which also counts
+    /// the datasets that fed it.
+    #[must_use]
+    pub fn licence(&self) -> Licence {
+        self.columns
+            .iter()
+            .fold(Licence::default(), |licence, column| {
+                licence.and(column.meta.licence)
+            })
     }
 
     /// The names and types of the columns, and the type of the key.
@@ -128,16 +147,17 @@ impl Dataset {
 
     /// Replaces `rows` with the rows of `with`, which may have a different number of rows.
     ///
-    /// `with` must have the same columns in the same order, and the same key. The key has to
-    /// stay in order, so the new rows must fit between the rows on either side of `rows`. An
-    /// empty range inserts, and an empty `with` deletes.
+    /// `with` must have the same columns in the same order, with the same metadata (only a reset
+    /// changes it, DESIGN §5), and the same key. The key has to stay in order, so the new rows
+    /// must fit between the rows on either side of `rows`. An empty range inserts, and an empty
+    /// `with` deletes.
     ///
     /// # Errors
     ///
     /// The checks run in this order, and the first failure is returned:
     ///
     /// 1. `rows` ends before it starts or reaches past the last row,
-    /// 2. `with` has different columns or a different key,
+    /// 2. `with` has different columns, column metadata or a different key,
     /// 3. the key would be out of order,
     /// 4. a string column would pass `u32::MAX` distinct strings.
     ///
@@ -178,6 +198,7 @@ impl Dataset {
             .map(|column| {
                 let mut copy =
                     Column::new(column.name.clone(), column.values.copy_rows(rows.clone())?);
+                copy.meta = column.meta.clone();
                 if let Some(validity) = &column.validity {
                     copy.validity = Some(validity.copy_rows(rows.clone())?);
                     drop_full_validity(&mut copy);
@@ -209,7 +230,8 @@ impl Dataset {
             .unwrap_or(0)
     }
 
-    /// Whether both have the same column names and types, in the same order, and the same key.
+    /// Whether both have the same column names, types and metadata, in the same order, and the
+    /// same key.
     pub(crate) fn has_same_columns(&self, other: &Self) -> bool {
         self.key == other.key
             && self.columns.len() == other.columns.len()
@@ -220,6 +242,7 @@ impl Dataset {
                 .all(|(mine, theirs)| {
                     mine.name == theirs.name
                         && mine.values.column_type() == theirs.values.column_type()
+                        && mine.meta == theirs.meta
                 })
     }
 
@@ -307,6 +330,23 @@ pub enum DatasetError {
         /// The first row that is smaller than the row before it.
         row: usize,
     },
+    /// A column's [`Precision::Step`] is 0, negative, infinite or NaN.
+    InvalidStep {
+        /// The column.
+        column: String,
+    },
+    /// An `i64` column's [`Precision::Step`] isn't a whole number.
+    FractionalStep {
+        /// The column.
+        column: String,
+    },
+    /// A timestamp, string or bool column has a precision other than [`Precision::Auto`].
+    PrecisionOnNonNumber {
+        /// The column.
+        column: String,
+        /// Its type.
+        column_type: ColumnType,
+    },
     /// The `f64` key column contains NaN, which has no place in an order.
     KeyContainsNan {
         /// The key column.
@@ -335,6 +375,25 @@ impl fmt::Display for DatasetError {
             } => write!(
                 f,
                 "column `{column}` has {expected} values, but its validity bitmap has {found} rows"
+            ),
+            Self::InvalidStep { column } => {
+                write!(
+                    f,
+                    "column `{column}` has a step that isn't finite and above 0"
+                )
+            }
+            Self::FractionalStep { column } => {
+                write!(
+                    f,
+                    "i64 column `{column}` has a step that isn't a whole number"
+                )
+            }
+            Self::PrecisionOnNonNumber {
+                column,
+                column_type,
+            } => write!(
+                f,
+                "column `{column}` has type {column_type:?}, which takes no precision"
             ),
             Self::KeyNotFound { column } => write!(f, "no column named `{column}` for the key"),
             Self::KeyTypeNotSortable {
@@ -369,7 +428,8 @@ pub enum EditError {
         /// Number of rows in the dataset.
         row_count: usize,
     },
-    /// The new rows have different columns, column types or key from the dataset.
+    /// The new rows have different columns, column types, column metadata or key from the
+    /// dataset.
     ColumnsDiffer,
     /// The new rows don't fit between their neighbours, so the key would be out of order.
     KeyNotSorted {
@@ -561,6 +621,39 @@ fn check_validity_lengths(columns: &[Column]) -> Result<(), DatasetError> {
                 column: column.name.clone(),
                 expected: column.values.len(),
                 found: validity.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Checks that each column's precision fits its type: numbers only, a step finite and above 0,
+/// and a whole step for `i64` values, which can't fall between whole numbers.
+fn check_precisions(columns: &[Column]) -> Result<(), DatasetError> {
+    for column in columns {
+        let column_type = column.values.column_type();
+        let is_number = match column_type {
+            ColumnType::F64 | ColumnType::I64 => true,
+            ColumnType::Timestamp | ColumnType::Str | ColumnType::Bool => false,
+        };
+        let step = match column.meta.precision {
+            Precision::Decimals(_) | Precision::Step(_) if !is_number => {
+                return Err(DatasetError::PrecisionOnNonNumber {
+                    column: column.name.clone(),
+                    column_type,
+                });
+            }
+            Precision::Auto | Precision::Decimals(_) => continue,
+            Precision::Step(step) => step,
+        };
+        if !(step.is_finite() && step > 0.0) {
+            return Err(DatasetError::InvalidStep {
+                column: column.name.clone(),
+            });
+        }
+        if column_type == ColumnType::I64 && step % 1.0 != 0.0 {
+            return Err(DatasetError::FractionalStep {
+                column: column.name.clone(),
             });
         }
     }
@@ -926,3 +1019,6 @@ mod edit_tests;
 
 #[cfg(test)]
 mod validity_tests;
+
+#[cfg(test)]
+mod meta_tests;
