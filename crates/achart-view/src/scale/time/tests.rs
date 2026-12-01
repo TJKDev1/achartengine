@@ -1,8 +1,13 @@
-use super::{SECOND, TimeLabel, TimeScale, TimeStep, fixed_ticks, month_ticks};
+use super::{
+    SECOND, TimeLabel, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start,
+    month_ticks,
+};
 use crate::scale::{ScaleError, Span, Tick};
+use crate::zone::{OffsetChange, ZoneOffsets};
 use achart_core::Timestamp;
 use achart_core::calendar::{Date, NANOS_PER_DAY, days_from_date};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// The time at `hour:minute` UTC on a date.
@@ -11,14 +16,28 @@ fn at(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> Timestamp {
     Timestamp(days * NANOS_PER_DAY + (hour * 60 + minute) * 60_000_000_000)
 }
 
-fn ticks(start: Timestamp, end: Timestamp, target: usize) -> Vec<Tick<Timestamp>> {
+fn zoned_ticks(
+    start: Timestamp,
+    end: Timestamp,
+    target: usize,
+    zone: &ZoneOffsets,
+) -> Vec<Tick<Timestamp>> {
     let scale = TimeScale::new(start, end, Span::new(0.0, 1000.0)).unwrap();
-    scale.ticks(target)
+    scale.ticks(target, zone)
 }
 
 /// The times of the ticks from `start` to `end`.
 fn tick_times(start: Timestamp, end: Timestamp, target: usize) -> Vec<Timestamp> {
-    ticks(start, end, target)
+    zoned_times(start, end, target, &ZoneOffsets::UTC)
+}
+
+fn zoned_times(
+    start: Timestamp,
+    end: Timestamp,
+    target: usize,
+    zone: &ZoneOffsets,
+) -> Vec<Timestamp> {
+    zoned_ticks(start, end, target, zone)
         .into_iter()
         .map(|tick| tick.value)
         .collect()
@@ -26,16 +45,22 @@ fn tick_times(start: Timestamp, end: Timestamp, target: usize) -> Vec<Timestamp>
 
 /// The labels of the ticks from `start` to `end`, joined by spaces.
 fn tick_labels(start: Timestamp, end: Timestamp, target: usize) -> String {
-    let labels: Vec<String> = ticks(start, end, target)
+    zoned_labels(start, end, target, &ZoneOffsets::UTC)
+}
+
+fn zoned_labels(start: Timestamp, end: Timestamp, target: usize, zone: &ZoneOffsets) -> String {
+    let labels: Vec<String> = zoned_ticks(start, end, target, zone)
         .into_iter()
         .map(|tick| tick.label)
         .collect();
     labels.join(" ")
 }
 
-fn fixed_nanos(min_step: i128) -> Option<i64> {
+/// The length of the step for `min_step`, or `None` for months and years.
+fn step_nanos(min_step: i128) -> Option<i64> {
     match TimeStep::at_least(min_step) {
-        TimeStep::Fixed { nanos, .. } => Some(nanos),
+        TimeStep::Clock { nanos, .. } => Some(nanos),
+        TimeStep::Days { every, .. } => Some(every * NANOS_PER_DAY),
         TimeStep::Months { .. } => None,
     }
 }
@@ -300,18 +325,18 @@ fn fixed_steps_grow_through_the_table() {
     for pair in steps.windows(2) {
         let [step, next] = [pair[0], pair[1]];
         assert_eq!(
-            fixed_nanos(i128::from(step)),
+            step_nanos(i128::from(step)),
             Some(step),
             "exactly {step} ns"
         );
         assert_eq!(
-            fixed_nanos(i128::from(step) + 1),
+            step_nanos(i128::from(step) + 1),
             Some(next),
             "just over {step} ns"
         );
     }
     assert_eq!(
-        fixed_nanos(i128::from(604_800 * SECOND) + 1),
+        step_nanos(i128::from(604_800 * SECOND) + 1),
         None,
         "past a week come months"
     );
@@ -347,8 +372,324 @@ fn tick_lists_stop_at_the_limit() {
     );
     let (min, max) = (at(2026, 1, 1, 0, 0), at(2026, 12, 1, 0, 0));
     assert_eq!(
-        month_ticks(min, max, 1, 2),
+        month_ticks(min, max, &ZoneOffsets::UTC, 1, 2),
         [at(2026, 1, 1, 0, 0), at(2026, 2, 1, 0, 0)],
         "months"
+    );
+}
+const HOUR: i64 = 3600 * SECOND;
+
+/// A zone at `initial` seconds from UTC that changes to `offset_seconds` at `at`.
+fn zone_changing(initial: i32, at: Timestamp, offset_seconds: i32) -> ZoneOffsets {
+    ZoneOffsets::new(initial, vec![OffsetChange { at, offset_seconds }]).unwrap()
+}
+
+/// New York in 2026: UTC-5, UTC-4 from 8 March, and UTC-5 again from 1 November.
+fn new_york_2026() -> ZoneOffsets {
+    let changes = vec![
+        OffsetChange {
+            at: at(2026, 3, 8, 7, 0),
+            offset_seconds: -4 * 3600,
+        },
+        OffsetChange {
+            at: at(2026, 11, 1, 6, 0),
+            offset_seconds: -5 * 3600,
+        },
+    ];
+    ZoneOffsets::new(-5 * 3600, changes).unwrap()
+}
+
+/// The same time a day earlier, for dates whose midnight is before the first `Timestamp`.
+fn day_before(time: Timestamp) -> Timestamp {
+    Timestamp(time.0 - NANOS_PER_DAY)
+}
+
+#[test]
+fn hour_ticks_skip_the_hour_clocks_skip_and_repeat_the_hour_they_repeat() {
+    let zone = new_york_2026();
+    let (start, end) = (at(2026, 3, 8, 5, 0), at(2026, 3, 8, 9, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &zone),
+        "00:00 01:00 03:00 04:00 05:00",
+        "spring forward"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &zone),
+        [5, 6, 7, 8, 9].map(|hour| at(2026, 3, 8, hour, 0)),
+        "spring forward, hourly in UTC"
+    );
+    let (start, end) = (at(2026, 11, 1, 4, 0), at(2026, 11, 1, 8, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &zone),
+        "00:00 01:00 01:00 02:00 03:00",
+        "fall back"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &zone),
+        [4, 5, 6, 7, 8].map(|hour| at(2026, 11, 1, hour, 0)),
+        "fall back, hourly in UTC"
+    );
+}
+
+#[test]
+fn day_ticks_fall_on_local_midnights_across_daylight_saving() {
+    let zone = new_york_2026();
+    let (start, end) = (at(2026, 3, 5, 5, 0), at(2026, 3, 11, 4, 0));
+    assert_eq!(
+        zoned_labels(start, end, 6, &zone),
+        "2026-03-05 2026-03-06 2026-03-07 2026-03-08 2026-03-09 2026-03-10 2026-03-11",
+        "spring forward labels"
+    );
+    assert_eq!(
+        zoned_times(start, end, 6, &zone),
+        [
+            at(2026, 3, 5, 5, 0),
+            at(2026, 3, 6, 5, 0),
+            at(2026, 3, 7, 5, 0),
+            at(2026, 3, 8, 5, 0),
+            // The 8th is 23 hours long.
+            at(2026, 3, 9, 4, 0),
+            at(2026, 3, 10, 4, 0),
+            at(2026, 3, 11, 4, 0),
+        ],
+        "spring forward"
+    );
+    assert_eq!(
+        zoned_times(at(2026, 10, 30, 4, 0), at(2026, 11, 3, 5, 0), 5, &zone),
+        [
+            at(2026, 10, 30, 4, 0),
+            at(2026, 10, 31, 4, 0),
+            at(2026, 11, 1, 4, 0),
+            // The 1st is 25 hours long.
+            at(2026, 11, 2, 5, 0),
+            at(2026, 11, 3, 5, 0),
+        ],
+        "fall back"
+    );
+}
+
+#[test]
+fn month_ticks_fall_on_local_firsts_across_several_changes() {
+    let zone = new_york_2026();
+    let (start, end) = (at(2026, 1, 1, 5, 0), at(2026, 12, 31, 5, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &zone),
+        "2026-01 2026-04 2026-07 2026-10",
+        "labels"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &zone),
+        [
+            at(2026, 1, 1, 5, 0),
+            at(2026, 4, 1, 4, 0),
+            at(2026, 7, 1, 4, 0),
+            at(2026, 10, 1, 4, 0),
+        ],
+        "times"
+    );
+    let tokyo = ZoneOffsets::fixed(9 * 3600).unwrap();
+    assert_eq!(
+        zoned_times(at(2000, 6, 1, 0, 0), at(2026, 6, 1, 0, 0), 6, &tokyo).first(),
+        Some(&at(2004, 12, 31, 15, 0)),
+        "years start at local midnight"
+    );
+}
+
+#[test]
+fn a_skipped_midnight_ticks_where_the_day_starts() {
+    // Clocks jump from 2026-09-05 24:00 to 2026-09-06 01:00, as Chile's do in September.
+    let zone = zone_changing(-4 * 3600, at(2026, 9, 6, 4, 0), -3 * 3600);
+    let (start, end) = (at(2026, 9, 4, 4, 0), at(2026, 9, 8, 3, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &zone),
+        "2026-09-04 2026-09-05 2026-09-06 2026-09-07 2026-09-08",
+        "labels"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &zone),
+        [
+            at(2026, 9, 4, 4, 0),
+            at(2026, 9, 5, 4, 0),
+            // 01:00 local, the first instant of the 6th.
+            at(2026, 9, 6, 4, 0),
+            at(2026, 9, 7, 3, 0),
+            at(2026, 9, 8, 3, 0),
+        ],
+        "times"
+    );
+}
+
+#[test]
+fn a_repeated_midnight_ticks_the_first_time() {
+    // Clocks go back from 01:00 to 00:00 on 2026-04-05, so midnight happens twice.
+    let zone = zone_changing(-3 * 3600, at(2026, 4, 5, 4, 0), -4 * 3600);
+    assert_eq!(
+        zoned_times(at(2026, 4, 4, 3, 0), at(2026, 4, 6, 4, 0), 3, &zone),
+        [
+            at(2026, 4, 4, 3, 0),
+            at(2026, 4, 5, 3, 0),
+            at(2026, 4, 6, 4, 0)
+        ],
+        "times"
+    );
+}
+
+#[test]
+fn a_day_that_clocks_skip_shares_the_next_days_tick() {
+    // Samoa moved from UTC-10 to UTC+14 after 2011-12-29, so its clocks never showed the 30th.
+    let zone = zone_changing(-10 * 3600, at(2011, 12, 30, 10, 0), 14 * 3600);
+    let (start, end) = (at(2011, 12, 28, 10, 0), at(2011, 12, 31, 10, 0));
+    assert_eq!(
+        zoned_labels(start, end, 3, &zone),
+        "2011-12-28 2011-12-29 2011-12-31 2012-01-01",
+        "labels"
+    );
+    assert_eq!(
+        zoned_times(start, end, 3, &zone),
+        [28, 29, 30, 31].map(|day| at(2011, 12, day, 10, 0)),
+        "times"
+    );
+}
+
+#[test]
+fn offsets_that_are_not_whole_hours() {
+    let kathmandu = ZoneOffsets::fixed(5 * 3600 + 45 * 60).unwrap();
+    let (start, end) = (at(2026, 3, 15, 0, 0), at(2026, 3, 15, 4, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &kathmandu),
+        "06:00 07:00 08:00 09:00",
+        "UTC+05:45 hours"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &kathmandu),
+        [0, 1, 2, 3].map(|hour| at(2026, 3, 15, hour, 15)),
+        "UTC+05:45 hours in UTC"
+    );
+    let newfoundland = ZoneOffsets::fixed(-(3 * 3600 + 30 * 60)).unwrap();
+    let (start, end) = (at(2026, 3, 1, 0, 0), at(2026, 3, 5, 0, 0));
+    assert_eq!(
+        zoned_labels(start, end, 4, &newfoundland),
+        "2026-03-01 2026-03-02 2026-03-03 2026-03-04",
+        "UTC-03:30 days"
+    );
+    assert_eq!(
+        zoned_times(start, end, 4, &newfoundland),
+        [1, 2, 3, 4].map(|day| at(2026, 3, day, 3, 30)),
+        "UTC-03:30 days in UTC"
+    );
+    // 2026-11-01 is a Sunday. The 30th starts at 03:30 UTC, after the end.
+    let (start, end) = (at(2026, 11, 1, 0, 0), at(2026, 11, 30, 0, 0));
+    assert_eq!(
+        zoned_labels(start, end, 5, &newfoundland),
+        "2026-11-02 2026-11-09 2026-11-16 2026-11-23",
+        "UTC-03:30 weeks"
+    );
+    assert_eq!(
+        zoned_times(start, end, 5, &newfoundland).first(),
+        Some(&at(2026, 11, 2, 3, 30)),
+        "UTC-03:30 Monday in UTC"
+    );
+}
+
+#[test]
+fn zoned_ticks_reach_the_ends_of_the_timestamp_range() {
+    let east = ZoneOffsets::fixed(14 * 3600).unwrap();
+    let west = ZoneOffsets::fixed(-12 * 3600).unwrap();
+    let (first, last) = (Timestamp(i64::MIN), Timestamp(i64::MAX));
+    assert_eq!(
+        zoned_labels(first, last, 5, &east),
+        "1800 2000 2200",
+        "every 200 years"
+    );
+    assert_eq!(
+        zoned_times(first, last, 5, &east).first(),
+        Some(&at(1799, 12, 31, 10, 0)),
+        "first year in UTC+14"
+    );
+    // The first timestamp is 1677-09-21 00:12 UTC, 14:12 in UTC+14.
+    let three_days = Timestamp(i64::MIN + 3 * NANOS_PER_DAY);
+    assert_eq!(
+        zoned_labels(first, three_days, 3, &east),
+        "1677-09-22 1677-09-23 1677-09-24",
+        "days after the first timestamp"
+    );
+    assert_eq!(
+        zoned_times(first, three_days, 3, &east),
+        [
+            day_before(at(1677, 9, 22, 10, 0)),
+            at(1677, 9, 22, 10, 0),
+            at(1677, 9, 23, 10, 0)
+        ],
+        "days after the first timestamp in UTC"
+    );
+    // The last timestamp is 2262-04-11 23:47 UTC, 11:47 in UTC-12.
+    let three_days_before = Timestamp(i64::MAX - 3 * NANOS_PER_DAY);
+    assert_eq!(
+        zoned_times(three_days_before, last, 3, &west),
+        [9, 10, 11].map(|day| at(2262, 4, day, 12, 0)),
+        "days before the last timestamp"
+    );
+    let newfoundland = ZoneOffsets::fixed(-(3 * 3600 + 30 * 60)).unwrap();
+    let three_hours = Timestamp(i64::MIN + 3 * HOUR);
+    assert_eq!(
+        zoned_labels(first, three_hours, 3, &newfoundland),
+        "21:00 22:00 23:00",
+        "hours after the first timestamp"
+    );
+    assert_eq!(
+        zoned_times(first, three_hours, 3, &newfoundland).first(),
+        Some(&day_before(at(1677, 9, 22, 0, 30))),
+        "first hour in UTC"
+    );
+    assert_eq!(
+        zoned_times(Timestamp(i64::MAX - 10), last, 1, &east),
+        [Timestamp(9_223_372_036_854_775_800)],
+        "the next 10 ns step is past the last timestamp"
+    );
+}
+
+#[test]
+fn clock_ticks_stop_at_the_limit_across_offset_changes() {
+    let zone = new_york_2026();
+    let (min, max) = (at(2026, 3, 8, 5, 0), at(2026, 3, 8, 9, 0));
+    assert_eq!(
+        clock_ticks(min, max, HOUR, &zone, 3),
+        [5, 6, 7].map(|hour| at(2026, 3, 8, hour, 0)),
+        "two ticks before the change and one after"
+    );
+}
+
+#[test]
+fn months_count_from_january_of_year_0() {
+    let cases = [
+        (0, 1, 0),
+        (0, 12, 11),
+        (1, 1, 12),
+        (2026, 3, 24_314),
+        (-1, 12, -1),
+    ];
+    for (year, month, number) in cases {
+        let date = Date {
+            year,
+            month,
+            day: 1,
+        };
+        assert_eq!(month_of(date), number, "number of {year}-{month}");
+        assert_eq!(
+            month_start(number),
+            days_from_date(date),
+            "start of month {number}"
+        );
+    }
+}
+
+#[test]
+fn the_last_day_can_start_on_the_utc_day_before() {
+    // In UTC+14 each local day starts at 10:00 UTC the day before.
+    let east = ZoneOffsets::fixed(14 * 3600).unwrap();
+    assert_eq!(
+        zoned_times(at(2026, 3, 1, 10, 0), at(2026, 3, 3, 10, 0), 2, &east),
+        [1, 2, 3].map(|day| at(2026, 3, day, 10, 0)),
+        "the 4th starts on the 3rd in UTC"
     );
 }

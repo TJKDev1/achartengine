@@ -69,6 +69,30 @@ impl core::marker::Unpin for achart_view::YRange
 impl core::marker::UnsafeUnpin for achart_view::YRange
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::YRange
 impl core::panic::unwind_safe::UnwindSafe for achart_view::YRange
+pub enum achart_view::ZoneError
+pub achart_view::ZoneError::ChangesOutOfOrder
+pub achart_view::ZoneError::OffsetOutOfRange
+impl core::clone::Clone for achart_view::ZoneError
+pub fn achart_view::ZoneError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ZoneError
+impl core::cmp::PartialEq for achart_view::ZoneError
+pub fn achart_view::ZoneError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::ZoneError
+impl core::fmt::Debug for achart_view::ZoneError
+pub fn achart_view::ZoneError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::ZoneError
+pub fn achart_view::ZoneError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ZoneError
+impl core::marker::StructuralPartialEq for achart_view::ZoneError
+impl core::marker::Forget for achart_view::ZoneError
+impl core::marker::Freeze for achart_view::ZoneError
+impl core::marker::Move for achart_view::ZoneError
+impl core::marker::Send for achart_view::ZoneError
+impl core::marker::Sync for achart_view::ZoneError
+impl core::marker::Unpin for achart_view::ZoneError
+impl core::marker::UnsafeUnpin for achart_view::ZoneError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneError
 pub struct achart_view::BandScale
 impl achart_view::BandScale
 pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
@@ -146,6 +170,27 @@ impl core::marker::Unpin for achart_view::LogScale
 impl core::marker::UnsafeUnpin for achart_view::LogScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LogScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::LogScale
+pub struct achart_view::OffsetChange
+pub achart_view::OffsetChange::at: achart_core::column::Timestamp
+pub achart_view::OffsetChange::offset_seconds: i32
+impl core::clone::Clone for achart_view::OffsetChange
+pub fn achart_view::OffsetChange::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::OffsetChange
+impl core::cmp::PartialEq for achart_view::OffsetChange
+pub fn achart_view::OffsetChange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::OffsetChange
+pub fn achart_view::OffsetChange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::OffsetChange
+impl core::marker::StructuralPartialEq for achart_view::OffsetChange
+impl core::marker::Forget for achart_view::OffsetChange
+impl core::marker::Freeze for achart_view::OffsetChange
+impl core::marker::Move for achart_view::OffsetChange
+impl core::marker::Send for achart_view::OffsetChange
+impl core::marker::Sync for achart_view::OffsetChange
+impl core::marker::Unpin for achart_view::OffsetChange
+impl core::marker::UnsafeUnpin for achart_view::OffsetChange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::OffsetChange
+impl core::panic::unwind_safe::UnwindSafe for achart_view::OffsetChange
 pub struct achart_view::Span
 pub achart_view::Span::end: f64
 pub achart_view::Span::start: f64
@@ -196,7 +241,7 @@ pub fn achart_view::TimeScale::new(achart_core::column::Timestamp, achart_core::
 pub fn achart_view::TimeScale::pixel_of(&self, achart_core::column::Timestamp) -> f64
 pub const fn achart_view::TimeScale::pixels(&self) -> achart_view::Span
 pub const fn achart_view::TimeScale::start(&self) -> achart_core::column::Timestamp
-pub fn achart_view::TimeScale::ticks(&self, usize) -> alloc::vec::Vec<achart_view::Tick<achart_core::column::Timestamp>>
+pub fn achart_view::TimeScale::ticks(&self, usize, &achart_view::ZoneOffsets) -> alloc::vec::Vec<achart_view::Tick<achart_core::column::Timestamp>>
 pub fn achart_view::TimeScale::time_at(&self, f64) -> achart_core::column::Timestamp
 impl core::clone::Clone for achart_view::TimeScale
 pub fn achart_view::TimeScale::clone(&self) -> Self
@@ -243,4 +288,29 @@ impl core::marker::Unpin for achart_view::Viewport
 impl core::marker::UnsafeUnpin for achart_view::Viewport
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Viewport
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Viewport
+pub struct achart_view::ZoneOffsets
+impl achart_view::ZoneOffsets
+pub const achart_view::ZoneOffsets::UTC: Self
+pub fn achart_view::ZoneOffsets::changes(&self) -> &[achart_view::OffsetChange]
+pub fn achart_view::ZoneOffsets::fixed(i32) -> core::result::Result<Self, achart_view::ZoneError>
+pub const fn achart_view::ZoneOffsets::initial_offset_seconds(&self) -> i32
+pub fn achart_view::ZoneOffsets::new(i32, alloc::vec::Vec<achart_view::OffsetChange>) -> core::result::Result<Self, achart_view::ZoneError>
+pub fn achart_view::ZoneOffsets::offset_seconds_at(&self, achart_core::column::Timestamp) -> i32
+impl core::clone::Clone for achart_view::ZoneOffsets
+pub fn achart_view::ZoneOffsets::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ZoneOffsets
+impl core::cmp::PartialEq for achart_view::ZoneOffsets
+pub fn achart_view::ZoneOffsets::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::ZoneOffsets
+pub fn achart_view::ZoneOffsets::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::ZoneOffsets
+impl core::marker::Forget for achart_view::ZoneOffsets
+impl core::marker::Freeze for achart_view::ZoneOffsets
+impl core::marker::Move for achart_view::ZoneOffsets
+impl core::marker::Send for achart_view::ZoneOffsets
+impl core::marker::Sync for achart_view::ZoneOffsets
+impl core::marker::Unpin for achart_view::ZoneOffsets
+impl core::marker::UnsafeUnpin for achart_view::ZoneOffsets
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneOffsets
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneOffsets
 pub const achart_view::VERSION: &str

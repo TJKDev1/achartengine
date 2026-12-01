@@ -2,7 +2,8 @@
 //!
 //! Every scale maps a domain of values onto a [`Span`] of pixels, and inverts the mapping for
 //! hit-testing. Its `ticks` method picks round values inside the domain, with a label for each.
-//! Time ticks and their labels are in UTC for now (#78).
+//! Time ticks fall on round local times in a display zone, [`ZoneOffsets`](crate::ZoneOffsets),
+//! and their labels show local time.
 
 use alloc::string::String;
 use core::fmt;
