@@ -26,8 +26,10 @@ pub fn pixel_columns<'a>(
 ) -> PixelColumns<'a> {
     let (column_nanos, width) = column_size(x);
     PixelColumns {
-        times,
-        rows: rows.start..rows.end.min(times.len()),
+        rest: times
+            .get(rows.start..rows.end.min(times.len()))
+            .unwrap_or_default(),
+        first_row: rows.start,
         column_nanos,
         width,
     }
@@ -36,9 +38,10 @@ pub fn pixel_columns<'a>(
 /// The groups of rows [`pixel_columns`] makes: one range of rows per pixel column that has any.
 #[derive(Clone, Debug)]
 pub struct PixelColumns<'a> {
-    times: &'a [Timestamp],
-    // Invariant: `rows.end` is at most `times.len()`.
-    rows: Range<usize>,
+    // The times of the rows not yet grouped.
+    rest: &'a [Timestamp],
+    // The row number of `rest`'s first time.
+    first_row: usize,
     // Invariant: at least 1.
     column_nanos: i128,
     // Invariant: not negative.
@@ -58,16 +61,21 @@ impl Iterator for PixelColumns<'_> {
     type Item = Range<usize>;
 
     fn next(&mut self) -> Option<Range<usize>> {
-        let start = self.rows.start;
-        let rest = self.times.get(start..self.rows.end)?;
-        let first = i128::from(rest.first()?.0);
+        let first = i128::from(self.rest.first()?.0);
         // Searching for the column's end instead of testing each row keeps the cost per column
         // instead of per row: a million rows in 2,000 columns take 2,000 searches.
         let column = first.div_euclid(self.column_nanos);
         let next_column = column.saturating_add(1).saturating_mul(self.column_nanos);
-        let end = start + rest.partition_point(|time| i128::from(time.0) < next_column);
-        self.rows.start = end;
-        Some(start..end)
+        // A column holds at least its first row. Moving on through `rest` by slicing, not by
+        // adding to a row number, means the loop always ends.
+        let len = self
+            .rest
+            .partition_point(|time| i128::from(time.0) < next_column)
+            .max(1);
+        self.rest = self.rest.get(len..).unwrap_or_default();
+        let start = self.first_row;
+        self.first_row = start.saturating_add(len);
+        Some(start..self.first_row)
     }
 }
 
