@@ -33,7 +33,7 @@ mod history;
 mod run;
 mod wiring;
 
-pub use error::{ConnectError, ReplaceError, ReplayError, RunError, UndoError};
+pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
 use wiring::{Built, Ports, Signature};
@@ -343,6 +343,43 @@ impl Graph {
         Ok(())
     }
 
+    /// Builds `node` and every node downstream of it again from their descriptions with
+    /// `factory`, and puts each in its own place with its connections.
+    ///
+    /// Each restarted node starts over as after [`replace`](Self::replace): it updates in the
+    /// next step with a reset on every input, its random numbers start again from its seed,
+    /// and its outputs have no dataset until it sends a reset. Its
+    /// [`read_licence`](Self::read_licence) record starts again from the default too, since
+    /// the node holds no rows read before (ADR 0016). So after a chain switches from a
+    /// licensed feed to a free one, restarting the feed's consumer relaxes the chain. Nodes
+    /// outside the restarted set keep their records.
+    ///
+    /// The journal records it as one edit, and a replay restarts the same nodes from the
+    /// descriptions its graph holds. An [undo](Self::undo) takes it back as one step, by
+    /// restarting the same nodes again: what they held before can't come back.
+    ///
+    /// # Errors
+    ///
+    /// There is no such node, the factory fails for one of the descriptions, or it builds a
+    /// node with other ports than the one it stands for. Every node is built and checked
+    /// before any is put in place, so the graph is then left unchanged.
+    pub fn restart(
+        &mut self,
+        node: NodeId,
+        factory: &mut dyn NodeFactory,
+    ) -> Result<(), RestartError> {
+        let Some(set) = self.restart_set(node) else {
+            return Err(RestartError::NoSuchNode { node });
+        };
+        let mut build = |description: &NodeDescription| {
+            let new = factory.build(description)?;
+            Ok(Built::new(new, description.clone()))
+        };
+        let rebuilt = build_restart(&set, &mut build)?;
+        self.restart_with(node, set, rebuilt);
+        Ok(())
+    }
+
     /// Takes `node` out of the graph, with its connections. Returns `false` if there is no
     /// such node.
     ///
@@ -461,6 +498,67 @@ impl Graph {
             HostEdit::Restore { node, description },
             vec![InverseEdit::Remove { node }],
         );
+    }
+
+    /// Puts `built`, one node per entry of `set`, in place of the nodes `set` lists, for
+    /// [`restart`](Self::restart) and for an undo or a replay of one. `node` is the node the
+    /// restart started from.
+    fn restart_with(&mut self, node: NodeId, set: Vec<Rebuild>, built: Vec<Built>) {
+        for (&(id, ..), new) in set.iter().zip(built) {
+            self.restart_slot(id, new);
+        }
+        // The restarted nodes have the descriptions and ports of the ones they replace, so
+        // restarting the same set again takes the restart back.
+        let rebuilds = set
+            .into_iter()
+            .map(|(_, description, signature)| (description, signature))
+            .collect();
+        self.record(
+            HostEdit::Restart { node },
+            vec![InverseEdit::Restart { node, rebuilds }],
+        );
+    }
+
+    /// Puts `new` in slot `id` as if it were new, keeping the slot's connections. `new` has the
+    /// ports of the node it replaces, so every connection still fits.
+    fn restart_slot(&mut self, id: NodeId, new: Built) {
+        let Some(ports) = self.ports.get_mut(id.0) else {
+            return;
+        };
+        let sources = mem::take(&mut ports.sources);
+        let consumers = mem::take(&mut ports.consumers);
+        self.reset_slot(id, Some(new));
+        if let Some(ports) = self.ports.get_mut(id.0) {
+            ports.sources = sources;
+            ports.consumers = consumers;
+        }
+    }
+
+    /// The nodes a restart of `node` builds again: `node` and every node it feeds, directly or
+    /// through others, by id, each with how to build it and the ports it declared. `None` if
+    /// there is no such node.
+    fn restart_set(&self, node: NodeId) -> Option<Vec<Rebuild>> {
+        if !self.exists(node) {
+            return None;
+        }
+        let mut set = BTreeSet::new();
+        let mut pending = vec![node];
+        while let Some(next) = pending.pop() {
+            if set.insert(next) {
+                let consumers = self
+                    .ports
+                    .get(next.0)
+                    .into_iter()
+                    .flat_map(|ports| ports.consumers.iter().flatten());
+                pending.extend(consumers.map(|input| input.node));
+            }
+        }
+        set.into_iter()
+            .map(|id| {
+                let (description, signature) = self.recipe(id)?;
+                Some((id, description, signature))
+            })
+            .collect()
     }
 
     /// Journals `edit`, and adds `inverse`, the edits that undo it, to the history.
@@ -699,6 +797,18 @@ impl Graph {
             HostEdit::Disconnect { input } => {
                 self.disconnect(*input).map(drop).ok_or_else(diverged)
             }
+            HostEdit::Restart { node } => {
+                let set = self.restart_set(*node).ok_or_else(diverged)?;
+                let rebuilt = build_restart(&set, build).map_err(|error| match error {
+                    RestartError::NoSuchNode { .. } => diverged(),
+                    RestartError::Build { error, .. } => ReplayError::Build { error },
+                    RestartError::OtherPorts { .. } => {
+                        ReplayError::OtherPorts { edit: edit.clone() }
+                    }
+                })?;
+                self.restart_with(*node, set, rebuilt);
+                Ok(())
+            }
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
         }
     }
@@ -752,8 +862,9 @@ impl Graph {
         Some(dataset.licence().and(read))
     }
 
-    /// The uses the licences of everything `node` has read allow, since the node was added or
-    /// last replaced. The rules only get stricter; ADR 0016 says how the graph keeps them.
+    /// The uses the licences of everything `node` has read allow, since the node was added,
+    /// last replaced or last [restarted](Self::restart). The rules only get stricter; ADR 0016
+    /// says how the graph keeps them.
     ///
     /// A sink has no outputs, so the host checks the sink's writes against this rather than
     /// trusting the plugin to check. During the sink's update the graph is busy, so the node
@@ -1028,6 +1139,29 @@ impl Graph {
     }
 }
 
+/// A node a restart builds again: its id, its description, and the ports it declared.
+type Rebuild = (NodeId, NodeDescription, Signature);
+
+/// Builds a node for each entry of `set` with `build`, in order, and checks that each declares
+/// the ports the node it stands for did. Stops at the first that fails, before anything is put
+/// in place.
+fn build_restart(
+    set: &[Rebuild],
+    build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+) -> Result<Vec<Built>, RestartError> {
+    set.iter()
+        .map(|(node, description, signature)| {
+            let new =
+                build(description).map_err(|error| RestartError::Build { node: *node, error })?;
+            if new.has(signature) {
+                Ok(new)
+            } else {
+                Err(RestartError::OtherPorts { node: *node })
+            }
+        })
+        .collect()
+}
+
 /// `first`, then a `Connect` for each of `wires`.
 fn then_connect(
     first: InverseEdit,
@@ -1074,8 +1208,8 @@ fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Cha
 /// gets its record in its next update, which starts with a reset.
 ///
 /// The record never relaxes: the graph can't see what rows a node keeps, so a node that read
-/// licensed rows may still hold them after any reset. Only replacing or removing the node
-/// clears it.
+/// licensed rows may still hold them after any reset. Only replacing, restarting or removing
+/// the node clears it.
 fn tighten(read: &mut [Licence], ports: &[Ports], from: NodeId, licence: Licence) {
     let mut pending = vec![from];
     while let Some(node) = pending.pop() {
@@ -1109,3 +1243,6 @@ mod undo_tests;
 
 #[cfg(test)]
 mod licence_tests;
+
+#[cfg(test)]
+mod restart_tests;

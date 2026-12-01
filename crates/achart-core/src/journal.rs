@@ -66,6 +66,13 @@ pub enum HostEdit {
         /// The node's description.
         description: NodeDescription,
     },
+    /// [`Graph::restart`](crate::Graph::restart) built `node` and every node downstream of it
+    /// again from their descriptions. A replay restarts the nodes downstream of `node` in its
+    /// own graph, which match the recorded ones.
+    Restart {
+        /// The node the restart started from.
+        node: NodeId,
+    },
     /// [`Graph::connect`](crate::Graph::connect) fed `from` into `to`.
     Connect {
         /// The output port.
@@ -98,6 +105,7 @@ impl fmt::Display for HostEdit {
             Self::Restore { node, description } => {
                 write!(f, "put {node} back as a node of kind {}", description.kind)
             }
+            Self::Restart { node } => write!(f, "restart {node} and the nodes downstream of it"),
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),

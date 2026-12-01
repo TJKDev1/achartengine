@@ -18,6 +18,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
@@ -185,6 +186,12 @@ pub(super) enum InverseEdit {
         description: NodeDescription,
         signature: Signature,
     },
+    /// [`HostEdit::Restart`], of nodes that are built from `rebuilds` in order: `node` and
+    /// every node downstream of it, by id.
+    Restart {
+        node: NodeId,
+        rebuilds: Vec<(NodeDescription, Signature)>,
+    },
     /// [`HostEdit::Connect`].
     Connect { from: OutputPort, to: InputPort },
     /// [`HostEdit::Disconnect`].
@@ -192,8 +199,9 @@ pub(super) enum InverseEdit {
 }
 
 impl InverseEdit {
-    /// The description of the node this edit puts in place, and the ports it has to declare.
-    fn rebuilds(&self) -> Option<(&NodeDescription, &Signature)> {
+    /// The description of each node this edit puts in place, in order, and the ports it has to
+    /// declare.
+    fn rebuilds(&self) -> Vec<(&NodeDescription, &Signature)> {
         match self {
             Self::Restore {
                 description,
@@ -204,8 +212,12 @@ impl InverseEdit {
                 description,
                 signature,
                 ..
-            } => Some((description, signature)),
-            Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => None,
+            } => vec![(description, signature)],
+            Self::Restart { rebuilds, .. } => rebuilds
+                .iter()
+                .map(|(description, signature)| (description, signature))
+                .collect(),
+            Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => Vec::new(),
         }
     }
 
@@ -219,6 +231,7 @@ impl InverseEdit {
             Self::Replace {
                 node, description, ..
             } => HostEdit::Replace { node, description },
+            Self::Restart { node, .. } => HostEdit::Restart { node },
             Self::Connect { from, to } => HostEdit::Connect { from, to },
             Self::Disconnect { input } => HostEdit::Disconnect { input },
         }
@@ -240,6 +253,7 @@ impl InverseEdit {
                 node: *node,
                 description: description.clone(),
             },
+            Self::Restart { node, .. } => HostEdit::Restart { node: *node },
             Self::Connect { from, to } => HostEdit::Connect {
                 from: *from,
                 to: *to,
@@ -384,6 +398,7 @@ impl Inverse {
             Some(
                 InverseEdit::Remove { .. }
                 | InverseEdit::Restore { .. }
+                | InverseEdit::Restart { .. }
                 | InverseEdit::Connect { .. }
                 | InverseEdit::Disconnect { .. },
             )
@@ -404,30 +419,29 @@ impl Inverse {
     }
 }
 
-/// Builds the node for each edit in `step` that puts one in place, in order, and checks that
-/// each declares the ports the node it stands for did.
+/// Builds each node the edits in `step` put in place, in order, and checks that each declares
+/// the ports the node it stands for did.
 fn build_nodes(
     step: &[InverseEdit],
     factory: &mut dyn NodeFactory,
 ) -> Result<Vec<Built>, UndoError> {
     let mut built = Vec::new();
     for inverse in step {
-        let Some((description, signature)) = inverse.rebuilds() else {
-            continue;
-        };
-        let node = factory
-            .build(description)
-            .map_err(|error| UndoError::Build {
-                edit: inverse.to_edit(),
-                error,
-            })?;
-        let node = Built::new(node, description.clone());
-        if !node.has(signature) {
-            return Err(UndoError::OtherPorts {
-                edit: inverse.to_edit(),
-            });
+        for (description, signature) in inverse.rebuilds() {
+            let node = factory
+                .build(description)
+                .map_err(|error| UndoError::Build {
+                    edit: inverse.to_edit(),
+                    error,
+                })?;
+            let node = Built::new(node, description.clone());
+            if !node.has(signature) {
+                return Err(UndoError::OtherPorts {
+                    edit: inverse.to_edit(),
+                });
+            }
+            built.push(node);
         }
-        built.push(node);
     }
     Ok(built)
 }

@@ -32,7 +32,7 @@ pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
 pub use graph::{
     ConnectError, Context, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort,
-    ReplaceError, ReplayError, RunError, UndoError,
+    ReplaceError, ReplayError, RestartError, RunError, UndoError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};

@@ -168,6 +168,44 @@ impl fmt::Display for ReplaceError {
 
 impl core::error::Error for ReplaceError {}
 
+/// Why [`Graph::restart`](super::Graph::restart) couldn't restart a node. Nothing changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestartError {
+    /// There is no such node.
+    NoSuchNode {
+        /// The node asked for.
+        node: NodeId,
+    },
+    /// The factory couldn't build a node of the restarted set again.
+    Build {
+        /// The node it couldn't build.
+        node: NodeId,
+        /// What the factory reported.
+        error: NodeError,
+    },
+    /// The factory built a node of the restarted set with other ports than it had, so its
+    /// connections might not fit.
+    OtherPorts {
+        /// The node.
+        node: NodeId,
+    },
+}
+
+impl fmt::Display for RestartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchNode { node } => write!(f, "there is no {node}"),
+            Self::Build { node, error } => write!(f, "can't build {node} again: {error}"),
+            Self::OtherPorts { node } => write!(
+                f,
+                "can't restart {node}, because the factory built it with other ports than before"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for RestartError {}
+
 /// Why [`Graph::replay`](super::Graph::replay) couldn't repeat a step.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayError {
@@ -182,6 +220,12 @@ pub enum ReplayError {
         /// The edit.
         edit: HostEdit,
     },
+    /// The factory built a node a recorded restart puts back with other ports than the node
+    /// had, so its connections might not fit. No node of the restart was put in place.
+    OtherPorts {
+        /// The edit.
+        edit: HostEdit,
+    },
     /// Nodes failed while the step ran, as in [`Graph::step`](super::Graph::step).
     Run(Vec<RunError>),
 }
@@ -193,6 +237,10 @@ impl fmt::Display for ReplayError {
             Self::Diverged { edit } => {
                 write!(f, "can't {edit}, so this isn't the graph that was recorded")
             }
+            Self::OtherPorts { edit } => write!(
+                f,
+                "can't {edit}, because the factory built a node with other ports than before"
+            ),
             Self::Run(errors) => {
                 for (i, error) in errors.iter().enumerate() {
                     if i > 0 {
