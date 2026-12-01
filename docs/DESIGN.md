@@ -104,6 +104,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 - A **dataset** is a set of named, typed **columns** of equal length: `f64`, `i64`, timestamp, string-dictionary, bool. One column may be the **key** (often time). It must be an `f64`, `i64` or timestamp column in ascending order. Equal neighbours are allowed because ticks can share a timestamp, but NaN is not. A dataset checks this when it is built, so the rest of the engine can rely on it.
   - A timestamp is an `i64` of nanoseconds since the Unix epoch, UTC, which covers 1677–2262. Time zones are a display concern.
+  - The display zone reaches the view as a `ZoneOffsets` (`achart-view`): the UTC offset in seconds before the first change, and the changes in time order, each a UTC `Timestamp` and the offset from then on. The app builds it from the OS or a time zone library, and a calendar plugin (#121) may build one too. The engine bundles no zone rules. `TimeScale::ticks` takes the zone, so day and longer ticks fall on the first instant of a local day, shorter ticks on round local clock times, and labels show local time.
   - String columns store each distinct string once, plus a `u32` code per row.
   - Columns have no nulls yet (#120).
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
