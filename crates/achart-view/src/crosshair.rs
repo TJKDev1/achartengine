@@ -2,7 +2,7 @@
 //! (DESIGN §4.1).
 
 use alloc::vec::Vec;
-use core::ops::Range;
+use core::ops::{Range, RangeInclusive};
 
 use achart_core::{ColumnValues, Dataset, Timestamp};
 
@@ -11,8 +11,9 @@ use crate::viewport::rows_between;
 
 /// Where the crosshair is: a time and the visible row nearest to it.
 ///
-/// Every legend, tooltip and data window reads its numbers from [`values`](Self::values) and
-/// [`values_as_of`](Self::values_as_of), so they all show the same row.
+/// Legends, tooltips and data windows read the crosshair's dataset with [`values`](Self::values)
+/// and other datasets on the chart with [`values_as_of`](Self::values_as_of), so every number
+/// comes from the same moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crosshair {
     /// The time the vertical line marks: the row's key with [`Snap::ToRow`], or the time under
@@ -21,7 +22,8 @@ pub struct Crosshair {
     /// The visible row nearest to the cursor, or `None` if no row is visible.
     pub row: Option<usize>,
     /// The key of [`row`](Self::row), which [`values_as_of`](Self::values_as_of) reads other
-    /// datasets at. It differs from [`time`](Self::time) only with [`Snap::Free`].
+    /// datasets at. It differs from [`time`](Self::time) only with [`Snap::Free`]. It is `Some`
+    /// exactly when `row` is, and a crosshair built by hand must keep the two in step.
     pub row_time: Option<Timestamp>,
 }
 
@@ -69,7 +71,7 @@ impl Crosshair {
         times: &[Timestamp],
         snap: Snap,
     ) -> Option<Self> {
-        if !(x.start().min(x.end())..=x.start().max(x.end())).contains(&cursor) {
+        if !domain(x).contains(&cursor) {
             return None;
         }
         Some(Self::near(x, cursor, times, snap))
@@ -90,15 +92,17 @@ impl Crosshair {
     /// indicator on a higher timeframe, read at its last row at or before
     /// [`row_time`](Self::row_time).
     ///
-    /// This is the as-of rule of the `Align` transform: a row never shows a value from after
-    /// its time. Among rows that share a key the last is read. The row may be off screen, since
+    /// This is the as-of rule of the `Align` transform, so the crosshair never shows another
+    /// dataset's value from after `row_time`. Among rows that share a key the last is read. The row may be off screen, since
     /// a daily value still holds at an hourly row later that day. Every value is `None` when the
     /// crosshair has no row, `dataset` has no timestamp key, or all its rows come after
     /// `row_time`. Otherwise a value is `None` for the same reasons as in
     /// [`values`](Self::values); a missing value is not replaced by an earlier row's.
     #[must_use]
     pub fn values_as_of(&self, dataset: &Dataset, columns: &[&str]) -> Vec<Option<f64>> {
-        let row = self.row_time.and_then(|time| row_as_of(dataset, time));
+        let row = self
+            .row_time
+            .and_then(|time| last_at_or_before(dataset, time));
         values_at(dataset, row, columns)
     }
 
@@ -133,8 +137,9 @@ fn values_at(dataset: &Dataset, row: Option<usize>, columns: &[&str]) -> Vec<Opt
         .collect()
 }
 
-/// The last row of `dataset` whose timestamp key is at or before `time`.
-fn row_as_of(dataset: &Dataset, time: Timestamp) -> Option<usize> {
+/// The last row of `dataset` whose timestamp key is at or before `time`, the rule `Align`'s
+/// `last_at_or_before` also uses.
+fn last_at_or_before(dataset: &Dataset, time: Timestamp) -> Option<usize> {
     let times = match &dataset.key()?.values {
         ColumnValues::Timestamp(times) => times,
         ColumnValues::F64(_)
@@ -145,10 +150,16 @@ fn row_as_of(dataset: &Dataset, time: Timestamp) -> Option<usize> {
     times.partition_point(|&key| key <= time).checked_sub(1)
 }
 
-/// The rows of `times` inside `x`'s range, ends included. An axis can run right to left, so
-/// the range's ends are put in order first.
+/// The times `x` shows, ends included. An axis can run right to left, so the ends are put in
+/// order first.
+fn domain(x: &TimeScale) -> RangeInclusive<Timestamp> {
+    x.start().min(x.end())..=x.start().max(x.end())
+}
+
+/// The rows of `times` inside `x`'s range, ends included.
 fn visible_rows(x: &TimeScale, times: &[Timestamp]) -> Range<usize> {
-    rows_between(times, x.start().min(x.end()), x.start().max(x.end()))
+    let domain = domain(x);
+    rows_between(times, *domain.start(), *domain.end())
 }
 
 /// The row in `rows` whose key is nearest `time`. Halfway between two keys it picks the earlier
@@ -308,7 +319,7 @@ mod tests {
         .unwrap()
     }
 
-    fn values_at(row: Option<usize>, columns: &[&str]) -> Vec<Option<f64>> {
+    fn values_on_row(row: Option<usize>, columns: &[&str]) -> Vec<Option<f64>> {
         let hair = Crosshair {
             time: Timestamp(0),
             row,
@@ -320,12 +331,12 @@ mod tests {
     #[test]
     fn values_are_read_at_the_row() {
         assert_eq!(
-            values_at(Some(0), &["volume", "close", "volume"]),
+            values_on_row(Some(0), &["volume", "close", "volume"]),
             vec![Some(7.0), Some(1.5), Some(7.0)],
             "in the order asked, repeats allowed"
         );
         assert_eq!(
-            values_at(Some(2), &["volume"]),
+            values_on_row(Some(2), &["volume"]),
             vec![Some(9.0)],
             "another row"
         );
@@ -345,9 +356,9 @@ mod tests {
             (None, "volume", "no row"),
         ];
         for (row, column, case) in cases {
-            assert_eq!(values_at(row, &[column]), vec![None], "{case}");
+            assert_eq!(values_on_row(row, &[column]), vec![None], "{case}");
         }
-        assert!(values_at(Some(0), &[]).is_empty(), "no columns asked");
+        assert!(values_on_row(Some(0), &[]).is_empty(), "no columns asked");
     }
 
     #[test]
