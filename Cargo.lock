@@ -54,6 +54,7 @@ dependencies = [
  "achart-core",
  "achart-host",
  "achart-indicators",
+ "achart-sources",
  "wasmtime",
 ]
 
@@ -61,6 +62,14 @@ dependencies = [
 name = "achart-indicators"
 version = "0.0.0"
 dependencies = [
+ "achart-core",
+]
+
+[[package]]
+name = "achart-sdk"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
  "achart-core",
 ]
 
@@ -83,12 +92,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-random-walk"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+ "achart-sources",
+]
+
+[[package]]
 name = "achart-test-plugin-sma"
 version = "0.0.0"
 dependencies = [
  "achart-abi",
- "achart-core",
  "achart-indicators",
+ "achart-sdk",
 ]
 
 [[package]]

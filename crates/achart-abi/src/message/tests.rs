@@ -1,7 +1,7 @@
 use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
 use crate::DecodeError;
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
 };
 use alloc::vec;
 use alloc::vec::Vec;
@@ -29,11 +29,13 @@ fn requests() -> [Request; 3] {
         Request::Update {
             now: Timestamp(-60_000),
             starting_over: true,
+            rng: Rng::new(3),
             inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0]))], Vec::new()],
         },
         Request::Update {
             now: Timestamp(i64::MAX),
             starting_over: false,
+            rng: Rng::from_state([u64::MAX, 0, 1, 0]).unwrap(),
             inputs: Vec::new(),
         },
     ]
@@ -48,14 +50,20 @@ fn responses() -> [Response; 4] {
             }],
             outputs: vec![closes(&[]).schema(), closes(&[]).schema()],
         },
-        Response::Changes(vec![
-            vec![
-                Change::Append(closes(&[3.0])),
-                Change::UpdateLast(closes(&[4.0])),
+        Response::Changes {
+            outputs: vec![
+                vec![
+                    Change::Append(closes(&[3.0])),
+                    Change::UpdateLast(closes(&[4.0])),
+                ],
+                Vec::new(),
             ],
-            Vec::new(),
-        ]),
-        Response::Changes(Vec::new()),
+            rng: Rng::new(4),
+        },
+        Response::Changes {
+            outputs: Vec::new(),
+            rng: Rng::new(5),
+        },
         Response::Error("the period must be positive".into()),
     ]
 }
@@ -89,10 +97,11 @@ fn the_borrowing_encoders_match_the_requests() {
     let update = Request::Update {
         now: Timestamp(9),
         starting_over: false,
+        rng: Rng::new(6),
         inputs: vec![changes.to_vec(), Vec::new()],
     };
     assert_eq!(
-        encode_update(Timestamp(9), false, &[&changes, &[]]),
+        encode_update(Timestamp(9), false, &Rng::new(6), &[&changes, &[]]),
         update.encode()
     );
 }
@@ -104,12 +113,17 @@ fn the_layout_is_fixed() {
         settings: vec![0xab],
     };
     assert_eq!(init.encode().unwrap(), [0x93, 0, 7, 0xc4, 1, 0xab]);
+    let rng = Rng::from_state([1, 2, 3, 0x80]).unwrap();
     let update = Request::Update {
         now: Timestamp(-1),
         starting_over: true,
+        rng: rng.clone(),
         inputs: vec![Vec::new()],
     };
-    assert_eq!(update.encode().unwrap(), [0x94, 1, 0xff, 0xc3, 0x91, 0x90]);
+    assert_eq!(
+        update.encode().unwrap(),
+        [0x95, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90]
+    );
     let error = Response::Error("no".into());
     assert_eq!(error.encode().unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
     let ports = Response::Ports {
@@ -117,8 +131,14 @@ fn the_layout_is_fixed() {
         outputs: Vec::new(),
     };
     assert_eq!(ports.encode().unwrap(), [0x93, 0, 0x90, 0x90]);
-    let changes = Response::Changes(vec![Vec::new()]);
-    assert_eq!(changes.encode().unwrap(), [0x92, 1, 0x91, 0x90]);
+    let changes = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng,
+    };
+    assert_eq!(
+        changes.encode().unwrap(),
+        [0x93, 1, 0x91, 0x90, 0x94, 1, 2, 3, 0xcc, 0x80]
+    );
 }
 
 #[test]
@@ -126,9 +146,9 @@ fn unknown_messages_are_refused() {
     let expected_request = "a request: tag 0 or 1, with its fields";
     let expected_response = "a response: tag 0 to 2, with its fields";
     for bytes in [
-        &[0x92, 2, 0][..], // tag 2
-        &[0x93, 1, 0, 0],  // an update of 3 fields
-        &[0x92, 0, 0],     // an init of 2 fields
+        &[0x92, 2, 0][..],   // tag 2
+        &[0x94, 1, 0, 0, 0], // an update of 4 fields
+        &[0x92, 0, 0],       // an init of 2 fields
     ] {
         assert!(
             matches!(
@@ -142,6 +162,7 @@ fn unknown_messages_are_refused() {
         &[0x92, 3, 0][..], // tag 3
         &[0x93, 2, 0, 0],  // an error of 3 fields
         &[0x92, 0, 0x90],  // ports of 2 fields
+        &[0x92, 1, 0x90],  // changes of 2 fields
     ] {
         assert!(
             matches!(
@@ -200,6 +221,26 @@ fn versions_past_u32_are_refused() {
         Err(DecodeError::Malformed {
             expected: "an ABI version that fits in u32",
             at: 2,
+        })
+    );
+}
+
+#[test]
+fn a_generator_state_of_all_zeros_or_the_wrong_length_is_refused() {
+    let zeros = [0x93, 1, 0x90, 0x94, 0, 0, 0, 0];
+    assert_eq!(
+        Response::decode(&zeros),
+        Err(DecodeError::Malformed {
+            expected: "a generator's state: not all zeros",
+            at: 3,
+        })
+    );
+    let three_words = [0x93, 1, 0x90, 0x93, 1, 2, 3];
+    assert_eq!(
+        Response::decode(&three_words),
+        Err(DecodeError::Malformed {
+            expected: "a generator's state: an array of 4 integers",
+            at: 3,
         })
     );
 }

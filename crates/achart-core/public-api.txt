@@ -794,9 +794,11 @@ impl<R> core::panic::unwind_safe::RefUnwindSafe for achart_core::Recomputed<R> w
 impl<R> core::panic::unwind_safe::UnwindSafe for achart_core::Recomputed<R> where R: core::panic::unwind_safe::UnwindSafe
 pub struct achart_core::Rng
 impl achart_core::Rng
+pub fn achart_core::Rng::from_state([u64; 4]) -> core::option::Option<Self>
 pub fn achart_core::Rng::new(u64) -> Self
 pub fn achart_core::Rng::next_f64(&mut self) -> f64
 pub fn achart_core::Rng::next_u64(&mut self) -> u64
+pub fn achart_core::Rng::state(&self) -> [u64; 4]
 impl core::clone::Clone for achart_core::Rng
 pub fn achart_core::Rng::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Rng

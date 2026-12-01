@@ -22,8 +22,12 @@ declare -A allowed=(
   [achart-draw]=""
   [achart-series]="achart-core achart-draw"
   [achart-frontend-wgpu]="achart-draw"
-  # A test fixture: achart-indicators' SMA behind the ABI, until the SDK exists (#95).
-  [achart-test-plugin-sma]="achart-core achart-abi achart-indicators"
+  # The plugin side of the ABI: plugins link it instead of the host.
+  [achart-sdk]="achart-core achart-abi"
+  # A test fixture: achart-indicators' SMA as a plugin, built with the SDK.
+  [achart-test-plugin-sma]="achart-indicators achart-sdk"
+  # A test fixture: achart-sources' random walk as a plugin, built with the SDK.
+  [achart-test-plugin-random-walk]="achart-sources achart-sdk"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -39,7 +43,9 @@ declare -A forbidden=(
   [achart-transforms]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-sdk]="$engine_forbidden"
   [achart-test-plugin-sma]="$engine_forbidden"
+  [achart-test-plugin-random-walk]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.
   [achart-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"

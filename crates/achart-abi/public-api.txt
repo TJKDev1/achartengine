@@ -33,6 +33,7 @@ pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::Update
 pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Request::Update::now: achart_core::column::Timestamp
+pub achart_abi::Request::Update::rng: achart_core::rng::Rng
 pub achart_abi::Request::Update::starting_over: bool
 impl achart_abi::Request
 pub fn achart_abi::Request::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
@@ -54,7 +55,9 @@ impl core::marker::UnsafeUnpin for achart_abi::Request
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Request
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Request
 pub enum achart_abi::Response
-pub achart_abi::Response::Changes(alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>)
+pub achart_abi::Response::Changes
+pub achart_abi::Response::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
+pub achart_abi::Response::Changes::rng: achart_core::rng::Rng
 pub achart_abi::Response::Error(alloc::string::String)
 pub achart_abi::Response::Ports
 pub achart_abi::Response::Ports::inputs: alloc::vec::Vec<achart_core::schema::Schema>
@@ -102,4 +105,4 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::TooLarge
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::TooLarge
 pub const achart_abi::ABI_VERSION: u32
 pub fn achart_abi::encode_init(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
-pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &[&[achart_core::change::Change]]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

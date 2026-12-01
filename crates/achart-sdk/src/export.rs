@@ -1,22 +1,24 @@
-//! The exports the host calls: `alloc`, `free` and `call` (ADR 0001).
+//! What [`compute_plugin!`](crate::compute_plugin) exports: `alloc`, `free` and `call`
+//! (ADR 0001). The macro defines the exported functions in the plugin, and they call these.
 
 use std::alloc::{Layout, alloc as allocate, dealloc};
 use std::cell::RefCell;
 use std::ptr;
 use std::slice;
 
-use crate::SmaPlugin;
+use crate::ComputePlugin;
 
 thread_local! {
-    /// wasm32 without threads has one thread, so this is the plugin's only state.
-    static PLUGIN: RefCell<SmaPlugin> = RefCell::default();
+    /// wasm32 without threads has one thread, so this is the plugin's only state. The first
+    /// `call` creates it.
+    static PLUGIN: RefCell<Option<ComputePlugin>> = const { RefCell::new(None) };
 }
 
 /// Returns a buffer of `len` bytes, or 0 if memory is exhausted.
 ///
 /// Messages are read byte by byte, so buffers need no alignment.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn alloc(len: u32) -> u32 {
+#[must_use]
+pub fn alloc(len: u32) -> u32 {
     let Some(layout) = layout(len) else {
         return 0;
     };
@@ -31,8 +33,7 @@ pub(crate) extern "C" fn alloc(len: u32) -> u32 {
 /// # Safety
 ///
 /// `ptr` and `len` come from one earlier `alloc` call, and the buffer isn't freed yet.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn free(ptr: u32, len: u32) {
+pub unsafe fn free(ptr: u32, len: u32) {
     if ptr == 0 {
         return;
     }
@@ -43,18 +44,18 @@ pub(crate) unsafe extern "C" fn free(ptr: u32, len: u32) {
     unsafe { dealloc(ptr::with_exposed_provenance_mut(ptr as usize), layout) }
 }
 
-/// Answers the request in `len` bytes at `ptr`, frees it, and returns the response's buffer
-/// as `ptr << 32 | len`. The host frees the response.
+/// Answers the request in `len` bytes at `ptr` with the plugin, which the first call creates
+/// with `new`, frees the request, and returns the response's buffer as `ptr << 32 | len`. The host frees the
+/// response.
 ///
 /// # Safety
 ///
 /// The host wrote the request into a buffer from `alloc(len)` and hands it over.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
+pub unsafe fn call(ptr: u32, len: u32, new: fn() -> ComputePlugin) -> u64 {
     // SAFETY: the host wrote `len` bytes at `ptr`, in a buffer `alloc` returned.
     let request =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };
-    let response = PLUGIN.with_borrow_mut(|plugin| plugin.answer_bytes(request));
+    let response = PLUGIN.with_borrow_mut(|plugin| plugin.get_or_insert_with(new).answer(request));
     // SAFETY: the buffer came from `alloc(len)`, and `request` isn't used after this.
     unsafe {
         free(ptr, len);

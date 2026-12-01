@@ -28,6 +28,21 @@ impl Rng {
         }
     }
 
+    /// The generator's state, which [`from_state`](Self::from_state) turns back into the same
+    /// generator. A plugin node sends it across the ABI, so the plugin draws the numbers the
+    /// node would.
+    #[must_use]
+    pub fn state(&self) -> [u64; 4] {
+        self.state
+    }
+
+    /// The generator with this state, as [`state`](Self::state) gave it, or `None` for the
+    /// all-zero state, from which xoshiro256\*\* only ever gives 0.
+    #[must_use]
+    pub fn from_state(state: [u64; 4]) -> Option<Self> {
+        (state != [0; 4]).then_some(Self { state })
+    }
+
     /// The next number, uniform over all of `u64`.
     pub fn next_u64(&mut self) -> u64 {
         let [s0, s1, s2, s3] = &mut self.state;
@@ -130,6 +145,24 @@ mod tests {
             let value = rng.next_f64();
             assert!((0.0..1.0).contains(&value), "{value} is in [0, 1)");
         }
+    }
+
+    #[test]
+    fn a_generator_rebuilt_from_its_state_continues_the_same_numbers() {
+        let mut rng = Rng::new(42);
+        rng.next_u64();
+        let mut rebuilt = Rng::from_state(rng.state()).unwrap();
+        assert_eq!(rebuilt, rng, "the same state");
+        assert_eq!(
+            rebuilt.next_u64(),
+            0x6104_d986_6d11_3a7e,
+            "seed 42's second number"
+        );
+        assert_eq!(Rng::from_state([0; 4]), None, "all zeros is refused");
+        assert!(
+            Rng::from_state([0, 0, 0, 1]).is_some(),
+            "one bit set is a state"
+        );
     }
 
     #[test]

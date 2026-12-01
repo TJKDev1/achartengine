@@ -6,9 +6,11 @@
 //!
 //! - **Init**, with the node's settings, once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
-//! - **Update**, with the step's time and the changes on each input port since the last update
-//!   (DESIGN §6.3). The plugin answers with its changes per output port,
-//!   [`Response::Changes`], or [`Response::Error`].
+//! - **Update**, with the step's time, the node's random number generator and the changes on
+//!   each input port since the last update (DESIGN §6.3). The plugin answers with its changes
+//!   per output port and the generator after it drew from it, [`Response::Changes`], or
+//!   [`Response::Error`]. The host keeps the generator, so a plugin draws the same numbers as a
+//!   native node in the same place (DESIGN §7).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
@@ -22,9 +24,9 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Init request | `[0, abi_version, settings: bin]` |
-//! | Update request | `[1, now, starting_over: bool, inputs: [changes, ...]]` |
+//! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...]]` |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
-//! | Changes response | `[1, outputs: [changes, ...]]` |
+//! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
 //! | Changes | `[change, ...]` |
 //! | Reset | `[0, dataset]` |
@@ -34,6 +36,7 @@
 //! | Schema | `[columns: [[name, type], ...], key: type or nil]` |
 //! | Dataset | `[columns: [[name, type, values], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
+//! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`

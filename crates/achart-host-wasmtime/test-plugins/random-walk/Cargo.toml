@@ -1,0 +1,23 @@
+[package]
+name = "achart-test-plugin-random-walk"
+description = "A compute plugin for achart-host-wasmtime's tests: the native random walk, built for wasm32 with achart-sdk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sources = { path = "../../../achart-sources", version = "0.0.0" }
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }

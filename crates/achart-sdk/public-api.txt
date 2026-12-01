@@ -1,0 +1,18 @@
+pub mod achart_sdk
+pub use achart_sdk::core
+pub macro achart_sdk::compute_plugin!
+pub struct achart_sdk::ComputePlugin
+impl achart_sdk::ComputePlugin
+pub fn achart_sdk::ComputePlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>
+pub fn achart_sdk::ComputePlugin::new<N: achart_core::graph::Node + 'static>(fn(&[u8]) -> core::result::Result<N, alloc::string::String>) -> Self
+impl core::fmt::Debug for achart_sdk::ComputePlugin
+pub fn achart_sdk::ComputePlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::ComputePlugin
+impl core::marker::Freeze for achart_sdk::ComputePlugin
+impl core::marker::Move for achart_sdk::ComputePlugin
+impl !core::marker::Send for achart_sdk::ComputePlugin
+impl !core::marker::Sync for achart_sdk::ComputePlugin
+impl core::marker::Unpin for achart_sdk::ComputePlugin
+impl core::marker::UnsafeUnpin for achart_sdk::ComputePlugin
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::ComputePlugin
+impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::ComputePlugin

@@ -1,6 +1,6 @@
 //! The compute role's messages.
 
-use achart_core::{Change, Schema, Timestamp};
+use achart_core::{Change, Rng, Schema, Timestamp};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -11,7 +11,7 @@ use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 0;
+pub const ABI_VERSION: u32 = 1;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -39,6 +39,9 @@ pub enum Request {
         /// Whether the node starts over, as [`Context::starting_over`](achart_core::Context)
         /// says.
         starting_over: bool,
+        /// The node's random number generator, which the plugin draws from and sends back in
+        /// [`Response::Changes`], so it draws the numbers a native node would (DESIGN §7).
+        rng: Rng,
         /// The changes on each input port since the last update.
         inputs: Vec<Vec<Change>>,
     },
@@ -59,8 +62,9 @@ impl Request {
             Self::Update {
                 now,
                 starting_over,
+                rng,
                 inputs,
-            } => encode_update_of(*now, *starting_over, inputs),
+            } => encode_update_of(*now, *starting_over, rng, inputs),
         }
     }
 
@@ -78,9 +82,10 @@ impl Request {
                 abi_version: read_abi_version(&mut reader)?,
                 settings: reader.bin("settings: a bin")?.to_vec(),
             },
-            (UPDATE, 4) => Self::Update {
+            (UPDATE, 5) => Self::Update {
                 now: Timestamp(reader.int("a time: an integer")?),
                 starting_over: reader.bool("whether the node starts over: a bool")?,
+                rng: read_rng(&mut reader)?,
                 inputs: read_port_changes(&mut reader)?,
             },
             _ => {
@@ -124,24 +129,50 @@ fn encode_init_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLar
 pub fn encode_update(
     now: Timestamp,
     starting_over: bool,
+    rng: &Rng,
     inputs: &[&[Change]],
 ) -> Result<Vec<u8>, TooLarge> {
-    encode_update_of(now, starting_over, inputs)
+    encode_update_of(now, starting_over, rng, inputs)
 }
 
 /// [`encode_update`] for changes held either way, borrowed or in a [`Request`].
 fn encode_update_of<C: AsRef<[Change]>>(
     now: Timestamp,
     starting_over: bool,
+    rng: &Rng,
     inputs: &[C],
 ) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
-    writer.array(4);
+    writer.array(5);
     writer.uint(UPDATE);
     writer.int(now.0);
     writer.bool(starting_over);
+    write_rng(&mut writer, rng);
     write_port_changes(&mut writer, inputs);
     writer.finish()
+}
+
+/// Writes a generator's state as an array of its four words.
+fn write_rng(writer: &mut Writer, rng: &Rng) {
+    let state = rng.state();
+    writer.array(state.len());
+    for word in state {
+        writer.uint(word);
+    }
+}
+
+/// Reads a generator's state, which can't be all zeros.
+fn read_rng(reader: &mut Reader<'_>) -> Result<Rng, DecodeError> {
+    let at = reader.at();
+    reader.fields(4, "a generator's state: an array of 4 integers")?;
+    let mut state = [0; 4];
+    for word in &mut state {
+        *word = reader.uint("a word of a generator's state: an integer")?;
+    }
+    Rng::from_state(state).ok_or(DecodeError::Malformed {
+        expected: "a generator's state: not all zeros",
+        at,
+    })
 }
 
 /// Reads an Init's version, which must fit in a `u32`.
@@ -165,8 +196,13 @@ pub enum Response {
         /// What each output port gives.
         outputs: Vec<Schema>,
     },
-    /// The changes on each output port, in answer to Update.
-    Changes(Vec<Vec<Change>>),
+    /// The node's changes, in answer to Update.
+    Changes {
+        /// The changes on each output port.
+        outputs: Vec<Vec<Change>>,
+        /// The generator from the request, after the plugin drew from it.
+        rng: Rng,
+    },
     /// Why the plugin couldn't do what the request asked.
     Error(String),
 }
@@ -190,10 +226,11 @@ impl Response {
                     }
                 }
             }
-            Self::Changes(outputs) => {
-                writer.array(2);
+            Self::Changes { outputs, rng } => {
+                writer.array(3);
                 writer.uint(CHANGES);
                 write_port_changes(&mut writer, outputs);
+                write_rng(&mut writer, rng);
             }
             Self::Error(message) => {
                 writer.array(2);
@@ -218,7 +255,10 @@ impl Response {
                 inputs: read_schemas(&mut reader)?,
                 outputs: read_schemas(&mut reader)?,
             },
-            (CHANGES, 2) => Self::Changes(read_port_changes(&mut reader)?),
+            (CHANGES, 3) => Self::Changes {
+                outputs: read_port_changes(&mut reader)?,
+                rng: read_rng(&mut reader)?,
+            },
             (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
             _ => {
                 return Err(DecodeError::Malformed {
