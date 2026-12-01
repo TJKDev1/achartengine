@@ -6,7 +6,7 @@ use achart_draw::{Color, Command, Rect};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{F64Column, bar_width, f64_column, time_key, to_f32, visible};
+use crate::rows::{Columns, F64Column, bar_width, f64_column, time_key, to_f32};
 use crate::{SeriesError, ValueScale};
 
 /// How a histogram looks.
@@ -61,6 +61,10 @@ impl Default for HistogramStyle {
 /// or the base, is NaN or infinite, and with [`HistogramColors::ByBar`] when its open or close
 /// is. On a log scale the base has to be above 0.
 ///
+/// Of the rows in one pixel column of `x`, only the bar reaching furthest above the base and
+/// the one reaching furthest under it are drawn, since they would hide the others. Bars are
+/// spaced as candle bodies are.
+///
 /// The bars of each colour are one [`Command::FillRects`]: the `above` or `up` bars first, then
 /// the `below` or `down` bars. An empty one is left out.
 ///
@@ -78,29 +82,42 @@ pub fn histogram(
     let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
     let (sorting, colors) = Sorting::new(dataset, style)?;
-    let rows = visible(times, x);
-    let width = bar_width(times, rows.clone(), x, style.bar_fraction);
     let base = to_f32(y.pixel_of(style.base));
-    let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
-    for row in rows {
-        let (Some(&time), Some(value)) = (times.get(row), values.get(row)) else {
-            continue;
-        };
-        let center = to_f32(x.pixel_of(time));
+    let candidate = |row: usize| {
+        let value = values.get(row)?;
         let top = to_f32(y.pixel_of(value));
-        if ![center, top, base].iter().all(|pixel| pixel.is_finite()) {
-            continue;
+        if !(top.is_finite() && base.is_finite()) {
+            return None;
         }
-        let bar = Rect {
+        let group = sorting.group(row, value)?;
+        Some(HistogramBar {
+            row,
+            value,
+            top,
+            group,
+        })
+    };
+    let columns = Columns::in_view(times, x);
+    let width = bar_width(columns.spacing, style.bar_fraction);
+    let bars = columns
+        .rows
+        .into_iter()
+        .flat_map(|column| tallest(column.filter_map(candidate), style.base))
+        .filter_map(|bar| {
+            let center = to_f32(x.pixel_of(*times.get(bar.row)?));
+            center.is_finite().then_some((center, bar))
+        });
+    let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
+    for (center, bar) in bars {
+        let rect = Rect {
             x: center - width / 2.0,
-            y: top.min(base),
+            y: bar.top.min(base),
             width,
-            height: (top - base).abs(),
+            height: (bar.top - base).abs(),
         };
-        match sorting.group(row, value) {
-            Some(Group::AboveOrUp) => above_or_up.push(bar),
-            Some(Group::BelowOrDown) => below_or_down.push(bar),
-            None => {}
+        match bar.group {
+            Group::AboveOrUp => above_or_up.push(rect),
+            Group::BelowOrDown => below_or_down.push(rect),
         }
     }
     let commands = [
@@ -111,6 +128,41 @@ pub fn histogram(
     .filter(|(rects, _)| !rects.is_empty())
     .map(|(rects, color)| Command::FillRects { color, rects });
     Ok(commands.collect())
+}
+
+/// A bar [`histogram`] can draw, with the row and value it came from.
+#[derive(Clone, Copy)]
+struct HistogramBar {
+    row: usize,
+    value: f64,
+    /// The pixel row of `value`.
+    top: f32,
+    group: Group,
+}
+
+/// Of the bars of one pixel column, the one reaching highest at or above `base` and the one
+/// reaching lowest under it, in row order. Bars between them would be hidden behind them, so a
+/// column draws at most two bars however many rows it holds. Of bars that tie, the first is
+/// kept.
+fn tallest(
+    mut bars: impl Iterator<Item = HistogramBar>,
+    base: f64,
+) -> impl Iterator<Item = HistogramBar> {
+    let (low, high) = bars.next().map_or((None, None), |first| {
+        let (low, high) = bars.fold((first, first), |(low, high), bar| {
+            (
+                if bar.value < low.value { bar } else { low },
+                if bar.value > high.value { bar } else { high },
+            )
+        });
+        (Some(low), Some(high))
+    });
+    let mut pair = [
+        low.filter(|low| low.value < base),
+        high.filter(|high| high.value >= base),
+    ];
+    pair.sort_by_key(|bar| bar.map(|bar| bar.row));
+    pair.into_iter().flatten()
 }
 
 /// The two groups [`histogram`] sorts bars into, each drawn in one colour.
@@ -437,5 +489,55 @@ mod tests {
         for (actual, expected, case) in cases {
             assert_eq!(actual, expected, "{case}");
         }
+    }
+
+    #[test]
+    fn a_pixel_column_keeps_its_tallest_bar_each_side_of_the_base() {
+        // 4 ns per pixel, so a bar at time t is centred at t / 4 and 1 pixel wide.
+        let dataset = volumes(&[
+            (0.0, 0.0, 5.0),
+            (0.0, 0.0, 8.0),
+            (0.0, 0.0, 6.0), // column 0 keeps 8
+            (0.0, 0.0, 3.0),
+            (0.0, 0.0, -4.0),
+            (0.0, 0.0, 9.0),
+            (0.0, 0.0, -2.0), // column 1 keeps -4 and 9
+            (0.0, 0.0, 7.0),
+            (0.0, 0.0, -7.0),
+            (0.0, 0.0, 7.0),
+            (0.0, 0.0, -7.0), // column 2 keeps the first 7 and the first -7
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0), // column 3 keeps the first, at the base
+        ]);
+        let style = HistogramStyle {
+            colors: HistogramColors::BySign {
+                above: GREEN,
+                below: RED,
+            },
+            ..STYLE
+        };
+        let drawn = histogram(
+            &dataset,
+            "volume",
+            &time_scale(0, 40, 0.0, 10.0),
+            &price_scale(),
+            style,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                fill(
+                    GREEN,
+                    &[
+                        [0.0, 92.0, 1.0, 8.0],
+                        [1.0, 91.0, 1.0, 9.0],
+                        [1.5, 93.0, 1.0, 7.0],
+                        [2.5, 100.0, 1.0, 0.0]
+                    ]
+                ),
+                fill(RED, &[[0.75, 100.0, 1.0, 4.0], [1.75, 100.0, 1.0, 7.0]]),
+            ]),
+            "at most one bar each side of the base per column"
+        );
     }
 }

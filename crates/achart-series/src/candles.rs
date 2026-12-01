@@ -5,7 +5,7 @@ use achart_draw::{Color, Command, Point, Rect, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{Ohlc, bar_width, to_f32, visible};
+use crate::rows::{Columns, Ohlc, bar_width, merged_bars};
 use crate::{SeriesError, ValueScale};
 
 /// How candles look.
@@ -41,10 +41,15 @@ impl Default for CandleStyle {
 /// same price still shows. A bar is left out when a price, or the pixel a scale gives it, is NaN
 /// or infinite. A price of 0 on a log scale is one such case.
 ///
-/// Bodies fill `style.body_fraction` of the smallest gap between neighbouring bars, so one
-/// pair of bars much closer than the rest narrows every body. With fewer than two bars to
-/// measure, the gap is the width of the whole time scale. A `body_fraction` outside 0 to 1 is
-/// clamped to that range.
+/// Bars that fall in one pixel column of `x` merge into one candle, as resampling would merge
+/// them: the first open, the highest high, the lowest low and the last close, halfway between
+/// the first bar and the last. Zoomed out on a million bars, a chart 2,000 pixels wide draws
+/// about 2,000 candles. Bars left out take no part in a merge.
+///
+/// Bodies fill `style.body_fraction` of the smallest gap between neighbouring columns of bars,
+/// or of a pixel column when bars merge, so one pair of bars much closer than the rest narrows
+/// every body. With fewer than two bars to measure, the gap is the width of the whole time
+/// scale. A `body_fraction` outside 0 to 1 is clamped to that range.
 ///
 /// Wicks come first so bodies draw over them: up wicks, down wicks, up bodies, down bodies.
 /// Empty commands are left out.
@@ -60,18 +65,12 @@ pub fn candles(
     style: CandleStyle,
 ) -> Result<Vec<Command>, SeriesError> {
     let prices = Ohlc::read(bars)?;
-    let rows = visible(prices.times, x);
-    let body_width = bar_width(prices.times, rows.clone(), x, style.body_fraction);
+    let columns = Columns::in_view(prices.times, x);
     let (mut up, mut down) = (CandleGroup::default(), CandleGroup::default());
-    for (time, ohlc) in rows.filter_map(|row| prices.at(row)) {
-        let center = to_f32(x.pixel_of(time));
-        let pixels = ohlc.map(|price| to_f32(y.pixel_of(price)));
-        if !center.is_finite() || !pixels.iter().all(|pixel| pixel.is_finite()) {
-            continue;
-        }
-        let [open, _, _, close] = ohlc;
-        let group = if close >= open { &mut up } else { &mut down };
-        group.add(center, body_width, pixels);
+    let body_width = bar_width(columns.spacing, style.body_fraction);
+    for bar in merged_bars(&prices, &columns, x, y) {
+        let group = if bar.up { &mut up } else { &mut down };
+        group.add(bar.center, body_width, bar.pixels);
     }
     Ok(draw_list(up, down, style))
 }
@@ -319,6 +318,30 @@ mod tests {
             ),
             Err(SeriesError::MissingColumn(String::from("low"))),
             "no low column"
+        );
+    }
+
+    #[test]
+    fn bars_in_one_pixel_column_merge_into_one_candle() {
+        // 4 ns per pixel: times 1 to 3 share column 0, and 4 to 7 column 1.
+        let bars = bars(&[
+            (1, [40.0, 60.0, 30.0, 50.0]),
+            (2, [50.0, 70.0, 45.0, 48.0]),
+            (3, [48.0, 55.0, 20.0, 35.0]),
+            (4, [f64::NAN, 20.0, 5.0, 15.0]),
+            (5, [10.0, 20.0, 5.0, 15.0]),
+            (9, [f64::NAN; 4]),
+        ]);
+        let drawn = candles(&bars, &time_scale(0, 40, 0.0, 10.0), &price_scale(), STYLE);
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                wicks(STYLE.up, &[[(1.25, 80.0), (1.25, 95.0)]]),
+                wicks(STYLE.down, &[[(0.5, 30.0), (0.5, 80.0)]]),
+                bodies(STYLE.up, &[[0.75, 85.0, 1.0, 5.0]]),
+                bodies(STYLE.down, &[[0.0, 60.0, 1.0, 5.0]]),
+            ]),
+            "the first open, highest high, lowest low and last close, halfway between the              first and last bar; bars with a NaN price take no part, and a column of them draws              nothing"
         );
     }
 }

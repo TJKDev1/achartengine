@@ -1,11 +1,12 @@
 //! Reading a dataset for a series: its time key, its `f64` columns and the rows in view.
 
 use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
-use achart_view::TimeScale;
+use achart_view::{TimeScale, pixel_columns};
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::SeriesError;
+use crate::{SeriesError, ValueScale};
 
 /// The time key of `dataset`.
 pub(crate) fn time_key(dataset: &Dataset) -> Result<&[Timestamp], SeriesError> {
@@ -132,6 +133,101 @@ impl<'a> Ohlc<'a> {
     }
 }
 
+/// The rows in view grouped by pixel column, and how far apart bars drawn for them are.
+pub(crate) struct Columns {
+    /// The rows of each pixel column that holds any, in order.
+    pub(crate) rows: Vec<Range<usize>>,
+    /// The smallest gap in pixels between neighbouring columns, as [`spacing`] measures it.
+    pub(crate) spacing: f32,
+}
+
+impl Columns {
+    /// Groups the rows of `times` in view of `x` by [`pixel_columns`].
+    pub(crate) fn in_view(times: &[Timestamp], x: &TimeScale) -> Self {
+        let columns = pixel_columns(times, visible(times, x), x);
+        let width = columns.width();
+        let rows: Vec<Range<usize>> = columns.collect();
+        let merged = rows.iter().any(|column| holds_several_times(times, column));
+        let firsts: Vec<f32> = rows
+            .iter()
+            .filter_map(|column| times.get(column.start))
+            .map(|&time| to_f32(x.pixel_of(time)))
+            .collect();
+        Self {
+            spacing: spacing(&firsts, merged.then_some(width), x),
+            rows,
+        }
+    }
+}
+
+/// A bar of [`merged_bars`], placed on screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlacedBar {
+    /// The x of the bar's middle.
+    pub(crate) center: f32,
+    /// The pixel rows of the open, high, low and close.
+    pub(crate) pixels: [f32; 4],
+    /// Whether the bar closes at or above its open.
+    pub(crate) up: bool,
+}
+
+/// One bar for the bars of `prices` in each of `columns`, as resampling would
+/// merge them: the first open, the highest high, the lowest low and the last close.
+///
+/// A column's bar sits halfway between its first and last bar, so a column of one bar keeps
+/// that bar's place. Bars with a price, or a pixel a scale gives it, that is NaN or infinite
+/// are left out, and a column of only such bars draws nothing.
+pub(crate) fn merged_bars(
+    prices: &Ohlc<'_>,
+    columns: &Columns,
+    x: &TimeScale,
+    y: &impl ValueScale,
+) -> Vec<PlacedBar> {
+    columns
+        .rows
+        .iter()
+        .filter_map(|column| merge_column(prices, column.clone(), x, y))
+        .collect()
+}
+
+/// The bar [`merged_bars`] draws for the bars of `prices` in `column`, one pixel column.
+fn merge_column(
+    prices: &Ohlc<'_>,
+    column: Range<usize>,
+    x: &TimeScale,
+    y: &impl ValueScale,
+) -> Option<PlacedBar> {
+    let mut bars = column.filter_map(|row| {
+        let (time, ohlc) = prices.at(row)?;
+        let finite = ohlc
+            .iter()
+            .all(|&price| to_f32(y.pixel_of(price)).is_finite());
+        finite.then_some((time, ohlc))
+    });
+    let (first_time, [open, mut high, mut low, mut close]) = bars.next()?;
+    let mut last_time = first_time;
+    for (time, [_, bar_high, bar_low, bar_close]) in bars {
+        (high, low, close, last_time) = (high.max(bar_high), low.min(bar_low), bar_close, time);
+    }
+    // Placing only the first and last bar on x, instead of every bar, halves the time a
+    // million candles take.
+    let center = f32::midpoint(
+        to_f32(x.pixel_of(first_time)),
+        to_f32(x.pixel_of(last_time)),
+    );
+    center.is_finite().then(|| PlacedBar {
+        center,
+        pixels: [open, high, low, close].map(|price| to_f32(y.pixel_of(price))),
+        up: close >= open,
+    })
+}
+
+/// Whether the rows of `column` have more than one time, so a bar drawn for them merges bars.
+fn holds_several_times(times: &[Timestamp], column: &Range<usize>) -> bool {
+    let last = column.end.checked_sub(1).and_then(|row| times.get(row));
+    times.get(column.start) != last
+}
+
 /// The rows of `times` inside the domain of `x`, plus one row on each side if there is one.
 ///
 /// The extra rows let a line run to the edge of the view instead of stopping at the last row
@@ -143,30 +239,24 @@ pub(crate) fn visible(times: &[Timestamp], x: &TimeScale) -> Range<usize> {
     start.saturating_sub(1)..end.saturating_add(1).min(times.len())
 }
 
-/// The width of a bar drawn at each row of `rows`: `fraction` of the smallest gap between
-/// neighbouring rows, and at least one pixel. A `fraction` outside 0 to 1 is clamped to that
-/// range.
-///
-/// One pair of rows much closer than the rest narrows every bar. With fewer than two distinct
-/// times in `rows`, the gap is the width of the whole time scale.
-pub(crate) fn bar_width(
-    times: &[Timestamp],
-    rows: Range<usize>,
-    x: &TimeScale,
-    fraction: f32,
-) -> f32 {
-    let in_rows = times.iter().take(rows.end).skip(rows.start);
-    (spacing(in_rows, x) * fraction.clamp(0.0, 1.0)).max(1.0)
+/// The width of bars `spacing` pixels apart: `fraction` of the spacing, and at least one pixel.
+/// A `fraction` outside 0 to 1 is clamped to that range.
+pub(crate) fn bar_width(spacing: f32, fraction: f32) -> f32 {
+    (spacing * fraction.clamp(0.0, 1.0)).max(1.0)
 }
 
-/// The smallest distance in pixels between neighbouring bars in `times`, ignoring bars that
-/// share a time. With fewer than two distinct times it is the width of the whole scale.
-fn spacing<'a>(times: impl Iterator<Item = &'a Timestamp> + Clone, x: &TimeScale) -> f32 {
-    times
-        .clone()
-        .zip(times.skip(1))
-        .filter(|(a, b)| a != b)
-        .map(|(&a, &b)| to_f32((x.pixel_of(b) - x.pixel_of(a)).abs()))
+/// The smallest gap in pixels between neighbouring bars at `centers`.
+///
+/// When a bar merges bars at several times, pass the width of its pixel column as
+/// `merged_column`: the gap is at most that, since the bars it merges were closer. One pair of
+/// bars much closer than the rest narrows every bar. With no gap to measure, it is the width of
+/// the whole time scale.
+fn spacing(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f32 {
+    centers
+        .iter()
+        .zip(centers.iter().skip(1))
+        .map(|(a, b)| (b - a).abs())
+        .chain(merged_column.map(to_f32))
         .reduce(f32::min)
         .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
 }
