@@ -1,5 +1,5 @@
 use super::{Align, AlignError};
-use crate::test_support::{Probe, meta_of, script, with_meta};
+use crate::test_support::{Probe, describe, meta_of, script, with_meta};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph,
     Input, Licence, LicenceRule, Node, NodeId, Precision, Rng, StrValues, Timestamp, Unit,
@@ -100,12 +100,12 @@ impl AlignGraph {
         other: impl IntoIterator<Item = Vec<Change>>,
     ) -> Self {
         let mut graph = Graph::new();
-        let primary = graph.add_node(script(primary));
-        let other = graph.add_node(script(other));
-        let align = graph.add_node(Box::new(align));
+        let primary = graph.add_node(script(primary), describe("primary"));
+        let other = graph.add_node(script(other), describe("other"));
+        let align = graph.add_node(Box::new(align), describe("align"));
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
-        let probe = graph.add_node(Box::new(probe));
+        let probe = graph.add_node(Box::new(probe), describe("probe"));
         graph.connect(primary.output(0), align.input(0)).unwrap();
         graph.connect(other.output(0), align.input(1)).unwrap();
         graph.connect(align.output(0), probe.input(0)).unwrap();

@@ -12,6 +12,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+/// A description for a node the test builds itself. Nothing builds it again from this.
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
+
 fn numbers(bars: &Dataset, column: &str) -> Vec<f64> {
     match bars.column(column).map(|column| &column.values) {
         Some(ColumnValues::F64(values)) => values.clone(),
@@ -163,7 +171,10 @@ fn a_replay_runs_the_walk_again() {
 #[test]
 fn an_overflowing_price_fails_the_update() {
     let mut graph = Graph::with_seed(7);
-    let walk = graph.add_node(Box::new(RandomWalk::new(f64::MAX, 0.5).unwrap()));
+    let walk = graph.add_node(
+        Box::new(RandomWalk::new(f64::MAX, 0.5).unwrap()),
+        describe("walk"),
+    );
     graph.wake(walk);
     assert_eq!(
         graph.step(Timestamp(1)),
@@ -229,10 +240,13 @@ impl Node for Probe {
 #[test]
 fn after_a_failure_it_resets_to_every_bar_so_far() {
     let mut graph = Graph::with_seed(7);
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.1).unwrap()));
+    let walk = graph.add_node(
+        Box::new(RandomWalk::new(100.0, 0.1).unwrap()),
+        describe("walk"),
+    );
     let probe = Probe::default();
     let seen = Rc::clone(&probe.seen);
-    let probe = graph.add_node(Box::new(probe));
+    let probe = graph.add_node(Box::new(probe), describe("probe"));
     graph.connect(walk.output(0), probe.input(0)).unwrap();
     for time in [1, 2] {
         graph.wake(walk);

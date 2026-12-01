@@ -38,11 +38,17 @@ use crate::f64_column::F64Column;
 /// which then sends a revise from the lowest row that changed.
 ///
 /// ```
-/// use achart_core::{Graph, Recomputed};
+/// use achart_core::{Graph, NodeDescription, Recomputed};
 /// use achart_transforms::VolumeProfile;
 ///
 /// let mut graph = Graph::new();
-/// graph.add_node(Box::new(Recomputed::new(VolumeProfile::new(0.5).unwrap())));
+/// let profile = Recomputed::new(VolumeProfile::new(0.5).unwrap());
+/// // A host describes its nodes, so a replay or an undo can build them again.
+/// let description = NodeDescription {
+///     kind: "volume profile".to_owned(),
+///     settings: Vec::new(),
+/// };
+/// graph.add_node(Box::new(profile), description);
 /// ```
 #[derive(Clone, Debug)]
 pub struct VolumeProfile {

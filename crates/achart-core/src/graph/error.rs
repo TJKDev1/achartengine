@@ -171,8 +171,6 @@ impl core::error::Error for ReplaceError {}
 /// Why [`Graph::replay`](super::Graph::replay) couldn't repeat a step.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplayError {
-    /// The recorded run added a node without a description, so the replay can't build it.
-    Undescribed,
     /// The factory couldn't build a recorded node.
     Build {
         /// What the factory reported.
@@ -191,9 +189,6 @@ pub enum ReplayError {
 impl fmt::Display for ReplayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Undescribed => f.write_str(
-                "the recorded run added a node without a description, so it can't be built again",
-            ),
             Self::Build { error } => write!(f, "can't build a recorded node: {error}"),
             Self::Diverged { edit } => {
                 write!(f, "can't {edit}, so this isn't the graph that was recorded")
@@ -212,3 +207,49 @@ impl fmt::Display for ReplayError {
 }
 
 impl core::error::Error for ReplayError {}
+
+/// Why [`Graph::undo`](super::Graph::undo) or [`Graph::redo`](super::Graph::redo) stopped.
+///
+/// Apart from [`Diverged`](Self::Diverged), nothing changed: the graph, the journal and the
+/// history are as they were.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoError {
+    /// The factory couldn't build the node an edit puts in place.
+    Build {
+        /// The edit.
+        edit: HostEdit,
+        /// What the factory reported.
+        error: NodeError,
+    },
+    /// The factory built the node an edit puts in place with other ports than the node had
+    /// before, so the edits after it might not fit.
+    OtherPorts {
+        /// The edit.
+        edit: HostEdit,
+    },
+    /// An edit didn't fit the graph, though the history matched it. This would be a bug in the
+    /// graph. The edits before it stay made, and the history is cleared, since it no longer
+    /// matches the graph.
+    Diverged {
+        /// The edit.
+        edit: HostEdit,
+    },
+}
+
+impl fmt::Display for UndoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Build { edit, error } => write!(f, "can't {edit}: {error}"),
+            Self::OtherPorts { edit } => write!(
+                f,
+                "can't {edit}, because the factory built a node with other ports than before"
+            ),
+            Self::Diverged { edit } => write!(
+                f,
+                "can't {edit}, because the undo history doesn't match the graph, so it was cleared"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for UndoError {}

@@ -11,17 +11,27 @@ use crate::{
     ProfileStyle, ValueScale, area, baseline, candles, histogram, line, markers, ohlc_bars,
     volume_profile,
 };
+use achart_core::NodeDescription;
 use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
 use achart_view::{LinearScale, LogScale, Span, TimeScale};
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+/// A description for a node the test builds itself. Nothing builds it again from this.
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
 const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
@@ -43,10 +53,19 @@ struct Slice {
 /// a 20-bar EMA of the closes, stepped once a minute for 300 bars.
 fn run() -> Slice {
     let mut graph = Graph::with_seed(0x5EED);
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.05).unwrap()));
-    let sma = graph.add_node(Box::new(Recomputed::new(Sma::new("close", 10).unwrap())));
-    let ema_of_sma = graph.add_node(Box::new(Ema::new("sma", 8).unwrap()));
-    let ema = graph.add_node(Box::new(Ema::new("close", 20).unwrap()));
+    let walk = graph.add_node(
+        Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
+        describe("walk"),
+    );
+    let sma = graph.add_node(
+        Box::new(Recomputed::new(Sma::new("close", 10).unwrap())),
+        describe("sma"),
+    );
+    let ema_of_sma = graph.add_node(
+        Box::new(Ema::new("sma", 8).unwrap()),
+        describe("ema_of_sma"),
+    );
+    let ema = graph.add_node(Box::new(Ema::new("close", 20).unwrap()), describe("ema"));
     for (from, to) in [(walk, sma), (sma, ema_of_sma), (walk, ema)] {
         graph.connect(from.output(0), to.input(0)).unwrap();
     }
@@ -223,9 +242,12 @@ fn markers_give_the_same_bits_everywhere() {
 #[test]
 fn the_volume_profile_gives_the_same_bits_everywhere() {
     let mut graph = Graph::with_seed(0x5EED);
-    let walk = graph.add_node(Box::new(RandomWalk::new(100.0, 0.05).unwrap()));
+    let walk = graph.add_node(
+        Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
+        describe("walk"),
+    );
     let profile = VolumeProfile::new(0.5).unwrap();
-    let profile = graph.add_node(Box::new(Recomputed::new(profile)));
+    let profile = graph.add_node(Box::new(Recomputed::new(profile)), describe("profile"));
     graph.connect(walk.output(0), profile.input(0)).unwrap();
     for minute in 1..=300 {
         graph.wake(walk);

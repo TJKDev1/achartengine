@@ -1,6 +1,7 @@
 use super::Ema;
 use crate::test_support::{
-    Probe, bars, closes, closes_with_gaps, line, line_with_gaps, meta_of, script, with_meta,
+    Probe, bars, closes, closes_with_gaps, describe, line, line_with_gaps, meta_of, script,
+    with_meta,
 };
 use achart_core::{
     Change, ColumnMeta, ConnectError, Dataset, Graph, Licence, LicenceRule, NodeId, Precision,
@@ -24,11 +25,11 @@ struct EmaGraph {
 impl EmaGraph {
     fn new(batches: impl IntoIterator<Item = Vec<Change>>) -> Self {
         let mut graph = Graph::new();
-        let source = graph.add_node(script(batches));
-        let ema = graph.add_node(Box::new(Ema::new("close", 3).unwrap()));
+        let source = graph.add_node(script(batches), describe("source"));
+        let ema = graph.add_node(Box::new(Ema::new("close", 3).unwrap()), describe("ema"));
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
-        let probe = graph.add_node(Box::new(probe));
+        let probe = graph.add_node(Box::new(probe), describe("probe"));
         graph.connect(source.output(0), ema.input(0)).unwrap();
         graph.connect(ema.output(0), probe.input(0)).unwrap();
         Self {
@@ -182,8 +183,11 @@ fn it_resets_when_it_starts_over() {
 #[test]
 fn it_needs_the_column_it_averages() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(closes(&[1.0]))]]));
-    let ema = graph.add_node(Box::new(Ema::new("high", 2).unwrap()));
+    let source = graph.add_node(
+        script([vec![Change::Reset(closes(&[1.0]))]]),
+        describe("source"),
+    );
+    let ema = graph.add_node(Box::new(Ema::new("high", 2).unwrap()), describe("ema"));
     assert!(
         matches!(
             graph.connect(source.output(0), ema.input(0)),

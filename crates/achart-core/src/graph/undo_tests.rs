@@ -1,0 +1,725 @@
+//! Tests of undo and redo of the host's edits (#119).
+
+use super::replay_tests::{Orders, RandomWalk, closes, describe, factory, replay_all, run};
+use super::{Graph, Node, NodeError, NodeId, ReplayError, UndoError, wiring};
+use crate::column::Timestamp;
+use crate::description::NodeDescription;
+use crate::journal::{HostEdit, JournalStep};
+use crate::{InputPort, OutputPort};
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// A node's id, description and connections, for comparing graphs.
+type NodeShape = (
+    NodeId,
+    Option<NodeDescription>,
+    Vec<Option<OutputPort>>,
+    Vec<Vec<InputPort>>,
+);
+
+/// Every node in `graph`, with its description and connections.
+///
+/// The inputs each output feeds are sorted, because an undo that connects a node again adds it
+/// at the end of its source's list. The order makes no difference to what the graph computes.
+fn shape(graph: &Graph) -> Vec<NodeShape> {
+    graph
+        .nodes
+        .iter()
+        .zip(&graph.ports)
+        .enumerate()
+        .filter(|(_, (node, _))| node.is_some())
+        .map(|(id, (_, ports))| {
+            let mut consumers = ports.consumers.clone();
+            for inputs in &mut consumers {
+                inputs.sort();
+            }
+            (
+                NodeId(id),
+                ports.description.clone(),
+                ports.sources.clone(),
+                consumers,
+            )
+        })
+        .collect()
+}
+
+/// `walk → jitter → last`, and a `spare` jitter fed by nothing, seeded with 5.
+fn chain() -> (Graph, [NodeId; 4]) {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    let last = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    let spare = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.connect(walk.output(0), jitter.input(0)).unwrap();
+    graph.connect(jitter.output(0), last.input(0)).unwrap();
+    (graph, [walk, jitter, last, spare])
+}
+
+/// A factory that fails for every description.
+fn broken(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    Err(NodeError {
+        message: "out of memory".to_owned(),
+    })
+}
+
+#[test]
+fn every_edit_undoes_and_redoes() {
+    type Edit = fn(&mut Graph, [NodeId; 4]);
+    let cases: [(&str, Edit); 6] = [
+        ("connect", |graph, [walk, _, _, spare]| {
+            graph.connect(walk.output(0), spare.input(0)).unwrap();
+        }),
+        ("disconnect", |graph, [_, jitter, _, _]| {
+            graph.disconnect(jitter.input(0)).unwrap();
+        }),
+        ("add", |graph, _| {
+            let mut nodes = factory(RandomWalk::new(100.0));
+            graph.add_described(describe("walk"), &mut nodes).unwrap();
+        }),
+        (
+            "remove a node with wires in and out",
+            |graph, [_, jitter, _, _]| {
+                assert!(graph.remove(jitter));
+            },
+        ),
+        (
+            "replace, dropping the wire out",
+            |graph, [_, jitter, _, _]| {
+                let mut nodes = factory(RandomWalk::new(100.0));
+                graph
+                    .replace(jitter, describe("orders"), &mut nodes)
+                    .unwrap();
+            },
+        ),
+        (
+            "replace, dropping the wire in",
+            |graph, [_, jitter, _, _]| {
+                let mut nodes = factory(RandomWalk::new(100.0));
+                graph.replace(jitter, describe("walk"), &mut nodes).unwrap();
+            },
+        ),
+    ];
+    for (case, edit) in cases {
+        let (mut graph, nodes) = chain();
+        let mut built = factory(RandomWalk::new(100.0));
+        let before = shape(&graph);
+        edit(&mut graph, nodes);
+        let after = shape(&graph);
+        assert_ne!(before, after, "{case}: the edit changes the graph");
+        assert_eq!(graph.undo(&mut built), Ok(true), "{case}: undo");
+        assert_eq!(shape(&graph), before, "{case}: undone");
+        assert_eq!(graph.redo(&mut built), Ok(true), "{case}: redo");
+        assert_eq!(shape(&graph), after, "{case}: redone");
+        assert_eq!(graph.undo(&mut built), Ok(true), "{case}: undo again");
+        assert_eq!(shape(&graph), before, "{case}: undone again");
+    }
+}
+
+#[test]
+fn undoing_everything_empties_the_graph() {
+    let (mut graph, _) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    let built_up = shape(&graph);
+    // Four adds and two connects.
+    for step in 0..6 {
+        assert_eq!(graph.undo(&mut built), Ok(true), "undo {step}");
+    }
+    assert_eq!(graph.undo(&mut built), Ok(false), "nothing left to undo");
+    assert_eq!(shape(&graph), [], "no nodes");
+    for step in 0..6 {
+        assert_eq!(graph.redo(&mut built), Ok(true), "redo {step}");
+    }
+    assert_eq!(graph.redo(&mut built), Ok(false), "nothing left to redo");
+    assert_eq!(shape(&graph), built_up, "all back");
+}
+
+#[test]
+fn undos_are_journaled_and_replay() {
+    let (mut graph, [walk, jitter, last, _]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    run(&mut graph, walk, 2);
+    graph.remove(jitter);
+    graph.step(Timestamp(30)).unwrap();
+    graph.undo(&mut built).unwrap();
+    graph.wake(walk);
+    graph.step(Timestamp(40)).unwrap();
+    assert_eq!(
+        graph.journal().steps[3].edits,
+        [
+            HostEdit::Restore {
+                node: jitter,
+                description: describe("jitter")
+            },
+            HostEdit::Connect {
+                from: walk.output(0),
+                to: jitter.input(0)
+            },
+            HostEdit::Connect {
+                from: jitter.output(0),
+                to: last.input(0)
+            },
+            HostEdit::Wake { node: walk },
+        ],
+        "the undo is recorded as the edits it made"
+    );
+    graph.undo(&mut built).unwrap();
+    graph.redo(&mut built).unwrap();
+    graph.redo(&mut built).unwrap();
+    graph.wake(walk);
+    graph.step(Timestamp(50)).unwrap();
+
+    let (replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
+    assert_eq!(results, vec![Ok(()); 5], "every step replays");
+    assert_eq!(
+        replayed.outputs_hash(),
+        graph.outputs_hash(),
+        "the same outputs"
+    );
+    assert_eq!(replayed.journal(), graph.journal(), "the same journal");
+    assert!(
+        !replayed.can_undo(),
+        "a replay's edits are not in the history, since the journal doesn't say which were undos"
+    );
+}
+
+#[test]
+fn a_node_put_back_starts_over_from_its_seed() {
+    let (mut graph, [walk, ..]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    run(&mut graph, walk, 3);
+    let first_close = closes(graph.output(walk.output(0)))[0];
+    graph.remove(walk);
+    graph.undo(&mut built).unwrap();
+    assert!(
+        graph.output(walk.output(0)).is_none(),
+        "no dataset until it runs"
+    );
+    graph.step(Timestamp(40)).unwrap();
+    assert_eq!(
+        closes(graph.output(walk.output(0))),
+        [first_close],
+        "the walk starts again from its first bar"
+    );
+}
+
+#[test]
+fn a_group_is_one_step() {
+    let (mut graph, [walk, jitter, last, spare]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    let before = shape(&graph);
+    graph.begin_group();
+    let added = graph.add_described(describe("jitter"), &mut built).unwrap();
+    graph.connect(jitter.output(0), added.input(0)).unwrap();
+    graph.step(Timestamp(1)).unwrap();
+    // A group opened inside another joins it.
+    graph.begin_group();
+    graph.disconnect(last.input(0)).unwrap();
+    graph.end_group();
+    // Still in the outer group.
+    graph.disconnect(jitter.input(0)).unwrap();
+    graph.end_group();
+    let after = shape(&graph);
+    // The group is closed, so this is a step of its own.
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+
+    assert_eq!(graph.undo(&mut built), Ok(true), "undo the connect");
+    assert_eq!(shape(&graph), after, "only the connect is undone");
+    assert_eq!(graph.undo(&mut built), Ok(true), "undo the group");
+    assert_eq!(shape(&graph), before, "all of it is undone");
+    assert_eq!(graph.redo(&mut built), Ok(true), "redo the group");
+    assert_eq!(shape(&graph), after, "all of it is redone");
+}
+
+#[test]
+fn an_undo_keeps_the_group_open() {
+    let (mut graph, [_, jitter, last, spare]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    let before = shape(&graph);
+    graph.begin_group();
+    graph.replace(jitter, describe("walk"), &mut built).unwrap();
+    assert!(graph.can_undo(), "the open group can be undone");
+    assert_eq!(graph.undo(&mut built), Ok(true), "undo the replace");
+    assert_eq!(shape(&graph), before, "the jitter is back");
+    // The group is still open, so these are one step.
+    graph.replace(last, describe("walk"), &mut built).unwrap();
+    graph.replace(spare, describe("walk"), &mut built).unwrap();
+    graph.end_group();
+    assert_eq!(graph.undo(&mut built), Ok(true), "undo both replaces");
+    assert_eq!(shape(&graph), before, "both are undone");
+    assert_eq!(graph.undo(&mut built), Ok(true), "the chain's last connect");
+    assert_eq!(shape(&graph)[2].2, [None], "the last jitter isn't fed");
+
+    // Nested groups stay open too, and end with the outermost.
+    let (mut graph, [walk, jitter, last, spare]) = chain();
+    let before = shape(&graph);
+    graph.begin_group();
+    graph.begin_group();
+    graph.disconnect(last.input(0)).unwrap();
+    graph.undo(&mut built).unwrap();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    graph.end_group();
+    graph.disconnect(jitter.input(0)).unwrap();
+    graph.end_group();
+    graph.undo(&mut built).unwrap();
+    assert_eq!(
+        shape(&graph),
+        before,
+        "the connect and the disconnect are one step"
+    );
+}
+
+#[test]
+fn empty_groups_leave_no_step() {
+    let mut graph = Graph::new();
+    let mut built = factory(RandomWalk::new(100.0));
+    graph.begin_group();
+    assert!(!graph.can_undo(), "an empty group has nothing to undo");
+    graph.end_group();
+    assert_eq!(graph.undo(&mut built), Ok(false), "no step");
+
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.undo(&mut built).unwrap();
+    graph.begin_group();
+    graph.end_group();
+    assert!(graph.can_redo(), "and leave the redo alone");
+}
+
+#[test]
+fn an_open_group_with_edits_can_be_undone() {
+    let mut graph = Graph::new();
+    let mut built = factory(RandomWalk::new(100.0));
+    graph.begin_group();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    assert!(graph.can_undo(), "the group is the only step");
+}
+
+#[test]
+fn a_new_edit_clears_the_redo() {
+    let (mut graph, [walk, _, _, spare]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    assert!(!graph.can_redo(), "nothing undone yet");
+    graph.undo(&mut built).unwrap();
+    assert!(graph.can_redo(), "one undone step");
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(!graph.can_redo(), "gone after an edit");
+    assert_eq!(graph.redo(&mut built), Ok(false));
+}
+
+#[test]
+fn wakes_are_not_undone() {
+    let (mut graph, [walk, jitter, last, _]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    graph.undo(&mut built).unwrap();
+    graph.wake(walk);
+    assert!(graph.can_redo(), "a wake keeps the redo");
+    // The undo after the wake takes back the edit before the first undo.
+    graph.undo(&mut built).unwrap();
+    let nodes = shape(&graph);
+    assert_eq!(
+        nodes[1],
+        (jitter, Some(describe("jitter")), vec![None], vec![vec![]])
+    );
+    assert_eq!(
+        nodes[2],
+        (last, Some(describe("jitter")), vec![None], vec![vec![]])
+    );
+}
+
+/// What a failed undo must leave as it was: the graph's shape, the edits waiting for the next
+/// step's journal entry, and what can be undone and redone.
+fn state(graph: &Graph) -> (Vec<NodeShape>, Vec<HostEdit>, bool, bool) {
+    (
+        shape(graph),
+        graph.edits.clone(),
+        graph.can_undo(),
+        graph.can_redo(),
+    )
+}
+
+#[test]
+fn a_failed_undo_changes_nothing() {
+    let (mut graph, [walk, jitter, last, _]) = chain();
+    let before = shape(&graph);
+    graph.remove(jitter);
+    let removed = state(&graph);
+    assert_eq!(
+        graph.undo(&mut broken),
+        Err(UndoError::Build {
+            edit: HostEdit::Restore {
+                node: jitter,
+                description: describe("jitter"),
+            },
+            error: broken(&describe("jitter")).unwrap_err(),
+        }),
+        "the jitter can't be built"
+    );
+    assert_eq!(state(&graph), removed, "nothing changed");
+
+    let mut built = factory(RandomWalk::new(100.0));
+    assert_eq!(graph.undo(&mut built), Ok(true), "a factory that works");
+    assert_eq!(shape(&graph), before, "the jitter and its wires are back");
+    assert_eq!(
+        graph.edits[removed.1.len()..],
+        [
+            HostEdit::Restore {
+                node: jitter,
+                description: describe("jitter"),
+            },
+            HostEdit::Connect {
+                from: walk.output(0),
+                to: jitter.input(0),
+            },
+            HostEdit::Connect {
+                from: jitter.output(0),
+                to: last.input(0),
+            },
+        ],
+        "only the undo that worked is journaled"
+    );
+}
+
+/// A factory that builds every node as orders, which have an input and no output.
+#[expect(clippy::unnecessary_wraps, reason = "it is a node factory")]
+fn as_orders(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    Ok(Box::new(Orders))
+}
+
+#[test]
+fn an_undo_that_doesnt_fit_changes_nothing() {
+    // The walk comes back as orders, so the wire out of it wouldn't fit.
+    let (mut graph, [walk, ..]) = chain();
+    graph.remove(walk);
+    let removed = state(&graph);
+    assert_eq!(
+        graph.undo(&mut as_orders),
+        Err(UndoError::OtherPorts {
+            edit: HostEdit::Restore {
+                node: walk,
+                description: describe("walk"),
+            },
+        }),
+        "the walk has other ports"
+    );
+    assert_eq!(
+        state(&graph),
+        removed,
+        "nothing changed, the walk isn't back"
+    );
+
+    // The spare has no wires to test its ports, and is refused all the same. Put back with
+    // other ports, it would make the older steps fail.
+    let (mut graph, [.., spare]) = chain();
+    graph.remove(spare);
+    let removed = state(&graph);
+    assert_eq!(
+        graph.undo(&mut as_orders),
+        Err(UndoError::OtherPorts {
+            edit: HostEdit::Restore {
+                node: spare,
+                description: describe("jitter"),
+            },
+        }),
+        "the spare has other ports"
+    );
+    assert_eq!(state(&graph), removed, "nothing changed");
+    let mut built = factory(RandomWalk::new(100.0));
+    // Bounded, so a history that never empties fails instead of hanging.
+    let undone = (0..10)
+        .take_while(|_| graph.undo(&mut built).unwrap())
+        .count();
+    assert_eq!(undone, 7, "the remove and the chain's six steps undo");
+
+    // Putting the jitter back as orders would drop the wire out of it, which the step doesn't
+    // connect again since the replace being undone kept it.
+    let (mut graph, [_, jitter, ..]) = chain();
+    graph
+        .replace(jitter, describe("jitter"), &mut built)
+        .unwrap();
+    let replaced = state(&graph);
+    assert_eq!(
+        graph.undo(&mut as_orders),
+        Err(UndoError::OtherPorts {
+            edit: HostEdit::Replace {
+                node: jitter,
+                description: describe("jitter"),
+            },
+        }),
+        "reported, not dropped"
+    );
+    assert_eq!(state(&graph), replaced, "nothing changed");
+}
+
+#[test]
+fn an_undo_that_diverges_clears_the_history() {
+    // Feeding the last jitter behind the history's back makes the undo's last connect fail.
+    let (mut graph, [_, jitter, last, spare]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    graph.remove(jitter);
+    wiring::connect(&mut graph.ports, spare.output(0), last.input(0)).unwrap();
+    assert_eq!(
+        graph.undo(&mut built),
+        Err(UndoError::Diverged {
+            edit: HostEdit::Connect {
+                from: jitter.output(0),
+                to: last.input(0),
+            },
+        })
+    );
+    assert_eq!(shape(&graph).len(), 4, "the edits before it stay made");
+    assert!(
+        !graph.can_undo() && !graph.can_redo(),
+        "the history is cleared"
+    );
+}
+
+#[test]
+fn a_failed_redo_changes_nothing() {
+    let (mut graph, [_, jitter, ..]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    graph.replace(jitter, describe("walk"), &mut built).unwrap();
+    let replaced = shape(&graph);
+    graph.undo(&mut built).unwrap();
+    let undone = state(&graph);
+    assert!(graph.redo(&mut broken).is_err(), "the walk can't be built");
+    assert_eq!(state(&graph), undone, "nothing changed");
+    assert_eq!(graph.redo(&mut built), Ok(true), "a factory that works");
+    assert_eq!(shape(&graph), replaced, "redone");
+}
+
+#[test]
+fn the_history_keeps_the_latest_steps() {
+    let mut built = factory(RandomWalk::new(100.0));
+    // The chain's six steps, then 1000 more, so the six are dropped.
+    let (mut graph, [walk, _, _, spare]) = chain();
+    let chained = shape(&graph);
+    for _ in 0..500 {
+        graph.connect(walk.output(0), spare.input(0)).unwrap();
+        graph.disconnect(spare.input(0)).unwrap();
+    }
+    // Bounded, so a history that never empties fails instead of hanging.
+    let undone = (0..2000)
+        .take_while(|_| graph.undo(&mut built).unwrap())
+        .count();
+    assert_eq!(undone, 1000, "the default limit");
+    assert_eq!(shape(&graph), chained, "the chain's steps were dropped");
+
+    let (mut graph, [walk, _, _, spare]) = chain();
+    graph.set_undo_limit(2);
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(graph.undo(&mut built).unwrap(), "the connect");
+    assert!(graph.undo(&mut built).unwrap(), "the chain's last connect");
+    assert_eq!(graph.undo(&mut built), Ok(false), "only two steps kept");
+
+    let (mut graph, _) = chain();
+    graph.set_undo_limit(1);
+    assert!(
+        graph.undo(&mut built).unwrap(),
+        "lowering the limit keeps the latest"
+    );
+    assert_eq!(graph.undo(&mut built), Ok(false), "and drops the others");
+
+    // A replay clears the history, but keeps the limit.
+    let mut graph = Graph::new();
+    graph.set_undo_limit(1);
+    let empty = JournalStep {
+        edits: Vec::new(),
+        now: Timestamp(1),
+        entries: Vec::new(),
+    };
+    graph.replay(&empty, &mut built).unwrap();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap(), "the second add");
+    assert_eq!(graph.undo(&mut built), Ok(false), "the limit is still 1");
+}
+
+#[test]
+fn lowering_the_limit_drops_the_furthest_redo_steps() {
+    let mut built = factory(RandomWalk::new(100.0));
+    let (mut graph, _) = chain();
+    for _ in 0..3 {
+        graph.undo(&mut built).unwrap();
+    }
+    graph.set_undo_limit(1);
+    assert_eq!(graph.redo(&mut built), Ok(true), "the latest undone");
+    let nodes = shape(&graph);
+    assert_eq!(nodes.len(), 4, "the spare is back");
+    assert_eq!(nodes[1].2, [None], "the jitter isn't fed");
+    assert_eq!(graph.redo(&mut built), Ok(false), "the others were dropped");
+    assert_eq!(graph.undo(&mut built), Ok(true), "the spare's add");
+    assert_eq!(graph.undo(&mut built), Ok(false), "only one step kept");
+
+    // An undo after lowering the limit keeps the redo steps within it too.
+    let (mut graph, [walk, _, _, spare]) = chain();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    for _ in 0..6 {
+        graph.undo(&mut built).unwrap();
+    }
+    graph.set_undo_limit(3);
+    assert_eq!(graph.undo(&mut built), Ok(true), "the walk's add");
+    // Bounded, so a redo stack that never empties fails instead of hanging.
+    let redone = (0..10)
+        .take_while(|_| graph.redo(&mut built).unwrap())
+        .count();
+    assert_eq!(redone, 3, "the limit");
+}
+
+#[test]
+fn a_replay_keeps_the_groups_open() {
+    let mut built = factory(RandomWalk::new(100.0));
+    let mut graph = Graph::new();
+    let empty = JournalStep {
+        edits: Vec::new(),
+        now: Timestamp(1),
+        entries: Vec::new(),
+    };
+    graph.begin_group();
+    graph.begin_group();
+    graph.replay(&empty, &mut built).unwrap();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.end_group();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    graph.end_group();
+    assert_eq!(graph.undo(&mut built), Ok(true), "the group");
+    assert!(shape(&graph).is_empty(), "takes back both adds");
+    assert_eq!(graph.undo(&mut built), Ok(false), "as one step");
+}
+
+#[test]
+fn a_limit_of_0_records_nothing() {
+    let mut built = factory(RandomWalk::new(100.0));
+    let (mut graph, [walk, jitter, last, spare]) = chain();
+    graph.set_undo_limit(0);
+    assert!(!graph.can_undo(), "with 0 nothing can be undone");
+    graph.begin_group();
+    graph.disconnect(jitter.input(0)).unwrap();
+    assert!(!graph.can_undo(), "nor recorded, even in a group");
+    graph.end_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert_eq!(graph.undo(&mut built), Ok(false), "nothing to undo");
+
+    // Setting 0 in a group drops its edits so far.
+    let (mut graph, _) = chain();
+    graph.begin_group();
+    graph.disconnect(last.input(0)).unwrap();
+    graph.set_undo_limit(0);
+    assert!(!graph.can_undo(), "the group's edits are dropped");
+}
+
+#[test]
+fn a_dragged_setting_undoes_with_one_replace() {
+    let (mut graph, [walk, jitter, ..]) = chain();
+    let mut built = factory(RandomWalk::new(100.0));
+    let before = shape(&graph);
+    graph.begin_group();
+    // The first move drops the wire in, which the undo has to connect again.
+    for _ in 0..100 {
+        graph.replace(jitter, describe("walk"), &mut built).unwrap();
+    }
+    graph.end_group();
+    let made = graph.edits.len();
+    graph.undo(&mut built).unwrap();
+    assert_eq!(
+        graph.edits[made..],
+        [
+            HostEdit::Replace {
+                node: jitter,
+                description: describe("jitter"),
+            },
+            HostEdit::Connect {
+                from: walk.output(0),
+                to: jitter.input(0),
+            },
+        ],
+        "one replace with the setting from before the drag"
+    );
+    assert_eq!(shape(&graph), before, "undone");
+
+    // A replace of another node in between keeps both.
+    let (mut graph, [_, jitter, last, _]) = chain();
+    graph.begin_group();
+    graph
+        .replace(jitter, describe("jitter"), &mut built)
+        .unwrap();
+    graph.replace(last, describe("jitter"), &mut built).unwrap();
+    graph
+        .replace(jitter, describe("jitter"), &mut built)
+        .unwrap();
+    graph.end_group();
+    let made = graph.edits.len();
+    graph.undo(&mut built).unwrap();
+    assert_eq!(graph.edits.len() - made, 3, "each replace is undone");
+}
+
+#[test]
+fn replays_put_back_only_removed_nodes() {
+    let restore = JournalStep {
+        edits: vec![HostEdit::Restore {
+            node: NodeId(0),
+            description: describe("walk"),
+        }],
+        now: Timestamp(1),
+        entries: Vec::new(),
+    };
+    let diverged = Err(ReplayError::Diverged {
+        edit: restore.edits[0].clone(),
+    });
+    let mut built = factory(RandomWalk::new(100.0));
+    let mut empty = Graph::new();
+    assert_eq!(empty.replay(&restore, &mut built), diverged, "no such node");
+    let mut graph = Graph::new();
+    graph.add_described(describe("walk"), &mut built).unwrap();
+    assert_eq!(graph.replay(&restore, &mut built), diverged, "it is there");
+    graph.remove(NodeId(0));
+    assert!(graph.can_undo(), "the remove can be undone");
+    assert_eq!(graph.replay(&restore, &mut built), Ok(()), "it was removed");
+    assert!(
+        !graph.can_undo() && !graph.can_redo(),
+        "a replay clears the history, and keeps its own edits out"
+    );
+}
+
+#[test]
+fn error_messages() {
+    let messages = [
+        (
+            UndoError::Build {
+                edit: HostEdit::Restore {
+                    node: NodeId(1),
+                    description: describe("walk"),
+                },
+                error: broken(&describe("walk")).unwrap_err(),
+            }
+            .to_string(),
+            "can't put node 1 back as a node of kind walk: out of memory",
+        ),
+        (
+            UndoError::OtherPorts {
+                edit: HostEdit::Restore {
+                    node: NodeId(1),
+                    description: describe("walk"),
+                },
+            }
+            .to_string(),
+            "can't put node 1 back as a node of kind walk, because the factory built a node \
+             with other ports than before",
+        ),
+        (
+            UndoError::Diverged {
+                edit: HostEdit::Disconnect {
+                    input: NodeId(1).input(0),
+                },
+            }
+            .to_string(),
+            "can't disconnect input 0 of node 1, because the undo history doesn't match the \
+             graph, so it was cleared",
+        ),
+    ];
+    for (found, expected) in messages {
+        assert_eq!(found, expected);
+    }
+}

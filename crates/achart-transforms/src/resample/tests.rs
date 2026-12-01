@@ -1,5 +1,5 @@
 use super::Resample;
-use crate::test_support::{Probe, Row, bars, meta_of, script, with_meta, with_missing};
+use crate::test_support::{Probe, Row, bars, describe, meta_of, script, with_meta, with_missing};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
     NodeId, Precision, Rng, Timestamp, Unit,
@@ -22,11 +22,11 @@ struct ResampleGraph {
 impl ResampleGraph {
     fn new(batches: impl IntoIterator<Item = Vec<Change>>) -> Self {
         let mut graph = Graph::new();
-        let source = graph.add_node(script(batches));
-        let resample = graph.add_node(Box::new(Resample::new(5).unwrap()));
+        let source = graph.add_node(script(batches), describe("source"));
+        let resample = graph.add_node(Box::new(Resample::new(5).unwrap()), describe("resample"));
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
-        let probe = graph.add_node(Box::new(probe));
+        let probe = graph.add_node(Box::new(probe), describe("probe"));
         graph.connect(source.output(0), resample.input(0)).unwrap();
         graph.connect(resample.output(0), probe.input(0)).unwrap();
         Self {
@@ -268,8 +268,11 @@ fn it_needs_every_bar_column() {
     )
     .unwrap();
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(closes_only)]]));
-    let resample = graph.add_node(Box::new(Resample::new(5).unwrap()));
+    let source = graph.add_node(
+        script([vec![Change::Reset(closes_only)]]),
+        describe("source"),
+    );
+    let resample = graph.add_node(Box::new(Resample::new(5).unwrap()), describe("resample"));
     assert!(
         matches!(
             graph.connect(source.output(0), resample.input(0)),
@@ -283,8 +286,8 @@ fn it_needs_every_bar_column() {
 fn a_bucket_before_the_earliest_timestamp_is_an_error() {
     let mut graph = Graph::new();
     let earliest = bars(&[(i64::MIN, 1.0, 1.0, 1.0, 1.0, 1.0)]);
-    let source = graph.add_node(script([vec![Change::Reset(earliest)]]));
-    let resample = graph.add_node(Box::new(Resample::new(5).unwrap()));
+    let source = graph.add_node(script([vec![Change::Reset(earliest)]]), describe("source"));
+    let resample = graph.add_node(Box::new(Resample::new(5).unwrap()), describe("resample"));
     graph.connect(source.output(0), resample.input(0)).unwrap();
     graph.wake(source);
     assert!(

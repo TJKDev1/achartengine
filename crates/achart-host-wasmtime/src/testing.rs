@@ -17,7 +17,8 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use achart_core::{
-    Change, Context, Dataset, Graph, Input, Node, NodeError, NodeId, Schema, Timestamp,
+    Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
+    Timestamp,
 };
 use achart_host::manifest::Role;
 use achart_host::{HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
@@ -25,6 +26,14 @@ use achart_host::{HostServices, Limits, PluginError, PluginNode, Runtime, read_m
 pub use achart_host::{LogLine, Logs};
 
 use crate::WasmtimeRuntime;
+
+/// A description for a node the harness builds itself. Nothing builds it again from this.
+fn described(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
 
 /// The target that plugins are built for.
 const TARGET: &str = "wasm32-unknown-unknown";
@@ -262,9 +271,9 @@ impl TestGraph {
                 .map(|step| step.get(port).cloned().unwrap_or_default())
                 .collect();
             let schema = declared_schema(&batches, required);
-            sources.push(graph.add_node(Box::new(Script { schema, batches })));
+            sources.push(graph.add_node(Box::new(Script { schema, batches }), described("source")));
         }
-        let node = graph.add_node(node);
+        let node = graph.add_node(node, described("tested"));
         for (port, source) in sources.iter().enumerate() {
             graph
                 .connect(source.output(0), node.input(port))

@@ -38,14 +38,13 @@ pub struct JournalStep {
 /// Something the host did to the graph between steps. Only edits that succeeded are recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEdit {
-    /// [`Graph::add_described`](crate::Graph::add_described) added a node, or
-    /// [`Graph::add_node`](crate::Graph::add_node) added one without a description, which a
-    /// replay can't build.
+    /// [`Graph::add_node`](crate::Graph::add_node) or
+    /// [`Graph::add_described`](crate::Graph::add_described) added a node.
     Add {
         /// The id the node got.
         node: NodeId,
-        /// The node's description, if it has one.
-        description: Option<NodeDescription>,
+        /// The node's description.
+        description: NodeDescription,
     },
     /// [`Graph::replace`](crate::Graph::replace) put a new node in `node`'s place.
     Replace {
@@ -58,6 +57,14 @@ pub enum HostEdit {
     Remove {
         /// The node removed.
         node: NodeId,
+    },
+    /// An [undo](crate::Graph::undo) or [redo](crate::Graph::redo) put removed `node` back, built
+    /// from `description`. Its connections come back as `Connect` edits after it.
+    Restore {
+        /// The node put back.
+        node: NodeId,
+        /// The node's description.
+        description: NodeDescription,
     },
     /// [`Graph::connect`](crate::Graph::connect) fed `from` into `to`.
     Connect {
@@ -81,18 +88,16 @@ pub enum HostEdit {
 impl fmt::Display for HostEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Add {
-                node,
-                description: Some(description),
-            } => write!(f, "add {node} of kind {}", description.kind),
-            Self::Add {
-                node,
-                description: None,
-            } => write!(f, "add {node} without a description"),
+            Self::Add { node, description } => {
+                write!(f, "add {node} of kind {}", description.kind)
+            }
             Self::Replace { node, description } => {
                 write!(f, "replace {node} with a node of kind {}", description.kind)
             }
             Self::Remove { node } => write!(f, "remove {node}"),
+            Self::Restore { node, description } => {
+                write!(f, "put {node} back as a node of kind {}", description.kind)
+            }
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),

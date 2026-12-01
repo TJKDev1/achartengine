@@ -1,3 +1,4 @@
+use super::replay_tests::describe;
 use super::tests::{
     Scale, bars, bars_at, bars_output, close_column, needs_close, script, time_column,
 };
@@ -211,7 +212,7 @@ fn add_sink(graph: &mut Graph, source: NodeId) -> (NodeId, Rc<RefCell<Vec<Option
 
 /// Adds `node` fed by `source`'s first output.
 fn add_after(graph: &mut Graph, source: NodeId, node: Box<dyn Node>) -> NodeId {
-    let id = graph.add_node(node);
+    let id = graph.add_node(node, describe("node"));
     graph.connect(source.output(0), id.input(0)).unwrap();
     id
 }
@@ -229,10 +230,13 @@ fn send_next(graph: &mut Graph, source: NodeId) {
 #[test]
 fn a_node_that_drops_the_metadata_still_passes_the_licence_on() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0, 2.0],
-        NO_REDISTRIBUTION,
-    ))]]));
+    let source = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(
+            &[1.0, 2.0],
+            NO_REDISTRIBUTION,
+        ))]]),
+        describe("node"),
+    );
     let first = add_after(&mut graph, source, Box::new(Scale(2.0)));
     let second = add_after(&mut graph, first, Box::new(Scale(3.0)));
     graph.step(NOW).unwrap();
@@ -249,10 +253,13 @@ fn a_node_that_drops_the_metadata_still_passes_the_licence_on() {
 #[test]
 fn a_consumer_that_does_not_run_is_still_marked() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0, 2.0]))],
-        vec![Change::Reset(licensed_bars(&[1.0, 2.0], NO_EXPORT))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0, 2.0]))],
+            vec![Change::Reset(licensed_bars(&[1.0, 2.0], NO_EXPORT))],
+        ]),
+        describe("node"),
+    );
     let stripped = add_after(&mut graph, source, strip());
     let scaled = add_after(&mut graph, stripped, Box::new(Scale(2.0)));
     graph.step(NOW).unwrap();
@@ -272,11 +279,14 @@ fn a_consumer_that_does_not_run_is_still_marked() {
 #[test]
 fn a_node_that_keeps_earlier_rows_stays_licensed() {
     let mut graph = Graph::new();
-    let licensed = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0],
-        NO_EXPORT,
-    ))]]));
-    let free = graph.add_node(script([vec![Change::Reset(bars(&[5.0]))]]));
+    let licensed = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))]]),
+        describe("node"),
+    );
+    let free = graph.add_node(
+        script([vec![Change::Reset(bars(&[5.0]))]]),
+        describe("node"),
+    );
     let hold = add_after(&mut graph, licensed, Box::<Hold>::default());
     graph.step(NOW).unwrap();
     graph.disconnect(hold.input(0));
@@ -293,10 +303,13 @@ fn a_node_that_keeps_earlier_rows_stays_licensed() {
 #[test]
 fn a_free_reset_does_not_relax_the_licence() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
-        vec![Change::Reset(bars(&[1.0, 2.0]))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
+            vec![Change::Reset(bars(&[1.0, 2.0]))],
+        ]),
+        describe("node"),
+    );
     let first = add_after(&mut graph, source, strip());
     let second = add_after(&mut graph, first, strip());
     let scaled = add_after(&mut graph, source, Box::new(Scale(2.0)));
@@ -311,12 +324,15 @@ fn a_free_reset_does_not_relax_the_licence() {
 #[test]
 fn the_record_only_gets_stricter() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(bars(&[1.0]))],
-        vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
-        vec![Change::Reset(licensed_bars(&[1.0], NO_REDISTRIBUTION))],
-        vec![Change::Reset(bars(&[1.0]))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(bars(&[1.0]))],
+            vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
+            vec![Change::Reset(licensed_bars(&[1.0], NO_REDISTRIBUTION))],
+            vec![Change::Reset(bars(&[1.0]))],
+        ]),
+        describe("node"),
+    );
     let ignore = add_after(&mut graph, source, Box::new(Ignore));
     let both = NO_EXPORT.and(NO_REDISTRIBUTION);
     let expected = [
@@ -334,12 +350,12 @@ fn the_record_only_gets_stricter() {
 #[test]
 fn a_node_connected_later_reads_the_licence_when_it_runs() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0],
-        NO_EXPORT,
-    ))]]));
+    let source = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))]]),
+        describe("node"),
+    );
     graph.step(NOW).unwrap();
-    let late = graph.add_node(Box::new(Scale(2.0)));
+    let late = graph.add_node(Box::new(Scale(2.0)), describe("node"));
     let after = add_after(&mut graph, late, Box::new(Scale(3.0)));
     graph.connect(source.output(0), late.input(0)).unwrap();
     assert_eq!(
@@ -355,12 +371,12 @@ fn a_node_connected_later_reads_the_licence_when_it_runs() {
 #[test]
 fn a_node_waiting_for_an_input_has_read_nothing() {
     let mut graph = Graph::new();
-    let licensed = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0],
-        NO_EXPORT,
-    ))]]));
-    let silent = graph.add_node(script([]));
-    let join = graph.add_node(Box::new(Join));
+    let licensed = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))]]),
+        describe("node"),
+    );
+    let silent = graph.add_node(script([]), describe("node"));
+    let join = graph.add_node(Box::new(Join), describe("node"));
     graph.connect(silent.output(0), join.input(0)).unwrap();
     graph.step(NOW).unwrap();
     graph.connect(licensed.output(0), join.input(1)).unwrap();
@@ -371,10 +387,13 @@ fn a_node_waiting_for_an_input_has_read_nothing() {
 #[test]
 fn replacing_or_removing_a_node_clears_its_record() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
-        vec![Change::Reset(bars(&[1.0]))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))],
+            vec![Change::Reset(bars(&[1.0]))],
+        ]),
+        describe("node"),
+    );
     let scaled = add_after(&mut graph, source, Box::new(Scale(2.0)));
     let after = add_after(&mut graph, scaled, Box::new(Scale(3.0)));
     graph.step(NOW).unwrap();
@@ -406,10 +425,13 @@ fn replacing_or_removing_a_node_clears_its_record() {
 #[test]
 fn a_sink_reports_what_it_has_read() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0],
-        NO_REDISTRIBUTION,
-    ))]]));
+    let source = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(
+            &[1.0],
+            NO_REDISTRIBUTION,
+        ))]]),
+        describe("node"),
+    );
     let (sink, _) = add_sink(&mut graph, source);
     assert_eq!(
         graph.read_licence(sink),
@@ -435,7 +457,7 @@ fn superseded_reset() -> Box<dyn Node> {
 #[test]
 fn a_node_that_keeps_a_replaced_reset_stays_licensed() {
     let mut graph = Graph::new();
-    let source = graph.add_node(superseded_reset());
+    let source = graph.add_node(superseded_reset(), describe("node"));
     let first = add_after(&mut graph, source, Box::new(First));
     graph.step(NOW).unwrap();
     send_next(&mut graph, source);
@@ -455,7 +477,7 @@ fn a_node_that_keeps_a_replaced_reset_stays_licensed() {
 #[test]
 fn a_sink_handed_a_replaced_reset_reads_its_licence() {
     let mut graph = Graph::new();
-    let source = graph.add_node(superseded_reset());
+    let source = graph.add_node(superseded_reset(), describe("node"));
     let (sink, seen) = add_sink(&mut graph, source);
     graph.step(NOW).unwrap();
     send_next(&mut graph, source);
@@ -470,10 +492,13 @@ fn a_sink_handed_a_replaced_reset_reads_its_licence() {
 #[test]
 fn a_node_sees_what_it_has_read_during_its_update() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([
-        vec![Change::Reset(licensed_bars(&[1.0], NO_REDISTRIBUTION))],
-        vec![Change::Append(licensed_bars(&[2.0], NO_REDISTRIBUTION))],
-    ]));
+    let source = graph.add_node(
+        script([
+            vec![Change::Reset(licensed_bars(&[1.0], NO_REDISTRIBUTION))],
+            vec![Change::Append(licensed_bars(&[2.0], NO_REDISTRIBUTION))],
+        ]),
+        describe("node"),
+    );
     let stripped = add_after(&mut graph, source, strip());
     let (_, seen) = add_sink(&mut graph, stripped);
     graph.step(NOW).unwrap();
@@ -488,12 +513,15 @@ fn a_node_sees_what_it_has_read_during_its_update() {
 #[test]
 fn any_licensed_input_forbids_the_output() {
     let mut graph = Graph::new();
-    let free = graph.add_node(script([vec![Change::Reset(bars(&[1.0]))]]));
-    let licensed = graph.add_node(script([vec![Change::Reset(licensed_bars(
-        &[1.0],
-        NO_EXPORT,
-    ))]]));
-    let join = graph.add_node(Box::new(Join));
+    let free = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("node"),
+    );
+    let licensed = graph.add_node(
+        script([vec![Change::Reset(licensed_bars(&[1.0], NO_EXPORT))]]),
+        describe("node"),
+    );
+    let join = graph.add_node(Box::new(Join), describe("node"));
     graph.connect(free.output(0), join.input(0)).unwrap();
     graph.connect(licensed.output(0), join.input(1)).unwrap();
     graph.step(NOW).unwrap();
@@ -503,7 +531,7 @@ fn any_licensed_input_forbids_the_output() {
 #[test]
 fn an_output_without_a_dataset_has_no_licence() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([]));
+    let source = graph.add_node(script([]), describe("node"));
     assert_eq!(licence(&graph, source), None, "before a step");
     graph.step(NOW).unwrap();
     assert_eq!(licence(&graph, source), None, "no reset sent");

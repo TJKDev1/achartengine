@@ -7,6 +7,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point};
 use achart_frontend_wgpu::WindowRenderer;
@@ -19,6 +20,14 @@ use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
+
+/// A description for a node the example builds itself. Nothing builds it again from this.
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
+        kind: kind.to_owned(),
+        settings: Vec::new(),
+    }
+}
 
 /// How many bars the walk makes, one a minute.
 const BARS: i64 = 240;
@@ -63,9 +72,9 @@ impl Chart {
         let mut graph = Graph::with_seed(7);
         // Starts at 100, and each close is up to 1% away from the one before.
         let walk = RandomWalk::new(100.0, 0.01).ok_or("invalid walk")?;
-        let walk = graph.add_node(Box::new(walk));
+        let walk = graph.add_node(Box::new(walk), describe("walk"));
         let profile = VolumeProfile::new(ROW_SIZE).ok_or("invalid row size")?;
-        let profile = graph.add_node(Box::new(Recomputed::new(profile)));
+        let profile = graph.add_node(Box::new(Recomputed::new(profile)), describe("profile"));
         graph.connect(walk.output(0), profile.input(0))?;
         // Each wake has the walk make one bar, at the time of the step that follows.
         for minute in 1..=BARS {

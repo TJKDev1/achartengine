@@ -108,11 +108,11 @@ fn steps_record_the_edits_that_succeeded_before_them() {
             &[
                 HostEdit::Add {
                     node: walk,
-                    description: Some(describe("walk"))
+                    description: describe("walk")
                 },
                 HostEdit::Add {
                     node: jitter,
-                    description: Some(describe("jitter"))
+                    description: describe("jitter")
                 },
                 HostEdit::Connect {
                     from: walk.output(0),
@@ -264,15 +264,6 @@ fn removed_nodes_are_gone_and_the_others_keep_their_ids() {
 }
 
 #[test]
-fn replays_refuse_nodes_without_a_description() {
-    let mut recorded = Graph::new();
-    recorded.add_node(Box::new(RandomWalk::new(100.0)));
-    recorded.step(Timestamp(1)).unwrap();
-    let (_, results) = replay_all(&recorded, RandomWalk::new(100.0));
-    assert_eq!(results, [Err(ReplayError::Undescribed)]);
-}
-
-#[test]
 fn replays_report_edits_that_dont_apply() {
     let (mut recorded, walk, _) = walk_into_jitter();
     run(&mut recorded, walk, 2);
@@ -301,7 +292,7 @@ fn replays_need_an_empty_graph() {
         Err(ReplayError::Diverged {
             edit: HostEdit::Add {
                 node: walk,
-                description: Some(describe("walk"))
+                description: describe("walk")
             }
         })
     );
@@ -374,10 +365,6 @@ fn error_messages() {
             "can't build the new node: no such plugin",
         ),
         (
-            ReplayError::Undescribed.to_string(),
-            "the recorded run added a node without a description, so it can't be built again",
-        ),
-        (
             ReplayError::Build { error }.to_string(),
             "can't build a recorded node: no such plugin",
         ),
@@ -412,18 +399,10 @@ fn edits_say_what_they_do() {
         (
             HostEdit::Add {
                 node,
-                description: Some(describe("sma")),
+                description: describe("sma"),
             }
             .to_string(),
             "add node 1 of kind sma",
-        ),
-        (
-            HostEdit::Add {
-                node,
-                description: None,
-            }
-            .to_string(),
-            "add node 1 without a description",
         ),
         (
             HostEdit::Connect {
@@ -442,6 +421,14 @@ fn edits_say_what_they_do() {
             "replace node 1 with a node of kind ema",
         ),
         (HostEdit::Remove { node }.to_string(), "remove node 1"),
+        (
+            HostEdit::Restore {
+                node,
+                description: describe("sma"),
+            }
+            .to_string(),
+            "put node 1 back as a node of kind sma",
+        ),
         (
             HostEdit::Disconnect { input: to }.to_string(),
             "disconnect input 0 of node 1",

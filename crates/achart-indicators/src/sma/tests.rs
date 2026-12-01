@@ -1,6 +1,7 @@
 use super::Sma;
 use crate::test_support::{
-    bars, closes, closes_with_gaps, line, line_with_gaps, meta_of, script, values, with_meta,
+    bars, closes, closes_with_gaps, describe, line, line_with_gaps, meta_of, script, values,
+    with_meta,
 };
 use achart_core::{
     Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
@@ -14,10 +15,11 @@ use alloc::vec::Vec;
 /// What an SMA of `close` over `period` makes of `input`.
 fn sma_of(input: Dataset, period: u32) -> Dataset {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(input)]]));
-    let sma = graph.add_node(Box::new(Recomputed::new(
-        Sma::new("close", period).unwrap(),
-    )));
+    let source = graph.add_node(script([vec![Change::Reset(input)]]), describe("source"));
+    let sma = graph.add_node(
+        Box::new(Recomputed::new(Sma::new("close", period).unwrap())),
+        describe("sma"),
+    );
     graph.connect(source.output(0), sma.input(0)).unwrap();
     graph.step(Timestamp(0)).unwrap();
     graph.output(sma.output(0)).unwrap().clone()
@@ -68,8 +70,11 @@ fn it_averages_the_column_it_was_made_with() {
     columns.push(Column::new("high", ColumnValues::F64(vec![10.0, 20.0])));
     let input = Dataset::new(columns, Some("time")).unwrap();
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(input)]]));
-    let sma = graph.add_node(Box::new(Recomputed::new(Sma::new("high", 2).unwrap())));
+    let source = graph.add_node(script([vec![Change::Reset(input)]]), describe("source"));
+    let sma = graph.add_node(
+        Box::new(Recomputed::new(Sma::new("high", 2).unwrap())),
+        describe("sma"),
+    );
     graph.connect(source.output(0), sma.input(0)).unwrap();
     graph.step(Timestamp(0)).unwrap();
     assert_eq!(
@@ -82,8 +87,14 @@ fn it_averages_the_column_it_was_made_with() {
 #[test]
 fn it_needs_the_column_it_averages() {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(closes(&[1.0]))]]));
-    let sma = graph.add_node(Box::new(Recomputed::new(Sma::new("high", 2).unwrap())));
+    let source = graph.add_node(
+        script([vec![Change::Reset(closes(&[1.0]))]]),
+        describe("source"),
+    );
+    let sma = graph.add_node(
+        Box::new(Recomputed::new(Sma::new("high", 2).unwrap())),
+        describe("sma"),
+    );
     assert!(
         matches!(
             graph.connect(source.output(0), sma.input(0)),

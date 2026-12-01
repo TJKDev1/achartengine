@@ -1,5 +1,5 @@
 use super::{LARGEST_ROW, MAX_ROWS, VolumeProfile, ceil, floor};
-use crate::test_support::{Row, bars, meta_of, script, with_meta, with_missing};
+use crate::test_support::{Row, bars, describe, meta_of, script, with_meta, with_missing};
 use achart_core::{
     Change, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
     Precision, Recompute, Recomputed, Rng, Timestamp, Unit,
@@ -30,9 +30,9 @@ fn bars_of(ranges: &[(f64, f64, f64)]) -> Dataset {
 /// error.
 fn profile_of_bars(row_size: f64, input: Dataset) -> Option<Dataset> {
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(input)]]));
+    let source = graph.add_node(script([vec![Change::Reset(input)]]), describe("source"));
     let profile = VolumeProfile::new(row_size).unwrap();
-    let profile = graph.add_node(Box::new(Recomputed::new(profile)));
+    let profile = graph.add_node(Box::new(Recomputed::new(profile)), describe("profile"));
     graph.connect(source.output(0), profile.input(0)).unwrap();
     graph.step(Timestamp(0)).ok()?;
     graph.output(profile.output(0)).cloned()
@@ -185,8 +185,11 @@ fn it_needs_highs_lows_and_volumes_and_declares_what_it_makes() {
     columns.retain(|column| column.name != "volume");
     let without_volume = Dataset::new(columns, Some("time")).unwrap();
     let mut graph = Graph::new();
-    let source = graph.add_node(script([vec![Change::Reset(without_volume)]]));
-    let node = graph.add_node(Box::new(Recomputed::new(profile)));
+    let source = graph.add_node(
+        script([vec![Change::Reset(without_volume)]]),
+        describe("source"),
+    );
+    let node = graph.add_node(Box::new(Recomputed::new(profile)), describe("node"));
     assert!(
         matches!(
             graph.connect(source.output(0), node.input(0)),
