@@ -203,7 +203,7 @@ fn updates_fail_without_init_a_first_reset_or_the_right_inputs() {
 #[test]
 fn debug_output_shows_the_node_and_inputs() {
     assert_eq!(
-        format!("{:?}", ComputePlugin::new(make)),
-        "ComputePlugin { node: None, inputs: [], .. }"
+        format!("{:?}", initialized()),
+        "ComputePlugin { node: Some(Probe), inputs: [None, None], .. }"
     );
 }

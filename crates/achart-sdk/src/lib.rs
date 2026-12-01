@@ -44,8 +44,7 @@
 //! The SDK keeps a copy of each input by applying the changes the host sends, so the node gets
 //! the whole dataset with each update, as it would in a graph. [`Recomputed`] turns a function
 //! from whole inputs to whole outputs into a node, for a plugin that doesn't want to handle
-//! changes (DESIGN §6.3). The node's random numbers come from the host, so a plugin draws the
-//! same ones a native node would (DESIGN §7).
+//! changes (DESIGN §6.3).
 //!
 //! [`Recomputed`]: achart_core::Recomputed
 
@@ -87,7 +86,7 @@ macro_rules! compute_plugin {
 
         #[cfg(target_arch = "wasm32")]
         const _: () = {
-            fn plugin() -> $crate::ComputePlugin {
+            fn make_plugin() -> $crate::ComputePlugin {
                 $crate::ComputePlugin::new($make)
             }
 
@@ -105,7 +104,7 @@ macro_rules! compute_plugin {
             #[unsafe(no_mangle)]
             unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
                 // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
-                unsafe { $crate::export::call(ptr, len, plugin) }
+                unsafe { $crate::export::call(ptr, len, make_plugin) }
             }
         };
     };

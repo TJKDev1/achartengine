@@ -39,8 +39,8 @@ pub enum Request {
         /// Whether the node starts over, as [`Context::starting_over`](achart_core::Context)
         /// says.
         starting_over: bool,
-        /// The node's random number generator, which the plugin draws from and sends back in
-        /// [`Response::Changes`], so it draws the numbers a native node would (DESIGN §7).
+        /// The node's random number generator. The plugin draws from it and sends it back in
+        /// [`Response::Changes`].
         rng: Rng,
         /// The changes on each input port since the last update.
         inputs: Vec<Vec<Change>>,

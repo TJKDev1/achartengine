@@ -9,8 +9,7 @@
 //! - **Update**, with the step's time, the node's random number generator and the changes on
 //!   each input port since the last update (DESIGN §6.3). The plugin answers with its changes
 //!   per output port and the generator after it drew from it, [`Response::Changes`], or
-//!   [`Response::Error`]. The host keeps the generator, so a plugin draws the same numbers as a
-//!   native node in the same place (DESIGN §7).
+//!   [`Response::Error`]. The host keeps the generator (DESIGN §7).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.

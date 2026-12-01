@@ -44,18 +44,19 @@ pub unsafe fn free(ptr: u32, len: u32) {
     unsafe { dealloc(ptr::with_exposed_provenance_mut(ptr as usize), layout) }
 }
 
-/// Answers the request in `len` bytes at `ptr` with the plugin, which the first call creates
-/// with `new`, frees the request, and returns the response's buffer as `ptr << 32 | len`. The
-/// host frees the response.
+/// Answers the request in `len` bytes at `ptr`, frees the request, and returns the response's
+/// buffer as `ptr << 32 | len`. The host frees the response. The first call creates the plugin
+/// with `make_plugin`.
 ///
 /// # Safety
 ///
 /// The host wrote the request into a buffer from `alloc(len)` and hands it over.
-pub unsafe fn call(ptr: u32, len: u32, new: fn() -> ComputePlugin) -> u64 {
+pub unsafe fn call(ptr: u32, len: u32, make_plugin: fn() -> ComputePlugin) -> u64 {
     // SAFETY: the host wrote `len` bytes at `ptr`, in a buffer `alloc` returned.
     let request =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };
-    let response = PLUGIN.with_borrow_mut(|plugin| plugin.get_or_insert_with(new).answer(request));
+    let response =
+        PLUGIN.with_borrow_mut(|plugin| plugin.get_or_insert_with(make_plugin).answer(request));
     // SAFETY: the buffer came from `alloc(len)`, and `request` isn't used after this.
     unsafe {
         free(ptr, len);

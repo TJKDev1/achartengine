@@ -29,8 +29,7 @@ impl Rng {
     }
 
     /// The generator's state, which [`from_state`](Self::from_state) turns back into the same
-    /// generator. A plugin node sends it across the ABI, so the plugin draws the numbers the
-    /// node would.
+    /// generator.
     #[must_use]
     pub fn state(&self) -> [u64; 4] {
         self.state

@@ -231,13 +231,17 @@ fn the_wasm_random_walk_draws_the_native_ones_numbers() {
     assert_eq!(
         wasm.output(wasm_node.output(0)),
         native.output(native_node.output(0)),
-        "the same bars"
+        "the plugin's bars equal the native bars"
     );
     assert_eq!(
         wasm.outputs_hash(),
         native.outputs_hash(),
-        "the same bars to the bit"
+        "the hashes match, so the bars agree to the bit"
     );
     let bars = native.output(native_node.output(0)).unwrap();
-    assert_eq!(bars.row_count(), 5, "one bar a step");
+    assert_eq!(
+        bars.row_count(),
+        5,
+        "five steps give five bars, so the equal outputs above aren't both empty"
+    );
 }

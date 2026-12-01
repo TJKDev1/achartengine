@@ -90,31 +90,36 @@ impl ComputePlugin {
         now: Timestamp,
         starting_over: bool,
         mut rng: Rng,
-        changes: &[Vec<Change>],
+        changes_per_input: &[Vec<Change>],
     ) -> Result<Response, String> {
         let node = self.node.as_mut().ok_or("Update came before Init")?;
-        if changes.len() != self.inputs.len() {
+        if changes_per_input.len() != self.inputs.len() {
             return Err(format!(
                 "the node has {} inputs, but the update has changes for {}",
                 self.inputs.len(),
-                changes.len()
+                changes_per_input.len()
             ));
         }
-        for (port, (input, changes)) in self.inputs.iter_mut().zip(changes).enumerate() {
-            for change in changes {
-                apply(input, change).map_err(|error| format!("input {port}: {error}"))?;
+        for (port, (copy, port_changes)) in
+            self.inputs.iter_mut().zip(changes_per_input).enumerate()
+        {
+            for change in port_changes {
+                apply(copy, change).map_err(|error| format!("input {port}: {error}"))?;
             }
         }
-        let mut inputs = Vec::with_capacity(changes.len());
-        for (port, (input, changes)) in self.inputs.iter().zip(changes).enumerate() {
-            let dataset = input
+        let mut node_inputs = Vec::with_capacity(changes_per_input.len());
+        for (port, (copy, port_changes)) in self.inputs.iter().zip(changes_per_input).enumerate() {
+            let dataset = copy
                 .as_ref()
                 .ok_or_else(|| format!("input {port} has had no reset"))?;
-            inputs.push(Input { dataset, changes });
+            node_inputs.push(Input {
+                dataset,
+                changes: port_changes,
+            });
         }
         let mut context = Context::new(now, &mut rng, starting_over);
         let outputs = node
-            .update(&mut context, &inputs)
+            .update(&mut context, &node_inputs)
             .map_err(|error| error.message)?;
         Ok(Response::Changes { outputs, rng })
     }

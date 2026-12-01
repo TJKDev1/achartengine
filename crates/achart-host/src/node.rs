@@ -21,8 +21,7 @@ use crate::{Plugin, PluginError, Region, copy_in, copy_out};
 ///
 /// Every request starts with the same `fuel`, so a plugin stops at the same point on every run
 /// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
-/// back after drawing from it, so the plugin draws the numbers a native node would. A failed
-/// update leaves the generator as it was.
+/// back after drawing from it. A failed update leaves the generator as it was.
 ///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind. An
 /// error from the node means the plugin can't be trusted, so drop it rather than update it
