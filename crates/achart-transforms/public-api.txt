@@ -3,6 +3,8 @@ pub enum achart_transforms::AlignError
 pub achart_transforms::AlignError::DuplicateColumn
 pub achart_transforms::AlignError::DuplicateColumn::column: alloc::string::String
 pub achart_transforms::AlignError::KeyName
+pub achart_transforms::AlignError::Period
+pub achart_transforms::AlignError::Period::period: i64
 impl core::clone::Clone for achart_transforms::AlignError
 pub fn achart_transforms::AlignError::clone(&self) -> Self
 impl core::cmp::Eq for achart_transforms::AlignError
@@ -25,6 +27,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::AlignError
 impl core::panic::unwind_safe::UnwindSafe for achart_transforms::AlignError
 pub struct achart_transforms::Align
 impl achart_transforms::Align
+pub fn achart_transforms::Align::completed(alloc::vec::Vec<achart_core::schema::ColumnSpec>, i64) -> core::result::Result<Self, achart_transforms::AlignError>
 pub fn achart_transforms::Align::new(alloc::vec::Vec<achart_core::schema::ColumnSpec>) -> core::result::Result<Self, achart_transforms::AlignError>
 impl achart_core::graph::Node for achart_transforms::Align
 pub fn achart_transforms::Align::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>

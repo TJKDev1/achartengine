@@ -87,10 +87,19 @@ impl AlignGraph {
         primary: impl IntoIterator<Item = Vec<Change>>,
         other: impl IntoIterator<Item = Vec<Change>>,
     ) -> Self {
+        Self::with(align_close(), primary, other)
+    }
+
+    /// Like [`AlignGraph::new`], with `align` in place of [`align_close`].
+    fn with(
+        align: Align,
+        primary: impl IntoIterator<Item = Vec<Change>>,
+        other: impl IntoIterator<Item = Vec<Change>>,
+    ) -> Self {
         let mut graph = Graph::new();
         let primary = graph.add_node(script(primary));
         let other = graph.add_node(script(other));
-        let align = graph.add_node(Box::new(align_close()));
+        let align = graph.add_node(Box::new(align));
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
         let probe = graph.add_node(Box::new(probe));
@@ -228,8 +237,26 @@ fn columns_need_distinct_names_other_than_time() {
         ),
     ];
     for (case, columns, expected) in cases {
-        assert_eq!(Align::new(columns).err(), expected, "{case}");
+        assert_eq!(Align::new(columns.clone()).err(), expected, "{case}");
+        assert_eq!(
+            Align::completed(columns, 1).err(),
+            expected,
+            "{case}, completed"
+        );
     }
+}
+
+#[test]
+fn completed_bars_need_a_positive_period() {
+    let close = || vec![ColumnSpec::new("close", ColumnType::F64)];
+    for period in [0, -1] {
+        assert_eq!(
+            Align::completed(close(), period).err(),
+            Some(AlignError::Period { period }),
+            "period {period}"
+        );
+    }
+    assert!(Align::completed(close(), 1).is_ok(), "period 1");
 }
 
 #[test]
@@ -244,6 +271,10 @@ fn errors_name_the_column() {
         (
             AlignError::KeyName,
             "a column to align is named `time`, like the output's key",
+        ),
+        (
+            AlignError::Period { period: 0 },
+            "the period of completed bars must be positive, got 0",
         ),
     ];
     for (error, expected) in cases {
@@ -267,6 +298,65 @@ fn each_row_takes_the_last_row_at_or_before_it() {
         graph.last_sent(),
         vec![Change::Reset(aligned(&FIRST_OUTPUT))],
         "the first update is a reset"
+    );
+}
+
+/// An alignment that takes `close` from bars of 10 ns once they are complete.
+fn align_completed_close() -> Align {
+    Align::completed(vec![ColumnSpec::new("close", ColumnType::F64)], 10).unwrap()
+}
+
+/// Bars of 10 ns starting at 0, 10 and 20.
+const BARS: [(i64, f64); 3] = [(0, 1.0), (10, 2.0), (20, 3.0)];
+
+#[test]
+fn completed_bars_are_taken_once_they_end() {
+    assert_eq!(
+        align_from_scratch(
+            align_completed_close(),
+            &times(&[5, 9, 10, 19, 20, 29, 30, 45]),
+            &closes(&BARS),
+        ),
+        aligned(&[
+            (5, None),
+            (9, None),
+            (10, Some(1.0)),
+            (19, Some(1.0)),
+            (20, Some(2.0)),
+            (29, Some(2.0)),
+            (30, Some(3.0)),
+            (45, Some(3.0)),
+        ]),
+        "the bar at 0 ends at 10, the one at 10 at 20, the one at 20 at 30"
+    );
+}
+
+#[test]
+fn completed_bars_ignore_the_forming_bar() {
+    let mut graph = AlignGraph::with(
+        align_completed_close(),
+        [vec![Change::Reset(times(&[15, 25]))]],
+        [
+            vec![Change::Reset(closes(&BARS))],
+            vec![Change::UpdateLast(closes(&[(20, 3.5)]))],
+            vec![Change::Revise {
+                rows: 1..3,
+                with: closes(&[(10, 2.5), (20, 3.5)]),
+            }],
+        ],
+    );
+    graph.step(Wake::Both);
+    graph.step(Wake::Other);
+    assert_eq!(
+        graph.seen.borrow().len(),
+        1,
+        "the bar at 20 isn't complete at 25, so updating it sends nothing"
+    );
+    graph.step(Wake::Other);
+    assert_eq!(
+        graph.last_sent(),
+        vec![Change::UpdateLast(aligned(&[(25, Some(2.5))]))],
+        "a revised bar at 10 resends the rows after it ended"
     );
 }
 
@@ -671,4 +761,151 @@ fn ports_describe_the_columns() {
         }],
         "the output has the times and the close"
     );
+}
+
+/// A random number below `n`, which is positive.
+fn below(rng: &mut Rng, n: i64) -> i64 {
+    let n = u64::try_from(n).unwrap();
+    i64::try_from(rng.next_u64() % n).unwrap()
+}
+
+/// `count` random times from `from` to `to`, in ascending order and often repeated.
+fn random_times(rng: &mut Rng, count: i64, from: i64, to: i64) -> Vec<i64> {
+    let mut picked: Vec<i64> = (0..count)
+        .map(|_| from + below(rng, to - from + 1))
+        .collect();
+    picked.sort_unstable();
+    picked
+}
+
+/// A random change to a dataset with times `keys` that keeps them sorted, its rows built by
+/// `build`.
+fn random_change(rng: &mut Rng, keys: &[i64], build: &mut dyn FnMut(&[i64]) -> Dataset) -> Change {
+    let last = keys.last().copied().unwrap_or(0);
+    match below(rng, 10) {
+        0 => {
+            let count = below(rng, 8);
+            Change::Reset(build(&random_times(rng, count, 0, 30)))
+        }
+        1..=4 => {
+            let count = below(rng, 4);
+            Change::Append(build(&random_times(rng, count, last, last + 6)))
+        }
+        5 | 6 if !keys.is_empty() => {
+            // From the time of the row before the last, so the last row can move earlier.
+            let before_last = keys.iter().rev().nth(1).copied().unwrap_or(last - 5);
+            Change::UpdateLast(build(&random_times(rng, 1, before_last, last + 3)))
+        }
+        _ => {
+            let len = i64::try_from(keys.len()).unwrap();
+            let start = below(rng, len + 1);
+            let end = start + below(rng, len - start + 1);
+            let start = usize::try_from(start).unwrap();
+            let end = usize::try_from(end).unwrap();
+            let from = start
+                .checked_sub(1)
+                .and_then(|row| keys.get(row))
+                .copied()
+                .unwrap_or(0);
+            let to = keys.get(end).copied().unwrap_or(from.max(last) + 5);
+            let count = below(rng, 4);
+            Change::Revise {
+                rows: start..end,
+                with: build(&random_times(rng, count, from, to)),
+            }
+        }
+    }
+}
+
+/// The times of a dataset keyed by time.
+fn keys(dataset: &Dataset) -> Vec<i64> {
+    match dataset.key().map(|key| &key.values) {
+        Some(ColumnValues::Timestamp(times)) => times.iter().map(|time| time.0).collect(),
+        other => panic!("not a time key: {other:?}"),
+    }
+}
+
+/// One or two random changes, applied to `dataset`.
+fn random_changes(
+    rng: &mut Rng,
+    dataset: &mut Dataset,
+    build: &mut dyn FnMut(&[i64]) -> Dataset,
+) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for _ in 0..=below(rng, 2) {
+        let change = random_change(rng, &keys(dataset), build);
+        change.apply(dataset).unwrap();
+        changes.push(change);
+    }
+    changes
+}
+
+/// Feeds `make()` random changes on input 0, input 1 or both, and checks after each update
+/// that the output it sent matches a new alignment of the whole inputs.
+fn check_random_changes(make: fn() -> Align, seed: u64) {
+    let mut rng = Rng::new(seed);
+    let mut value_rng = Rng::new(seed);
+    let mut align = make();
+    let mut primary = times(&[]);
+    let mut other = closes(&[]);
+    let mut output = None;
+    let mut build_primary = |rows: &[i64]| times(rows);
+    let mut build_other = |rows: &[i64]| {
+        let rows: Vec<(i64, f64)> = rows
+            .iter()
+            .map(|&time| {
+                (
+                    time,
+                    f64::from(u32::try_from(below(&mut value_rng, 100)).unwrap()),
+                )
+            })
+            .collect();
+        closes(&rows)
+    };
+    for step in 0..300 {
+        let which = below(&mut rng, 3);
+        let primary_changes = if which == 1 {
+            Vec::new()
+        } else {
+            random_changes(&mut rng, &mut primary, &mut build_primary)
+        };
+        let other_changes = if which == 2 {
+            Vec::new()
+        } else {
+            random_changes(&mut rng, &mut other, &mut build_other)
+        };
+        let mut context_rng = Rng::new(0);
+        let mut context = Context::new(Timestamp(0), &mut context_rng, step == 0);
+        let inputs = [
+            Input {
+                dataset: &primary,
+                changes: &primary_changes,
+            },
+            Input {
+                dataset: &other,
+                changes: &other_changes,
+            },
+        ];
+        let sent = align.update(&mut context, &inputs).unwrap();
+        for change in sent.into_iter().flatten() {
+            match (&mut output, change) {
+                (_, Change::Reset(dataset)) => output = Some(dataset),
+                (Some(output), change) => change.apply(output).unwrap(),
+                (None, change) => panic!("seed {seed}, step {step}: {change:?} before a reset"),
+            }
+        }
+        assert_eq!(
+            output,
+            Some(align_from_scratch(make(), &primary, &other)),
+            "seed {seed}, step {step}: {primary:?} and {other:?}"
+        );
+    }
+}
+
+#[test]
+fn random_changes_give_the_same_output_as_aligning_from_scratch() {
+    for seed in 0..20 {
+        check_random_changes(align_close, seed);
+        check_random_changes(align_completed_close, seed);
+    }
 }

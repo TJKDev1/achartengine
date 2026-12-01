@@ -23,20 +23,23 @@ use core::fmt;
 /// missing (ADR 0015), with 0, `false` or `""` as the placeholder. A value that is missing in the
 /// input-1 row a row takes is missing in the output too.
 ///
-/// Resampled bars are keyed by the start of their bucket, so 1-minute bars aligned with hourly
-/// bars take the hour they fall in, and once that hour is complete each of its minutes shows
-/// the whole hour, later minutes included. A backtest that must not see ahead needs the hourly
-/// bars keyed by when they end.
+/// Resampled bars are keyed by the start of their bucket, so with [`Align::new`] the minutes of
+/// an hour take that hour's bar, which holds the close at the end of the hour once the hour is
+/// over. A backtest that must not see ahead uses [`Align::completed`] with the hourly period:
+/// each minute then takes the last hour that had ended by its time.
 ///
 /// Each update rebuilds the output from the first row the changes on either input could reach:
 /// the first row of input 0 that changed, the first row that took an input-1 row that changed,
-/// and the first row at or after the time of the first input-1 row that changed. The output
-/// depends only on the two inputs, whichever update their changes arrived in.
+/// and the first row that could take the first input-1 row that changed. The output depends
+/// only on the two inputs, whichever update their changes arrived in.
 #[derive(Clone, Debug)]
 pub struct Align {
     /// The columns taken from input 1, in output order. Their names are unique and none is
     /// `time`.
     columns: Vec<ColumnSpec>,
+    /// How many nanoseconds before an output row's time an input-1 row must be for the row to
+    /// take it: 0 for [`Align::new`], the period for [`Align::completed`]. Not negative.
+    lag: i64,
     /// For each output row sent so far, the input-1 row it took its values from, or `None` if
     /// there was none. In ascending order, because both inputs' times are.
     matches: Vec<Option<usize>>,
@@ -52,6 +55,25 @@ impl Align {
     /// When two columns have the same name, or one is called `time`, the name of the output's
     /// key.
     pub fn new(columns: Vec<ColumnSpec>) -> Result<Self, AlignError> {
+        Self::with_lag(columns, 0)
+    }
+
+    /// An alignment that takes `columns` from input 1 bars of `period` nanoseconds, keyed by
+    /// when they start, as [`Resample`](crate::Resample) keys them. Each row takes the last
+    /// bar complete by its time: the last row of input 1 at least `period` earlier.
+    ///
+    /// # Errors
+    ///
+    /// When `period` isn't positive, and in the cases of [`Align::new`].
+    pub fn completed(columns: Vec<ColumnSpec>, period: i64) -> Result<Self, AlignError> {
+        if period <= 0 {
+            return Err(AlignError::Period { period });
+        }
+        Self::with_lag(columns, period)
+    }
+
+    /// An alignment whose rows take input-1 rows at least `lag` nanoseconds earlier.
+    fn with_lag(columns: Vec<ColumnSpec>, lag: i64) -> Result<Self, AlignError> {
         for (index, column) in columns.iter().enumerate() {
             if column.name == KEY {
                 return Err(AlignError::KeyName);
@@ -68,6 +90,7 @@ impl Align {
         }
         Ok(Self {
             columns,
+            lag,
             matches: Vec::new(),
             other_rows: 0,
         })
@@ -76,9 +99,9 @@ impl Align {
     /// The first output row the changes on the inputs could have changed, or `None` after a
     /// reset of either input.
     ///
-    /// Output rows before it took an input-1 row before the first one that changed, and input
-    /// 1 has no new row at or before their times.
-    fn first_changed_row(
+    /// Every output row before it took an input-1 row that didn't change, and no changed input-1
+    /// row is at or before its time less the lag.
+    fn first_row_to_resend(
         &self,
         primary: &Input<'_>,
         other: &Input<'_>,
@@ -89,12 +112,15 @@ impl Align {
         let took_changed_row = self
             .matches
             .partition_point(|&matched| matched < Some(first_other));
-        let at_or_after_new_row = times
-            .other
-            .get(first_other)
-            .map_or(times.primary.len(), |&time| {
-                times.primary.partition_point(|&primary| primary < time)
-            });
+        let at_or_after_new_row =
+            times
+                .other
+                .get(first_other)
+                .map_or(times.primary.len(), |&time| {
+                    times
+                        .primary
+                        .partition_point(|&primary| as_of(primary, self.lag) < Some(time))
+                });
         Some(first_primary.min(took_changed_row).min(at_or_after_new_row))
     }
 
@@ -106,11 +132,11 @@ impl Align {
         other: &Dataset,
     ) -> Result<Dataset, NodeError> {
         self.matches.truncate(first);
-        let new_matches = times
-            .primary
-            .iter()
-            .skip(first)
-            .map(|&time| last_at_or_before(times.other, time));
+        let lag = self.lag;
+        let new_matches =
+            times.primary.iter().skip(first).map(|&time| {
+                as_of(time, lag).and_then(|as_of| last_at_or_before(times.other, as_of))
+            });
         self.matches.extend(new_matches);
         let new_rows = self.matches.get(first..).unwrap_or_default();
         let mut columns = vec![Column::new(
@@ -166,7 +192,7 @@ impl Node for Align {
         let changed = if context.starting_over() {
             None
         } else {
-            self.first_changed_row(primary, other, &times)
+            self.first_row_to_resend(primary, other, &times)
         };
         let sent = self.matches.len();
         self.other_rows = times.other.len();
@@ -189,6 +215,11 @@ pub enum AlignError {
     },
     /// A column is called `time`, which is the name of the output's key.
     KeyName,
+    /// The period given to [`Align::completed`] isn't positive.
+    Period {
+        /// The period, in nanoseconds.
+        period: i64,
+    },
 }
 
 impl fmt::Display for AlignError {
@@ -201,6 +232,12 @@ impl fmt::Display for AlignError {
                 f,
                 "a column to align is named `{KEY}`, like the output's key"
             ),
+            Self::Period { period } => {
+                write!(
+                    f,
+                    "the period of completed bars must be positive, got {period}"
+                )
+            }
         }
     }
 }
@@ -225,10 +262,22 @@ struct Times<'a> {
 fn time_key<'a>(input: &'a Dataset, name: &str) -> Result<&'a [Timestamp], NodeError> {
     match input.key().map(|key| &key.values) {
         Some(ColumnValues::Timestamp(times)) => Ok(times),
-        _ => Err(NodeError {
+        Some(
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Str(_)
+            | ColumnValues::Bool(_),
+        )
+        | None => Err(NodeError {
             message: format!("{name} has no time key"),
         }),
     }
+}
+
+/// The latest input-1 time an output row at `time` can take, `lag` nanoseconds before it,
+/// or `None` if that is before every timestamp.
+fn as_of(time: Timestamp, lag: i64) -> Option<Timestamp> {
+    time.0.checked_sub(lag).map(Timestamp)
 }
 
 /// The last row of `times` at or before `time`, or `None` if every row is later.
@@ -247,7 +296,7 @@ fn take_rows(
     spec: &ColumnSpec,
     matches: &[Option<usize>],
 ) -> Result<Column, NodeError> {
-    let missing = || NodeError {
+    let no_column = || NodeError {
         message: format!(
             "input 1 has no {:?} column `{}`",
             spec.column_type, spec.name
@@ -256,7 +305,7 @@ fn take_rows(
     let column = other
         .column(&spec.name)
         .filter(|column| column.values.column_type() == spec.column_type)
-        .ok_or_else(missing)?;
+        .ok_or_else(no_column)?;
     let matches: Vec<Option<usize>> = matches
         .iter()
         .map(|matched| matched.filter(|&row| column.is_valid(row)))
@@ -273,7 +322,10 @@ fn take_rows(
             let strs = matches
                 .iter()
                 .map(|matched| matched.and_then(|row| values.get(row)).unwrap_or(""));
-            ColumnValues::Str(StrValues::from_strs(strs).ok_or_else(missing)?)
+            let too_many = || NodeError {
+                message: format!("column `{}` has too many distinct strings", spec.name),
+            };
+            ColumnValues::Str(StrValues::from_strs(strs).ok_or_else(too_many)?)
         }
     };
     let validity = matches.iter().map(Option::is_some);
