@@ -108,6 +108,12 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
   - The display zone reaches the view as a `ZoneOffsets` (`achart-view`): the UTC offset in seconds before the first change, and the changes in time order, each a UTC `Timestamp` and the offset from then on. The app builds it from the OS or a time zone library, and a calendar plugin (#121) may build one too. The engine bundles no zone rules. `TimeScale::ticks` takes the zone, so day and longer ticks fall on the first instant of a local day, shorter ticks on round local clock times, and labels show local time.
   - String columns store each distinct string once, plus a `u32` code per row.
   - A column can have missing values: an optional validity bitmap in Arrow's layout, one bit per row, set where the row has a value ([ADR 0015](adr/0015-missing-values.md)). A column without one has a value in every row, and a dataset drops a bitmap that has no missing row. The key can't have missing values. The value under a missing row is a placeholder; series draw it as a gap, as they do NaN.
+  - Each column has **metadata** (`ColumnMeta`, [ADR 0016](adr/0016-column-metadata.md)) that says how to show its values and what may be done with them: a precision, a unit, and a licence. The default shows values as they come and allows every use, so a column built without metadata has it. Locale formatting (#126) reads the metadata and adds the separators.
+  - The precision is as many decimals as needed, a fixed number, or a step such as a price's tick size of 0.25. Only `f64` and `i64` columns take one other than the first. A step must be finite and above 0, and whole on an `i64` column.
+  - The unit is none, percent, or a label such as `USD`. A percent column holds percentages, so 50.0 shows as 50% and nothing multiplies the values.
+  - The licence has a rule for each use, `Allowed` or `Forbidden`: **export** (saving the values on the user's machine, to a file or the clipboard) and **redistribute** (sending them outside the app: a webhook, a network sink or a share). Market data licences often allow showing a feed and forbid one or both of these. `Dataset::licence` forbids a use if any column forbids it. `Graph::licence` combines an output's columns with the record of what its node has read (§8, ADR 0016). Exports check `Graph::licence` for their use, and the host checks a sink's writes against the record (#152).
+  - Metadata lives on the column, and schemas have none, because a port's schema is fixed when the node is added (§6.2) and a tick size comes with the data. It counts for a dataset's equality and its hash, and crosses the ABI with the column. Only a reset can change it: an append or revise whose columns have other metadata is an error.
+  - A column worked out from another keeps its unit and licence, and its precision unless that is a step, which a sum or average would leave (`ColumnMeta::derived`). The built-in transforms do this: a resample keeps each column's metadata, an alignment keeps the taken columns' metadata, and an SMA, an EMA or a volume profile keeps what `derived` keeps. A source sets the metadata from what it knows of the feed; the bundled CSV and random-walk sources leave the default.
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
   - The session-time scale (`SessionScale`) takes `Sessions`, a list of open periods in time order, and maps a time in proportion to the open time before it, so closed periods take no room. A time in a closed period gets the pixel of the next open. Before the first session and after the last, time counts in full. The view knows nothing about markets: a calendar `service` plugin, or the app, supplies the periods for the range shown. Its ticks use the time scale's steps, chosen by open time, and a step's round time in a closed period moves to the next open. The `Viewport` stays a range of keys; `pan_sessions` and `zoom_sessions` move it by open time.
 - **Bars** are just a dataset with `t, open, high, low, close, volume` columns. Ticks, order book snapshots and events are other datasets. Charts like point & figure, depth and volume profile use non-time key columns.
@@ -161,7 +167,7 @@ revise(rows, with)       // rows start..end replaced; `with` may be longer or sh
 
 The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `achart-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
 
-`revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
+`revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns and column metadata, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
 
 The graph runs in steps. `wake(node)` asks a node to update in the next `step(now)`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.
 
@@ -203,6 +209,8 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `notify`: OS notifications and sounds.
 - `clipboard`, `files: pick` (a file chosen by the user through a dialog).
 
+The graph records the licence rules of everything a node has read, and `Graph::licence` counts them, so an output built without its input's metadata is still forbidden where the input is (§5). The record only gets stricter: the graph can't see which rows a node keeps, so only replacing or removing the node clears it (ADR 0016). A node's `Context::read_licence` carries the record during its update, and a `PluginNode` hands it to the host calls made then through a `ReadLicence`, so the host can check a sink's writes while the graph is busy. The record doesn't see rows a plugin brings in another way: through `storage`, `read-graph` or the bus. Approving those permissions covers that data.
+
 Every plugin also gets fuel/time limits per call and memory caps, so a broken plugin can't freeze the app. The runtime backend enforces them. Fuel counts, and so the point where a plugin is stopped, differ between backends ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 
 ## 9. Capability catalogue
@@ -217,7 +225,7 @@ Everything the architecture must make possible. → names the role or core featu
 - Symbol search and instrument metadata (tick/lot size, multipliers, options chains, futures rollover) → `service`
 - Market calendars: sessions, holidays, half-days, timezones → `service` + session-time scale
 - Local cache, history backfill, gap fill, live/history merge → core + `source`
-- Data licensing flags (no redistribution or export) → dataset metadata
+- Data licensing flags (no redistribution or export) → column metadata, a rule for each, which the graph records for every node that reads them (§5, §8)
 
 **Transforms**
 - Resampling, tick→bar, Heikin-Ashi, Renko, range, Kagi

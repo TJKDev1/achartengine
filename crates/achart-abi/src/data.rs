@@ -1,8 +1,8 @@
 //! Schemas, datasets and changes on the wire.
 
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues, Timestamp,
-    Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
+    LicenceRule, Precision, Schema, StrValues, Timestamp, Unit, Validity,
 };
 use alloc::vec::Vec;
 
@@ -45,7 +45,7 @@ pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
     writer.array(2);
     writer.array(dataset.columns().len());
     for column in dataset.columns() {
-        writer.array(4);
+        writer.array(5);
         writer.str(&column.name);
         writer.uint(type_tag(column.values.column_type()).into());
         write_values(writer, &column.values);
@@ -56,6 +56,7 @@ pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
             }
             None => writer.nil(),
         }
+        write_meta(writer, &column.meta);
     }
     match dataset.key() {
         Some(key) => writer.str(&key.name),
@@ -68,12 +69,13 @@ pub(crate) fn read_dataset(reader: &mut Reader<'_>) -> Result<Dataset, DecodeErr
     let len = reader.array("a dataset's columns: an array")?;
     let mut columns = reader.vec_for(len);
     for _ in 0..len {
-        reader.fields(4, "a column: an array of 4 fields")?;
+        reader.fields(5, "a column: an array of 5 fields")?;
         let name = reader.str("a column name: a str")?;
         let column_type = read_type(reader)?;
         let values = read_values(reader, column_type)?;
         let mut column = Column::new(name, values);
         column.validity = read_validity(reader, column.values.len())?;
+        column.meta = read_meta(reader)?;
         columns.push(column);
     }
     let key = if reader.nil() {
@@ -308,6 +310,146 @@ fn read_validity(reader: &mut Reader<'_>, rows: usize) -> Result<Option<Validity
             expected: EXPECTED,
             at,
         })
+}
+
+/// Writes a column's metadata: nil for the default, or `[precision, unit, licence]`.
+fn write_meta(writer: &mut Writer, meta: &ColumnMeta) {
+    if *meta == ColumnMeta::default() {
+        writer.nil();
+        return;
+    }
+    writer.array(3);
+    match meta.precision {
+        Precision::Auto => {
+            writer.array(1);
+            writer.uint(0);
+        }
+        Precision::Decimals(decimals) => {
+            writer.array(2);
+            writer.uint(1);
+            writer.uint(decimals.into());
+        }
+        Precision::Step(step) => {
+            writer.array(2);
+            writer.uint(2);
+            writer.f64(step);
+        }
+    }
+    match &meta.unit {
+        Unit::None => {
+            writer.array(1);
+            writer.uint(0);
+        }
+        Unit::Percent => {
+            writer.array(1);
+            writer.uint(1);
+        }
+        Unit::Label(label) => {
+            writer.array(2);
+            writer.uint(2);
+            writer.str(label);
+        }
+    }
+    writer.array(2);
+    write_rule(writer, meta.licence.export);
+    write_rule(writer, meta.licence.redistribute);
+}
+
+fn write_rule(writer: &mut Writer, rule: LicenceRule) {
+    writer.uint(match rule {
+        LicenceRule::Allowed => 0,
+        LicenceRule::Forbidden => 1,
+    });
+}
+
+fn read_meta(reader: &mut Reader<'_>) -> Result<ColumnMeta, DecodeError> {
+    if reader.nil() {
+        return Ok(ColumnMeta::default());
+    }
+    reader.fields(3, "a column's metadata: an array of 3 fields, or nil")?;
+    Ok(ColumnMeta {
+        precision: read_precision(reader)?,
+        unit: read_unit(reader)?,
+        licence: read_licence(reader)?,
+    })
+}
+
+fn read_precision(reader: &mut Reader<'_>) -> Result<Precision, DecodeError> {
+    const EXPECTED: &str = "a precision: [0], [1, decimals] or [2, step]";
+    const DECIMALS: &str = "a precision's decimals: 0 to 255";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    if fields == 0 {
+        return Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        });
+    }
+    let tag = reader.uint(EXPECTED)?;
+    match (tag, fields) {
+        (0, 1) => Ok(Precision::Auto),
+        (1, 2) => {
+            let decimals_at = reader.at();
+            let decimals = reader.uint(DECIMALS)?;
+            u8::try_from(decimals)
+                .map(Precision::Decimals)
+                .map_err(|_overflow| DecodeError::Malformed {
+                    expected: DECIMALS,
+                    at: decimals_at,
+                })
+        }
+        (2, 2) => Ok(Precision::Step(canonical(
+            reader.f64("a precision's step: an f64")?,
+        ))),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+fn read_unit(reader: &mut Reader<'_>) -> Result<Unit, DecodeError> {
+    const EXPECTED: &str = "a unit: [0], [1] or [2, label]";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    if fields == 0 {
+        return Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        });
+    }
+    let tag = reader.uint(EXPECTED)?;
+    match (tag, fields) {
+        (0, 1) => Ok(Unit::None),
+        (1, 1) => Ok(Unit::Percent),
+        (2, 2) => Ok(Unit::Label(reader.str("a unit's label: a str")?.into())),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+fn read_licence(reader: &mut Reader<'_>) -> Result<Licence, DecodeError> {
+    reader.fields(2, "a licence: [export, redistribute]")?;
+    Ok(Licence {
+        export: read_rule(reader)?,
+        redistribute: read_rule(reader)?,
+    })
+}
+
+/// Reads a licence rule: 0 allowed or 1 forbidden.
+fn read_rule(reader: &mut Reader<'_>) -> Result<LicenceRule, DecodeError> {
+    const EXPECTED: &str = "a licence rule: 0 allowed or 1 forbidden";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
+        0 => Ok(LicenceRule::Allowed),
+        1 => Ok(LicenceRule::Forbidden),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
 }
 
 /// A `bin` of 8-byte little-endian values.

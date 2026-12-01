@@ -34,6 +34,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
 pub struct achart_host::HostServices
 impl achart_host::HostServices
 pub fn achart_host::HostServices::new(achart_host::Logs) -> Self
+pub fn achart_host::HostServices::read_licence(&self) -> achart_host::ReadLicence
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl core::fmt::Debug for achart_host::HostServices
@@ -112,6 +113,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_host::Logs
 pub struct achart_host::PluginNode<P>
 impl<P: achart_host::Plugin> achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::new(P, &[u8], u64) -> core::result::Result<Self, achart_core::graph::NodeError>
+pub fn achart_host::PluginNode<P>::with_read_licence(self, achart_host::ReadLicence) -> Self
 impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
@@ -121,12 +123,30 @@ pub fn achart_host::PluginNode<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 impl<P> core::marker::Forget for achart_host::PluginNode<P>
 impl<P> core::marker::Freeze for achart_host::PluginNode<P> where P: core::marker::Freeze
 impl<P> core::marker::Move for achart_host::PluginNode<P>
-impl<P> core::marker::Send for achart_host::PluginNode<P> where P: core::marker::Send
-impl<P> core::marker::Sync for achart_host::PluginNode<P> where P: core::marker::Sync
+impl<P> !core::marker::Send for achart_host::PluginNode<P>
+impl<P> !core::marker::Sync for achart_host::PluginNode<P>
 impl<P> core::marker::Unpin for achart_host::PluginNode<P> where P: core::marker::Unpin
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where P: core::marker::UnsafeUnpin
-impl<P> core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P> where P: core::panic::unwind_safe::RefUnwindSafe
-impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P> where P: core::panic::unwind_safe::UnwindSafe
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::ReadLicence
+impl achart_host::ReadLicence
+pub fn achart_host::ReadLicence::get(&self) -> core::option::Option<achart_core::meta::Licence>
+impl core::clone::Clone for achart_host::ReadLicence
+pub fn achart_host::ReadLicence::clone(&self) -> Self
+impl core::default::Default for achart_host::ReadLicence
+pub fn achart_host::ReadLicence::default() -> Self
+impl core::fmt::Debug for achart_host::ReadLicence
+pub fn achart_host::ReadLicence::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::ReadLicence
+impl core::marker::Freeze for achart_host::ReadLicence
+impl core::marker::Move for achart_host::ReadLicence
+impl !core::marker::Send for achart_host::ReadLicence
+impl !core::marker::Sync for achart_host::ReadLicence
+impl core::marker::Unpin for achart_host::ReadLicence
+impl core::marker::UnsafeUnpin for achart_host::ReadLicence
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::ReadLicence
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::ReadLicence
 pub struct achart_host::Region
 pub achart_host::Region::len: u32
 pub achart_host::Region::ptr: u32

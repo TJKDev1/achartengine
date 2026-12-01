@@ -6,6 +6,9 @@
 //! keeps the latest dataset on every output. It also records a [`Journal`] of the host's edits
 //! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
 //! from (DESIGN §7).
+//!
+//! The graph also records the licence rules of everything each node has read, so an output
+//! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -20,6 +23,7 @@ use crate::dataset::Dataset;
 use crate::description::{NodeDescription, NodeFactory};
 use crate::hash::StableHasher;
 use crate::journal::{HostEdit, Journal, JournalEntry, JournalStep};
+use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
 
@@ -80,7 +84,8 @@ pub trait Node: fmt::Debug {
     }
 }
 
-/// What the engine gives a node besides its inputs: the time and its random numbers.
+/// What the engine gives a node besides its inputs: the time, its random numbers, and the
+/// licence rules of what it has read.
 ///
 /// Nodes read these instead of the wall clock or the OS, so a run can be repeated exactly.
 #[derive(Debug)]
@@ -88,6 +93,7 @@ pub struct Context<'a> {
     now: Timestamp,
     rng: &'a mut Rng,
     starting_over: bool,
+    read_licence: Option<Licence>,
 }
 
 impl<'a> Context<'a> {
@@ -101,6 +107,17 @@ impl<'a> Context<'a> {
             now,
             rng,
             starting_over,
+            read_licence: None,
+        }
+    }
+
+    /// The same context, with `licence` as [`read_licence`](Context::read_licence). Without it,
+    /// the context doesn't know what the node has read.
+    #[must_use]
+    pub fn with_read_licence(self, licence: Licence) -> Self {
+        Self {
+            read_licence: Some(licence),
+            ..self
         }
     }
 }
@@ -122,6 +139,19 @@ impl Context<'_> {
     #[must_use]
     pub fn starting_over(&self) -> bool {
         self.starting_over
+    }
+
+    /// The licence rules of everything the node has read, the rows of this update included:
+    /// what [`Graph::read_licence`] gives for it once the update returns. A plugin host hands
+    /// it to the host calls the plugin makes during the update, so a sink's write can be
+    /// checked against it (ADR 0016).
+    ///
+    /// `None` if the context doesn't know, as when it was built with [`Context::new`] and no
+    /// [`with_read_licence`](Self::with_read_licence). A check must then refuse, as it would for
+    /// rules that forbid the use.
+    #[must_use]
+    pub fn read_licence(&self) -> Option<Licence> {
+        self.read_licence
     }
 }
 
@@ -214,7 +244,7 @@ pub struct Graph {
     journal: Journal,
     /// The host's edits since the last step, which go into the next step's journal entry.
     edits: Vec<HostEdit>,
-    // These five run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -223,6 +253,9 @@ pub struct Graph {
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
+    /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
+    /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
+    read: Vec<Licence>,
     /// What each node has waiting for its next update.
     inboxes: Vec<Inbox>,
     /// Each node's random number generator.
@@ -461,6 +494,7 @@ impl Graph {
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
+        self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
         self.reset_slot(id, Some(node));
@@ -474,10 +508,11 @@ impl Graph {
     /// The slot's connections must already be removed, from both ends. Every list has the
     /// slot, since `insert` pushes to all of them.
     fn reset_slot(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
-        let (Some(slot), Some(ports), Some(outputs), Some(inbox), Some(rng)) = (
+        let (Some(slot), Some(ports), Some(outputs), Some(read), Some(inbox), Some(rng)) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
+            self.read.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
         ) else {
@@ -485,6 +520,7 @@ impl Graph {
         };
         *ports = node.as_deref().map_or_else(Ports::default, Ports::new);
         *outputs = vec![None; ports.outputs.len()];
+        *read = Licence::default();
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
         } else {
@@ -671,6 +707,36 @@ impl Graph {
         self.outputs.get(port.node.0)?.get(port.port)?.as_ref()
     }
 
+    /// The uses output `port`'s dataset may be put to. A use is forbidden if any of the
+    /// dataset's columns forbids it, or anything its node has read does (ADR 0016).
+    ///
+    /// Exports ask this rather than [`Dataset::licence`], which sees only the dataset's own
+    /// columns. `None` if the port doesn't exist or has no dataset yet.
+    #[must_use]
+    pub fn licence(&self, port: OutputPort) -> Option<Licence> {
+        let dataset = self.output(port)?;
+        let read = self.read.get(port.node.0).copied().unwrap_or_default();
+        Some(dataset.licence().and(read))
+    }
+
+    /// The uses the licences of everything `node` has read allow, since the node was added or
+    /// last replaced. The rules only get stricter; ADR 0016 says how the graph keeps them.
+    ///
+    /// A sink has no outputs, so the host checks the sink's writes against this rather than
+    /// trusting the plugin to check. During the sink's update the graph is busy, so the node
+    /// gets the same rules as [`Context::read_licence`], and a plugin host hands them to the
+    /// host calls made during it. Rows a plugin brings in another
+    /// way, through `storage`, `read-graph` or the bus, aren't counted: approving those
+    /// permissions covers them (DESIGN §8). `None` if there is no such node.
+    #[must_use]
+    pub fn read_licence(&self, node: NodeId) -> Option<Licence> {
+        if self.exists(node) {
+            self.read.get(node.0).copied()
+        } else {
+            None
+        }
+    }
+
     /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.
     fn run_step(
         &mut self,
@@ -736,9 +802,12 @@ impl Graph {
     /// Calls node `id`'s [`Node::update`] with the changes queued on its inputs, or resets if
     /// it needs them. Doesn't call the node if an input has nothing to read yet.
     ///
+    /// Before the update, adds the licence rules of what the node is handed to its record
+    /// ([`tighten`]), so the node's [`Context::read_licence`] includes them.
+    ///
     /// When replaying, `replayed` is the node's recorded result, which is returned in place of
-    /// calling it. The inputs are still checked and drained, as for a live update, so the
-    /// node's inbox ends up the same.
+    /// calling it. The inputs are still checked and drained, and the record tightened, as for
+    /// a live update, so the node's inbox and record end up the same.
     fn update_node(
         &mut self,
         id: NodeId,
@@ -749,6 +818,7 @@ impl Graph {
             nodes,
             ports,
             outputs,
+            read,
             inboxes,
             rngs,
             ..
@@ -779,6 +849,8 @@ impl Graph {
         };
         inbox.woken = false;
         inbox.needs_reset = false;
+        let licence = handed_licence(read, ports, id, &sent);
+        tighten(read, ports, id, licence);
         if let Some(result) = replayed {
             return Update::Ran {
                 result: result.clone(),
@@ -797,6 +869,7 @@ impl Graph {
             now,
             rng,
             starting_over,
+            read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
         };
         Update::Ran {
             result: node.update(&mut context, &inputs),
@@ -964,6 +1037,59 @@ impl Graph {
     }
 }
 
+/// The licence rules of what node `id` is handed in an update: the records of the nodes behind
+/// its inputs, and the columns of every reset in `sent`.
+///
+/// A reset counts even when a later one on the same input replaced it, since the node gets
+/// both and may keep the first one's rows. Other changes bring no new rules: an edit has the
+/// metadata of the dataset it edits, which reached the node in an earlier reset. A node gets
+/// resets on every input in its first update, after it waited or failed, and after it was
+/// connected again.
+fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Change>]) -> Licence {
+    let upstream = ports
+        .get(id.0)
+        .into_iter()
+        .flat_map(|ports| ports.sources.iter().flatten())
+        .filter_map(|source| read.get(source.node.0).copied());
+    let resets = sent.iter().flatten().filter_map(|change| match change {
+        Change::Reset(dataset) => Some(dataset.licence()),
+        Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
+    });
+    upstream
+        .chain(resets)
+        .fold(Licence::default(), Licence::and)
+}
+
+/// Adds `licence` to the record in `read` of node `from`, and of every node it feeds, directly
+/// or through others.
+///
+/// The nodes downstream are marked whether or not they run: one whose output didn't change may
+/// still hold rows worked out from `from`'s. The walk stops at a node whose record already has
+/// the rules. That node passed them on when it got them, and a node connected to it since then
+/// gets its record in its next update, which starts with a reset.
+///
+/// The record never relaxes: the graph can't see what rows a node keeps, so a node that read
+/// licensed rows may still hold them after any reset. Only replacing or removing the node
+/// clears it.
+fn tighten(read: &mut [Licence], ports: &[Ports], from: NodeId, licence: Licence) {
+    let mut pending = vec![from];
+    while let Some(node) = pending.pop() {
+        let Some(record) = read.get_mut(node.0) else {
+            continue;
+        };
+        let stricter = record.and(licence);
+        if stricter == *record {
+            continue;
+        }
+        *record = stricter;
+        let consumers = ports
+            .get(node.0)
+            .into_iter()
+            .flat_map(|ports| ports.consumers.iter().flatten());
+        pending.extend(consumers.map(|input| input.node));
+    }
+}
+
 /// What a node told the graph when it was added, and its connections. Empty for a removed
 /// node.
 #[derive(Debug, Default)]
@@ -1001,3 +1127,6 @@ mod replay_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod licence_tests;

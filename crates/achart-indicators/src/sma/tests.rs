@@ -1,9 +1,13 @@
 use super::Sma;
-use crate::test_support::{bars, closes, closes_with_gaps, line, line_with_gaps, script, values};
+use crate::test_support::{
+    bars, closes, closes_with_gaps, line, line_with_gaps, meta_of, script, values, with_meta,
+};
 use achart_core::{
-    Change, Column, ColumnValues, ConnectError, Dataset, Graph, Recomputed, Timestamp,
+    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
+    Precision, Recomputed, Timestamp, Unit,
 };
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -119,4 +123,20 @@ fn an_input_without_missing_rows_gives_an_output_without_a_bitmap() {
         Some(&None),
         "every row has a value"
     );
+}
+
+#[test]
+fn the_average_keeps_the_close_metadata_but_its_step() {
+    let close = ColumnMeta {
+        precision: Precision::Step(0.25),
+        unit: Unit::Label(String::from("USD")),
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
+    };
+    let input = with_meta(&closes(&[1.0, 2.0, 3.0]), &[("close", close.clone())]);
+    let sma = sma_of(input, 2);
+    assert_eq!(meta_of(&sma, "sma"), close.derived(), "the average");
+    assert_eq!(meta_of(&sma, "time"), ColumnMeta::default(), "the time");
 }

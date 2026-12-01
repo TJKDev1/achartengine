@@ -1,10 +1,12 @@
 use super::Resample;
-use crate::test_support::{Probe, Row, bars, script, with_missing};
+use crate::test_support::{Probe, Row, bars, meta_of, script, with_meta, with_missing};
 use achart_core::{
-    Change, Column, ColumnValues, ConnectError, Dataset, Graph, NodeId, Rng, Timestamp,
+    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
+    NodeId, Precision, Rng, Timestamp, Unit,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -458,5 +460,51 @@ fn a_value_no_row_of_its_bucket_has_is_missing() {
         graph.output(),
         Some(&with_missing(&bars(&FIRST_OUTPUT), "volume", &[1], 0.0)),
         "the bucket at 5 has one row, which has no volume"
+    );
+}
+
+#[test]
+fn each_column_keeps_its_metadata() {
+    let usd = |precision| ColumnMeta {
+        precision,
+        unit: Unit::Label(String::from("USD")),
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
+    };
+    // A different precision for each column, so a column given another's metadata shows.
+    let metas = [
+        ("open", usd(Precision::Decimals(1))),
+        ("high", usd(Precision::Decimals(2))),
+        ("low", usd(Precision::Decimals(3))),
+        ("close", usd(Precision::Step(0.25))),
+        (
+            "volume",
+            ColumnMeta {
+                unit: Unit::Label(String::from("BTC")),
+                ..ColumnMeta::default()
+            },
+        ),
+    ];
+    let [first, second, third] = FIRST_BARS;
+    let mut graph = ResampleGraph::new([
+        vec![Change::Reset(with_meta(&bars(&[first, second]), &metas))],
+        vec![Change::Append(with_meta(&bars(&[third]), &metas))],
+    ]);
+    graph.step();
+    graph.step();
+    let sent = graph.last_sent();
+    let [Change::Append(rows)] = sent.as_slice() else {
+        panic!("expected an append, got {sent:?}");
+    };
+    for (name, meta) in &metas {
+        assert_eq!(&meta_of(graph.output().unwrap(), name), meta, "{name}");
+        assert_eq!(&meta_of(rows, name), meta, "{name} in the appended bar");
+    }
+    assert_eq!(
+        meta_of(rows, "time"),
+        ColumnMeta::default(),
+        "the bucket times"
     );
 }

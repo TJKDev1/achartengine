@@ -158,10 +158,14 @@ fn node_without_manifest(
         memory_bytes: 64 << 20,
         deadline_ticks: None,
     };
+    let services = HostServices::new(logs);
+    let read_licence = services.read_licence();
     let plugin = runtime
-        .instantiate(&module, limits, HostServices::new(logs))
+        .instantiate(&module, limits, services)
         .map_err(|error| node_error(&error))?;
-    Ok(Box::new(PluginNode::new(plugin, settings, fuel)?))
+    Ok(Box::new(
+        PluginNode::new(plugin, settings, fuel)?.with_read_licence(read_licence),
+    ))
 }
 
 fn node_error(error: &PluginError) -> NodeError {
