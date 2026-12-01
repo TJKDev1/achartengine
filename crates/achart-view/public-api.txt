@@ -25,6 +25,27 @@ impl core::marker::Unpin for achart_view::ScaleError
 impl core::marker::UnsafeUnpin for achart_view::ScaleError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ScaleError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ScaleError
+pub enum achart_view::Snap
+pub achart_view::Snap::Free
+pub achart_view::Snap::ToRow
+impl core::clone::Clone for achart_view::Snap
+pub fn achart_view::Snap::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Snap
+impl core::cmp::PartialEq for achart_view::Snap
+pub fn achart_view::Snap::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Snap
+pub fn achart_view::Snap::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Snap
+impl core::marker::StructuralPartialEq for achart_view::Snap
+impl core::marker::Forget for achart_view::Snap
+impl core::marker::Freeze for achart_view::Snap
+impl core::marker::Move for achart_view::Snap
+impl core::marker::Send for achart_view::Snap
+impl core::marker::Sync for achart_view::Snap
+impl core::marker::Unpin for achart_view::Snap
+impl core::marker::UnsafeUnpin for achart_view::Snap
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Snap
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Snap
 pub enum achart_view::ViewportError
 pub achart_view::ViewportError::EmptyRange
 pub achart_view::ViewportError::InvalidZoomFactor
@@ -120,6 +141,30 @@ impl core::marker::Unpin for achart_view::BandScale
 impl core::marker::UnsafeUnpin for achart_view::BandScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::BandScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::BandScale
+pub struct achart_view::Crosshair
+pub achart_view::Crosshair::row: core::option::Option<usize>
+pub achart_view::Crosshair::time: achart_core::column::Timestamp
+impl achart_view::Crosshair
+pub fn achart_view::Crosshair::at(&achart_view::TimeScale, f64, &[achart_core::column::Timestamp], achart_view::Snap) -> core::option::Option<Self>
+pub fn achart_view::Crosshair::values(&self, &achart_core::dataset::Dataset, &[&str]) -> alloc::vec::Vec<core::option::Option<f64>>
+impl core::clone::Clone for achart_view::Crosshair
+pub fn achart_view::Crosshair::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Crosshair
+impl core::cmp::PartialEq for achart_view::Crosshair
+pub fn achart_view::Crosshair::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Crosshair
+pub fn achart_view::Crosshair::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Crosshair
+impl core::marker::StructuralPartialEq for achart_view::Crosshair
+impl core::marker::Forget for achart_view::Crosshair
+impl core::marker::Freeze for achart_view::Crosshair
+impl core::marker::Move for achart_view::Crosshair
+impl core::marker::Send for achart_view::Crosshair
+impl core::marker::Sync for achart_view::Crosshair
+impl core::marker::Unpin for achart_view::Crosshair
+impl core::marker::UnsafeUnpin for achart_view::Crosshair
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Crosshair
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Crosshair
 pub struct achart_view::LinearScale
 impl achart_view::LinearScale
 pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span
