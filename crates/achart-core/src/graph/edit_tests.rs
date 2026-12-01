@@ -443,6 +443,14 @@ fn edits_say_what_they_do() {
         ),
         (HostEdit::Remove { node }.to_string(), "remove node 1"),
         (
+            HostEdit::Restore {
+                node,
+                description: describe("sma"),
+            }
+            .to_string(),
+            "put node 1 back as a node of kind sma",
+        ),
+        (
             HostEdit::Disconnect { input: to }.to_string(),
             "disconnect input 0 of node 1",
         ),

@@ -231,6 +231,9 @@ pub achart_core::HostEdit::Remove::node: achart_core::NodeId
 pub achart_core::HostEdit::Replace
 pub achart_core::HostEdit::Replace::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Replace::node: achart_core::NodeId
+pub achart_core::HostEdit::Restore
+pub achart_core::HostEdit::Restore::description: achart_core::NodeDescription
+pub achart_core::HostEdit::Restore::node: achart_core::NodeId
 pub achart_core::HostEdit::Wake
 pub achart_core::HostEdit::Wake::node: achart_core::NodeId
 impl core::clone::Clone for achart_core::HostEdit
@@ -373,6 +376,31 @@ impl core::marker::Unpin for achart_core::SchemaMismatch
 impl core::marker::UnsafeUnpin for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
+pub enum achart_core::UndoError
+pub achart_core::UndoError::Build
+pub achart_core::UndoError::Build::error: achart_core::NodeError
+pub achart_core::UndoError::Diverged
+pub achart_core::UndoError::Diverged::edit: achart_core::HostEdit
+impl core::clone::Clone for achart_core::UndoError
+pub fn achart_core::UndoError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::UndoError
+impl core::cmp::PartialEq for achart_core::UndoError
+pub fn achart_core::UndoError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::UndoError
+impl core::fmt::Debug for achart_core::UndoError
+pub fn achart_core::UndoError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::UndoError
+pub fn achart_core::UndoError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::UndoError
+impl core::marker::Forget for achart_core::UndoError
+impl core::marker::Freeze for achart_core::UndoError
+impl core::marker::Move for achart_core::UndoError
+impl core::marker::Send for achart_core::UndoError
+impl core::marker::Sync for achart_core::UndoError
+impl core::marker::Unpin for achart_core::UndoError
+impl core::marker::UnsafeUnpin for achart_core::UndoError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::UndoError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::UndoError
 pub struct achart_core::Column
 pub achart_core::Column::name: alloc::string::String
 pub achart_core::Column::validity: core::option::Option<achart_core::Validity>
@@ -482,6 +510,13 @@ pub fn achart_core::Graph::step(&mut self, achart_core::Timestamp) -> core::resu
 pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::with_seed(u64) -> Self
+impl achart_core::Graph
+pub fn achart_core::Graph::begin_group(&mut self)
+pub fn achart_core::Graph::can_redo(&self) -> bool
+pub fn achart_core::Graph::can_undo(&self) -> bool
+pub fn achart_core::Graph::end_group(&mut self)
+pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
+pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self
 impl core::fmt::Debug for achart_core::Graph

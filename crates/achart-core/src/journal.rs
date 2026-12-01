@@ -59,6 +59,14 @@ pub enum HostEdit {
         /// The node removed.
         node: NodeId,
     },
+    /// An [undo](crate::Graph::undo) or [redo](crate::Graph::redo) put removed `node` back, built
+    /// from `description`. Its connections come back as `Connect` edits after it.
+    Restore {
+        /// The node put back.
+        node: NodeId,
+        /// The node's description.
+        description: NodeDescription,
+    },
     /// [`Graph::connect`](crate::Graph::connect) fed `from` into `to`.
     Connect {
         /// The output port.
@@ -93,6 +101,9 @@ impl fmt::Display for HostEdit {
                 write!(f, "replace {node} with a node of kind {}", description.kind)
             }
             Self::Remove { node } => write!(f, "remove {node}"),
+            Self::Restore { node, description } => {
+                write!(f, "put {node} back as a node of kind {}", description.kind)
+            }
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),

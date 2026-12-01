@@ -212,3 +212,36 @@ impl fmt::Display for ReplayError {
 }
 
 impl core::error::Error for ReplayError {}
+
+/// Why [`Graph::undo`](super::Graph::undo) or [`Graph::redo`](super::Graph::redo) stopped.
+///
+/// The edits made before the failed one stay made, and the history is cleared, because its
+/// steps no longer fit the graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoError {
+    /// The factory couldn't build a node the edit puts back.
+    Build {
+        /// What the factory reported.
+        error: NodeError,
+    },
+    /// An edit no longer fits the graph, because the factory built a node with other ports
+    /// than it built from the same description before.
+    Diverged {
+        /// The edit.
+        edit: HostEdit,
+    },
+}
+
+impl fmt::Display for UndoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Build { error } => write!(f, "can't build the node to put back: {error}"),
+            Self::Diverged { edit } => write!(
+                f,
+                "can't {edit}, because the factory built a node with other ports than before"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for UndoError {}
