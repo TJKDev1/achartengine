@@ -77,7 +77,7 @@ impl Recompute for Sma {
             });
         };
         let (times, values) = time_and_values(input, &self.column)?;
-        let values_meta = values.meta();
+        let meta = values.meta().derived();
         // Summing each window afresh costs `period` additions per row. A running sum would cost
         // two, but its rounding errors would build up over a long series.
         let values: Vec<Option<f64>> = (0..values.len()).map(|row| values.get(row)).collect();
@@ -87,7 +87,6 @@ impl Recompute for Sma {
             .map(|window| Some(window.iter().copied().sum::<Option<f64>>()? / self.divisor))
             .collect();
         let window_ends = times.get(self.period - 1..).unwrap_or_default();
-        let meta = values_meta.derived();
         Ok(vec![output("sma", window_ends, &averages, meta)?])
     }
 }

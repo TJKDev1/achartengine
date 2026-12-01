@@ -1,8 +1,8 @@
 use super::Resample;
 use crate::test_support::{Probe, Row, bars, meta_of, script, with_meta, with_missing};
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Export, Graph, NodeId,
-    Precision, Rng, Timestamp, Unit,
+    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
+    NodeId, Precision, Rng, Timestamp, Unit,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -468,7 +468,10 @@ fn each_column_keeps_its_metadata() {
     let usd = |precision| ColumnMeta {
         precision,
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     // A different precision for each column, so a column given another's metadata shows.
     let metas = [

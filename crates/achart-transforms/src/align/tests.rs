@@ -1,8 +1,9 @@
 use super::{Align, AlignError};
 use crate::test_support::{Probe, meta_of, script, with_meta};
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Export,
-    Graph, Input, Node, NodeId, Precision, Rng, StrValues, Timestamp, Unit, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph,
+    Input, Licence, LicenceRule, Node, NodeId, Precision, Rng, StrValues, Timestamp, Unit,
+    Validity,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -915,7 +916,10 @@ fn the_taken_columns_keep_their_metadata() {
     let close = ColumnMeta {
         precision: Precision::Step(0.25),
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     let other = with_meta(&closes(&[(1, 10.0)]), &[("close", close.clone())]);
     let mut graph = AlignGraph::new(
@@ -926,4 +930,37 @@ fn the_taken_columns_keep_their_metadata() {
     let output = graph.output().unwrap();
     assert_eq!(meta_of(output, "close"), close, "the close");
     assert_eq!(meta_of(output, "time"), ColumnMeta::default(), "the time");
+}
+
+#[test]
+fn aligning_onto_a_licensed_feeds_times_forbids_what_it_does() {
+    let no_export = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let licensed_times = with_meta(
+        &times(&[1, 2]),
+        &[(
+            "time",
+            ColumnMeta {
+                licence: no_export,
+                ..ColumnMeta::default()
+            },
+        )],
+    );
+    let mut graph = AlignGraph::new(
+        [vec![Change::Reset(licensed_times)]],
+        [vec![Change::Reset(closes(&[(1, 10.0)]))]],
+    );
+    graph.step(Wake::Both);
+    assert_eq!(
+        graph.output().map(Dataset::licence),
+        Some(Licence::default()),
+        "the output's own columns"
+    );
+    assert_eq!(
+        graph.graph.licence(graph.align.output(0)),
+        Some(no_export),
+        "with what fed it"
+    );
 }

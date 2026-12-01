@@ -1,8 +1,8 @@
 use super::{LARGEST_ROW, MAX_ROWS, VolumeProfile, ceil, floor};
 use crate::test_support::{Row, bars, meta_of, script, with_meta, with_missing};
 use achart_core::{
-    Change, ColumnMeta, ColumnValues, ConnectError, Dataset, Export, Graph, Precision, Recompute,
-    Recomputed, Rng, Timestamp, Unit,
+    Change, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
+    Precision, Recompute, Recomputed, Rng, Timestamp, Unit,
 };
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -330,7 +330,10 @@ fn the_rows_keep_the_metadata_but_steps() {
     let meta = |precision, unit: &str| ColumnMeta {
         precision,
         unit: Unit::Label(String::from(unit)),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     let metas = [
         ("low", meta(Precision::Step(0.25), "USD")),
@@ -347,7 +350,10 @@ fn the_rows_keep_the_metadata_but_steps() {
 #[test]
 fn an_empty_profile_keeps_the_metadata_too() {
     let volume = ColumnMeta {
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
         ..ColumnMeta::default()
     };
     let input = with_meta(&bars_of(&[]), &[("volume", volume.clone())]);

@@ -6,6 +6,9 @@
 //! keeps the latest dataset on every output. It also records a [`Journal`] of the host's edits
 //! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
 //! from (DESIGN §7).
+//!
+//! The graph also keeps, for each output, the licence rules of the datasets that fed it, so a
+//! node can't lower a rule by building its output without the input's metadata (ADR 0016).
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
@@ -20,6 +23,7 @@ use crate::dataset::Dataset;
 use crate::description::{NodeDescription, NodeFactory};
 use crate::hash::StableHasher;
 use crate::journal::{HostEdit, Journal, JournalEntry, JournalStep};
+use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
 
@@ -214,7 +218,7 @@ pub struct Graph {
     journal: Journal,
     /// The host's edits since the last step, which go into the next step's journal entry.
     edits: Vec<HostEdit>,
-    // These five run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -223,6 +227,9 @@ pub struct Graph {
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
+    /// One entry per output port: the licence of the datasets that fed its rows, which
+    /// [`Graph::licence`] adds to the output's own.
+    inherited: Vec<Vec<Licence>>,
     /// What each node has waiting for its next update.
     inboxes: Vec<Inbox>,
     /// Each node's random number generator.
@@ -461,6 +468,7 @@ impl Graph {
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
+        self.inherited.push(Vec::new());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
         self.reset_slot(id, Some(node));
@@ -474,10 +482,11 @@ impl Graph {
     /// The slot's connections must already be removed, from both ends. Every list has the
     /// slot, since `insert` pushes to all of them.
     fn reset_slot(&mut self, id: NodeId, node: Option<Box<dyn Node>>) {
-        let (Some(slot), Some(ports), Some(outputs), Some(inbox), Some(rng)) = (
+        let (Some(slot), Some(ports), Some(outputs), Some(inherited), Some(inbox), Some(rng)) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
+            self.inherited.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
         ) else {
@@ -485,6 +494,7 @@ impl Graph {
         };
         *ports = node.as_deref().map_or_else(Ports::default, Ports::new);
         *outputs = vec![None; ports.outputs.len()];
+        *inherited = vec![Licence::default(); ports.outputs.len()];
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
         } else {
@@ -671,6 +681,45 @@ impl Graph {
         self.outputs.get(port.node.0)?.get(port.port)?.as_ref()
     }
 
+    /// What its licence allows done with output `port`'s dataset: a use is forbidden if any of
+    /// its columns forbids it, or any dataset that fed the rows does (ADR 0016).
+    ///
+    /// Exports and sinks ask this rather than [`Dataset::licence`], which sees only the
+    /// dataset's own columns. `None` if the port doesn't exist or has no dataset yet.
+    #[must_use]
+    pub fn licence(&self, port: OutputPort) -> Option<Licence> {
+        let dataset = self.output(port)?;
+        let inherited = self
+            .inherited
+            .get(port.node.0)
+            .and_then(|ports| ports.get(port.port))
+            .copied()
+            .unwrap_or_default();
+        Some(dataset.licence().and(inherited))
+    }
+
+    /// The licence of everything node `id` reads now: each of its inputs' [`Graph::licence`].
+    fn inputs_licence(&self, id: NodeId) -> Licence {
+        self.ports
+            .get(id.0)
+            .into_iter()
+            .flat_map(|ports| ports.sources.iter().flatten())
+            .filter_map(|&source| self.licence(source))
+            .fold(Licence::default(), Licence::and)
+    }
+
+    /// Adds what node `id` reads now to the licence its outputs inherit.
+    ///
+    /// Called each time the node runs, before its changes are published. Its outputs may hold
+    /// rows worked out from what it read before, so this only ever forbids more; a reset, which
+    /// rebuilds an output from the inputs, sets the output's to the inputs' (`publish_change`).
+    fn inherit_licence(&mut self, id: NodeId) {
+        let from_inputs = self.inputs_licence(id);
+        for inherited in self.inherited.get_mut(id.0).into_iter().flatten() {
+            *inherited = inherited.and(from_inputs);
+        }
+    }
+
     /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.
     fn run_step(
         &mut self,
@@ -701,6 +750,7 @@ impl Graph {
                     starting_over,
                 } => (result, starting_over),
             };
+            self.inherit_licence(id);
             let published = match &result {
                 Ok(produced) => self.publish(id, produced, starting_over),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
@@ -861,6 +911,16 @@ impl Graph {
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
         self.apply_to_output(output, change)?;
+        if let Change::Reset(_) = change {
+            let from_inputs = self.inputs_licence(output.node);
+            if let Some(inherited) = self
+                .inherited
+                .get_mut(output.node.0)
+                .and_then(|ports| ports.get_mut(output.port))
+            {
+                *inherited = from_inputs;
+            }
+        }
         if !change.changes_nothing() {
             self.queue_for_consumers(output, change);
         }
@@ -1001,3 +1061,6 @@ mod replay_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod licence_tests;

@@ -16,7 +16,7 @@ use core::cell::{Cell, RefCell};
 const NOW: Timestamp = Timestamp(0);
 
 /// `t` and `close`, keyed by `t`: what every test node writes.
-fn bars_output() -> Schema {
+pub(super) fn bars_output() -> Schema {
     Schema {
         columns: vec![
             ColumnSpec::new("t", ColumnType::Timestamp),
@@ -27,7 +27,7 @@ fn bars_output() -> Schema {
 }
 
 /// What every test node with an input reads: `close`, with a time key of any name.
-fn needs_close() -> Schema {
+pub(super) fn needs_close() -> Schema {
     Schema {
         columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
@@ -46,7 +46,7 @@ fn bars_at(times: &[Timestamp], closes: &[f64]) -> Dataset {
 }
 
 /// Bars at times 1, 2, 3 and so on.
-fn bars(closes: &[f64]) -> Dataset {
+pub(super) fn bars(closes: &[f64]) -> Dataset {
     let times: Vec<_> = (1..).take(closes.len()).map(Timestamp).collect();
     bars_at(&times, closes)
 }
@@ -80,7 +80,7 @@ fn close_values(dataset: Option<&Dataset>) -> Vec<f64> {
 struct Script(VecDeque<Vec<Change>>);
 
 /// A [`Script`] source that sends `batches`, one per update.
-fn script(batches: impl IntoIterator<Item = Vec<Change>>) -> Box<dyn Node> {
+pub(super) fn script(batches: impl IntoIterator<Item = Vec<Change>>) -> Box<dyn Node> {
     Box::new(Script(batches.into_iter().collect()))
 }
 
@@ -102,7 +102,7 @@ impl Node for Script {
 
 /// Multiplies each close by a factor, change by change.
 #[derive(Debug)]
-struct Scale(f64);
+pub(super) struct Scale(pub(super) f64);
 
 impl Scale {
     fn scaled(&self, dataset: &Dataset) -> Dataset {

@@ -1,6 +1,6 @@
 use super::{Dataset, DatasetError, EditError};
-use crate::column::{Column, ColumnValues, Timestamp};
-use crate::meta::{ColumnMeta, Export, Precision, Unit};
+use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
+use crate::meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 use crate::validity::Validity;
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
@@ -31,9 +31,19 @@ fn tick(step: f64) -> ColumnMeta {
     }
 }
 
-fn licensed() -> ColumnMeta {
+const NO_EXPORT: Licence = Licence {
+    export: LicenceRule::Forbidden,
+    redistribute: LicenceRule::Allowed,
+};
+
+const NO_REDISTRIBUTION: Licence = Licence {
+    export: LicenceRule::Allowed,
+    redistribute: LicenceRule::Forbidden,
+};
+
+fn licensed(licence: Licence) -> ColumnMeta {
     ColumnMeta {
-        export: Export::Forbidden,
+        licence,
         ..ColumnMeta::default()
     }
 }
@@ -63,6 +73,65 @@ fn a_step_must_be_a_number_above_zero() {
 }
 
 #[test]
+fn the_precision_must_fit_the_column_type() {
+    let values = [
+        ColumnValues::F64(vec![1.0]),
+        ColumnValues::I64(vec![1]),
+        ColumnValues::Timestamp(vec![Timestamp(1)]),
+        ColumnValues::Str(StrValues::from_strs(["a"]).unwrap()),
+        ColumnValues::Bool(vec![true]),
+    ];
+    let precisions = [
+        Precision::Auto,
+        Precision::Decimals(2),
+        Precision::Step(0.25),
+        Precision::Step(5.0),
+    ];
+    for values in values {
+        let column_type = values.column_type();
+        for precision in precisions {
+            let column = Column::new("x", values.clone()).with_meta(ColumnMeta {
+                precision,
+                ..ColumnMeta::default()
+            });
+            let fractional = precision == Precision::Step(0.25);
+            let expected = if precision == Precision::Auto {
+                Ok(())
+            } else {
+                match column_type {
+                    ColumnType::I64 if fractional => Err(DatasetError::FractionalStep {
+                        column: "x".to_owned(),
+                    }),
+                    ColumnType::F64 | ColumnType::I64 => Ok(()),
+                    ColumnType::Timestamp | ColumnType::Str | ColumnType::Bool => {
+                        Err(DatasetError::PrecisionOnNonNumber {
+                            column: "x".to_owned(),
+                            column_type,
+                        })
+                    }
+                }
+            };
+            assert_eq!(
+                Dataset::new(vec![column], None).map(|_| ()),
+                expected,
+                "{column_type:?} with {precision:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_step_is_checked_before_the_whole_number() {
+    let column = Column::new("x", ColumnValues::I64(vec![1])).with_meta(tick(f64::NAN));
+    assert_eq!(
+        Dataset::new(vec![column], None).map(|_| ()),
+        Err(DatasetError::InvalidStep {
+            column: "x".to_owned()
+        })
+    );
+}
+
+#[test]
 fn the_step_is_checked_after_the_bitmaps_and_before_the_key() {
     let mut bad_bitmap = close(&[1.0], tick(0.0));
     bad_bitmap.validity = Some(Validity::from_bools([true, false]));
@@ -83,33 +152,47 @@ fn the_step_is_checked_after_the_bitmaps_and_before_the_key() {
 }
 
 #[test]
-fn a_dataset_forbids_export_if_any_column_does() {
-    let open = |meta: ColumnMeta| {
-        let mut column = Column::new("open", ColumnValues::F64(vec![1.0]));
-        column.meta = meta;
-        column
+fn a_dataset_forbids_a_use_if_any_column_does() {
+    let open = |meta: ColumnMeta| Column::new("open", ColumnValues::F64(vec![1.0])).with_meta(meta);
+    let both = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Forbidden,
     };
     let cases = [
-        ("no columns", vec![], Export::Allowed),
+        ("no columns", vec![], Licence::default()),
         (
             "both allow",
             vec![open(ColumnMeta::default()), close(&[1.0], tick(0.5))],
-            Export::Allowed,
+            Licence::default(),
         ),
         (
-            "the first forbids",
-            vec![open(licensed()), close(&[1.0], ColumnMeta::default())],
-            Export::Forbidden,
+            "the first forbids export",
+            vec![
+                open(licensed(NO_EXPORT)),
+                close(&[1.0], ColumnMeta::default()),
+            ],
+            NO_EXPORT,
         ),
         (
-            "the second forbids",
-            vec![open(ColumnMeta::default()), close(&[1.0], licensed())],
-            Export::Forbidden,
+            "the second forbids redistribution",
+            vec![
+                open(ColumnMeta::default()),
+                close(&[1.0], licensed(NO_REDISTRIBUTION)),
+            ],
+            NO_REDISTRIBUTION,
+        ),
+        (
+            "each forbids one use",
+            vec![
+                open(licensed(NO_EXPORT)),
+                close(&[1.0], licensed(NO_REDISTRIBUTION)),
+            ],
+            both,
         ),
     ];
-    for (case, columns, export) in cases {
+    for (case, columns, licence) in cases {
         let dataset = Dataset::new(columns, None).unwrap();
-        assert_eq!(dataset.export(), export, "{case}");
+        assert_eq!(dataset.licence(), licence, "{case}");
     }
 }
 
@@ -118,7 +201,7 @@ fn edits_keep_the_metadata() {
     let usd = ColumnMeta {
         precision: Precision::Decimals(2),
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: NO_REDISTRIBUTION,
     };
     let mut dataset = bars(1, &[1.0, 2.0], usd.clone());
     dataset.append(&bars(3, &[3.0], usd.clone())).unwrap();
@@ -134,11 +217,11 @@ fn edits_keep_the_metadata() {
 
 #[test]
 fn copied_rows_keep_the_metadata() {
-    let dataset = bars(1, &[1.0, 2.0, 3.0], licensed());
+    let dataset = bars(1, &[1.0, 2.0, 3.0], licensed(NO_EXPORT));
     let copy = dataset.copy_rows(1..3).unwrap();
     assert_eq!(
         copy.column("close").map(|column| &column.meta),
-        Some(&licensed()),
+        Some(&licensed(NO_EXPORT)),
         "rows 1..3"
     );
 }
@@ -161,7 +244,8 @@ fn only_a_reset_changes_the_metadata() {
                 ..ColumnMeta::default()
             },
         ),
-        ("an export rule", licensed()),
+        ("an export rule", licensed(NO_EXPORT)),
+        ("a redistribution rule", licensed(NO_REDISTRIBUTION)),
     ];
     for (case, meta) in cases {
         let mut dataset = bars(1, &[1.0], ColumnMeta::default());
@@ -185,18 +269,35 @@ fn only_a_reset_changes_the_metadata() {
 fn metadata_counts_for_equality() {
     assert_ne!(
         bars(1, &[1.0], ColumnMeta::default()),
-        bars(1, &[1.0], licensed()),
-        "export rule"
+        bars(1, &[1.0], licensed(NO_REDISTRIBUTION)),
+        "redistribution rule"
     );
 }
 
 #[test]
-fn invalid_step_message() {
-    let error = DatasetError::InvalidStep {
-        column: "close".to_owned(),
-    };
-    assert_eq!(
-        error.to_string(),
-        "column `close` has a step that isn't a number above 0"
-    );
+fn error_messages() {
+    let cases = [
+        (
+            DatasetError::InvalidStep {
+                column: "close".to_owned(),
+            },
+            "column `close` has a step that isn't finite and above 0",
+        ),
+        (
+            DatasetError::FractionalStep {
+                column: "volume".to_owned(),
+            },
+            "i64 column `volume` has a step that isn't a whole number",
+        ),
+        (
+            DatasetError::PrecisionOnNonNumber {
+                column: "symbol".to_owned(),
+                column_type: ColumnType::Str,
+            },
+            "column `symbol` has type Str, which takes no precision",
+        ),
+    ];
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message, "{error:?}");
+    }
 }

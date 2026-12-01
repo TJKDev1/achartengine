@@ -129,8 +129,9 @@ impl VolumeProfile {
         })
     }
 
-    /// The output dataset: one row per entry of `volumes`, the first being row `first`, with
-    /// `meta` as the metadata of its columns in order.
+    /// The output dataset: one row per entry of `volumes`, the first being row `first`.
+    ///
+    /// `meta` holds the metadata of `low`, `high` and `volume`, in that order.
     fn output(
         &self,
         first: i64,

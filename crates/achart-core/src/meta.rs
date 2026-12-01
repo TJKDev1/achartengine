@@ -1,27 +1,31 @@
-//! Column metadata: how to show a column's values, and whether they may leave the app
-//! (DESIGN §5).
+//! Column metadata: how to show a column's values, and what their licence allows (DESIGN §5,
+//! ADR 0016).
 
 use alloc::string::String;
 
 /// How to show a column's values, and what may be done with them.
 ///
-/// The default shows values as they come, with no unit, and allows export. A column built with
-/// [`Column::new`](crate::Column::new) has it.
+/// The default shows values as they come, with no unit, and allows every use. A column built
+/// with [`Column::new`](crate::Column::new) has it.
+///
+/// Adding a variant to [`Precision`] or [`Unit`], or a rule to [`Licence`], breaks the API and
+/// the ABI (ADR 0016).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ColumnMeta {
-    /// How many decimals to show. Only `f64` and `i64` columns use it.
+    /// How precisely to show the values. Only `f64` and `i64` columns take one other than
+    /// [`Precision::Auto`].
     pub precision: Precision,
     /// What the values measure.
     pub unit: Unit,
-    /// Whether the values may be exported or passed on outside the app.
-    pub export: Export,
+    /// What the source's data licence allows done with the values.
+    pub licence: Licence,
 }
 
 impl ColumnMeta {
     /// The metadata for values worked out from this column's values and in the same unit, such
     /// as a moving average of a price.
     ///
-    /// The unit, the decimals and the export rule stay. A step becomes [`Precision::Auto`],
+    /// The unit, the decimals and the licence stay. A step becomes [`Precision::Auto`],
     /// because an average of prices on a tick size falls between ticks.
     #[must_use]
     pub fn derived(&self) -> Self {
@@ -32,24 +36,24 @@ impl ColumnMeta {
         Self {
             precision,
             unit: self.unit.clone(),
-            export: self.export,
+            licence: self.licence,
         }
     }
 }
 
-/// How many decimals a column's values have.
+/// How precisely to show a column's values.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Precision {
     /// As many as the value needs.
     #[default]
     Auto,
-    /// A fixed number of decimals, counted in the number shown: `Decimals(1)` shows 0.1234 as
-    /// `0.1`, and as `12.3%` in a [`Unit::Percent`] column.
+    /// A fixed number of decimals: `Decimals(1)` shows 0.1234 as `0.1`.
     Decimals(u8),
     /// Values are multiples of this step, in the column's own units, such as a price's tick
     /// size of 0.25. Shown with as many decimals as the step has.
     ///
-    /// [`Dataset::new`](crate::Dataset::new) refuses a step that isn't finite and above 0.
+    /// [`Dataset::new`](crate::Dataset::new) refuses a step that isn't finite and above 0, and
+    /// on an `i64` column one that isn't a whole number.
     Step(f64),
 }
 
@@ -59,58 +63,135 @@ pub enum Unit {
     /// Nothing to show after the number.
     #[default]
     None,
-    /// The values are fractions, shown times 100 with a `%`: 0.05 shows as `5%`. A column that
-    /// already holds percentages, such as an RSI from 0 to 100, uses `Label("%")` instead.
+    /// The values are percentages, shown as they are with a `%`: 50.0 shows as `50%`, and an
+    /// RSI from 0 to 100 uses it. Nothing multiplies the values.
     Percent,
     /// A label to show after the number, such as `USD`, `BTC` or `ms`.
     Label(String),
 }
 
-/// Whether a column's values may leave the app, by export or through a sink, such as a CSV
-/// file or a webhook (DESIGN §9).
+/// What a data licence allows done with a column's values, one rule per use (DESIGN §9).
 ///
-/// Data licences often allow showing a feed but not passing it on. The flag says what the
-/// source's licence allows; exports and sinks check it with [`Dataset::export`] before they
-/// write a dataset.
+/// Market data licences often allow showing a feed but not saving it or passing it on, and some
+/// allow one of those and not the other. Exports and sinks check the rule for their use with
+/// [`Graph::licence`] before they write a dataset (#152). It counts the datasets that fed an
+/// output as well as the output's own columns, so a node can't lower a rule.
 ///
-/// [`Dataset::export`]: crate::Dataset::export
+/// [`Graph::licence`]: crate::Graph::licence
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Export {
-    /// The values may be exported.
+pub struct Licence {
+    /// Saving the values on the user's machine, to a file such as a CSV or to the clipboard.
+    pub export: LicenceRule,
+    /// Sending the values outside the app, to anyone or anywhere: a webhook, a network sink or
+    /// a share.
+    pub redistribute: LicenceRule,
+}
+
+impl Licence {
+    /// The licence that allows a use only if both allow it.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            export: self.export.and(other.export),
+            redistribute: self.redistribute.and(other.redistribute),
+        }
+    }
+}
+
+/// Whether a licence allows one use of the values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LicenceRule {
+    /// The use is allowed.
     #[default]
     Allowed,
-    /// The values may only be shown: no export, and no redistribution.
+    /// The use is forbidden.
     Forbidden,
+}
+
+impl LicenceRule {
+    /// `Allowed` only if both are.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Allowed, Self::Allowed) => Self::Allowed,
+            (Self::Forbidden, Self::Allowed | Self::Forbidden)
+            | (Self::Allowed, Self::Forbidden) => Self::Forbidden,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ColumnMeta, Export, Precision, Unit};
+    use super::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
     use alloc::string::String;
+
+    const NO_EXPORT: Licence = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    const NO_REDISTRIBUTION: Licence = Licence {
+        export: LicenceRule::Allowed,
+        redistribute: LicenceRule::Forbidden,
+    };
 
     #[test]
     fn derived_values_keep_all_but_a_step() {
         let usd = Unit::Label(String::from("USD"));
         let cases = [
-            (Precision::Auto, Precision::Auto),
-            (Precision::Decimals(2), Precision::Decimals(2)),
-            (Precision::Step(0.25), Precision::Auto),
+            (Precision::Auto, Precision::Auto, NO_EXPORT),
+            (
+                Precision::Decimals(2),
+                Precision::Decimals(2),
+                NO_REDISTRIBUTION,
+            ),
+            (Precision::Step(0.25), Precision::Auto, NO_EXPORT),
         ];
-        for (precision, expected) in cases {
+        for (precision, expected, licence) in cases {
             let meta = ColumnMeta {
                 precision,
                 unit: usd.clone(),
-                export: Export::Forbidden,
+                licence,
             };
             assert_eq!(
                 meta.derived(),
                 ColumnMeta {
                     precision: expected,
                     unit: usd.clone(),
-                    export: Export::Forbidden,
+                    licence,
                 },
                 "{precision:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_rule_allows_only_if_both_do() {
+        use LicenceRule::{Allowed, Forbidden};
+        let cases = [
+            (Allowed, Allowed, Allowed),
+            (Allowed, Forbidden, Forbidden),
+            (Forbidden, Allowed, Forbidden),
+            (Forbidden, Forbidden, Forbidden),
+        ];
+        for (a, b, expected) in cases {
+            assert_eq!(a.and(b), expected, "{a:?} and {b:?}");
+        }
+    }
+
+    #[test]
+    fn licences_combine_rule_by_rule() {
+        let both = Licence {
+            export: LicenceRule::Forbidden,
+            redistribute: LicenceRule::Forbidden,
+        };
+        let cases = [
+            (Licence::default(), Licence::default(), Licence::default()),
+            (NO_EXPORT, Licence::default(), NO_EXPORT),
+            (Licence::default(), NO_REDISTRIBUTION, NO_REDISTRIBUTION),
+            (NO_EXPORT, NO_REDISTRIBUTION, both),
+        ];
+        for (a, b, expected) in cases {
+            assert_eq!(a.and(b), expected, "{a:?} and {b:?}");
         }
     }
 }

@@ -1,7 +1,8 @@
 //! The exponential moving average, written as a [`Node`] that updates incrementally.
 
 use achart_core::{
-    Change, Context, Dataset, Input, Node, NodeError, Schema, Timestamp, first_changed_row,
+    Change, ColumnMeta, Context, Dataset, Input, Node, NodeError, Schema, Timestamp,
+    first_changed_row,
 };
 use alloc::format;
 use alloc::string::String;
@@ -63,18 +64,19 @@ impl Ema {
         }
     }
 
-    /// The output rows from row `first` on, at `times`, for values of `column`.
+    /// The output rows from row `first` on, at `times`. The values get the metadata derived
+    /// from `meta`, the input column's.
     fn output_from(
         &self,
         first: usize,
         times: &[Timestamp],
-        column: F64Column<'_>,
+        meta: &ColumnMeta,
     ) -> Result<Dataset, NodeError> {
         output(
             "ema",
             times.get(first..).unwrap_or_default(),
             self.values.get(first..).unwrap_or_default(),
-            column.meta().derived(),
+            meta.derived(),
         )
     }
 }
@@ -107,13 +109,15 @@ impl Node for Ema {
         };
         let Some(first) = changed else {
             self.recompute_from(0, column);
-            return Ok(vec![vec![Change::Reset(
-                self.output_from(0, times, column)?,
-            )]]);
+            return Ok(vec![vec![Change::Reset(self.output_from(
+                0,
+                times,
+                column.meta(),
+            )?)]]);
         };
         let first = first.min(column.len());
         self.recompute_from(first, column);
-        let rows = self.output_from(first, times, column)?;
+        let rows = self.output_from(first, times, column.meta())?;
         // `Recomputed` in achart-core picks its change the same way.
         let change = if first == sent {
             Change::Append(rows)

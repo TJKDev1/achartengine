@@ -1,8 +1,8 @@
 //! Schemas, datasets and changes on the wire.
 
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Export, Precision,
-    Schema, StrValues, Timestamp, Unit, Validity,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
+    LicenceRule, Precision, Schema, StrValues, Timestamp, Unit, Validity,
 };
 use alloc::vec::Vec;
 
@@ -312,7 +312,7 @@ fn read_validity(reader: &mut Reader<'_>, rows: usize) -> Result<Option<Validity
         })
 }
 
-/// Writes a column's metadata: nil for the default, or `[precision, unit, export]`.
+/// Writes a column's metadata: nil for the default, or `[precision, unit, licence]`.
 fn write_meta(writer: &mut Writer, meta: &ColumnMeta) {
     if *meta == ColumnMeta::default() {
         writer.nil();
@@ -350,9 +350,15 @@ fn write_meta(writer: &mut Writer, meta: &ColumnMeta) {
             writer.str(label);
         }
     }
-    writer.uint(match meta.export {
-        Export::Allowed => 0,
-        Export::Forbidden => 1,
+    writer.array(2);
+    write_rule(writer, meta.licence.export);
+    write_rule(writer, meta.licence.redistribute);
+}
+
+fn write_rule(writer: &mut Writer, rule: LicenceRule) {
+    writer.uint(match rule {
+        LicenceRule::Allowed => 0,
+        LicenceRule::Forbidden => 1,
     });
 }
 
@@ -364,7 +370,7 @@ fn read_meta(reader: &mut Reader<'_>) -> Result<ColumnMeta, DecodeError> {
     Ok(ColumnMeta {
         precision: read_precision(reader)?,
         unit: read_unit(reader)?,
-        export: read_export(reader)?,
+        licence: read_licence(reader)?,
     })
 }
 
@@ -373,6 +379,12 @@ fn read_precision(reader: &mut Reader<'_>) -> Result<Precision, DecodeError> {
     const DECIMALS: &str = "a precision's decimals: 0 to 255";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
+    if fields == 0 {
+        return Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        });
+    }
     let tag = reader.uint(EXPECTED)?;
     match (tag, fields) {
         (0, 1) => Ok(Precision::Auto),
@@ -400,6 +412,12 @@ fn read_unit(reader: &mut Reader<'_>) -> Result<Unit, DecodeError> {
     const EXPECTED: &str = "a unit: [0], [1] or [2, label]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
+    if fields == 0 {
+        return Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        });
+    }
     let tag = reader.uint(EXPECTED)?;
     match (tag, fields) {
         (0, 1) => Ok(Unit::None),
@@ -412,16 +430,20 @@ fn read_unit(reader: &mut Reader<'_>) -> Result<Unit, DecodeError> {
     }
 }
 
-fn read_export(reader: &mut Reader<'_>) -> Result<Export, DecodeError> {
-    const EXPECTED: &str = "an export rule: 0 or 1";
-    let at = reader.at();
-    match reader.uint(EXPECTED)? {
-        0 => Ok(Export::Allowed),
-        1 => Ok(Export::Forbidden),
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
+fn read_licence(reader: &mut Reader<'_>) -> Result<Licence, DecodeError> {
+    reader.fields(2, "a licence: [export, redistribute]")?;
+    Ok(Licence {
+        export: read_rule(reader)?,
+        redistribute: read_rule(reader)?,
+    })
+}
+
+/// Reads a licence rule. Any value but 0 forbids, so a rule from a later ABI that this one
+/// doesn't know fails safe (ADR 0016).
+fn read_rule(reader: &mut Reader<'_>) -> Result<LicenceRule, DecodeError> {
+    match reader.uint("a licence rule: an integer")? {
+        0 => Ok(LicenceRule::Allowed),
+        _forbidden_or_unknown => Ok(LicenceRule::Forbidden),
     }
 }
 

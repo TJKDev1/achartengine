@@ -7,7 +7,7 @@ use std::path::Path;
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::{CallResult, Request, Response, Settings};
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Export, Precision,
+    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision,
     Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
@@ -216,7 +216,10 @@ fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
                 ColumnMeta {
                     precision: Precision::Step(0.5),
                     unit: Unit::Label(String::from("USD")),
-                    export: Export::Forbidden,
+                    licence: Licence {
+                        export: LicenceRule::Allowed,
+                        redistribute: LicenceRule::Forbidden,
+                    },
                 },
             ),
             Column::with_validity(
@@ -227,7 +230,7 @@ fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
             .with_meta(ColumnMeta {
                 precision: Precision::Decimals(1),
                 unit: Unit::Percent,
-                export: Export::Allowed,
+                licence: Licence::default(),
             }),
             Column::with_validity(
                 "symbol",

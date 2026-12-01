@@ -4,7 +4,7 @@ use crate::read::Reader;
 use crate::write::Writer;
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, DatasetError,
-    Export, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
+    Licence, LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -47,13 +47,19 @@ fn every_type() -> Dataset {
     price.meta = ColumnMeta {
         precision: Precision::Step(0.5),
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Forbidden,
+            redistribute: LicenceRule::Allowed,
+        },
     };
     let mut count = Column::new("count", ColumnValues::I64(vec![i64::MIN, 0, i64::MAX]));
     count.meta = ColumnMeta {
         precision: Precision::Decimals(1),
         unit: Unit::Percent,
-        export: Export::Allowed,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     Dataset::new(
         vec![
@@ -148,36 +154,53 @@ fn the_layout_is_fixed() {
 
 #[test]
 fn the_metadata_layout_is_fixed() {
-    let cases: [(ColumnMeta, &[u8]); 4] = [
+    let cases: [(ColumnMeta, &[u8]); 5] = [
         (ColumnMeta::default(), &[0xc0]),
         (
             ColumnMeta {
                 precision: Precision::Step(0.25),
                 unit: Unit::Label(String::from("USD")),
-                export: Export::Forbidden,
+                licence: Licence {
+                    export: LicenceRule::Forbidden,
+                    redistribute: LicenceRule::Forbidden,
+                },
             },
-            // [[2, 0.25], [2, "USD"], 1]
+            // [[2, 0.25], [2, "USD"], [1, 1]]
             &[
                 0x93, 0x92, 2, 0xcb, 0x3f, 0xd0, 0, 0, 0, 0, 0, 0, 0x92, 2, 0xa3, b'U', b'S', b'D',
-                1,
+                0x92, 1, 1,
             ],
         ),
         (
             ColumnMeta {
                 precision: Precision::Decimals(2),
                 unit: Unit::Percent,
-                export: Export::Allowed,
+                licence: Licence::default(),
             },
-            // [[1, 2], [1], 0]
-            &[0x93, 0x92, 1, 2, 0x91, 1, 0],
+            // [[1, 2], [1], [0, 0]]
+            &[0x93, 0x92, 1, 2, 0x91, 1, 0x92, 0, 0],
         ),
         (
             ColumnMeta {
-                export: Export::Forbidden,
+                licence: Licence {
+                    export: LicenceRule::Forbidden,
+                    redistribute: LicenceRule::Allowed,
+                },
                 ..ColumnMeta::default()
             },
-            // [[0], [0], 1]
-            &[0x93, 0x91, 0, 0x91, 0, 1],
+            // [[0], [0], [1, 0]]
+            &[0x93, 0x91, 0, 0x91, 0, 0x92, 1, 0],
+        ),
+        (
+            ColumnMeta {
+                licence: Licence {
+                    export: LicenceRule::Allowed,
+                    redistribute: LicenceRule::Forbidden,
+                },
+                ..ColumnMeta::default()
+            },
+            // [[0], [0], [0, 1]]
+            &[0x93, 0x91, 0, 0x91, 0, 0x92, 0, 1],
         ),
     ];
     for (meta, layout) in cases {
@@ -192,7 +215,12 @@ fn the_metadata_layout_is_fixed() {
 
 #[test]
 fn the_default_metadata_may_be_spelled_out() {
-    let bytes = with_meta(0, &[0xc4, 0], &[0xc0], &[0x93, 0x91, 0, 0x91, 0, 0]);
+    let bytes = with_meta(
+        0,
+        &[0xc4, 0],
+        &[0xc0],
+        &[0x93, 0x91, 0, 0x91, 0, 0x92, 0, 0],
+    );
     let decoded = decode_dataset(&bytes).unwrap();
     assert_eq!(
         decoded.column("x").map(|column| &column.meta),
@@ -203,7 +231,7 @@ fn the_default_metadata_may_be_spelled_out() {
 /// Metadata that doesn't decode: a label, the bytes, what the error expects, and where.
 ///
 /// The metadata starts at byte 9, after the name, the type, an empty bin and a nil bitmap.
-const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 9] = [
+const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 15] = [
     (
         "2 fields",
         &[0x92, 0x91, 0, 0x91, 0],
@@ -218,47 +246,118 @@ const MALFORMED_METADATA: [(&str, &[u8], &str, usize); 9] = [
     ),
     (
         "precision tag 3",
-        &[0x93, 0x91, 3, 0x91, 0, 0],
+        &[0x93, 0x91, 3, 0x91, 0, 0x92, 0, 0],
         "a precision: [0], [1, decimals] or [2, step]",
         10,
     ),
     (
         "decimals without their number",
-        &[0x93, 0x91, 1, 0x91, 0, 0],
+        &[0x93, 0x91, 1, 0x91, 0, 0x92, 0, 0],
         "a precision: [0], [1, decimals] or [2, step]",
         10,
     ),
     (
         "256 decimals",
-        &[0x93, 0x92, 1, 0xcd, 1, 0, 0x91, 0, 0],
+        &[0x93, 0x92, 1, 0xcd, 1, 0, 0x91, 0, 0x92, 0, 0],
         "a precision's decimals: 0 to 255",
         12,
     ),
     (
         "a step that isn't a float",
-        &[0x93, 0x92, 2, 1, 0x91, 0, 0],
+        &[0x93, 0x92, 2, 1, 0x91, 0, 0x92, 0, 0],
         "a precision's step: an f64",
         12,
     ),
     (
         "unit tag 3",
-        &[0x93, 0x91, 0, 0x91, 3, 0],
+        &[0x93, 0x91, 0, 0x91, 3, 0x92, 0, 0],
         "a unit: [0], [1] or [2, label]",
         12,
     ),
     (
         "a percent with a label",
-        &[0x93, 0x91, 0, 0x92, 1, 0xa1, b'%', 0],
+        &[0x93, 0x91, 0, 0x92, 1, 0xa1, b'%', 0x92, 0, 0],
         "a unit: [0], [1] or [2, label]",
         12,
     ),
     (
-        "export 2",
-        &[0x93, 0x91, 0, 0x91, 0, 2],
-        "an export rule: 0 or 1",
+        "a licence of one rule",
+        &[0x93, 0x91, 0, 0x91, 0, 0x91, 0],
+        "a licence: [export, redistribute]",
         14,
     ),
+    (
+        "a licence that isn't an array",
+        &[0x93, 0x91, 0, 0x91, 0, 0],
+        "a licence: [export, redistribute]",
+        14,
+    ),
+    (
+        "a licence of three rules",
+        &[0x93, 0x91, 0, 0x91, 0, 0x93, 0, 0, 0],
+        "a licence: [export, redistribute]",
+        14,
+    ),
+    (
+        "an export rule that isn't an integer",
+        &[0x93, 0x91, 0, 0x91, 0, 0x92, 0xc0, 0],
+        "a licence rule: an integer",
+        15,
+    ),
+    (
+        "a redistribution rule that isn't an integer",
+        &[0x93, 0x91, 0, 0x91, 0, 0x92, 0, 0xa1, b'x'],
+        "a licence rule: an integer",
+        16,
+    ),
+    (
+        "an empty precision",
+        &[0x93, 0x90, 0x91, 0, 0x92, 0, 0],
+        "a precision: [0], [1, decimals] or [2, step]",
+        10,
+    ),
+    (
+        "an empty unit",
+        &[0x93, 0x91, 0, 0x90, 0x92, 0, 0],
+        "a unit: [0], [1] or [2, label]",
+        12,
+    ),
 ];
+
+#[test]
+fn an_unknown_licence_rule_forbids() {
+    let forbids_both = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Forbidden,
+    };
+    let cases: [(&[u8], Licence); 3] = [
+        (
+            &[0x92, 2, 0],
+            Licence {
+                export: LicenceRule::Forbidden,
+                redistribute: LicenceRule::Allowed,
+            },
+        ),
+        (
+            &[0x92, 0, 0xcc, 0xff],
+            Licence {
+                export: LicenceRule::Allowed,
+                redistribute: LicenceRule::Forbidden,
+            },
+        ),
+        (&[0x92, 7, 1], forbids_both),
+    ];
+    for (licence, expected) in cases {
+        let mut meta = vec![0x93, 0x91, 0, 0x91, 0];
+        meta.extend_from_slice(licence);
+        let decoded = decode_dataset(&with_meta(0, &[0xc4, 0], &[0xc0], &meta)).unwrap();
+        assert_eq!(
+            decoded.column("x").map(|column| column.meta.licence),
+            Some(expected),
+            "{licence:?}"
+        );
+    }
+}
 
 #[test]
 fn malformed_metadata_is_refused() {
@@ -273,8 +372,10 @@ fn malformed_metadata_is_refused() {
 
 #[test]
 fn a_step_of_zero_is_refused() {
-    // [[2, 0.0], [0], 0]
-    let meta = [0x93, 0x92, 2, 0xcb, 0, 0, 0, 0, 0, 0, 0, 0, 0x91, 0, 0];
+    // [[2, 0.0], [0], [0, 0]]
+    let meta = [
+        0x93, 0x92, 2, 0xcb, 0, 0, 0, 0, 0, 0, 0, 0, 0x91, 0, 0x92, 0, 0,
+    ];
     assert_eq!(
         decode_dataset(&with_meta(0, &[0xc4, 0], &[0xc0], &meta)),
         Err(DecodeError::InvalidDataset(DatasetError::InvalidStep {

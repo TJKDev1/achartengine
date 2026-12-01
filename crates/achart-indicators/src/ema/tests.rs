@@ -3,7 +3,8 @@ use crate::test_support::{
     Probe, bars, closes, closes_with_gaps, line, line_with_gaps, meta_of, script, with_meta,
 };
 use achart_core::{
-    Change, ColumnMeta, ConnectError, Dataset, Export, Graph, NodeId, Precision, Timestamp, Unit,
+    Change, ColumnMeta, ConnectError, Dataset, Graph, Licence, LicenceRule, NodeId, Precision,
+    Timestamp, Unit,
 };
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -256,7 +257,10 @@ fn the_values_keep_the_close_metadata_but_its_step() {
     let close = ColumnMeta {
         precision: Precision::Step(0.25),
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     let licensed = |dataset: Dataset| with_meta(&dataset, &[("close", close.clone())]);
     let mut graph = EmaGraph::new([

@@ -3,7 +3,7 @@ use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::graph::{Context, Graph, Input, Node, NodeError, NodeId, RunError};
-use crate::meta::Export;
+use crate::meta::LicenceRule;
 use crate::schema::{ColumnSpec, Schema};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -166,7 +166,7 @@ fn changes_between_resets_when_the_metadata_changes() {
             .iter()
             .cloned()
             .map(|mut column| {
-                column.meta.export = Export::Forbidden;
+                column.meta.licence.redistribute = LicenceRule::Forbidden;
                 column
             })
             .collect(),
@@ -176,7 +176,7 @@ fn changes_between_resets_when_the_metadata_changes() {
     assert_eq!(
         changes_between(Some(&old), &licensed),
         vec![Change::Reset(licensed.clone())],
-        "the same rows, now forbidding export"
+        "the same rows, now forbidding redistribution"
     );
 }
 

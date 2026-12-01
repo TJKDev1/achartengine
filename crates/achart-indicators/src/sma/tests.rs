@@ -3,8 +3,8 @@ use crate::test_support::{
     bars, closes, closes_with_gaps, line, line_with_gaps, meta_of, script, values, with_meta,
 };
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Export, Graph, Precision,
-    Recomputed, Timestamp, Unit,
+    Change, Column, ColumnMeta, ColumnValues, ConnectError, Dataset, Graph, Licence, LicenceRule,
+    Precision, Recomputed, Timestamp, Unit,
 };
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -130,7 +130,10 @@ fn the_average_keeps_the_close_metadata_but_its_step() {
     let close = ColumnMeta {
         precision: Precision::Step(0.25),
         unit: Unit::Label(String::from("USD")),
-        export: Export::Forbidden,
+        licence: Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        },
     };
     let input = with_meta(&closes(&[1.0, 2.0, 3.0]), &[("close", close.clone())]);
     let sma = sma_of(input, 2);

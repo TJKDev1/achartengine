@@ -35,7 +35,7 @@ pub use graph::{
     ReplaceError, ReplayError, RunError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
-pub use meta::{ColumnMeta, Export, Precision, Unit};
+pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
