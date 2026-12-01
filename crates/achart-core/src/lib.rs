@@ -23,6 +23,7 @@ mod journal;
 mod recompute;
 mod rng;
 mod schema;
+mod validity;
 
 pub use change::{Change, first_changed_row};
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
@@ -36,6 +37,7 @@ pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
+pub use validity::Validity;
 
 /// Version of this crate, as set in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

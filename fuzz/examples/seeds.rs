@@ -8,7 +8,7 @@ use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermissi
 use achart_abi::{Request, Response, Settings};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, StrValues,
-    Timestamp,
+    Timestamp, Validity,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -191,7 +191,7 @@ fn closes(values: &[f64]) -> Result<Dataset, Box<dyn std::error::Error>> {
     )?)
 }
 
-/// One row with a column of each type.
+/// Three rows with a column of each type, two of them with a missing value.
 fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
     let symbols = StrValues::from_strs(["BTC", "ETH", "BTC"]).ok_or("too many strs")?;
     Ok(Dataset::new(
@@ -201,8 +201,16 @@ fn every_type() -> Result<Dataset, Box<dyn std::error::Error>> {
                 ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(3)]),
             ),
             Column::new("close", ColumnValues::F64(vec![1.5, -0.0, f64::INFINITY])),
-            Column::new("volume", ColumnValues::I64(vec![10, 0, -1])),
-            Column::new("symbol", ColumnValues::Str(symbols)),
+            Column::with_validity(
+                "volume",
+                ColumnValues::I64(vec![10, 0, -1]),
+                Validity::from_bools([true, false, true]),
+            ),
+            Column::with_validity(
+                "symbol",
+                ColumnValues::Str(symbols),
+                Validity::from_bools([false, true, true]),
+            ),
             Column::new("up", ColumnValues::Bool(vec![true, false, true])),
         ],
         Some("time"),

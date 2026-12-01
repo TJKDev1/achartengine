@@ -38,13 +38,19 @@
 //! | Update last | `[2, dataset]` |
 //! | Revise | `[3, start, end, dataset]` |
 //! | Schema | `[columns: [[name, type], ...], key: type or nil]` |
-//! | Dataset | `[columns: [[name, type, values], ...], key: name or nil]` |
+//! | Dataset | `[columns: [[name, type, values, validity], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
 //! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
 //! column is `[dictionary: [str, ...], codes: bin]`, with a little-endian `u32` code a row.
+//!
+//! A column's validity is nil when every row has a value. Otherwise it is a `bin` of one bit a
+//! row in Arrow's layout, [`Validity`](achart_core::Validity): row `n` is bit `n % 8` of byte
+//! `n / 8`, counting from the least significant bit, and a set bit means the value is there
+//! (ADR 0015). It must have exactly `rows.div_ceil(8)` bytes, and the bits past the last row are
+//! ignored. The values still hold a placeholder in a missing row.
 //!
 //! Decoding reads bytes the other side wrote, so it returns an error instead of panicking and
 //! never reserves room for values the input claims but lacks. It also turns every NaN into the

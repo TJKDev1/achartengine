@@ -1,7 +1,7 @@
 use achart_abi::{ABI_VERSION, Request, Response, Settings, encode_init, encode_update};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
-    Rng, Schema, Timestamp,
+    Rng, Schema, Timestamp, Validity,
 };
 
 use super::ComputePlugin;
@@ -221,5 +221,61 @@ fn debug_output_shows_the_node_and_inputs() {
     assert_eq!(
         format!("{:?}", initialized()),
         "ComputePlugin { node: Some(Probe), inputs: [None, None], .. }"
+    );
+}
+
+/// A node that sends its one input back.
+#[derive(Debug)]
+struct Echo;
+
+impl Node for Echo {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![schema("x")]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![schema("x")]
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let echoed = inputs
+            .iter()
+            .map(|input| Change::Reset(input.dataset.clone()));
+        Ok(vec![echoed.collect()])
+    }
+}
+
+/// A dataset with one `f64` column `x`, missing where `values` has `None`.
+fn gaps(values: &[Option<f64>]) -> Dataset {
+    let column = Column::with_validity(
+        "x",
+        ColumnValues::F64(values.iter().map(|value| value.unwrap_or(0.0)).collect()),
+        Validity::from_bools(values.iter().map(Option::is_some)),
+    );
+    Dataset::new(vec![column], None).unwrap()
+}
+
+#[test]
+fn missing_values_reach_the_node_and_come_back() {
+    let mut plugin = ComputePlugin::new(|_| Ok(Echo));
+    answer(&mut plugin, &init(&Settings::new()));
+    let rng = Rng::new(0);
+    let reset = [Change::Reset(gaps(&[Some(1.0), None]))];
+    let Response::Changes { outputs, .. } = update(&mut plugin, &rng, &[&reset]) else {
+        panic!("the reset gets changes");
+    };
+    assert_eq!(outputs, [reset], "the bitmap crossed both ways");
+    let append = [Change::Append(gaps(&[None, Some(4.0)]))];
+    let Response::Changes { outputs, .. } = update(&mut plugin, &rng, &[&append]) else {
+        panic!("the append gets changes");
+    };
+    assert_eq!(
+        outputs,
+        [[Change::Reset(gaps(&[Some(1.0), None, None, Some(4.0)]))]],
+        "the plugin's copy of the input keeps the missing rows of both changes"
     );
 }

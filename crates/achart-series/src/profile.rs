@@ -61,10 +61,10 @@ pub fn volume_profile(
     let fraction = style.row_fraction.clamp(0.0, 1.0);
     let rects: Vec<Rect> = lows
         .iter()
-        .zip(highs)
-        .zip(volumes)
-        .filter(|&(_, &traded)| traded != 0.0)
-        .filter_map(|((&low, &high), &traded)| bar(low..high, traded, y, volume_scale))
+        .zip(highs.iter())
+        .zip(volumes.iter())
+        .filter(|&(_, traded)| traded != 0.0)
+        .filter_map(|((low, high), traded)| bar(low..high, traded, y, volume_scale))
         .map(|row| shrink_row(row, fraction))
         .collect();
     if rects.is_empty() {

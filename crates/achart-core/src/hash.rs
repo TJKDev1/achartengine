@@ -1,6 +1,6 @@
 //! A stable hash of datasets, for checking that two runs produced the same data (DESIGN §7).
 
-use crate::column::ColumnValues;
+use crate::column::{Column, ColumnType, ColumnValues};
 use crate::dataset::Dataset;
 
 /// 64-bit FNV-1a, over bytes in a fixed little-endian layout.
@@ -52,7 +52,7 @@ impl StableHasher {
         self.write_len(dataset.columns().len());
         for column in dataset.columns() {
             self.write_str(&column.name);
-            self.write_values(&column.values);
+            self.write_column(column);
         }
         self.write_present(dataset.key().is_some());
         if let Some(key) = dataset.key() {
@@ -60,42 +60,65 @@ impl StableHasher {
         }
     }
 
-    fn write_values(&mut self, values: &ColumnValues) {
+    /// Writes a column's type tag, its validity bitmap if it has one, and its values.
+    fn write_column(&mut self, column: &Column) {
         // A tag per type, so an i64 column and a timestamp column of the same numbers differ:
-        // F64 0, I64 1, Timestamp 2, Str 3, Bool 4.
+        // F64 0, I64 1, Timestamp 2, Str 3, Bool 4. A column with missing rows adds
+        // `WITH_VALIDITY` to its tag and writes its bitmap after it, which leaves the hash of a
+        // column without missing rows as it was before columns had them.
+        let tag = type_tag(column.values.column_type());
+        match &column.validity {
+            Some(validity) => {
+                self.write_bytes(&[tag + WITH_VALIDITY]);
+                self.write_bytes(validity.as_bytes());
+            }
+            None => self.write_bytes(&[tag]),
+        }
+        self.write_values(&column.values);
+    }
+
+    fn write_values(&mut self, values: &ColumnValues) {
         match values {
             ColumnValues::F64(values) => {
-                self.write_bytes(&[0]);
                 for &value in values {
                     self.write_u64(canonical_bits(value));
                 }
             }
             ColumnValues::I64(values) => {
-                self.write_bytes(&[1]);
                 for &value in values {
                     self.write_bytes(&value.to_le_bytes());
                 }
             }
             ColumnValues::Timestamp(values) => {
-                self.write_bytes(&[2]);
                 for value in values {
                     self.write_bytes(&value.0.to_le_bytes());
                 }
             }
             ColumnValues::Str(values) => {
-                self.write_bytes(&[3]);
                 // The decoded strings, so the hash doesn't depend on how the dictionary grew.
                 for row in 0..values.len() {
                     self.write_str(values.get(row).unwrap_or_default());
                 }
             }
             ColumnValues::Bool(values) => {
-                self.write_bytes(&[4]);
                 for &value in values {
                     self.write_bytes(&[u8::from(value)]);
                 }
             }
         }
+    }
+}
+
+/// Added to a column's type tag when a validity bitmap follows it.
+const WITH_VALIDITY: u8 = 0x80;
+
+fn type_tag(column_type: ColumnType) -> u8 {
+    match column_type {
+        ColumnType::F64 => 0,
+        ColumnType::I64 => 1,
+        ColumnType::Timestamp => 2,
+        ColumnType::Str => 3,
+        ColumnType::Bool => 4,
     }
 }
 
@@ -115,6 +138,7 @@ mod tests {
     use super::StableHasher;
     use crate::column::{Column, ColumnValues, StrValues, Timestamp};
     use crate::dataset::Dataset;
+    use crate::validity::Validity;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -155,6 +179,47 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hash(&bars), 0x05b3_62fc_d5d7_8103, "bars");
+    }
+
+    #[test]
+    fn a_dataset_with_a_missing_value_hashes_to_a_fixed_value() {
+        // The same Python script, with the bitmap after the tag.
+        let bars = Dataset::new(
+            vec![
+                Column::new(
+                    "t",
+                    ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2)]),
+                ),
+                Column::with_validity(
+                    "close",
+                    ColumnValues::F64(vec![2.5, 0.0]),
+                    Validity::from_bools([true, false]),
+                ),
+            ],
+            Some("t"),
+        )
+        .unwrap();
+        assert_eq!(hash(&bars), 0x0cac_6f25_47f1_bbe9, "bars");
+    }
+
+    #[test]
+    fn missing_values_change_the_hash() {
+        let column = |validity: Option<[bool; 2]>| {
+            let mut column = Column::new("a", ColumnValues::I64(vec![1, 2]));
+            column.validity = validity.map(Validity::from_bools);
+            Dataset::new(vec![column], None).unwrap()
+        };
+        let all = hash(&column(None));
+        let first = hash(&column(Some([false, true])));
+        let second = hash(&column(Some([true, false])));
+        assert_ne!(all, first, "row 0 missing");
+        assert_ne!(all, second, "row 1 missing");
+        assert_ne!(first, second, "a different row missing");
+        assert_eq!(
+            hash(&column(Some([true, true]))),
+            all,
+            "a bitmap without missing rows hashes as no bitmap"
+        );
     }
 
     #[test]

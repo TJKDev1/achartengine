@@ -48,7 +48,12 @@ pub(crate) fn runs(
     let rows = visible(times, x);
     let mut runs = Vec::new();
     let mut run = Vec::new();
-    for (&time, &value) in times.iter().zip(values).take(rows.end).skip(rows.start) {
+    for (&time, value) in times
+        .iter()
+        .zip(values.iter())
+        .take(rows.end)
+        .skip(rows.start)
+    {
         let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
         if point.x.is_finite() && point.y.is_finite() {
             run.push(LinePoint { point, value });
@@ -77,7 +82,7 @@ pub(crate) fn polylines(runs: &[Vec<LinePoint>], stroke: Stroke) -> Vec<Command>
 mod tests {
     use super::line;
     use crate::SeriesError;
-    use crate::test_support::{closes, price_scale, time_scale};
+    use crate::test_support::{closes, price_scale, time_scale, without};
     use achart_draw::{Color, Command, Point, Stroke};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
@@ -127,6 +132,25 @@ mod tests {
                 polyline(&[(60.0, 60.0), (70.0, 50.0)]),
             ]),
             "the lone 30 between two gaps draws nothing"
+        );
+    }
+
+    #[test]
+    fn a_missing_value_breaks_the_line() {
+        let drawn = line(
+            &without(&closes(&[10.0, 20.0, 30.0, 40.0, 50.0]), "close", &[2]),
+            "close",
+            &time_scale(0, 10, 0.0, 100.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            drawn,
+            Ok(vec![
+                polyline(&[(10.0, 90.0), (20.0, 80.0)]),
+                polyline(&[(40.0, 60.0), (50.0, 50.0)]),
+            ]),
+            "as NaN does: the placeholder 30 isn't drawn"
         );
     }
 
