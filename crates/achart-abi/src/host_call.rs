@@ -374,6 +374,14 @@ pub(crate) fn read_results(reader: &mut Reader<'_>) -> Result<Vec<CallResult>, D
 fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
     let at = reader.at();
     let fields = reader.array(EXPECTED_CALL_RESULT)?;
+    let wrong_fields = DecodeError::Malformed {
+        expected: EXPECTED_CALL_RESULT,
+        at,
+    };
+    // A result of fewer fields would read the next value as its id or outcome.
+    if !(3..=4).contains(&fields) {
+        return Err(wrong_fields);
+    }
     let id = reader.uint("a call id: an integer")?;
     let outcome_at = reader.at();
     let outcome = reader.uint(EXPECTED_OUTCOME)?;
@@ -382,12 +390,7 @@ fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
     let outcome = match (outcome, fields) {
         (OK, 3) => Ok(reader.bin("a call's value: a bin")?.to_vec()),
         (FAILED, 4) => Err(read_error(reader)?),
-        (OK | FAILED, _) => {
-            return Err(DecodeError::Malformed {
-                expected: EXPECTED_CALL_RESULT,
-                at,
-            });
-        }
+        (OK | FAILED, _) => return Err(wrong_fields),
         (_, _) => {
             return Err(DecodeError::Malformed {
                 expected: EXPECTED_OUTCOME,

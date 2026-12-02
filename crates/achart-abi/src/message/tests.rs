@@ -353,3 +353,28 @@ fn a_call_result_with_the_other_outcomes_fields_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
+    let mut bytes = Request::Update {
+        now: Timestamp(0),
+        starting_over: false,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: Vec::new(),
+    }
+    .encode()
+    .unwrap();
+    // Swap the empty results for `[[3], 7]`. Read as a whole result, `[3]` would take 7 as its
+    // outcome, and the error would point at the 7 instead of at `[3]`.
+    assert_eq!(bytes.pop(), Some(0x90), "the empty results");
+    let at = bytes.len() + 1;
+    bytes.extend([0x92, 0x91, 3, 7]);
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a call result: [id, 0, value] or [id, 1, kind, message]",
+            at,
+        })
+    );
+}
