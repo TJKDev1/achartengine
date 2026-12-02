@@ -24,8 +24,9 @@ pub struct Grants {
 impl Grants {
     /// What a plugin with `manifest` may do when the user approved `approved`: each permission
     /// both ask for, narrowed to what both allow. Net hosts and secret names are the ones in
-    /// both lists, and `orders` is paper unless both say live. A list that ends up empty grants
-    /// nothing, and a second approval of the same kind is ignored.
+    /// both lists, and `orders` is paper unless both say live.
+    ///
+    /// A list with nothing in both grants nothing. Only the first approval of each kind counts.
     #[must_use]
     pub fn new(manifest: &Manifest, approved: &[Permission]) -> Self {
         Self {
@@ -55,43 +56,36 @@ impl Grants {
 /// The part of `asked` that the first permission of its kind in `approved` allows, or `None` if
 /// `approved` has none of that kind or the part is empty.
 fn narrow(asked: &Permission, approved: &[Permission]) -> Option<Permission> {
+    // This match lists every kind, so a new one must decide here how it narrows. The lookups
+    // inside only pick out the first approval of one kind, which a new kind can't change.
     match asked {
         Permission::Net(hosts) => {
-            let approved = approved.iter().find_map(|permission| match permission {
-                Permission::Net(hosts) => Some(hosts),
-                Permission::Storage
-                | Permission::Secrets(_)
-                | Permission::Orders(_)
-                | Permission::ReadGraph
-                | Permission::Notify
-                | Permission::Clipboard
-                | Permission::FilesPick => None,
+            let approved = approved.iter().find_map(|permission| {
+                if let Permission::Net(hosts) = permission {
+                    Some(hosts)
+                } else {
+                    None
+                }
             })?;
             Some(Permission::Net(in_both(hosts, approved)?))
         }
         Permission::Secrets(names) => {
-            let approved = approved.iter().find_map(|permission| match permission {
-                Permission::Secrets(names) => Some(names),
-                Permission::Net(_)
-                | Permission::Storage
-                | Permission::Orders(_)
-                | Permission::ReadGraph
-                | Permission::Notify
-                | Permission::Clipboard
-                | Permission::FilesPick => None,
+            let approved = approved.iter().find_map(|permission| {
+                if let Permission::Secrets(names) = permission {
+                    Some(names)
+                } else {
+                    None
+                }
             })?;
             Some(Permission::Secrets(in_both(names, approved)?))
         }
         Permission::Orders(asked) => {
-            let approved = approved.iter().find_map(|permission| match permission {
-                Permission::Orders(orders) => Some(*orders),
-                Permission::Net(_)
-                | Permission::Storage
-                | Permission::Secrets(_)
-                | Permission::ReadGraph
-                | Permission::Notify
-                | Permission::Clipboard
-                | Permission::FilesPick => None,
+            let approved = approved.iter().find_map(|permission| {
+                if let Permission::Orders(orders) = permission {
+                    Some(*orders)
+                } else {
+                    None
+                }
             })?;
             Some(Permission::Orders(match (asked, approved) {
                 (Orders::Live, Orders::Live) => Orders::Live,

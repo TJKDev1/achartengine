@@ -12,8 +12,8 @@ use core::cell::{Cell, RefCell};
 use crate::memory::check_inside_memory;
 use crate::{Grants, HostCall, Plugin, PluginError, Region, copy_in, copy_out};
 
-/// The largest host call the host reads, in bytes. A log line is the only call, and a
-/// longer one would only fill the host's memory.
+/// The largest host call the host reads, in bytes. A longer one would only fill the host's
+/// memory.
 pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
 
 /// How many lines a [`Logs`] keeps. A plugin that logs more loses its oldest lines.

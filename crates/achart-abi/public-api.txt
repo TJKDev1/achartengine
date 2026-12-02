@@ -444,6 +444,7 @@ pub fn achart_abi::HostError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::HostError
 impl core::cmp::PartialEq for achart_abi::HostError
 pub fn achart_abi::HostError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::HostError
 impl core::fmt::Debug for achart_abi::HostError
 pub fn achart_abi::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for achart_abi::HostError

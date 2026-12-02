@@ -1,4 +1,5 @@
 use super::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+use crate::DecodeError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -126,8 +127,7 @@ fn a_known_call_with_the_wrong_fields_is_malformed() {
 }
 
 #[test]
-fn an_unknown_answer_is_refused() {
-    let expected = "a host call's answer: tag 0 to 2, with its fields";
+fn a_malformed_answer_is_refused() {
     for bytes in [
         &[0x91, 3][..],         // tag 3
         &[0x92, 0, 0],          // done with a field
@@ -135,11 +135,12 @@ fn an_unknown_answer_is_refused() {
         &[0x92, 2, 0xa0],       // an error without a kind, as ABI version 6 wrote it
         &[0x94, 2, 0, 0xa0, 0], // an error with a field too many
     ] {
-        assert!(
-            matches!(
-                HostResponse::decode(bytes),
-                Err(crate::DecodeError::Malformed { expected: found, at: 0 }) if found == expected
-            ),
+        assert_eq!(
+            HostResponse::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: "a host call's answer: tag 0 to 2, with its fields",
+                at: 0,
+            }),
             "{bytes:x?}"
         );
     }
@@ -149,7 +150,7 @@ fn an_unknown_answer_is_refused() {
 fn an_unknown_error_kind_is_refused_where_it_is() {
     assert_eq!(
         HostResponse::decode(&[0x93, 2, 5, 0xa0]),
-        Err(crate::DecodeError::Malformed {
+        Err(DecodeError::Malformed {
             expected: "an error kind: 0 to 4",
             at: 2,
         })
@@ -179,7 +180,7 @@ fn bytes_after_a_call_or_an_answer_are_refused() {
     );
     assert_eq!(
         HostResponse::decode(&[0x91, 0, 0]),
-        Err(crate::DecodeError::TrailingBytes { at: 2 }),
+        Err(DecodeError::TrailingBytes { at: 2 }),
         "done"
     );
 }

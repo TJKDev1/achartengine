@@ -74,7 +74,7 @@ itself (#59). `achart-host-wasmtime`'s test harness grants a plugin everything i
 for.
 
 Unknown call is now told apart from malformed: a host that's older than the plugin's SDK
-answers a new call with Unknown call, so the plugin knows the host lacks it.
+answers a new call with Unknown call.
 
-Adding a kind needs a new ABI version, as adding a precision or unit does (ADR 0016). Five kinds
-cover the calls planned so far; storage's quota is Too large, and a failed write is Failed.
+Adding a kind needs a new ABI version, as adding a precision or unit does (ADR 0016). Storage
+(#164) needs no new kind: its quota is Too large, and a failed write is Failed.
