@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
-use achart_abi::{CallResult, Request, Response, Settings};
+use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
@@ -64,7 +64,10 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             },
             CallResult {
                 id: 2,
-                outcome: Err("refused".into()),
+                outcome: Err(HostError {
+                    kind: ErrorKind::Denied,
+                    message: "refused".into(),
+                }),
             },
         ],
     };
