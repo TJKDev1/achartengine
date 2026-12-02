@@ -180,6 +180,7 @@ pub struct achart_host::MemoryStorage
 impl achart_host::MemoryStorage
 pub fn achart_host::MemoryStorage::bytes(&self, &str) -> usize
 pub fn achart_host::MemoryStorage::get(&self, &str, &str) -> core::option::Option<&[u8]>
+pub fn achart_host::MemoryStorage::keys(&self, &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_host::MemoryStorage::new(usize) -> Self
 impl achart_host::StorageBackend for achart_host::MemoryStorage
 pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
@@ -216,8 +217,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeLink
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::NodeLink
 pub struct achart_host::PluginNode<P>
 impl<P: achart_host::Plugin> achart_host::PluginNode<P>
-pub fn achart_host::PluginNode<P>::new(P, &[u8], u64) -> core::result::Result<Self, achart_core::graph::NodeError>
-pub fn achart_host::PluginNode<P>::with_link(self, achart_host::NodeLink) -> Self
+pub fn achart_host::PluginNode<P>::new(P, &[u8], u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
 impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::journaled(&self) -> bool

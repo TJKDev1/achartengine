@@ -26,6 +26,8 @@ fn requests() -> Vec<HostRequest<'static>> {
             },
             HostRequest::StorageDelete { key: "cache" },
             HostRequest::StorageKeys,
+            HostRequest::Forget { id: 0 },
+            HostRequest::Forget { id: u64::MAX },
         ])
         .collect()
 }
@@ -110,6 +112,7 @@ fn the_layout_is_fixed() {
             &[0x92, 3, 0xa1, b'k'],
         ),
         (HostRequest::StorageKeys, &[0x91, 4]),
+        (HostRequest::Forget { id: 9 }, &[0x92, 5, 9]),
     ];
     for (call, bytes) in storage {
         assert_eq!(call.encode().unwrap(), bytes, "{call:?}");
@@ -130,7 +133,7 @@ fn the_layout_is_fixed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 5, 0, 0xa0][..], 5), // tag 5, with a log's fields
+        (&[0x93, 6, 0, 0xa0][..], 6), // tag 6, with a log's fields
         (&[0x91, 0x7f], 127),         // tag 127, alone
     ] {
         assert_eq!(

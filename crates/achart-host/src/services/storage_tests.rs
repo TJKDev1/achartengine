@@ -258,6 +258,84 @@ fn a_backend_can_finish_calls_later_in_any_order() {
 }
 
 #[test]
+fn a_forgotten_call_never_reaches_the_node() {
+    let backend = Rc::new(RefCell::new(Later::default()));
+    let (mut plugin, link) = plugin_storing_in(shared(&backend));
+    call(&mut plugin, &HostRequest::StorageGet { key: "a" });
+    call(&mut plugin, &HostRequest::StorageKeys);
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 0 }),
+        HostResponse::Done,
+        "before it finished"
+    );
+    for (_, storage_call) in backend.borrow_mut().calls.drain(..) {
+        match storage_call {
+            StorageCall::Get { done, .. } => done.finish(Ok(None)),
+            StorageCall::Keys { done } => done.finish(Ok(Vec::new())),
+            StorageCall::Set { .. } | StorageCall::Delete { .. } => {
+                panic!("only a get and keys were made")
+            }
+        }
+    }
+    assert_eq!(
+        link.take_results(),
+        [ok(1, &Vec::<String>::new())],
+        "only the call the plugin still wants"
+    );
+}
+
+#[test]
+fn forgetting_a_result_that_arrived_takes_it_back() {
+    let (mut plugin, link) = plugin_storing_in(memory());
+    call(
+        &mut plugin,
+        &HostRequest::StorageSet {
+            key: "a",
+            value: &[1],
+        },
+    );
+    assert!(link.has_results(), "the memory backend finished it at once");
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 0 }),
+        HostResponse::Done
+    );
+    assert!(
+        !link.has_results(),
+        "so the app doesn't wake the node for it"
+    );
+}
+
+#[test]
+fn only_a_waiting_call_can_be_forgotten() {
+    let (mut plugin, link) = plugin_storing_in(memory());
+    let not_waiting = |id: u64| {
+        refused(
+            ErrorKind::Malformed,
+            &alloc::format!("no host call {id} is waiting for its result"),
+        )
+    };
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 0 }),
+        not_waiting(0),
+        "never started"
+    );
+    call(&mut plugin, &HostRequest::StorageKeys);
+    link.take_results();
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 0 }),
+        not_waiting(0),
+        "taken by the node already"
+    );
+    call(&mut plugin, &HostRequest::StorageKeys);
+    call(&mut plugin, &HostRequest::Forget { id: 1 });
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 1 }),
+        not_waiting(1),
+        "forgotten already"
+    );
+}
+
+#[test]
 fn nodes_of_one_plugin_share_its_store() {
     let backend = memory();
     let (mut first, _) = plugin_storing_in(shared(&backend));

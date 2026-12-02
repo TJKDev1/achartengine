@@ -11,8 +11,8 @@ use core::marker::PhantomData;
 use crate::link::Inbox;
 
 /// The longest key a plugin may store a value under, in bytes. A longer key gets
-/// [`ErrorKind::TooLarge`] before the call reaches the backend, so a backend can use keys in
-/// file names or database columns of a fixed size.
+/// [`ErrorKind::TooLarge`] before the call reaches the backend, so a backend can keep keys in
+/// database columns of a fixed size.
 pub const MAX_STORAGE_KEY_BYTES: usize = 256;
 
 /// Where the app keeps each plugin's store. [`HostServices`](crate::HostServices) checks a
@@ -23,6 +23,10 @@ pub const MAX_STORAGE_KEY_BYTES: usize = 256;
 /// once its I/O is done. Either way it must run one plugin's calls in the order they started,
 /// so a get after a set reads what was set, and it must keep each plugin's store within a
 /// quota, failing a set that would pass it with [`ErrorKind::TooLarge`].
+///
+/// A key is any string of 1 to [`MAX_STORAGE_KEY_BYTES`] bytes, `/`, `..` and NUL included.
+/// The plugin chooses it, so a backend that keeps values in files must encode each key, in hex
+/// say, rather than use it as a file name.
 ///
 /// Each plugin id has one store, which every node running that plugin shares.
 pub trait StorageBackend {
@@ -77,7 +81,9 @@ pub struct Completion<T> {
 }
 
 impl<T> Completion<T> {
+    /// A completion for call `id`, whose result `inbox` expects from now on.
     pub(crate) fn new(id: u64, inbox: Inbox) -> Self {
+        inbox.expect(id);
         Self {
             id,
             inbox: Some(inbox),
@@ -160,6 +166,15 @@ impl MemoryStorage {
         self.stores.get(plugin)?.values.get(key).map(Vec::as_slice)
     }
 
+    /// The keys in `plugin`'s store, in byte order.
+    #[must_use]
+    pub fn keys(&self, plugin: &str) -> Vec<String> {
+        self.stores
+            .get(plugin)
+            .map(|store| store.values.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// How many bytes of keys and values `plugin`'s store holds.
     #[must_use]
     pub fn bytes(&self, plugin: &str) -> usize {
@@ -209,11 +224,7 @@ impl StorageBackend for MemoryStorage {
                 self.delete(plugin, &key);
                 done.finish(Ok(()));
             }
-            StorageCall::Keys { done } => done.finish(Ok(self
-                .stores
-                .get(plugin)
-                .map(|store| store.values.keys().cloned().collect())
-                .unwrap_or_default())),
+            StorageCall::Keys { done } => done.finish(Ok(self.keys(plugin))),
         }
     }
 }

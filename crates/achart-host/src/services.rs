@@ -40,7 +40,8 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// `alloc` or `free`, stops the plugin's call.
 ///
 /// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
-/// these services number from 0, and its result reaches the node through the [`NodeLink`].
+/// these services number from 0, and its result reaches the node through the [`NodeLink`],
+/// unless the plugin forgets the call first.
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
@@ -104,8 +105,7 @@ impl HostServices {
         &self.grants
     }
 
-    /// The link to give the plugin's node with
-    /// [`PluginNode::with_link`](crate::PluginNode::with_link).
+    /// The link to give the plugin's node, in [`PluginNode::new`](crate::PluginNode::new).
     #[must_use]
     pub fn link(&self) -> NodeLink {
         self.link.clone()
@@ -130,74 +130,66 @@ impl HostCall for HostServices {
 
 impl HostServices {
     /// The answer to the call in `request`.
-    ///
-    /// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
-    /// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it
-    /// to `free` could trap the plugin, so it gets an Error answer and isn't freed. Nor is an
-    /// empty request, which holds no buffer wherever it points.
     fn answer(
         &mut self,
         plugin: &mut dyn Plugin,
         request: Region,
     ) -> Result<HostResponse, PluginError> {
-        if request.len == 0 {
-            return Ok(refuse(
-                ErrorKind::Malformed,
-                "the host call is empty".into(),
-            ));
-        }
-        if let Err(error) = check_inside_memory(plugin, request) {
-            return Ok(refuse(ErrorKind::Malformed, error.to_string()));
-        }
-        if request.len > MAX_HOST_CALL_BYTES {
-            plugin.call("free", &[request.ptr.into(), request.len.into()])?;
-            return Ok(refuse(
-                ErrorKind::TooLarge,
-                format!(
-                    "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
-                    request.len
-                ),
-            ));
-        }
-        let bytes = copy_out(plugin, request)?;
+        let bytes = match read_request(plugin, request)? {
+            Ok(bytes) => bytes,
+            Err(refusal) => return Ok(HostResponse::Error(refusal)),
+        };
         Ok(match HostRequest::decode(&bytes) {
-            // Logging needs no permission.
+            // Logging and forgetting need no permission.
             Ok(HostRequest::Log { level, message }) => {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
+            Ok(HostRequest::Forget { id }) => {
+                if self.link.inbox().forget(id) {
+                    HostResponse::Done
+                } else {
+                    refuse(
+                        ErrorKind::Malformed,
+                        format!("no host call {id} is waiting for its result"),
+                    )
+                }
+            }
             Ok(HostRequest::StorageGet { key }) => {
-                self.start_storage(Some(key), |done| StorageCall::Get {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Get {
                     key: key.into(),
-                    done: done.into(),
+                    done: Completion::new(id, inbox),
                 })
             }
             Ok(HostRequest::StorageSet { key, value }) => {
-                self.start_storage(Some(key), |done| StorageCall::Set {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Set {
                     key: key.into(),
                     value: value.into(),
-                    done: done.into(),
+                    done: Completion::new(id, inbox),
                 })
             }
             Ok(HostRequest::StorageDelete { key }) => {
-                self.start_storage(Some(key), |done| StorageCall::Delete {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Delete {
                     key: key.into(),
-                    done: done.into(),
+                    done: Completion::new(id, inbox),
                 })
             }
             Ok(HostRequest::StorageKeys) => {
-                self.start_storage(None, |done| StorageCall::Keys { done: done.into() })
+                self.start_storage(None, |id, inbox| StorageCall::Keys {
+                    done: Completion::new(id, inbox),
+                })
             }
             Err(error) => HostResponse::Error(error),
         })
     }
 
-    /// Checks a storage call's permission and key, hands the backend the call that `call`
-    /// builds around its [`Completion`], and answers Pending.
+    /// Checks a storage call's permission and key, then hands the backend the call that
+    /// `build_call` makes from the call's id and the inbox its result goes to, and answers
+    /// Pending.
     fn start_storage(
         &mut self,
         key: Option<&str>,
-        call: impl FnOnce(PendingCall) -> StorageCall,
+        build_call: impl FnOnce(u64, Inbox) -> StorageCall,
     ) -> HostResponse {
         if !self.grants.allows(&Permission::Storage) {
             return refuse(
@@ -220,26 +212,39 @@ impl HostServices {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let pending = PendingCall {
-            id,
-            inbox: self.link.inbox().clone(),
-        };
-        backend.start(&storage.plugin, call(pending));
+        backend.start(&storage.plugin, build_call(id, self.link.inbox().clone()));
         HostResponse::Pending { id }
     }
 }
 
-/// A call's id and where its result goes, which become a [`Completion`] of the type the call
-/// returns.
-struct PendingCall {
-    id: u64,
-    inbox: Inbox,
-}
-
-impl<T> From<PendingCall> for Completion<T> {
-    fn from(pending: PendingCall) -> Self {
-        Self::new(pending.id, pending.inbox)
+/// Copies the request in `request` out of plugin memory, or says why the host refuses it.
+///
+/// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
+/// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it to
+/// `free` could trap the plugin, so it's refused and isn't freed. Nor is an empty request,
+/// which holds no buffer wherever it points.
+fn read_request(
+    plugin: &mut dyn Plugin,
+    request: Region,
+) -> Result<Result<Vec<u8>, HostError>, PluginError> {
+    let refusal = |kind, message| Ok(Err(HostError { kind, message }));
+    if request.len == 0 {
+        return refusal(ErrorKind::Malformed, "the host call is empty".into());
     }
+    if let Err(error) = check_inside_memory(plugin, request) {
+        return refusal(ErrorKind::Malformed, error.to_string());
+    }
+    if request.len > MAX_HOST_CALL_BYTES {
+        plugin.call("free", &[request.ptr.into(), request.len.into()])?;
+        return refusal(
+            ErrorKind::TooLarge,
+            format!(
+                "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
+                request.len
+            ),
+        );
+    }
+    Ok(Ok(copy_out(plugin, request)?))
 }
 
 /// The refusal of a storage key that's empty or longer than [`MAX_STORAGE_KEY_BYTES`], or

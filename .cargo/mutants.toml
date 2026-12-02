@@ -17,10 +17,12 @@ exclude_re = [
   # The SDK's host-call path builds only for wasm32, and cargo-mutants runs the mutated crate's
   # tests natively, where it doesn't exist. The logger test plugin
   # (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build, and the counter test
-  # plugin (`test-plugins/counter`) reads the answers to its storage calls through it. Natively
-  # `send` only fails, which `natively_storage_calls_fail` checks.
+  # plugin (`test-plugins/counter`) reads the answers to its storage calls through it, and checks
+  # that a dropped token makes the host forget its call. Natively `send` only fails, which
+  # `natively_storage_calls_fail` checks, so `forget` does too.
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
-  'achart-sdk/src/host\.rs:.* (log|send)( |$)',
+  'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
+  'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
   # Compute is the only role so far, and its tag is 0. Remove this when a second role exists.
   "replace Role::tag -> u64 with 0",
 ]

@@ -1,10 +1,10 @@
-//! A compute plugin for `achart-host-wasmtime`'s tests: it counts its updates in its private
-//! store, so the tests can check that storage calls reach the host and their results come
-//! back in a later update.
+//! A compute plugin for `achart-host-wasmtime`'s tests, which counts its updates in its private
+//! store.
 //!
 //! When it's built, it reads the count it stored last. Each update after that count arrives
-//! adds one, stores the new count, and outputs it as one row at the update's time. Updates
-//! before then output nothing. It has no settings and no inputs.
+//! adds one, stores the new count without waiting for the write's result, and outputs it as
+//! one row at the update's time. Updates before then output nothing. It has no settings and no
+//! inputs, so it updates only when it's woken.
 
 use achart_sdk::Settings;
 use achart_sdk::core::{
@@ -35,17 +35,20 @@ impl Counter {
             return Ok(());
         };
         self.loading = None;
-        self.count = Some(match result.map_err(node_error)? {
-            Some(bytes) => {
-                let bytes: [u8; 8] = bytes.try_into().map_err(|_wrong_length| NodeError {
-                    message: "the stored count isn't 8 bytes".into(),
-                })?;
-                i64::from_le_bytes(bytes)
-            }
-            None => 0,
-        });
+        self.count = Some(read_count(result.map_err(node_error)?)?);
         Ok(())
     }
+}
+
+/// The count in `stored`, or 0 if nothing was stored.
+fn read_count(stored: Option<Vec<u8>>) -> Result<i64, NodeError> {
+    let Some(bytes) = stored else {
+        return Ok(0);
+    };
+    let bytes: [u8; 8] = bytes.try_into().map_err(|_wrong_length| NodeError {
+        message: "the stored count isn't 8 bytes".into(),
+    })?;
+    Ok(i64::from_le_bytes(bytes))
 }
 
 impl Node for Counter {
@@ -70,7 +73,8 @@ impl Node for Counter {
             return Ok(vec![Vec::new()]);
         };
         *count += 1;
-        // The set's result tells the node nothing it needs, so it drops the token.
+        // The set's result tells the node nothing it needs, so it drops the token, and the
+        // result doesn't wake the node.
         drop(storage::set(KEY, &count.to_le_bytes()).map_err(node_error)?);
         let row = Dataset::new(
             vec![

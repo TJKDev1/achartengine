@@ -32,19 +32,22 @@ impl Run {
         }
     }
 
-    /// Runs a step, then wakes the node if results wait for it, as an app does, and returns
-    /// the count the node outputs.
+    /// Wakes the node, as a timer in the app would, then runs a step and returns the count the
+    /// node outputs.
+    fn tick(&mut self) -> Option<i64> {
+        self.graph.wake(self.node);
+        self.step()
+    }
+
+    /// Runs a step, then wakes the node if results wait for it, as an app does, and returns the
+    /// count the node outputs.
     fn step(&mut self) -> Option<i64> {
-        self.step_without_waking();
+        self.graph.step(Timestamp(self.now)).unwrap();
+        self.now += 1;
         if self.link.has_results() {
             self.graph.wake(self.node);
         }
         self.count()
-    }
-
-    fn step_without_waking(&mut self) {
-        self.graph.step(Timestamp(self.now)).unwrap();
-        self.now += 1;
     }
 
     /// The last count the node output.
@@ -62,8 +65,8 @@ fn the_count_is_stored_and_read_back() {
     let host = TestHost::default();
     let mut first = Run::new(&host);
     // The memory store answers the read during Init, so its result comes with the first
-    // update. Each update's write then wakes the node for the next.
-    let counts: Vec<_> = (0..3).map(|_| first.step()).collect();
+    // update.
+    let counts: Vec<_> = (0..3).map(|_| first.tick()).collect();
     assert_eq!(
         counts,
         [Some(1), Some(2), Some(3)],
@@ -76,26 +79,25 @@ fn the_count_is_stored_and_read_back() {
     );
     let mut second = Run::new(&host);
     assert_eq!(
-        second.step(),
+        second.tick(),
         Some(4),
         "a second run reads the stored count"
     );
 }
 
 #[test]
-fn a_node_updates_for_its_results_only_when_woken() {
+fn a_write_whose_token_was_dropped_doesnt_wake_the_node() {
     let host = TestHost::default();
     let mut run = Run::new(&host);
-    run.step_without_waking();
-    assert_eq!(run.count(), Some(1), "a new node updates without a wake");
-    assert!(run.link.has_results(), "the write's result waits");
-    run.step_without_waking();
-    assert_eq!(run.count(), Some(1), "nothing woke it");
-    run.graph.wake(run.node);
-    run.step_without_waking();
+    assert_eq!(run.step(), Some(1), "a new node updates without a wake");
+    assert!(
+        !run.link.has_results(),
+        "the plugin forgot the write, so its result doesn't wait"
+    );
+    assert_eq!(run.step(), Some(1), "nothing woke it");
     assert_eq!(
-        run.count(),
-        Some(2),
-        "woken, it takes the result and counts"
+        host.storage.borrow().get("test.counter", "count"),
+        Some(&1_i64.to_le_bytes()[..]),
+        "though the write ran"
     );
 }

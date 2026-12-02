@@ -6,10 +6,10 @@
 //! short enough that the call fits in the 64 KiB the host reads. The app sets a quota on the
 //! whole store, and a set that would pass it fails with [`ErrorKind::TooLarge`].
 //!
-//! Each function returns a [`Token`] whose result arrives with a later update, or a
-//! [`HostError`] if the host refused the call: [`ErrorKind::Denied`] if the user didn't grant
-//! the permission. The host runs one plugin's calls in order, so a get after a set reads what
-//! was set.
+//! Each function returns a [`Token`] whose result arrives with a later update. If the host
+//! refuses the call, it returns a [`HostError`] instead, such as [`ErrorKind::Denied`] when the
+//! user didn't grant the permission. The host runs one plugin's calls in order, so a get after
+//! a set reads what was set.
 //!
 //! A node that reads a cached value when it's built and uses it once it arrives:
 //!

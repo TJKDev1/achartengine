@@ -23,8 +23,8 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
 /// back after drawing from it. A failed update leaves the generator as it was.
 ///
-/// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices),
-/// given with [`with_link`](Self::with_link). While the plugin handles an Update, the node lends
+/// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices).
+/// While the plugin handles an Update, the node lends
 /// the services the update's [`Context::read_licence`] through it, so the host calls the plugin
 /// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
 /// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
@@ -45,13 +45,20 @@ pub struct PluginNode<P> {
 
 impl<P: Plugin> PluginNode<P> {
     /// Starts `plugin` with `settings`, encoded however the plugin chose (ADR 0008), and asks
-    /// it for its ports. Every request, this one included, gets `fuel`.
+    /// it for its ports. Every request, this one included, gets `fuel`. The node shares `link`
+    /// with the plugin's [`HostServices`](crate::HostServices), from
+    /// [`HostServices::link`](crate::HostServices::link).
     ///
     /// # Errors
     ///
     /// The plugin's own error if it refuses the settings, or why the request failed: a trap, a
     /// limit, or a response that breaks the ABI.
-    pub fn new(mut plugin: P, settings: &[u8], fuel: u64) -> Result<Self, NodeError> {
+    pub fn new(
+        mut plugin: P,
+        settings: &[u8],
+        fuel: u64,
+        link: NodeLink,
+    ) -> Result<Self, NodeError> {
         let request = encode_init(settings).map_err(|error| node_error(&error))?;
         match exchange(&mut plugin, fuel, &request)? {
             Response::Ports { inputs, outputs } => Ok(Self {
@@ -59,20 +66,13 @@ impl<P: Plugin> PluginNode<P> {
                 fuel,
                 inputs,
                 outputs,
-                link: NodeLink::default(),
+                link,
             }),
             Response::Error(message) => Err(NodeError { message }),
             Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
             }),
         }
-    }
-
-    /// The same node, sharing `link` with the plugin's [`HostServices`](crate::HostServices).
-    /// Call it before the node joins a graph, which reads whether it's journaled once.
-    #[must_use]
-    pub fn with_link(self, link: NodeLink) -> Self {
-        Self { link, ..self }
     }
 }
 

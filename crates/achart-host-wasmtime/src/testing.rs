@@ -205,7 +205,7 @@ fn node_without_manifest(
     let plugin = runtime
         .instantiate(&module, limits, services)
         .map_err(|error| node_error(&error))?;
-    let node = PluginNode::new(plugin, settings, fuel)?.with_link(link.clone());
+    let node = PluginNode::new(plugin, settings, fuel, link.clone())?;
     Ok((Box::new(node), link))
 }
 

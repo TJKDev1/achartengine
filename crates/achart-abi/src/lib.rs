@@ -56,6 +56,7 @@
 //! | Storage set host call | `[2, key: str, value: bin]` |
 //! | Storage delete host call | `[3, key: str]` |
 //! | Storage keys host call | `[4]` |
+//! | Forget host call | `[5, id]` |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
 //! | Error answer to a host call | `[2, kind, message: str]` |

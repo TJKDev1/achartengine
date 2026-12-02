@@ -47,13 +47,12 @@ pub fn log(level: LogLevel, message: &str) {
 /// the result. The host wakes the node when the result arrives, so the node updates then even
 /// if its inputs didn't change.
 ///
-/// Dropping the token gives up on the result: the call still runs, but its result is thrown
-/// away when it arrives.
+/// Dropping the token gives up on the result: the call still runs, but the host throws its
+/// result away, so it doesn't wake the node. A node that only wants a call done, such as a set
+/// it doesn't check, can drop the token at once.
 #[must_use = "the call's result arrives through the token"]
 pub struct Token<T> {
     id: u64,
-    /// Whether `take` has returned the result.
-    taken: bool,
     value: PhantomData<fn() -> T>,
 }
 
@@ -61,24 +60,20 @@ impl<T: CallValue> Token<T> {
     /// The call's result, once it has arrived: its value, or why it failed. `None` until then,
     /// and again after the result was returned once.
     pub fn take(&mut self) -> Option<Result<T, HostError>> {
-        if self.taken {
-            return None;
-        }
         let outcome = results::take(self.id)?;
-        self.taken = true;
         Some(outcome.and_then(|bytes| {
-            T::decode(&bytes).map_err(|error| HostError {
-                kind: ErrorKind::Malformed,
-                message: format!("couldn't decode the call's value: {error}"),
-            })
+            T::decode(&bytes)
+                .map_err(|error| malformed(format!("couldn't decode the call's value: {error}")))
         }))
     }
 }
 
 impl<T> Drop for Token<T> {
     fn drop(&mut self) {
-        if !self.taken {
-            results::abandon(self.id);
+        // If the host can't be told to forget the call, its result still comes, and is thrown
+        // away then.
+        if results::stop_waiting(self.id) && !forget(self.id) {
+            results::throw_away(self.id);
         }
     }
 }
@@ -87,8 +82,7 @@ impl<T> fmt::Debug for Token<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Token")
             .field("id", &self.id)
-            .field("taken", &self.taken)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -104,19 +98,31 @@ fn start<T>(request: &HostRequest<'_>) -> Result<Token<T>, HostError> {
             results::wait_for(id);
             Ok(Token {
                 id,
-                taken: false,
                 value: PhantomData,
             })
         }
         Ok(HostResponse::Error(error)) => Err(error),
-        Ok(HostResponse::Done) => Err(HostError {
-            kind: ErrorKind::Malformed,
-            message: "the host answered a call that needs I/O with Done".into(),
-        }),
-        Err(error) => Err(HostError {
-            kind: ErrorKind::Malformed,
-            message: format!("couldn't decode the host's answer: {error}"),
-        }),
+        Ok(HostResponse::Done) => Err(malformed(
+            "the host answered a call that needs I/O with Done".into(),
+        )),
+        Err(error) => Err(malformed(format!(
+            "couldn't decode the host's answer: {error}"
+        ))),
+    }
+}
+
+/// Tells the host to throw away the result of call `id`. Returns whether it did.
+fn forget(id: u64) -> bool {
+    let Ok(request) = (HostRequest::Forget { id }).encode() else {
+        return false;
+    };
+    send(&request).is_ok_and(|answer| HostResponse::decode(&answer) == Ok(HostResponse::Done))
+}
+
+fn malformed(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Malformed,
+        message,
     }
 }
 

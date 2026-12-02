@@ -51,9 +51,13 @@ fn node_answering(responses: &[Response]) -> Result<TestNode, NodeError> {
 }
 
 fn node_answering_with_fuel(responses: &[Response], fuel: u64) -> Result<TestNode, NodeError> {
+    node_linked(responses, fuel, NodeLink::default())
+}
+
+fn node_linked(responses: &[Response], fuel: u64, link: NodeLink) -> Result<TestNode, NodeError> {
     let mut plugin = TestPlugin::new();
     plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
-    PluginNode::new(plugin, b"settings", fuel)
+    PluginNode::new(plugin, b"settings", fuel, link)
 }
 
 fn error(message: &str) -> NodeError {
@@ -198,7 +202,7 @@ fn a_response_that_isnt_a_message_fails_the_request() {
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(vec![0xc1]);
     assert_eq!(
-        PluginNode::new(plugin, b"", FUEL).unwrap_err(),
+        PluginNode::new(plugin, b"", FUEL, NodeLink::default()).unwrap_err(),
         error("couldn't decode the plugin's response: expected a response: an array at byte 0"),
         "0xc1 is never valid MessagePack"
     );
@@ -260,9 +264,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
         link: link.clone(),
         seen: Vec::new(),
     };
-    let mut node = PluginNode::new(watching, b"", FUEL)
-        .unwrap()
-        .with_link(link.clone());
+    let mut node = PluginNode::new(watching, b"", FUEL, link.clone()).unwrap();
     node.plugin.seen.clear();
     let licence = Licence {
         export: LicenceRule::Forbidden,
@@ -293,9 +295,7 @@ fn a_failed_update_clears_the_read_licence() {
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(ports().encode().unwrap());
     plugin.responses.push_back(vec![0xc1]);
-    let mut node = PluginNode::new(plugin, b"", FUEL)
-        .unwrap()
-        .with_link(link.clone());
+    let mut node = PluginNode::new(plugin, b"", FUEL, link.clone()).unwrap();
     let dataset = bars(&[1.0]);
     let mut rng = Rng::new(1);
     let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(Licence {
@@ -324,9 +324,7 @@ fn an_update_carries_the_results_that_arrived_once() {
         rng: Rng::new(1),
     };
     let link = NodeLink::default();
-    let mut node = node_answering(&[ports(), answer.clone(), answer])
-        .unwrap()
-        .with_link(link.clone());
+    let mut node = node_linked(&[ports(), answer.clone(), answer], FUEL, link.clone()).unwrap();
     let arrived = [
         CallResult {
             id: 1,
@@ -368,9 +366,7 @@ fn an_update_carries_the_results_that_arrived_once() {
 #[test]
 fn the_link_says_whether_the_node_is_journaled() {
     let node = node_answering(&[ports()]).unwrap();
-    assert!(!node.journaled(), "a node without a link isn't");
-    let node = node_answering(&[ports()])
-        .unwrap()
-        .with_link(NodeLink::new(true));
+    assert!(!node.journaled(), "a node with a default link isn't");
+    let node = node_linked(&[ports()], FUEL, NodeLink::new(true)).unwrap();
     assert!(node.journaled(), "a node whose link says so is");
 }

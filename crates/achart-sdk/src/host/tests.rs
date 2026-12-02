@@ -10,7 +10,6 @@ fn token<T>(id: u64) -> Token<T> {
     results::wait_for(id);
     Token {
         id,
-        taken: false,
         value: PhantomData,
     }
 }
@@ -84,6 +83,7 @@ fn a_result_for_no_waiting_call_is_refused() {
 
 #[test]
 fn a_dropped_token_throws_its_result_away() {
+    // Natively the host can't be told to forget the call, so its result still comes.
     drop(token::<()>(1));
     assert_eq!(
         results::arrive(vec![ok(1, &())]),
@@ -116,7 +116,7 @@ fn natively_storage_calls_fail() {
 }
 
 #[test]
-fn a_token_shows_its_call_and_whether_it_was_taken() {
+fn a_token_shows_its_call() {
     let get = token::<()>(9);
-    assert_eq!(format!("{get:?}"), "Token { id: 9, taken: false }");
+    assert_eq!(format!("{get:?}"), "Token { id: 9, .. }");
 }
