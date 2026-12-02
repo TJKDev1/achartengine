@@ -1,4 +1,4 @@
-use achart_abi::{ABI_VERSION, Request, Response};
+use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
     LicenceRule, Node, NodeError, Rng, Schema, Timestamp,
@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{Plugin, PluginError, ReadLicence};
+use crate::{NodeLink, Plugin, PluginError};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -213,19 +213,19 @@ fn a_plugin_out_of_fuel_fails_the_request() {
     );
 }
 
-/// A test plugin that notes what its node's [`ReadLicence`] holds each time `call` runs, as a
-/// host call made during the request would see it.
+/// A test plugin that notes what its node's link lends the services each time `call` runs, as
+/// a host call made during the request would see it.
 #[derive(Debug)]
 struct Watching {
     plugin: TestPlugin<RefuseHostCalls>,
-    read_licence: ReadLicence,
+    link: NodeLink,
     seen: Vec<Option<Licence>>,
 }
 
 impl Plugin for Watching {
     fn call(&mut self, name: &str, args: &[u64]) -> Result<Vec<u64>, PluginError> {
         if name == "call" {
-            self.seen.push(self.read_licence.get());
+            self.seen.push(self.link.read_licence().get());
         }
         self.plugin.call(name, args)
     }
@@ -245,7 +245,7 @@ impl Plugin for Watching {
 
 #[test]
 fn host_calls_during_an_update_see_what_the_node_has_read() {
-    let read_licence = ReadLicence::default();
+    let link = NodeLink::default();
     let mut plugin = TestPlugin::new();
     let answer = Response::Changes {
         outputs: vec![Vec::new()],
@@ -257,12 +257,12 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
         .collect();
     let watching = Watching {
         plugin,
-        read_licence: read_licence.clone(),
+        link: link.clone(),
         seen: Vec::new(),
     };
     let mut node = PluginNode::new(watching, b"", FUEL)
         .unwrap()
-        .with_read_licence(read_licence.clone());
+        .with_link(link.clone());
     node.plugin.seen.clear();
     let licence = Licence {
         export: LicenceRule::Forbidden,
@@ -277,7 +277,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     let mut rng = Rng::new(1);
     let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(licence);
     node.update(&mut context, &input).unwrap();
-    assert_eq!(read_licence.get(), None, "cleared after the update");
+    assert_eq!(link.read_licence().get(), None, "cleared after the update");
     let mut context = Context::new(Timestamp(8), &mut rng, false);
     node.update(&mut context, &input).unwrap();
     assert_eq!(
@@ -289,13 +289,13 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
 
 #[test]
 fn a_failed_update_clears_the_read_licence() {
-    let read_licence = ReadLicence::default();
+    let link = NodeLink::default();
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(ports().encode().unwrap());
     plugin.responses.push_back(vec![0xc1]);
     let mut node = PluginNode::new(plugin, b"", FUEL)
         .unwrap()
-        .with_read_licence(read_licence.clone());
+        .with_link(link.clone());
     let dataset = bars(&[1.0]);
     let mut rng = Rng::new(1);
     let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(Licence {
@@ -311,8 +311,66 @@ fn a_failed_update_clears_the_read_licence() {
         "0xc1 isn't a response"
     );
     assert_eq!(
-        read_licence.get(),
+        link.read_licence().get(),
         None,
         "cleared though the request failed"
     );
+}
+
+#[test]
+fn an_update_carries_the_results_that_arrived_once() {
+    let answer = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    let link = NodeLink::default();
+    let mut node = node_answering(&[ports(), answer.clone(), answer])
+        .unwrap()
+        .with_link(link.clone());
+    let arrived = [
+        CallResult {
+            id: 1,
+            outcome: Ok(vec![0xc0]),
+        },
+        CallResult {
+            id: 0,
+            outcome: Err(HostError {
+                kind: ErrorKind::Failed,
+                message: "the disk is full".into(),
+            }),
+        },
+    ];
+    let inbox = link.inbox();
+    for result in arrived.clone() {
+        inbox.push(result);
+    }
+    assert!(link.has_results(), "the app should wake the node");
+    let dataset = bars(&[1.0]);
+    let mut rng = Rng::new(0);
+    for _ in 0..2 {
+        update_at_time_7(&mut node, &mut rng, &dataset, &[]).unwrap();
+    }
+    assert!(!link.has_results(), "the update took them");
+    let results: Vec<Vec<CallResult>> = requests(&node)
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { results, .. } => Some(results),
+            Request::Init { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        [arrived.to_vec(), Vec::new()],
+        "the first update carries them in the order they arrived, and the second none"
+    );
+}
+
+#[test]
+fn the_link_says_whether_the_node_is_journaled() {
+    let node = node_answering(&[ports()]).unwrap();
+    assert!(!node.journaled(), "a node without a link isn't");
+    let node = node_answering(&[ports()])
+        .unwrap()
+        .with_link(NodeLink::new(true));
+    assert!(node.journaled(), "a node whose link says so is");
 }

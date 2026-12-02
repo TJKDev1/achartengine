@@ -61,8 +61,9 @@ rather than trusting the plugin to check.
 A sink writes from its host calls (ADR 0014), which come during its update, while the graph is
 busy. So the graph hands the record to the node as `Context::read_licence`, with the rules of
 that update's rows already added. A `PluginNode` shares a `ReadLicence` with its plugin's
-`HostServices`, and fills it with the record only while the plugin handles an Update request,
-so a host call made then can read it. Outside an update the `ReadLicence` is empty, and a check
+`HostServices` (part of their `NodeLink` since [ADR 0021](0021-storage-host-calls.md)), and
+fills it with the record only while the plugin handles an Update request, so a host call made
+then can read it. Outside an update the `ReadLicence` is empty, and a check
 refuses. A context built outside a graph has no record unless its caller gives one, so it
 leaves the `ReadLicence` empty too.
 

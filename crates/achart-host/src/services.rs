@@ -1,16 +1,21 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
+use achart_abi::manifest::Permission;
 use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
-use achart_core::Licence;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
+use core::fmt;
 
+use crate::link::Inbox;
 use crate::memory::check_inside_memory;
-use crate::{Grants, HostCall, Plugin, PluginError, Region, copy_in, copy_out};
+use crate::{
+    Completion, Grants, HostCall, MAX_STORAGE_KEY_BYTES, NodeLink, Plugin, PluginError, Region,
+    StorageBackend, StorageCall, copy_in, copy_out,
+};
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
 /// memory.
@@ -33,22 +38,63 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// [`ErrorKind`] that says why, and the plugin decides what to do about it. Only a failure to
 /// place the answer in plugin memory, or a trap or limit while the host calls the plugin's
 /// `alloc` or `free`, stops the plugin's call.
+///
+/// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
+/// these services number from 0, and its result reaches the node through the [`NodeLink`].
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
     grants: Grants,
-    read_licence: ReadLicence,
+    link: NodeLink,
+    storage: Option<Storage>,
+    /// The id of the next pending call.
+    next_id: u64,
+}
+
+/// The backend that holds a plugin's store, and the plugin's id in it.
+struct Storage {
+    backend: Rc<RefCell<dyn StorageBackend>>,
+    plugin: String,
+}
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Storage")
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HostServices {
     /// Services that write the plugin's log lines to `logs` and allow the calls `grants`
     /// allows. Keep a clone of `logs` to read them.
+    ///
+    /// They have no storage until [`with_storage`](Self::with_storage) gives them some, and
+    /// fail storage calls with [`ErrorKind::Failed`] until then.
     #[must_use]
     pub fn new(logs: Logs, grants: Grants) -> Self {
+        // Every permission reaches outside the graph, so a replay can't run a plugin that has
+        // one and expect the same answers.
+        let journaled = !grants.permissions().is_empty();
         Self {
             logs,
             grants,
-            read_licence: ReadLicence::default(),
+            link: NodeLink::new(journaled),
+            storage: None,
+            next_id: 0,
+        }
+    }
+
+    /// The same services, keeping the plugin's store in `backend` under the plugin's id,
+    /// `plugin`. Nodes of one plugin share its store, and one backend can hold every plugin's.
+    #[must_use]
+    pub fn with_storage(self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
+        Self {
+            storage: Some(Storage {
+                backend,
+                plugin: plugin.into(),
+            }),
+            ..self
         }
     }
 
@@ -58,11 +104,11 @@ impl HostServices {
         &self.grants
     }
 
-    /// The handle these services read the node's licence rules from during an update. Give it
-    /// to the node with [`PluginNode::with_read_licence`](crate::PluginNode::with_read_licence).
+    /// The link to give the plugin's node with
+    /// [`PluginNode::with_link`](crate::PluginNode::with_link).
     #[must_use]
-    pub fn read_licence(&self) -> ReadLicence {
-        self.read_licence.clone()
+    pub fn link(&self) -> NodeLink {
+        self.link.clone()
     }
 }
 
@@ -120,41 +166,105 @@ impl HostServices {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
+            Ok(HostRequest::StorageGet { key }) => {
+                self.start_storage(Some(key), |done| StorageCall::Get {
+                    key: key.into(),
+                    done: done.into(),
+                })
+            }
+            Ok(HostRequest::StorageSet { key, value }) => {
+                self.start_storage(Some(key), |done| StorageCall::Set {
+                    key: key.into(),
+                    value: value.into(),
+                    done: done.into(),
+                })
+            }
+            Ok(HostRequest::StorageDelete { key }) => {
+                self.start_storage(Some(key), |done| StorageCall::Delete {
+                    key: key.into(),
+                    done: done.into(),
+                })
+            }
+            Ok(HostRequest::StorageKeys) => {
+                self.start_storage(None, |done| StorageCall::Keys { done: done.into() })
+            }
             Err(error) => HostResponse::Error(error),
         })
+    }
+
+    /// Checks a storage call's permission and key, hands the backend the call that `call`
+    /// builds around its [`Completion`], and answers Pending.
+    fn start_storage(
+        &mut self,
+        key: Option<&str>,
+        call: impl FnOnce(PendingCall) -> StorageCall,
+    ) -> HostResponse {
+        if !self.grants.allows(&Permission::Storage) {
+            return refuse(
+                ErrorKind::Denied,
+                "the plugin wasn't granted the storage permission".into(),
+            );
+        }
+        if let Some(refusal) = key.and_then(refuse_key) {
+            return refusal;
+        }
+        let Some(storage) = &self.storage else {
+            return refuse(ErrorKind::Failed, "the app gives plugins no storage".into());
+        };
+        // Only an app that holds the backend while a plugin runs leaves it borrowed.
+        let Ok(mut backend) = storage.backend.try_borrow_mut() else {
+            return refuse(
+                ErrorKind::Failed,
+                "the app is using the storage backend".into(),
+            );
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        let pending = PendingCall {
+            id,
+            inbox: self.link.inbox().clone(),
+        };
+        backend.start(&storage.plugin, call(pending));
+        HostResponse::Pending { id }
+    }
+}
+
+/// A call's id and where its result goes, which become a [`Completion`] of the type the call
+/// returns.
+struct PendingCall {
+    id: u64,
+    inbox: Inbox,
+}
+
+impl<T> From<PendingCall> for Completion<T> {
+    fn from(pending: PendingCall) -> Self {
+        Self::new(pending.id, pending.inbox)
+    }
+}
+
+/// The refusal of a storage key that's empty or longer than [`MAX_STORAGE_KEY_BYTES`], or
+/// `None` for a key the backend can take.
+fn refuse_key(key: &str) -> Option<HostResponse> {
+    if key.is_empty() {
+        Some(refuse(
+            ErrorKind::Malformed,
+            "a storage key can't be empty".into(),
+        ))
+    } else if key.len() > MAX_STORAGE_KEY_BYTES {
+        Some(refuse(
+            ErrorKind::TooLarge,
+            format!(
+                "the storage key is {} bytes, past the limit of {MAX_STORAGE_KEY_BYTES}",
+                key.len()
+            ),
+        ))
+    } else {
+        None
     }
 }
 
 fn refuse(kind: ErrorKind, message: String) -> HostResponse {
     HostResponse::Error(HostError { kind, message })
-}
-
-/// The licence rules of what a node has read, while its plugin updates (ADR 0016).
-///
-/// A [`PluginNode`](crate::PluginNode) sets it to the update's
-/// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
-/// handles the Update request, and clears it after. It stays empty during an update whose
-/// context doesn't know the rules. The graph is busy during the update, so
-/// this is how a host call made then, such as a sink's write (#152), learns what the plugin
-/// may do with the rows it holds.
-///
-/// Clones share one value, like [`Logs`]: [`HostServices`] keeps one and the node gets another.
-#[derive(Clone, Debug, Default)]
-pub struct ReadLicence {
-    current: Rc<Cell<Option<Licence>>>,
-}
-
-impl ReadLicence {
-    /// The rules of the update running now. `None` outside an update, such as during Init, or
-    /// when no node was given this handle, so a check should refuse on `None`.
-    #[must_use]
-    pub fn get(&self) -> Option<Licence> {
-        self.current.get()
-    }
-
-    pub(crate) fn set(&self, licence: Option<Licence>) {
-        self.current.set(licence);
-    }
 }
 
 /// A node's log: the lines its plugin wrote with the log host call, oldest first.
@@ -256,3 +366,6 @@ fn is_unsafe_to_show(c: char) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;

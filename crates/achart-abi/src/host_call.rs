@@ -5,9 +5,9 @@
 //! [`HostResponse`] in a buffer it gets from the plugin's `alloc`, which the plugin frees.
 //!
 //! A call the host can answer from its own state, such as [`HostRequest::Log`], gets its answer
-//! at once. A call that needs I/O will get [`HostResponse::Pending`] with an id, and its result
-//! arrives as a [`CallResult`] in a later Update. No call does I/O yet: storage and secrets come
-//! with the permissions that guard them (#127).
+//! at once. A call that needs I/O, such as [`HostRequest::StorageGet`], gets
+//! [`HostResponse::Pending`] with an id, and its result arrives as a [`CallResult`] in a later
+//! Update, its value encoded as the call's [`CallValue`] (ADR 0021).
 //!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
@@ -21,8 +21,16 @@ use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
+mod value;
+
+pub use value::CallValue;
+
 /// The tags of [`HostRequest`]'s variants.
 const LOG: u64 = 0;
+const STORAGE_GET: u64 = 1;
+const STORAGE_SET: u64 = 2;
+const STORAGE_DELETE: u64 = 3;
+const STORAGE_KEYS: u64 = 4;
 
 /// The tags of [`HostResponse`]'s variants.
 const DONE: u64 = 0;
@@ -49,6 +57,32 @@ pub enum HostRequest<'a> {
         /// The line.
         message: &'a str,
     },
+    /// Reads the value stored under `key` in the plugin's store. It needs the `storage`
+    /// permission. The host answers [`HostResponse::Pending`], and the result's value is an
+    /// `Option<Vec<u8>>`, `None` if the key holds nothing.
+    StorageGet {
+        /// The key to read.
+        key: &'a str,
+    },
+    /// Stores `value` under `key` in the plugin's store, in place of what the key held. It
+    /// needs the `storage` permission. The host answers [`HostResponse::Pending`], and the
+    /// result's value is `()`.
+    StorageSet {
+        /// The key to write.
+        key: &'a str,
+        /// What to store.
+        value: &'a [u8],
+    },
+    /// Removes `key` and its value from the plugin's store. Removing a key that holds nothing
+    /// succeeds. It needs the `storage` permission. The host answers
+    /// [`HostResponse::Pending`], and the result's value is `()`.
+    StorageDelete {
+        /// The key to remove.
+        key: &'a str,
+    },
+    /// Lists the keys in the plugin's store, in byte order. It needs the `storage` permission.
+    /// The host answers [`HostResponse::Pending`], and the result's value is a `Vec<String>`.
+    StorageKeys,
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -107,6 +141,27 @@ impl<'a> HostRequest<'a> {
                 writer.uint(level.tag());
                 writer.str(message);
             }
+            Self::StorageGet { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_GET);
+                writer.str(key);
+            }
+            Self::StorageSet { key, value } => {
+                writer.array(3);
+                writer.uint(STORAGE_SET);
+                writer.str(key);
+                writer.bin_len(value.len());
+                writer.raw(value);
+            }
+            Self::StorageDelete { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_DELETE);
+                writer.str(key);
+            }
+            Self::StorageKeys => {
+                writer.array(1);
+                writer.uint(STORAGE_KEYS);
+            }
         }
         writer.finish()
     }
@@ -144,6 +199,31 @@ impl<'a> HostRequest<'a> {
                         .map_err(|error| malformed(&error))?,
                 })
             }
+            STORAGE_GET => {
+                check_fields(fields, 2, "a storage get: an array of 2")?;
+                Ok(Self::StorageGet {
+                    key: read_key(reader)?,
+                })
+            }
+            STORAGE_SET => {
+                check_fields(fields, 3, "a storage set: an array of 3")?;
+                Ok(Self::StorageSet {
+                    key: read_key(reader)?,
+                    value: reader
+                        .bin("a stored value: a bin")
+                        .map_err(|error| malformed(&error))?,
+                })
+            }
+            STORAGE_DELETE => {
+                check_fields(fields, 2, "a storage delete: an array of 2")?;
+                Ok(Self::StorageDelete {
+                    key: read_key(reader)?,
+                })
+            }
+            STORAGE_KEYS => {
+                check_fields(fields, 1, "a storage keys call: an array of 1")?;
+                Ok(Self::StorageKeys)
+            }
             tag => Err(HostError {
                 kind: ErrorKind::UnknownCall,
                 message: format!("there's no host call with tag {tag}"),
@@ -163,6 +243,12 @@ fn check_fields(
     } else {
         Err(malformed(&DecodeError::Malformed { expected, at: 0 }))
     }
+}
+
+fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, HostError> {
+    reader
+        .str("a storage key: a str")
+        .map_err(|error| malformed(&error))
 }
 
 /// The refusal of a host call that doesn't decode.

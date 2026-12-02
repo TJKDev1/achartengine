@@ -232,6 +232,14 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
+pub achart_abi::HostRequest::StorageDelete
+pub achart_abi::HostRequest::StorageDelete::key: &'a str
+pub achart_abi::HostRequest::StorageGet
+pub achart_abi::HostRequest::StorageGet::key: &'a str
+pub achart_abi::HostRequest::StorageKeys
+pub achart_abi::HostRequest::StorageSet
+pub achart_abi::HostRequest::StorageSet::key: &'a str
+pub achart_abi::HostRequest::StorageSet::value: &'a [u8]
 impl<'a> achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
@@ -558,5 +566,17 @@ impl core::marker::UnsafeUnpin for achart_abi::TooLarge
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::TooLarge
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::TooLarge
 pub const achart_abi::ABI_VERSION: u32
+pub trait achart_abi::CallValue: core::marker::Sized
+pub fn achart_abi::CallValue::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::CallValue::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for ()
+pub fn ()::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn ()::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
+pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
+pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

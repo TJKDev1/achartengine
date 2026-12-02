@@ -7,7 +7,7 @@ use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Times
 use achart_indicators::Sma;
 
 use achart_host::manifest::{Manifest, Role};
-use achart_host::{Grants, read_manifest};
+use achart_host::{Grants, HostServices, read_manifest};
 
 use crate::testing::{Logs, compare, node_without_manifest, plugin_node, workspace_dir};
 
@@ -186,8 +186,8 @@ fn a_host_call_that_doesnt_decode_gets_an_error_answer() {
             (i32.store8 (i32.const 10) (i32.const 2))
             (i64.add (local.get $answer) (i64.const 0xffffffff))))
     "#;
-    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, Logs::new(), Grants::default())
-        .unwrap_err();
+    let services = HostServices::new(Logs::new(), Grants::default());
+    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, services).unwrap_err();
     assert!(
         error.message.starts_with("couldn't decode the host call"),
         "the host's answer reaches the node's error: {}",

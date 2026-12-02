@@ -6,7 +6,30 @@ pub use achart_sdk::SettingError
 pub use achart_sdk::Settings
 pub use achart_sdk::core
 pub mod achart_sdk::host
+pub use achart_sdk::host::ErrorKind
+pub use achart_sdk::host::HostError
 pub use achart_sdk::host::LogLevel
+pub mod achart_sdk::host::storage
+pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::keys() -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<alloc::string::String>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::set(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
+pub struct achart_sdk::host::Token<T>
+impl<T: achart_abi::host_call::value::CallValue> achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::take(&mut self) -> core::option::Option<core::result::Result<T, achart_abi::host_call::HostError>>
+impl<T> core::fmt::Debug for achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::ops::drop::Drop for achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::drop(&mut self)
+impl<T> core::marker::Forget for achart_sdk::host::Token<T>
+impl<T> core::marker::Freeze for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Freeze
+impl<T> core::marker::Move for achart_sdk::host::Token<T>
+impl<T> core::marker::Send for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Send
+impl<T> core::marker::Sync for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Sync
+impl<T> core::marker::Unpin for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::UnsafeUnpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::UnwindSafe
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub macro achart_sdk::compute_plugin!
 pub struct achart_sdk::ComputePlugin

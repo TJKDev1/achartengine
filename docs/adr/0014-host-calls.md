@@ -85,7 +85,8 @@ Host calls number their tags apart from requests and responses, and so do the an
   and the SDK refuses an Update that carries one.
 
 How the SDK routes a result to the plugin's handler by its token is left to #127, where the first
-I/O call arrives. The plan: each I/O function returns a typed token, such as
+I/O call arrives. ([ADR 0021](0021-storage-host-calls.md) settled it with a token the node polls
+instead of a handler.) The plan: each I/O function returns a typed token, such as
 `Token<StorageValue>`, wrapping the id, and the plugin's node gets each result with its token in
 a handler the SDK calls before `update`. There's no async and no executor in the plugin. Writing
 that before a call exists would mean guessing its value types.

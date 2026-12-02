@@ -10,10 +10,23 @@ fn requests() -> Vec<HostRequest<'static>> {
             level,
             message: "warming up",
         })
-        .chain([HostRequest::Log {
-            level: LogLevel::Info,
-            message: "",
-        }])
+        .chain([
+            HostRequest::Log {
+                level: LogLevel::Info,
+                message: "",
+            },
+            HostRequest::StorageGet { key: "cache" },
+            HostRequest::StorageSet {
+                key: "cache",
+                value: &[1, 2, 3],
+            },
+            HostRequest::StorageSet {
+                key: "",
+                value: &[],
+            },
+            HostRequest::StorageDelete { key: "cache" },
+            HostRequest::StorageKeys,
+        ])
         .collect()
 }
 
@@ -80,6 +93,27 @@ fn the_layout_is_fixed() {
         [0x93, 0, 1, 0xa2, b'h', b'i'],
         "a log line"
     );
+    let storage = [
+        (
+            HostRequest::StorageGet { key: "k" },
+            &[0x92, 1, 0xa1, b'k'][..],
+        ),
+        (
+            HostRequest::StorageSet {
+                key: "k",
+                value: &[7],
+            },
+            &[0x93, 2, 0xa1, b'k', 0xc4, 1, 7],
+        ),
+        (
+            HostRequest::StorageDelete { key: "k" },
+            &[0x92, 3, 0xa1, b'k'],
+        ),
+        (HostRequest::StorageKeys, &[0x91, 4]),
+    ];
+    for (call, bytes) in storage {
+        assert_eq!(call.encode().unwrap(), bytes, "{call:?}");
+    }
     let answers = [
         (HostResponse::Done, &[0x91, 0][..]),
         (HostResponse::Pending { id: 9 }, &[0x92, 1, 9]),
@@ -96,7 +130,7 @@ fn the_layout_is_fixed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 1, 0, 0xa0][..], 1), // tag 1, with a log's fields
+        (&[0x93, 5, 0, 0xa0][..], 5), // tag 5, with a log's fields
         (&[0x91, 0x7f], 127),         // tag 127, alone
     ] {
         assert_eq!(
@@ -121,6 +155,38 @@ fn a_known_call_with_the_wrong_fields_is_malformed() {
         assert_eq!(
             HostRequest::decode(bytes),
             Err(error(ErrorKind::Malformed, expected)),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_storage_call_with_the_wrong_fields_is_malformed() {
+    for (bytes, expected) in [
+        (&[0x91, 1][..], "a storage get: an array of 2"),
+        (&[0x92, 2, 0xa0], "a storage set: an array of 3"),
+        (&[0x93, 3, 0xa0, 0], "a storage delete: an array of 2"),
+        (&[0x92, 4, 0], "a storage keys call: an array of 1"),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected} at byte 0")
+            )),
+            "{bytes:x?}"
+        );
+    }
+    for (bytes, expected) in [
+        (&[0x92, 1, 0][..], "a storage key: a str at byte 2"),
+        (&[0x93, 2, 0xa0, 0xa0], "a stored value: a bin at byte 3"),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
             "{bytes:x?}"
         );
     }
