@@ -4,7 +4,7 @@
 //! [`copy_in`] and [`copy_out`], which move buffers through plugin memory, [`read_manifest`],
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
-//! its [`Logs`] (ADR 0014). Permissions will live here too (DESIGN §8).
+//! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8).
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -16,6 +16,7 @@
 
 extern crate alloc;
 
+mod grants;
 mod manifest_section;
 mod memory;
 mod node;
@@ -28,6 +29,7 @@ mod test_runtime;
 pub use achart_abi::LogLevel;
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+pub use grants::Grants;
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use node::PluginNode;

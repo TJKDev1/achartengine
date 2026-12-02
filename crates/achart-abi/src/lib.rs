@@ -34,7 +34,7 @@
 //! | Init request | `[0, abi_version, settings: bin]` |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
-//! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, message: str]` if the call failed |
+//! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
@@ -54,7 +54,8 @@
 //! | Log host call | `[0, level, message: str]`; level `0` error, `1` warn, `2` info, `3` debug, `4` trace |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
-//! | Error answer to a host call | `[2, message: str]` |
+//! | Error answer to a host call | `[2, kind, message: str]` |
+//! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -91,7 +92,7 @@ mod read;
 mod settings;
 mod write;
 
-pub use host_call::{CallResult, HostRequest, HostResponse, LogLevel};
+pub use host_call::{CallResult, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
 pub use settings::{Setting, SettingError, Settings};

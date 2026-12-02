@@ -1,6 +1,6 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
-use achart_abi::{HostRequest, HostResponse, LogLevel};
+use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::Licence;
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -10,10 +10,10 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use crate::memory::check_inside_memory;
-use crate::{HostCall, Plugin, PluginError, Region, copy_in, copy_out};
+use crate::{Grants, HostCall, Plugin, PluginError, Region, copy_in, copy_out};
 
-/// The largest host call the host reads, in bytes. A log line is the only call, and a
-/// longer one would only fill the host's memory.
+/// The largest host call the host reads, in bytes. A longer one would only fill the host's
+/// memory.
 pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
 
 /// How many lines a [`Logs`] keeps. A plugin that logs more loses its oldest lines.
@@ -28,25 +28,34 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// Answers a plugin's host calls. Give each plugin instance its own, which makes it one per
 /// node, since a [`PluginNode`](crate::PluginNode) runs one instance.
 ///
-/// A host call is untrusted input: one the host can't read or decode, or doesn't know, gets
-/// [`HostResponse::Error`], and the plugin decides what to do about it. Only a failure to place
-/// the answer in plugin memory, or a trap or limit while the host calls the plugin's `alloc` or
-/// `free`, stops the plugin's call.
+/// A host call is untrusted input: one the host can't read or decode, or doesn't know, or that
+/// needs a permission outside the plugin's [`Grants`], gets [`HostResponse::Error`] with the
+/// [`ErrorKind`] that says why, and the plugin decides what to do about it. Only a failure to
+/// place the answer in plugin memory, or a trap or limit while the host calls the plugin's
+/// `alloc` or `free`, stops the plugin's call.
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
+    grants: Grants,
     read_licence: ReadLicence,
 }
 
 impl HostServices {
-    /// Services that write the plugin's log lines to `logs`. Keep a clone of `logs` to read
-    /// them.
+    /// Services that write the plugin's log lines to `logs` and allow the calls `grants`
+    /// allows. Keep a clone of `logs` to read them.
     #[must_use]
-    pub fn new(logs: Logs) -> Self {
+    pub fn new(logs: Logs, grants: Grants) -> Self {
         Self {
             logs,
+            grants,
             read_licence: ReadLicence::default(),
         }
+    }
+
+    /// The permissions these services allow.
+    #[must_use]
+    pub fn grants(&self) -> &Grants {
+        &self.grants
     }
 
     /// The handle these services read the node's licence rules from during an update. Give it
@@ -86,27 +95,38 @@ impl HostServices {
         request: Region,
     ) -> Result<HostResponse, PluginError> {
         if request.len == 0 {
-            return Ok(HostResponse::Error("the host call is empty".into()));
+            return Ok(refuse(
+                ErrorKind::Malformed,
+                "the host call is empty".into(),
+            ));
         }
         if let Err(error) = check_inside_memory(plugin, request) {
-            return Ok(HostResponse::Error(error.to_string()));
+            return Ok(refuse(ErrorKind::Malformed, error.to_string()));
         }
         if request.len > MAX_HOST_CALL_BYTES {
             plugin.call("free", &[request.ptr.into(), request.len.into()])?;
-            return Ok(HostResponse::Error(format!(
-                "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
-                request.len
-            )));
+            return Ok(refuse(
+                ErrorKind::TooLarge,
+                format!(
+                    "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
+                    request.len
+                ),
+            ));
         }
         let bytes = copy_out(plugin, request)?;
         Ok(match HostRequest::decode(&bytes) {
+            // Logging needs no permission.
             Ok(HostRequest::Log { level, message }) => {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
-            Err(error) => HostResponse::Error(format!("couldn't decode the host call: {error}")),
+            Err(error) => HostResponse::Error(error),
         })
     }
+}
+
+fn refuse(kind: ErrorKind, message: String) -> HostResponse {
+    HostResponse::Error(HostError { kind, message })
 }
 
 /// The licence rules of what a node has read, while its plugin updates (ADR 0016).

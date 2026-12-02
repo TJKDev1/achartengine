@@ -202,12 +202,38 @@ impl core::marker::Unpin for achart_abi::DecodeError
 impl core::marker::UnsafeUnpin for achart_abi::DecodeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::DecodeError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::DecodeError
+pub enum achart_abi::ErrorKind
+pub achart_abi::ErrorKind::Denied
+pub achart_abi::ErrorKind::Failed
+pub achart_abi::ErrorKind::Malformed
+pub achart_abi::ErrorKind::TooLarge
+pub achart_abi::ErrorKind::UnknownCall
+impl core::clone::Clone for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::ErrorKind
+impl core::cmp::PartialEq for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::ErrorKind
+impl core::marker::StructuralPartialEq for achart_abi::ErrorKind
+impl core::marker::Forget for achart_abi::ErrorKind
+impl core::marker::Freeze for achart_abi::ErrorKind
+impl core::marker::Move for achart_abi::ErrorKind
+impl core::marker::Send for achart_abi::ErrorKind
+impl core::marker::Sync for achart_abi::ErrorKind
+impl core::marker::Unpin for achart_abi::ErrorKind
+impl core::marker::UnsafeUnpin for achart_abi::ErrorKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ErrorKind
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
 impl<'a> achart_abi::HostRequest<'a>
-pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl<'a> core::clone::Clone for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::clone(&self) -> Self
@@ -229,7 +255,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostRequest<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::HostRequest<'a>
 pub enum achart_abi::HostResponse
 pub achart_abi::HostResponse::Done
-pub achart_abi::HostResponse::Error(alloc::string::String)
+pub achart_abi::HostResponse::Error(achart_abi::HostError)
 pub achart_abi::HostResponse::Pending
 pub achart_abi::HostResponse::Pending::id: u64
 impl achart_abi::HostResponse
@@ -392,7 +418,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
 pub struct achart_abi::CallResult
 pub achart_abi::CallResult::id: u64
-pub achart_abi::CallResult::outcome: core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub achart_abi::CallResult::outcome: core::result::Result<alloc::vec::Vec<u8>, achart_abi::HostError>
 impl core::clone::Clone for achart_abi::CallResult
 pub fn achart_abi::CallResult::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::CallResult
@@ -410,6 +436,29 @@ impl core::marker::Unpin for achart_abi::CallResult
 impl core::marker::UnsafeUnpin for achart_abi::CallResult
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::CallResult
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::CallResult
+pub struct achart_abi::HostError
+pub achart_abi::HostError::kind: achart_abi::ErrorKind
+pub achart_abi::HostError::message: alloc::string::String
+impl core::clone::Clone for achart_abi::HostError
+pub fn achart_abi::HostError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HostError
+impl core::cmp::PartialEq for achart_abi::HostError
+pub fn achart_abi::HostError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::HostError
+impl core::fmt::Debug for achart_abi::HostError
+pub fn achart_abi::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::HostError
+pub fn achart_abi::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::HostError
+impl core::marker::Forget for achart_abi::HostError
+impl core::marker::Freeze for achart_abi::HostError
+impl core::marker::Move for achart_abi::HostError
+impl core::marker::Send for achart_abi::HostError
+impl core::marker::Sync for achart_abi::HostError
+impl core::marker::Unpin for achart_abi::HostError
+impl core::marker::UnsafeUnpin for achart_abi::HostError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HostError
 pub struct achart_abi::Manifest
 pub achart_abi::Manifest::id: alloc::string::String
 pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>

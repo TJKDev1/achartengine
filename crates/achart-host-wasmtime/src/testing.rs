@@ -21,7 +21,7 @@ use achart_core::{
     Timestamp,
 };
 use achart_host::manifest::Role;
-use achart_host::{HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
+use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 /// The log [`plugin_node_with_logs`] writes to, and its lines.
 pub use achart_host::{LogLine, Logs};
 
@@ -149,16 +149,19 @@ pub fn plugin_node_with_logs(
             message: format!("`{}` isn't a compute plugin", manifest.id),
         });
     }
-    node_without_manifest(wasm, settings, fuel, logs)
+    // A test plugin gets every permission it asks for, as if the user approved them all.
+    let grants = Grants::new(&manifest, &manifest.permissions);
+    node_without_manifest(wasm, settings, fuel, logs, grants)
 }
 
-/// [`plugin_node`] without reading the manifest, for tests whose modules are written in the
-/// text format and so have none.
+/// [`plugin_node`] without reading the manifest, with the permissions in `grants`. Tests whose
+/// modules are written in the text format, and so have no manifest, call it directly.
 fn node_without_manifest(
     wasm: &[u8],
     settings: &[u8],
     fuel: u64,
     logs: Logs,
+    grants: Grants,
 ) -> Result<Box<dyn Node>, NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
@@ -167,7 +170,7 @@ fn node_without_manifest(
         memory_bytes: 64 << 20,
         deadline_ticks: None,
     };
-    let services = HostServices::new(logs);
+    let services = HostServices::new(logs, grants);
     let read_licence = services.read_licence();
     let plugin = runtime
         .instantiate(&module, limits, services)
