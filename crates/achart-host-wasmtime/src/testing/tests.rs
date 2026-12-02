@@ -9,7 +9,16 @@ use achart_indicators::Sma;
 use achart_host::manifest::{Manifest, Role};
 use achart_host::{Grants, HostServices, read_manifest};
 
-use crate::testing::{Logs, compare, node_without_manifest, plugin_node, workspace_dir};
+use crate::testing::{
+    Logs, TEST_STORAGE_QUOTA, compare, node_without_manifest, plugin_node, workspace_dir,
+};
+
+#[test]
+fn a_test_store_holds_1_mib() {
+    // The counter test plugin, in another package, is what stores into it, so cargo-mutants
+    // wouldn't run a test that notices a wrong quota.
+    assert_eq!(TEST_STORAGE_QUOTA, 1_048_576, "as its docs say");
+}
 
 /// Fuel for each request, far more than an SMA over a few bars needs.
 const FUEL: u64 = 10_000_000;
