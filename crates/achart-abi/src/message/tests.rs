@@ -1,8 +1,9 @@
 use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
-use crate::{CallResult, DecodeError};
+use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
 };
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -38,7 +39,10 @@ fn requests() -> [Request; 3] {
                 },
                 CallResult {
                     id: u64::MAX,
-                    outcome: Err("the host is offline".into()),
+                    outcome: Err(HostError {
+                        kind: ErrorKind::Failed,
+                        message: "the host is offline".into(),
+                    }),
                 },
             ],
         },
@@ -151,7 +155,10 @@ fn the_layout_is_fixed() {
             },
             CallResult {
                 id: 6,
-                outcome: Err("no".into()),
+                outcome: Err(HostError {
+                    kind: ErrorKind::TooLarge,
+                    message: "no".into(),
+                }),
             },
         ],
     };
@@ -160,7 +167,7 @@ fn the_layout_is_fixed() {
         [
             0x96, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90, // as before results
             0x92, 0x93, 5, 0, 0xc4, 1, 0xab, // a value
-            0x93, 6, 1, 0xa2, b'n', b'o', // a failure
+            0x94, 6, 1, 2, 0xa2, b'n', b'o', // a failure, too large
         ]
     );
     let error = Response::Error("no".into());
@@ -309,4 +316,40 @@ fn a_call_result_with_an_unknown_outcome_is_refused() {
             at: outcome,
         })
     );
+}
+
+#[test]
+fn a_call_result_with_the_other_outcomes_fields_is_refused() {
+    let update = |outcome| Request::Update {
+        now: Timestamp(0),
+        starting_over: false,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: vec![CallResult { id: 3, outcome }],
+    };
+    let value = update(Ok(Vec::new())).encode().unwrap();
+    let failure = update(Err(HostError {
+        kind: ErrorKind::Denied,
+        message: String::new(),
+    }))
+    .encode()
+    .unwrap();
+    // A value is `[3, 0, bin]` and a failure `[3, 1, kind, str]`, each the end of the bytes.
+    let value_at = value.len() - 5;
+    let failure_at = failure.len() - 5;
+    assert_eq!(value[value_at..], [0x93, 3, 0, 0xc4, 0], "a value");
+    assert_eq!(failure[failure_at..], [0x94, 3, 1, 0, 0xa0], "a failure");
+    let mut cases = [(value, value_at), (failure, failure_at)];
+    for (bytes, at) in &mut cases {
+        // Swap the outcomes, keeping each one's field count.
+        bytes[*at + 2] ^= 1;
+        assert_eq!(
+            Request::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: "a call result: [id, 0, value] or [id, 1, kind, message]",
+                at: *at,
+            }),
+            "{bytes:x?}"
+        );
+    }
 }

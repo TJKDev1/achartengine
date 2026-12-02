@@ -31,9 +31,34 @@ impl core::marker::Unpin for achart_host::PluginError
 impl core::marker::UnsafeUnpin for achart_host::PluginError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
+pub struct achart_host::Grants
+impl achart_host::Grants
+pub fn achart_host::Grants::allows(&self, &achart_abi::manifest::Permission) -> bool
+pub fn achart_host::Grants::new(&achart_abi::manifest::Manifest, &[achart_abi::manifest::Permission]) -> Self
+pub fn achart_host::Grants::permissions(&self) -> &[achart_abi::manifest::Permission]
+impl core::clone::Clone for achart_host::Grants
+pub fn achart_host::Grants::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Grants
+impl core::cmp::PartialEq for achart_host::Grants
+pub fn achart_host::Grants::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::Grants
+pub fn achart_host::Grants::default() -> Self
+impl core::fmt::Debug for achart_host::Grants
+pub fn achart_host::Grants::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Grants
+impl core::marker::Forget for achart_host::Grants
+impl core::marker::Freeze for achart_host::Grants
+impl core::marker::Move for achart_host::Grants
+impl core::marker::Send for achart_host::Grants
+impl core::marker::Sync for achart_host::Grants
+impl core::marker::Unpin for achart_host::Grants
+impl core::marker::UnsafeUnpin for achart_host::Grants
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Grants
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
 pub struct achart_host::HostServices
 impl achart_host::HostServices
-pub fn achart_host::HostServices::new(achart_host::Logs) -> Self
+pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
+pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::read_licence(&self) -> achart_host::ReadLicence
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>

@@ -1,10 +1,19 @@
-use achart_abi::{HostRequest, HostResponse, LogLevel};
+use achart_abi::manifest::{Manifest, Permission, Role};
+use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{Licence, LicenceRule};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
+use crate::{Grants, Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
+
+fn refused(kind: ErrorKind, message: &str) -> HostResponse {
+    HostResponse::Error(HostError {
+        kind,
+        message: message.into(),
+    })
+}
 
 /// A plugin whose host calls `HostServices` answers, and the log they write to.
 fn plugin(fuel: u64) -> (TestPlugin<HostServices>, Logs) {
@@ -15,7 +24,11 @@ fn plugin(fuel: u64) -> (TestPlugin<HostServices>, Logs) {
         deadline_ticks: None,
     };
     let plugin = TestRuntime
-        .instantiate(&(), limits, HostServices::new(logs.clone()))
+        .instantiate(
+            &(),
+            limits,
+            HostServices::new(logs.clone(), Grants::default()),
+        )
         .unwrap();
     (plugin, logs)
 }
@@ -80,16 +93,31 @@ fn a_log_line_reaches_the_nodes_log() {
 #[test]
 fn a_call_that_doesnt_decode_gets_an_error() {
     let (mut plugin, logs) = plugin(100);
-    let answer = call(&mut plugin, &[0x93, 9, 0, 0xa0]);
     assert_eq!(
-        answer,
-        HostResponse::Error(
-            "couldn't decode the host call: expected a host call: tag 0, with its fields at byte 0"
-                .into()
+        call(&mut plugin, &[0x93, 9, 0, 0xa0]),
+        refused(ErrorKind::UnknownCall, "there's no host call with tag 9"),
+        "an unknown kind of call is refused as unknown"
+    );
+    assert_eq!(
+        call(&mut plugin, &[0x93, 0, 9, 0xa0]),
+        refused(
+            ErrorKind::Malformed,
+            "couldn't decode the host call: expected a log level: 0 to 4 at byte 2"
         ),
-        "an unknown kind of call is refused"
+        "a known call that doesn't decode is malformed"
     );
     assert!(logs.take().is_empty(), "nothing was logged");
+}
+
+#[test]
+fn logging_needs_no_permission() {
+    // `plugin` grants nothing.
+    let (mut plugin, logs) = plugin(100);
+    assert_eq!(
+        call(&mut plugin, &log(LogLevel::Info, "hi")),
+        HostResponse::Done
+    );
+    assert_eq!(logs.take().len(), 1);
 }
 
 #[test]
@@ -115,7 +143,7 @@ fn a_call_outside_plugin_memory_gets_an_error_and_isnt_freed() {
         let (mut plugin, _logs) = plugin(100);
         assert_eq!(
             ask(&mut plugin, region),
-            Ok(HostResponse::Error(message.into())),
+            Ok(refused(ErrorKind::Malformed, message)),
             "the host doesn't read past the plugin's memory: {region:?}"
         );
         assert_eq!(
@@ -133,7 +161,7 @@ fn an_empty_call_gets_an_error_and_isnt_freed() {
         let region = Region { ptr, len: 0 };
         assert_eq!(
             ask(&mut plugin, region),
-            Ok(HostResponse::Error("the host call is empty".into())),
+            Ok(refused(ErrorKind::Malformed, "the host call is empty")),
             "nothing to decode at {ptr}"
         );
         assert_eq!(
@@ -153,8 +181,9 @@ fn a_call_past_the_size_limit_is_freed_unread() {
     };
     assert_eq!(
         ask(&mut plugin, region),
-        Ok(HostResponse::Error(
-            "the host call is 65537 bytes, past the limit of 65536".into()
+        Ok(refused(
+            ErrorKind::TooLarge,
+            "the host call is 65537 bytes, past the limit of 65536"
         )),
         "the call is too long"
     );
@@ -175,7 +204,11 @@ fn a_call_at_the_size_limit_is_read() {
         len: MAX_HOST_CALL_BYTES,
     };
     // The plugin's memory is all zeros, which isn't a host call.
-    let Ok(HostResponse::Error(message)) = ask(&mut plugin, region) else {
+    let Ok(HostResponse::Error(HostError {
+        kind: ErrorKind::Malformed,
+        message,
+    })) = ask(&mut plugin, region)
+    else {
         panic!("zeros don't decode");
     };
     assert!(
@@ -313,7 +346,7 @@ fn control_and_bidi_characters_are_replaced() {
 
 #[test]
 fn the_services_and_the_node_share_one_read_licence() {
-    let services = HostServices::new(Logs::new());
+    let services = HostServices::new(Logs::new(), Grants::default());
     let given_to_the_node = services.read_licence();
     assert_eq!(services.read_licence().get(), None, "outside an update");
     let licence = Licence {
@@ -322,4 +355,18 @@ fn the_services_and_the_node_share_one_read_licence() {
     };
     given_to_the_node.set(Some(licence));
     assert_eq!(services.read_licence().get(), Some(licence));
+}
+
+#[test]
+fn the_services_keep_their_grants() {
+    let manifest = Manifest {
+        id: "test.storage".into(),
+        version: "1.0.0".into(),
+        roles: vec![Role::Compute],
+        permissions: vec![Permission::Storage],
+    };
+    let grants = Grants::new(&manifest, &[Permission::Storage]);
+    let services = HostServices::new(Logs::new(), grants.clone());
+    assert_eq!(services.grants(), &grants);
+    assert!(services.grants().allows(&Permission::Storage));
 }

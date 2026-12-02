@@ -12,7 +12,7 @@ use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 6;
+pub const ABI_VERSION: u32 = 7;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;

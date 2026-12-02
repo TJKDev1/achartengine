@@ -1,5 +1,5 @@
-use super::{HostRequest, HostResponse, LogLevel};
-use crate::DecodeError;
+use super::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 fn requests() -> Vec<HostRequest<'static>> {
@@ -16,13 +16,26 @@ fn requests() -> Vec<HostRequest<'static>> {
         .collect()
 }
 
-fn responses() -> [HostResponse; 4] {
+fn error(kind: ErrorKind, message: &str) -> HostError {
+    HostError {
+        kind,
+        message: message.into(),
+    }
+}
+
+fn responses() -> Vec<HostResponse> {
     [
         HostResponse::Done,
         HostResponse::Pending { id: 0 },
         HostResponse::Pending { id: u64::MAX },
-        HostResponse::Error("unknown host call".into()),
     ]
+    .into_iter()
+    .chain(
+        ErrorKind::ALL
+            .into_iter()
+            .map(|kind| HostResponse::Error(error(kind, "unknown host call"))),
+    )
+    .collect()
 }
 
 #[test]
@@ -48,6 +61,15 @@ fn the_layout_is_fixed() {
         bytes[2]
     });
     assert_eq!(levels, [0, 1, 2, 3, 4], "levels count up from error");
+    let kinds = ErrorKind::ALL.map(|kind| {
+        let bytes = HostResponse::Error(error(kind, "")).encode().unwrap();
+        bytes[2]
+    });
+    assert_eq!(
+        kinds,
+        [0, 1, 2, 3, 4],
+        "denied, unknown call, too large, malformed, failed"
+    );
     let log = HostRequest::Log {
         level: LogLevel::Warn,
         message: "hi",
@@ -61,8 +83,8 @@ fn the_layout_is_fixed() {
         (HostResponse::Done, &[0x91, 0][..]),
         (HostResponse::Pending { id: 9 }, &[0x92, 1, 9]),
         (
-            HostResponse::Error("no".into()),
-            &[0x92, 2, 0xa2, b'n', b'o'],
+            HostResponse::Error(error(ErrorKind::Denied, "no")),
+            &[0x93, 2, 0, 0xa2, b'n', b'o'],
         ),
     ];
     for (answer, bytes) in answers {
@@ -71,32 +93,52 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
-fn unknown_calls_and_answers_are_refused() {
-    let expected_request = "a host call: tag 0, with its fields";
-    for bytes in [
-        &[0x93, 1, 0, 0xa0][..], // tag 1
-        &[0x92, 0, 0],           // a log of 2 fields
-        &[0x94, 0, 0, 0xa0, 0],  // a log of 4 fields
+fn an_unknown_call_is_refused_as_unknown() {
+    for (bytes, tag) in [
+        (&[0x93, 1, 0, 0xa0][..], 1), // tag 1, with a log's fields
+        (&[0x91, 0x7f], 127),         // tag 127, alone
     ] {
-        assert!(
-            matches!(
-                HostRequest::decode(bytes),
-                Err(DecodeError::Malformed { expected, at: 0 }) if expected == expected_request
-            ),
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::UnknownCall,
+                &alloc::format!("there's no host call with tag {tag}")
+            )),
             "{bytes:x?}"
         );
     }
-    let expected_response = "a host call's answer: tag 0 to 2, with its fields";
+}
+
+#[test]
+fn a_known_call_with_the_wrong_fields_is_malformed() {
+    let expected =
+        "couldn't decode the host call: expected a log host call: an array of 3 at byte 0";
     for bytes in [
-        &[0x91, 3][..], // tag 3
-        &[0x92, 0, 0],  // done with a field
-        &[0x91, 1],     // pending without an id
-        &[0x91, 2],     // an error without a message
+        &[0x92, 0, 0][..],      // a log of 2 fields
+        &[0x94, 0, 0, 0xa0, 0], // a log of 4 fields
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(ErrorKind::Malformed, expected)),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_answer_is_refused() {
+    let expected = "a host call's answer: tag 0 to 2, with its fields";
+    for bytes in [
+        &[0x91, 3][..],         // tag 3
+        &[0x92, 0, 0],          // done with a field
+        &[0x91, 1],             // pending without an id
+        &[0x92, 2, 0xa0],       // an error without a kind, as ABI version 6 wrote it
+        &[0x94, 2, 0, 0xa0, 0], // an error with a field too many
     ] {
         assert!(
             matches!(
                 HostResponse::decode(bytes),
-                Err(DecodeError::Malformed { expected, at: 0 }) if expected == expected_response
+                Err(crate::DecodeError::Malformed { expected: found, at: 0 }) if found == expected
             ),
             "{bytes:x?}"
         );
@@ -104,13 +146,24 @@ fn unknown_calls_and_answers_are_refused() {
 }
 
 #[test]
+fn an_unknown_error_kind_is_refused_where_it_is() {
+    assert_eq!(
+        HostResponse::decode(&[0x93, 2, 5, 0xa0]),
+        Err(crate::DecodeError::Malformed {
+            expected: "an error kind: 0 to 4",
+            at: 2,
+        })
+    );
+}
+
+#[test]
 fn an_unknown_level_is_refused_where_it_is() {
     assert_eq!(
         HostRequest::decode(&[0x93, 0, 5, 0xa0]),
-        Err(DecodeError::Malformed {
-            expected: "a log level: 0 to 4",
-            at: 2,
-        })
+        Err(error(
+            ErrorKind::Malformed,
+            "couldn't decode the host call: expected a log level: 0 to 4 at byte 2"
+        ))
     );
 }
 
@@ -118,12 +171,15 @@ fn an_unknown_level_is_refused_where_it_is() {
 fn bytes_after_a_call_or_an_answer_are_refused() {
     assert_eq!(
         HostRequest::decode(&[0x93, 0, 0, 0xa0, 0]),
-        Err(DecodeError::TrailingBytes { at: 4 }),
+        Err(error(
+            ErrorKind::Malformed,
+            "couldn't decode the host call: the message is complete at byte 4, but more bytes follow"
+        )),
         "a log line"
     );
     assert_eq!(
         HostResponse::decode(&[0x91, 0, 0]),
-        Err(DecodeError::TrailingBytes { at: 2 }),
+        Err(crate::DecodeError::TrailingBytes { at: 2 }),
         "done"
     );
 }
@@ -148,4 +204,10 @@ fn every_truncated_call_or_answer_is_an_error() {
             );
         }
     }
+}
+
+#[test]
+fn an_error_shows_its_message() {
+    let shown: String = alloc::format!("{}", error(ErrorKind::Failed, "the disk is full"));
+    assert_eq!(shown, "the disk is full");
 }
