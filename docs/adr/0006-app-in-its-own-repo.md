@@ -1,6 +1,6 @@
 # 0006: Build the full app in its own private repo
 
-- Status: accepted
+- Status: superseded by [0023](0023-open-app-and-desktop-host.md)
 - Date: 2026-11-29
 - Issue: none
 

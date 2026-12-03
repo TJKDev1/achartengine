@@ -1,6 +1,6 @@
 # AChartEngine: notes for Claude
 
-A Rust charting engine with a headless core, sandboxed WASM plugins and a native reference app.
+A Rust charting engine with a headless core, sandboxed WASM plugins and a native desktop host.
 **[docs/DESIGN.md](docs/DESIGN.md) is the source of truth.** Read the relevant section before
 changing architecture, and update it (or add an ADR in `docs/adr/`) when a decision changes.
 
