@@ -18,9 +18,9 @@ use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::socket::check_connect;
 use crate::{
-    Completion, Grants, HostCall, HttpRequest, MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin,
-    PluginError, Region, SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall,
-    copy_in, copy_out,
+    Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
+    NetBackend, NodeLink, Plugin, PluginError, Region, SocketEvents, SocketId, SocketRequest,
+    StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -77,14 +77,22 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// isn't an HTTP token or is offered twice (Malformed). They refuse a send
 /// ([`HostRequest::Send`]) if:
 ///
-/// - no connect call has the id, or the plugin closed it (Malformed).
-/// - the connection hasn't opened, so the plugin can't have read its Opened event (Malformed).
-/// - its stream has ended, which can happen before the plugin reads the end (Failed).
+/// - no connection with the id is open: the plugin never opened it, closed it, or has read
+///   its end (Malformed).
 /// - the node's read licence forbids redistribution, as for a request (Denied).
+/// - the node hasn't taken the connection's Opened event in an update yet (Malformed). Sends
+///   follow what the node has seen, so they don't depend on when the backend reported.
+/// - its stream has ended, which can happen before the plugin reads the end (Failed).
+///
+/// A node may hold [`MAX_SOCKETS_PER_NODE`] connections open, and a connect past that is
+/// refused (Too large).
 ///
 /// Forgetting a connect call closes its connection, and the services close each connection
 /// still open when they're dropped, so a node that's removed or restarted leaves none open
-/// (ADR 0024).
+/// (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
+/// finds it borrowed reaches the backend only when it next reports on that socket.
+///
+/// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
 /// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
 #[derive(Debug)]
@@ -95,7 +103,8 @@ pub struct HostServices {
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
     /// The connections the plugin opened and hasn't closed, by the id of their connect call.
-    /// A connection whose stream has ended stays until the plugin closes it or sends on it.
+    /// One whose stream has ended stays until the node has taken its last events and the
+    /// plugin connects again, so a send before then is refused as Failed, not Malformed.
     sockets: BTreeMap<u64, SocketId>,
     /// The id of the next pending call.
     next_id: u64,
@@ -362,10 +371,21 @@ impl HostServices {
     /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
     /// answers Pending.
     fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
-        let id = self.next_id;
         let inbox = self.link.inbox().clone();
+        // A connection whose last events the node has taken is gone, so it doesn't count.
+        self.sockets.retain(|&id, _| inbox.knows_stream(id));
+        if self.sockets.len() >= MAX_SOCKETS_PER_NODE {
+            return refuse(
+                ErrorKind::TooLarge,
+                format!(
+                    "the node already holds {MAX_SOCKETS_PER_NODE} connections, the most it may"
+                ),
+            );
+        }
+        let id = self.next_id;
+        let offered = request.protocols.clone();
         match self.net_backend(|backend, plugin| {
-            backend.connect(plugin, request, SocketEvents::new(id, inbox))
+            backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
         }) {
             Ok(socket) => {
                 self.next_id += 1;
@@ -378,13 +398,16 @@ impl HostServices {
 
     /// Sends `message` on connection `id`, or says why the host refuses to.
     fn send(&mut self, id: u64, message: SocketMessage<'_>) -> Result<(), HostError> {
-        let refusal = |kind, message| Err(HostError { kind, message });
-        let Some(&socket) = self.sockets.get(&id) else {
-            return refusal(
-                ErrorKind::Malformed,
-                format!("no connection {id} is open: the plugin never opened it, or closed it"),
-            );
+        let refusal = |kind, text| {
+            Err(HostError {
+                kind,
+                message: text,
+            })
         };
+        let Some(&socket) = self.sockets.get(&id) else {
+            return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
+        };
+        // Before the connection's state, so a node that may not send learns nothing more.
         self.check_redistribution()?;
         match self.link.inbox().stream_state(id) {
             StreamState::Open => self.net_backend(|backend, _plugin| backend.send(socket, message)),

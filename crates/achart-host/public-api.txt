@@ -492,6 +492,7 @@ pub const achart_host::MAX_HOST_CALL_BYTES: u32
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize
+pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize

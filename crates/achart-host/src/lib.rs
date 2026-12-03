@@ -54,7 +54,7 @@ pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
 };
 pub use socket::{
-    MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents, SocketId, SocketRequest,
-    StreamEnded,
+    MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
+    SocketId, SocketRequest, StreamEnded,
 };
 pub use storage::{Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, StorageBackend, StorageCall};

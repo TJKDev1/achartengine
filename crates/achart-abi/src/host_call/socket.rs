@@ -18,6 +18,10 @@ pub enum SocketMessage<'a> {
     Binary(&'a [u8]),
 }
 
+// What a decoder expects of a message's text or bytes, in a send call or an event.
+const EXPECTED_TEXT: &str = "a text message: a str";
+const EXPECTED_BINARY: &str = "a binary message: a bin";
+
 // The tags of a `SocketMessage`.
 const TEXT_MESSAGE: u64 = 0;
 const BINARY_MESSAGE: u64 = 1;
@@ -63,10 +67,8 @@ pub(crate) fn read_message<'a>(reader: &mut Reader<'a>) -> Result<SocketMessage<
     reader.fields(2, EXPECTED)?;
     let at = reader.at();
     match reader.uint(EXPECTED)? {
-        TEXT_MESSAGE => Ok(SocketMessage::Text(reader.str("a text message: a str")?)),
-        BINARY_MESSAGE => Ok(SocketMessage::Binary(
-            reader.bin("a binary message: a bin")?,
-        )),
+        TEXT_MESSAGE => Ok(SocketMessage::Text(reader.str(EXPECTED_TEXT)?)),
+        BINARY_MESSAGE => Ok(SocketMessage::Binary(reader.bin(EXPECTED_BINARY)?)),
         _ => Err(DecodeError::Malformed {
             expected: EXPECTED,
             at,
@@ -166,8 +168,8 @@ impl CallValue for SocketEvent {
             (OPENED, 2) => Self::Opened {
                 protocol: reader.str("a subprotocol: a str")?.into(),
             },
-            (TEXT, 2) => Self::Text(reader.str("a text message: a str")?.into()),
-            (BINARY, 2) => Self::Binary(reader.bin("a binary message: a bin")?.to_vec()),
+            (TEXT, 2) => Self::Text(reader.str(EXPECTED_TEXT)?.into()),
+            (BINARY, 2) => Self::Binary(reader.bin(EXPECTED_BINARY)?.to_vec()),
             (CLOSED, 3) => Self::Closed {
                 code: read_code(&mut reader)?,
                 reason: reader.str("a close reason: a str")?.into(),

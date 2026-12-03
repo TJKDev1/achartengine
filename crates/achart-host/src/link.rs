@@ -54,11 +54,17 @@ impl NodeLink {
     }
 
     /// Removes and returns the results that arrived since the last call, oldest first.
+    ///
+    /// The node reads them all in its update, so each stream starts counting unread events
+    /// again, a stream that had ended is gone, and a stream whose Opened the node now has may
+    /// take sends.
     pub(crate) fn take_results(&self) -> Vec<CallResult> {
         let mut results = self.results.0.borrow_mut();
+        results.streams.retain(|_, stream| !stream.ended);
         for stream in results.streams.values_mut() {
             stream.unread_events = 0;
             stream.unread_bytes = 0;
+            stream.node_saw_opened = stream.opened;
         }
         results.arrived.drain(..).collect()
     }
@@ -78,14 +84,23 @@ struct Results {
     arrived: VecDeque<CallResult>,
     /// The calls that haven't finished, and whether the plugin still wants each one's result.
     unfinished: BTreeMap<u64, bool>,
-    /// The connections whose stream of events hasn't ended (ADR 0024).
+    /// The connections whose stream of events hasn't ended, and those whose last events wait
+    /// for the node (ADR 0024).
     streams: BTreeMap<u64, Stream>,
 }
 
-/// A connection's stream of events, while it lasts.
+/// A connection's stream of events.
 #[derive(Debug, Default)]
 struct Stream {
+    /// Whether the backend has reported Opened.
     opened: bool,
+    /// Whether the node has taken the Opened event, so it may send. Sends follow what the node
+    /// has seen rather than when the backend reported, so a plugin's sends don't depend on
+    /// timing it can't observe.
+    node_saw_opened: bool,
+    /// Whether the stream has ended. It stays until the node takes its last events, so they
+    /// still count against the node's limits.
+    ended: bool,
     /// The events waiting in `arrived`, and the bytes of their messages.
     unread_events: usize,
     unread_bytes: usize,
@@ -96,9 +111,9 @@ struct Stream {
 pub(crate) enum StreamState {
     /// Its stream has ended, or it never opened one.
     Ended,
-    /// It hasn't reported Opened yet.
+    /// The node hasn't taken its Opened event yet.
     Opening,
-    /// It has opened.
+    /// The node has taken its Opened event.
     Open,
 }
 
@@ -136,32 +151,35 @@ impl Inbox {
 
     /// Queues an event of connection `id` for the node, or a failure, which ends the stream.
     ///
-    /// The stream fails instead if the event takes it past [`MAX_UNREAD_SOCKET_EVENTS`] or
-    /// [`MAX_UNREAD_SOCKET_BYTES`], is a message before Opened, or is a second Opened.
+    /// The stream fails instead if the event is a message before Opened or a second Opened,
+    /// or if it takes the node's unread events past [`MAX_UNREAD_SOCKET_EVENTS`] or their
+    /// bytes past [`MAX_UNREAD_SOCKET_BYTES`], counted over all its connections.
     ///
     /// # Errors
     ///
-    /// [`StreamEnded`] if the stream has ended, before this event or because of it, unless the
-    /// event is Closed, which ends it as it should.
+    /// [`StreamEnded`] if the stream has ended, before this event or because it failed now.
+    /// Closed ends it too, as it should, and returns `Ok`.
     pub(crate) fn push_event(
         &self,
         id: u64,
         event: Result<SocketEvent, HostError>,
     ) -> Result<(), StreamEnded> {
         let mut results = self.0.borrow_mut();
-        let stream = results.streams.get_mut(&id).ok_or(StreamEnded)?;
-        let outcome = event.and_then(|event| admit(stream, &event).map(|()| event));
-        let ends = outcome.as_ref().map_or(true, SocketEvent::ends_stream);
-        let outcome = outcome.and_then(|event| {
-            event.encode().map_err(|_too_large| HostError {
-                kind: ErrorKind::TooLarge,
-                message: "the message is longer than 4 GiB".into(),
-            })
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&id)
+            .filter(|stream| !stream.ended)
+            .ok_or(StreamEnded)?;
+        let admitted = event.and_then(|event| {
+            check_order(stream, &event)?;
+            count_unread(stream, budget, &event)?;
+            Ok(event)
         });
+        let closes = admitted.as_ref().is_ok_and(SocketEvent::ends_stream);
+        let outcome = admitted.and_then(|event| encode_event(&event));
         let failed = outcome.is_err();
-        if ends {
-            results.streams.remove(&id);
-        }
+        stream.ended = failed || closes;
         results.arrived.push_back(CallResult { id, outcome });
         if failed { Err(StreamEnded) } else { Ok(()) }
     }
@@ -169,10 +187,22 @@ impl Inbox {
     /// Whether connection `id` may take a send now.
     pub(crate) fn stream_state(&self, id: u64) -> StreamState {
         match self.0.borrow().streams.get(&id) {
-            None => StreamState::Ended,
-            Some(Stream { opened: false, .. }) => StreamState::Opening,
-            Some(Stream { opened: true, .. }) => StreamState::Open,
+            None | Some(Stream { ended: true, .. }) => StreamState::Ended,
+            Some(Stream {
+                node_saw_opened: false,
+                ..
+            }) => StreamState::Opening,
+            Some(Stream {
+                node_saw_opened: true,
+                ..
+            }) => StreamState::Open,
         }
+    }
+
+    /// Whether the inbox still holds anything of connection `id`: an open stream, or events
+    /// the node hasn't taken.
+    pub(crate) fn knows_stream(&self, id: u64) -> bool {
+        self.0.borrow().streams.contains_key(&id)
     }
 
     /// Ends connection `id`'s stream and throws away the events that wait for the node.
@@ -180,47 +210,78 @@ impl Inbox {
     pub(crate) fn end_stream(&self, id: u64) -> bool {
         let mut results = self.0.borrow_mut();
         results.arrived.retain(|result| result.id != id);
-        results.streams.remove(&id).is_some()
+        results
+            .streams
+            .remove(&id)
+            .is_some_and(|stream| !stream.ended)
     }
 }
 
-/// Counts `event` against its stream's limits and checks that it comes in order, or says why
-/// the stream fails instead.
-fn admit(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError> {
-    let failed = |kind, message: &str| {
+/// How many more unread events, and bytes of messages, the node may hold over all its
+/// connections.
+fn unread_budget(streams: &BTreeMap<u64, Stream>) -> (usize, usize) {
+    let (events, bytes) = streams.values().fold((0, 0), |(events, bytes), stream| {
+        (events + stream.unread_events, bytes + stream.unread_bytes)
+    });
+    (
+        MAX_UNREAD_SOCKET_EVENTS.saturating_sub(events),
+        MAX_UNREAD_SOCKET_BYTES.saturating_sub(bytes),
+    )
+}
+
+/// Checks that `event` comes in order: Opened once and first, then messages. Marks the
+/// stream opened.
+fn check_order(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError> {
+    let out_of_order = |message: &str| {
         Err(HostError {
-            kind,
+            kind: ErrorKind::Failed,
             message: message.into(),
         })
     };
     match event {
         SocketEvent::Opened { .. } if stream.opened => {
-            return failed(ErrorKind::Failed, "the app opened the connection twice");
+            out_of_order("the app opened the connection twice")
         }
-        SocketEvent::Opened { .. } => stream.opened = true,
+        SocketEvent::Opened { .. } => {
+            stream.opened = true;
+            Ok(())
+        }
         SocketEvent::Text(_) | SocketEvent::Binary(_) if !stream.opened => {
-            return failed(
-                ErrorKind::Failed,
-                "the app reported a message before the connection opened",
-            );
+            out_of_order("the app reported a message before the connection opened")
         }
-        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::Closed { .. } => {}
+        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::Closed { .. } => Ok(()),
     }
-    // Closed ends the stream, so it frees what the stream held rather than adding to it.
+}
+
+/// Counts `event` as unread, or says why the stream fails: the node, with `budget` events and
+/// bytes left, has fallen behind. Closed is exempt, since it frees what the stream held.
+fn count_unread(
+    stream: &mut Stream,
+    (events_left, bytes_left): (usize, usize),
+    event: &SocketEvent,
+) -> Result<(), HostError> {
     if event.ends_stream() {
         return Ok(());
     }
-    stream.unread_events += 1;
-    stream.unread_bytes = stream.unread_bytes.saturating_add(event.message_bytes());
-    if stream.unread_events > MAX_UNREAD_SOCKET_EVENTS
-        || stream.unread_bytes > MAX_UNREAD_SOCKET_BYTES
-    {
-        return failed(
-            ErrorKind::TooLarge,
-            "the plugin fell behind: the connection's unread messages passed the host's limit",
-        );
+    let bytes = event.message_bytes();
+    if events_left == 0 || bytes > bytes_left {
+        return Err(HostError {
+            kind: ErrorKind::TooLarge,
+            message: "the plugin fell behind: its connections' unread messages passed the \
+                      host's limit"
+                .into(),
+        });
     }
+    stream.unread_events += 1;
+    stream.unread_bytes += bytes;
     Ok(())
+}
+
+fn encode_event(event: &SocketEvent) -> Result<Vec<u8>, HostError> {
+    event.encode().map_err(|_too_large| HostError {
+        kind: ErrorKind::TooLarge,
+        message: "the message is longer than 4 GiB".into(),
+    })
 }
 
 /// The licence rules of what a node has read, while its plugin updates (ADR 0016).

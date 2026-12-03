@@ -1,7 +1,7 @@
-//! HTTP requests a plugin sends through the host, behind the `net` permission (DESIGN §8,
-//! ADR 0022), and the [`NetBackend`] that also holds its WebSocket connections (ADR 0024).
-//! [`check_request`] holds every rule a request must pass, and
-//! [`HostServices`](crate::HostServices) lists them for the app.
+//! Network access for plugins, behind the `net` permission (DESIGN §8, ADR 0022, ADR 0024):
+//! the [`NetBackend`] the app implements, the checked [`Url`], and the checks every HTTP
+//! request and WebSocket connection passes, which [`HostServices`](crate::HostServices) lists
+//! for the app.
 
 use achart_abi::manifest::Permission;
 use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, SocketMessage};
@@ -59,13 +59,17 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 ///
 /// - **follow no redirects** in the handshake, and keep no cookies or credentials, as for
 ///   requests.
-/// - **fail the stream if the server chose a subprotocol the plugin didn't offer.**
 /// - **close the socket once a report returns [`StreamEnded`](crate::StreamEnded)**, or once
 ///   [`close`](Self::close) names it.
 /// - **keep its own limit on the messages it queues to send**, and fail the stream with
 ///   [`ErrorKind::TooLarge`] past it.
 ///
-/// The host has no clock, so pings, pongs and timeouts are the backend's.
+/// The host has no clock, so pings, pongs and timeouts are the backend's. The host fails a
+/// stream whose server chose a subprotocol the plugin didn't offer, so the backend needn't.
+///
+/// The app must not hold the backend borrowed while it removes or restarts nodes: the host
+/// then can't call [`close`](Self::close), and the backend learns that the stream ended only
+/// when it next reports on that socket.
 pub trait NetBackend {
     /// Sends `request` for the plugin with id `plugin`. Finish `done` with the response.
     fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>);
@@ -173,11 +177,25 @@ impl Scheme {
     }
 }
 
-/// The schemes an HTTP request may use, the secure one first.
-pub(crate) const HTTP_SCHEMES: [Scheme; 2] = [Scheme::Https, Scheme::Http];
+/// The two schemes a kind of call may use: one over TLS, and one that may only reach
+/// localhost.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SchemePair {
+    pub(crate) secure: Scheme,
+    pub(crate) plain: Scheme,
+}
 
-/// The schemes a WebSocket connection may use, the secure one first.
-pub(crate) const SOCKET_SCHEMES: [Scheme; 2] = [Scheme::Wss, Scheme::Ws];
+/// The schemes an HTTP request may use.
+pub(crate) const HTTP_SCHEMES: SchemePair = SchemePair {
+    secure: Scheme::Https,
+    plain: Scheme::Http,
+};
+
+/// The schemes a WebSocket connection may use.
+pub(crate) const SOCKET_SCHEMES: SchemePair = SchemePair {
+    secure: Scheme::Wss,
+    plain: Scheme::Ws,
+};
 
 impl Url {
     /// Its scheme.
@@ -225,17 +243,22 @@ impl Url {
     ///
     /// The reasons are strings rather than an error enum because they go straight into a
     /// [`HostError`]'s message, and the plugin acts on its kind alone.
-    pub(crate) fn parse(url: &str, schemes: [Scheme; 2]) -> Result<Self, String> {
+    pub(crate) fn parse(url: &str, schemes: SchemePair) -> Result<Self, String> {
         if let Some(c) = url.chars().find(|&c| !is_url_char(c)) {
             return Err(format!("a URL can't hold {c:?}"));
         }
-        let found = schemes.into_iter().find_map(|scheme| {
-            let rest = url.strip_prefix(scheme.name())?.strip_prefix("://")?;
-            Some((scheme, rest))
-        });
+        let found = [schemes.secure, schemes.plain]
+            .into_iter()
+            .find_map(|scheme| {
+                let rest = url.strip_prefix(scheme.name())?.strip_prefix("://")?;
+                Some((scheme, rest))
+            });
         let Some((scheme, rest)) = found else {
-            let [secure, plain] = schemes.map(Scheme::name);
-            return Err(format!("a URL must start with {secure}:// or {plain}://"));
+            return Err(format!(
+                "a URL must start with {}:// or {}://",
+                schemes.secure.name(),
+                schemes.plain.name()
+            ));
         };
         let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, target) = rest.split_at(authority_end);
@@ -436,17 +459,14 @@ pub(crate) fn check_request(
 
 /// The URL `url`, if it uses one of `schemes`, reads one way, and reaches a host `grants`
 /// allow, or why the host refuses it.
-pub(crate) fn check_url(
-    grants: &Grants,
-    url: &str,
-    schemes: [Scheme; 2],
-) -> Result<Url, HostError> {
+pub(crate) fn check_url(grants: &Grants, url: &str, schemes: SchemePair) -> Result<Url, HostError> {
     let url = Url::parse(url, schemes).map_err(malformed)?;
     if !url.scheme().is_secure() && !url.is_localhost() {
-        let [secure, plain] = schemes.map(Scheme::name);
         return Err(denied(format!(
-            "plain {plain} may only reach localhost, not {}; use {secure}",
-            url.host()
+            "plain {} may only reach localhost, not {}; use {}",
+            schemes.plain.name(),
+            url.host(),
+            schemes.secure.name()
         )));
     }
     let host = url.grant_name();

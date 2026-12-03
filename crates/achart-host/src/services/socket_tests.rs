@@ -10,7 +10,7 @@ use core::cell::RefCell;
 
 use super::net_tests::{PLUGIN, call, canned, net_grants, plugin_sending_to, plugin_with, refused};
 use super::{HostServices, Logs};
-use crate::{CannedNet, SentMessage};
+use crate::{CannedNet, MAX_SOCKETS_PER_NODE, NodeLink, SentMessage};
 
 const URL: &str = "wss://stream.example.com/trades";
 
@@ -29,10 +29,17 @@ fn send_text(id: u64, text: &str) -> HostRequest<'_> {
 }
 
 /// Reports that connection `n` of `backend` opened with subprotocol `v1`.
-fn open(backend: &Rc<RefCell<CannedNet>>, n: usize) {
+fn report_opened(backend: &Rc<RefCell<CannedNet>>, n: usize) {
     let mut backend = backend.borrow_mut();
     let events = backend.sockets()[n].events.as_mut().unwrap();
     events.opened("v1").unwrap();
+}
+
+/// Reports that connection `n` of `backend` opened, and has the node take the Opened event,
+/// as its next update does, so the plugin may send.
+fn open(backend: &Rc<RefCell<CannedNet>>, link: &NodeLink, n: usize) {
+    report_opened(backend, n);
+    link.take_results();
 }
 
 #[test]
@@ -107,7 +114,7 @@ fn a_connect_and_a_send_need_a_licence_that_allows_redistribution() {
         call(&mut plugin, &connect(URL)),
         HostResponse::Pending { id: 0 }
     );
-    open(&backend, 0);
+    open(&backend, &link, 0);
     let forbidden = refused(
         ErrorKind::Denied,
         "the node has read rows whose licence forbids sending them outside the app",
@@ -134,13 +141,19 @@ fn a_connect_and_a_send_need_a_licence_that_allows_redistribution() {
 #[test]
 fn a_send_reaches_the_backend_once_the_connection_opened() {
     let backend = canned();
-    let (mut plugin, _link) = plugin_sending_to(&["stream.example.com"], &backend);
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     call(&mut plugin, &connect(URL));
     assert_eq!(
         call(&mut plugin, &send_text(0, "early")),
         refused(ErrorKind::Malformed, "connection 0 hasn't opened yet")
     );
-    open(&backend, 0);
+    report_opened(&backend, 0);
+    assert_eq!(
+        call(&mut plugin, &send_text(0, "early")),
+        refused(ErrorKind::Malformed, "connection 0 hasn't opened yet"),
+        "the node hasn't taken Opened, so the plugin can't know"
+    );
+    link.take_results();
     assert_eq!(
         call(&mut plugin, &send_text(0, "subscribe")),
         HostResponse::Done
@@ -162,14 +175,11 @@ fn a_send_reaches_the_backend_once_the_connection_opened() {
 #[test]
 fn a_send_on_no_connection_or_an_ended_one_is_refused() {
     let backend = canned();
-    let (mut plugin, _link) = plugin_sending_to(&["stream.example.com"], &backend);
-    let none = refused(
-        ErrorKind::Malformed,
-        "no connection 0 is open: the plugin never opened it, or closed it",
-    );
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
+    let none = refused(ErrorKind::Malformed, "no connection 0 is open");
     assert_eq!(call(&mut plugin, &send_text(0, "a")), none);
     call(&mut plugin, &connect(URL));
-    open(&backend, 0);
+    open(&backend, &link, 0);
     let events = backend.borrow_mut().sockets()[0].events.take().unwrap();
     events.closed(1000, "");
     assert_eq!(
@@ -193,7 +203,7 @@ fn forgetting_a_connect_closes_it_and_drops_its_events() {
     let backend = canned();
     let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     call(&mut plugin, &connect(URL));
-    open(&backend, 0);
+    report_opened(&backend, 0);
     assert_eq!(
         call(&mut plugin, &HostRequest::Forget { id: 0 }),
         HostResponse::Done
@@ -213,11 +223,11 @@ fn forgetting_a_connect_closes_it_and_drops_its_events() {
 #[test]
 fn dropping_the_services_closes_their_open_connections() {
     let backend = canned();
-    let (mut plugin, _link) = plugin_sending_to(&["stream.example.com"], &backend);
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     for _ in 0..3 {
         call(&mut plugin, &connect(URL));
     }
-    open(&backend, 0);
+    open(&backend, &link, 0);
     let events = backend.borrow_mut().sockets()[2].events.take().unwrap();
     events.fail(achart_abi::HostError {
         kind: ErrorKind::Failed,
@@ -244,9 +254,9 @@ fn a_connect_fails_without_a_backend_or_while_the_app_holds_it() {
         refused(ErrorKind::Failed, "the app gives plugins no network")
     );
     let backend = canned();
-    let (mut plugin, _link) = plugin_sending_to(&["stream.example.com"], &backend);
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     call(&mut plugin, &connect(URL));
-    open(&backend, 0);
+    open(&backend, &link, 0);
     let held = backend.borrow_mut();
     assert_eq!(
         call(&mut plugin, &connect(URL)),
@@ -269,7 +279,7 @@ fn closing_while_the_app_holds_the_backend_ends_the_stream() {
     let backend = canned();
     let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     call(&mut plugin, &connect(URL));
-    open(&backend, 0);
+    open(&backend, &link, 0);
     let mut held = backend.borrow_mut();
     assert_eq!(
         call(&mut plugin, &HostRequest::Forget { id: 0 }),
@@ -284,4 +294,44 @@ fn closing_while_the_app_holds_the_backend_ends_the_stream() {
     assert!(!held.sockets()[0].closed, "close couldn't reach it");
     drop(held);
     assert!(!link.has_results());
+}
+
+#[test]
+fn a_node_holds_at_most_a_few_connections() {
+    let backend = canned();
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
+    for id in 0..MAX_SOCKETS_PER_NODE {
+        let id = u64::try_from(id).unwrap();
+        assert_eq!(
+            call(&mut plugin, &connect(URL)),
+            HostResponse::Pending { id }
+        );
+    }
+    let too_many = refused(
+        ErrorKind::TooLarge,
+        &alloc::format!(
+            "the node already holds {MAX_SOCKETS_PER_NODE} connections, the most it may"
+        ),
+    );
+    assert_eq!(call(&mut plugin, &connect(URL)), too_many);
+    let events = backend.borrow_mut().sockets()[0].events.take().unwrap();
+    events.closed(1000, "");
+    assert_eq!(
+        call(&mut plugin, &connect(URL)),
+        too_many,
+        "an ended connection counts until the node takes its last event"
+    );
+    link.take_results();
+    assert!(
+        matches!(
+            call(&mut plugin, &connect(URL)),
+            HostResponse::Pending { .. }
+        ),
+        "then its place is free"
+    );
+    assert_eq!(
+        call(&mut plugin, &send_text(0, "a")),
+        refused(ErrorKind::Malformed, "no connection 0 is open"),
+        "and it's gone"
+    );
 }

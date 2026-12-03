@@ -12,14 +12,21 @@ use crate::Grants;
 use crate::link::Inbox;
 use crate::net::{SOCKET_SCHEMES, Url, check_url, is_token_char, malformed};
 
-/// How many bytes of messages one connection may hold that its node hasn't read. 16 MiB
-/// matches [`MAX_HTTP_RESPONSE_BYTES`](crate::MAX_HTTP_RESPONSE_BYTES), so a plugin with `net`
-/// budgets the same memory for a feed as for a response.
+/// How many bytes of messages the host holds for a node between two of its updates, over all
+/// its connections. 16 MiB matches [`MAX_HTTP_RESPONSE_BYTES`](crate::MAX_HTTP_RESPONSE_BYTES),
+/// so a plugin with `net` budgets the same memory for its feeds as for a response.
 pub const MAX_UNREAD_SOCKET_BYTES: usize = 16 * 1024 * 1024;
 
-/// How many events one connection may hold that its node hasn't read. 10,000 is 10 seconds of
-/// a feed that sends 1,000 trades a second, ten times longer than an app takes to wake a node.
+/// How many events the host holds for a node between two of its updates, over all its
+/// connections. 10,000 is 10 seconds of a feed that sends 1,000 trades a second, while an app
+/// wakes a node whose results wait at its next frame, 16 ms later at 60 frames a second.
 pub const MAX_UNREAD_SOCKET_EVENTS: usize = 10_000;
+
+/// How many connections one node may hold open. A source usually needs one, since exchanges
+/// send many symbols on one connection, and 8 leaves room for separate market-data and
+/// account streams on a few exchanges. Each open socket holds a file descriptor and buffers in
+/// the app.
+pub const MAX_SOCKETS_PER_NODE: usize = 8;
 
 /// A WebSocket connection the host has checked, for a [`NetBackend`](crate::NetBackend) to
 /// open.
@@ -43,7 +50,8 @@ pub struct SocketId(pub u64);
 ///
 /// Report [`opened`](Self::opened) once, then each message the server sends, then end the
 /// stream with [`closed`](Self::closed) or [`fail`](Self::fail). The host fails the stream
-/// itself if the backend reports a message before the connection opened, or opens it twice.
+/// itself if the backend reports a message before the connection opened, opens it twice, or
+/// opens it with a subprotocol the plugin didn't offer.
 ///
 /// [`opened`](Self::opened) and [`message`](Self::message) return [`StreamEnded`] once the host
 /// has ended the stream: the plugin closed the connection, its node was removed, or it fell
@@ -53,8 +61,10 @@ pub struct SocketId(pub u64);
 /// plugin never waits on a connection the app forgot.
 pub struct SocketEvents {
     id: u64,
-    /// `None` once the stream has ended.
+    /// `None` once this has ended the stream, or a report found it ended.
     inbox: Option<Inbox>,
+    /// The subprotocols the plugin offered, one of which the server may choose.
+    offered: Vec<String>,
 }
 
 /// The host ended a connection's stream, so the backend should close the socket.
@@ -70,22 +80,32 @@ impl fmt::Display for StreamEnded {
 impl core::error::Error for StreamEnded {}
 
 impl SocketEvents {
-    /// The events of connect call `id`, which `inbox` expects from now on.
-    pub(crate) fn new(id: u64, inbox: Inbox) -> Self {
+    /// The events of connect call `id`, which offered `offered`, and which `inbox` expects
+    /// from now on.
+    pub(crate) fn new(id: u64, inbox: Inbox, offered: Vec<String>) -> Self {
         inbox.open_stream(id);
         Self {
             id,
             inbox: Some(inbox),
+            offered,
         }
     }
 
     /// Reports that the connection opened, with the subprotocol the server chose, `""` for
-    /// none. It must be one the plugin offered.
+    /// none. One the plugin didn't offer fails the stream.
     ///
     /// # Errors
     ///
-    /// [`StreamEnded`] if the host has ended the stream.
+    /// [`StreamEnded`] if the host has ended the stream, or this ended it.
     pub fn opened(&mut self, protocol: &str) -> Result<(), StreamEnded> {
+        if !protocol.is_empty() && !self.offered.iter().any(|offered| offered == protocol) {
+            return self.report(Err(HostError {
+                kind: ErrorKind::Failed,
+                message: alloc::format!(
+                    "the server chose the subprotocol {protocol:?}, which the plugin didn't offer"
+                ),
+            }));
+        }
         self.report(Ok(SocketEvent::Opened {
             protocol: protocol.into(),
         }))
@@ -111,6 +131,7 @@ impl SocketEvents {
             code,
             reason: reason.into(),
         }));
+        self.inbox = None;
     }
 
     /// Ends the stream with `error`: the connection couldn't open, or broke. Use
@@ -120,6 +141,8 @@ impl SocketEvents {
         let _ended = self.report(Err(error));
     }
 
+    /// Reports `event`, and forgets the inbox once the stream has ended, so `Drop` reports
+    /// nothing more.
     fn report(&mut self, event: Result<SocketEvent, HostError>) -> Result<(), StreamEnded> {
         let inbox = self.inbox.as_ref().ok_or(StreamEnded)?;
         let delivered = inbox.push_event(self.id, event);
@@ -144,6 +167,7 @@ impl fmt::Debug for SocketEvents {
         f.debug_struct("SocketEvents")
             .field("id", &self.id)
             .field("ended", &self.inbox.is_none())
+            .field("offered", &self.offered)
             .finish()
     }
 }

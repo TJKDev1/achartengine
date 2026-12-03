@@ -28,10 +28,11 @@ fn error(kind: ErrorKind, message: &str) -> HostError {
     }
 }
 
-/// The events of connect call 0, and the link they reach.
+/// The events of connect call 0, which offered `v1`, and the link they reach.
 fn events() -> (SocketEvents, NodeLink) {
     let link = NodeLink::default();
-    (SocketEvents::new(0, link.inbox().clone()), link)
+    let events = SocketEvents::new(0, link.inbox().clone(), vec![String::from("v1")]);
+    (events, link)
 }
 
 fn result(event: &SocketEvent) -> CallResult {
@@ -123,17 +124,28 @@ fn events_reach_the_node_in_order_until_the_stream_closes() {
     let inbox = link.inbox();
     assert_eq!(inbox.stream_state(0), StreamState::Opening);
     events.opened("v1").unwrap();
-    assert_eq!(inbox.stream_state(0), StreamState::Open);
     events.message(SocketMessage::Text("a")).unwrap();
-    events.message(SocketMessage::Binary(&[1])).unwrap();
+    assert_eq!(
+        inbox.stream_state(0),
+        StreamState::Opening,
+        "the node hasn't taken Opened yet"
+    );
     assert!(link.has_results());
-    events.closed(1001, "going away");
-    assert_eq!(inbox.stream_state(0), StreamState::Ended);
     assert_eq!(
         link.take_results(),
         [
             result(&opened()),
             result(&SocketEvent::Text(String::from("a"))),
+        ]
+    );
+    assert_eq!(inbox.stream_state(0), StreamState::Open);
+    events.message(SocketMessage::Binary(&[1])).unwrap();
+    events.closed(1001, "going away");
+    assert_eq!(inbox.stream_state(0), StreamState::Ended);
+    assert!(inbox.knows_stream(0), "its last events wait for the node");
+    assert_eq!(
+        link.take_results(),
+        [
             result(&SocketEvent::Binary(vec![1])),
             result(&SocketEvent::Closed {
                 code: 1001,
@@ -141,6 +153,7 @@ fn events_reach_the_node_in_order_until_the_stream_closes() {
             }),
         ]
     );
+    assert!(!inbox.knows_stream(0), "gone once the node took them");
 }
 
 #[test]
@@ -154,6 +167,31 @@ fn a_failure_ends_the_stream() {
             id: 0,
             outcome: Err(error(ErrorKind::Failed, "TLS failed")),
         }]
+    );
+}
+
+#[test]
+fn a_subprotocol_the_plugin_didnt_offer_fails_the_stream() {
+    let (mut unoffered, link) = events();
+    assert_eq!(unoffered.opened("v2"), Err(StreamEnded));
+    assert_eq!(
+        link.take_results(),
+        [CallResult {
+            id: 0,
+            outcome: Err(error(
+                ErrorKind::Failed,
+                r#"the server chose the subprotocol "v2", which the plugin didn't offer"#
+            )),
+        }]
+    );
+    let (mut events, link) = events();
+    events.opened("").unwrap();
+    assert_eq!(
+        link.take_results(),
+        [result(&SocketEvent::Opened {
+            protocol: String::new()
+        })],
+        "the server may choose none"
     );
 }
 
@@ -235,7 +273,7 @@ fn report_texts(events: &mut SocketEvents, count: usize, bytes: usize) -> Result
 fn a_node_that_falls_behind_loses_the_connection() {
     let too_large = Err(error(
         ErrorKind::TooLarge,
-        "the plugin fell behind: the connection's unread messages passed the host's limit",
+        "the plugin fell behind: its connections' unread messages passed the host's limit",
     ));
     let chunk = MAX_UNREAD_SOCKET_BYTES / 4;
     // Opened counts as an event, so the messages may take the rest.
@@ -281,6 +319,28 @@ fn reading_the_events_makes_room_for_more() {
 }
 
 #[test]
+fn a_nodes_connections_share_its_limits() {
+    let link = NodeLink::default();
+    let mut first = SocketEvents::new(0, link.inbox().clone(), Vec::new());
+    let mut second = SocketEvents::new(1, link.inbox().clone(), Vec::new());
+    first.opened("").unwrap();
+    second.opened("").unwrap();
+    let half = MAX_UNREAD_SOCKET_BYTES / 2;
+    report_texts(&mut first, 1, half).unwrap();
+    report_texts(&mut second, 1, half).unwrap();
+    first.closed(1000, "");
+    assert_eq!(
+        report_texts(&mut second, 1, 1),
+        Err(StreamEnded),
+        "a closed stream's unread messages still count until the node takes them"
+    );
+    link.take_results();
+    let mut third = SocketEvents::new(2, link.inbox().clone(), Vec::new());
+    third.opened("").unwrap();
+    report_texts(&mut third, 1, MAX_UNREAD_SOCKET_BYTES - 1).unwrap();
+}
+
+#[test]
 fn closing_past_the_limit_still_closes() {
     let (mut events, link) = events();
     events.opened("").unwrap();
@@ -301,5 +361,22 @@ fn stream_ended_says_what_to_do() {
     assert_eq!(
         StreamEnded.to_string(),
         "the host ended the connection's stream; close the socket"
+    );
+}
+
+#[test]
+fn the_events_show_their_call_and_whether_they_ended() {
+    let (mut events, _link) = events();
+    assert_eq!(
+        alloc::format!("{events:?}"),
+        r#"SocketEvents { id: 0, ended: false, offered: ["v1"] }"#
+    );
+    assert_eq!(
+        events.message(SocketMessage::Text("early")),
+        Err(StreamEnded)
+    );
+    assert_eq!(
+        alloc::format!("{events:?}"),
+        r#"SocketEvents { id: 0, ended: true, offered: ["v1"] }"#
     );
 }

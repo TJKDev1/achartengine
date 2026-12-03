@@ -33,7 +33,8 @@ What a plugin may set when it connects:
 2. **Headers too**, checked as an HTTP request's are. A browser backend would fail each connect
    that has any.
 
-What the host does when a plugin falls behind, and a connection's unread messages pass a limit:
+What the host does when a plugin falls behind, and its connections' unread messages pass a
+limit:
 
 1. **Close the connection** and fail its stream with Too large. The plugin decides whether to
    connect again and fetch what it missed.
@@ -69,17 +70,26 @@ results, closes the connection, and the plugin gets nothing more from it.
 **The checks.** A connect passes the checks of an HTTP request, with `wss` in place of `https`
 and `ws` allowed only to localhost. Its subprotocols must be HTTP tokens, none twice. The host
 refuses a connect, and each send, while the node's read licence forbids redistribution, since a
-message carries rows out as a request body does. It refuses a send with Malformed before the
-plugin could have seen Opened, and with Failed once the stream has ended, which can happen
-before the plugin reads the end.
+message carries rows out as a request body does. It refuses a send with Malformed until the
+node has taken the Opened event in an update, rather than as soon as the backend reports it,
+so a plugin's sends don't depend on timing it can't see. It refuses a send with Failed once
+the stream has ended, which can happen before the plugin reads the end. The host also fails a
+stream whose server chose a subprotocol the plugin didn't offer.
+
+A node may hold `MAX_SOCKETS_PER_NODE` (8) connections open, and a connect past that is
+refused with Too large. A source usually needs one, since exchanges send many symbols on one
+connection, and each open socket holds a file descriptor and buffers in the app.
 
 **Falling behind.** `MAX_UNREAD_SOCKET_BYTES` (16 MiB) and `MAX_UNREAD_SOCKET_EVENTS` (10,000)
-bound what one connection holds for the node until the node reads it. 16 MiB matches the
+bound what the host holds for a node between two of its updates, over all its connections, so
+an Update stays within them however many connections the node holds. 16 MiB matches the
 largest HTTP response, so a plugin with `net` budgets the same memory for either. 10,000 events
-is 10 seconds of a feed sending 1,000 trades a second, ten times longer than an app takes to
-wake a node. An event past either limit fails the stream with Too large, and the backend learns
-that the host ended it the next time it reports. Closed is exempt, since it frees what the
-stream held.
+is 10 seconds of a feed sending 1,000 trades a second, while an app wakes a node whose results
+wait at its next frame. An event past either limit fails its stream with Too large, and the
+backend learns that the host ended it the next time it reports. Closed is exempt, since it
+frees what the stream held. A stream's events count until the node takes them, even after the
+stream ended. Once an Update has brought them, they're in the plugin's memory, and the SDK
+asks the plugin to read them all in each update.
 
 **The backend.** `NetBackend` gets `connect`, `send` and `close`. `connect` gets a
 `SocketEvents` that the backend reports the events through, and returns a `SocketId` that
@@ -87,14 +97,16 @@ stream held.
 backend closes a socket the host ended. A `SocketEvents` dropped before an end fails the
 stream, as a dropped `Completion` fails its call, and the host fails a stream whose backend
 reports a message before Opened. The services close each open connection when they're
-dropped, so a node that's removed or restarted leaves none open. `CannedNet` keeps each
+dropped, so a node that's removed or restarted leaves none open. An app that holds the backend
+borrowed then keeps the socket open until the backend next reports on it, so an app must not
+hold it while it removes nodes. `CannedNet` keeps each
 connection as a `CannedSocket` whose events a test reports.
 
 `HttpUrl` becomes `Url`, since it now holds WebSocket URLs too, and `Scheme` gains `Ws` and
 `Wss`. A grant names the same host for HTTPS and WSS on port 443.
 
 **The SDK.** `achart_sdk::host::net::connect(url, protocols)` returns a `Connection`. The node
-keeps it, reads each event with `next` in its updates, and sends with `send_text` and
+keeps it, reads each event with `next_event` in its updates, and sends with `send_text` and
 `send_binary`. Dropping it closes the connection.
 
 The listener test plugin covers the path through wasm: it connects while it's built,

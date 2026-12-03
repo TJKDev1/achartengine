@@ -1,5 +1,5 @@
-//! HTTP requests through the host, which need the `net` permission for the URL's host
-//! (DESIGN §8, ADR 0022).
+//! HTTP requests and WebSocket connections through the host, which need the `net`
+//! permission for the URL's host (DESIGN §8, ADR 0022, ADR 0024).
 //!
 //! The host sends the request and returns the response with a later update, through the
 //! [`Token`] each function returns. A response with any status, 404 or 500 included, is an
@@ -69,9 +69,15 @@
 //!
 //! Each event reaches the node with a later update: first [`SocketEvent::Opened`], then each
 //! message, until [`SocketEvent::Closed`] or a failure ends the connection. Read them with
-//! [`Connection::next_event`] in each update. A node that leaves 10,000 events or 16 MiB of messages
-//! unread loses the connection with [`ErrorKind::TooLarge`]; connect again, and fetch what was
-//! missed over HTTP.
+//! [`Connection::next_event`] in each update. The plugin may send once its node has read
+//! [`SocketEvent::Opened`].
+//!
+//! The host holds at most 10,000 events, or 16 MiB of messages, for a node between two of its
+//! updates, over all its connections, and a connection whose event would pass that fails with
+//! [`ErrorKind::TooLarge`]: connect again, and fetch what was missed over HTTP. The events an
+//! update brings stay in the plugin's memory until it reads them, so read them all in each
+//! update. A node may hold 8 connections open, and a connect past that fails with
+//! [`ErrorKind::TooLarge`] too.
 //!
 //! A node that follows a trade feed:
 //!
@@ -170,13 +176,13 @@ pub fn connect(url: &str, protocols: &[&str]) -> Result<Connection, HostError> {
 }
 
 /// A WebSocket the plugin opened with [`connect`]. Keep it in the node and read its events with
-/// [`next`](Self::next_event) in each update. The host wakes the node when events arrive.
+/// [`next_event`](Self::next_event) in each update. The host wakes the node when events arrive.
 ///
 /// Dropping it closes the connection, and the events still on their way are thrown away.
 #[must_use = "the connection's events arrive through it, and dropping it closes it"]
 pub struct Connection {
     id: u64,
-    /// Whether [`next`](Self::next_event) has returned the connection's last event.
+    /// Whether [`next_event`](Self::next_event) has returned the connection's last event.
     ended: bool,
 }
 
@@ -200,7 +206,7 @@ impl Connection {
         Some(event)
     }
 
-    /// Whether [`next`](Self::next_event) has returned the connection's last event.
+    /// Whether [`next_event`](Self::next_event) has returned the connection's last event.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         self.ended

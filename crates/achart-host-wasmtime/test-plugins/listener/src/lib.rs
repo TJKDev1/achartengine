@@ -47,11 +47,11 @@ impl Node for Listener {
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let mut last_bytes = None;
         while let Some(event) = self.feed.next_event() {
-            match event.map_err(|error| failed(error.message))? {
+            match event.map_err(|error| node_error(error.message))? {
                 SocketEvent::Opened { .. } => {
                     self.feed
                         .send_text("subscribe")
-                        .map_err(|error| failed(error.message))?;
+                        .map_err(|error| node_error(error.message))?;
                 }
                 SocketEvent::Text(text) => {
                     self.messages += 1;
@@ -59,7 +59,7 @@ impl Node for Listener {
                 }
                 SocketEvent::Binary(_) => {}
                 SocketEvent::Closed { code, reason } => {
-                    return Err(failed(format!("closed with {code}: {reason}")));
+                    return Err(node_error(format!("closed with {code}: {reason}")));
                 }
             }
         }
@@ -67,7 +67,7 @@ impl Node for Listener {
             return Ok(vec![Vec::new()]);
         };
         let last_bytes = i64::try_from(last_bytes)
-            .map_err(|_too_long| failed("the message is longer than i64::MAX bytes".into()))?;
+            .map_err(|_too_long| node_error("the message is longer than i64::MAX bytes".into()))?;
         let row = Dataset::new(
             vec![
                 Column::new("time", ColumnValues::Timestamp(vec![context.now()])),
@@ -76,12 +76,12 @@ impl Node for Listener {
             ],
             Some("time"),
         )
-        .map_err(|error| failed(error.to_string()))?;
+        .map_err(|error| node_error(error.to_string()))?;
         Ok(vec![vec![Change::Reset(row)]])
     }
 }
 
-fn failed(message: String) -> NodeError {
+fn node_error(message: String) -> NodeError {
     NodeError { message }
 }
 

@@ -91,7 +91,10 @@ pub(crate) fn arrive(results: Vec<CallResult>) -> Result<(), String> {
     })
 }
 
-/// Whether `outcome` is the last a connection gets: a failure, or a Closed event.
+/// Whether `outcome` is the last a connection gets: a failure, or a Closed event. `arrive`
+/// must know before the plugin reads the event, to refuse a result that comes after it and to
+/// tell `stop_waiting` whether the host still holds the stream, so it decodes the event here
+/// and the connection decodes it again when it reads it.
 fn ends_stream(outcome: &Outcome) -> bool {
     outcome.as_ref().map_or(true, |bytes| {
         SocketEvent::decode(bytes).is_ok_and(|event| event.ends_stream())
