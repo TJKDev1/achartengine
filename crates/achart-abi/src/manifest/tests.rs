@@ -83,11 +83,11 @@ fn paper_orders_survive_a_round_trip() {
 #[test]
 fn the_layout_matches_adr_0012() {
     assert_eq!(
-        ABI_VERSION, 7,
-        "the expected bytes start with ABI version 7"
+        ABI_VERSION, 8,
+        "the expected bytes start with ABI version 8"
     );
-    // An array of 5, then ABI version 7
-    let mut expected = vec![0x95, 7];
+    // An array of 5, then ABI version 8
+    let mut expected = vec![0x95, 8];
     // A str of 10 bytes, the id
     expected.push(0xaa);
     expected.extend_from_slice(b"achart.sma");
@@ -148,6 +148,20 @@ fn check_finds_what_decode_would_refuse() {
             },
             "each kind of permission",
         ),
+        (
+            StaticManifest {
+                permissions: &[StaticPermission::Secrets(&["api-key", "API key"])],
+                ..SMA
+            },
+            "each secret's name",
+        ),
+        (
+            StaticManifest {
+                permissions: &[StaticPermission::Secrets(&[""])],
+                ..SMA
+            },
+            "each secret's name",
+        ),
     ];
     for (manifest, error) in cases {
         let Err(message) = manifest.check() else {
@@ -173,12 +187,12 @@ fn ids_are_short_lowercase_ascii() {
 
 #[test]
 fn decode_refuses_another_abi_version_before_reading_the_rest() {
-    // [6, then fields that ABI version 7 wouldn't accept]
+    // [6, then fields that ABI version 8 wouldn't accept]
     let bytes = [0x95, 6, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(6)));
-    // [8, then six fields where version 7 has four: an array of 7, not 5]
-    let bytes = [0x97, 8, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
-    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(8)));
+    // [9, then six fields where version 8 has four: an array of 7, not 5]
+    let bytes = [0x97, 9, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
+    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(9)));
 }
 
 /// The SMA's manifest with `roles` and `permissions` replaced by raw MessagePack.
@@ -221,12 +235,15 @@ fn decode_refuses_bad_roles() {
 #[test]
 fn decode_refuses_bad_permissions() {
     let permissions_at = encode(&SMA).len() - 1;
-    let cases: [(&[u8], usize); 5] = [
+    let cases: [(&[u8], usize); 7] = [
         (&[0x91, 0x91, 8], 1),          // an unknown kind
         (&[0x91, 0x91, 0], 1),          // net without its hosts
         (&[0x91, 0x92, 1, 0x90], 1),    // storage with a field
         (&[0x92, 0x91, 1, 0x91, 1], 3), // storage twice
         (&[0x91, 0x92, 3, 0xc0], 3),    // orders with nil for live
+        // secrets named "k" and "K", the second in upper case
+        (&[0x91, 0x92, 2, 0x92, 0xa1, b'k', 0xa1, b'K'], 6),
+        (&[0x91, 0x92, 2, 0x91, 0xa0], 4), // a secret with an empty name
     ];
     for (permissions, offset) in cases {
         assert_eq!(
@@ -254,7 +271,7 @@ fn decode_refuses_a_bad_id_or_version() {
 
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
-    assert_eq!(malformed_at(&[0x94, 7]), 0, "an array of 4");
+    assert_eq!(malformed_at(&[0x94, 8]), 0, "an array of 4");
     let mut six_fields = encode(&SMA);
     six_fields[0] = 0x96;
     six_fields.push(0xc0);
@@ -339,7 +356,7 @@ fn a_writer_too_short_for_its_message_still_counts_every_byte() {
 fn errors_say_what_went_wrong() {
     assert_eq!(
         ManifestError::AbiVersion(2).to_string(),
-        "the plugin was built for ABI version 2, but the host speaks 7"
+        "the plugin was built for ABI version 2, but the host speaks 8"
     );
     assert_eq!(
         ManifestError::Decode(DecodeError::TrailingBytes { at: 5 }).to_string(),

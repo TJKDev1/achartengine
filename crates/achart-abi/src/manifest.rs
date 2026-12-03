@@ -71,7 +71,8 @@ pub enum Permission {
     Net(Vec<String>),
     /// A private key-value store and file area.
     Storage,
-    /// Requests the host signs with these secrets, which the plugin never sees.
+    /// Requests the host signs or authenticates with these secrets, which the plugin never
+    /// sees (ADR 0026). Each name follows [`valid_id`]'s rule.
     Secrets(Vec<String>),
     /// Submitting orders to a broker node.
     Orders(Orders),
@@ -197,7 +198,7 @@ fn read_permission(reader: &mut Reader<'_>) -> Result<Permission, DecodeError> {
     Ok(match (tag, fields) {
         (NET, 2) => Permission::Net(read_strs(reader, "hosts: an array of strs")?),
         (STORAGE, 1) => Permission::Storage,
-        (SECRETS, 2) => Permission::Secrets(read_strs(reader, "secret names: an array of strs")?),
+        (SECRETS, 2) => Permission::Secrets(read_secret_names(reader)?),
         (ORDERS, 2) => Permission::Orders(read_orders(reader)?),
         (READ_GRAPH, 1) => Permission::ReadGraph,
         (NOTIFY, 1) => Permission::Notify,
@@ -212,6 +213,22 @@ fn read_orders(reader: &mut Reader<'_>) -> Result<Orders, DecodeError> {
     Ok(if live { Orders::Live } else { Orders::Paper })
 }
 
+/// Reads the names of a `secrets` permission, each of which must pass [`valid_id`].
+fn read_secret_names(reader: &mut Reader<'_>) -> Result<Vec<String>, DecodeError> {
+    const EXPECTED: &str = "a secret's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+    let len = reader.array("secret names: an array of strs")?;
+    let mut names = reader.vec_for(len);
+    for _ in 0..len {
+        let at = reader.at();
+        let name = reader.str(EXPECTED)?;
+        if !valid_id(name) {
+            return Err(malformed(EXPECTED, at));
+        }
+        names.push(name.into());
+    }
+    Ok(names)
+}
+
 fn read_strs(reader: &mut Reader<'_>, expected: &'static str) -> Result<Vec<String>, DecodeError> {
     let len = reader.array(expected)?;
     let mut strs = reader.vec_for(len);
@@ -219,6 +236,18 @@ fn read_strs(reader: &mut Reader<'_>, expected: &'static str) -> Result<Vec<Stri
         strs.push(reader.str(expected)?.into());
     }
     Ok(strs)
+}
+
+/// Whether each of `names` passes [`valid_id`].
+const fn all_valid_ids(names: &[&str]) -> bool {
+    let mut rest = names;
+    while let [name, tail @ ..] = rest {
+        if !valid_id(name) {
+            return false;
+        }
+        rest = tail;
+    }
+    true
 }
 
 /// Whether `id` is 1 to [`MAX_ID_LEN`] bytes of lowercase ASCII letters, digits, `.`, `-` and
@@ -349,6 +378,13 @@ impl StaticManifest {
         }
         let mut permissions = self.permissions;
         while let [permission, rest @ ..] = permissions {
+            if let StaticPermission::Secrets(names) = permission
+                && !all_valid_ids(names)
+            {
+                return Err(
+                    "each secret's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+                );
+            }
             let mut others = rest;
             while let [other, tail @ ..] = others {
                 if permission.tag() == other.tag() {

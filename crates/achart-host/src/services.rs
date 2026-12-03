@@ -2,7 +2,7 @@
 
 use achart_abi::manifest::Permission;
 use achart_abi::{
-    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SocketMessage,
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, SocketMessage,
 };
 use achart_core::LicenceRule;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -13,15 +13,16 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::event_stream::check_event_stream;
+use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::link::{Inbox, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
+use crate::secrets::{Keyring, Target};
 use crate::socket::check_connect;
 use crate::{
     Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
-    NetBackend, NodeLink, Plugin, PluginError, Region, ServerEvents, SocketEvents, SocketId,
-    SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
+    NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend, SentMessage, ServerEvents,
+    SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -95,6 +96,24 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// A node may hold [`MAX_SOCKETS_PER_NODE`] connections and event streams open, counted
 /// together, and a connect or event stream past that is refused (Too large).
 ///
+/// # Secrets
+///
+/// Each of those calls carries a list of [`SecretUse`]s, which put the user's tokens and
+/// signatures from the [`SecretBackend`] into it (ADR 0026). A request takes them in a header,
+/// a query parameter or its body, an event stream in a header or a query parameter, a connect in
+/// a query parameter, and a send in its message. After the call's own checks, the services
+/// refuse it if:
+///
+/// - the plugin's `secrets` grant doesn't name a secret it uses (Denied).
+/// - a secret's hosts don't include the call's host, named as a `net` grant names it. A send
+///   goes to its connection's host (Denied).
+/// - a use inserts a signing key, puts one in a message, or signs with a token (Denied).
+/// - a use's place is one the call doesn't have, a header's name fails the checks above, a
+///   query parameter's name isn't letters, digits, `-`, `.`, `_` and `~`, or a marker is empty,
+///   doesn't occur in the body or message exactly once, or overlaps another (Malformed).
+/// - the app gives plugins no secrets or has none by a name, a key in base64 doesn't decode, or
+///   a header's value would hold a control character (Failed).
+///
 /// Forgetting a connect or event stream call closes its connection, and the services close
 /// each one still open when they're dropped, so a node that's removed or restarted leaves none
 /// open (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
@@ -110,6 +129,7 @@ pub struct HostServices {
     link: NodeLink,
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
+    secrets: Option<Secrets>,
     /// The connections and event streams the plugin opened and hasn't closed, by the id of
     /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
     /// One whose stream has ended stays until the node has taken its last events, so a send
@@ -120,11 +140,13 @@ pub struct HostServices {
 }
 
 /// A connection or event stream the plugin opened.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Opened {
     /// The number the backend gave it.
     socket: SocketId,
     kind: SocketKind,
+    /// The host it reached, as a `net` grant names it, which a send's secrets must be set for.
+    host: String,
 }
 
 /// What a plugin opened, which decides whether it takes sends.
@@ -134,6 +156,15 @@ enum SocketKind {
     WebSocket,
     /// A stream of server-sent events, which takes none.
     EventStream,
+}
+
+/// The app's secret backend, which `Debug` shows nothing of.
+struct Secrets(Rc<dyn SecretBackend>);
+
+impl fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secrets")
+    }
 }
 
 /// A backend the app gave the services, and the plugin's id in it.
@@ -168,6 +199,7 @@ impl HostServices {
             link: NodeLink::new(journaled),
             storage: None,
             net: None,
+            secrets: None,
             sockets: BTreeMap::new(),
             next_id: 0,
         }
@@ -192,6 +224,14 @@ impl HostServices {
             backend,
             plugin: plugin.into(),
         });
+        self
+    }
+
+    /// The same services, taking the user's secrets from `backend`. One backend serves every
+    /// plugin, and each may use the secrets its grant names.
+    #[must_use]
+    pub fn with_secrets(mut self, backend: Rc<dyn SecretBackend>) -> Self {
+        self.secrets = Some(Secrets(backend));
         self
     }
 
@@ -236,58 +276,71 @@ impl HostServices {
             Err(refusal) => return Ok(HostResponse::Error(refusal)),
         };
         Ok(match HostRequest::decode(&bytes) {
+            Ok(call) => self.answer_call(&call),
+            Err(error) => HostResponse::Error(error),
+        })
+    }
+
+    /// The answer to `call`, which decoded.
+    fn answer_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
+        let secrets = call.secrets().unwrap_or_default();
+        match *call {
             // Logging and forgetting need no permission.
-            Ok(HostRequest::Log { level, message }) => {
+            HostRequest::Log { level, message } => {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
-            Ok(HostRequest::Forget { id }) => self.forget(id),
-            Ok(HostRequest::StorageGet { key }) => {
+            HostRequest::Forget { id } => self.forget(id),
+            HostRequest::StorageGet { key } => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Get {
                     key: key.into(),
                     done: Completion::new(id, inbox),
                 })
             }
-            Ok(HostRequest::StorageSet { key, value }) => {
+            HostRequest::StorageSet { key, value } => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Set {
                     key: key.into(),
                     value: value.into(),
                     done: Completion::new(id, inbox),
                 })
             }
-            Ok(HostRequest::StorageDelete { key }) => {
+            HostRequest::StorageDelete { key } => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Delete {
                     key: key.into(),
                     done: Completion::new(id, inbox),
                 })
             }
-            Ok(HostRequest::StorageKeys) => {
-                self.start_storage(None, |id, inbox| StorageCall::Keys {
-                    done: Completion::new(id, inbox),
-                })
-            }
-            Ok(HostRequest::Http {
+            HostRequest::StorageKeys => self.start_storage(None, |id, inbox| StorageCall::Keys {
+                done: Completion::new(id, inbox),
+            }),
+            HostRequest::Http {
                 method,
                 url,
-                headers,
+                ref headers,
                 body,
-            }) => self
-                .check_http(method, url, &headers, body)
+                ..
+            } => self
+                .check_http(method, url, headers, body)
+                .and_then(|request| self.add_secrets_to_request(request, secrets))
                 .map_or_else(HostResponse::Error, |request| self.start_http(request)),
-            Ok(HostRequest::Connect { url, protocols }) => self
-                .check_connect(url, &protocols)
+            HostRequest::Connect {
+                url, ref protocols, ..
+            } => self
+                .check_connect(url, protocols)
+                .and_then(|request| self.add_secrets_to_connect(request, secrets))
                 .map_or_else(HostResponse::Error, |request| self.start_connect(request)),
-            Ok(HostRequest::EventStream { url, headers }) => self
-                .check_event_stream(url, &headers)
+            HostRequest::EventStream {
+                url, ref headers, ..
+            } => self
+                .check_event_stream(url, headers)
+                .and_then(|request| self.add_secrets_to_event_stream(request, secrets))
                 .map_or_else(HostResponse::Error, |request| {
                     self.start_event_stream(request)
                 }),
-            Ok(HostRequest::Send { id, message }) => match self.send(id, message) {
-                Ok(()) => HostResponse::Done,
-                Err(refusal) => HostResponse::Error(refusal),
-            },
-            Err(error) => HostResponse::Error(error),
-        })
+            HostRequest::Send { id, message, .. } => self
+                .send(id, message, secrets)
+                .map_or_else(HostResponse::Error, |()| HostResponse::Done),
+        }
     }
 
     /// Throws away call `id`'s results, closing its connection if it opened one.
@@ -372,6 +425,102 @@ impl HostServices {
         }
     }
 
+    /// The secrets a plugin may use in its calls.
+    fn keyring(&self) -> Keyring<'_> {
+        Keyring {
+            grants: &self.grants,
+            backend: self.secrets.as_ref().map(|secrets| &*secrets.0),
+        }
+    }
+
+    /// `request` with `secrets` in its headers, query and body, or why the host refuses it.
+    fn add_secrets_to_request(
+        &self,
+        mut request: HttpRequest,
+        secrets: &[SecretUse<'_>],
+    ) -> Result<HttpRequest, HostError> {
+        let host = request.url.grant_name();
+        let takes_body = request.method.takes_body();
+        let HttpRequest {
+            url, headers, body, ..
+        } = &mut request;
+        let target = Target {
+            call: "an HTTP request",
+            url: Some(url),
+            headers: Some(headers),
+            body: takes_body.then_some(body),
+        };
+        self.keyring().fill(secrets, &host, target)?;
+        Ok(request)
+    }
+
+    /// `request` with `secrets` in its URL's query, or why the host refuses it.
+    fn add_secrets_to_connect(
+        &self,
+        mut request: SocketRequest,
+        secrets: &[SecretUse<'_>],
+    ) -> Result<SocketRequest, HostError> {
+        let host = request.url.grant_name();
+        let target = Target {
+            call: "a connect",
+            url: Some(&mut request.url),
+            headers: None,
+            body: None,
+        };
+        self.keyring().fill(secrets, &host, target)?;
+        Ok(request)
+    }
+
+    /// `request` with `secrets` in its headers and query, or why the host refuses it.
+    fn add_secrets_to_event_stream(
+        &self,
+        mut request: HttpRequest,
+        secrets: &[SecretUse<'_>],
+    ) -> Result<HttpRequest, HostError> {
+        let host = request.url.grant_name();
+        let target = Target {
+            call: "an event stream",
+            url: Some(&mut request.url),
+            headers: Some(&mut request.headers),
+            body: None,
+        };
+        self.keyring().fill(secrets, &host, target)?;
+        refuse_accept(request.headers.iter().map(|(name, _)| name.as_str()))?;
+        Ok(request)
+    }
+
+    /// `message` with `secrets` in place of its markers, for a connection to `host`, or why the
+    /// host refuses it.
+    fn add_secrets_to_message(
+        &self,
+        message: SocketMessage<'_>,
+        secrets: &[SecretUse<'_>],
+        host: &str,
+    ) -> Result<SentMessage, HostError> {
+        let mut body = match message {
+            SocketMessage::Text(text) => text.as_bytes().to_vec(),
+            SocketMessage::Binary(bytes) => bytes.to_vec(),
+        };
+        let target = Target {
+            call: "a send",
+            url: None,
+            headers: None,
+            body: Some(&mut body),
+        };
+        self.keyring().fill(secrets, host, target)?;
+        Ok(match message {
+            // A marker and a value are both UTF-8, so text stays UTF-8 when one replaces the
+            // other.
+            SocketMessage::Text(_) => {
+                SentMessage::Text(String::from_utf8(body).map_err(|_not_utf8| HostError {
+                    kind: ErrorKind::Failed,
+                    message: "the message with its secrets isn't UTF-8".into(),
+                })?)
+            }
+            SocketMessage::Binary(_) => SentMessage::Binary(body),
+        })
+    }
+
     /// Hands the backend a request [`check_http`](Self::check_http) allowed, and answers
     /// Pending.
     fn start_http(&mut self, request: HttpRequest) -> HostResponse {
@@ -400,7 +549,8 @@ impl HostServices {
     /// answers Pending.
     fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
         let offered = request.protocols.clone();
-        self.open(SocketKind::WebSocket, |backend, plugin, id, inbox| {
+        let host = request.url.grant_name();
+        self.open(SocketKind::WebSocket, host, |backend, plugin, id, inbox| {
             backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
         })
     }
@@ -420,18 +570,24 @@ impl HostServices {
     /// Hands the backend an event stream
     /// [`check_event_stream`](Self::check_event_stream) allowed, and answers Pending.
     fn start_event_stream(&mut self, request: HttpRequest) -> HostResponse {
-        self.open(SocketKind::EventStream, |backend, plugin, id, inbox| {
-            let events = ServerEvents::new(id, inbox, &request);
-            backend.open_event_stream(plugin, request, events)
-        })
+        let host = request.url.grant_name();
+        self.open(
+            SocketKind::EventStream,
+            host,
+            |backend, plugin, id, inbox| {
+                let events = ServerEvents::new(id, inbox, &request);
+                backend.open_event_stream(plugin, request, events)
+            },
+        )
     }
 
-    /// Opens a connection or event stream with `open`, which gets the backend, the plugin's
-    /// id, the call's id and the inbox its events go to, unless the node holds as many as it
-    /// may. Answers Pending.
+    /// Opens a connection or event stream to `host` with `open`, which gets the backend, the
+    /// plugin's id, the call's id and the inbox its events go to, unless the node holds as many
+    /// as it may. Answers Pending.
     fn open(
         &mut self,
         kind: SocketKind,
+        host: String,
         open: impl FnOnce(&mut dyn NetBackend, &str, u64, Inbox) -> SocketId,
     ) -> HostResponse {
         self.forget_finished_sockets();
@@ -449,15 +605,21 @@ impl HostServices {
         match self.net_backend(|backend, plugin| open(backend, plugin, id, inbox)) {
             Ok(socket) => {
                 self.next_id += 1;
-                self.sockets.insert(id, Opened { socket, kind });
+                self.sockets.insert(id, Opened { socket, kind, host });
                 HostResponse::Pending { id }
             }
             Err(refusal) => HostResponse::Error(refusal),
         }
     }
 
-    /// Sends `message` on connection `id`, or says why the host refuses to.
-    fn send(&mut self, id: u64, message: SocketMessage<'_>) -> Result<(), HostError> {
+    /// Sends `message` on connection `id`, with `secrets` in place of its markers, or says why
+    /// the host refuses to.
+    fn send(
+        &mut self,
+        id: u64,
+        message: SocketMessage<'_>,
+        secrets: &[SecretUse<'_>],
+    ) -> Result<(), HostError> {
         self.forget_finished_sockets();
         let refusal = |kind, text| {
             Err(HostError {
@@ -465,7 +627,7 @@ impl HostServices {
                 message: text,
             })
         };
-        let Some(&opened) = self.sockets.get(&id) else {
+        let Some(opened) = self.sockets.get(&id).cloned() else {
             return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
         };
         if opened.kind == SocketKind::EventStream {
@@ -478,7 +640,10 @@ impl HostServices {
         self.check_redistribution()?;
         match self.link.inbox().stream_state(id) {
             StreamState::Open => {
-                self.net_backend(|backend, _plugin| backend.send(opened.socket, message))
+                let message = self.add_secrets_to_message(message, secrets, &opened.host)?;
+                self.net_backend(|backend, _plugin| {
+                    backend.send(opened.socket, message.as_socket_message());
+                })
             }
             StreamState::Opening => refusal(
                 ErrorKind::Malformed,
@@ -707,3 +872,6 @@ mod socket_tests;
 
 #[cfg(test)]
 mod event_stream_tests;
+
+#[cfg(test)]
+mod secrets_tests;

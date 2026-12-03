@@ -2,7 +2,10 @@ use core::marker::PhantomData;
 
 use achart_abi::{CallResult, CallValue};
 
-use super::{ErrorKind, HostError, HttpMethod, SocketEvent, Token, net, results, storage};
+use super::{
+    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, net, results,
+    storage,
+};
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
 /// its own thread, so each has its own results.
@@ -287,6 +290,34 @@ fn natively_event_streams_fail() {
         net::event_stream("https://example.com/", &[("a", "b")]).unwrap_err(),
         failed("there's no host when a plugin runs natively")
     );
+}
+
+#[test]
+fn natively_calls_with_secrets_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    let secrets = [SecretUse::Insert {
+        secret: "api-key",
+        place: SecretPlace::Header("x-api-key"),
+    }];
+    let url = "https://example.com/";
+    assert_eq!(
+        net::request_with_secrets(HttpMethod::Get, url, &[], &[], &secrets).unwrap_err(),
+        no_host
+    );
+    assert_eq!(
+        net::event_stream_with_secrets(url, &[], &secrets).unwrap_err(),
+        no_host
+    );
+    assert_eq!(
+        net::connect_with_secrets("wss://example.com/", &[], &secrets).unwrap_err(),
+        no_host
+    );
+    let feed = connection(7);
+    assert_eq!(
+        feed.send_text_with_secrets("$K", &secrets),
+        Err(no_host.clone())
+    );
+    assert_eq!(feed.send_binary_with_secrets(b"$K", &secrets), Err(no_host));
 }
 
 #[test]

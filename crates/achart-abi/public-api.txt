@@ -231,9 +231,11 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Connect
 pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
+pub achart_abi::HostRequest::Connect::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
 pub achart_abi::HostRequest::Connect::url: &'a str
 pub achart_abi::HostRequest::EventStream
 pub achart_abi::HostRequest::EventStream::headers: alloc::vec::Vec<(&'a str, &'a str)>
+pub achart_abi::HostRequest::EventStream::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
 pub achart_abi::HostRequest::EventStream::url: &'a str
 pub achart_abi::HostRequest::Forget
 pub achart_abi::HostRequest::Forget::id: u64
@@ -241,6 +243,7 @@ pub achart_abi::HostRequest::Http
 pub achart_abi::HostRequest::Http::body: &'a [u8]
 pub achart_abi::HostRequest::Http::headers: alloc::vec::Vec<(&'a str, &'a str)>
 pub achart_abi::HostRequest::Http::method: achart_abi::HttpMethod
+pub achart_abi::HostRequest::Http::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
 pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
@@ -248,6 +251,7 @@ pub achart_abi::HostRequest::Log::message: &'a str
 pub achart_abi::HostRequest::Send
 pub achart_abi::HostRequest::Send::id: u64
 pub achart_abi::HostRequest::Send::message: achart_abi::SocketMessage<'a>
+pub achart_abi::HostRequest::Send::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
 pub achart_abi::HostRequest::StorageDelete
 pub achart_abi::HostRequest::StorageDelete::key: &'a str
 pub achart_abi::HostRequest::StorageGet
@@ -259,6 +263,7 @@ pub achart_abi::HostRequest::StorageSet::value: &'a [u8]
 impl<'a> achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::HostRequest<'a>::secrets(&self) -> core::option::Option<&[achart_abi::SecretUse<'a>]>
 impl<'a> core::clone::Clone for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::clone(&self) -> Self
 impl<'a> core::cmp::Eq for achart_abi::HostRequest<'a>
@@ -331,6 +336,29 @@ impl core::marker::Unpin for achart_abi::HttpMethod
 impl core::marker::UnsafeUnpin for achart_abi::HttpMethod
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HttpMethod
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::HttpMethod
+pub enum achart_abi::KeyForm
+pub achart_abi::KeyForm::Base64
+pub achart_abi::KeyForm::Utf8
+impl core::clone::Clone for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::KeyForm
+impl core::cmp::PartialEq for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::KeyForm
+impl core::marker::StructuralPartialEq for achart_abi::KeyForm
+impl core::marker::Forget for achart_abi::KeyForm
+impl core::marker::Freeze for achart_abi::KeyForm
+impl core::marker::Move for achart_abi::KeyForm
+impl core::marker::Send for achart_abi::KeyForm
+impl core::marker::Sync for achart_abi::KeyForm
+impl core::marker::Unpin for achart_abi::KeyForm
+impl core::marker::UnsafeUnpin for achart_abi::KeyForm
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::KeyForm
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::KeyForm
 pub enum achart_abi::LogLevel
 pub achart_abi::LogLevel::Debug
 pub achart_abi::LogLevel::Error
@@ -357,6 +385,29 @@ impl core::marker::Unpin for achart_abi::LogLevel
 impl core::marker::UnsafeUnpin for achart_abi::LogLevel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::LogLevel
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::LogLevel
+pub enum achart_abi::MacAlgorithm
+pub achart_abi::MacAlgorithm::HmacSha256
+pub achart_abi::MacAlgorithm::HmacSha512
+impl core::clone::Clone for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::MacAlgorithm
+impl core::cmp::PartialEq for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::MacAlgorithm
+impl core::marker::StructuralPartialEq for achart_abi::MacAlgorithm
+impl core::marker::Forget for achart_abi::MacAlgorithm
+impl core::marker::Freeze for achart_abi::MacAlgorithm
+impl core::marker::Move for achart_abi::MacAlgorithm
+impl core::marker::Send for achart_abi::MacAlgorithm
+impl core::marker::Sync for achart_abi::MacAlgorithm
+impl core::marker::Unpin for achart_abi::MacAlgorithm
+impl core::marker::UnsafeUnpin for achart_abi::MacAlgorithm
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::MacAlgorithm
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::MacAlgorithm
 pub enum achart_abi::ManifestError
 pub achart_abi::ManifestError::AbiVersion(u32)
 pub achart_abi::ManifestError::Decode(achart_abi::DecodeError)
@@ -382,6 +433,27 @@ impl core::marker::Unpin for achart_abi::manifest::ManifestError
 impl core::marker::UnsafeUnpin for achart_abi::manifest::ManifestError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::ManifestError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::ManifestError
+pub enum achart_abi::MessagePart<'a>
+pub achart_abi::MessagePart::Bytes(&'a [u8])
+pub achart_abi::MessagePart::Token(&'a str)
+impl<'a> core::clone::Clone for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::MessagePart<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::MessagePart<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Forget for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Freeze for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Move for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Send for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Sync for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Unpin for achart_abi::MessagePart<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::MessagePart<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::MessagePart<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::MessagePart<'a>
 pub enum achart_abi::Request
 pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
@@ -438,6 +510,50 @@ impl core::marker::Unpin for achart_abi::Response
 impl core::marker::UnsafeUnpin for achart_abi::Response
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Response
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Response
+pub enum achart_abi::SecretPlace<'a>
+pub achart_abi::SecretPlace::Header(&'a str)
+pub achart_abi::SecretPlace::Marker(&'a str)
+pub achart_abi::SecretPlace::Query(&'a str)
+impl<'a> core::clone::Clone for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SecretPlace<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Forget for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Freeze for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Move for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Send for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Sync for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Unpin for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SecretPlace<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SecretPlace<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SecretPlace<'a>
+pub enum achart_abi::SecretUse<'a>
+pub achart_abi::SecretUse::Insert
+pub achart_abi::SecretUse::Insert::place: achart_abi::SecretPlace<'a>
+pub achart_abi::SecretUse::Insert::secret: &'a str
+pub achart_abi::SecretUse::Sign(achart_abi::Signature<'a>)
+impl<'a> core::clone::Clone for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SecretUse<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Forget for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Freeze for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Move for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Send for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Sync for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Unpin for achart_abi::SecretUse<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SecretUse<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SecretUse<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SecretUse<'a>
 pub enum achart_abi::Setting
 pub achart_abi::Setting::Bool(bool)
 pub achart_abi::Setting::F64(f64)
@@ -469,6 +585,30 @@ impl core::marker::Unpin for achart_abi::Setting
 impl core::marker::UnsafeUnpin for achart_abi::Setting
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
+pub enum achart_abi::SignatureEncoding
+pub achart_abi::SignatureEncoding::Base64
+pub achart_abi::SignatureEncoding::LowerHex
+pub achart_abi::SignatureEncoding::UpperHex
+impl core::clone::Clone for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::SignatureEncoding
+impl core::cmp::PartialEq for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::SignatureEncoding
+impl core::marker::StructuralPartialEq for achart_abi::SignatureEncoding
+impl core::marker::Forget for achart_abi::SignatureEncoding
+impl core::marker::Freeze for achart_abi::SignatureEncoding
+impl core::marker::Move for achart_abi::SignatureEncoding
+impl core::marker::Send for achart_abi::SignatureEncoding
+impl core::marker::Sync for achart_abi::SignatureEncoding
+impl core::marker::Unpin for achart_abi::SignatureEncoding
+impl core::marker::UnsafeUnpin for achart_abi::SignatureEncoding
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::SignatureEncoding
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::SignatureEncoding
 pub enum achart_abi::SocketEvent
 pub achart_abi::SocketEvent::Binary(alloc::vec::Vec<u8>)
 pub achart_abi::SocketEvent::Closed
@@ -670,6 +810,30 @@ impl core::marker::Unpin for achart_abi::Settings
 impl core::marker::UnsafeUnpin for achart_abi::Settings
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Settings
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Settings
+pub struct achart_abi::Signature<'a>
+pub achart_abi::Signature::algorithm: achart_abi::MacAlgorithm
+pub achart_abi::Signature::encoding: achart_abi::SignatureEncoding
+pub achart_abi::Signature::key: &'a str
+pub achart_abi::Signature::key_form: achart_abi::KeyForm
+pub achart_abi::Signature::message: alloc::vec::Vec<achart_abi::MessagePart<'a>>
+pub achart_abi::Signature::place: achart_abi::SecretPlace<'a>
+impl<'a> core::clone::Clone for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::Signature<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_abi::Signature<'a>
+impl<'a> core::marker::Forget for achart_abi::Signature<'a>
+impl<'a> core::marker::Freeze for achart_abi::Signature<'a>
+impl<'a> core::marker::Move for achart_abi::Signature<'a>
+impl<'a> core::marker::Send for achart_abi::Signature<'a>
+impl<'a> core::marker::Sync for achart_abi::Signature<'a>
+impl<'a> core::marker::Unpin for achart_abi::Signature<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::Signature<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::Signature<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::Signature<'a>
 pub struct achart_abi::TooLarge
 impl core::clone::Clone for achart_abi::TooLarge
 pub fn achart_abi::TooLarge::clone(&self) -> Self

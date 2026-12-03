@@ -58,8 +58,8 @@ refuses it. `compute_plugin!` takes the id and the permissions, and fills in the
 
 The host can list a plugin's roles and permissions from the file, so an app can show an install
 dialog or an "add indicator" menu without running plugin code. Enforcing the permissions is
-#127, which will also say what a `net` hostname or a secret's name may be; for now each is any
-string. Loading a module doesn't read its manifest yet, so an app calls `read_manifest` before
+#127, which will also say what a `net` hostname may be; for now it is any string. A secret's
+name follows the id's rule ([ADR 0026](0026-secrets.md)). Loading a module doesn't read its manifest yet, so an app calls `read_manifest` before
 it loads a plugin, as the test harness does.
 
 Writing the manifest at compile time means a `const` MessagePack encoder in `achart-abi`, beside

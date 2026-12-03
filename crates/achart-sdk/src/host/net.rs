@@ -1,5 +1,6 @@
 //! HTTP requests, WebSocket connections and server-sent events through the host, which need
-//! the `net` permission for the URL's host (DESIGN §8, ADR 0022, ADR 0024, ADR 0025).
+//! the `net` permission for the URL's host (DESIGN §8, ADR 0022, ADR 0024, ADR 0025), and the
+//! secrets that authenticate them (ADR 0026).
 //!
 //! The host sends the request and returns the response with a later update, through the
 //! [`Token`] each function returns. A response with any status, 404 or 500 included, is an
@@ -203,6 +204,52 @@
 //! # assert!(quotes.read_quotes().is_empty());
 //! ```
 //!
+//! # Secrets
+//!
+//! A plugin with the `secrets` permission authenticates its calls with the user's secrets
+//! without seeing them (ADR 0026). [`request_with_secrets`], [`event_stream_with_secrets`],
+//! [`connect_with_secrets`] and [`Connection::send_text_with_secrets`] take a list of
+//! [`SecretUse`]s. [`SecretUse::Insert`] puts a token, such as an API key, in a header, a query
+//! parameter or in place of a marker in the body. [`SecretUse::Sign`] signs a message with an
+//! HMAC under a signing key, and puts the signature there. The plugin never sees the token or
+//! the signature.
+//!
+//! The user enters each secret for the hosts it may go to, as a token or a signing key. The
+//! host refuses the call with [`ErrorKind::Denied`] if the manifest's `secrets` list, as the
+//! user approved it, doesn't name a secret, if the call's host isn't one of the secret's, or if
+//! a use inserts a signing key or signs with a token. It refuses it with
+//! [`ErrorKind::Malformed`] if a use's place is one the call lacks, or a marker doesn't occur in
+//! the body exactly once, and with [`ErrorKind::Failed`] if the user hasn't set the secret.
+//!
+//! A request to an exchange that wants the API key in a header and an HMAC-SHA256 of the query
+//! in hex as its last parameter:
+//!
+//! ```
+//! use achart_sdk::host::{
+//!     HttpMethod, KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature,
+//!     SignatureEncoding, net,
+//! };
+//!
+//! let query = "symbol=BTCUSDT&timestamp=1700000000000";
+//! let url = format!("https://api.example.com/v3/account?{query}");
+//! let secrets = [
+//!     SecretUse::Insert {
+//!         secret: "example-api-key",
+//!         place: SecretPlace::Header("x-api-key"),
+//!     },
+//!     SecretUse::Sign(Signature {
+//!         key: "example-api-secret",
+//!         key_form: KeyForm::Utf8,
+//!         algorithm: MacAlgorithm::HmacSha256,
+//!         message: vec![MessagePart::Bytes(query.as_bytes())],
+//!         encoding: SignatureEncoding::LowerHex,
+//!         place: SecretPlace::Query("signature"),
+//!     }),
+//! ];
+//! let account = net::request_with_secrets(HttpMethod::Get, &url, &[], &[], &secrets);
+//! # assert!(account.is_err());
+//! ```
+//!
 //! [`ErrorKind::Failed`]: super::ErrorKind::Failed
 //! [`ErrorKind::Denied`]: super::ErrorKind::Denied
 //! [`ErrorKind::Malformed`]: super::ErrorKind::Malformed
@@ -213,8 +260,8 @@ use core::fmt;
 use achart_abi::{CallValue, HostRequest, SocketMessage};
 
 use super::{
-    HostError, HttpMethod, HttpResponse, SocketEvent, Token, abandon, finish, malformed, results,
-    start, start_pending,
+    HostError, HttpMethod, HttpResponse, SecretUse, SocketEvent, Token, abandon, finish, malformed,
+    results, start, start_pending,
 };
 
 /// Sends a `GET` to `url` with no headers.
@@ -237,11 +284,27 @@ pub fn request(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Result<Token<HttpResponse>, HostError> {
+    request_with_secrets(method, url, headers, body, &[])
+}
+
+/// Sends a request as [`request`] does, with `secrets` in its headers, query or body.
+///
+/// # Errors
+///
+/// Why the host refused the call.
+pub fn request_with_secrets(
+    method: HttpMethod,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    secrets: &[SecretUse<'_>],
+) -> Result<Token<HttpResponse>, HostError> {
     start(&HostRequest::Http {
         method,
         url,
         headers: headers.to_vec(),
         body,
+        secrets: secrets.to_vec(),
     })
 }
 
@@ -251,9 +314,23 @@ pub fn request(
 ///
 /// Why the host refused the call.
 pub fn connect(url: &str, protocols: &[&str]) -> Result<Connection, HostError> {
+    connect_with_secrets(url, protocols, &[])
+}
+
+/// Opens a WebSocket as [`connect`] does, with `secrets` in the URL's query.
+///
+/// # Errors
+///
+/// Why the host refused the call.
+pub fn connect_with_secrets(
+    url: &str,
+    protocols: &[&str],
+    secrets: &[SecretUse<'_>],
+) -> Result<Connection, HostError> {
     let request = HostRequest::Connect {
         url,
         protocols: protocols.to_vec(),
+        secrets: secrets.to_vec(),
     };
     let id = start_pending(&request, results::Kind::Stream)?;
     Ok(Connection::waiting_for(id))
@@ -266,9 +343,24 @@ pub fn connect(url: &str, protocols: &[&str]) -> Result<Connection, HostError> {
 ///
 /// Why the host refused the call.
 pub fn event_stream(url: &str, headers: &[(&str, &str)]) -> Result<EventStream, HostError> {
+    event_stream_with_secrets(url, headers, &[])
+}
+
+/// Follows a stream of server-sent events as [`event_stream`] does, with `secrets` in the
+/// request's headers or query.
+///
+/// # Errors
+///
+/// Why the host refused the call.
+pub fn event_stream_with_secrets(
+    url: &str,
+    headers: &[(&str, &str)],
+    secrets: &[SecretUse<'_>],
+) -> Result<EventStream, HostError> {
     let request = HostRequest::EventStream {
         url,
         headers: headers.to_vec(),
+        secrets: secrets.to_vec(),
     };
     let id = start_pending(&request, results::Kind::Stream)?;
     Ok(EventStream::waiting_for(id))
@@ -385,7 +477,7 @@ impl Connection {
     /// [`ErrorKind::Failed`]: super::ErrorKind::Failed
     /// [`ErrorKind::Denied`]: super::ErrorKind::Denied
     pub fn send_text(&self, text: &str) -> Result<(), HostError> {
-        self.send(SocketMessage::Text(text))
+        self.send(SocketMessage::Text(text), &[])
     }
 
     /// Sends a binary message, once [`SocketEvent::Opened`] has arrived.
@@ -394,13 +486,41 @@ impl Connection {
     ///
     /// As [`send_text`](Self::send_text).
     pub fn send_binary(&self, bytes: &[u8]) -> Result<(), HostError> {
-        self.send(SocketMessage::Binary(bytes))
+        self.send(SocketMessage::Binary(bytes), &[])
     }
 
-    fn send(&self, message: SocketMessage<'_>) -> Result<(), HostError> {
+    /// Sends a text message as [`send_text`](Self::send_text) does, with `secrets` in place of
+    /// markers in `text`, such as a login holding an API key and a signature.
+    ///
+    /// # Errors
+    ///
+    /// As [`send_text`](Self::send_text), and the refusals of secrets in the module's docs.
+    pub fn send_text_with_secrets(
+        &self,
+        text: &str,
+        secrets: &[SecretUse<'_>],
+    ) -> Result<(), HostError> {
+        self.send(SocketMessage::Text(text), secrets)
+    }
+
+    /// Sends a binary message with `secrets` in place of markers in `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// As [`send_text_with_secrets`](Self::send_text_with_secrets).
+    pub fn send_binary_with_secrets(
+        &self,
+        bytes: &[u8],
+        secrets: &[SecretUse<'_>],
+    ) -> Result<(), HostError> {
+        self.send(SocketMessage::Binary(bytes), secrets)
+    }
+
+    fn send(&self, message: SocketMessage<'_>, secrets: &[SecretUse<'_>]) -> Result<(), HostError> {
         finish(&HostRequest::Send {
             id: self.events.id,
             message,
+            secrets: secrets.to_vec(),
         })
     }
 }

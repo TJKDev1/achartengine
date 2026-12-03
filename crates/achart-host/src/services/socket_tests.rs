@@ -18,6 +18,7 @@ fn connect(url: &str) -> HostRequest<'_> {
     HostRequest::Connect {
         url,
         protocols: vec!["v1"],
+        secrets: Vec::new(),
     }
 }
 
@@ -25,6 +26,7 @@ fn send_text(id: u64, text: &str) -> HostRequest<'_> {
     HostRequest::Send {
         id,
         message: SocketMessage::Text(text),
+        secrets: Vec::new(),
     }
 }
 
@@ -95,6 +97,7 @@ fn a_connect_is_checked_like_a_request() {
     let twice = HostRequest::Connect {
         url: URL,
         protocols: vec!["v1", "v1"],
+        secrets: Vec::new(),
     };
     assert_eq!(
         call(&mut plugin, &twice),
@@ -165,6 +168,7 @@ fn a_send_reaches_the_backend_once_the_connection_opened() {
     let binary = HostRequest::Send {
         id: 0,
         message: SocketMessage::Binary(&[1, 2]),
+        secrets: Vec::new(),
     };
     assert_eq!(call(&mut plugin, &binary), HostResponse::Done);
     assert_eq!(

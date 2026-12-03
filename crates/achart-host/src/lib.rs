@@ -7,8 +7,8 @@
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
 //! each plugin's private store in a [`StorageBackend`] (ADR 0021), and sends its HTTP requests
 //! and holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022,
-//! ADR 0024, ADR 0025). A
-//! [`NodeLink`] carries the results of those calls from a plugin's services to its node.
+//! ADR 0024, ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
+//! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a plugin's services to its node.
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -28,6 +28,7 @@ mod memory;
 mod net;
 mod node;
 mod runtime;
+mod secrets;
 mod services;
 mod socket;
 mod storage;
@@ -40,6 +41,10 @@ pub use achart_abi::LogLevel;
 pub use achart_abi::manifest;
 /// The parts of an HTTP request and its response.
 pub use achart_abi::{HttpMethod, HttpResponse};
+/// The uses of secrets a plugin attaches to its network calls (ADR 0026).
+pub use achart_abi::{
+    KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature, SignatureEncoding,
+};
 /// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
@@ -54,6 +59,7 @@ pub use net::{
 };
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
+pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
 };

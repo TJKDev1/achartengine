@@ -26,8 +26,8 @@ use achart_core::{
 use achart_host::manifest::Role;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
-    CannedNet, CannedSocket, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink, SentMessage,
-    SocketEvents, SocketMessage,
+    CannedNet, CannedSecrets, CannedSocket, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink,
+    Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 
@@ -142,9 +142,9 @@ pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn No
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
 
-/// What the host keeps for the plugins a test runs: their log, their stores, and the responses
-/// to their HTTP requests. Clones share all three, so a test keeps one clone to look at them and
-/// can run several nodes in one host.
+/// What the host keeps for the plugins a test runs: their log, their stores, the responses to
+/// their HTTP requests, and the user's secrets. Clones share them all, so a test keeps one clone
+/// to look at them and can run several nodes in one host.
 #[derive(Clone, Debug)]
 pub struct TestHost {
     /// The log lines of every node run in this host.
@@ -155,6 +155,9 @@ pub struct TestHost {
     /// A request to a URL without a response fails. It also keeps the connections the plugins
     /// open, whose events the test reports.
     pub net: Rc<RefCell<CannedNet>>,
+    /// The secrets the plugins may use, which a test sets before it runs them, as in
+    /// `TestHost { secrets: Rc::new(secrets), ..TestHost::default() }`.
+    pub secrets: Rc<CannedSecrets>,
 }
 
 impl Default for TestHost {
@@ -163,6 +166,7 @@ impl Default for TestHost {
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
             net: Rc::new(RefCell::new(CannedNet::new())),
+            secrets: Rc::new(CannedSecrets::new()),
         }
     }
 }
@@ -194,7 +198,8 @@ pub fn plugin_node_in(
             &manifest.id,
             Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
         )
-        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net));
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets));
     node_without_manifest(wasm, settings, fuel, services)
 }
 

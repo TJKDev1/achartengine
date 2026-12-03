@@ -17,3 +17,6 @@ workspace = true
 [dependencies]
 achart-abi = { path = "../achart-abi", version = "0.0.0" }
 achart-core = { path = "../achart-core", version = "0.0.0" }
+# HMAC signatures for the secrets host calls (ADR 0026).
+hmac = { version = "0.13.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }

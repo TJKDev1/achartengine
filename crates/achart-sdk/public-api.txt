@@ -10,7 +10,14 @@ pub use achart_sdk::host::ErrorKind
 pub use achart_sdk::host::HostError
 pub use achart_sdk::host::HttpMethod
 pub use achart_sdk::host::HttpResponse
+pub use achart_sdk::host::KeyForm
 pub use achart_sdk::host::LogLevel
+pub use achart_sdk::host::MacAlgorithm
+pub use achart_sdk::host::MessagePart
+pub use achart_sdk::host::SecretPlace
+pub use achart_sdk::host::SecretUse
+pub use achart_sdk::host::Signature
+pub use achart_sdk::host::SignatureEncoding
 pub use achart_sdk::host::SocketEvent
 pub mod achart_sdk::host::net
 pub struct achart_sdk::host::net::Connection
@@ -18,7 +25,9 @@ impl achart_sdk::host::net::Connection
 pub fn achart_sdk::host::net::Connection::has_ended(&self) -> bool
 pub fn achart_sdk::host::net::Connection::next_event(&mut self) -> core::option::Option<core::result::Result<achart_abi::host_call::socket::SocketEvent, achart_abi::host_call::HostError>>
 pub fn achart_sdk::host::net::Connection::send_binary(&self, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_binary_with_secrets(&self, &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::Connection::send_text(&self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_text_with_secrets(&self, &str, &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<(), achart_abi::host_call::HostError>
 impl core::fmt::Debug for achart_sdk::host::net::Connection
 pub fn achart_sdk::host::net::Connection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_sdk::host::net::Connection
@@ -46,9 +55,12 @@ impl core::marker::UnsafeUnpin for achart_sdk::host::net::EventStream
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::net::EventStream
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::net::EventStream
 pub fn achart_sdk::host::net::connect(&str, &[&str]) -> core::result::Result<achart_sdk::host::net::Connection, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::connect_with_secrets(&str, &[&str], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::net::Connection, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::event_stream(&str, &[(&str, &str)]) -> core::result::Result<achart_sdk::host::net::EventStream, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::event_stream_with_secrets(&str, &[(&str, &str)], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::net::EventStream, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::request_with_secrets(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
 pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>

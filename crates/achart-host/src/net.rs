@@ -257,6 +257,22 @@ impl Url {
         }
     }
 
+    /// Appends the parameter `name=value` to the query. The caller escapes both, so they keep
+    /// to the characters the target allows.
+    pub(crate) fn append_query(&mut self, name: &str, value: &str) {
+        let separator = if !self.target.contains('?') {
+            "?"
+        } else if self.target.ends_with(['?', '&']) {
+            ""
+        } else {
+            "&"
+        };
+        self.target.push_str(separator);
+        self.target.push_str(name);
+        self.target.push('=');
+        self.target.push_str(value);
+    }
+
     /// Whether the URL reaches this machine, the only place plain `http` and `ws` may go.
     pub(crate) fn is_localhost(&self) -> bool {
         matches!(self.host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
@@ -375,6 +391,16 @@ pub enum SentMessage {
     Text(String),
     /// A binary message.
     Binary(Vec<u8>),
+}
+
+impl SentMessage {
+    /// The message, borrowed as a [`NetBackend`] sends it.
+    pub(crate) fn as_socket_message(&self) -> SocketMessage<'_> {
+        match self {
+            Self::Text(text) => SocketMessage::Text(text),
+            Self::Binary(bytes) => SocketMessage::Binary(bytes),
+        }
+    }
 }
 
 impl CannedNet {

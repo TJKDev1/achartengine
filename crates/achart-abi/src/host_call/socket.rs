@@ -26,9 +26,10 @@ const EXPECTED_BINARY: &str = "a binary message: a bin";
 const TEXT_MESSAGE: u64 = 0;
 const BINARY_MESSAGE: u64 = 1;
 
-/// Writes a connect call, `[tag, url: str, protocols: [str, ...]]`.
+/// Writes the start of a connect call, `[tag, url: str, protocols: [str, ...], secrets]`, up to
+/// its secret uses, which the caller writes.
 pub(crate) fn write_connect(writer: &mut Writer, tag: u64, url: &str, protocols: &[&str]) {
-    writer.array(3);
+    writer.array(4);
     writer.uint(tag);
     writer.str(url);
     writer.array(protocols.len());
@@ -37,9 +38,10 @@ pub(crate) fn write_connect(writer: &mut Writer, tag: u64, url: &str, protocols:
     }
 }
 
-/// Writes a send call, `[tag, id, message]`.
+/// Writes the start of a send call, `[tag, id, message, secrets]`, up to its secret uses, which
+/// the caller writes.
 pub(crate) fn write_send(writer: &mut Writer, tag: u64, id: u64, message: SocketMessage<'_>) {
-    writer.array(3);
+    writer.array(4);
     writer.uint(tag);
     writer.uint(id);
     write_message(writer, message);

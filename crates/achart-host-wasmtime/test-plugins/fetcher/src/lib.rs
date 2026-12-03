@@ -1,7 +1,9 @@
 //! A compute plugin for `achart-host-wasmtime`'s tests, which fetches a URL through the host.
 //!
-//! When it's built, it sends a `GET` to `https://prices.example.com/last` with an `accept`
-//! header. The update that brings the response outputs one row at the update's time: the
+//! When it's built, it sends a `GET` to `https://prices.example.com/last?symbol=BTC` with an
+//! `accept` header. The host adds the user's token `prices-key` as an `x-api-key` header, and
+//! an HMAC-SHA256 of the query under the signing key `prices-secret`, in hex, as the query
+//! parameter `signature` (ADR 0026). The update that brings the response outputs one row at the update's time: the
 //! response's status and the length of its body. Updates before then output nothing, and the
 //! update that brings a failure fails with its message. It has no settings and no inputs, so it
 //! updates only when it's woken.
@@ -11,10 +13,16 @@ use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Schema,
 };
-use achart_sdk::host::{HttpMethod, HttpResponse, Token, net};
+use achart_sdk::host::{
+    HttpMethod, HttpResponse, KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse,
+    Signature, SignatureEncoding, Token, net,
+};
 
-/// The URL the plugin fetches.
-const URL: &str = "https://prices.example.com/last";
+/// The query the plugin sends and signs.
+const QUERY: &str = "symbol=BTC";
+
+/// The URL the plugin fetches, before the host adds the signature.
+const URL: &str = "https://prices.example.com/last?symbol=BTC";
 
 /// Fetches [`URL`] once.
 #[derive(Debug)]
@@ -70,7 +78,22 @@ impl Node for Fetcher {
 
 /// Starts the request.
 fn fetcher(_settings: &Settings) -> Result<Fetcher, String> {
-    let fetching = net::request(HttpMethod::Get, URL, &[("accept", "text/plain")], &[])
+    let secrets = [
+        SecretUse::Insert {
+            secret: "prices-key",
+            place: SecretPlace::Header("x-api-key"),
+        },
+        SecretUse::Sign(Signature {
+            key: "prices-secret",
+            key_form: KeyForm::Utf8,
+            algorithm: MacAlgorithm::HmacSha256,
+            message: vec![MessagePart::Bytes(QUERY.as_bytes())],
+            encoding: SignatureEncoding::LowerHex,
+            place: SecretPlace::Query("signature"),
+        }),
+    ];
+    let headers = [("accept", "text/plain")];
+    let fetching = net::request_with_secrets(HttpMethod::Get, URL, &headers, &[], &secrets)
         .map_err(|error| error.message)?;
     Ok(Fetcher {
         fetching: Some(fetching),
@@ -80,7 +103,10 @@ fn fetcher(_settings: &Settings) -> Result<Fetcher, String> {
 achart_sdk::compute_plugin!(
     fetcher,
     id = "test.fetcher",
-    permissions = [achart_sdk::Permission::Net(&["prices.example.com"])]
+    permissions = [
+        achart_sdk::Permission::Net(&["prices.example.com"]),
+        achart_sdk::Permission::Secrets(&["prices-key", "prices-secret"]),
+    ]
 );
 
 #[cfg(test)]
