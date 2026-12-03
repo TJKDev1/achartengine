@@ -364,3 +364,37 @@ fn a_connection_that_fails_after_a_send_hides_what_was_sent() {
         "the server refused login <secret>"
     );
 }
+
+#[test]
+fn a_call_the_backend_never_got_hides_nothing_in_the_next() {
+    let backend = canned();
+    let (mut plugin, link) = plugin(&backend);
+    let with_secret = HostRequest::Http {
+        method: HttpMethod::Get,
+        url: "https://api.example.com/v1",
+        headers: Vec::new(),
+        body: &[],
+        secrets: vec![insert("api-key", SecretPlace::Header("x-api-key"))],
+    };
+    {
+        let _busy = backend.borrow_mut();
+        assert_eq!(
+            call(&mut plugin, &with_secret),
+            refused(ErrorKind::Failed, "the app is using the network backend")
+        );
+    }
+    // The next call takes the refused call's id, and quotes the token in its own URL.
+    let plain = HostRequest::Http {
+        method: HttpMethod::Get,
+        url: "https://api.example.com/v1?q=tok-123",
+        headers: Vec::new(),
+        body: &[],
+        secrets: Vec::new(),
+    };
+    assert_eq!(call(&mut plugin, &plain), HostResponse::Pending { id: 0 });
+    let [result] = link.take_results().try_into().unwrap();
+    assert_eq!(
+        result.outcome.unwrap_err().message,
+        "no response is set for https://api.example.com/v1?q=tok-123"
+    );
+}
