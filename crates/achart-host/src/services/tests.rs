@@ -347,14 +347,18 @@ fn control_and_bidi_characters_are_replaced() {
 #[test]
 fn the_services_and_the_node_share_one_read_licence() {
     let services = HostServices::new(Logs::new(), Grants::default());
-    let given_to_the_node = services.read_licence();
-    assert_eq!(services.read_licence().get(), None, "outside an update");
+    let given_to_the_node = services.link();
+    assert_eq!(
+        services.link().read_licence().get(),
+        None,
+        "outside an update"
+    );
     let licence = Licence {
         export: LicenceRule::Allowed,
         redistribute: LicenceRule::Forbidden,
     };
-    given_to_the_node.set(Some(licence));
-    assert_eq!(services.read_licence().get(), Some(licence));
+    given_to_the_node.read_licence().set(Some(licence));
+    assert_eq!(services.link().read_licence().get(), Some(licence));
 }
 
 #[test]

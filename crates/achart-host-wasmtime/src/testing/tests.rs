@@ -7,9 +7,18 @@ use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Times
 use achart_indicators::Sma;
 
 use achart_host::manifest::{Manifest, Role};
-use achart_host::{Grants, read_manifest};
+use achart_host::{Grants, HostServices, read_manifest};
 
-use crate::testing::{Logs, compare, node_without_manifest, plugin_node, workspace_dir};
+use crate::testing::{
+    Logs, TEST_STORAGE_QUOTA, compare, node_without_manifest, plugin_node, workspace_dir,
+};
+
+#[test]
+fn a_test_store_holds_1_mib() {
+    // The counter test plugin, in another package, is what stores into it, so cargo-mutants
+    // wouldn't run a test that notices a wrong quota.
+    assert_eq!(TEST_STORAGE_QUOTA, 1_048_576, "as its docs say");
+}
 
 /// Fuel for each request, far more than an SMA over a few bars needs.
 const FUEL: u64 = 10_000_000;
@@ -186,8 +195,8 @@ fn a_host_call_that_doesnt_decode_gets_an_error_answer() {
             (i32.store8 (i32.const 10) (i32.const 2))
             (i64.add (local.get $answer) (i64.const 0xffffffff))))
     "#;
-    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, Logs::new(), Grants::default())
-        .unwrap_err();
+    let services = HostServices::new(Logs::new(), Grants::default());
+    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, services).unwrap_err();
     assert!(
         error.message.starts_with("couldn't decode the host call"),
         "the host's answer reaches the node's error: {}",

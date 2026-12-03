@@ -1,16 +1,21 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
+use achart_abi::manifest::Permission;
 use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
-use achart_core::Licence;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
+use core::fmt;
 
+use crate::link::Inbox;
 use crate::memory::check_inside_memory;
-use crate::{Grants, HostCall, Plugin, PluginError, Region, copy_in, copy_out};
+use crate::{
+    Completion, Grants, HostCall, MAX_STORAGE_KEY_BYTES, NodeLink, Plugin, PluginError, Region,
+    StorageBackend, StorageCall, copy_in, copy_out,
+};
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
 /// memory.
@@ -33,22 +38,64 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// [`ErrorKind`] that says why, and the plugin decides what to do about it. Only a failure to
 /// place the answer in plugin memory, or a trap or limit while the host calls the plugin's
 /// `alloc` or `free`, stops the plugin's call.
+///
+/// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
+/// these services number from 0, and its result reaches the node through the [`NodeLink`],
+/// unless the plugin forgets the call first.
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
     grants: Grants,
-    read_licence: ReadLicence,
+    link: NodeLink,
+    storage: Option<Storage>,
+    /// The id of the next pending call.
+    next_id: u64,
+}
+
+/// The backend that holds a plugin's store, and the plugin's id in it.
+struct Storage {
+    backend: Rc<RefCell<dyn StorageBackend>>,
+    plugin: String,
+}
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Storage")
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HostServices {
     /// Services that write the plugin's log lines to `logs` and allow the calls `grants`
     /// allows. Keep a clone of `logs` to read them.
+    ///
+    /// They have no storage until [`with_storage`](Self::with_storage) gives them some, and
+    /// fail storage calls with [`ErrorKind::Failed`] until then.
     #[must_use]
     pub fn new(logs: Logs, grants: Grants) -> Self {
+        // Every permission reaches outside the graph, so a replay can't run a plugin that has
+        // one and expect the same answers.
+        let journaled = !grants.permissions().is_empty();
         Self {
             logs,
             grants,
-            read_licence: ReadLicence::default(),
+            link: NodeLink::new(journaled),
+            storage: None,
+            next_id: 0,
+        }
+    }
+
+    /// The same services, keeping the plugin's store in `backend` under the plugin's id,
+    /// `plugin`. Nodes of one plugin share its store, and one backend can hold every plugin's.
+    #[must_use]
+    pub fn with_storage(self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
+        Self {
+            storage: Some(Storage {
+                backend,
+                plugin: plugin.into(),
+            }),
+            ..self
         }
     }
 
@@ -58,11 +105,10 @@ impl HostServices {
         &self.grants
     }
 
-    /// The handle these services read the node's licence rules from during an update. Give it
-    /// to the node with [`PluginNode::with_read_licence`](crate::PluginNode::with_read_licence).
+    /// The link to give the plugin's node, in [`PluginNode::new`](crate::PluginNode::new).
     #[must_use]
-    pub fn read_licence(&self) -> ReadLicence {
-        self.read_licence.clone()
+    pub fn link(&self) -> NodeLink {
+        self.link.clone()
     }
 }
 
@@ -84,77 +130,146 @@ impl HostCall for HostServices {
 
 impl HostServices {
     /// The answer to the call in `request`.
-    ///
-    /// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
-    /// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it
-    /// to `free` could trap the plugin, so it gets an Error answer and isn't freed. Nor is an
-    /// empty request, which holds no buffer wherever it points.
     fn answer(
         &mut self,
         plugin: &mut dyn Plugin,
         request: Region,
     ) -> Result<HostResponse, PluginError> {
-        if request.len == 0 {
-            return Ok(refuse(
-                ErrorKind::Malformed,
-                "the host call is empty".into(),
-            ));
-        }
-        if let Err(error) = check_inside_memory(plugin, request) {
-            return Ok(refuse(ErrorKind::Malformed, error.to_string()));
-        }
-        if request.len > MAX_HOST_CALL_BYTES {
-            plugin.call("free", &[request.ptr.into(), request.len.into()])?;
-            return Ok(refuse(
-                ErrorKind::TooLarge,
-                format!(
-                    "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
-                    request.len
-                ),
-            ));
-        }
-        let bytes = copy_out(plugin, request)?;
+        let bytes = match read_request(plugin, request)? {
+            Ok(bytes) => bytes,
+            Err(refusal) => return Ok(HostResponse::Error(refusal)),
+        };
         Ok(match HostRequest::decode(&bytes) {
-            // Logging needs no permission.
+            // Logging and forgetting need no permission.
             Ok(HostRequest::Log { level, message }) => {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
+            Ok(HostRequest::Forget { id }) => {
+                if self.link.inbox().forget(id) {
+                    HostResponse::Done
+                } else {
+                    refuse(
+                        ErrorKind::Malformed,
+                        format!("no host call {id} is waiting for its result"),
+                    )
+                }
+            }
+            Ok(HostRequest::StorageGet { key }) => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Get {
+                    key: key.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            Ok(HostRequest::StorageSet { key, value }) => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Set {
+                    key: key.into(),
+                    value: value.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            Ok(HostRequest::StorageDelete { key }) => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Delete {
+                    key: key.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            Ok(HostRequest::StorageKeys) => {
+                self.start_storage(None, |id, inbox| StorageCall::Keys {
+                    done: Completion::new(id, inbox),
+                })
+            }
             Err(error) => HostResponse::Error(error),
         })
+    }
+
+    /// Checks a storage call's permission and key, then hands the backend the call that
+    /// `build_call` makes from the call's id and the inbox its result goes to, and answers
+    /// Pending.
+    fn start_storage(
+        &mut self,
+        key: Option<&str>,
+        build_call: impl FnOnce(u64, Inbox) -> StorageCall,
+    ) -> HostResponse {
+        if !self.grants.allows(&Permission::Storage) {
+            return refuse(
+                ErrorKind::Denied,
+                "the plugin wasn't granted the storage permission".into(),
+            );
+        }
+        if let Some(refusal) = key.and_then(refuse_key) {
+            return refusal;
+        }
+        let Some(storage) = &self.storage else {
+            return refuse(ErrorKind::Failed, "the app gives plugins no storage".into());
+        };
+        // Only an app that holds the backend while a plugin runs leaves it borrowed.
+        let Ok(mut backend) = storage.backend.try_borrow_mut() else {
+            return refuse(
+                ErrorKind::Failed,
+                "the app is using the storage backend".into(),
+            );
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        backend.start(&storage.plugin, build_call(id, self.link.inbox().clone()));
+        HostResponse::Pending { id }
+    }
+}
+
+/// Copies the request in `request` out of plugin memory, or says why the host refuses it.
+///
+/// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
+/// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it to
+/// `free` could trap the plugin, so it's refused and isn't freed. Nor is an empty request,
+/// which holds no buffer wherever it points.
+fn read_request(
+    plugin: &mut dyn Plugin,
+    request: Region,
+) -> Result<Result<Vec<u8>, HostError>, PluginError> {
+    let refusal = |kind, message| Ok(Err(HostError { kind, message }));
+    if request.len == 0 {
+        return refusal(ErrorKind::Malformed, "the host call is empty".into());
+    }
+    if let Err(error) = check_inside_memory(plugin, request) {
+        return refusal(ErrorKind::Malformed, error.to_string());
+    }
+    if request.len > MAX_HOST_CALL_BYTES {
+        plugin.call("free", &[request.ptr.into(), request.len.into()])?;
+        return refusal(
+            ErrorKind::TooLarge,
+            format!(
+                "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
+                request.len
+            ),
+        );
+    }
+    Ok(Ok(copy_out(plugin, request)?))
+}
+
+/// The refusal of a storage key that's empty or longer than [`MAX_STORAGE_KEY_BYTES`], or
+/// `None` for a key the backend can take.
+fn refuse_key(key: &str) -> Option<HostResponse> {
+    if key.is_empty() {
+        Some(refuse(
+            ErrorKind::Malformed,
+            "a storage key can't be empty".into(),
+        ))
+    } else if key.len() > MAX_STORAGE_KEY_BYTES {
+        Some(refuse(
+            ErrorKind::TooLarge,
+            format!(
+                "the storage key is {} bytes, past the limit of {MAX_STORAGE_KEY_BYTES}",
+                key.len()
+            ),
+        ))
+    } else {
+        None
     }
 }
 
 fn refuse(kind: ErrorKind, message: String) -> HostResponse {
     HostResponse::Error(HostError { kind, message })
-}
-
-/// The licence rules of what a node has read, while its plugin updates (ADR 0016).
-///
-/// A [`PluginNode`](crate::PluginNode) sets it to the update's
-/// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
-/// handles the Update request, and clears it after. It stays empty during an update whose
-/// context doesn't know the rules. The graph is busy during the update, so
-/// this is how a host call made then, such as a sink's write (#152), learns what the plugin
-/// may do with the rows it holds.
-///
-/// Clones share one value, like [`Logs`]: [`HostServices`] keeps one and the node gets another.
-#[derive(Clone, Debug, Default)]
-pub struct ReadLicence {
-    current: Rc<Cell<Option<Licence>>>,
-}
-
-impl ReadLicence {
-    /// The rules of the update running now. `None` outside an update, such as during Init, or
-    /// when no node was given this handle, so a check should refuse on `None`.
-    #[must_use]
-    pub fn get(&self) -> Option<Licence> {
-        self.current.get()
-    }
-
-    pub(crate) fn set(&self, licence: Option<Licence>) {
-        self.current.set(licence);
-    }
 }
 
 /// A node's log: the lines its plugin wrote with the log host call, oldest first.
@@ -256,3 +371,6 @@ fn is_unsafe_to_show(c: char) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;

@@ -49,7 +49,7 @@
 //! changes (DESIGN §6.3).
 //!
 //! The [`host`] module calls the host as ordinary functions, such as [`host::log`], which adds
-//! a line to the node's log.
+//! a line to the node's log, and [`host::storage`], the plugin's private key-value store.
 //!
 //! [`Recomputed`]: achart_core::Recomputed
 

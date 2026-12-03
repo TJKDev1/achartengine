@@ -4,16 +4,19 @@
 //! It needs the `testing` feature, so a plugin adds this crate as a dev-dependency with
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
-//! checks what the plugin logs makes the node with [`plugin_node_with_logs`] instead. The test
-//! plugins under `plugins/` and `crates/achart-host-wasmtime/test-plugins` do this.
+//! checks what the plugin logs or stores makes the node with [`plugin_node_in`] instead, which
+//! runs it in a [`TestHost`]. The test plugins under `plugins/` and
+//! `crates/achart-host-wasmtime/test-plugins` do this.
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
 use achart_core::{
@@ -22,8 +25,8 @@ use achart_core::{
 };
 use achart_host::manifest::Role;
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
-/// The log [`plugin_node_with_logs`] writes to, and its lines.
-pub use achart_host::{LogLine, Logs};
+/// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
+pub use achart_host::{LogLine, Logs, MemoryStorage, NodeLink};
 
 use crate::WasmtimeRuntime;
 
@@ -44,6 +47,9 @@ const START_FUEL: u64 = 1_000_000;
 
 /// The seed of both graphs in [`compare`].
 const SEED: u64 = 7;
+
+/// The quota of each plugin's store in a [`TestHost`]: 1 MiB.
+pub const TEST_STORAGE_QUOTA: usize = 1 << 20;
 
 /// Builds the calling crate for wasm32 and returns its module.
 ///
@@ -119,30 +125,52 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 
 /// The plugin `wasm` as a graph node, set up with `settings`. Each request gets `fuel`, and
 /// the plugin may use up to 64 MiB of memory. The host answers its host calls as an app's
-/// would, and drops its log lines.
+/// would, in a [`TestHost`] of its own, so its log lines and what it stores are dropped with it.
 ///
-/// The harness reads the plugin's manifest first, as a host does (ADR 0012).
+/// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
+/// plugin every permission it asks for.
 ///
 /// # Errors
 ///
 /// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
 /// start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
-    plugin_node_with_logs(wasm, settings, fuel, Logs::new())
+    plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
 
-/// [`plugin_node`], with the plugin's log lines written to `logs`. Keep a clone of `logs` to
-/// read them.
+/// What the host keeps for the plugins a test runs: their log, and their stores. Clones share
+/// both, so a test keeps one clone to look at them and can run several nodes in one host.
+#[derive(Clone, Debug)]
+pub struct TestHost {
+    /// The log lines of every node run in this host.
+    pub logs: Logs,
+    /// Each plugin's store, at most [`TEST_STORAGE_QUOTA`] bytes.
+    pub storage: Rc<RefCell<MemoryStorage>>,
+}
+
+impl Default for TestHost {
+    fn default() -> Self {
+        Self {
+            logs: Logs::new(),
+            storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
+        }
+    }
+}
+
+/// [`plugin_node`], run in `host`, and the node's link, which says when the results of its
+/// storage calls wait for it. The host's store finishes each call at once, so a test that runs
+/// the node in a graph wakes it after each step where
+/// [`link.has_results()`](NodeLink::has_results), as an app does.
 ///
 /// # Errors
 ///
 /// As [`plugin_node`].
-pub fn plugin_node_with_logs(
+pub fn plugin_node_in(
+    host: &TestHost,
     wasm: &[u8],
     settings: &[u8],
     fuel: u64,
-    logs: Logs,
-) -> Result<Box<dyn Node>, NodeError> {
+) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if !manifest.roles.contains(&Role::Compute) {
         return Err(NodeError {
@@ -151,18 +179,21 @@ pub fn plugin_node_with_logs(
     }
     // A test plugin gets every permission it asks for, as if the user approved them all.
     let grants = Grants::new(&manifest, &manifest.permissions);
-    node_without_manifest(wasm, settings, fuel, logs, grants)
+    let services = HostServices::new(host.logs.clone(), grants).with_storage(
+        &manifest.id,
+        Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
+    );
+    node_without_manifest(wasm, settings, fuel, services)
 }
 
-/// [`plugin_node`] without reading the manifest, with the permissions in `grants`. Tests whose
-/// modules are written in the text format, and so have no manifest, call it directly.
+/// [`plugin_node`] without reading the manifest, answering host calls with `services`. Tests
+/// whose modules are written in the text format, and so have no manifest, call it directly.
 fn node_without_manifest(
     wasm: &[u8],
     settings: &[u8],
     fuel: u64,
-    logs: Logs,
-    grants: Grants,
-) -> Result<Box<dyn Node>, NodeError> {
+    services: HostServices,
+) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let limits = Limits {
@@ -170,14 +201,12 @@ fn node_without_manifest(
         memory_bytes: 64 << 20,
         deadline_ticks: None,
     };
-    let services = HostServices::new(logs, grants);
-    let read_licence = services.read_licence();
+    let link = services.link();
     let plugin = runtime
         .instantiate(&module, limits, services)
         .map_err(|error| node_error(&error))?;
-    Ok(Box::new(
-        PluginNode::new(plugin, settings, fuel)?.with_read_licence(read_licence),
-    ))
+    let node = PluginNode::new(plugin, settings, fuel, link.clone())?;
+    Ok((Box::new(node), link))
 }
 
 fn node_error(error: &PluginError) -> NodeError {

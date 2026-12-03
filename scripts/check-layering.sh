@@ -31,6 +31,7 @@ declare -A allowed=(
   [achart-plugin-ema]="achart-indicators achart-sdk"
   # Test fixtures: achart-sources' random walk as a plugin, built with the SDK, and one that
   # logs as it walks.
+  [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
 )
@@ -52,6 +53,7 @@ declare -A forbidden=(
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
+  [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin

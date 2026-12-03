@@ -5,9 +5,10 @@
 //! [`HostResponse`] in a buffer it gets from the plugin's `alloc`, which the plugin frees.
 //!
 //! A call the host can answer from its own state, such as [`HostRequest::Log`], gets its answer
-//! at once. A call that needs I/O will get [`HostResponse::Pending`] with an id, and its result
-//! arrives as a [`CallResult`] in a later Update. No call does I/O yet: storage and secrets come
-//! with the permissions that guard them (#127).
+//! at once. A call that needs I/O, such as [`HostRequest::StorageGet`], gets
+//! [`HostResponse::Pending`] with an id, and its result arrives as a [`CallResult`] in a later
+//! Update, its value encoded as the call's [`CallValue`] (ADR 0021). A plugin that no longer
+//! wants a result sends [`HostRequest::Forget`], and the host throws it away.
 //!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
@@ -21,21 +22,26 @@ use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
-/// The tags of [`HostRequest`]'s variants.
-const LOG: u64 = 0;
+mod value;
 
-/// The tags of [`HostResponse`]'s variants.
+pub use value::CallValue;
+
+// The tags of `HostRequest`'s variants.
+const LOG: u64 = 0;
+const STORAGE_GET: u64 = 1;
+const STORAGE_SET: u64 = 2;
+const STORAGE_DELETE: u64 = 3;
+const STORAGE_KEYS: u64 = 4;
+const FORGET: u64 = 5;
+
+// The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
 const PENDING: u64 = 1;
 const ERROR: u64 = 2;
 
-/// The tags of a [`CallResult`]'s outcome.
+// The tags of a `CallResult`'s outcome.
 const OK: u64 = 0;
 const FAILED: u64 = 1;
-
-/// The decode error's description of a malformed call result, and of its outcome.
-const EXPECTED_CALL_RESULT: &str = "a call result: [id, 0, value] or [id, 1, kind, message]";
-const EXPECTED_OUTCOME: &str = "a call result's outcome: 0 or 1";
 
 /// A call from a plugin to the host. It borrows its strings from the bytes it was decoded from,
 /// so the host reads a log line without copying it twice.
@@ -48,6 +54,40 @@ pub enum HostRequest<'a> {
         level: LogLevel,
         /// The line.
         message: &'a str,
+    },
+    /// Reads the value stored under `key` in the plugin's store. It needs the `storage`
+    /// permission. The host answers [`HostResponse::Pending`], and the result's value is an
+    /// `Option<Vec<u8>>`, `None` if the key holds nothing.
+    StorageGet {
+        /// The key to read.
+        key: &'a str,
+    },
+    /// Stores `value` under `key` in the plugin's store, in place of what the key held. It
+    /// needs the `storage` permission. The host answers [`HostResponse::Pending`], and the
+    /// result's value is `()`.
+    StorageSet {
+        /// The key to write.
+        key: &'a str,
+        /// What to store.
+        value: &'a [u8],
+    },
+    /// Removes `key` and its value from the plugin's store. Removing a key that holds nothing
+    /// succeeds. It needs the `storage` permission. The host answers
+    /// [`HostResponse::Pending`], and the result's value is `()`.
+    StorageDelete {
+        /// The key to remove.
+        key: &'a str,
+    },
+    /// Lists the keys in the plugin's store, in byte order. It needs the `storage` permission.
+    /// The host answers [`HostResponse::Pending`], and the result's value is a `Vec<String>`.
+    StorageKeys,
+    /// Says the plugin no longer wants the result of the pending call `id`. The host throws
+    /// the result away, whether it has arrived or not, so it doesn't wake the node. It needs no
+    /// permission. The host answers [`HostResponse::Done`], or an error of kind
+    /// [`ErrorKind::Malformed`] if no call `id` waits for its result.
+    Forget {
+        /// The id from [`HostResponse::Pending`].
+        id: u64,
     },
 }
 
@@ -107,6 +147,32 @@ impl<'a> HostRequest<'a> {
                 writer.uint(level.tag());
                 writer.str(message);
             }
+            Self::StorageGet { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_GET);
+                writer.str(key);
+            }
+            Self::StorageSet { key, value } => {
+                writer.array(3);
+                writer.uint(STORAGE_SET);
+                writer.str(key);
+                writer.bin_len(value.len());
+                writer.raw(value);
+            }
+            Self::StorageDelete { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_DELETE);
+                writer.str(key);
+            }
+            Self::StorageKeys => {
+                writer.array(1);
+                writer.uint(STORAGE_KEYS);
+            }
+            Self::Forget { id } => {
+                writer.array(2);
+                writer.uint(FORGET);
+                writer.uint(*id);
+            }
         }
         writer.finish()
     }
@@ -120,35 +186,73 @@ impl<'a> HostRequest<'a> {
     /// doesn't have, or of kind [`ErrorKind::Malformed`] if `bytes` isn't exactly one request.
     pub fn decode(bytes: &'a [u8]) -> Result<Self, HostError> {
         let mut reader = Reader::new(bytes);
-        let request = Self::read(&mut reader)?;
+        let request = Self::read(&mut reader).map_err(|unread| match unread {
+            Unread::Unknown(tag) => HostError {
+                kind: ErrorKind::UnknownCall,
+                message: format!("there's no host call with tag {tag}"),
+            },
+            Unread::Malformed(error) => malformed(&error),
+        })?;
         reader.end().map_err(|error| malformed(&error))?;
         Ok(request)
     }
 
-    fn read(reader: &mut Reader<'a>) -> Result<Self, HostError> {
-        let fields = reader
-            .array("a host call: an array")
-            .map_err(|error| malformed(&error))?;
-        let tag = reader
-            .uint("a host call's tag: an integer")
-            .map_err(|error| malformed(&error))?;
+    fn read(reader: &mut Reader<'a>) -> Result<Self, Unread> {
+        let fields = reader.array("a host call: an array")?;
+        let tag = reader.uint("a host call's tag: an integer")?;
         // Each known tag checks its own field count, so a known call with the wrong fields is
         // malformed and only a tag this ABI doesn't have is unknown.
-        match tag {
+        Ok(match tag {
             LOG => {
                 check_fields(fields, 3, "a log host call: an array of 3")?;
-                Ok(Self::Log {
-                    level: read_level(reader).map_err(|error| malformed(&error))?,
-                    message: reader
-                        .str("a log message: a str")
-                        .map_err(|error| malformed(&error))?,
-                })
+                Self::Log {
+                    level: read_level(reader)?,
+                    message: reader.str("a log message: a str")?,
+                }
             }
-            tag => Err(HostError {
-                kind: ErrorKind::UnknownCall,
-                message: format!("there's no host call with tag {tag}"),
-            }),
-        }
+            STORAGE_GET => {
+                check_fields(fields, 2, "a storage get: an array of 2")?;
+                Self::StorageGet {
+                    key: read_key(reader)?,
+                }
+            }
+            STORAGE_SET => {
+                check_fields(fields, 3, "a storage set: an array of 3")?;
+                Self::StorageSet {
+                    key: read_key(reader)?,
+                    value: reader.bin("a stored value: a bin")?,
+                }
+            }
+            STORAGE_DELETE => {
+                check_fields(fields, 2, "a storage delete: an array of 2")?;
+                Self::StorageDelete {
+                    key: read_key(reader)?,
+                }
+            }
+            STORAGE_KEYS => {
+                check_fields(fields, 1, "a storage keys call: an array of 1")?;
+                Self::StorageKeys
+            }
+            FORGET => {
+                check_fields(fields, 2, "a forget call: an array of 2")?;
+                Self::Forget {
+                    id: reader.uint("a call id: an integer")?,
+                }
+            }
+            tag => return Err(Unread::Unknown(tag)),
+        })
+    }
+}
+
+/// Why a request didn't read: its tag is one this ABI doesn't have, or it doesn't decode.
+enum Unread {
+    Unknown(u64),
+    Malformed(DecodeError),
+}
+
+impl From<DecodeError> for Unread {
+    fn from(error: DecodeError) -> Self {
+        Self::Malformed(error)
     }
 }
 
@@ -157,12 +261,16 @@ fn check_fields(
     fields: usize,
     expected_fields: usize,
     expected: &'static str,
-) -> Result<(), HostError> {
+) -> Result<(), DecodeError> {
     if fields == expected_fields {
         Ok(())
     } else {
-        Err(malformed(&DecodeError::Malformed { expected, at: 0 }))
+        Err(DecodeError::Malformed { expected, at: 0 })
     }
+}
+
+fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {
+    reader.str("a storage key: a str")
 }
 
 /// The refusal of a host call that doesn't decode.
@@ -362,6 +470,7 @@ pub(crate) fn write_results(writer: &mut Writer, results: &[CallResult]) {
     }
 }
 
+/// Reads the results [`write_results`] wrote.
 pub(crate) fn read_results(reader: &mut Reader<'_>) -> Result<Vec<CallResult>, DecodeError> {
     let len = reader.array("a list of call results: an array")?;
     let mut results = reader.vec_for(len);
@@ -372,10 +481,13 @@ pub(crate) fn read_results(reader: &mut Reader<'_>) -> Result<Vec<CallResult>, D
 }
 
 fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
+    const EXPECTED: &str = "a call result: [id, 0, value] or [id, 1, kind, message]";
+    const EXPECTED_OUTCOME: &str = "a call result's outcome: 0 or 1";
     let at = reader.at();
-    let fields = reader.array(EXPECTED_CALL_RESULT)?;
+    let fields = reader.array(EXPECTED)?;
+    // A wrong field count is the whole result's fault, so its error points at the result.
     let wrong_fields = DecodeError::Malformed {
-        expected: EXPECTED_CALL_RESULT,
+        expected: EXPECTED,
         at,
     };
     // A result of fewer fields would read the next value as its id or outcome.
@@ -384,14 +496,11 @@ fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
     }
     let id = reader.uint("a call id: an integer")?;
     let outcome_at = reader.at();
-    let outcome = reader.uint(EXPECTED_OUTCOME)?;
-    // An unknown outcome is the outcome's fault, so its error points there. A known outcome with
-    // the other one's field count is the whole result's, so that error points at the result.
-    let outcome = match (outcome, fields) {
-        (OK, 3) => Ok(reader.bin("a call's value: a bin")?.to_vec()),
-        (FAILED, 4) => Err(read_error(reader)?),
-        (OK | FAILED, _) => return Err(wrong_fields),
-        (_, _) => {
+    let outcome = match reader.uint(EXPECTED_OUTCOME)? {
+        OK if fields == 3 => Ok(reader.bin("a call's value: a bin")?.to_vec()),
+        FAILED if fields == 4 => Err(read_error(reader)?),
+        OK | FAILED => return Err(wrong_fields),
+        _ => {
             return Err(DecodeError::Malformed {
                 expected: EXPECTED_OUTCOME,
                 at: outcome_at,

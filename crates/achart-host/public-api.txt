@@ -31,6 +31,46 @@ impl core::marker::Unpin for achart_host::PluginError
 impl core::marker::UnsafeUnpin for achart_host::PluginError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
+pub enum achart_host::StorageCall
+pub achart_host::StorageCall::Delete
+pub achart_host::StorageCall::Delete::done: achart_host::Completion<()>
+pub achart_host::StorageCall::Delete::key: alloc::string::String
+pub achart_host::StorageCall::Get
+pub achart_host::StorageCall::Get::done: achart_host::Completion<core::option::Option<alloc::vec::Vec<u8>>>
+pub achart_host::StorageCall::Get::key: alloc::string::String
+pub achart_host::StorageCall::Keys
+pub achart_host::StorageCall::Keys::done: achart_host::Completion<alloc::vec::Vec<alloc::string::String>>
+pub achart_host::StorageCall::Set
+pub achart_host::StorageCall::Set::done: achart_host::Completion<()>
+pub achart_host::StorageCall::Set::key: alloc::string::String
+pub achart_host::StorageCall::Set::value: alloc::vec::Vec<u8>
+impl core::fmt::Debug for achart_host::StorageCall
+pub fn achart_host::StorageCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::StorageCall
+impl core::marker::Freeze for achart_host::StorageCall
+impl core::marker::Move for achart_host::StorageCall
+impl !core::marker::Send for achart_host::StorageCall
+impl !core::marker::Sync for achart_host::StorageCall
+impl core::marker::Unpin for achart_host::StorageCall
+impl core::marker::UnsafeUnpin for achart_host::StorageCall
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::StorageCall
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::StorageCall
+pub struct achart_host::Completion<T>
+impl<T: achart_abi::host_call::value::CallValue> achart_host::Completion<T>
+pub fn achart_host::Completion<T>::finish(self, core::result::Result<T, achart_abi::host_call::HostError>)
+impl<T> core::fmt::Debug for achart_host::Completion<T>
+pub fn achart_host::Completion<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::ops::drop::Drop for achart_host::Completion<T>
+pub fn achart_host::Completion<T>::drop(&mut self)
+impl<T> core::marker::Forget for achart_host::Completion<T>
+impl<T> core::marker::Freeze for achart_host::Completion<T> where core::marker::PhantomData<fn(T)>: core::marker::Freeze
+impl<T> core::marker::Move for achart_host::Completion<T>
+impl<T> !core::marker::Send for achart_host::Completion<T>
+impl<T> !core::marker::Sync for achart_host::Completion<T>
+impl<T> core::marker::Unpin for achart_host::Completion<T> where core::marker::PhantomData<fn(T)>: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for achart_host::Completion<T> where core::marker::PhantomData<fn(T)>: core::marker::UnsafeUnpin
+impl<T> !core::panic::unwind_safe::RefUnwindSafe for achart_host::Completion<T>
+impl<T> !core::panic::unwind_safe::UnwindSafe for achart_host::Completion<T>
 pub struct achart_host::Grants
 impl achart_host::Grants
 pub fn achart_host::Grants::allows(&self, &achart_abi::manifest::Permission) -> bool
@@ -58,8 +98,9 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
 pub struct achart_host::HostServices
 impl achart_host::HostServices
 pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
+pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
-pub fn achart_host::HostServices::read_licence(&self) -> achart_host::ReadLicence
+pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl core::fmt::Debug for achart_host::HostServices
@@ -135,12 +176,51 @@ impl core::marker::Unpin for achart_host::Logs
 impl core::marker::UnsafeUnpin for achart_host::Logs
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Logs
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Logs
+pub struct achart_host::MemoryStorage
+impl achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::bytes(&self, &str) -> usize
+pub fn achart_host::MemoryStorage::get(&self, &str, &str) -> core::option::Option<&[u8]>
+pub fn achart_host::MemoryStorage::keys(&self, &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn achart_host::MemoryStorage::new(usize) -> Self
+impl achart_host::StorageBackend for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
+impl core::clone::Clone for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::clone(&self) -> Self
+impl core::fmt::Debug for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::MemoryStorage
+impl core::marker::Freeze for achart_host::MemoryStorage
+impl core::marker::Move for achart_host::MemoryStorage
+impl core::marker::Send for achart_host::MemoryStorage
+impl core::marker::Sync for achart_host::MemoryStorage
+impl core::marker::Unpin for achart_host::MemoryStorage
+impl core::marker::UnsafeUnpin for achart_host::MemoryStorage
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MemoryStorage
+impl core::panic::unwind_safe::UnwindSafe for achart_host::MemoryStorage
+pub struct achart_host::NodeLink
+impl achart_host::NodeLink
+pub fn achart_host::NodeLink::has_results(&self) -> bool
+impl core::clone::Clone for achart_host::NodeLink
+pub fn achart_host::NodeLink::clone(&self) -> Self
+impl core::default::Default for achart_host::NodeLink
+pub fn achart_host::NodeLink::default() -> Self
+impl core::fmt::Debug for achart_host::NodeLink
+pub fn achart_host::NodeLink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::NodeLink
+impl core::marker::Freeze for achart_host::NodeLink
+impl core::marker::Move for achart_host::NodeLink
+impl !core::marker::Send for achart_host::NodeLink
+impl !core::marker::Sync for achart_host::NodeLink
+impl core::marker::Unpin for achart_host::NodeLink
+impl core::marker::UnsafeUnpin for achart_host::NodeLink
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeLink
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::NodeLink
 pub struct achart_host::PluginNode<P>
 impl<P: achart_host::Plugin> achart_host::PluginNode<P>
-pub fn achart_host::PluginNode<P>::new(P, &[u8], u64) -> core::result::Result<Self, achart_core::graph::NodeError>
-pub fn achart_host::PluginNode<P>::with_read_licence(self, achart_host::ReadLicence) -> Self
+pub fn achart_host::PluginNode<P>::new(P, &[u8], u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
 impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_host::PluginNode<P>::journaled(&self) -> bool
 pub fn achart_host::PluginNode<P>::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginNode<P>
@@ -154,24 +234,6 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where P: core::marker
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where P: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
-pub struct achart_host::ReadLicence
-impl achart_host::ReadLicence
-pub fn achart_host::ReadLicence::get(&self) -> core::option::Option<achart_core::meta::Licence>
-impl core::clone::Clone for achart_host::ReadLicence
-pub fn achart_host::ReadLicence::clone(&self) -> Self
-impl core::default::Default for achart_host::ReadLicence
-pub fn achart_host::ReadLicence::default() -> Self
-impl core::fmt::Debug for achart_host::ReadLicence
-pub fn achart_host::ReadLicence::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Forget for achart_host::ReadLicence
-impl core::marker::Freeze for achart_host::ReadLicence
-impl core::marker::Move for achart_host::ReadLicence
-impl !core::marker::Send for achart_host::ReadLicence
-impl !core::marker::Sync for achart_host::ReadLicence
-impl core::marker::Unpin for achart_host::ReadLicence
-impl core::marker::UnsafeUnpin for achart_host::ReadLicence
-impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::ReadLicence
-impl !core::panic::unwind_safe::UnwindSafe for achart_host::ReadLicence
 pub struct achart_host::Region
 pub achart_host::Region::len: u32
 pub achart_host::Region::ptr: u32
@@ -199,6 +261,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
 pub const achart_host::MAX_HOST_CALL_BYTES: u32
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize
+pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl achart_host::HostCall for achart_host::HostServices
@@ -214,6 +277,10 @@ pub type achart_host::Runtime::Module
 pub type achart_host::Runtime::Plugin<H: achart_host::HostCall + 'static>: achart_host::Plugin
 pub fn achart_host::Runtime::instantiate<H: achart_host::HostCall + 'static>(&self, &Self::Module, achart_host::Limits, H) -> core::result::Result<Self::Plugin, achart_host::PluginError>
 pub fn achart_host::Runtime::load(&self, &[u8]) -> core::result::Result<Self::Module, achart_host::PluginError>
+pub trait achart_host::StorageBackend
+pub fn achart_host::StorageBackend::start(&mut self, &str, achart_host::StorageCall)
+impl achart_host::StorageBackend for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>

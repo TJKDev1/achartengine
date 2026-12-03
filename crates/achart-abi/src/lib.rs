@@ -52,10 +52,16 @@
 //! | Licence | `[export, redistribute]`, each `0` allowed or `1` forbidden |
 //! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
 //! | Log host call | `[0, level, message: str]`; level `0` error, `1` warn, `2` info, `3` debug, `4` trace |
+//! | Storage get host call | `[1, key: str]` |
+//! | Storage set host call | `[2, key: str, value: bin]` |
+//! | Storage delete host call | `[3, key: str]` |
+//! | Storage keys host call | `[4]` |
+//! | Forget host call | `[5, id]` |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
 //! | Error answer to a host call | `[2, kind, message: str]` |
 //! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
+//! | Call values, in a call result's `bin` | see [`CallValue`] |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -92,7 +98,9 @@ mod read;
 mod settings;
 mod write;
 
-pub use host_call::{CallResult, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+pub use host_call::{
+    CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel,
+};
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
 pub use settings::{Setting, SettingError, Settings};

@@ -7,7 +7,7 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Plugin, PluginError, ReadLicence, Region, copy_in, copy_out};
+use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
@@ -23,14 +23,16 @@ use crate::{Plugin, PluginError, ReadLicence, Region, copy_in, copy_out};
 /// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
 /// back after drawing from it. A failed update leaves the generator as it was.
 ///
-/// While the plugin handles an Update, the node puts the update's
-/// [`Context::read_licence`] in its [`ReadLicence`], so the host calls the plugin makes then
-/// can check it (ADR 0016). Give it the one from the plugin's [`HostServices`](crate::HostServices)
-/// with [`with_read_licence`](Self::with_read_licence).
+/// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices).
+/// While the plugin handles an Update, the node lends
+/// the services the update's [`Context::read_licence`] through it, so the host calls the plugin
+/// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
+/// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
+/// if the link says so.
 ///
-/// A failed request can leave the plugin's state, and buffers in its memory, behind. An
-/// error from the node means the plugin can't be trusted, so drop it rather than update it
-/// again.
+/// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
+/// results a failed Update carried are gone. An error from the node means the plugin can't be
+/// trusted, so drop it rather than update it again.
 #[derive(Debug)]
 pub struct PluginNode<P> {
     plugin: P,
@@ -38,18 +40,25 @@ pub struct PluginNode<P> {
     fuel: u64,
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
-    read_licence: ReadLicence,
+    link: NodeLink,
 }
 
 impl<P: Plugin> PluginNode<P> {
     /// Starts `plugin` with `settings`, encoded however the plugin chose (ADR 0008), and asks
-    /// it for its ports. Every request, this one included, gets `fuel`.
+    /// it for its ports. Every request, this one included, gets `fuel`. The node shares `link`
+    /// with the plugin's [`HostServices`](crate::HostServices), from
+    /// [`HostServices::link`](crate::HostServices::link).
     ///
     /// # Errors
     ///
     /// The plugin's own error if it refuses the settings, or why the request failed: a trap, a
     /// limit, or a response that breaks the ABI.
-    pub fn new(mut plugin: P, settings: &[u8], fuel: u64) -> Result<Self, NodeError> {
+    pub fn new(
+        mut plugin: P,
+        settings: &[u8],
+        fuel: u64,
+        link: NodeLink,
+    ) -> Result<Self, NodeError> {
         let request = encode_init(settings).map_err(|error| node_error(&error))?;
         match exchange(&mut plugin, fuel, &request)? {
             Response::Ports { inputs, outputs } => Ok(Self {
@@ -57,22 +66,12 @@ impl<P: Plugin> PluginNode<P> {
                 fuel,
                 inputs,
                 outputs,
-                read_licence: ReadLicence::default(),
+                link,
             }),
             Response::Error(message) => Err(NodeError { message }),
             Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
             }),
-        }
-    }
-
-    /// The same node, setting `read_licence` during each update. Pass the handle from the same
-    /// plugin's [`HostServices`](crate::HostServices).
-    #[must_use]
-    pub fn with_read_licence(self, read_licence: ReadLicence) -> Self {
-        Self {
-            read_licence,
-            ..self
         }
     }
 }
@@ -92,18 +91,19 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
+        let results = self.link.take_results();
         let request = encode_update(
             context.now(),
             context.starting_over(),
             context.rng(),
             &changes,
-            // No host call needs I/O yet, so no results wait (ADR 0014).
-            &[],
+            &results,
         )
         .map_err(|error| node_error(&error))?;
-        self.read_licence.set(context.read_licence());
+        let read_licence = self.link.read_licence();
+        read_licence.set(context.read_licence());
         let response = exchange(&mut self.plugin, self.fuel, &request);
-        self.read_licence.set(None);
+        read_licence.set(None);
         match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
@@ -114,6 +114,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
                 message: "the plugin answered Update with its ports instead of changes".into(),
             }),
         }
+    }
+
+    fn journaled(&self) -> bool {
+        self.link.journaled()
     }
 }
 
