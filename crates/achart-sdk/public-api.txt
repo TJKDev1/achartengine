@@ -11,7 +11,28 @@ pub use achart_sdk::host::HostError
 pub use achart_sdk::host::HttpMethod
 pub use achart_sdk::host::HttpResponse
 pub use achart_sdk::host::LogLevel
+pub use achart_sdk::host::SocketEvent
 pub mod achart_sdk::host::net
+pub struct achart_sdk::host::net::Connection
+impl achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::Connection::has_ended(&self) -> bool
+pub fn achart_sdk::host::net::Connection::next_event(&mut self) -> core::option::Option<core::result::Result<achart_abi::host_call::socket::SocketEvent, achart_abi::host_call::HostError>>
+pub fn achart_sdk::host::net::Connection::send_binary(&self, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_text(&self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
+impl core::fmt::Debug for achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::Connection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::Connection::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::net::Connection
+impl core::marker::Freeze for achart_sdk::host::net::Connection
+impl core::marker::Move for achart_sdk::host::net::Connection
+impl core::marker::Send for achart_sdk::host::net::Connection
+impl core::marker::Sync for achart_sdk::host::net::Connection
+impl core::marker::Unpin for achart_sdk::host::net::Connection
+impl core::marker::UnsafeUnpin for achart_sdk::host::net::Connection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::net::Connection
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::connect(&str, &[&str]) -> core::result::Result<achart_sdk::host::net::Connection, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage

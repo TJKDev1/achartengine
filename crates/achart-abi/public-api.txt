@@ -229,6 +229,9 @@ impl core::marker::UnsafeUnpin for achart_abi::ErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ErrorKind
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
+pub achart_abi::HostRequest::Connect
+pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
+pub achart_abi::HostRequest::Connect::url: &'a str
 pub achart_abi::HostRequest::Forget
 pub achart_abi::HostRequest::Forget::id: u64
 pub achart_abi::HostRequest::Http
@@ -239,6 +242,9 @@ pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
+pub achart_abi::HostRequest::Send
+pub achart_abi::HostRequest::Send::id: u64
+pub achart_abi::HostRequest::Send::message: achart_abi::SocketMessage<'a>
 pub achart_abi::HostRequest::StorageDelete
 pub achart_abi::HostRequest::StorageDelete::key: &'a str
 pub achart_abi::HostRequest::StorageGet
@@ -460,6 +466,58 @@ impl core::marker::Unpin for achart_abi::Setting
 impl core::marker::UnsafeUnpin for achart_abi::Setting
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
+pub enum achart_abi::SocketEvent
+pub achart_abi::SocketEvent::Binary(alloc::vec::Vec<u8>)
+pub achart_abi::SocketEvent::Closed
+pub achart_abi::SocketEvent::Closed::code: u16
+pub achart_abi::SocketEvent::Closed::reason: alloc::string::String
+pub achart_abi::SocketEvent::Opened
+pub achart_abi::SocketEvent::Opened::protocol: alloc::string::String
+pub achart_abi::SocketEvent::Text(alloc::string::String)
+impl achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::ends_stream(&self) -> bool
+pub fn achart_abi::SocketEvent::message_bytes(&self) -> usize
+impl achart_abi::CallValue for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::SocketEvent
+impl core::cmp::PartialEq for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::SocketEvent
+impl core::marker::Forget for achart_abi::SocketEvent
+impl core::marker::Freeze for achart_abi::SocketEvent
+impl core::marker::Move for achart_abi::SocketEvent
+impl core::marker::Send for achart_abi::SocketEvent
+impl core::marker::Sync for achart_abi::SocketEvent
+impl core::marker::Unpin for achart_abi::SocketEvent
+impl core::marker::UnsafeUnpin for achart_abi::SocketEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::SocketEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::SocketEvent
+pub enum achart_abi::SocketMessage<'a>
+pub achart_abi::SocketMessage::Binary(&'a [u8])
+pub achart_abi::SocketMessage::Text(&'a str)
+impl<'a> core::clone::Clone for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SocketMessage<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Forget for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Freeze for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Move for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Send for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Sync for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Unpin for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SocketMessage<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SocketMessage<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SocketMessage<'a>
 pub struct achart_abi::CallResult
 pub achart_abi::CallResult::id: u64
 pub achart_abi::CallResult::outcome: core::result::Result<alloc::vec::Vec<u8>, achart_abi::HostError>
@@ -637,6 +695,9 @@ pub fn ()::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi
 impl achart_abi::CallValue for achart_abi::HttpResponse
 pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

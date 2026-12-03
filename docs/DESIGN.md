@@ -158,7 +158,7 @@ A node is described by its kind (a plugin's id and role, or a built-in name) and
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
 ### 6.3 Update protocol (D7)
-A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives.
+A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives. A WebSocket connection's call gets a result for each event until the connection ends ([ADR 0024](adr/0024-websocket-connections.md)).
 
 Messages a node receives on each input port, as `Change` values:
 
@@ -205,7 +205,7 @@ A node says it is a source or broker with `Node::journaled`. For every step the 
 
 Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)), which the host reads before running them. The user approves them at install time, and may approve only some. The plugin still runs, with `Grants` holding what both the manifest and the user allow, and the host refuses a call that needs anything else with a denied error ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 
-- `net: [hosts]`: outbound network to the listed hosts only, over HTTPS, or plain HTTP to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md)).
+- `net: [hosts]`: outbound network to the listed hosts only: HTTP requests over HTTPS and WebSocket connections over WSS, or plain HTTP and WS to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md), [ADR 0024](adr/0024-websocket-connections.md)).
 - `storage`: a private key-value store and file area.
 - `secrets: [names]`: the host **signs or authenticates requests on the plugin's behalf**. Plugins never see raw keys.
 - `orders: paper | live`: can submit orders to a broker node. `live` asks for an extra confirmation.
@@ -213,7 +213,7 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `notify`: OS notifications and sounds.
 - `clipboard`, `files: pick` (a file chosen by the user through a dialog).
 
-The graph records the licence rules of everything a node has read, and `Graph::licence` counts them, so an output built without its input's metadata is still forbidden where the input is (§5). The record only gets stricter: the graph can't see which rows a node keeps, so only replacing, restarting or removing the node clears it (ADR 0016). `Graph::restart` builds a node and every node downstream of it again from their descriptions, so a chain switched from a licensed feed to a free one relaxes in one edit: each restarted node drops its state and its record, and the nodes outside the set keep theirs. A node's `Context::read_licence` carries the record during its update, and a `PluginNode` hands it to the host calls made then through its `NodeLink`, so the host can check a sink's writes while the graph is busy. The record doesn't see rows a plugin brings in another way: through `storage`, `read-graph` or the bus. Approving those permissions covers that data. While the record forbids redistribution, the host refuses the node's network requests, since any part of a request can carry the rows out ([ADR 0022](adr/0022-http-host-calls.md)).
+The graph records the licence rules of everything a node has read, and `Graph::licence` counts them, so an output built without its input's metadata is still forbidden where the input is (§5). The record only gets stricter: the graph can't see which rows a node keeps, so only replacing, restarting or removing the node clears it (ADR 0016). `Graph::restart` builds a node and every node downstream of it again from their descriptions, so a chain switched from a licensed feed to a free one relaxes in one edit: each restarted node drops its state and its record, and the nodes outside the set keep theirs. A node's `Context::read_licence` carries the record during its update, and a `PluginNode` hands it to the host calls made then through its `NodeLink`, so the host can check a sink's writes while the graph is busy. The record doesn't see rows a plugin brings in another way: through `storage`, `read-graph` or the bus. Approving those permissions covers that data. While the record forbids redistribution, the host refuses the node's network requests, connects and sends, since any part of a request or message can carry the rows out ([ADR 0022](adr/0022-http-host-calls.md)).
 
 A plugin with any permission is journaled (§7), since each one reaches outside the graph: a replay feeds back what it returned instead of running it, so it doesn't store, send or trade twice ([ADR 0021](adr/0021-storage-host-calls.md)).
 

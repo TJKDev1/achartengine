@@ -59,13 +59,73 @@
 //! # assert_eq!(feed.check_page(), None);
 //! ```
 //!
+//! # WebSocket connections
+//!
+//! [`connect`] opens a WebSocket to a `wss://` URL, or `ws://` to localhost, and returns a
+//! [`Connection`]. The host refuses it for the reasons it refuses a request, and if a
+//! subprotocol isn't an HTTP token, such as `v1` or `graphql-ws`, or is offered twice
+//! (Malformed). The connection can't carry headers, since a browser can't send them, so
+//! authenticate in the URL or in the first message.
+//!
+//! Each event reaches the node with a later update: first [`SocketEvent::Opened`], then each
+//! message, until [`SocketEvent::Closed`] or a failure ends the connection. Read them with
+//! [`Connection::next_event`] in each update. A node that leaves 10,000 events or 16 MiB of messages
+//! unread loses the connection with [`ErrorKind::TooLarge`]; connect again, and fetch what was
+//! missed over HTTP.
+//!
+//! A node that follows a trade feed:
+//!
+//! ```
+//! use achart_sdk::host::{SocketEvent, net};
+//!
+//! struct Trades {
+//!     feed: Option<net::Connection>,
+//! }
+//!
+//! impl Trades {
+//!     fn new() -> Self {
+//!         let feed = net::connect("wss://stream.example.com/trades", &["v1"]).ok();
+//!         Self { feed }
+//!     }
+//!
+//!     /// Called in each update: the trades that arrived since the last.
+//!     fn read_trades(&mut self) -> Vec<String> {
+//!         let mut trades = Vec::new();
+//!         let Some(feed) = self.feed.as_mut() else {
+//!             return trades;
+//!         };
+//!         while let Some(event) = feed.next_event() {
+//!             match event {
+//!                 Ok(SocketEvent::Opened { .. }) => {
+//!                     let _refused = feed.send_text(r#"{"subscribe":"BTC-USD"}"#);
+//!                 }
+//!                 Ok(SocketEvent::Text(trade)) => trades.push(trade),
+//!                 Ok(SocketEvent::Binary(_) | SocketEvent::Closed { .. }) | Err(_) => {}
+//!             }
+//!         }
+//!         if feed.has_ended() {
+//!             self.feed = None;
+//!         }
+//!         trades
+//!     }
+//! }
+//! # let mut trades = Trades::new();
+//! # assert!(trades.read_trades().is_empty());
+//! ```
+//!
 //! [`ErrorKind::Failed`]: super::ErrorKind::Failed
 //! [`ErrorKind::Denied`]: super::ErrorKind::Denied
 //! [`ErrorKind::Malformed`]: super::ErrorKind::Malformed
+//! [`ErrorKind::TooLarge`]: super::ErrorKind::TooLarge
 
-use achart_abi::HostRequest;
+use core::fmt;
 
-use super::{HostError, HttpMethod, HttpResponse, Token, start};
+use achart_abi::{CallValue, HostRequest, SocketMessage};
+
+use super::{
+    HostError, HttpMethod, HttpResponse, SocketEvent, Token, abandon, finish, malformed, results,
+    start, start_pending,
+};
 
 /// Sends a `GET` to `url` with no headers.
 ///
@@ -93,4 +153,102 @@ pub fn request(
         headers: headers.to_vec(),
         body,
     })
+}
+
+/// Opens a WebSocket to `url`, offering `protocols`, in order of preference, to the server.
+///
+/// # Errors
+///
+/// Why the host refused the call.
+pub fn connect(url: &str, protocols: &[&str]) -> Result<Connection, HostError> {
+    let request = HostRequest::Connect {
+        url,
+        protocols: protocols.to_vec(),
+    };
+    let id = start_pending(&request, results::Kind::Stream)?;
+    Ok(Connection::waiting_for(id))
+}
+
+/// A WebSocket the plugin opened with [`connect`]. Keep it in the node and read its events with
+/// [`next`](Self::next_event) in each update. The host wakes the node when events arrive.
+///
+/// Dropping it closes the connection, and the events still on their way are thrown away.
+#[must_use = "the connection's events arrive through it, and dropping it closes it"]
+pub struct Connection {
+    id: u64,
+    /// Whether [`next`](Self::next_event) has returned the connection's last event.
+    ended: bool,
+}
+
+impl Connection {
+    /// The connection of connect call `id`, which the host answered Pending.
+    pub(super) fn waiting_for(id: u64) -> Self {
+        Self { id, ended: false }
+    }
+
+    /// The oldest event that has arrived and hasn't been read, or `None` if there's none now.
+    /// After [`SocketEvent::Closed`] or an error, it returns `None` for good.
+    pub fn next_event(&mut self) -> Option<Result<SocketEvent, HostError>> {
+        if self.ended {
+            return None;
+        }
+        let event = results::take_event(self.id)?.and_then(|bytes| {
+            SocketEvent::decode(&bytes)
+                .map_err(|error| malformed(format!("couldn't decode the event: {error}")))
+        });
+        self.ended = event.as_ref().map_or(true, SocketEvent::ends_stream);
+        Some(event)
+    }
+
+    /// Whether [`next`](Self::next_event) has returned the connection's last event.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Sends a text message, once [`SocketEvent::Opened`] has arrived.
+    ///
+    /// # Errors
+    ///
+    /// Why the host refused it: [`ErrorKind::Malformed`] before the connection opened,
+    /// [`ErrorKind::Failed`] once it has ended, and [`ErrorKind::Denied`] while the node holds
+    /// rows it may not send outside the app.
+    ///
+    /// [`ErrorKind::Malformed`]: super::ErrorKind::Malformed
+    /// [`ErrorKind::Failed`]: super::ErrorKind::Failed
+    /// [`ErrorKind::Denied`]: super::ErrorKind::Denied
+    pub fn send_text(&self, text: &str) -> Result<(), HostError> {
+        self.send(SocketMessage::Text(text))
+    }
+
+    /// Sends a binary message, once [`SocketEvent::Opened`] has arrived.
+    ///
+    /// # Errors
+    ///
+    /// As [`send_text`](Self::send_text).
+    pub fn send_binary(&self, bytes: &[u8]) -> Result<(), HostError> {
+        self.send(SocketMessage::Binary(bytes))
+    }
+
+    fn send(&self, message: SocketMessage<'_>) -> Result<(), HostError> {
+        finish(&HostRequest::Send {
+            id: self.id,
+            message,
+        })
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        abandon(self.id, results::Kind::Stream);
+    }
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Connection")
+            .field("id", &self.id)
+            .field("ended", &self.ended)
+            .finish()
+    }
 }

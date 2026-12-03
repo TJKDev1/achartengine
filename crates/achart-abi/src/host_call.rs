@@ -13,6 +13,10 @@
 //! [`HostRequest::Http`] sends an HTTP request through the host, and its result is an
 //! [`HttpResponse`] (ADR 0022).
 //!
+//! [`HostRequest::Connect`] opens a WebSocket connection, whose call gets a result for each
+//! [`SocketEvent`] until the connection ends, and [`HostRequest::Send`] sends a message on it
+//! (ADR 0024).
+//!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
 
@@ -26,9 +30,11 @@ use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
 mod http;
+mod socket;
 mod value;
 
 pub use http::{HttpMethod, HttpResponse};
+pub use socket::{SocketEvent, SocketMessage};
 pub use value::CallValue;
 
 // The tags of `HostRequest`'s variants.
@@ -39,6 +45,8 @@ const STORAGE_DELETE: u64 = 3;
 const STORAGE_KEYS: u64 = 4;
 const FORGET: u64 = 5;
 const HTTP: u64 = 6;
+const CONNECT: u64 = 7;
+const SEND: u64 = 8;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -88,7 +96,8 @@ pub enum HostRequest<'a> {
     /// The host answers [`HostResponse::Pending`], and the result's value is a `Vec<String>`.
     StorageKeys,
     /// Says the plugin no longer wants the result of the pending call `id`. The host throws
-    /// the result away, whether it has arrived or not, so it doesn't wake the node. It needs no
+    /// the result away, whether it has arrived or not, so it doesn't wake the node. Forgetting
+    /// a [`HostRequest::Connect`] closes its connection, and its events stop. It needs no
     /// permission. The host answers [`HostResponse::Done`], or an error of kind
     /// [`ErrorKind::Malformed`] if no call `id` waits for its result.
     Forget {
@@ -107,6 +116,23 @@ pub enum HostRequest<'a> {
         headers: Vec<(&'a str, &'a str)>,
         /// The body, empty for none.
         body: &'a [u8],
+    },
+    /// Opens a WebSocket connection. It needs the `net` permission for the URL's host. The
+    /// host answers [`HostResponse::Pending`], and the call gets a result for each
+    /// [`SocketEvent`] until [`SocketEvent::Closed`] or a failed result ends it (ADR 0024).
+    Connect {
+        /// An absolute URL. It must be `wss://`, except that `ws://` may reach localhost.
+        url: &'a str,
+        /// The subprotocols to offer the server, in order of preference, none twice.
+        protocols: Vec<&'a str>,
+    },
+    /// Sends a message on the connection that call `id` opened, once its
+    /// [`SocketEvent::Opened`] has arrived. The host answers [`HostResponse::Done`].
+    Send {
+        /// The connect call's id, from [`HostResponse::Pending`].
+        id: u64,
+        /// What to send.
+        message: SocketMessage<'a>,
     },
 }
 
@@ -209,6 +235,10 @@ impl<'a> HostRequest<'a> {
                 writer.bin_len(body.len());
                 writer.raw(body);
             }
+            Self::Connect { url, protocols } => {
+                socket::write_connect(&mut writer, CONNECT, url, protocols);
+            }
+            Self::Send { id, message } => socket::write_send(&mut writer, SEND, *id, *message),
         }
         writer.finish()
     }
@@ -279,6 +309,17 @@ impl<'a> HostRequest<'a> {
                 check_fields(fields, 5, "an HTTP request: an array of 5")?;
                 read_http(reader)?
             }
+            CONNECT => {
+                check_fields(fields, 3, "a connect call: an array of 3")?;
+                read_connect(reader)?
+            }
+            SEND => {
+                check_fields(fields, 3, "a send call: an array of 3")?;
+                Self::Send {
+                    id: reader.uint("a call id: an integer")?,
+                    message: socket::read_message(reader)?,
+                }
+            }
             tag => return Err(Unread::Unknown(tag)),
         })
     }
@@ -324,6 +365,16 @@ fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError
         headers,
         body,
     })
+}
+
+fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let url = reader.str("a URL: a str")?;
+    let len = reader.array("subprotocols: an array")?;
+    let mut protocols = reader.vec_for(len);
+    for _ in 0..len {
+        protocols.push(reader.str("a subprotocol: a str")?);
+    }
+    Ok(HostRequest::Connect { url, protocols })
 }
 
 fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {

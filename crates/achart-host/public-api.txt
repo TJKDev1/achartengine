@@ -2,6 +2,8 @@ pub mod achart_host
 pub use achart_host::HttpMethod
 pub use achart_host::HttpResponse
 pub use achart_host::LogLevel
+pub use achart_host::SocketEvent
+pub use achart_host::SocketMessage
 pub use achart_host::manifest
 pub enum achart_host::PluginError
 pub achart_host::PluginError::Abi(alloc::string::String)
@@ -36,8 +38,11 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
 pub enum achart_host::Scheme
 pub achart_host::Scheme::Http
 pub achart_host::Scheme::Https
+pub achart_host::Scheme::Ws
+pub achart_host::Scheme::Wss
 impl achart_host::Scheme
 pub fn achart_host::Scheme::default_port(self) -> u16
+pub fn achart_host::Scheme::is_secure(self) -> bool
 pub fn achart_host::Scheme::name(self) -> &'static str
 impl core::clone::Clone for achart_host::Scheme
 pub fn achart_host::Scheme::clone(&self) -> Self
@@ -59,6 +64,26 @@ impl core::marker::Unpin for achart_host::Scheme
 impl core::marker::UnsafeUnpin for achart_host::Scheme
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Scheme
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Scheme
+pub enum achart_host::SentMessage
+pub achart_host::SentMessage::Binary(alloc::vec::Vec<u8>)
+pub achart_host::SentMessage::Text(alloc::string::String)
+impl core::clone::Clone for achart_host::SentMessage
+pub fn achart_host::SentMessage::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::SentMessage
+impl core::cmp::PartialEq for achart_host::SentMessage
+pub fn achart_host::SentMessage::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::SentMessage
+pub fn achart_host::SentMessage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::SentMessage
+impl core::marker::Forget for achart_host::SentMessage
+impl core::marker::Freeze for achart_host::SentMessage
+impl core::marker::Move for achart_host::SentMessage
+impl core::marker::Send for achart_host::SentMessage
+impl core::marker::Sync for achart_host::SentMessage
+impl core::marker::Unpin for achart_host::SentMessage
+impl core::marker::UnsafeUnpin for achart_host::SentMessage
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SentMessage
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SentMessage
 pub enum achart_host::StorageCall
 pub achart_host::StorageCall::Delete
 pub achart_host::StorageCall::Delete::done: achart_host::Completion<()>
@@ -88,10 +113,12 @@ impl achart_host::CannedNet
 pub fn achart_host::CannedNet::new() -> Self
 pub fn achart_host::CannedNet::respond(&mut self, &str, core::result::Result<achart_abi::host_call::http::HttpResponse, achart_abi::host_call::HostError>)
 pub fn achart_host::CannedNet::sent(&self) -> &[(alloc::string::String, achart_host::HttpRequest)]
+pub fn achart_host::CannedNet::sockets(&mut self) -> &mut [achart_host::CannedSocket]
 impl achart_host::NetBackend for achart_host::CannedNet
+pub fn achart_host::CannedNet::close(&mut self, achart_host::SocketId)
+pub fn achart_host::CannedNet::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
 pub fn achart_host::CannedNet::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
-impl core::clone::Clone for achart_host::CannedNet
-pub fn achart_host::CannedNet::clone(&self) -> Self
+pub fn achart_host::CannedNet::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 impl core::default::Default for achart_host::CannedNet
 pub fn achart_host::CannedNet::default() -> Self
 impl core::fmt::Debug for achart_host::CannedNet
@@ -99,12 +126,29 @@ pub fn achart_host::CannedNet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 impl core::marker::Forget for achart_host::CannedNet
 impl core::marker::Freeze for achart_host::CannedNet
 impl core::marker::Move for achart_host::CannedNet
-impl core::marker::Send for achart_host::CannedNet
-impl core::marker::Sync for achart_host::CannedNet
+impl !core::marker::Send for achart_host::CannedNet
+impl !core::marker::Sync for achart_host::CannedNet
 impl core::marker::Unpin for achart_host::CannedNet
 impl core::marker::UnsafeUnpin for achart_host::CannedNet
-impl core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedNet
-impl core::panic::unwind_safe::UnwindSafe for achart_host::CannedNet
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedNet
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedNet
+pub struct achart_host::CannedSocket
+pub achart_host::CannedSocket::closed: bool
+pub achart_host::CannedSocket::events: core::option::Option<achart_host::SocketEvents>
+pub achart_host::CannedSocket::plugin: alloc::string::String
+pub achart_host::CannedSocket::request: achart_host::SocketRequest
+pub achart_host::CannedSocket::sent: alloc::vec::Vec<achart_host::SentMessage>
+impl core::fmt::Debug for achart_host::CannedSocket
+pub fn achart_host::CannedSocket::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::CannedSocket
+impl core::marker::Freeze for achart_host::CannedSocket
+impl core::marker::Move for achart_host::CannedSocket
+impl !core::marker::Send for achart_host::CannedSocket
+impl !core::marker::Sync for achart_host::CannedSocket
+impl core::marker::Unpin for achart_host::CannedSocket
+impl core::marker::UnsafeUnpin for achart_host::CannedSocket
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedSocket
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedSocket
 pub struct achart_host::Completion<T>
 impl<T: achart_abi::host_call::value::CallValue> achart_host::Completion<T>
 pub fn achart_host::Completion<T>::finish(self, core::result::Result<T, achart_abi::host_call::HostError>)
@@ -156,6 +200,8 @@ impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl core::fmt::Debug for achart_host::HostServices
 pub fn achart_host::HostServices::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_host::HostServices
+pub fn achart_host::HostServices::drop(&mut self)
 impl core::marker::Forget for achart_host::HostServices
 impl core::marker::Freeze for achart_host::HostServices
 impl core::marker::Move for achart_host::HostServices
@@ -169,7 +215,7 @@ pub struct achart_host::HttpRequest
 pub achart_host::HttpRequest::body: alloc::vec::Vec<u8>
 pub achart_host::HttpRequest::headers: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub achart_host::HttpRequest::method: achart_abi::host_call::http::HttpMethod
-pub achart_host::HttpRequest::url: achart_host::HttpUrl
+pub achart_host::HttpRequest::url: achart_host::Url
 impl core::clone::Clone for achart_host::HttpRequest
 pub fn achart_host::HttpRequest::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::HttpRequest
@@ -187,31 +233,6 @@ impl core::marker::Unpin for achart_host::HttpRequest
 impl core::marker::UnsafeUnpin for achart_host::HttpRequest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HttpRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::HttpRequest
-pub struct achart_host::HttpUrl
-impl achart_host::HttpUrl
-pub fn achart_host::HttpUrl::host(&self) -> &str
-pub fn achart_host::HttpUrl::port(&self) -> u16
-pub fn achart_host::HttpUrl::scheme(&self) -> achart_host::Scheme
-pub fn achart_host::HttpUrl::target(&self) -> &str
-impl core::clone::Clone for achart_host::HttpUrl
-pub fn achart_host::HttpUrl::clone(&self) -> Self
-impl core::cmp::Eq for achart_host::HttpUrl
-impl core::cmp::PartialEq for achart_host::HttpUrl
-pub fn achart_host::HttpUrl::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_host::HttpUrl
-pub fn achart_host::HttpUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for achart_host::HttpUrl
-pub fn achart_host::HttpUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_host::HttpUrl
-impl core::marker::Forget for achart_host::HttpUrl
-impl core::marker::Freeze for achart_host::HttpUrl
-impl core::marker::Move for achart_host::HttpUrl
-impl core::marker::Send for achart_host::HttpUrl
-impl core::marker::Sync for achart_host::HttpUrl
-impl core::marker::Unpin for achart_host::HttpUrl
-impl core::marker::UnsafeUnpin for achart_host::HttpUrl
-impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HttpUrl
-impl core::panic::unwind_safe::UnwindSafe for achart_host::HttpUrl
 pub struct achart_host::Limits
 pub achart_host::Limits::deadline_ticks: core::option::Option<u64>
 pub achart_host::Limits::fuel: u64
@@ -356,20 +377,139 @@ impl core::marker::Unpin for achart_host::Region
 impl core::marker::UnsafeUnpin for achart_host::Region
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
+pub struct achart_host::SocketEvents
+impl achart_host::SocketEvents
+pub fn achart_host::SocketEvents::closed(self, u16, &str)
+pub fn achart_host::SocketEvents::fail(self, achart_abi::host_call::HostError)
+pub fn achart_host::SocketEvents::message(&mut self, achart_abi::host_call::socket::SocketMessage<'_>) -> core::result::Result<(), achart_host::StreamEnded>
+pub fn achart_host::SocketEvents::opened(&mut self, &str) -> core::result::Result<(), achart_host::StreamEnded>
+impl core::fmt::Debug for achart_host::SocketEvents
+pub fn achart_host::SocketEvents::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_host::SocketEvents
+pub fn achart_host::SocketEvents::drop(&mut self)
+impl core::marker::Forget for achart_host::SocketEvents
+impl core::marker::Freeze for achart_host::SocketEvents
+impl core::marker::Move for achart_host::SocketEvents
+impl !core::marker::Send for achart_host::SocketEvents
+impl !core::marker::Sync for achart_host::SocketEvents
+impl core::marker::Unpin for achart_host::SocketEvents
+impl core::marker::UnsafeUnpin for achart_host::SocketEvents
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketEvents
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::SocketEvents
+pub struct achart_host::SocketId(pub u64)
+impl core::clone::Clone for achart_host::SocketId
+pub fn achart_host::SocketId::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::SocketId
+impl core::cmp::Ord for achart_host::SocketId
+pub fn achart_host::SocketId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_host::SocketId
+pub fn achart_host::SocketId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_host::SocketId
+pub fn achart_host::SocketId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_host::SocketId
+pub fn achart_host::SocketId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_host::SocketId
+pub fn achart_host::SocketId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_host::SocketId
+impl core::marker::StructuralPartialEq for achart_host::SocketId
+impl core::marker::Forget for achart_host::SocketId
+impl core::marker::Freeze for achart_host::SocketId
+impl core::marker::Move for achart_host::SocketId
+impl core::marker::Send for achart_host::SocketId
+impl core::marker::Sync for achart_host::SocketId
+impl core::marker::Unpin for achart_host::SocketId
+impl core::marker::UnsafeUnpin for achart_host::SocketId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketId
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SocketId
+pub struct achart_host::SocketRequest
+pub achart_host::SocketRequest::protocols: alloc::vec::Vec<alloc::string::String>
+pub achart_host::SocketRequest::url: achart_host::Url
+impl core::clone::Clone for achart_host::SocketRequest
+pub fn achart_host::SocketRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::SocketRequest
+impl core::cmp::PartialEq for achart_host::SocketRequest
+pub fn achart_host::SocketRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::SocketRequest
+pub fn achart_host::SocketRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::SocketRequest
+impl core::marker::Forget for achart_host::SocketRequest
+impl core::marker::Freeze for achart_host::SocketRequest
+impl core::marker::Move for achart_host::SocketRequest
+impl core::marker::Send for achart_host::SocketRequest
+impl core::marker::Sync for achart_host::SocketRequest
+impl core::marker::Unpin for achart_host::SocketRequest
+impl core::marker::UnsafeUnpin for achart_host::SocketRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SocketRequest
+pub struct achart_host::StreamEnded
+impl core::clone::Clone for achart_host::StreamEnded
+pub fn achart_host::StreamEnded::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StreamEnded
+impl core::cmp::PartialEq for achart_host::StreamEnded
+pub fn achart_host::StreamEnded::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::StreamEnded
+impl core::fmt::Debug for achart_host::StreamEnded
+pub fn achart_host::StreamEnded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::StreamEnded
+pub fn achart_host::StreamEnded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::StreamEnded
+impl core::marker::StructuralPartialEq for achart_host::StreamEnded
+impl core::marker::Forget for achart_host::StreamEnded
+impl core::marker::Freeze for achart_host::StreamEnded
+impl core::marker::Move for achart_host::StreamEnded
+impl core::marker::Send for achart_host::StreamEnded
+impl core::marker::Sync for achart_host::StreamEnded
+impl core::marker::Unpin for achart_host::StreamEnded
+impl core::marker::UnsafeUnpin for achart_host::StreamEnded
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StreamEnded
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StreamEnded
+pub struct achart_host::Url
+impl achart_host::Url
+pub fn achart_host::Url::host(&self) -> &str
+pub fn achart_host::Url::port(&self) -> u16
+pub fn achart_host::Url::scheme(&self) -> achart_host::Scheme
+pub fn achart_host::Url::target(&self) -> &str
+impl core::clone::Clone for achart_host::Url
+pub fn achart_host::Url::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Url
+impl core::cmp::PartialEq for achart_host::Url
+pub fn achart_host::Url::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Url
+pub fn achart_host::Url::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::Url
+pub fn achart_host::Url::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Url
+impl core::marker::Forget for achart_host::Url
+impl core::marker::Freeze for achart_host::Url
+impl core::marker::Move for achart_host::Url
+impl core::marker::Send for achart_host::Url
+impl core::marker::Sync for achart_host::Url
+impl core::marker::Unpin for achart_host::Url
+impl core::marker::UnsafeUnpin for achart_host::Url
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Url
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Url
 pub const achart_host::MAX_HOST_CALL_BYTES: u32
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
+pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
+pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize
 pub const achart_host::RESERVED_HEADERS: [&str; 11]
 pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 pub trait achart_host::NetBackend
+pub fn achart_host::NetBackend::close(&mut self, achart_host::SocketId)
+pub fn achart_host::NetBackend::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
 pub fn achart_host::NetBackend::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
+pub fn achart_host::NetBackend::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 impl achart_host::NetBackend for achart_host::CannedNet
+pub fn achart_host::CannedNet::close(&mut self, achart_host::SocketId)
+pub fn achart_host::CannedNet::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
 pub fn achart_host::CannedNet::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
+pub fn achart_host::CannedNet::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 pub trait achart_host::Plugin
 pub fn achart_host::Plugin::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
 pub fn achart_host::Plugin::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>

@@ -1,11 +1,13 @@
 //! What a plugin's [`HostServices`](crate::HostServices) and its node share.
 
-use achart_abi::CallResult;
+use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+
+use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -14,8 +16,8 @@ use core::cell::{Cell, RefCell};
 /// so a node and its services stay on one thread.
 ///
 /// The results of the plugin's pending host calls reach the node through it. A result arrives
-/// when the app's [`StorageBackend`](crate::StorageBackend) finishes a call, which may be
-/// during a step or between steps. After each step, and each time the backend finishes calls,
+/// when one of the app's backends finishes a call or reports an event on a connection, which
+/// may be during a step or between steps. After each step, and each time the backend finishes calls,
 /// the app wakes every node whose link [`has_results`](Self::has_results), and the node passes
 /// them on in its next Update (ADR 0021).
 ///
@@ -53,7 +55,12 @@ impl NodeLink {
 
     /// Removes and returns the results that arrived since the last call, oldest first.
     pub(crate) fn take_results(&self) -> Vec<CallResult> {
-        self.results.0.borrow_mut().arrived.drain(..).collect()
+        let mut results = self.results.0.borrow_mut();
+        for stream in results.streams.values_mut() {
+            stream.unread_events = 0;
+            stream.unread_bytes = 0;
+        }
+        results.arrived.drain(..).collect()
     }
 
     pub(crate) fn journaled(&self) -> bool {
@@ -71,6 +78,28 @@ struct Results {
     arrived: VecDeque<CallResult>,
     /// The calls that haven't finished, and whether the plugin still wants each one's result.
     unfinished: BTreeMap<u64, bool>,
+    /// The connections whose stream of events hasn't ended (ADR 0024).
+    streams: BTreeMap<u64, Stream>,
+}
+
+/// A connection's stream of events, while it lasts.
+#[derive(Debug, Default)]
+struct Stream {
+    opened: bool,
+    /// The events waiting in `arrived`, and the bytes of their messages.
+    unread_events: usize,
+    unread_bytes: usize,
+}
+
+/// Whether a connection may take a send (see [`Inbox::stream_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamState {
+    /// Its stream has ended, or it never opened one.
+    Ended,
+    /// It hasn't reported Opened yet.
+    Opening,
+    /// It has opened.
+    Open,
 }
 
 impl Inbox {
@@ -99,6 +128,99 @@ impl Inbox {
         results.arrived.retain(|result| result.id != id);
         results.arrived.len() < before
     }
+
+    /// Expects a stream of events for connect call `id`.
+    pub(crate) fn open_stream(&self, id: u64) {
+        self.0.borrow_mut().streams.insert(id, Stream::default());
+    }
+
+    /// Queues an event of connection `id` for the node, or a failure, which ends the stream.
+    ///
+    /// The stream fails instead if the event takes it past [`MAX_UNREAD_SOCKET_EVENTS`] or
+    /// [`MAX_UNREAD_SOCKET_BYTES`], is a message before Opened, or is a second Opened.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the stream has ended, before this event or because of it, unless the
+    /// event is Closed, which ends it as it should.
+    pub(crate) fn push_event(
+        &self,
+        id: u64,
+        event: Result<SocketEvent, HostError>,
+    ) -> Result<(), StreamEnded> {
+        let mut results = self.0.borrow_mut();
+        let stream = results.streams.get_mut(&id).ok_or(StreamEnded)?;
+        let outcome = event.and_then(|event| admit(stream, &event).map(|()| event));
+        let ends = outcome.as_ref().map_or(true, SocketEvent::ends_stream);
+        let outcome = outcome.and_then(|event| {
+            event.encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the message is longer than 4 GiB".into(),
+            })
+        });
+        let failed = outcome.is_err();
+        if ends {
+            results.streams.remove(&id);
+        }
+        results.arrived.push_back(CallResult { id, outcome });
+        if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// Whether connection `id` may take a send now.
+    pub(crate) fn stream_state(&self, id: u64) -> StreamState {
+        match self.0.borrow().streams.get(&id) {
+            None => StreamState::Ended,
+            Some(Stream { opened: false, .. }) => StreamState::Opening,
+            Some(Stream { opened: true, .. }) => StreamState::Open,
+        }
+    }
+
+    /// Ends connection `id`'s stream and throws away the events that wait for the node.
+    /// Returns whether the stream was still open, so its socket needs closing.
+    pub(crate) fn end_stream(&self, id: u64) -> bool {
+        let mut results = self.0.borrow_mut();
+        results.arrived.retain(|result| result.id != id);
+        results.streams.remove(&id).is_some()
+    }
+}
+
+/// Counts `event` against its stream's limits and checks that it comes in order, or says why
+/// the stream fails instead.
+fn admit(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError> {
+    let failed = |kind, message: &str| {
+        Err(HostError {
+            kind,
+            message: message.into(),
+        })
+    };
+    match event {
+        SocketEvent::Opened { .. } if stream.opened => {
+            return failed(ErrorKind::Failed, "the app opened the connection twice");
+        }
+        SocketEvent::Opened { .. } => stream.opened = true,
+        SocketEvent::Text(_) | SocketEvent::Binary(_) if !stream.opened => {
+            return failed(
+                ErrorKind::Failed,
+                "the app reported a message before the connection opened",
+            );
+        }
+        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::Closed { .. } => {}
+    }
+    // Closed ends the stream, so it frees what the stream held rather than adding to it.
+    if event.ends_stream() {
+        return Ok(());
+    }
+    stream.unread_events += 1;
+    stream.unread_bytes = stream.unread_bytes.saturating_add(event.message_bytes());
+    if stream.unread_events > MAX_UNREAD_SOCKET_EVENTS
+        || stream.unread_bytes > MAX_UNREAD_SOCKET_BYTES
+    {
+        return failed(
+            ErrorKind::TooLarge,
+            "the plugin fell behind: the connection's unread messages passed the host's limit",
+        );
+    }
+    Ok(())
 }
 
 /// The licence rules of what a node has read, while its plugin updates (ADR 0016).

@@ -4,8 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    CannedNet, HttpRequest, HttpUrl, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS, Scheme,
-    check_header,
+    CannedNet, HTTP_SCHEMES, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS,
+    SOCKET_SCHEMES, Scheme, Url, check_header,
 };
 use crate::{Completion, NodeLink};
 
@@ -64,7 +64,7 @@ fn a_url_splits_into_its_parts() {
         ),
     ];
     for (url, scheme, host, port, target) in cases {
-        let parsed = HttpUrl::parse(url).unwrap();
+        let parsed = Url::parse(url, HTTP_SCHEMES).unwrap();
         assert_eq!(parsed.scheme(), scheme, "{url}");
         assert_eq!(parsed.host(), host, "{url}");
         assert_eq!(parsed.port(), port, "{url}");
@@ -82,7 +82,11 @@ fn a_url_shows_without_its_default_port() {
         ("http://localhost:443/", "http://localhost:443/"),
     ];
     for (url, shown) in cases {
-        assert_eq!(HttpUrl::parse(url).unwrap().to_string(), shown, "{url}");
+        assert_eq!(
+            Url::parse(url, HTTP_SCHEMES).unwrap().to_string(),
+            shown,
+            "{url}"
+        );
     }
 }
 
@@ -97,7 +101,11 @@ fn a_grant_names_the_port_unless_it_is_the_default() {
         ("https://[::1]:9/", "[::1]:9"),
     ];
     for (url, name) in cases {
-        assert_eq!(HttpUrl::parse(url).unwrap().grant_name(), name, "{url}");
+        assert_eq!(
+            Url::parse(url, HTTP_SCHEMES).unwrap().grant_name(),
+            name,
+            "{url}"
+        );
     }
 }
 
@@ -111,7 +119,11 @@ fn only_three_hosts_are_localhost() {
         ("http://localhost.example.com/", false),
         ("http://[::2]/", false),
     ] {
-        assert_eq!(HttpUrl::parse(url).unwrap().is_localhost(), local, "{url}");
+        assert_eq!(
+            Url::parse(url, HTTP_SCHEMES).unwrap().is_localhost(),
+            local,
+            "{url}"
+        );
     }
 }
 
@@ -223,18 +235,22 @@ const AMBIGUOUS_URLS: &[(&str, &str)] = &[
 #[test]
 fn an_ambiguous_url_is_refused() {
     for &(url, reason) in AMBIGUOUS_URLS {
-        assert_eq!(HttpUrl::parse(url), Err(String::from(reason)), "{url:?}");
+        assert_eq!(
+            Url::parse(url, HTTP_SCHEMES),
+            Err(String::from(reason)),
+            "{url:?}"
+        );
     }
 }
 
 #[test]
 fn the_highest_port_is_allowed() {
     assert_eq!(
-        HttpUrl::parse("https://example.com:65535/").map(|url| url.port()),
+        Url::parse("https://example.com:65535/", HTTP_SCHEMES).map(|url| url.port()),
         Ok(65535)
     );
     assert_eq!(
-        HttpUrl::parse("https://example.com:08/").map(|url| url.port()),
+        Url::parse("https://example.com:08/", HTTP_SCHEMES).map(|url| url.port()),
         Ok(8),
         "a leading zero within five digits"
     );
@@ -315,7 +331,7 @@ fn a_header_must_be_a_token_with_a_plain_value_and_not_one_the_host_sets() {
 fn request(url: &str) -> HttpRequest {
     HttpRequest {
         method: HttpMethod::Get,
-        url: HttpUrl::parse(url).unwrap(),
+        url: Url::parse(url, HTTP_SCHEMES).unwrap(),
         headers: Vec::new(),
         body: Vec::new(),
     }
@@ -436,9 +452,48 @@ fn canned_net_fails_a_status_outside_100_to_599() {
 }
 
 #[test]
-fn schemes_have_their_names_and_ports() {
+fn schemes_have_their_names_ports_and_security() {
     assert_eq!(
-        [Scheme::Http, Scheme::Https].map(|scheme| (scheme.name(), scheme.default_port())),
-        [("http", 80), ("https", 443)]
+        [Scheme::Http, Scheme::Https, Scheme::Ws, Scheme::Wss].map(|scheme| (
+            scheme.name(),
+            scheme.default_port(),
+            scheme.is_secure()
+        )),
+        [
+            ("http", 80, false),
+            ("https", 443, true),
+            ("ws", 80, false),
+            ("wss", 443, true)
+        ]
     );
+}
+
+#[test]
+fn a_url_must_use_one_of_the_schemes_asked_for() {
+    for (url, scheme) in [
+        ("wss://stream.example.com/trades", Scheme::Wss),
+        ("ws://localhost:9000/", Scheme::Ws),
+    ] {
+        let parsed = Url::parse(url, SOCKET_SCHEMES).map(|url| url.scheme());
+        assert_eq!(parsed, Ok(scheme), "{url}");
+    }
+    for (url, schemes, reason) in [
+        (
+            "wss://stream.example.com/",
+            HTTP_SCHEMES,
+            "a URL must start with https:// or http://",
+        ),
+        (
+            "https://stream.example.com/",
+            SOCKET_SCHEMES,
+            "a URL must start with wss:// or ws://",
+        ),
+        (
+            "wss:stream.example.com/",
+            SOCKET_SCHEMES,
+            "a URL must start with wss:// or ws://",
+        ),
+    ] {
+        assert_eq!(Url::parse(url, schemes), Err(String::from(reason)), "{url}");
+    }
 }

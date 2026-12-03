@@ -25,7 +25,10 @@ use achart_core::{
 };
 use achart_host::manifest::Role;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
-pub use achart_host::{CannedNet, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink};
+pub use achart_host::{
+    CannedNet, CannedSocket, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink, SentMessage,
+    SocketEvents, SocketMessage,
+};
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 
 use crate::WasmtimeRuntime;
@@ -149,7 +152,8 @@ pub struct TestHost {
     /// Each plugin's store, at most [`TEST_STORAGE_QUOTA`] bytes.
     pub storage: Rc<RefCell<MemoryStorage>>,
     /// The responses to HTTP requests, which the test sets, and the requests the plugins sent.
-    /// A request to a URL without a response fails.
+    /// A request to a URL without a response fails. It also keeps the connections the plugins
+    /// open, whose events the test reports.
     pub net: Rc<RefCell<CannedNet>>,
 }
 
