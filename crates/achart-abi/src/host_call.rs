@@ -96,13 +96,12 @@ pub enum HostRequest<'a> {
         id: u64,
     },
     /// Sends an HTTP request. It needs the `net` permission for the URL's host. The host
-    /// answers [`HostResponse::Pending`], and the result's value is an [`HttpResponse`],
-    /// whatever its status. The result fails if no response came, such as when the host
-    /// couldn't connect.
+    /// answers [`HostResponse::Pending`], and the result's value is an [`HttpResponse`]
+    /// (ADR 0022).
     Http {
         /// The method.
         method: HttpMethod,
-        /// The URL, `https://` and an absolute URL. `http://` is allowed only to localhost.
+        /// An absolute URL. It must be `https://`, except that `http://` may reach localhost.
         url: &'a str,
         /// The headers, as name and value, in the order to send them.
         headers: Vec<(&'a str, &'a str)>,

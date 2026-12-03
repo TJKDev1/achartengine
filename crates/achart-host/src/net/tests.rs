@@ -404,6 +404,38 @@ fn canned_net_refuses_a_body_past_the_limit() {
 }
 
 #[test]
+fn canned_net_fails_a_status_outside_100_to_599() {
+    let mut net = CannedNet::new();
+    for status in [99, 100, 599, 600] {
+        let response = HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        net.respond(
+            &alloc::format!("https://example.com/{status}"),
+            Ok(response),
+        );
+    }
+    let failed = |status| {
+        Err(HostError {
+            kind: ErrorKind::Failed,
+            message: alloc::format!("the server sent status {status}"),
+        })
+    };
+    assert_eq!(
+        send(&mut net, request("https://example.com/99")),
+        failed(99)
+    );
+    assert!(send(&mut net, request("https://example.com/100")).is_ok());
+    assert!(send(&mut net, request("https://example.com/599")).is_ok());
+    assert_eq!(
+        send(&mut net, request("https://example.com/600")),
+        failed(600)
+    );
+}
+
+#[test]
 fn schemes_have_their_names_and_ports() {
     assert_eq!(
         [Scheme::Http, Scheme::Https].map(|scheme| (scheme.name(), scheme.default_port())),

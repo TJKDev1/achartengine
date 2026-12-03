@@ -18,12 +18,12 @@ them out of the app in its body, its headers or its URL.
 
 ## Options
 
-Which protocols the host offers:
+Which schemes a request may use:
 
-1. **HTTPS and WSS only**, with plain `http` and `ws` allowed to localhost. A browser backend
-   can send these with `fetch` and `WebSocket`.
-2. **HTTP and WS on any scheme.** A plugin could send a user's data over plain text.
-3. **Raw TCP as well**, for feeds such as FIX. No browser backend could offer it.
+1. **HTTPS only**, with plain `http` allowed to localhost, where a user runs their own
+   services.
+2. **HTTP to any host.** A plugin could send a user's data, and the keys #165 adds to its
+   requests, over plain text.
 
 How the host checks the URL:
 
@@ -43,7 +43,8 @@ What a request may send while the node has read licensed rows:
 
 ## Decision
 
-Option 1 for each. The user chose HTTPS-only.
+Option 1 for each. Raw TCP, for feeds such as FIX, was ruled out too, since no browser backend
+could offer it.
 
 **The call.** `[6, method, url: str, headers: [[name: str, value: str], ...], body: bin]`, with
 method `0` GET, `1` HEAD, `2` POST, `3` PUT, `4` PATCH and `5` DELETE. The host answers Pending,
@@ -51,26 +52,20 @@ and the result's value is an `HttpResponse`: `[status, headers: [[name: str, val
 body: bin]`, whatever the status. The result fails only when no response came. A new call
 doesn't change the other layouts, so `ABI_VERSION` stays 7.
 
-**The checks.** `HostServices` refuses, before the backend sees the request:
+**The checks.** `HostServices` refuses a request before the backend sees it, and its docs list
+each check with the kind of refusal. The reasons behind them:
 
-- With Malformed, a URL that isn't `https://` or `http://`, a host and an optional port, path
-  and query in the characters RFC 3986 allows. It may not hold a user name, a fragment, a `%`
-  that doesn't start an escape, or a host other than ASCII letters, digits, `-` and `.`, or an
-  IPv6 address in brackets. The host is lower-cased.
-- With Denied, plain `http` to anywhere but `localhost`, `127.0.0.1` and `[::1]`.
-- With Denied, a URL whose host the `net` grant doesn't name. A grant names `host` for the
-  scheme's default port and `host:port` for another, so a grant for `api.example.com` doesn't
-  open its port 22.
-- With Malformed, a header name that isn't an HTTP token, a value with a control character
-  other than tab, and the headers the backend sets itself: `host`, `content-length`,
-  `transfer-encoding`, `connection` and the rest of `RESERVED_HEADERS`. A plugin that set `host`
-  could reach a server other than its grant's.
-- With Malformed, a `GET` or `HEAD` with a body.
-- With Denied, any request while the node's read licence forbids redistribution, or when the
+- The URL may hold only what every parser reads the same way: no user name, fragment, stray
+  `%`, or host other than ASCII letters, digits, `-` and `.` or IPv6 in brackets.
+- A grant names `host` for the scheme's default port and `host:port` for another, so a grant
+  for `api.example.com` doesn't open its port 22.
+- The headers the backend sets itself, such as `host` and `content-length`, are refused. A
+  plugin that set `host` could reach a server other than its grant's.
+- Every request is refused while the node's read licence forbids redistribution, or when the
   services can't tell what the node has read.
 
-The backend gets an `HttpRequest` whose `HttpUrl` it can only read, and it shows the URL rebuilt
-from the checked parts.
+The backend gets an `HttpRequest` whose `HttpUrl` it can only read, and the URL it sends is
+rebuilt from the checked parts.
 
 **The read licence during Init.** A `PluginNode` used to fill the read licence only during
 Update, so a source that fetches when it's built would always be refused. During Init the plugin
@@ -81,17 +76,16 @@ runs. A node built again by `Graph::restart` starts a new plugin, so this never 
 finishes each request's `Completion<HttpResponse>` at once or later. It must follow no
 redirects, so the plugin sends a new request to a 3xx's `location` and the host checks it again.
 It keeps no cookies, credentials or cache that one plugin could read through another, times out
-on its own clock, since the host has none (DESIGN §7), gives header names in lower case, and
-fails a body past `MAX_HTTP_RESPONSE_BYTES` (16 MiB) with Too large. `CannedNet` answers from
-responses set beforehand and keeps what it was sent, for tests.
+on its own clock, since the host has none (DESIGN §7), and fails a body past
+`MAX_HTTP_RESPONSE_BYTES` (16 MiB) with Too large. `NetBackend`'s docs list the rest.
+`CannedNet` answers from responses set beforehand and keeps what it was sent, for tests.
 
 **The SDK.** `achart_sdk::host::net` has `get(url)` and `request(method, url, headers, body)`,
 which return a `Token<HttpResponse>`.
 
 ## Consequences
 
-A source fetches a page of bars with one call and one token, and the host has checked where it
-goes. A plugin that has read rows whose licence forbids redistribution can't make any request
+A plugin that has read rows whose licence forbids redistribution can't make any request
 until the node is replaced or restarted, though it may only want reference data. The record
 can't tell what a request carries, so it refuses them all.
 
@@ -99,7 +93,9 @@ A URL with characters outside ASCII must be percent-encoded, and an internationa
 must be in its `xn--` form. A manifest's `net` list must be in lower case to match.
 
 A request is at most what fits in a 64 KiB host call, and a response body 16 MiB. A plugin that
-uploads more, or downloads more in one response, can't yet.
+uploads more, or downloads more in one response, can't yet. The body reaches the plugin in an
+Update and the plugin decodes a copy, so an app gives a plugin with `net` 32 MiB more memory
+than it needs otherwise. A plugin out of memory fails its update, and the response is lost.
 
 The fetcher test plugin covers the path through wasm: it sends a request while it's built, and
 reads the response in its first update.
@@ -110,3 +106,7 @@ reads the response in its first update.
   parts. Proposed: keep it until a plugin needs more.
 - **Streaming responses.** Server-sent events and chunked feeds stay open like a WebSocket.
   Proposed: #97's connections cover them.
+- **Private addresses.** A granted name may resolve to a private or loopback address, through
+  the server's DNS or a rebinding attack. Options: leave it, since the user granted the name;
+  or have the backend refuse a private address unless the grant names it. Proposed: leave it
+  until the app's backend exists, and decide there.

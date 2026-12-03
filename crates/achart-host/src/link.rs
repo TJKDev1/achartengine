@@ -114,8 +114,8 @@ impl Inbox {
 pub(crate) struct ReadLicence(Rc<Cell<Option<Licence>>>);
 
 impl ReadLicence {
-    /// The rules of the request running now. `None` outside Init and Update, or during an
-    /// update whose context doesn't know them, so a check should refuse on `None`.
+    /// The rules for the Init or Update running now. `None` outside them, or during an update
+    /// whose context doesn't know them, so a check should refuse on `None`.
     pub(crate) fn get(&self) -> Option<Licence> {
         self.0.get()
     }

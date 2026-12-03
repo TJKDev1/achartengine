@@ -1,6 +1,8 @@
 //! HTTP requests a plugin sends through the host, behind the `net` permission (DESIGN §8,
-//! ADR 0022).
+//! ADR 0022). [`check_request`] holds every rule a request must pass, and
+//! [`HostServices`](crate::HostServices) lists them for the app.
 
+use achart_abi::manifest::Permission;
 use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -8,22 +10,26 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::Completion;
+use crate::{Completion, Grants};
 
-/// The longest response body a [`NetBackend`] may deliver, in bytes. The response travels to
-/// the plugin inside an Update and is copied into plugin memory, so a backend stops reading a
-/// longer body and fails the call with [`ErrorKind::TooLarge`]. 16 MiB holds about 150,000
-/// bars as JSON, more than the 1,000 to 5,000 that exchange APIs return a page.
+/// The longest response body a [`NetBackend`] may deliver, in bytes. 16 MiB holds about
+/// 150,000 bars as JSON at about 110 bytes a bar, far more than the 1,000 to 5,000 bars that
+/// exchange APIs return per page.
+///
+/// The body reaches the plugin inside an Update, and the plugin decodes a copy of it, so a
+/// plugin with `net` needs memory for the body twice: give it 32 MiB more than it needs
+/// otherwise. A plugin out of memory fails its update, and the response is lost.
 pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Where the app sends plugins' HTTP requests.
-/// [`HostServices`](crate::HostServices) checks a request's permission, URL and headers, then
-/// hands it to the backend with the plugin's id. The desktop app sends it with an HTTP client,
+/// Where the app sends plugins' HTTP requests. The desktop app sends them with an HTTP client,
 /// and a browser with `fetch`.
 ///
-/// A backend may finish a request's [`Completion`] before `request` returns, or later, once the
-/// response has come. The host checked the request against the plugin's grants, so the backend
-/// must send it as it is, and:
+/// [`HostServices`](crate::HostServices) checks each request against the plugin's grants, then
+/// hands it to the backend with the plugin's id. A backend may finish the request's
+/// [`Completion`] before `request` returns, or later, once the response has come. It sends the
+/// request as it is.
+///
+/// It must:
 ///
 /// - **follow no redirects.** A redirect may lead to a host the plugin wasn't granted, so the
 ///   plugin gets the 3xx response and sends a new request, which the host checks again.
@@ -33,10 +39,13 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 ///   [`ErrorKind::Failed`]. The host has no clock (DESIGN §7).
 /// - **stop reading a body past [`MAX_HTTP_RESPONSE_BYTES`]** and fail the call with
 ///   [`ErrorKind::TooLarge`].
-/// - **give header names in lower case**, in the order the server sent them.
+/// - **give header names in lower case**, in the order the server sent them, and decode each
+///   value as UTF-8, with U+FFFD for the bytes that aren't.
+/// - **fail a status outside 100 to 599** with [`ErrorKind::Failed`]. A plugin can't decode
+///   one.
 ///
 /// It fails the call with [`ErrorKind::Failed`] when no response came, such as when the host
-/// can't be reached or TLS fails. A response with any status, 404 or 500 included, is a value.
+/// can't be reached or TLS fails. Any other response, 404 or 500 included, is the call's value.
 pub trait NetBackend {
     /// Sends `request` for the plugin with id `plugin`. Finish `done` with the response.
     fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>);
@@ -73,11 +82,10 @@ pub const RESERVED_HEADERS: [&str; 11] = [
     "upgrade",
 ];
 
-/// The URL of an HTTP request, which the host parsed and checked. Its parts can mean only one
-/// thing, so the backend's URL parser reaches the same host as the host's check did: see
-/// [`HostServices`](crate::HostServices) for what a plugin's URL may hold.
+/// A URL the host parsed and checked. The host accepts only URLs that every parser reads the
+/// same way, so the backend connects to the host the check saw.
 ///
-/// It shows as the URL to send, with the default port left out.
+/// `Display` gives the URL to send, without the default port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpUrl {
     scheme: Scheme,
@@ -159,6 +167,9 @@ impl HttpUrl {
     }
 
     /// Parses a plugin's URL, or says why the host refuses it.
+    ///
+    /// The reasons are strings rather than an error enum because they go straight into a
+    /// [`HostError`]'s message, and the plugin acts on its kind alone.
     pub(crate) fn parse(url: &str) -> Result<Self, String> {
         if let Some(c) = url.chars().find(|&c| !is_url_char(c)) {
             return Err(format!("a URL can't hold {c:?}"));
@@ -198,6 +209,156 @@ impl fmt::Display for HttpUrl {
     }
 }
 
+/// A [`NetBackend`] that answers from responses set beforehand, and keeps each request it
+/// was sent. It finishes each call before `request` returns, and tests use it.
+///
+/// A URL with no response set fails with [`ErrorKind::Failed`], as an unreachable host does.
+/// It holds a response to the backend's rules: one with a body past
+/// [`MAX_HTTP_RESPONSE_BYTES`] fails with [`ErrorKind::TooLarge`], and one with a status
+/// outside 100 to 599 with [`ErrorKind::Failed`].
+#[derive(Clone, Debug, Default)]
+pub struct CannedNet {
+    /// The outcome for each URL, as [`HttpUrl`] shows it.
+    responses: BTreeMap<String, Result<HttpResponse, HostError>>,
+    sent: Vec<(String, HttpRequest)>,
+}
+
+impl CannedNet {
+    /// A backend with no responses set.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Answers each later request to `url` with `outcome`. `url` is matched as the host shows
+    /// it: lower case, with no default port and with a path, such as `https://example.com/`.
+    pub fn respond(&mut self, url: &str, outcome: Result<HttpResponse, HostError>) {
+        self.responses.insert(url.into(), outcome);
+    }
+
+    /// Each request sent so far, with the id of the plugin that sent it, oldest first.
+    #[must_use]
+    pub fn sent(&self) -> &[(String, HttpRequest)] {
+        &self.sent
+    }
+}
+
+impl NetBackend for CannedNet {
+    fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>) {
+        let url = request.url.to_string();
+        self.sent.push((plugin.into(), request));
+        let outcome = match self.responses.get(&url) {
+            Some(Ok(response)) => check_response(response).map(|()| response.clone()),
+            Some(Err(error)) => Err(error.clone()),
+            None => Err(HostError {
+                kind: ErrorKind::Failed,
+                message: format!("no response is set for {url}"),
+            }),
+        };
+        done.finish(outcome);
+    }
+}
+
+/// Checks a response against the rules every [`NetBackend`] keeps.
+fn check_response(response: &HttpResponse) -> Result<(), HostError> {
+    if response.body.len() > MAX_HTTP_RESPONSE_BYTES {
+        return Err(HostError {
+            kind: ErrorKind::TooLarge,
+            message: format!(
+                "the response body is past the limit of {MAX_HTTP_RESPONSE_BYTES} bytes"
+            ),
+        });
+    }
+    if !(100..=599).contains(&response.status) {
+        return Err(HostError {
+            kind: ErrorKind::Failed,
+            message: format!("the server sent status {}", response.status),
+        });
+    }
+    Ok(())
+}
+
+/// The request a plugin's HTTP call asks for, if `grants` allow it and its parts pass the
+/// checks [`HostServices`](crate::HostServices) lists, or why the host refuses it. It doesn't
+/// check the read licence, which the services hold.
+pub(crate) fn check_request(
+    grants: &Grants,
+    method: HttpMethod,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<HttpRequest, HostError> {
+    let url = HttpUrl::parse(url).map_err(malformed)?;
+    if url.scheme() == Scheme::Http && !url.is_localhost() {
+        return Err(denied(format!(
+            "plain http may only reach localhost, not {}; use https",
+            url.host()
+        )));
+    }
+    let host = url.grant_name();
+    if !grants.allows(&Permission::Net(alloc::vec![host.clone()])) {
+        return Err(denied(format!(
+            "the plugin wasn't granted the net permission for {host}"
+        )));
+    }
+    for (name, value) in headers {
+        check_header(name, value).map_err(malformed)?;
+    }
+    if !body.is_empty() && !method.takes_body() {
+        return Err(malformed(format!(
+            "a {} request can't have a body",
+            method.name()
+        )));
+    }
+    Ok(HttpRequest {
+        method,
+        url,
+        headers: headers
+            .iter()
+            .map(|&(name, value)| (name.into(), value.into()))
+            .collect(),
+        body: body.into(),
+    })
+}
+
+fn malformed(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Malformed,
+        message,
+    }
+}
+
+fn denied(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Denied,
+        message,
+    }
+}
+
+/// Checks a plugin's header, or says why the host refuses it.
+pub(crate) fn check_header(name: &str, value: &str) -> Result<(), String> {
+    if name.is_empty() || !name.chars().all(is_token_char) {
+        return Err(format!(
+            "{name:?} isn't a header name: letters, digits and !#$%&'*+-.^_`|~"
+        ));
+    }
+    let lower = name.to_ascii_lowercase();
+    if RESERVED_HEADERS.contains(&lower.as_str()) {
+        return Err(format!("the host sets the {lower} header itself"));
+    }
+    if value.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(format!(
+            "the {lower} header's value can't hold a control character, such as a line break"
+        ));
+    }
+    Ok(())
+}
+
+/// A character of an HTTP token, which a header name is (RFC 9110).
+fn is_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
+}
+
 /// Whether RFC 3986 allows `c` in a URL, leaving out `#`: a fragment never reaches the server,
 /// and the parsers disagree about what follows one.
 fn is_url_char(c: char) -> bool {
@@ -209,27 +370,27 @@ fn parse_authority(authority: &str, scheme: Scheme) -> Result<(String, u16), Str
     if authority.contains('@') {
         return Err("a URL can't hold a user name or password".into());
     }
-    let (host, port) = if authority.starts_with('[') {
+    let (host, after_host) = if authority.starts_with('[') {
         let end = authority.find(']').map_or(authority.len(), |i| i + 1);
-        let (host, after) = authority.split_at(end);
+        let (host, after_host) = authority.split_at(end);
         if !is_ipv6_in_brackets(host) {
             return Err(format!("{host:?} isn't an IPv6 address in brackets"));
         }
-        (host, after)
+        (host, after_host)
     } else {
         let end = authority.find(':').unwrap_or(authority.len());
-        let (host, after) = authority.split_at(end);
+        let (host, after_host) = authority.split_at(end);
         if host.is_empty() || !host.chars().all(is_host_name_char) {
             return Err(format!(
                 "a URL's host must be letters, digits, '-' and '.', not {host:?}"
             ));
         }
-        (host, after)
+        (host, after_host)
     };
-    let port = match port.strip_prefix(':') {
-        None if port.is_empty() => scheme.default_port(),
+    let port = match after_host.strip_prefix(':') {
         Some(digits) => parse_port(digits)?,
-        None => return Err(format!("{port:?} can't follow a URL's host")),
+        None if after_host.is_empty() => scheme.default_port(),
+        None => return Err(format!("{after_host:?} can't follow a URL's host")),
     };
     Ok((host.to_ascii_lowercase(), port))
 }
@@ -271,83 +432,6 @@ fn check_percent_escapes(target: &str) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Checks a plugin's header, or says why the host refuses it.
-pub(crate) fn check_header(name: &str, value: &str) -> Result<(), String> {
-    if name.is_empty() || !name.chars().all(is_token_char) {
-        return Err(format!(
-            "{name:?} isn't a header name: letters, digits and !#$%&'*+-.^_`|~"
-        ));
-    }
-    let lower = name.to_ascii_lowercase();
-    if RESERVED_HEADERS.contains(&lower.as_str()) {
-        return Err(format!("the host sets the {lower} header itself"));
-    }
-    if value.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(format!(
-            "the {lower} header's value can't hold a control character, such as a line break"
-        ));
-    }
-    Ok(())
-}
-
-/// A character of an HTTP token, which a header name is (RFC 9110).
-fn is_token_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
-}
-
-/// A [`NetBackend`] that answers from responses set beforehand, and keeps each request it
-/// was sent. It finishes each call before `request` returns. Tests use it, and so can an app
-/// that shows a plugin's requests without sending them.
-///
-/// A URL with no response set fails with [`ErrorKind::Failed`], as an unreachable host does.
-#[derive(Clone, Debug, Default)]
-pub struct CannedNet {
-    /// The outcome for each URL, as [`HttpUrl`] shows it.
-    responses: BTreeMap<String, Result<HttpResponse, HostError>>,
-    sent: Vec<(String, HttpRequest)>,
-}
-
-impl CannedNet {
-    /// A backend with no responses set.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Answers each later request to `url` with `outcome`. `url` is matched as the host shows
-    /// it: lower case, with no default port and with a path, such as `https://example.com/`.
-    pub fn respond(&mut self, url: &str, outcome: Result<HttpResponse, HostError>) {
-        self.responses.insert(url.into(), outcome);
-    }
-
-    /// Each request sent so far, with the id of the plugin that sent it, oldest first.
-    #[must_use]
-    pub fn sent(&self) -> &[(String, HttpRequest)] {
-        &self.sent
-    }
-}
-
-impl NetBackend for CannedNet {
-    fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>) {
-        let url = request.url.to_string();
-        self.sent.push((plugin.into(), request));
-        let outcome = match self.responses.get(&url) {
-            Some(Ok(response)) if response.body.len() > MAX_HTTP_RESPONSE_BYTES => Err(HostError {
-                kind: ErrorKind::TooLarge,
-                message: format!(
-                    "the response body is past the limit of {MAX_HTTP_RESPONSE_BYTES} bytes"
-                ),
-            }),
-            Some(outcome) => outcome.clone(),
-            None => Err(HostError {
-                kind: ErrorKind::Failed,
-                message: format!("no response is set for {url}"),
-            }),
-        };
-        done.finish(outcome);
-    }
 }
 
 #[cfg(test)]

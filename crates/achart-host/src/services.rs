@@ -13,10 +13,10 @@ use core::fmt;
 
 use crate::link::Inbox;
 use crate::memory::check_inside_memory;
-use crate::net::{HttpUrl, check_header};
+use crate::net::check_request;
 use crate::{
     Completion, Grants, HostCall, HttpRequest, MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin,
-    PluginError, Region, Scheme, StorageBackend, StorageCall, copy_in, copy_out,
+    PluginError, Region, StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -225,9 +225,7 @@ impl HostServices {
                 url,
                 headers,
                 body,
-            }) => match check_http(&self.grants, method, url, &headers, body)
-                .and_then(|request| self.check_redistribution().map(|()| request))
-            {
+            }) => match self.check_http(method, url, &headers, body) {
                 Ok(request) => self.start_http(request),
                 Err(refusal) => HostResponse::Error(refusal),
             },
@@ -268,24 +266,41 @@ impl HostServices {
         HostResponse::Pending { id }
     }
 
-    /// Checks that the node may send what it has read outside the app.
-    fn check_redistribution(&self) -> Result<(), HostError> {
-        let message = match self.link.read_licence().get() {
-            Some(licence) => match licence.redistribute {
-                LicenceRule::Allowed => return Ok(()),
-                LicenceRule::Forbidden => {
-                    "the node has read rows whose licence forbids sending them outside the app"
-                }
-            },
-            None => "the host can't tell what the node has read outside Init and Update",
-        };
-        Err(HostError {
-            kind: ErrorKind::Denied,
-            message: message.into(),
-        })
+    /// The request an HTTP call asks for, if it passes the checks [`HostServices`] lists, or
+    /// why the host refuses it.
+    fn check_http(
+        &self,
+        method: HttpMethod,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<HttpRequest, HostError> {
+        let request = check_request(&self.grants, method, url, headers, body)?;
+        self.check_redistribution()?;
+        Ok(request)
     }
 
-    /// Hands the backend a request [`check_http`] allowed, and answers Pending.
+    /// Checks that the node may send what it has read outside the app.
+    fn check_redistribution(&self) -> Result<(), HostError> {
+        let denied = |message: &str| HostError {
+            kind: ErrorKind::Denied,
+            message: message.into(),
+        };
+        let Some(licence) = self.link.read_licence().get() else {
+            return Err(denied(
+                "the host can't tell what the node has read outside Init and Update",
+            ));
+        };
+        match licence.redistribute {
+            LicenceRule::Allowed => Ok(()),
+            LicenceRule::Forbidden => Err(denied(
+                "the node has read rows whose licence forbids sending them outside the app",
+            )),
+        }
+    }
+
+    /// Hands the backend a request [`check_http`](Self::check_http) allowed, and answers
+    /// Pending.
     fn start_http(&mut self, request: HttpRequest) -> HostResponse {
         let Some(net) = &self.net else {
             return refuse(ErrorKind::Failed, "the app gives plugins no network".into());
@@ -305,56 +320,6 @@ impl HostServices {
         );
         HostResponse::Pending { id }
     }
-}
-
-/// The request a plugin's HTTP call asks for, if `grants` allow it and its parts are valid (see
-/// [`HostServices`]), or why the host refuses it.
-fn check_http(
-    grants: &Grants,
-    method: HttpMethod,
-    url: &str,
-    headers: &[(&str, &str)],
-    body: &[u8],
-) -> Result<HttpRequest, HostError> {
-    let malformed = |message| HostError {
-        kind: ErrorKind::Malformed,
-        message,
-    };
-    let denied = |message| HostError {
-        kind: ErrorKind::Denied,
-        message,
-    };
-    let url = HttpUrl::parse(url).map_err(malformed)?;
-    if url.scheme() == Scheme::Http && !url.is_localhost() {
-        return Err(denied(format!(
-            "plain http may only reach localhost, not {}; use https",
-            url.host()
-        )));
-    }
-    let host = url.grant_name();
-    if !grants.allows(&Permission::Net(alloc::vec![host.clone()])) {
-        return Err(denied(format!(
-            "the plugin wasn't granted the net permission for {host}"
-        )));
-    }
-    for (name, value) in headers {
-        check_header(name, value).map_err(malformed)?;
-    }
-    if !body.is_empty() && !method.takes_body() {
-        return Err(malformed(format!(
-            "a {} request can't have a body",
-            method.name()
-        )));
-    }
-    Ok(HttpRequest {
-        method,
-        url,
-        headers: headers
-            .iter()
-            .map(|&(name, value)| (name.into(), value.into()))
-            .collect(),
-        body: body.into(),
-    })
 }
 
 /// Copies the request in `request` out of plugin memory, or says why the host refuses it.

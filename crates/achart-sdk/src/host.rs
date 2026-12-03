@@ -6,8 +6,8 @@
 //! the answer, so a plugin never handles pointers or MessagePack.
 //!
 //! A call the host answers at once, such as [`log`], returns its answer. A call that needs I/O,
-//! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result arrives with a later
-//! update, where the node takes it from the token (ADR 0021). There's no async: the node keeps
+//! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result
+//! arrives with a later update, where the node takes it from the token (ADR 0021). There's no async: the node keeps
 //! the token and checks it each update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
