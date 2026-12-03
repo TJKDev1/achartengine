@@ -265,7 +265,12 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
         seen: Vec::new(),
     };
     let mut node = PluginNode::new(watching, b"", FUEL, link.clone()).unwrap();
-    node.plugin.seen.clear();
+    assert_eq!(
+        node.plugin.seen.drain(..).collect::<Vec<_>>(),
+        [Some(Licence::default())],
+        "Init sees a licence that allows everything, since the plugin has read nothing"
+    );
+    assert_eq!(link.read_licence().get(), None, "cleared after Init");
     let licence = Licence {
         export: LicenceRule::Forbidden,
         redistribute: LicenceRule::Allowed,
@@ -315,6 +320,15 @@ fn a_failed_update_clears_the_read_licence() {
         None,
         "cleared though the request failed"
     );
+}
+
+#[test]
+fn a_failed_init_clears_the_read_licence() {
+    let link = NodeLink::default();
+    let mut plugin = TestPlugin::new();
+    plugin.responses.push_back(vec![0xc1]);
+    assert!(PluginNode::new(plugin, b"", FUEL, link.clone()).is_err());
+    assert_eq!(link.read_licence().get(), None);
 }
 
 #[test]

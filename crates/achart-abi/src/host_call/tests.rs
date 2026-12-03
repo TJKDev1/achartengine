@@ -1,4 +1,4 @@
-use super::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+use super::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel};
 use crate::DecodeError;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,7 +28,19 @@ fn requests() -> Vec<HostRequest<'static>> {
             HostRequest::StorageKeys,
             HostRequest::Forget { id: 0 },
             HostRequest::Forget { id: u64::MAX },
+            HostRequest::Http {
+                method: HttpMethod::Post,
+                url: "https://api.example.com/orders?limit=5",
+                headers: alloc::vec![("accept", "application/json"), ("x-empty", "")],
+                body: b"{}",
+            },
         ])
+        .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
+            method,
+            url: "",
+            headers: Vec::new(),
+            body: &[],
+        }))
         .collect()
 }
 
@@ -58,7 +70,11 @@ fn responses() -> Vec<HostResponse> {
 fn requests_and_responses_round_trip() {
     for request in requests() {
         let bytes = request.encode().unwrap();
-        assert_eq!(HostRequest::decode(&bytes), Ok(request), "{request:?}");
+        assert_eq!(
+            HostRequest::decode(&bytes),
+            Ok(request.clone()),
+            "{request:?}"
+        );
     }
     for response in responses() {
         let bytes = response.encode().unwrap();
@@ -131,9 +147,26 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
+fn the_http_layout_is_fixed() {
+    let request = HostRequest::Http {
+        method: HttpMethod::Put,
+        url: "u",
+        headers: alloc::vec![("n", "v")],
+        body: &[7],
+    };
+    assert_eq!(
+        request.encode().unwrap(),
+        [
+            0x95, 6, 3, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0xc4, 1, 7
+        ],
+        "tag, method, URL, headers, body"
+    );
+}
+
+#[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 6, 0, 0xa0][..], 6), // tag 6, with a log's fields
+        (&[0x93, 7, 0, 0xa0][..], 7), // tag 7, with a log's fields
         (&[0x91, 0x7f], 127),         // tag 127, alone
     ] {
         assert_eq!(
@@ -183,6 +216,37 @@ fn a_storage_call_with_the_wrong_fields_is_malformed() {
     for (bytes, expected) in [
         (&[0x92, 1, 0][..], "a storage key: a str at byte 2"),
         (&[0x93, 2, 0xa0, 0xa0], "a stored value: a bin at byte 3"),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn an_http_request_with_the_wrong_fields_is_malformed() {
+    for (bytes, expected) in [
+        (
+            &[0x94, 6, 0, 0xa0, 0x90][..],
+            "an HTTP request: an array of 5 at byte 0",
+        ),
+        (
+            &[0x95, 6, 6, 0xa0, 0x90, 0xc4, 0],
+            "an HTTP method: 0 to 5 at byte 2",
+        ),
+        (
+            &[0x95, 6, 0, 0xa0, 0x91, 0x91, 0xa0, 0xc4, 0],
+            "an HTTP header: an array of 2 at byte 5",
+        ),
+        (
+            &[0x95, 6, 0, 0xa0, 0x90, 0xa0],
+            "an HTTP body: a bin at byte 5",
+        ),
     ] {
         assert_eq!(
             HostRequest::decode(bytes),

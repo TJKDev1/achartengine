@@ -10,7 +10,8 @@ use achart_host::manifest::{Manifest, Role};
 use achart_host::{Grants, HostServices, read_manifest};
 
 use crate::testing::{
-    Logs, TEST_STORAGE_QUOTA, compare, node_without_manifest, plugin_node, workspace_dir,
+    Logs, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
+    plugin_node_in, workspace_dir,
 };
 
 #[test]
@@ -18,6 +19,22 @@ fn a_test_store_holds_1_mib() {
     // The counter test plugin, in another package, is what stores into it, so cargo-mutants
     // wouldn't run a test that notices a wrong quota.
     assert_eq!(TEST_STORAGE_QUOTA, 1_048_576, "as its docs say");
+}
+
+#[test]
+fn a_node_in_a_test_host_is_the_plugin() {
+    // The test plugins in other packages call `plugin_node_in`, so cargo-mutants wouldn't run a
+    // test that notices it returning some other node.
+    let (node, link) = plugin_node_in(
+        &TestHost::default(),
+        &sma_wasm(),
+        &settings(3, "close"),
+        FUEL,
+    )
+    .unwrap();
+    assert_eq!(node.inputs(), native_sma(3, "close").inputs());
+    assert_eq!(node.outputs(), native_sma(3, "close").outputs());
+    assert!(!link.has_results());
 }
 
 /// Fuel for each request, far more than an SMA over a few bars needs.

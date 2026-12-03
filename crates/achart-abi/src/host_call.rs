@@ -10,6 +10,9 @@
 //! Update, its value encoded as the call's [`CallValue`] (ADR 0021). A plugin that no longer
 //! wants a result sends [`HostRequest::Forget`], and the host throws it away.
 //!
+//! [`HostRequest::Http`] sends an HTTP request through the host, and its result is an
+//! [`HttpResponse`] (ADR 0022).
+//!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
 
@@ -22,8 +25,10 @@ use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
+mod http;
 mod value;
 
+pub use http::{HttpMethod, HttpResponse};
 pub use value::CallValue;
 
 // The tags of `HostRequest`'s variants.
@@ -33,6 +38,7 @@ const STORAGE_SET: u64 = 2;
 const STORAGE_DELETE: u64 = 3;
 const STORAGE_KEYS: u64 = 4;
 const FORGET: u64 = 5;
+const HTTP: u64 = 6;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -45,7 +51,7 @@ const FAILED: u64 = 1;
 
 /// A call from a plugin to the host. It borrows its strings from the bytes it was decoded from,
 /// so the host reads a log line without copying it twice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostRequest<'a> {
     /// Adds a line to the node's log. It needs no permission, and the host answers
     /// [`HostResponse::Done`].
@@ -88,6 +94,19 @@ pub enum HostRequest<'a> {
     Forget {
         /// The id from [`HostResponse::Pending`].
         id: u64,
+    },
+    /// Sends an HTTP request. It needs the `net` permission for the URL's host. The host
+    /// answers [`HostResponse::Pending`], and the result's value is an [`HttpResponse`]
+    /// (ADR 0022).
+    Http {
+        /// The method.
+        method: HttpMethod,
+        /// An absolute URL. It must be `https://`, except that `http://` may reach localhost.
+        url: &'a str,
+        /// The headers, as name and value, in the order to send them.
+        headers: Vec<(&'a str, &'a str)>,
+        /// The body, empty for none.
+        body: &'a [u8],
     },
 }
 
@@ -173,6 +192,23 @@ impl<'a> HostRequest<'a> {
                 writer.uint(FORGET);
                 writer.uint(*id);
             }
+            Self::Http {
+                method,
+                url,
+                headers,
+                body,
+            } => {
+                writer.array(5);
+                writer.uint(HTTP);
+                writer.uint(method.tag());
+                writer.str(url);
+                writer.array(headers.len());
+                for (name, value) in headers {
+                    http::write_header(&mut writer, name, value);
+                }
+                writer.bin_len(body.len());
+                writer.raw(body);
+            }
         }
         writer.finish()
     }
@@ -239,6 +275,10 @@ impl<'a> HostRequest<'a> {
                     id: reader.uint("a call id: an integer")?,
                 }
             }
+            HTTP => {
+                check_fields(fields, 5, "an HTTP request: an array of 5")?;
+                read_http(reader)?
+            }
             tag => return Err(Unread::Unknown(tag)),
         })
     }
@@ -267,6 +307,23 @@ fn check_fields(
     } else {
         Err(DecodeError::Malformed { expected, at: 0 })
     }
+}
+
+fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let method = http::read_method(reader)?;
+    let url = reader.str("a URL: a str")?;
+    let len = reader.array("HTTP headers: an array")?;
+    let mut headers = reader.vec_for(len);
+    for _ in 0..len {
+        headers.push(http::read_header(reader)?);
+    }
+    let body = reader.bin("an HTTP body: a bin")?;
+    Ok(HostRequest::Http {
+        method,
+        url,
+        headers,
+        body,
+    })
 }
 
 fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {

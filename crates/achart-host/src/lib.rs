@@ -5,8 +5,9 @@
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
-//! each plugin's private store in a [`StorageBackend`] (ADR 0021), and a [`NodeLink`] carries
-//! the results of a plugin's storage calls from its services to its node.
+//! each plugin's private store in a [`StorageBackend`] (ADR 0021) and sends its HTTP requests
+//! through a [`NetBackend`] (ADR 0022), and a [`NodeLink`] carries the results of those calls
+//! from a plugin's services to its node.
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -22,6 +23,7 @@ mod grants;
 mod link;
 mod manifest_section;
 mod memory;
+mod net;
 mod node;
 mod runtime;
 mod services;
@@ -33,10 +35,15 @@ mod test_runtime;
 pub use achart_abi::LogLevel;
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+/// The parts of an HTTP request and its response.
+pub use achart_abi::{HttpMethod, HttpResponse};
 pub use grants::Grants;
 pub use link::NodeLink;
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
+pub use net::{
+    CannedNet, HttpRequest, HttpUrl, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS, Scheme,
+};
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use services::{

@@ -4,8 +4,8 @@
 //! It needs the `testing` feature, so a plugin adds this crate as a dev-dependency with
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
-//! checks what the plugin logs or stores makes the node with [`plugin_node_in`] instead, which
-//! runs it in a [`TestHost`]. The test plugins under `plugins/` and
+//! checks what the plugin logs, stores or fetches makes the node with [`plugin_node_in`]
+//! instead, which runs it in a [`TestHost`]. The test plugins under `plugins/` and
 //! `crates/achart-host-wasmtime/test-plugins` do this.
 //!
 //! [`build_plugin!`]: crate::build_plugin
@@ -24,9 +24,9 @@ use achart_core::{
     Timestamp,
 };
 use achart_host::manifest::Role;
-use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
-pub use achart_host::{LogLine, Logs, MemoryStorage, NodeLink};
+pub use achart_host::{CannedNet, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink};
+use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 
 use crate::WasmtimeRuntime;
 
@@ -125,7 +125,8 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 
 /// The plugin `wasm` as a graph node, set up with `settings`. Each request gets `fuel`, and
 /// the plugin may use up to 64 MiB of memory. The host answers its host calls as an app's
-/// would, in a [`TestHost`] of its own, so its log lines and what it stores are dropped with it.
+/// would, in a [`TestHost`] of its own, so its log lines and what it stores are dropped with it,
+/// and its HTTP requests fail.
 ///
 /// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
 /// plugin every permission it asks for.
@@ -138,14 +139,18 @@ pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn No
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
 
-/// What the host keeps for the plugins a test runs: their log, and their stores. Clones share
-/// both, so a test keeps one clone to look at them and can run several nodes in one host.
+/// What the host keeps for the plugins a test runs: their log, their stores, and the responses
+/// to their HTTP requests. Clones share all three, so a test keeps one clone to look at them and
+/// can run several nodes in one host.
 #[derive(Clone, Debug)]
 pub struct TestHost {
     /// The log lines of every node run in this host.
     pub logs: Logs,
     /// Each plugin's store, at most [`TEST_STORAGE_QUOTA`] bytes.
     pub storage: Rc<RefCell<MemoryStorage>>,
+    /// The responses to HTTP requests, which the test sets, and the requests the plugins sent.
+    /// A request to a URL without a response fails.
+    pub net: Rc<RefCell<CannedNet>>,
 }
 
 impl Default for TestHost {
@@ -153,13 +158,14 @@ impl Default for TestHost {
         Self {
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
+            net: Rc::new(RefCell::new(CannedNet::new())),
         }
     }
 }
 
 /// [`plugin_node`], run in `host`, and the node's link, which says when the results of its
-/// storage calls wait for it. The host's store finishes each call at once, so a test that runs
-/// the node in a graph wakes it after each step where
+/// storage and HTTP calls wait for it. The host's store and network finish each call at once, so
+/// a test that runs the node in a graph wakes it after each step where
 /// [`link.has_results()`](NodeLink::has_results), as an app does.
 ///
 /// # Errors
@@ -179,10 +185,12 @@ pub fn plugin_node_in(
     }
     // A test plugin gets every permission it asks for, as if the user approved them all.
     let grants = Grants::new(&manifest, &manifest.permissions);
-    let services = HostServices::new(host.logs.clone(), grants).with_storage(
-        &manifest.id,
-        Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
-    );
+    let services = HostServices::new(host.logs.clone(), grants)
+        .with_storage(
+            &manifest.id,
+            Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
+        )
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net));
     node_without_manifest(wasm, settings, fuel, services)
 }
 

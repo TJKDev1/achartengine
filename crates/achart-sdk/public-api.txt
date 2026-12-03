@@ -8,7 +8,12 @@ pub use achart_sdk::core
 pub mod achart_sdk::host
 pub use achart_sdk::host::ErrorKind
 pub use achart_sdk::host::HostError
+pub use achart_sdk::host::HttpMethod
+pub use achart_sdk::host::HttpResponse
 pub use achart_sdk::host::LogLevel
+pub mod achart_sdk::host::net
+pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
 pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>

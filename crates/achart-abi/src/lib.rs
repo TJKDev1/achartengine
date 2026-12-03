@@ -57,6 +57,7 @@
 //! | Storage delete host call | `[3, key: str]` |
 //! | Storage keys host call | `[4]` |
 //! | Forget host call | `[5, id]` |
+//! | HTTP host call | `[6, method, url: str, headers: [[name: str, value: str], ...], body: bin]`; method `0` GET, `1` HEAD, `2` POST, `3` PUT, `4` PATCH, `5` DELETE |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
 //! | Error answer to a host call | `[2, kind, message: str]` |
@@ -99,7 +100,8 @@ mod settings;
 mod write;
 
 pub use host_call::{
-    CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel,
+    CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
+    HttpResponse, LogLevel,
 };
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};

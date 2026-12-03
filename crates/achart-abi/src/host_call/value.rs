@@ -15,9 +15,11 @@ use crate::{DecodeError, TooLarge};
 /// | `()` | `nil` | storage set and delete |
 /// | `Option<Vec<u8>>` | `nil`, or the bytes as a `bin` | storage get |
 /// | `Vec<String>` | `[str, ...]` | storage keys |
+/// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
 ///
 /// [`CallResult`]: crate::CallResult
 /// [`HostResponse::Pending`]: crate::HostResponse::Pending
+/// [`HttpResponse`]: crate::HttpResponse
 pub trait CallValue: Sized {
     /// Encodes the value.
     ///

@@ -1,7 +1,7 @@
 //! Runs a compute plugin as a node of the graph.
 
 use achart_abi::{Response, encode_init, encode_update};
-use achart_core::{Change, Context, Input, Node, NodeError, Schema};
+use achart_core::{Change, Context, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -29,6 +29,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
 /// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
 /// if the link says so.
+///
+/// While the plugin handles Init, the node lends a licence that allows everything, since the
+/// plugin hasn't read any rows yet, so a source can send a request when it's built (ADR 0022).
 ///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
 /// results a failed Update carried are gone. An error from the node means the plugin can't be
@@ -60,7 +63,12 @@ impl<P: Plugin> PluginNode<P> {
         link: NodeLink,
     ) -> Result<Self, NodeError> {
         let request = encode_init(settings).map_err(|error| node_error(&error))?;
-        match exchange(&mut plugin, fuel, &request)? {
+        let read_licence = link.read_licence();
+        // The default licence allows everything, and the plugin has read nothing yet.
+        read_licence.set(Some(Licence::default()));
+        let response = exchange(&mut plugin, fuel, &request);
+        read_licence.set(None);
+        match response? {
             Response::Ports { inputs, outputs } => Ok(Self {
                 plugin,
                 fuel,
