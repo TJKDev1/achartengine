@@ -48,17 +48,21 @@ real network, storage and keychain I/O behind `achart-host`'s backends, opening 
 workspaces, installing plugins, and the trust screens. Those are the permission prompt, the
 plugin manager, key entry, order confirmation, safe mode and the panic button. They have a plain
 layout and take their colours and fonts from the theme tokens (#100), so an app can make them
-match its brand but can't change what they do or show. Which crates `achart-desktop` may depend
-on is still open; it gets decided when the crate is created, in `scripts/check-layering.sh`.
+match its brand but can't change what they do or show. Like the frontend, `achart-desktop` and
+the demo are native only and stay out of the wasm32 checks (D1). Which crates `achart-desktop`
+may depend on is still open; it gets decided when the crate is created, in
+`scripts/check-layering.sh`.
 
-**The reference app** is renamed the demo (`demo/`) and becomes a small binary: `achart-desktop`, a plain shell plugin and
-the example plugins. It proves the host works and stays unpolished on purpose. The real app is
+**The reference app** is renamed the demo (`demo/`) and becomes a small binary:
+`achart-desktop`, a plain shell plugin and the example plugins. It proves the host works and stays unpolished on purpose. The real app is
 what tests the plugin API by use before v0.1 fixes it.
 
 **The app** (`TJKDev1/achart-app`) is licensed GPL-3.0 and will be made public. It holds the
 product: the shell and panel plugins, the brand and theme, exchange and broker plugins, the home
 page, onboarding, installers and the updater. It depends on the engine through its public API
-alone, as ADR 0006 required.
+alone, as ADR 0006 required. Its licence adds a permission under GPL-3.0 section 7: plugins it
+loads through the plugin API may use any licence, so a plugin made for the app doesn't have to
+be GPL.
 
 **ChartScript**, the app's scripting language, gets its own public repo under MIT OR Apache-2.0,
 so other projects can embed it. It assumes bars and markets, so it doesn't belong in the engine.
@@ -71,8 +75,9 @@ use it.
 - M4 is renamed "Desktop host". Its issues split by the rule above: workspaces (#56), plugin
   installs and grants (#59), several windows (#131) and order confirmation (#166) stay in the
   engine. The source and symbol picker (#57), the indicator menu (#58) and installers (#63) move
-  to the app. Layouts (#60) and settings, themes and keybindings (#61) split into a mechanism
-  here and a UI in the app.
+  to the app, with the live data source (#62), which becomes the app's exchange plugins. Layouts
+  (#60) and settings, themes and keybindings (#61) split into a mechanism here and a UI in the
+  app.
 - Public repos get Actions minutes for free, so the app's CI no longer has to stay small once it's
   public. Mutation tests and the slowest checks still run locally, as before.
 - Before the app repo goes public, its history is checked for material that must stay private.
