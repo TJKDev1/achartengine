@@ -1,75 +1,145 @@
 //! The results of the plugin's pending host calls, between the Update that brings them and the
-//! [`Token`](super::Token) that takes them.
+//! [`Token`](super::Token) or [`Connection`](super::net::Connection) that takes them.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, VecDeque};
 
-use achart_abi::{CallResult, HostError};
+use achart_abi::{CallResult, CallValue, HostError, SocketEvent};
+
+/// A call's value, or why it failed.
+pub(crate) type Outcome = Result<Vec<u8>, HostError>;
 
 thread_local! {
     /// wasm32 without threads has one thread, so the plugin has one of these.
     static CALLS: RefCell<Calls> = const {
         RefCell::new(Calls {
             waiting: BTreeMap::new(),
-            abandoned: BTreeSet::new(),
+            abandoned: BTreeMap::new(),
         })
     };
 }
 
 struct Calls {
-    /// Each call the host answered Pending whose token is alive, with its result once it
-    /// arrives, until the token takes it.
-    waiting: BTreeMap<u64, Option<Result<Vec<u8>, HostError>>>,
-    /// The calls whose token was dropped while the host still held the result, and that the
-    /// host couldn't be told to forget. Their results are thrown away when they arrive.
-    abandoned: BTreeSet<u64>,
+    /// Each call the host answered Pending whose token or connection is alive, with what has
+    /// arrived for it.
+    waiting: BTreeMap<u64, Waiting>,
+    /// The calls whose token or connection was dropped while the host still held results, and
+    /// that the host couldn't be told to forget, with whether each is a stream. Their results
+    /// are thrown away as they arrive, until the last.
+    abandoned: BTreeMap<u64, Kind>,
+}
+
+/// Whether a call has one result or a stream of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Once,
+    Stream,
+}
+
+enum Waiting {
+    /// A call with one result, once it arrives.
+    Once(Option<Outcome>),
+    /// A connection's events that haven't been read, oldest first, and whether the last of
+    /// them has arrived.
+    Stream {
+        events: VecDeque<Outcome>,
+        ended: bool,
+    },
 }
 
 /// Notes that the host answered call `id` with Pending.
-pub(crate) fn wait_for(id: u64) {
-    CALLS.with_borrow_mut(|calls| calls.waiting.insert(id, None));
+pub(crate) fn wait_for(id: u64, kind: Kind) {
+    let waiting = match kind {
+        Kind::Once => Waiting::Once(None),
+        Kind::Stream => Waiting::Stream {
+            events: VecDeque::new(),
+            ended: false,
+        },
+    };
+    CALLS.with_borrow_mut(|calls| calls.waiting.insert(id, waiting));
 }
 
-/// Keeps the results an Update brought until their tokens take them.
+/// Keeps the results an Update brought until their tokens and connections take them.
 ///
 /// # Errors
 ///
-/// If a result is for a call that isn't waiting: one the host never answered Pending, or
-/// whose result already came. That host breaks the ABI. The results before that one are kept.
+/// If a result is for a call that isn't waiting: one the host never answered Pending, whose
+/// result already came, or whose stream already ended. That host breaks the ABI. The results
+/// before that one are kept.
 pub(crate) fn arrive(results: Vec<CallResult>) -> Result<(), String> {
     CALLS.with_borrow_mut(|calls| {
         for CallResult { id, outcome } in results {
-            if calls.abandoned.remove(&id) {
+            if let Some(&kind) = calls.abandoned.get(&id) {
+                if kind == Kind::Once || ends_stream(&outcome) {
+                    calls.abandoned.remove(&id);
+                }
                 continue;
             }
-            let Some(slot) = calls.waiting.get_mut(&id) else {
-                return Err(format!("no host call is waiting for result {id}"));
-            };
-            if slot.is_some() {
-                return Err(format!("result {id} came twice"));
+            match calls.waiting.get_mut(&id) {
+                None | Some(Waiting::Stream { ended: true, .. }) => {
+                    return Err(format!("no host call is waiting for result {id}"));
+                }
+                Some(Waiting::Once(Some(_))) => return Err(format!("result {id} came twice")),
+                Some(Waiting::Once(slot)) => *slot = Some(outcome),
+                Some(Waiting::Stream { events, ended }) => {
+                    *ended = ends_stream(&outcome);
+                    events.push_back(outcome);
+                }
             }
-            *slot = Some(outcome);
         }
         Ok(())
     })
 }
 
+/// Whether `outcome` is the last a connection gets: a failure, or a Closed event. `arrive`
+/// must know before the plugin reads the event, to refuse a result that comes after it and to
+/// tell `stop_waiting` whether the host still holds the stream, so it decodes the event here
+/// and the connection decodes it again when it reads it.
+fn ends_stream(outcome: &Outcome) -> bool {
+    outcome.as_ref().map_or(true, |bytes| {
+        SocketEvent::decode(bytes).is_ok_and(|event| event.ends_stream())
+    })
+}
+
 /// The result of call `id`, if it has arrived, which leaves it with the caller.
-pub(crate) fn take(id: u64) -> Option<Result<Vec<u8>, HostError>> {
+pub(crate) fn take(id: u64) -> Option<Outcome> {
     CALLS.with_borrow_mut(|calls| {
-        let outcome = calls.waiting.get_mut(&id)?.take()?;
+        let Waiting::Once(slot) = calls.waiting.get_mut(&id)? else {
+            return None;
+        };
+        let outcome = slot.take()?;
         calls.waiting.remove(&id);
         Some(outcome)
     })
 }
 
-/// Stops waiting for call `id`, and drops its result if it has arrived. Returns whether the
-/// host still holds the result.
-pub(crate) fn stop_waiting(id: u64) -> bool {
-    CALLS.with_borrow_mut(|calls| matches!(calls.waiting.remove(&id), Some(None)))
+/// The oldest unread event of connection `id`, if one has arrived, which leaves it with the
+/// caller.
+pub(crate) fn take_event(id: u64) -> Option<Outcome> {
+    CALLS.with_borrow_mut(|calls| {
+        let Waiting::Stream { events, ended } = calls.waiting.get_mut(&id)? else {
+            return None;
+        };
+        let event = events.pop_front()?;
+        if *ended && events.is_empty() {
+            calls.waiting.remove(&id);
+        }
+        Some(event)
+    })
 }
 
-/// Throws away call `id`'s result when it arrives.
-pub(crate) fn throw_away(id: u64) {
-    CALLS.with_borrow_mut(|calls| calls.abandoned.insert(id));
+/// Stops waiting for call `id`, and drops what has arrived for it. Returns whether the host
+/// still holds results for it.
+pub(crate) fn stop_waiting(id: u64) -> bool {
+    CALLS.with_borrow_mut(|calls| {
+        matches!(
+            calls.waiting.remove(&id),
+            Some(Waiting::Once(None) | Waiting::Stream { ended: false, .. })
+        )
+    })
+}
+
+/// Throws away call `id`'s results as they arrive, until its last.
+pub(crate) fn throw_away(id: u64, kind: Kind) {
+    CALLS.with_borrow_mut(|calls| calls.abandoned.insert(id, kind));
 }

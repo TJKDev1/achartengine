@@ -5,9 +5,9 @@
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
-//! each plugin's private store in a [`StorageBackend`] (ADR 0021) and sends its HTTP requests
-//! through a [`NetBackend`] (ADR 0022), and a [`NodeLink`] carries the results of those calls
-//! from a plugin's services to its node.
+//! each plugin's private store in a [`StorageBackend`] (ADR 0021), and sends its HTTP requests
+//! and holds its WebSocket connections in a [`NetBackend`] (ADR 0022, ADR 0024). A
+//! [`NodeLink`] carries the results of those calls from a plugin's services to its node.
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -27,6 +27,7 @@ mod net;
 mod node;
 mod runtime;
 mod services;
+mod socket;
 mod storage;
 #[cfg(test)]
 mod test_runtime;
@@ -37,16 +38,23 @@ pub use achart_abi::LogLevel;
 pub use achart_abi::manifest;
 /// The parts of an HTTP request and its response.
 pub use achart_abi::{HttpMethod, HttpResponse};
+/// What a plugin sends on a WebSocket connection, and what reaches it.
+pub use achart_abi::{SocketEvent, SocketMessage};
 pub use grants::Grants;
 pub use link::NodeLink;
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use net::{
-    CannedNet, HttpRequest, HttpUrl, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS, Scheme,
+    CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS,
+    Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
+};
+pub use socket::{
+    MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
+    SocketId, SocketRequest, StreamEnded,
 };
 pub use storage::{Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, StorageBackend, StorageCall};

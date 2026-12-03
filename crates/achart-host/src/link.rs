@@ -1,11 +1,13 @@
 //! What a plugin's [`HostServices`](crate::HostServices) and its node share.
 
-use achart_abi::CallResult;
+use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+
+use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -14,8 +16,8 @@ use core::cell::{Cell, RefCell};
 /// so a node and its services stay on one thread.
 ///
 /// The results of the plugin's pending host calls reach the node through it. A result arrives
-/// when the app's [`StorageBackend`](crate::StorageBackend) finishes a call, which may be
-/// during a step or between steps. After each step, and each time the backend finishes calls,
+/// when one of the app's backends finishes a call or reports an event on a connection, which
+/// may be during a step or between steps. After each step, and each time the backend finishes calls,
 /// the app wakes every node whose link [`has_results`](Self::has_results), and the node passes
 /// them on in its next Update (ADR 0021).
 ///
@@ -52,8 +54,19 @@ impl NodeLink {
     }
 
     /// Removes and returns the results that arrived since the last call, oldest first.
+    ///
+    /// The node reads them all in its update, so each stream starts counting unread events
+    /// again, a stream that had ended is gone, and a stream whose Opened the node now has may
+    /// take sends.
     pub(crate) fn take_results(&self) -> Vec<CallResult> {
-        self.results.0.borrow_mut().arrived.drain(..).collect()
+        let mut results = self.results.0.borrow_mut();
+        results.streams.retain(|_, stream| !stream.ended);
+        for stream in results.streams.values_mut() {
+            stream.unread_events = 0;
+            stream.unread_bytes = 0;
+            stream.node_saw_opened = stream.opened;
+        }
+        results.arrived.drain(..).collect()
     }
 
     pub(crate) fn journaled(&self) -> bool {
@@ -71,6 +84,37 @@ struct Results {
     arrived: VecDeque<CallResult>,
     /// The calls that haven't finished, and whether the plugin still wants each one's result.
     unfinished: BTreeMap<u64, bool>,
+    /// The connections whose stream of events hasn't ended, and those whose last events wait
+    /// for the node (ADR 0024).
+    streams: BTreeMap<u64, Stream>,
+}
+
+/// A connection's stream of events.
+#[derive(Debug, Default)]
+struct Stream {
+    /// Whether the backend has reported Opened.
+    opened: bool,
+    /// Whether the node has taken the Opened event, so it may send. Sends follow what the node
+    /// has seen rather than when the backend reported, so a plugin's sends don't depend on
+    /// timing it can't observe.
+    node_saw_opened: bool,
+    /// Whether the stream has ended. It stays until the node takes its last events, so they
+    /// still count against the node's limits.
+    ended: bool,
+    /// The events waiting in `arrived`, and the bytes of their messages.
+    unread_events: usize,
+    unread_bytes: usize,
+}
+
+/// Whether a connection may take a send (see [`Inbox::stream_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamState {
+    /// Its stream has ended, or it never opened one.
+    Ended,
+    /// The node hasn't taken its Opened event yet.
+    Opening,
+    /// The node has taken its Opened event.
+    Open,
 }
 
 impl Inbox {
@@ -99,6 +143,145 @@ impl Inbox {
         results.arrived.retain(|result| result.id != id);
         results.arrived.len() < before
     }
+
+    /// Expects a stream of events for connect call `id`.
+    pub(crate) fn open_stream(&self, id: u64) {
+        self.0.borrow_mut().streams.insert(id, Stream::default());
+    }
+
+    /// Queues an event of connection `id` for the node, or a failure, which ends the stream.
+    ///
+    /// The stream fails instead if the event is a message before Opened or a second Opened,
+    /// or if it takes the node's unread events past [`MAX_UNREAD_SOCKET_EVENTS`] or their
+    /// bytes past [`MAX_UNREAD_SOCKET_BYTES`], counted over all its connections.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the stream has ended, before this event or because it failed now.
+    /// Closed ends it too, as it should, and returns `Ok`.
+    pub(crate) fn push_event(
+        &self,
+        id: u64,
+        event: Result<SocketEvent, HostError>,
+    ) -> Result<(), StreamEnded> {
+        let mut results = self.0.borrow_mut();
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&id)
+            .filter(|stream| !stream.ended)
+            .ok_or(StreamEnded)?;
+        let admitted = event.and_then(|event| {
+            check_order(stream, &event)?;
+            count_unread(stream, budget, &event)?;
+            Ok(event)
+        });
+        let closes = admitted.as_ref().is_ok_and(SocketEvent::ends_stream);
+        let outcome = admitted.and_then(|event| encode_event(&event));
+        let failed = outcome.is_err();
+        stream.ended = failed || closes;
+        results.arrived.push_back(CallResult { id, outcome });
+        if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// Whether connection `id` may take a send now.
+    pub(crate) fn stream_state(&self, id: u64) -> StreamState {
+        match self.0.borrow().streams.get(&id) {
+            None | Some(Stream { ended: true, .. }) => StreamState::Ended,
+            Some(Stream {
+                node_saw_opened: false,
+                ..
+            }) => StreamState::Opening,
+            Some(Stream {
+                node_saw_opened: true,
+                ..
+            }) => StreamState::Open,
+        }
+    }
+
+    /// Whether the inbox still holds anything of connection `id`: an open stream, or events
+    /// the node hasn't taken.
+    pub(crate) fn knows_stream(&self, id: u64) -> bool {
+        self.0.borrow().streams.contains_key(&id)
+    }
+
+    /// Ends connection `id`'s stream and throws away the events that wait for the node.
+    /// Returns whether the stream was still open, so its socket needs closing.
+    pub(crate) fn end_stream(&self, id: u64) -> bool {
+        let mut results = self.0.borrow_mut();
+        results.arrived.retain(|result| result.id != id);
+        results
+            .streams
+            .remove(&id)
+            .is_some_and(|stream| !stream.ended)
+    }
+}
+
+/// How many more unread events, and bytes of messages, the node may hold over all its
+/// connections.
+fn unread_budget(streams: &BTreeMap<u64, Stream>) -> (usize, usize) {
+    let (events, bytes) = streams.values().fold((0, 0), |(events, bytes), stream| {
+        (events + stream.unread_events, bytes + stream.unread_bytes)
+    });
+    (
+        MAX_UNREAD_SOCKET_EVENTS.saturating_sub(events),
+        MAX_UNREAD_SOCKET_BYTES.saturating_sub(bytes),
+    )
+}
+
+/// Checks that `event` comes in order: Opened once and first, then messages. Marks the
+/// stream opened.
+fn check_order(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError> {
+    let out_of_order = |message: &str| {
+        Err(HostError {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+        })
+    };
+    match event {
+        SocketEvent::Opened { .. } if stream.opened => {
+            out_of_order("the app opened the connection twice")
+        }
+        SocketEvent::Opened { .. } => {
+            stream.opened = true;
+            Ok(())
+        }
+        SocketEvent::Text(_) | SocketEvent::Binary(_) if !stream.opened => {
+            out_of_order("the app reported a message before the connection opened")
+        }
+        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::Closed { .. } => Ok(()),
+    }
+}
+
+/// Counts `event` as unread, or says why the stream fails: the node, with `budget` events and
+/// bytes left, has fallen behind. Closed is exempt, since it frees what the stream held.
+fn count_unread(
+    stream: &mut Stream,
+    (events_left, bytes_left): (usize, usize),
+    event: &SocketEvent,
+) -> Result<(), HostError> {
+    if event.ends_stream() {
+        return Ok(());
+    }
+    let bytes = event.message_bytes();
+    if events_left == 0 || bytes > bytes_left {
+        return Err(HostError {
+            kind: ErrorKind::TooLarge,
+            message: "the plugin fell behind: its connections' unread messages passed the \
+                      host's limit"
+                .into(),
+        });
+    }
+    stream.unread_events += 1;
+    stream.unread_bytes += bytes;
+    Ok(())
+}
+
+fn encode_event(event: &SocketEvent) -> Result<Vec<u8>, HostError> {
+    event.encode().map_err(|_too_large| HostError {
+        kind: ErrorKind::TooLarge,
+        message: "the message is longer than 4 GiB".into(),
+    })
 }
 
 /// The licence rules of what a node has read, while its plugin updates (ADR 0016).

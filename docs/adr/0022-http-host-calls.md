@@ -64,7 +64,7 @@ each check with the kind of refusal. The reasons behind them:
 - Every request is refused while the node's read licence forbids redistribution, or when the
   services can't tell what the node has read.
 
-The backend gets an `HttpRequest` whose `HttpUrl` it can only read, and the URL it sends is
+The backend gets an `HttpRequest` whose `Url` it can only read, and the URL it sends is
 rebuilt from the checked parts.
 
 **The read licence during Init.** A `PluginNode` used to fill the read licence only during
@@ -105,7 +105,8 @@ reads the response in its first update.
 - **A bigger upload.** Options: keep the 64 KiB call limit; or let a request stream its body in
   parts. Proposed: keep it until a plugin needs more.
 - **Streaming responses.** Server-sent events and chunked feeds stay open like a WebSocket.
-  Proposed: #97's connections cover them.
+  Proposed: they reuse the events of #97's connections ([ADR 0024](0024-websocket-connections.md)),
+  in #172.
 - **Private addresses.** A granted name may resolve to a private or loopback address, through
   the server's DNS or a rebinding attack. Options: leave it, since the user granted the name;
   or have the backend refuse a private address unless the grant names it. Proposed: leave it

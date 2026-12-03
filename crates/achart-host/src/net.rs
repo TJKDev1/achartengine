@@ -1,16 +1,17 @@
-//! HTTP requests a plugin sends through the host, behind the `net` permission (DESIGN §8,
-//! ADR 0022). [`check_request`] holds every rule a request must pass, and
-//! [`HostServices`](crate::HostServices) lists them for the app.
+//! Network access for plugins, behind the `net` permission (DESIGN §8, ADR 0022, ADR 0024):
+//! the [`NetBackend`] the app implements, the checked [`Url`], and the checks every HTTP
+//! request and WebSocket connection passes, which [`HostServices`](crate::HostServices) lists
+//! for the app.
 
 use achart_abi::manifest::Permission;
-use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse};
+use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, SocketMessage};
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Completion, Grants};
+use crate::{Completion, Grants, SocketEvents, SocketId, SocketRequest};
 
 /// The longest response body a [`NetBackend`] may deliver, in bytes. 16 MiB holds about
 /// 150,000 bars as JSON at about 110 bytes a bar, far more than the 1,000 to 5,000 bars that
@@ -21,8 +22,10 @@ use crate::{Completion, Grants};
 /// otherwise. A plugin out of memory fails its update, and the response is lost.
 pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Where the app sends plugins' HTTP requests. The desktop app sends them with an HTTP client,
-/// and a browser with `fetch`.
+/// Where the app sends plugins' HTTP requests and opens their WebSocket connections. The
+/// desktop app uses an HTTP client, and a browser `fetch` and `WebSocket`.
+///
+/// # HTTP requests
 ///
 /// [`HostServices`](crate::HostServices) checks each request against the plugin's grants, then
 /// hands it to the backend with the plugin's id. A backend may finish the request's
@@ -46,9 +49,42 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 ///
 /// It fails the call with [`ErrorKind::Failed`] when no response came, such as when the host
 /// can't be reached or TLS fails. Any other response, 404 or 500 included, is the call's value.
+///
+/// # WebSocket connections
+///
+/// The services check a connection as they check a request, then hand it to
+/// [`connect`](Self::connect) with the [`SocketEvents`] that the backend reports through. The
+/// backend opens the socket, offering the request's subprotocols and sending no headers of the
+/// plugin's, since a browser can't. It must:
+///
+/// - **follow no redirects** in the handshake, and keep no cookies or credentials, as for
+///   requests.
+/// - **close the socket once a report returns [`StreamEnded`](crate::StreamEnded)**, or once
+///   [`close`](Self::close) names it.
+/// - **keep its own limit on the messages it queues to send**, and fail the stream with
+///   [`ErrorKind::TooLarge`] past it.
+///
+/// The host has no clock, so pings, pongs and timeouts are the backend's. The host fails a
+/// stream whose server chose a subprotocol the plugin didn't offer, so the backend needn't.
+///
+/// The app must not hold the backend borrowed while it removes or restarts nodes: the host
+/// then can't call [`close`](Self::close), and the backend learns that the stream ended only
+/// when it next reports on that socket.
 pub trait NetBackend {
     /// Sends `request` for the plugin with id `plugin`. Finish `done` with the response.
     fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>);
+
+    /// Opens the connection `request` asks for, for the plugin with id `plugin`, and returns
+    /// the number that [`send`](Self::send) and [`close`](Self::close) name it by. Report what
+    /// happens on it through `events`, at once or later.
+    fn connect(&mut self, plugin: &str, request: SocketRequest, events: SocketEvents) -> SocketId;
+
+    /// Sends `message` on connection `socket`, which has opened and whose stream hasn't ended.
+    fn send(&mut self, socket: SocketId, message: SocketMessage<'_>);
+
+    /// Closes connection `socket` with code 1000, because the plugin closed it or its node
+    /// went away. Report nothing more on it.
+    fn close(&mut self, socket: SocketId);
 }
 
 /// An HTTP request the host has checked, for a [`NetBackend`] to send.
@@ -57,7 +93,7 @@ pub struct HttpRequest {
     /// The method.
     pub method: HttpMethod,
     /// Where to send it.
-    pub url: HttpUrl,
+    pub url: Url,
     /// The headers, as name and value, in the plugin's order. None is one the backend sets
     /// itself, such as `host` or `content-length` (see [`RESERVED_HEADERS`]).
     pub headers: Vec<(String, String)>,
@@ -82,12 +118,13 @@ pub const RESERVED_HEADERS: [&str; 11] = [
     "upgrade",
 ];
 
-/// A URL the host parsed and checked. The host accepts only URLs that every parser reads the
-/// same way, so the backend connects to the host the check saw.
+/// A URL the host parsed and checked, for an HTTP request or a WebSocket connection. The host
+/// accepts only URLs that every parser reads the same way, so the backend connects to the host
+/// the check saw.
 ///
 /// `Display` gives the URL to send, without the default port.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpUrl {
+pub struct Url {
     scheme: Scheme,
     /// A name in lower case, `localhost` or an IPv6 address in brackets.
     host: String,
@@ -96,13 +133,17 @@ pub struct HttpUrl {
     target: String,
 }
 
-/// The scheme of an [`HttpUrl`].
+/// The scheme of a [`Url`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scheme {
     /// `http`, which only reaches localhost.
     Http,
     /// `https`.
     Https,
+    /// `ws`, a WebSocket without TLS, which only reaches localhost.
+    Ws,
+    /// `wss`, a WebSocket over TLS.
+    Wss,
 }
 
 impl Scheme {
@@ -112,6 +153,8 @@ impl Scheme {
         match self {
             Self::Http => "http",
             Self::Https => "https",
+            Self::Ws => "ws",
+            Self::Wss => "wss",
         }
     }
 
@@ -119,14 +162,43 @@ impl Scheme {
     #[must_use]
     pub fn default_port(self) -> u16 {
         match self {
-            Self::Http => 80,
-            Self::Https => 443,
+            Self::Http | Self::Ws => 80,
+            Self::Https | Self::Wss => 443,
+        }
+    }
+
+    /// Whether the scheme runs over TLS. One that doesn't may only reach localhost.
+    #[must_use]
+    pub fn is_secure(self) -> bool {
+        match self {
+            Self::Https | Self::Wss => true,
+            Self::Http | Self::Ws => false,
         }
     }
 }
 
-impl HttpUrl {
-    /// Whether it's `https` or `http`.
+/// The two schemes a kind of call may use: one over TLS, and one that may only reach
+/// localhost.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SchemePair {
+    pub(crate) secure: Scheme,
+    pub(crate) plain: Scheme,
+}
+
+/// The schemes an HTTP request may use.
+pub(crate) const HTTP_SCHEMES: SchemePair = SchemePair {
+    secure: Scheme::Https,
+    plain: Scheme::Http,
+};
+
+/// The schemes a WebSocket connection may use.
+pub(crate) const SOCKET_SCHEMES: SchemePair = SchemePair {
+    secure: Scheme::Wss,
+    plain: Scheme::Ws,
+};
+
+impl Url {
+    /// Its scheme.
     #[must_use]
     pub fn scheme(&self) -> Scheme {
         self.scheme
@@ -161,25 +233,32 @@ impl HttpUrl {
         }
     }
 
-    /// Whether the URL reaches this machine, the only place plain `http` may go.
+    /// Whether the URL reaches this machine, the only place plain `http` and `ws` may go.
     pub(crate) fn is_localhost(&self) -> bool {
         matches!(self.host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
     }
 
-    /// Parses a plugin's URL, or says why the host refuses it.
+    /// Parses a plugin's URL, which must use one of `schemes`, or says why the host refuses
+    /// it.
     ///
     /// The reasons are strings rather than an error enum because they go straight into a
     /// [`HostError`]'s message, and the plugin acts on its kind alone.
-    pub(crate) fn parse(url: &str) -> Result<Self, String> {
+    pub(crate) fn parse(url: &str, schemes: SchemePair) -> Result<Self, String> {
         if let Some(c) = url.chars().find(|&c| !is_url_char(c)) {
             return Err(format!("a URL can't hold {c:?}"));
         }
-        let (scheme, rest) = if let Some(rest) = url.strip_prefix("https://") {
-            (Scheme::Https, rest)
-        } else if let Some(rest) = url.strip_prefix("http://") {
-            (Scheme::Http, rest)
-        } else {
-            return Err("a URL must start with https:// or http://".into());
+        let found = [schemes.secure, schemes.plain]
+            .into_iter()
+            .find_map(|scheme| {
+                let rest = url.strip_prefix(scheme.name())?.strip_prefix("://")?;
+                Some((scheme, rest))
+            });
+        let Some((scheme, rest)) = found else {
+            return Err(format!(
+                "a URL must start with {}:// or {}://",
+                schemes.secure.name(),
+                schemes.plain.name()
+            ));
         };
         let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, target) = rest.split_at(authority_end);
@@ -199,7 +278,7 @@ impl HttpUrl {
     }
 }
 
-impl fmt::Display for HttpUrl {
+impl fmt::Display for Url {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}://{}", self.scheme.name(), self.host)?;
         if self.port != self.scheme.default_port() {
@@ -212,15 +291,45 @@ impl fmt::Display for HttpUrl {
 /// A [`NetBackend`] that answers from responses set beforehand, and keeps each request it
 /// was sent. It finishes each call before `request` returns, and tests use it.
 ///
+/// It keeps each connection a plugin opens as a [`CannedSocket`], whose events the test
+/// reports, and gives connection `n` the [`SocketId`] `n`.
+///
 /// A URL with no response set fails with [`ErrorKind::Failed`], as an unreachable host does.
 /// It holds a response to the backend's rules: one with a body past
 /// [`MAX_HTTP_RESPONSE_BYTES`] fails with [`ErrorKind::TooLarge`], and one with a status
 /// outside 100 to 599 with [`ErrorKind::Failed`].
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct CannedNet {
-    /// The outcome for each URL, as [`HttpUrl`] shows it.
+    /// The outcome for each URL, as [`Url`] shows it.
     responses: BTreeMap<String, Result<HttpResponse, HostError>>,
     sent: Vec<(String, HttpRequest)>,
+    sockets: Vec<CannedSocket>,
+}
+
+/// A connection a plugin opened in a [`CannedNet`]. The test reports its events, and reads what
+/// the plugin sent.
+#[derive(Debug)]
+pub struct CannedSocket {
+    /// The id of the plugin that opened it.
+    pub plugin: String,
+    /// What the plugin asked for.
+    pub request: SocketRequest,
+    /// Where the test reports the connection's events, until it ends the stream or the host
+    /// closes the connection.
+    pub events: Option<SocketEvents>,
+    /// What the plugin sent, oldest first.
+    pub sent: Vec<SentMessage>,
+    /// Whether the host closed it.
+    pub closed: bool,
+}
+
+/// A message a plugin sent on a [`CannedSocket`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SentMessage {
+    /// A text message.
+    Text(String),
+    /// A binary message.
+    Binary(Vec<u8>),
 }
 
 impl CannedNet {
@@ -241,6 +350,16 @@ impl CannedNet {
     pub fn sent(&self) -> &[(String, HttpRequest)] {
         &self.sent
     }
+
+    /// Each connection opened so far, oldest first, so connection `n` has [`SocketId`] `n`.
+    pub fn sockets(&mut self) -> &mut [CannedSocket] {
+        &mut self.sockets
+    }
+
+    fn canned_socket(&mut self, socket: SocketId) -> Option<&mut CannedSocket> {
+        let index = usize::try_from(socket.0).ok()?;
+        self.sockets.get_mut(index)
+    }
 }
 
 impl NetBackend for CannedNet {
@@ -256,6 +375,35 @@ impl NetBackend for CannedNet {
             }),
         };
         done.finish(outcome);
+    }
+
+    fn connect(&mut self, plugin: &str, request: SocketRequest, events: SocketEvents) -> SocketId {
+        let id = SocketId(u64::try_from(self.sockets.len()).unwrap_or(u64::MAX));
+        self.sockets.push(CannedSocket {
+            plugin: plugin.into(),
+            request,
+            events: Some(events),
+            sent: Vec::new(),
+            closed: false,
+        });
+        id
+    }
+
+    fn send(&mut self, socket: SocketId, message: SocketMessage<'_>) {
+        if let Some(socket) = self.canned_socket(socket) {
+            socket.sent.push(match message {
+                SocketMessage::Text(text) => SentMessage::Text(text.into()),
+                SocketMessage::Binary(bytes) => SentMessage::Binary(bytes.into()),
+            });
+        }
+    }
+
+    fn close(&mut self, socket: SocketId) {
+        if let Some(socket) = self.canned_socket(socket) {
+            socket.closed = true;
+            // The host has ended the stream, so this reports nothing.
+            socket.events = None;
+        }
     }
 }
 
@@ -288,19 +436,7 @@ pub(crate) fn check_request(
     headers: &[(&str, &str)],
     body: &[u8],
 ) -> Result<HttpRequest, HostError> {
-    let url = HttpUrl::parse(url).map_err(malformed)?;
-    if url.scheme() == Scheme::Http && !url.is_localhost() {
-        return Err(denied(format!(
-            "plain http may only reach localhost, not {}; use https",
-            url.host()
-        )));
-    }
-    let host = url.grant_name();
-    if !grants.allows(&Permission::Net(alloc::vec![host.clone()])) {
-        return Err(denied(format!(
-            "the plugin wasn't granted the net permission for {host}"
-        )));
-    }
+    let url = check_url(grants, url, HTTP_SCHEMES)?;
     for (name, value) in headers {
         check_header(name, value).map_err(malformed)?;
     }
@@ -321,7 +457,28 @@ pub(crate) fn check_request(
     })
 }
 
-fn malformed(message: String) -> HostError {
+/// The URL `url`, if it uses one of `schemes`, reads one way, and reaches a host `grants`
+/// allow, or why the host refuses it.
+pub(crate) fn check_url(grants: &Grants, url: &str, schemes: SchemePair) -> Result<Url, HostError> {
+    let url = Url::parse(url, schemes).map_err(malformed)?;
+    if !url.scheme().is_secure() && !url.is_localhost() {
+        return Err(denied(format!(
+            "plain {} may only reach localhost, not {}; use {}",
+            schemes.plain.name(),
+            url.host(),
+            schemes.secure.name()
+        )));
+    }
+    let host = url.grant_name();
+    if !grants.allows(&Permission::Net(alloc::vec![host.clone()])) {
+        return Err(denied(format!(
+            "the plugin wasn't granted the net permission for {host}"
+        )));
+    }
+    Ok(url)
+}
+
+pub(crate) fn malformed(message: String) -> HostError {
     HostError {
         kind: ErrorKind::Malformed,
         message,
@@ -354,8 +511,8 @@ pub(crate) fn check_header(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A character of an HTTP token, which a header name is (RFC 9110).
-fn is_token_char(c: char) -> bool {
+/// A character of an HTTP token, which a header name and a subprotocol are (RFC 9110).
+pub(crate) fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
 }
 

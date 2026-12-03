@@ -1,4 +1,4 @@
-use super::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel};
+use super::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SocketMessage};
 use crate::DecodeError;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -33,6 +33,26 @@ fn requests() -> Vec<HostRequest<'static>> {
                 url: "https://api.example.com/orders?limit=5",
                 headers: alloc::vec![("accept", "application/json"), ("x-empty", "")],
                 body: b"{}",
+            },
+            HostRequest::Connect {
+                url: "wss://stream.example.com/trades",
+                protocols: alloc::vec!["v2", "v1"],
+            },
+            HostRequest::Connect {
+                url: "",
+                protocols: Vec::new(),
+            },
+            HostRequest::Send {
+                id: 3,
+                message: SocketMessage::Text("subscribe"),
+            },
+            HostRequest::Send {
+                id: u64::MAX,
+                message: SocketMessage::Binary(&[0, 255]),
+            },
+            HostRequest::Send {
+                id: 0,
+                message: SocketMessage::Text(""),
             },
         ])
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
@@ -164,9 +184,80 @@ fn the_http_layout_is_fixed() {
 }
 
 #[test]
+fn the_socket_layouts_are_fixed() {
+    let connect = HostRequest::Connect {
+        url: "u",
+        protocols: alloc::vec!["p"],
+    };
+    assert_eq!(
+        connect.encode().unwrap(),
+        [0x93, 7, 0xa1, b'u', 0x91, 0xa1, b'p'],
+        "tag, URL, subprotocols"
+    );
+    for (message, bytes) in [
+        (
+            SocketMessage::Text("t"),
+            &[0x93, 8, 5, 0x92, 0, 0xa1, b't'][..],
+        ),
+        (
+            SocketMessage::Binary(&[7]),
+            &[0x93, 8, 5, 0x92, 1, 0xc4, 1, 7],
+        ),
+    ] {
+        let send = HostRequest::Send { id: 5, message };
+        assert_eq!(
+            send.encode().unwrap(),
+            bytes,
+            "tag, id, message: {message:?}"
+        );
+    }
+}
+
+#[test]
+fn a_socket_call_with_the_wrong_fields_is_malformed() {
+    for (bytes, expected) in [
+        (
+            &[0x92, 7, 0xa0][..],
+            "a connect call: an array of 3 at byte 0",
+        ),
+        (&[0x93, 7, 0xa0, 0xa0], "subprotocols: an array at byte 3"),
+        (&[0x93, 7, 0xa0, 0x91, 0], "a subprotocol: a str at byte 4"),
+        (
+            &[0x94, 8, 0, 0x92, 0, 0xa0],
+            "a send call: an array of 3 at byte 0",
+        ),
+        (
+            &[0x93, 8, 0, 0x93, 0, 0xa0, 0],
+            "a socket message: [0, str] or [1, bin] at byte 3",
+        ),
+        (
+            &[0x93, 8, 0, 0x92, 2, 0xa0],
+            "a socket message: [0, str] or [1, bin] at byte 4",
+        ),
+        (
+            &[0x93, 8, 0, 0x92, 0, 0xc4, 0],
+            "a text message: a str at byte 5",
+        ),
+        (
+            &[0x93, 8, 0, 0x92, 1, 0xa0],
+            "a binary message: a bin at byte 5",
+        ),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 7, 0, 0xa0][..], 7), // tag 7, with a log's fields
+        (&[0x93, 9, 0, 0xa0][..], 9), // tag 9, with a log's fields
         (&[0x91, 0x7f], 127),         // tag 127, alone
     ] {
         assert_eq!(

@@ -2,12 +2,12 @@ use core::marker::PhantomData;
 
 use achart_abi::{CallResult, CallValue};
 
-use super::{ErrorKind, HostError, HttpMethod, Token, net, results, storage};
+use super::{ErrorKind, HostError, HttpMethod, SocketEvent, Token, net, results, storage};
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
 /// its own thread, so each has its own results.
 fn token<T>(id: u64) -> Token<T> {
-    results::wait_for(id);
+    results::wait_for(id, results::Kind::Once);
     Token {
         id,
         value: PhantomData,
@@ -129,6 +129,122 @@ fn natively_net_calls_fail() {
         .unwrap_err(),
         no_host
     );
+}
+
+/// A connection for connect call `id`, as `connect` makes when the host answers Pending.
+fn connection(id: u64) -> net::Connection {
+    results::wait_for(id, results::Kind::Stream);
+    net::Connection::waiting_for(id)
+}
+
+fn text(id: u64, text: &str) -> CallResult {
+    ok(id, &SocketEvent::Text(text.into()))
+}
+
+fn closed(id: u64) -> CallResult {
+    ok(
+        id,
+        &SocketEvent::Closed {
+            code: 1000,
+            reason: String::new(),
+        },
+    )
+}
+
+#[test]
+fn a_connection_reads_its_events_in_order_until_the_last() {
+    let mut feed = connection(0);
+    assert_eq!(feed.next_event(), None, "nothing arrived yet");
+    let opened = SocketEvent::Opened {
+        protocol: String::from("v1"),
+    };
+    results::arrive(vec![ok(0, &opened), text(0, "a")]).unwrap();
+    results::arrive(vec![text(0, "b"), closed(0)]).unwrap();
+    assert_eq!(feed.next_event(), Some(Ok(opened)));
+    assert_eq!(feed.next_event(), Some(Ok(SocketEvent::Text("a".into()))));
+    assert_eq!(feed.next_event(), Some(Ok(SocketEvent::Text("b".into()))));
+    assert!(!feed.has_ended());
+    assert!(matches!(
+        feed.next_event(),
+        Some(Ok(SocketEvent::Closed { .. }))
+    ));
+    assert!(feed.has_ended());
+    assert_eq!(feed.next_event(), None, "nothing after the last");
+}
+
+#[test]
+fn a_failure_ends_a_connection() {
+    let mut feed = connection(1);
+    results::arrive(vec![CallResult {
+        id: 1,
+        outcome: Err(failed("refused")),
+    }])
+    .unwrap();
+    assert_eq!(feed.next_event(), Some(Err(failed("refused"))));
+    assert!(feed.has_ended());
+}
+
+#[test]
+fn an_event_that_doesnt_decode_is_malformed_and_ends_the_connection() {
+    let mut feed = connection(2);
+    results::arrive(vec![ok(2, &())]).unwrap();
+    assert_eq!(
+        feed.next_event()
+            .map(|event| event.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed))
+    );
+    assert!(feed.has_ended());
+}
+
+#[test]
+fn a_result_after_a_connections_last_is_refused() {
+    let _feed = connection(3);
+    results::arrive(vec![closed(3)]).unwrap();
+    assert_eq!(
+        results::arrive(vec![text(3, "late")]),
+        Err("no host call is waiting for result 3".into())
+    );
+}
+
+#[test]
+fn a_dropped_connection_throws_its_events_away_until_the_last() {
+    // Natively the host can't be told to forget the call, so its events still come.
+    drop(connection(4));
+    results::arrive(vec![text(4, "a"), text(4, "b")]).unwrap();
+    assert_eq!(results::take_event(4), None, "thrown away as they arrive");
+    results::arrive(vec![closed(4)]).unwrap();
+    assert_eq!(
+        results::arrive(vec![text(4, "c")]),
+        Err("no host call is waiting for result 4".into()),
+        "nothing is expected after the last"
+    );
+    let mut ended = connection(5);
+    results::arrive(vec![closed(5)]).unwrap();
+    assert!(ended.next_event().is_some());
+    drop(ended);
+    assert_eq!(
+        results::arrive(vec![text(5, "late")]),
+        Err("no host call is waiting for result 5".into()),
+        "a connection that had ended isn't thrown away"
+    );
+}
+
+#[test]
+fn natively_connections_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(
+        net::connect("wss://example.com/", &["v1"]).unwrap_err(),
+        no_host
+    );
+    let feed = connection(6);
+    assert_eq!(feed.send_text("a"), Err(no_host.clone()));
+    assert_eq!(feed.send_binary(&[1]), Err(no_host));
+}
+
+#[test]
+fn a_connection_shows_its_call() {
+    let feed = connection(7);
+    assert_eq!(format!("{feed:?}"), "Connection { id: 7, ended: false }");
 }
 
 #[test]

@@ -1,9 +1,11 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
 use achart_abi::manifest::Permission;
-use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel};
+use achart_abi::{
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SocketMessage,
+};
 use achart_core::LicenceRule;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -11,12 +13,14 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::link::Inbox;
+use crate::link::{Inbox, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
+use crate::socket::check_connect;
 use crate::{
-    Completion, Grants, HostCall, HttpRequest, MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin,
-    PluginError, Region, StorageBackend, StorageCall, copy_in, copy_out,
+    Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
+    NetBackend, NodeLink, Plugin, PluginError, Region, SocketEvents, SocketId, SocketRequest,
+    StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -66,6 +70,30 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 ///   tell what it has read because the call came outside Init and Update (Denied). Any part of
 ///   a request, the URL included, can carry the rows out of the app (ADR 0016, ADR 0022).
 ///
+/// # WebSocket connections
+///
+/// The services refuse a connect ([`HostRequest::Connect`]) for the same reasons as an HTTP
+/// request, with `wss` in place of `https` and `ws` in place of `http`, and if a subprotocol
+/// isn't an HTTP token or is offered twice (Malformed). They refuse a send
+/// ([`HostRequest::Send`]) if:
+///
+/// - no connection with the id is open: the plugin never opened it, closed it, or has read
+///   its end (Malformed).
+/// - the node's read licence forbids redistribution, as for a request (Denied).
+/// - the node hasn't taken the connection's Opened event in an update yet (Malformed). Sends
+///   follow what the node has seen, so they don't depend on when the backend reported.
+/// - its stream has ended, which can happen before the plugin reads the end (Failed).
+///
+/// A node may hold [`MAX_SOCKETS_PER_NODE`] connections open, and a connect past that is
+/// refused (Too large).
+///
+/// Forgetting a connect call closes its connection, and the services close each connection
+/// still open when they're dropped, so a node that's removed or restarted leaves none open
+/// (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
+/// finds it borrowed reaches the backend only when it next reports on that socket.
+///
+/// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
+///
 /// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
 #[derive(Debug)]
 pub struct HostServices {
@@ -74,6 +102,10 @@ pub struct HostServices {
     link: NodeLink,
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
+    /// The connections the plugin opened and hasn't closed, by the id of their connect call.
+    /// One whose stream has ended stays until the node has taken its last events, so a send
+    /// before then is refused as Failed, and after it as Malformed.
+    sockets: BTreeMap<u64, SocketId>,
     /// The id of the next pending call.
     next_id: u64,
 }
@@ -110,6 +142,7 @@ impl HostServices {
             link: NodeLink::new(journaled),
             storage: None,
             net: None,
+            sockets: BTreeMap::new(),
             next_id: 0,
         }
     }
@@ -117,27 +150,23 @@ impl HostServices {
     /// The same services, keeping the plugin's store in `backend` under the plugin's id,
     /// `plugin`. Nodes of one plugin share its store, and one backend can hold every plugin's.
     #[must_use]
-    pub fn with_storage(self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
-        Self {
-            storage: Some(Backend {
-                backend,
-                plugin: plugin.into(),
-            }),
-            ..self
-        }
+    pub fn with_storage(mut self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
+        self.storage = Some(Backend {
+            backend,
+            plugin: plugin.into(),
+        });
+        self
     }
 
-    /// The same services, sending the plugin's HTTP requests through `backend` under the
-    /// plugin's id, `plugin`. One backend can send every plugin's.
+    /// The same services, sending the plugin's HTTP requests and opening its connections
+    /// through `backend` under the plugin's id, `plugin`. One backend can serve every plugin.
     #[must_use]
-    pub fn with_net(self, plugin: &str, backend: Rc<RefCell<dyn NetBackend>>) -> Self {
-        Self {
-            net: Some(Backend {
-                backend,
-                plugin: plugin.into(),
-            }),
-            ..self
-        }
+    pub fn with_net(mut self, plugin: &str, backend: Rc<RefCell<dyn NetBackend>>) -> Self {
+        self.net = Some(Backend {
+            backend,
+            plugin: plugin.into(),
+        });
+        self
     }
 
     /// The permissions these services allow.
@@ -186,16 +215,7 @@ impl HostServices {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
-            Ok(HostRequest::Forget { id }) => {
-                if self.link.inbox().forget(id) {
-                    HostResponse::Done
-                } else {
-                    refuse(
-                        ErrorKind::Malformed,
-                        format!("no host call {id} is waiting for its result"),
-                    )
-                }
-            }
+            Ok(HostRequest::Forget { id }) => self.forget(id),
             Ok(HostRequest::StorageGet { key }) => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Get {
                     key: key.into(),
@@ -229,8 +249,34 @@ impl HostServices {
                 Ok(request) => self.start_http(request),
                 Err(refusal) => HostResponse::Error(refusal),
             },
+            Ok(HostRequest::Connect { url, protocols }) => {
+                match self.check_connect(url, &protocols) {
+                    Ok(request) => self.start_connect(request),
+                    Err(refusal) => HostResponse::Error(refusal),
+                }
+            }
+            Ok(HostRequest::Send { id, message }) => match self.send(id, message) {
+                Ok(()) => HostResponse::Done,
+                Err(refusal) => HostResponse::Error(refusal),
+            },
             Err(error) => HostResponse::Error(error),
         })
+    }
+
+    /// Throws away call `id`'s results, closing its connection if it opened one.
+    fn forget(&mut self, id: u64) -> HostResponse {
+        self.forget_finished_sockets();
+        if self.sockets.contains_key(&id) {
+            self.close(id);
+            HostResponse::Done
+        } else if self.link.inbox().forget(id) {
+            HostResponse::Done
+        } else {
+            refuse(
+                ErrorKind::Malformed,
+                format!("no host call {id} is waiting for its result"),
+            )
+        }
     }
 
     /// Checks a storage call's permission and key, then hands the backend the call that
@@ -302,23 +348,127 @@ impl HostServices {
     /// Hands the backend a request [`check_http`](Self::check_http) allowed, and answers
     /// Pending.
     fn start_http(&mut self, request: HttpRequest) -> HostResponse {
-        let Some(net) = &self.net else {
-            return refuse(ErrorKind::Failed, "the app gives plugins no network".into());
-        };
-        let Ok(mut backend) = net.backend.try_borrow_mut() else {
-            return refuse(
-                ErrorKind::Failed,
-                "the app is using the network backend".into(),
-            );
-        };
         let id = self.next_id;
-        self.next_id += 1;
-        backend.request(
-            &net.plugin,
-            request,
-            Completion::new(id, self.link.inbox().clone()),
-        );
-        HostResponse::Pending { id }
+        let inbox = self.link.inbox().clone();
+        match self.net_backend(|backend, plugin| {
+            backend.request(plugin, request, Completion::new(id, inbox));
+        }) {
+            Ok(()) => {
+                self.next_id += 1;
+                HostResponse::Pending { id }
+            }
+            Err(refusal) => HostResponse::Error(refusal),
+        }
+    }
+
+    /// The connection a connect call asks for, if it passes the checks [`HostServices`] lists,
+    /// or why the host refuses it.
+    fn check_connect(&self, url: &str, protocols: &[&str]) -> Result<SocketRequest, HostError> {
+        let request = check_connect(&self.grants, url, protocols)?;
+        self.check_redistribution()?;
+        Ok(request)
+    }
+
+    /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
+    /// answers Pending.
+    fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
+        self.forget_finished_sockets();
+        if self.sockets.len() >= MAX_SOCKETS_PER_NODE {
+            return refuse(
+                ErrorKind::TooLarge,
+                format!(
+                    "the node already holds {MAX_SOCKETS_PER_NODE} connections, the most it may"
+                ),
+            );
+        }
+        let id = self.next_id;
+        let inbox = self.link.inbox().clone();
+        let offered = request.protocols.clone();
+        match self.net_backend(|backend, plugin| {
+            backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
+        }) {
+            Ok(socket) => {
+                self.next_id += 1;
+                self.sockets.insert(id, socket);
+                HostResponse::Pending { id }
+            }
+            Err(refusal) => HostResponse::Error(refusal),
+        }
+    }
+
+    /// Sends `message` on connection `id`, or says why the host refuses to.
+    fn send(&mut self, id: u64, message: SocketMessage<'_>) -> Result<(), HostError> {
+        self.forget_finished_sockets();
+        let refusal = |kind, text| {
+            Err(HostError {
+                kind,
+                message: text,
+            })
+        };
+        let Some(&socket) = self.sockets.get(&id) else {
+            return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
+        };
+        // Before the connection's state, so a node that may not send learns nothing more.
+        self.check_redistribution()?;
+        match self.link.inbox().stream_state(id) {
+            StreamState::Open => self.net_backend(|backend, _plugin| backend.send(socket, message)),
+            StreamState::Opening => refusal(
+                ErrorKind::Malformed,
+                format!("connection {id} hasn't opened yet"),
+            ),
+            StreamState::Ended => refusal(ErrorKind::Failed, format!("connection {id} has ended")),
+        }
+    }
+
+    /// Drops the connections whose last events the node has taken. The plugin has read their
+    /// end, so they no longer count against [`MAX_SOCKETS_PER_NODE`], and a send or forget on
+    /// one is refused as on an id that never connected.
+    fn forget_finished_sockets(&mut self) {
+        let inbox = self.link.inbox();
+        self.sockets.retain(|&id, _| inbox.knows_stream(id));
+    }
+
+    /// Stops connection `id`'s events, and closes its socket if its stream hadn't ended.
+    fn close(&mut self, id: u64) {
+        let Some(socket) = self.sockets.remove(&id) else {
+            return;
+        };
+        if self.link.inbox().end_stream(id) {
+            // A backend the app is borrowing learns that the stream ended the next time it
+            // reports an event, and closes the socket then.
+            let _busy = self.net_backend(|backend, _plugin| backend.close(socket));
+        }
+    }
+
+    /// Runs `call` with the network backend and the plugin's id in it, or says why the host
+    /// can't.
+    fn net_backend<T>(
+        &self,
+        call: impl FnOnce(&mut dyn NetBackend, &str) -> T,
+    ) -> Result<T, HostError> {
+        let failed = |message: &str| HostError {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+        };
+        let net = self
+            .net
+            .as_ref()
+            .ok_or_else(|| failed("the app gives plugins no network"))?;
+        // Only an app that holds the backend while a plugin runs leaves it borrowed.
+        let mut backend = net
+            .backend
+            .try_borrow_mut()
+            .map_err(|_borrowed| failed("the app is using the network backend"))?;
+        Ok(call(&mut *backend, &net.plugin))
+    }
+}
+
+impl Drop for HostServices {
+    fn drop(&mut self) {
+        let ids: Vec<u64> = self.sockets.keys().copied().collect();
+        for id in ids {
+            self.close(id);
+        }
     }
 }
 
@@ -482,3 +632,6 @@ mod storage_tests;
 
 #[cfg(test)]
 mod net_tests;
+
+#[cfg(test)]
+mod socket_tests;

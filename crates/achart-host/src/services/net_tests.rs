@@ -16,10 +16,10 @@ use crate::{
     CannedNet, Grants, Limits, NetBackend, NodeLink, Plugin, Region, Runtime, copy_in, copy_out,
 };
 
-const PLUGIN: &str = "test.feed";
+pub(super) const PLUGIN: &str = "test.feed";
 
 /// Grants `net` for `hosts`, as the manifest asks and the user approves.
-fn net_grants(hosts: &[&str]) -> Grants {
+pub(super) fn net_grants(hosts: &[&str]) -> Grants {
     let net = Permission::Net(hosts.iter().map(ToString::to_string).collect());
     let manifest = Manifest {
         id: PLUGIN.into(),
@@ -31,7 +31,7 @@ fn net_grants(hosts: &[&str]) -> Grants {
 }
 
 /// A plugin granted `net` for `hosts`, whose requests go to `backend`, and its node's link.
-fn plugin_sending_to(
+pub(super) fn plugin_sending_to(
     hosts: &[&str],
     backend: &Rc<RefCell<CannedNet>>,
 ) -> (TestPlugin<HostServices>, NodeLink) {
@@ -42,7 +42,7 @@ fn plugin_sending_to(
 
 /// A plugin whose host calls `services` answer, and its node's link. The link lends the
 /// services a licence that allows everything, as a node does while its plugin handles Init.
-fn plugin_with(services: HostServices) -> (TestPlugin<HostServices>, NodeLink) {
+pub(super) fn plugin_with(services: HostServices) -> (TestPlugin<HostServices>, NodeLink) {
     let link = services.link();
     link.read_licence().set(Some(Licence::default()));
     let limits = Limits {
@@ -54,12 +54,15 @@ fn plugin_with(services: HostServices) -> (TestPlugin<HostServices>, NodeLink) {
     (plugin, link)
 }
 
-fn canned() -> Rc<RefCell<CannedNet>> {
+pub(super) fn canned() -> Rc<RefCell<CannedNet>> {
     Rc::new(RefCell::new(CannedNet::new()))
 }
 
 /// Makes the host call `request` and returns the host's answer.
-fn call(plugin: &mut TestPlugin<HostServices>, request: &HostRequest<'_>) -> HostResponse {
+pub(super) fn call(
+    plugin: &mut TestPlugin<HostServices>,
+    request: &HostRequest<'_>,
+) -> HostResponse {
     let region = copy_in(plugin, &request.encode().unwrap()).unwrap();
     let results = plugin
         .call("ask_host", &[region.ptr.into(), region.len.into()])
@@ -77,7 +80,7 @@ fn get(url: &str) -> HostRequest<'_> {
     }
 }
 
-fn refused(kind: ErrorKind, message: &str) -> HostResponse {
+pub(super) fn refused(kind: ErrorKind, message: &str) -> HostResponse {
     HostResponse::Error(HostError {
         kind,
         message: message.into(),

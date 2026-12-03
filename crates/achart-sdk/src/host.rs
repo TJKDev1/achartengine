@@ -7,8 +7,10 @@
 //!
 //! A call the host answers at once, such as [`log`], returns its answer. A call that needs I/O,
 //! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result
-//! arrives with a later update, where the node takes it from the token (ADR 0021). There's no async: the node keeps
-//! the token and checks it each update.
+//! arrives with a later update, where the node takes it from the token (ADR 0021). A
+//! WebSocket from [`net::connect`] is a [`net::Connection`], whose events arrive the same way
+//! (ADR 0024). There's no async: the node keeps the token or connection and checks it each
+//! update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
 //! calls that need I/O fail with [`ErrorKind::Failed`].
@@ -18,7 +20,7 @@ use core::marker::PhantomData;
 
 use achart_abi::{CallValue, HostRequest, HostResponse};
 
-pub use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, LogLevel};
+pub use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, LogLevel, SocketEvent};
 
 pub mod net;
 pub(crate) mod results;
@@ -73,9 +75,7 @@ impl<T> Drop for Token<T> {
     fn drop(&mut self) {
         // If the host can't be told to forget the call, its result still comes, and is thrown
         // away then.
-        if results::stop_waiting(self.id) && !forget(self.id) {
-            results::throw_away(self.id);
-        }
+        abandon(self.id, results::Kind::Once);
     }
 }
 
@@ -89,26 +89,54 @@ impl<T> fmt::Debug for Token<T> {
 
 /// Makes a call that needs I/O and returns the token its result will arrive through.
 fn start<T>(request: &HostRequest<'_>) -> Result<Token<T>, HostError> {
+    let id = start_pending(request, results::Kind::Once)?;
+    Ok(Token {
+        id,
+        value: PhantomData,
+    })
+}
+
+/// Makes a call that needs I/O, notes that its results of `kind` will come, and returns its id.
+fn start_pending(request: &HostRequest<'_>, kind: results::Kind) -> Result<u64, HostError> {
+    match ask(request)? {
+        HostResponse::Pending { id } => {
+            results::wait_for(id, kind);
+            Ok(id)
+        }
+        HostResponse::Error(error) => Err(error),
+        HostResponse::Done => Err(malformed(
+            "the host answered a call that needs I/O with Done".into(),
+        )),
+    }
+}
+
+/// Makes a call the host answers at once, with Done or a refusal.
+fn finish(request: &HostRequest<'_>) -> Result<(), HostError> {
+    match ask(request)? {
+        HostResponse::Done => Ok(()),
+        HostResponse::Error(error) => Err(error),
+        HostResponse::Pending { .. } => Err(malformed(
+            "the host answered a call it should finish at once with Pending".into(),
+        )),
+    }
+}
+
+/// Encodes `request`, sends it to the host and decodes the answer.
+fn ask(request: &HostRequest<'_>) -> Result<HostResponse, HostError> {
     let request = request.encode().map_err(|_too_large| HostError {
         kind: ErrorKind::TooLarge,
         message: "the host call is longer than 4 GiB".into(),
     })?;
     let answer = send(&request)?;
-    match HostResponse::decode(&answer) {
-        Ok(HostResponse::Pending { id }) => {
-            results::wait_for(id);
-            Ok(Token {
-                id,
-                value: PhantomData,
-            })
-        }
-        Ok(HostResponse::Error(error)) => Err(error),
-        Ok(HostResponse::Done) => Err(malformed(
-            "the host answered a call that needs I/O with Done".into(),
-        )),
-        Err(error) => Err(malformed(format!(
-            "couldn't decode the host's answer: {error}"
-        ))),
+    HostResponse::decode(&answer)
+        .map_err(|error| malformed(format!("couldn't decode the host's answer: {error}")))
+}
+
+/// Gives up on call `id`'s results: tells the host to forget the call, or, if it can't be
+/// told, throws the results away as they arrive.
+fn abandon(id: u64, kind: results::Kind) {
+    if results::stop_waiting(id) && !forget(id) {
+        results::throw_away(id, kind);
     }
 }
 
