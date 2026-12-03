@@ -6,12 +6,12 @@ Status: **draft**. Brainstormed 2026-11-25. Implementation has started; see `cra
 
 AChartEngine is a charting engine for anything that produces data over a dimension: stocks, crypto, server metrics, sensor data, sports odds, and more. It is written in Rust.
 
-The **engine** and the **tool** built on it are strictly separated, and everything above the core can be extended. Indicators, data feeds, trading bots, drawing tools, UI panels and even whole UIs are plugins that anyone can write. Our own reference app is built mostly from the same plugin API that third parties use.
+The **engine** and the **tool** built on it are strictly separated, and everything above the core can be extended. Indicators, data feeds, trading bots, drawing tools, UI panels and even whole UIs are plugins that anyone can write. Our own app, AChart, is built mostly from the same plugin API that third parties use.
 
 ## 2. Principles
 
 1. **The core is headless.** It knows nothing about windows, GPUs or OSes. It outputs data and draw commands.
-2. **First-party code has no special access.** If the reference app needs a hook, the hook goes into the public plugin API.
+2. **First-party code has no special access.** If our app needs a hook, the hook goes into the public plugin API.
 3. **Nothing assumes markets.** Market concepts (sessions, tick sizes, orders) live in plugins and optional crates, not the core data model.
 4. **Deterministic by construction.** The same inputs always produce the same outputs, bit for bit.
 5. **Plugins can't harm users.** Plugins are sandboxed and get only the permissions they declare and the user grants.
@@ -22,9 +22,9 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 | # | Topic | Decision |
 |---|-------|----------|
-| D1 | Platform | Headless core with frontends as adapters. The reference app is **native desktop only**. Core and plugin host must **still compile to `wasm32`** (checked in CI) so a web or embedded frontend stays possible. The WASM runtime and the real I/O are per platform ([ADR 0005](adr/0005-split-host-from-runtime.md)). |
+| D1 | Platform | Headless core with frontends as adapters. The desktop host and our app are **native desktop only**. Core and plugin host must **still compile to `wasm32`** (checked in CI) so a web or embedded frontend stays possible. The WASM runtime and the real I/O are per platform ([ADR 0005](adr/0005-split-host-from-runtime.md)). |
 | D2 | Extensions | **Sandboxed WASM plugins.** |
-| D3 | Product | The engine plus a **reference app** that dogfoods the plugin API. The full app is built in its own private repo on the public API ([ADR 0006](adr/0006-app-in-its-own-repo.md)). |
+| D3 | Product | The engine plus a public **desktop host** (`achart-desktop`) with a small demo. Our app, AChart, lives in its own repo (`TJKDev1/achart-app`), is licensed GPL-3.0 with an exception for plugins of any licence, goes public before its first release, and uses only the public API ([ADR 0023](adr/0023-open-app-and-desktop-host.md)). |
 | D4 | Data model | Generic **columns + scales**. Time series is only the most common case. The x-axis is not always time. |
 | D5 | Plugin UI | **A canvas of draw primitives is the base layer.** A declarative **widget library** is an optional layer that draws onto that canvas. Frontends only implement primitives. |
 | D6 | Composition | A **typed dataflow graph** for data, plus a **service/event bus** for commands, UI events and plugin-provided services. |
@@ -39,7 +39,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ Reference app (native)        Python (PyO3)        CLI / headless    │
+│ Desktop host + apps (native)  Python (PyO3)        CLI / headless    │
 ├──────────────────────────────────────────────────────────────────────┤
 │ Frontend adapter: wgpu + winit — rasterizes draw lists, sends input  │
 ├───────────────────────────────────┬──────────────────────────────────┤
@@ -308,6 +308,8 @@ crates/
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
+  achart-desktop/         native host for desktop apps: windows, wasmtime, real I/O,
+                          workspaces, plugin installs and the trust screens (ADR 0023)
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
@@ -320,11 +322,11 @@ crates/
 abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins (T1–T10); so far sma and ema, built from achart-indicators
                           with achart-sdk
-app/                      reference app
+demo/                     demo app: achart-desktop with a plain shell and the example plugins
 ```
 
-The full app lives in the private `TJKDev1/achart-app` repo and depends on these crates
-([ADR 0006](adr/0006-app-in-its-own-repo.md)).
+Our app lives in `TJKDev1/achart-app` and ChartScript in a repo of its own; both depend on
+these crates ([ADR 0023](adr/0023-open-app-and-desktop-host.md)).
 
 ## 12. Open questions
 
