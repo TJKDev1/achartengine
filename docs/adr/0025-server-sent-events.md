@@ -44,7 +44,8 @@ Who parses the stream into events:
 
 ## Decision
 
-Option 1 for each.
+Option 1 for each: a new event, headers checked as a request's, the plugin reconnecting, and
+the host parsing.
 
 **The call.** A new call doesn't change the other layouts, so `ABI_VERSION` stays 7.
 
@@ -61,7 +62,9 @@ with code 1000 and the reason `""` when the server ends the response, or a faile
 | Server event | `[4, event: str, data: str, id: str]` | no |
 
 `event` is the event's type, `message` if the server named none. `id` is the last id the
-stream has set, `""` if none, as `EventSource`'s `lastEventId` is. Forget closes the stream,
+stream has set, or else the request's `last-event-id` header, `""` if neither, as
+`EventSource`'s `lastEventId` is. A plugin that resumes keeps its place until the server sets
+a new id. Forget closes the stream,
 and a send on it is refused with Malformed, since an event stream carries nothing back.
 
 **The checks.** An event stream passes the checks of a `GET` request, with `https`, or `http`
@@ -76,8 +79,10 @@ in CR, LF or CRLF, a leading byte order mark is dropped, a line starting with `:
 dropped, an `id` holding NUL is ignored, and so is `retry`, since the plugin reconnects. Bytes
 that aren't UTF-8 become U+FFFD. The part of an event that hasn't ended may hold at most
 `MAX_UNREAD_SOCKET_BYTES`, since a longer event couldn't reach the node, so a server that never
-sends a blank line fails the stream with Too large instead of filling the host's memory. An
-event left unfinished when the response ends is dropped.
+sends a blank line fails the stream with Too large instead of filling the host's memory. That
+part counts the stream's last id, since the event will carry it. An event left unfinished when
+the response ends is dropped, and a response that ends before the backend reported it fails
+the stream.
 
 **The response.** The host fails the stream with Failed unless the response's status is 200
 and its content type is `text/event-stream`, as `EventSource` does. A redirect fails it too,

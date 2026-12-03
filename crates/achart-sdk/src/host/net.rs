@@ -106,7 +106,12 @@
 //!                     let _refused = feed.send_text(r#"{"subscribe":"BTC-USD"}"#);
 //!                 }
 //!                 Ok(SocketEvent::Text(trade)) => trades.push(trade),
-//!                 Ok(_) | Err(_) => {}
+//!                 Ok(
+//!                     SocketEvent::Binary(_)
+//!                     | SocketEvent::Closed { .. }
+//!                     | SocketEvent::ServerEvent { .. },
+//!                 )
+//!                 | Err(_) => {}
 //!             }
 //!         }
 //!         if feed.has_ended() {
@@ -131,8 +136,14 @@
 //! [`SocketEvent::Closed`] or a failure ends the stream. The stream fails with
 //! [`ErrorKind::Failed`] if the response's status isn't 200 or its content type isn't
 //! `text/event-stream`. The host doesn't connect again: to resume, call [`event_stream`] again
-//! with a `last-event-id` header holding the last event's id. Event streams count against the
-//! limits of connections, and a node may hold 8 of the two together.
+//! with a `last-event-id` header holding the last event's id. Each event's id is the last one
+//! the server set, or else the `last-event-id` the stream sent, so it's always the place to
+//! resume from. Event streams count against the limits of connections, and a node may hold 8
+//! of the two together.
+//!
+//! A node that connects again at once after every failure can spin: a 401 fails each new
+//! stream as soon as it opens. Connect again after [`SocketEvent::Closed`], and after a failure
+//! only once some time has passed.
 //!
 //! A node that follows a stream of quotes:
 //!
@@ -141,6 +152,7 @@
 //!
 //! struct Quotes {
 //!     feed: Option<net::EventStream>,
+//!     /// The id of the last event read, to resume from.
 //!     last_id: String,
 //! }
 //!
@@ -162,16 +174,27 @@
 //!         let Some(feed) = self.feed.as_mut() else {
 //!             return quotes;
 //!         };
+//!         let mut closed = false;
 //!         while let Some(event) = feed.next_event() {
-//!             if let Ok(SocketEvent::ServerEvent { event, data, id }) = event {
-//!                 if event == "quote" {
-//!                     quotes.push(data);
+//!             match event {
+//!                 Ok(SocketEvent::ServerEvent { event, data, id }) => {
+//!                     if event == "quote" {
+//!                         quotes.push(data);
+//!                     }
+//!                     self.last_id = id;
 //!                 }
-//!                 self.last_id = id;
+//!                 Ok(SocketEvent::Closed { .. }) => closed = true,
+//!                 Ok(SocketEvent::Opened { .. } | SocketEvent::Text(_) | SocketEvent::Binary(_))
+//!                 | Err(_) => {}
 //!             }
 //!         }
-//!         if feed.has_ended() {
-//!             *self = Self::follow(core::mem::take(&mut self.last_id));
+//!         if closed {
+//!             // The server ended the response, so resume after the last event read.
+//!             let last_id = core::mem::take(&mut self.last_id);
+//!             *self = Self::follow(last_id);
+//!         } else if feed.has_ended() {
+//!             // It failed: stay down rather than retry at once.
+//!             self.feed = None;
 //!         }
 //!         quotes
 //!     }
@@ -260,11 +283,9 @@ pub struct Connection {
     events: Events,
 }
 
-/// A stream of server-sent events the plugin follows with [`event_stream`]. Keep it in the node
-/// and read its events with [`next_event`](Self::next_event) in each update. The host wakes the
-/// node when events arrive.
-///
-/// Dropping it closes the stream, and the events still on their way are thrown away.
+/// A stream of server-sent events the plugin follows with [`event_stream`]. It works as a
+/// [`Connection`] does, without sends: keep it in the node, read its events in each update, and
+/// drop it to close the stream.
 #[must_use = "the stream's events arrive through it, and dropping it closes it"]
 pub struct EventStream {
     events: Events,

@@ -68,7 +68,7 @@ fn an_event_stream_answers_pending_and_its_events_reach_the_node() {
 }
 
 #[test]
-fn an_event_stream_is_checked_like_a_get() {
+fn the_services_refuse_an_event_stream_as_they_refuse_a_get() {
     let backend = canned();
     let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     assert_eq!(

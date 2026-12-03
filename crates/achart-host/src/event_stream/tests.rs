@@ -56,8 +56,10 @@ fn failed(kind: ErrorKind, message: &str) -> CallResult {
 
 /// The events of event stream call 0, and the link they reach.
 fn server_events() -> (ServerEvents, NodeLink) {
+    let grants = grants(&["stream.example.com"]);
+    let request = check_event_stream(&grants, "https://stream.example.com/", &[]).unwrap();
     let link = NodeLink::default();
-    let events = ServerEvents::new(0, link.inbox().clone());
+    let events = ServerEvents::new(0, link.inbox().clone(), &request);
     (events, link)
 }
 
@@ -202,6 +204,11 @@ fn lines_end_in_cr_lf_or_crlf_even_across_pieces() {
         [event("message", "a", "")],
         "the LF after a CR in the last piece belongs to its line"
     );
+    assert_eq!(
+        parse(&[b"data: a\r", b"", b"\ndata: b\n\n"]),
+        [event("message", "a\nb", "")],
+        "even with empty bytes between them, so the LF ends no event"
+    );
 }
 
 #[test]
@@ -225,14 +232,33 @@ fn bytes_that_arent_utf8_become_replacement_characters() {
 #[test]
 fn an_unfinished_event_counts_its_bytes() {
     let mut parser = EventParser::default();
-    parser.feed(b"event: e\ndata: ab\nda");
+    parser.feed(b"id: 12\nevent: e\ndata: ab\nda");
     assert_eq!(
         parser.unfinished_bytes(),
-        1 + 3 + 2,
-        "the type, data and line"
+        2 + 1 + 3 + 2,
+        "the id, type, data and line"
     );
     parser.feed(b"ta: c\n\n");
-    assert_eq!(parser.unfinished_bytes(), 0);
+    assert_eq!(parser.unfinished_bytes(), 2, "the id lasts");
+}
+
+#[test]
+fn the_stream_resumes_from_the_requests_last_event_id() {
+    let grants = grants(&["stream.example.com"]);
+    let url = "https://stream.example.com/events";
+    let request = check_event_stream(&grants, url, &[("Last-Event-ID", "41")]).unwrap();
+    let link = NodeLink::default();
+    let mut events = ServerEvents::new(0, link.inbox().clone(), &request);
+    events.response(200, "text/event-stream").unwrap();
+    events.body(b"data: a\n\nid: 42\ndata: b\n\n").unwrap();
+    assert_eq!(
+        link.take_results(),
+        [
+            result(&opened()),
+            result(&event("message", "a", "41")),
+            result(&event("message", "b", "42")),
+        ]
+    );
 }
 
 #[test]
@@ -372,5 +398,19 @@ fn a_failure_or_a_drop_ends_the_stream() {
                 "the app dropped the connection without ending it"
             ),
         ]
+    );
+}
+
+#[test]
+fn an_end_before_the_response_fails_the_stream() {
+    let (events, link) = server_events();
+    events.ended();
+    assert_eq!(
+        link.take_results(),
+        [failed(
+            ErrorKind::Failed,
+            "the response ended before the app reported it"
+        )],
+        "not a clean Closed on a stream that never opened"
     );
 }

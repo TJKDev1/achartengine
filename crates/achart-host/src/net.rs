@@ -75,8 +75,9 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// header of [`EVENT_STREAM_TYPE`](crate::EVENT_STREAM_TYPE), and reports the response's status
 /// and content type. It then passes on the body's bytes as they come, after undoing any
 /// transfer or content encoding, and the host parses them into events. A browser backend uses
-/// `fetch` with a streamed body, since `EventSource` can't send headers. The rules for requests
-/// hold, except that the backend reads the body for as long as the stream lasts, with no limit
+/// `fetch` with a streamed body, since `EventSource` can't send headers.
+///
+/// The rules for requests hold, except that the backend reads the body for as long as the stream lasts, with no limit
 /// on its length, and closes the connection once a report returns
 /// [`StreamEnded`](crate::StreamEnded) or [`close`](Self::close) names it.
 ///
@@ -105,8 +106,8 @@ pub trait NetBackend {
         events: ServerEvents,
     ) -> SocketId;
 
-    /// Closes connection or event stream `socket`, a WebSocket with code 1000, because the
-    /// plugin closed it or its node went away. Report nothing more on it.
+    /// Closes connection or event stream `socket`, because the plugin closed it or its node
+    /// went away. A WebSocket closes with code 1000. Report nothing more on it.
     fn close(&mut self, socket: SocketId);
 }
 
@@ -468,7 +469,8 @@ impl NetBackend for CannedNet {
     }
 
     fn close(&mut self, socket: SocketId) {
-        // The host has ended the stream, so dropping its events reports nothing.
+        // Connections and event streams share ids, so at most one of these finds `socket`. The
+        // host has ended its stream, so dropping its events reports nothing.
         if let Some(canned) = self.sockets.iter_mut().find(|canned| canned.id == socket) {
             canned.closed = true;
             canned.events = None;

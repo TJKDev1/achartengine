@@ -6,7 +6,7 @@ use achart_abi::{ErrorKind, HostError, HttpMethod, SocketEvent};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::{fmt, mem};
+use core::mem;
 
 use crate::link::Inbox;
 use crate::net::{check_request, malformed};
@@ -27,7 +27,7 @@ pub const EVENT_STREAM_TYPE: &str = "text/event-stream";
 /// [`response`](Self::response) and [`body`](Self::body) return [`StreamEnded`] once the host
 /// has ended the stream: the plugin closed it, its node was removed, it fell behind (see
 /// [`MAX_UNREAD_SOCKET_BYTES`]), or the response wasn't an event stream. Close the connection
-/// then, and drop this.
+/// then, and drop the `ServerEvents`.
 ///
 /// Dropping it before the stream ended fails the stream with [`ErrorKind::Failed`], so a
 /// plugin never waits on a stream the app forgot.
@@ -40,12 +40,26 @@ pub struct ServerEvents {
 }
 
 impl ServerEvents {
-    /// The events of event stream call `id`, which `inbox` expects from now on.
-    pub(crate) fn new(id: u64, inbox: Inbox) -> Self {
+    /// The events of event stream call `id`, which sends `request` and which `inbox` expects
+    /// from now on.
+    ///
+    /// The stream's last id starts as the request's `last-event-id` header, as `EventSource`'s
+    /// does when it reconnects, so a plugin that resumes keeps its place until the server sets
+    /// a new id.
+    pub(crate) fn new(id: u64, inbox: Inbox, request: &HttpRequest) -> Self {
+        let last_id = request
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("last-event-id"))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
         Self {
             events: SocketEvents::new(id, inbox, Vec::new()),
             responded: false,
-            parser: EventParser::default(),
+            parser: EventParser {
+                last_id,
+                ..EventParser::default()
+            },
         }
     }
 
@@ -58,49 +72,68 @@ impl ServerEvents {
     /// [`StreamEnded`] if the host has ended the stream, or this ended it.
     pub fn response(&mut self, status: u16, content_type: &str) -> Result<(), StreamEnded> {
         if self.responded {
-            return self.fail_now("the app reported the response twice");
+            return self.fail_with(
+                ErrorKind::Failed,
+                "the app reported the response twice".into(),
+            );
         }
         self.responded = true;
         if status != 200 {
-            return self.fail_now(&alloc::format!("the server answered with status {status}"));
+            return self.fail_with(
+                ErrorKind::Failed,
+                alloc::format!("the server answered with status {status}"),
+            );
         }
         let media_type = content_type.split(';').next().unwrap_or_default().trim();
         if !media_type.eq_ignore_ascii_case(EVENT_STREAM_TYPE) {
-            return self.fail_now(&alloc::format!(
-                "the server sent {content_type:?}, not {EVENT_STREAM_TYPE}"
-            ));
+            return self.fail_with(
+                ErrorKind::Failed,
+                alloc::format!("the server sent {content_type:?}, not {EVENT_STREAM_TYPE}"),
+            );
         }
         self.events.opened("")
     }
 
-    /// Reports the next bytes of the response's body. The host passes on each event they end.
+    /// Reports the next bytes of the response's body. The host passes on each event the bytes
+    /// complete.
     ///
     /// # Errors
     ///
     /// [`StreamEnded`] if the host has ended the stream, or this ended it.
     pub fn body(&mut self, bytes: &[u8]) -> Result<(), StreamEnded> {
         if !self.responded {
-            return self.fail_now("the app reported the body before the response");
+            return self.fail_with(
+                ErrorKind::Failed,
+                "the app reported the body before the response".into(),
+            );
         }
         for event in self.parser.feed(bytes) {
             self.events.report(Ok(event))?;
         }
         if self.parser.unfinished_bytes() > MAX_UNREAD_SOCKET_BYTES {
-            return self.events.report(Err(HostError {
-                kind: ErrorKind::TooLarge,
-                message: alloc::format!(
+            return self.fail_with(
+                ErrorKind::TooLarge,
+                alloc::format!(
                     "the server sent more than {MAX_UNREAD_SOCKET_BYTES} bytes without ending \
                      an event"
                 ),
-            }));
+            );
         }
         Ok(())
     }
 
     /// Ends the stream: the server ended the response. An event the body left unfinished is
-    /// dropped.
-    pub fn ended(self) {
-        self.events.closed(1000, "");
+    /// dropped. Before a [`response`](Self::response), this fails the stream, since the plugin
+    /// would otherwise read a clean end of a stream that never opened.
+    pub fn ended(mut self) {
+        if self.responded {
+            self.events.closed(1000, "");
+        } else {
+            let _ended = self.fail_with(
+                ErrorKind::Failed,
+                "the response ended before the app reported it".into(),
+            );
+        }
     }
 
     /// Ends the stream with `error`: the request couldn't be sent, or the response broke off.
@@ -109,18 +142,14 @@ impl ServerEvents {
         self.events.fail(error);
     }
 
-    /// Fails the stream with [`ErrorKind::Failed`] and `message`.
-    fn fail_now(&mut self, message: &str) -> Result<(), StreamEnded> {
-        self.events.report(Err(HostError {
-            kind: ErrorKind::Failed,
-            message: message.into(),
-        }))
+    /// Fails the stream with an error of `kind` and `message`.
+    fn fail_with(&mut self, kind: ErrorKind, message: String) -> Result<(), StreamEnded> {
+        self.events.report(Err(HostError { kind, message }))
     }
 }
 
-/// The request an event stream call asks for, if `grants` allow it and it passes the checks of
-/// a `GET` that [`HostServices`](crate::HostServices) lists, or why the host refuses it. It
-/// doesn't check the read licence, which the services hold.
+/// The checked `GET` for an event stream call, or why the host refuses it. The read licence is
+/// left to [`HostServices`](crate::HostServices), which holds it.
 pub(crate) fn check_event_stream(
     grants: &Grants,
     url: &str,
@@ -139,7 +168,7 @@ pub(crate) fn check_event_stream(
 }
 
 /// Parses an event stream's body into events, as the HTML standard's event-stream format says.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct EventParser {
     /// The bytes of the line that hasn't ended.
     line: Vec<u8>,
@@ -151,17 +180,8 @@ struct EventParser {
     event: String,
     /// The data of the event that hasn't ended, each line followed by a line feed.
     data: String,
-    /// The last id the stream set.
+    /// The last id the stream set, or the one the request resumed from.
     last_id: String,
-}
-
-impl fmt::Debug for EventParser {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EventParser")
-            .field("unfinished_bytes", &self.unfinished_bytes())
-            .field("last_id", &self.last_id)
-            .finish_non_exhaustive()
-    }
 }
 
 impl EventParser {
@@ -169,19 +189,23 @@ impl EventParser {
     fn feed(&mut self, bytes: &[u8]) -> Vec<SocketEvent> {
         let mut events = Vec::new();
         let mut rest = bytes;
-        if mem::take(&mut self.after_cr) {
+        // Empty bytes leave the flag for the next bytes that come.
+        if !rest.is_empty() && mem::take(&mut self.after_cr) {
             rest = rest.strip_prefix(b"\n").unwrap_or(rest);
         }
         while let Some(end) = rest.iter().position(|&b| b == b'\r' || b == b'\n') {
             let (line, ending) = rest.split_at(end);
             self.line.extend_from_slice(line);
             rest = match ending {
+                // A CR at the end of the bytes: a LF that opens the next bytes belongs to it.
                 [b'\r'] => {
                     self.after_cr = true;
                     &[]
                 }
-                // CRLF ends a line, as do CR and LF alone.
-                [b'\r', b'\n', tail @ ..] | [_, tail @ ..] | tail @ [] => tail,
+                // CRLF is one line ending, and so are CR and LF alone.
+                [b'\r', b'\n', tail @ ..] | [_, tail @ ..] => tail,
+                // `position` found a CR or LF, so `ending` holds at least that.
+                [] => &[],
             };
             events.extend(self.end_line());
         }
@@ -189,9 +213,10 @@ impl EventParser {
         events
     }
 
-    /// The bytes the parser holds of the event that hasn't ended.
+    /// The bytes the parser holds of the event that hasn't ended, counting its id, as
+    /// [`SocketEvent::message_bytes`] does once the event ends.
     fn unfinished_bytes(&self) -> usize {
-        self.line.len() + self.event.len() + self.data.len()
+        self.line.len() + self.event.len() + self.data.len() + self.last_id.len()
     }
 
     /// Handles the line that just ended, and returns the event it ends, if any.
@@ -218,7 +243,8 @@ impl EventParser {
                 self.data.push('\n');
             }
             "id" if !value.contains('\0') => value.clone_into(&mut self.last_id),
-            // A comment's field is "", and the plugin reconnects, so it has no use for `retry`.
+            // A comment's field is "", and unknown fields are ignored. So is `retry`, since the
+            // plugin chooses when to connect again.
             _ => {}
         }
         None

@@ -83,7 +83,8 @@ pub(crate) fn read_message<'a>(reader: &mut Reader<'a>) -> Result<SocketMessage<
 /// connection couldn't open, broke, or fell behind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SocketEvent {
-    /// The connection opened, and the plugin may send on it.
+    /// The connection opened, and the plugin may send on it. An event stream opens when its
+    /// response comes, and takes no sends.
     Opened {
         /// The subprotocol the server chose from those the plugin offered, or `""` for none.
         protocol: String,
@@ -107,8 +108,8 @@ pub enum SocketEvent {
         event: String,
         /// The event's data: its `data` lines, joined with line feeds.
         data: String,
-        /// The last id the stream set, `""` if none. Send it as `Last-Event-ID` to resume
-        /// after connecting again.
+        /// The last id the stream set, or else the `last-event-id` the request sent, `""` if
+        /// neither. Send it as `last-event-id` to resume after connecting again.
         id: String,
     },
 }

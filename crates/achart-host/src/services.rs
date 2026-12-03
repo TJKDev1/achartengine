@@ -90,7 +90,7 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 ///
 /// The services refuse an event stream ([`HostRequest::EventStream`]) for the same reasons as a
 /// `GET` request, and if it sets the `accept` header, which the backend sets to
-/// `text/event-stream` (Malformed) (ADR 0025).
+/// `text/event-stream` (Malformed). See ADR 0025.
 ///
 /// A node may hold [`MAX_SOCKETS_PER_NODE`] connections and event streams open, counted
 /// together, and a connect or event stream past that is refused (Too large).
@@ -111,8 +111,9 @@ pub struct HostServices {
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
     /// The connections and event streams the plugin opened and hasn't closed, by the id of
-    /// their call. One whose stream has ended stays until the node has taken its last events,
-    /// so a send before then is refused as Failed, and after it as Malformed.
+    /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
+    /// One whose stream has ended stays until the node has taken its last events, so a send
+    /// before then is refused as Failed, and after it as Malformed.
     sockets: BTreeMap<u64, Opened>,
     /// The id of the next pending call.
     next_id: u64,
@@ -123,8 +124,16 @@ pub struct HostServices {
 struct Opened {
     /// The number the backend gave it.
     socket: SocketId,
-    /// Whether it's a WebSocket, which takes sends, rather than an event stream.
-    takes_sends: bool,
+    kind: SocketKind,
+}
+
+/// What a plugin opened, which decides whether it takes sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SocketKind {
+    /// A WebSocket connection, which takes sends.
+    WebSocket,
+    /// A stream of server-sent events, which takes none.
+    EventStream,
 }
 
 /// A backend the app gave the services, and the plugin's id in it.
@@ -391,7 +400,7 @@ impl HostServices {
     /// answers Pending.
     fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
         let offered = request.protocols.clone();
-        self.open(true, |backend, plugin, id, inbox| {
+        self.open(SocketKind::WebSocket, |backend, plugin, id, inbox| {
             backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
         })
     }
@@ -411,8 +420,9 @@ impl HostServices {
     /// Hands the backend an event stream
     /// [`check_event_stream`](Self::check_event_stream) allowed, and answers Pending.
     fn start_event_stream(&mut self, request: HttpRequest) -> HostResponse {
-        self.open(false, |backend, plugin, id, inbox| {
-            backend.open_event_stream(plugin, request, ServerEvents::new(id, inbox))
+        self.open(SocketKind::EventStream, |backend, plugin, id, inbox| {
+            let events = ServerEvents::new(id, inbox, &request);
+            backend.open_event_stream(plugin, request, events)
         })
     }
 
@@ -421,7 +431,7 @@ impl HostServices {
     /// may. Answers Pending.
     fn open(
         &mut self,
-        takes_sends: bool,
+        kind: SocketKind,
         open: impl FnOnce(&mut dyn NetBackend, &str, u64, Inbox) -> SocketId,
     ) -> HostResponse {
         self.forget_finished_sockets();
@@ -439,13 +449,7 @@ impl HostServices {
         match self.net_backend(|backend, plugin| open(backend, plugin, id, inbox)) {
             Ok(socket) => {
                 self.next_id += 1;
-                self.sockets.insert(
-                    id,
-                    Opened {
-                        socket,
-                        takes_sends,
-                    },
-                );
+                self.sockets.insert(id, Opened { socket, kind });
                 HostResponse::Pending { id }
             }
             Err(refusal) => HostResponse::Error(refusal),
@@ -464,7 +468,7 @@ impl HostServices {
         let Some(&opened) = self.sockets.get(&id) else {
             return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
         };
-        if !opened.takes_sends {
+        if opened.kind == SocketKind::EventStream {
             return refusal(
                 ErrorKind::Malformed,
                 format!("{id} is an event stream, which takes no messages"),
