@@ -106,16 +106,16 @@ impl Inbox {
 /// A [`PluginNode`](crate::PluginNode) sets it to the update's
 /// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
 /// handles the Update request, and clears it after. It stays empty during an update whose
-/// context doesn't know the rules. The graph is busy during the update, so this is how a host
-/// call made then, such as a sink's write (#152), learns what the plugin may do with the rows
-/// it holds.
+/// context doesn't know the rules. During Init it allows everything, since the plugin has read
+/// nothing yet. The graph is busy during the update, so this is how a host call made then,
+/// such as an HTTP request (ADR 0022) or a sink's write (#152), learns what the plugin may do
+/// with the rows it holds.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ReadLicence(Rc<Cell<Option<Licence>>>);
 
 impl ReadLicence {
-    /// The rules of the update running now. `None` outside an update, such as during Init, so a
-    /// check should refuse on `None`. Only tests read it until a sink's write does (#152).
-    #[cfg(test)]
+    /// The rules of the request running now. `None` outside Init and Update, or during an
+    /// update whose context doesn't know them, so a check should refuse on `None`.
     pub(crate) fn get(&self) -> Option<Licence> {
         self.0.get()
     }

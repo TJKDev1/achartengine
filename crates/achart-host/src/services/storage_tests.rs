@@ -382,7 +382,7 @@ fn the_services_show_the_plugin_they_store_for() {
     let services = HostServices::new(Logs::new(), Grants::default()).with_storage(PLUGIN, memory());
     let shown = alloc::format!("{services:?}");
     assert!(
-        shown.contains(r#"storage: Some(Storage { plugin: "test.cache", .. })"#),
+        shown.contains(r#"storage: Some(Backend { plugin: "test.cache", .. })"#),
         "{shown}"
     );
 }

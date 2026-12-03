@@ -231,6 +231,11 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Forget
 pub achart_abi::HostRequest::Forget::id: u64
+pub achart_abi::HostRequest::Http
+pub achart_abi::HostRequest::Http::body: &'a [u8]
+pub achart_abi::HostRequest::Http::headers: alloc::vec::Vec<(&'a str, &'a str)>
+pub achart_abi::HostRequest::Http::method: achart_abi::HttpMethod
+pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
@@ -252,7 +257,6 @@ impl<'a> core::cmp::PartialEq for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::eq(&self, &Self) -> bool
 impl<'a> core::fmt::Debug for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for achart_abi::HostRequest<'a>
 impl<'a> core::marker::StructuralPartialEq for achart_abi::HostRequest<'a>
 impl<'a> core::marker::Forget for achart_abi::HostRequest<'a>
 impl<'a> core::marker::Freeze for achart_abi::HostRequest<'a>
@@ -288,6 +292,36 @@ impl core::marker::Unpin for achart_abi::HostResponse
 impl core::marker::UnsafeUnpin for achart_abi::HostResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::HostResponse
+pub enum achart_abi::HttpMethod
+pub achart_abi::HttpMethod::Delete
+pub achart_abi::HttpMethod::Get
+pub achart_abi::HttpMethod::Head
+pub achart_abi::HttpMethod::Patch
+pub achart_abi::HttpMethod::Post
+pub achart_abi::HttpMethod::Put
+impl achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::name(self) -> &'static str
+pub fn achart_abi::HttpMethod::takes_body(self) -> bool
+impl core::clone::Clone for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HttpMethod
+impl core::cmp::PartialEq for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::HttpMethod
+impl core::marker::StructuralPartialEq for achart_abi::HttpMethod
+impl core::marker::Forget for achart_abi::HttpMethod
+impl core::marker::Freeze for achart_abi::HttpMethod
+impl core::marker::Move for achart_abi::HttpMethod
+impl core::marker::Send for achart_abi::HttpMethod
+impl core::marker::Sync for achart_abi::HttpMethod
+impl core::marker::Unpin for achart_abi::HttpMethod
+impl core::marker::UnsafeUnpin for achart_abi::HttpMethod
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HttpMethod
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HttpMethod
 pub enum achart_abi::LogLevel
 pub achart_abi::LogLevel::Debug
 pub achart_abi::LogLevel::Error
@@ -469,6 +503,32 @@ impl core::marker::Unpin for achart_abi::HostError
 impl core::marker::UnsafeUnpin for achart_abi::HostError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::HostError
+pub struct achart_abi::HttpResponse
+pub achart_abi::HttpResponse::body: alloc::vec::Vec<u8>
+pub achart_abi::HttpResponse::headers: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub achart_abi::HttpResponse::status: u16
+impl achart_abi::CallValue for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HttpResponse
+impl core::cmp::PartialEq for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::default() -> Self
+impl core::fmt::Debug for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::HttpResponse
+impl core::marker::Forget for achart_abi::HttpResponse
+impl core::marker::Freeze for achart_abi::HttpResponse
+impl core::marker::Move for achart_abi::HttpResponse
+impl core::marker::Send for achart_abi::HttpResponse
+impl core::marker::Sync for achart_abi::HttpResponse
+impl core::marker::Unpin for achart_abi::HttpResponse
+impl core::marker::UnsafeUnpin for achart_abi::HttpResponse
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HttpResponse
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HttpResponse
 pub struct achart_abi::Manifest
 pub achart_abi::Manifest::id: alloc::string::String
 pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
@@ -574,6 +634,9 @@ pub fn achart_abi::CallValue::encode(&self) -> core::result::Result<alloc::vec::
 impl achart_abi::CallValue for ()
 pub fn ()::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn ()::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

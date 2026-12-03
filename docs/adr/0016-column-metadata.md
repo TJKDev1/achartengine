@@ -65,7 +65,9 @@ that update's rows already added. A `PluginNode` shares a `ReadLicence` with its
 then can read it. Outside an update the `ReadLicence` is empty, and a check
 refuses. A context built outside a graph has no record unless its caller gives one, so it
 leaves the `ReadLicence` empty too. Since [ADR 0021](0021-storage-host-calls.md) the
-`ReadLicence` is part of the `NodeLink` the node and its services share.
+`ReadLicence` is part of the `NodeLink` the node and its services share. Since
+[ADR 0022](0022-http-host-calls.md) it allows everything while the plugin handles Init, when it
+has read no rows, and the host refuses a network request while it forbids redistribution.
 
 The record covers what reaches a node through its inputs. Rows a plugin brings in through
 `storage`, `read-graph` or the bus aren't counted; approving those permissions covers them

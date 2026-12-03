@@ -1,7 +1,7 @@
 //! Runs a compute plugin as a node of the graph.
 
 use achart_abi::{Response, encode_init, encode_update};
-use achart_core::{Change, Context, Input, Node, NodeError, Schema};
+use achart_core::{Change, Context, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -26,7 +26,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices).
 /// While the plugin handles an Update, the node lends
 /// the services the update's [`Context::read_licence`] through it, so the host calls the plugin
-/// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
+/// makes then can check it (ADR 0016). While it handles Init, the node lends a licence that
+/// allows everything, since the plugin hasn't read any rows yet, so a source can send a request
+/// when it's built (ADR 0022). Each Update carries the results of the plugin's pending
 /// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
 /// if the link says so.
 ///
@@ -60,7 +62,11 @@ impl<P: Plugin> PluginNode<P> {
         link: NodeLink,
     ) -> Result<Self, NodeError> {
         let request = encode_init(settings).map_err(|error| node_error(&error))?;
-        match exchange(&mut plugin, fuel, &request)? {
+        let read_licence = link.read_licence();
+        read_licence.set(Some(Licence::default()));
+        let response = exchange(&mut plugin, fuel, &request);
+        read_licence.set(None);
+        match response? {
             Response::Ports { inputs, outputs } => Ok(Self {
                 plugin,
                 fuel,

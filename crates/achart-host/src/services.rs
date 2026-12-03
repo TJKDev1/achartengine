@@ -1,7 +1,8 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
 use achart_abi::manifest::Permission;
-use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel};
+use achart_core::LicenceRule;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::rc::Rc;
@@ -12,9 +13,10 @@ use core::fmt;
 
 use crate::link::Inbox;
 use crate::memory::check_inside_memory;
+use crate::net::{HttpUrl, check_header};
 use crate::{
-    Completion, Grants, HostCall, MAX_STORAGE_KEY_BYTES, NodeLink, Plugin, PluginError, Region,
-    StorageBackend, StorageCall, copy_in, copy_out,
+    Completion, Grants, HostCall, HttpRequest, MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin,
+    PluginError, Region, Scheme, StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -42,25 +44,49 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
 /// these services number from 0, and its result reaches the node through the [`NodeLink`],
 /// unless the plugin forgets the call first.
+///
+/// # HTTP requests
+///
+/// The services refuse an HTTP request ([`HostRequest::Http`]) before it reaches the
+/// [`NetBackend`] if:
+///
+/// - the plugin's `net` grant doesn't name the URL's host, as `api.example.com` for the
+///   scheme's default port or `api.example.com:8443` for another (Denied). Names are compared
+///   in lower case, so a manifest should list them so.
+/// - the URL is `http`, to anywhere but `localhost`, `127.0.0.1` or `[::1]` (Denied).
+/// - the URL isn't `https://` or `http://`, a host and an optional port, path and query, in
+///   the characters RFC 3986 allows. It may not hold a user name, a fragment (`#`), a `%` that
+///   doesn't start an escape, or a host other than letters, digits, `-` and `.` or an IPv6
+///   address in brackets (Malformed). URL parsers read such URLs in different ways, which
+///   would let a backend reach a host the check didn't see.
+/// - a header's name isn't an HTTP token, its value holds a control character other than tab,
+///   or it's one the backend sets itself, such as `host` ([`RESERVED_HEADERS`]) (Malformed).
+/// - a `GET` or `HEAD` has a body (Malformed).
+/// - the node has read rows whose licence forbids redistributing them, or the services can't
+///   tell what it has read because the call came outside Init and Update (Denied). Any part of
+///   a request, the URL included, can carry the rows out of the app (ADR 0016, ADR 0022).
+///
+/// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
     grants: Grants,
     link: NodeLink,
-    storage: Option<Storage>,
+    storage: Option<Backend<dyn StorageBackend>>,
+    net: Option<Backend<dyn NetBackend>>,
     /// The id of the next pending call.
     next_id: u64,
 }
 
-/// The backend that holds a plugin's store, and the plugin's id in it.
-struct Storage {
-    backend: Rc<RefCell<dyn StorageBackend>>,
+/// A backend the app gave the services, and the plugin's id in it.
+struct Backend<B: ?Sized> {
+    backend: Rc<RefCell<B>>,
     plugin: String,
 }
 
-impl fmt::Debug for Storage {
+impl<B: ?Sized> fmt::Debug for Backend<B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Storage")
+        f.debug_struct("Backend")
             .field("plugin", &self.plugin)
             .finish_non_exhaustive()
     }
@@ -70,8 +96,9 @@ impl HostServices {
     /// Services that write the plugin's log lines to `logs` and allow the calls `grants`
     /// allows. Keep a clone of `logs` to read them.
     ///
-    /// They have no storage until [`with_storage`](Self::with_storage) gives them some, and
-    /// fail storage calls with [`ErrorKind::Failed`] until then.
+    /// They have no storage until [`with_storage`](Self::with_storage) gives them some, and no
+    /// network until [`with_net`](Self::with_net) does, and fail those calls with
+    /// [`ErrorKind::Failed`] until then.
     #[must_use]
     pub fn new(logs: Logs, grants: Grants) -> Self {
         // Every permission reaches outside the graph, so a replay can't run a plugin that has
@@ -82,6 +109,7 @@ impl HostServices {
             grants,
             link: NodeLink::new(journaled),
             storage: None,
+            net: None,
             next_id: 0,
         }
     }
@@ -91,7 +119,20 @@ impl HostServices {
     #[must_use]
     pub fn with_storage(self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
         Self {
-            storage: Some(Storage {
+            storage: Some(Backend {
+                backend,
+                plugin: plugin.into(),
+            }),
+            ..self
+        }
+    }
+
+    /// The same services, sending the plugin's HTTP requests through `backend` under the
+    /// plugin's id, `plugin`. One backend can send every plugin's.
+    #[must_use]
+    pub fn with_net(self, plugin: &str, backend: Rc<RefCell<dyn NetBackend>>) -> Self {
+        Self {
+            net: Some(Backend {
                 backend,
                 plugin: plugin.into(),
             }),
@@ -179,6 +220,17 @@ impl HostServices {
                     done: Completion::new(id, inbox),
                 })
             }
+            Ok(HostRequest::Http {
+                method,
+                url,
+                headers,
+                body,
+            }) => match check_http(&self.grants, method, url, &headers, body)
+                .and_then(|request| self.check_redistribution().map(|()| request))
+            {
+                Ok(request) => self.start_http(request),
+                Err(refusal) => HostResponse::Error(refusal),
+            },
             Err(error) => HostResponse::Error(error),
         })
     }
@@ -215,6 +267,94 @@ impl HostServices {
         backend.start(&storage.plugin, build_call(id, self.link.inbox().clone()));
         HostResponse::Pending { id }
     }
+
+    /// Checks that the node may send what it has read outside the app.
+    fn check_redistribution(&self) -> Result<(), HostError> {
+        let message = match self.link.read_licence().get() {
+            Some(licence) => match licence.redistribute {
+                LicenceRule::Allowed => return Ok(()),
+                LicenceRule::Forbidden => {
+                    "the node has read rows whose licence forbids sending them outside the app"
+                }
+            },
+            None => "the host can't tell what the node has read outside Init and Update",
+        };
+        Err(HostError {
+            kind: ErrorKind::Denied,
+            message: message.into(),
+        })
+    }
+
+    /// Hands the backend a request [`check_http`] allowed, and answers Pending.
+    fn start_http(&mut self, request: HttpRequest) -> HostResponse {
+        let Some(net) = &self.net else {
+            return refuse(ErrorKind::Failed, "the app gives plugins no network".into());
+        };
+        let Ok(mut backend) = net.backend.try_borrow_mut() else {
+            return refuse(
+                ErrorKind::Failed,
+                "the app is using the network backend".into(),
+            );
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        backend.request(
+            &net.plugin,
+            request,
+            Completion::new(id, self.link.inbox().clone()),
+        );
+        HostResponse::Pending { id }
+    }
+}
+
+/// The request a plugin's HTTP call asks for, if `grants` allow it and its parts are valid (see
+/// [`HostServices`]), or why the host refuses it.
+fn check_http(
+    grants: &Grants,
+    method: HttpMethod,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<HttpRequest, HostError> {
+    let malformed = |message| HostError {
+        kind: ErrorKind::Malformed,
+        message,
+    };
+    let denied = |message| HostError {
+        kind: ErrorKind::Denied,
+        message,
+    };
+    let url = HttpUrl::parse(url).map_err(malformed)?;
+    if url.scheme() == Scheme::Http && !url.is_localhost() {
+        return Err(denied(format!(
+            "plain http may only reach localhost, not {}; use https",
+            url.host()
+        )));
+    }
+    let host = url.grant_name();
+    if !grants.allows(&Permission::Net(alloc::vec![host.clone()])) {
+        return Err(denied(format!(
+            "the plugin wasn't granted the net permission for {host}"
+        )));
+    }
+    for (name, value) in headers {
+        check_header(name, value).map_err(malformed)?;
+    }
+    if !body.is_empty() && !method.takes_body() {
+        return Err(malformed(format!(
+            "a {} request can't have a body",
+            method.name()
+        )));
+    }
+    Ok(HttpRequest {
+        method,
+        url,
+        headers: headers
+            .iter()
+            .map(|&(name, value)| (name.into(), value.into()))
+            .collect(),
+        body: body.into(),
+    })
 }
 
 /// Copies the request in `request` out of plugin memory, or says why the host refuses it.
@@ -374,3 +514,6 @@ mod tests;
 
 #[cfg(test)]
 mod storage_tests;
+
+#[cfg(test)]
+mod net_tests;

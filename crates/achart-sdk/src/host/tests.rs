@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 
 use achart_abi::{CallResult, CallValue};
 
-use super::{ErrorKind, HostError, Token, results, storage};
+use super::{ErrorKind, HostError, HttpMethod, Token, net, results, storage};
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
 /// its own thread, so each has its own results.
@@ -113,6 +113,22 @@ fn natively_storage_calls_fail() {
     assert_eq!(storage::set("a", &[1]).unwrap_err(), no_host);
     assert_eq!(storage::delete("a").unwrap_err(), no_host);
     assert_eq!(storage::keys().unwrap_err(), no_host);
+}
+
+#[test]
+fn natively_net_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(net::get("https://example.com/").unwrap_err(), no_host);
+    assert_eq!(
+        net::request(
+            HttpMethod::Post,
+            "https://example.com/",
+            &[("a", "b")],
+            b"x"
+        )
+        .unwrap_err(),
+        no_host
+    );
 }
 
 #[test]

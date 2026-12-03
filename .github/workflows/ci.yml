@@ -86,7 +86,7 @@ jobs:
       # wasm32v1-none ships no `std`, so this fails if a crate or a dependency pulls it in (ADR 0002).
       - run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-view -p achart-series --target wasm32v1-none --locked
       # The SDK's exports exist only on wasm32, so the native clippy job never sees them.
-      - run: cargo clippy -p achart-sdk -p achart-plugin-sma -p achart-plugin-ema -p achart-test-plugin-counter -p achart-test-plugin-logger -p achart-test-plugin-random-walk --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo clippy -p achart-sdk -p achart-plugin-sma -p achart-plugin-ema -p achart-test-plugin-counter -p achart-test-plugin-fetcher -p achart-test-plugin-logger -p achart-test-plugin-random-walk --target wasm32-unknown-unknown --locked -- -D warnings
       # Run their tests as WASM too (wasmtime is the runner, see .cargo/config.toml).
       - run: cargo test -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-view -p achart-series --target wasm32-wasip1 --locked
 
