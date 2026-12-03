@@ -103,8 +103,8 @@ pub struct HostServices {
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
     /// The connections the plugin opened and hasn't closed, by the id of their connect call.
-    /// One whose stream has ended stays until the node has taken its last events and the
-    /// plugin connects again, so a send before then is refused as Failed, not Malformed.
+    /// One whose stream has ended stays until the node has taken its last events, so a send
+    /// before then is refused as Failed, and after it as Malformed.
     sockets: BTreeMap<u64, SocketId>,
     /// The id of the next pending call.
     next_id: u64,
@@ -265,6 +265,7 @@ impl HostServices {
 
     /// Throws away call `id`'s results, closing its connection if it opened one.
     fn forget(&mut self, id: u64) -> HostResponse {
+        self.forget_finished_sockets();
         if self.sockets.contains_key(&id) {
             self.close(id);
             HostResponse::Done
@@ -371,9 +372,7 @@ impl HostServices {
     /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
     /// answers Pending.
     fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
-        let inbox = self.link.inbox().clone();
-        // A connection whose last events the node has taken is gone, so it doesn't count.
-        self.sockets.retain(|&id, _| inbox.knows_stream(id));
+        self.forget_finished_sockets();
         if self.sockets.len() >= MAX_SOCKETS_PER_NODE {
             return refuse(
                 ErrorKind::TooLarge,
@@ -383,6 +382,7 @@ impl HostServices {
             );
         }
         let id = self.next_id;
+        let inbox = self.link.inbox().clone();
         let offered = request.protocols.clone();
         match self.net_backend(|backend, plugin| {
             backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
@@ -398,6 +398,7 @@ impl HostServices {
 
     /// Sends `message` on connection `id`, or says why the host refuses to.
     fn send(&mut self, id: u64, message: SocketMessage<'_>) -> Result<(), HostError> {
+        self.forget_finished_sockets();
         let refusal = |kind, text| {
             Err(HostError {
                 kind,
@@ -417,6 +418,14 @@ impl HostServices {
             ),
             StreamState::Ended => refusal(ErrorKind::Failed, format!("connection {id} has ended")),
         }
+    }
+
+    /// Drops the connections whose last events the node has taken. The plugin has read their
+    /// end, so they no longer count against [`MAX_SOCKETS_PER_NODE`], and a send or forget on
+    /// one is refused as on an id that never connected.
+    fn forget_finished_sockets(&mut self) {
+        let inbox = self.link.inbox();
+        self.sockets.retain(|&id, _| inbox.knows_stream(id));
     }
 
     /// Stops connection `id`'s events, and closes its socket if its stream hadn't ended.

@@ -380,3 +380,20 @@ fn the_events_show_their_call_and_whether_they_ended() {
         r#"SocketEvents { id: 0, ended: true, offered: ["v1"] }"#
     );
 }
+
+#[test]
+fn a_nodes_connections_share_its_count_of_events() {
+    let link = NodeLink::default();
+    let mut first = SocketEvents::new(0, link.inbox().clone(), Vec::new());
+    let mut second = SocketEvents::new(1, link.inbox().clone(), Vec::new());
+    first.opened("").unwrap();
+    second.opened("").unwrap();
+    let half = MAX_UNREAD_SOCKET_EVENTS / 2;
+    report_texts(&mut first, half - 1, 0).unwrap();
+    report_texts(&mut second, half - 1, 0).unwrap();
+    assert_eq!(
+        report_texts(&mut second, 1, 0),
+        Err(StreamEnded),
+        "the two Opened events and the messages fill the count"
+    );
+}

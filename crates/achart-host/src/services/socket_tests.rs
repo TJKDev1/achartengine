@@ -143,9 +143,13 @@ fn a_send_reaches_the_backend_once_the_connection_opened() {
     let backend = canned();
     let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
     call(&mut plugin, &connect(URL));
+    let early = refused(ErrorKind::Malformed, "connection 0 hasn't opened yet");
+    assert_eq!(call(&mut plugin, &send_text(0, "early")), early);
+    link.take_results();
     assert_eq!(
         call(&mut plugin, &send_text(0, "early")),
-        refused(ErrorKind::Malformed, "connection 0 hasn't opened yet")
+        early,
+        "an update before Opened doesn't open it"
     );
     report_opened(&backend, 0);
     assert_eq!(
@@ -333,5 +337,27 @@ fn a_node_holds_at_most_a_few_connections() {
         call(&mut plugin, &send_text(0, "a")),
         refused(ErrorKind::Malformed, "no connection 0 is open"),
         "and it's gone"
+    );
+}
+
+#[test]
+fn a_connection_whose_end_the_node_read_is_gone() {
+    let backend = canned();
+    let (mut plugin, link) = plugin_sending_to(&["stream.example.com"], &backend);
+    call(&mut plugin, &connect(URL));
+    open(&backend, &link, 0);
+    let events = backend.borrow_mut().sockets()[0].events.take().unwrap();
+    events.closed(1000, "");
+    link.take_results();
+    assert_eq!(
+        call(&mut plugin, &send_text(0, "a")),
+        refused(ErrorKind::Malformed, "no connection 0 is open")
+    );
+    assert_eq!(
+        call(&mut plugin, &HostRequest::Forget { id: 0 }),
+        refused(
+            ErrorKind::Malformed,
+            "no host call 0 is waiting for its result"
+        )
     );
 }
