@@ -218,8 +218,9 @@
 //! host refuses the call with [`ErrorKind::Denied`] if the manifest's `secrets` list, as the
 //! user approved it, doesn't name a secret, if the call's host isn't one of the secret's, or if
 //! a use inserts a signing key or signs with a token. It refuses it with
-//! [`ErrorKind::Malformed`] if a use's place is one the call lacks, or a marker doesn't occur in
-//! the body exactly once, and with [`ErrorKind::Failed`] if the user hasn't set the secret.
+//! [`ErrorKind::Malformed`] if a use's place is one the call lacks, it sets a header twice, or
+//! a marker doesn't occur in the body exactly once, and with [`ErrorKind::Failed`] if the user
+//! hasn't set the secret. A token replaces its marker as it is, without escaping.
 //!
 //! A request to an exchange that wants the API key in a header and an HMAC-SHA256 of the query
 //! in hex as its last parameter:

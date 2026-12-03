@@ -315,4 +315,52 @@ fn services_without_secrets_fail_a_use() {
         HostServices::new(Logs::new(), grants()).with_secrets(secrets())
     );
     assert!(!shown.contains("tok-123"), "{shown}");
+    assert!(shown.contains("secrets: Some(Secrets)"), "{shown}");
+}
+
+#[test]
+fn a_failure_doesnt_show_the_secrets_in_its_call() {
+    let backend = canned();
+    let (mut plugin, link) = plugin(&backend);
+    let request = HostRequest::Http {
+        method: HttpMethod::Get,
+        url: "https://api.example.com/v1",
+        headers: Vec::new(),
+        body: &[],
+        secrets: vec![
+            insert("api-key", SecretPlace::Query("apikey")),
+            sign(JEFE_MESSAGE, SecretPlace::Header("x-sign")),
+        ],
+    };
+    // No response is set, so the canned backend fails the call quoting its URL.
+    assert_eq!(call(&mut plugin, &request), HostResponse::Pending { id: 0 });
+    let [result] = link.take_results().try_into().unwrap();
+    let error = result.outcome.unwrap_err();
+    assert_eq!(
+        error.message,
+        "no response is set for https://api.example.com/v1?apikey=<secret>"
+    );
+}
+
+#[test]
+fn a_connection_that_fails_after_a_send_hides_what_was_sent() {
+    let backend = canned();
+    let (mut plugin, link) = plugin(&backend);
+    open_socket(&mut plugin, &link, &backend, "wss://stream.example.com/ws");
+    let login = HostRequest::Send {
+        id: 0,
+        message: SocketMessage::Text("login $KEY"),
+        secrets: vec![insert("api-key", SecretPlace::Marker("$KEY"))],
+    };
+    assert_eq!(call(&mut plugin, &login), HostResponse::Done);
+    let events = backend.borrow_mut().sockets()[0].events.take().unwrap();
+    events.fail(achart_abi::HostError {
+        kind: ErrorKind::Failed,
+        message: "the server refused login tok-123".into(),
+    });
+    let [result] = link.take_results().try_into().unwrap();
+    assert_eq!(
+        result.outcome.unwrap_err().message,
+        "the server refused login <secret>"
+    );
 }

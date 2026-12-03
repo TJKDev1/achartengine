@@ -413,7 +413,7 @@ fn a_secret_goes_only_to_its_hosts() {
     let mut request = Request::new("https://api.example.com/", "");
     assert_eq!(
         keyring.fill(&token, "API.Example.com", request.target()),
-        Ok(()),
+        Ok(vec!["tok-123".to_owned()]),
         "host names match in any case"
     );
 }
@@ -615,7 +615,7 @@ fn a_token_with_a_line_break_fails_in_a_header() {
             HOST,
             request.target()
         ),
-        Ok(()),
+        Ok(vec!["a\tb".to_owned()]),
         "a tab is allowed, as in a plugin's header"
     );
 }
@@ -637,4 +637,63 @@ fn setting_a_canned_secret_again_replaces_it() {
         Some(secret("new", SecretKind::SigningKey))
     );
     assert_eq!(secrets.secret("other"), None);
+}
+
+#[test]
+fn fill_returns_each_value_as_the_call_holds_it() {
+    let sign = sign_jefe(
+        "jefe",
+        KeyForm::Utf8,
+        MacAlgorithm::HmacSha256,
+        SignatureEncoding::Base64,
+    );
+    let backend = backend();
+    let keyring = Keyring {
+        grants: &grants(&["api-key", "jefe"]),
+        backend: Some(&backend),
+    };
+    let mut request = Request::new("https://api.example.com/v1", "$K");
+    let uses = [
+        insert("api-key", SecretPlace::Header("x-api-key")),
+        placed(sign, SecretPlace::Query("sig")),
+        insert("api-key", SecretPlace::Marker("$K")),
+    ];
+    let values = keyring.fill(&uses, HOST, request.target()).unwrap();
+    let signature = "W9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM=";
+    assert_eq!(
+        values,
+        [
+            "tok-123".to_owned(),
+            "W9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM%3D".to_owned(),
+            signature.to_owned(),
+            "tok-123".to_owned(),
+        ],
+        "a query's value both percent-encoded and as it is"
+    );
+}
+
+#[test]
+fn a_header_is_set_once() {
+    let mut request = Request::new("https://api.example.com/v1", "");
+    request.headers.push(("X-Api-Key".into(), "junk".into()));
+    let backend = backend();
+    let keyring = Keyring {
+        grants: &grants(&["api-key"]),
+        backend: Some(&backend),
+    };
+    let uses = [insert("api-key", SecretPlace::Header("x-api-key"))];
+    assert_eq!(
+        keyring.fill(&uses, HOST, request.target()),
+        Err(refusal(
+            ErrorKind::Malformed,
+            "the x-api-key header is set twice"
+        )),
+        "a header the plugin set"
+    );
+    let mut request = Request::new("https://api.example.com/v1", "");
+    let twice = [uses[0].clone(), uses[0].clone()];
+    assert!(
+        keyring.fill(&twice, HOST, request.target()).is_err(),
+        "a header two uses set"
+    );
 }

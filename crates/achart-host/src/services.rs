@@ -114,6 +114,12 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// - the app gives plugins no secrets or has none by a name, a key in base64 doesn't decode, or
 ///   a header's value would hold a control character (Failed).
 ///
+/// A header a use sets must not be set already, by the plugin or another use (Malformed). A
+/// token replaces its marker as it is, without escaping, so a plugin puts it where any
+/// characters may go, such as a JSON string of a token the user entered for that API. The
+/// services replace each value they put into a call with `<secret>` in the call's failures,
+/// since a backend's error may quote the URL or the message.
+///
 /// Forgetting a connect or event stream call closes its connection, and the services close
 /// each one still open when they're dropped, so a node that's removed or restarted leaves none
 /// open (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
@@ -156,6 +162,13 @@ enum SocketKind {
     WebSocket,
     /// A stream of server-sent events, which takes none.
     EventStream,
+}
+
+/// A call with the user's secrets in it, and the values the host put there, which it hides in
+/// the call's failures.
+struct Placed<T> {
+    call: T,
+    values: Vec<String>,
 }
 
 /// The app's secret backend, which `Debug` shows nothing of.
@@ -438,7 +451,7 @@ impl HostServices {
         &self,
         mut request: HttpRequest,
         secrets: &[SecretUse<'_>],
-    ) -> Result<HttpRequest, HostError> {
+    ) -> Result<Placed<HttpRequest>, HostError> {
         let host = request.url.grant_name();
         let takes_body = request.method.takes_body();
         let HttpRequest {
@@ -450,8 +463,11 @@ impl HostServices {
             headers: Some(headers),
             body: takes_body.then_some(body),
         };
-        self.keyring().fill(secrets, &host, target)?;
-        Ok(request)
+        let values = self.keyring().fill(secrets, &host, target)?;
+        Ok(Placed {
+            call: request,
+            values,
+        })
     }
 
     /// `request` with `secrets` in its URL's query, or why the host refuses it.
@@ -459,7 +475,7 @@ impl HostServices {
         &self,
         mut request: SocketRequest,
         secrets: &[SecretUse<'_>],
-    ) -> Result<SocketRequest, HostError> {
+    ) -> Result<Placed<SocketRequest>, HostError> {
         let host = request.url.grant_name();
         let target = Target {
             call: "a connect",
@@ -467,8 +483,11 @@ impl HostServices {
             headers: None,
             body: None,
         };
-        self.keyring().fill(secrets, &host, target)?;
-        Ok(request)
+        let values = self.keyring().fill(secrets, &host, target)?;
+        Ok(Placed {
+            call: request,
+            values,
+        })
     }
 
     /// `request` with `secrets` in its headers and query, or why the host refuses it.
@@ -476,7 +495,7 @@ impl HostServices {
         &self,
         mut request: HttpRequest,
         secrets: &[SecretUse<'_>],
-    ) -> Result<HttpRequest, HostError> {
+    ) -> Result<Placed<HttpRequest>, HostError> {
         let host = request.url.grant_name();
         let target = Target {
             call: "an event stream",
@@ -484,9 +503,12 @@ impl HostServices {
             headers: Some(&mut request.headers),
             body: None,
         };
-        self.keyring().fill(secrets, &host, target)?;
+        let values = self.keyring().fill(secrets, &host, target)?;
         refuse_accept(request.headers.iter().map(|(name, _)| name.as_str()))?;
-        Ok(request)
+        Ok(Placed {
+            call: request,
+            values,
+        })
     }
 
     /// `message` with `secrets` in place of its markers, for a connection to `host`, or why the
@@ -496,7 +518,7 @@ impl HostServices {
         message: SocketMessage<'_>,
         secrets: &[SecretUse<'_>],
         host: &str,
-    ) -> Result<SentMessage, HostError> {
+    ) -> Result<Placed<SentMessage>, HostError> {
         let mut body = match message {
             SocketMessage::Text(text) => text.as_bytes().to_vec(),
             SocketMessage::Binary(bytes) => bytes.to_vec(),
@@ -507,8 +529,8 @@ impl HostServices {
             headers: None,
             body: Some(&mut body),
         };
-        self.keyring().fill(secrets, host, target)?;
-        Ok(match message {
+        let values = self.keyring().fill(secrets, host, target)?;
+        let sent = match message {
             // A marker and a value are both UTF-8, so text stays UTF-8 when one replaces the
             // other.
             SocketMessage::Text(_) => {
@@ -518,22 +540,28 @@ impl HostServices {
                 })?)
             }
             SocketMessage::Binary(_) => SentMessage::Binary(body),
-        })
+        };
+        Ok(Placed { call: sent, values })
     }
 
     /// Hands the backend a request [`check_http`](Self::check_http) allowed, and answers
     /// Pending.
-    fn start_http(&mut self, request: HttpRequest) -> HostResponse {
+    fn start_http(&mut self, request: Placed<HttpRequest>) -> HostResponse {
         let id = self.next_id;
         let inbox = self.link.inbox().clone();
+        // Before the backend gets the request, since it may fail it before it returns.
+        inbox.hide_in_failures(id, request.values);
         match self.net_backend(|backend, plugin| {
-            backend.request(plugin, request, Completion::new(id, inbox));
+            backend.request(plugin, request.call, Completion::new(id, inbox));
         }) {
             Ok(()) => {
                 self.next_id += 1;
                 HostResponse::Pending { id }
             }
-            Err(refusal) => HostResponse::Error(refusal),
+            Err(refusal) => {
+                self.link.inbox().stop_hiding(id);
+                HostResponse::Error(refusal)
+            }
         }
     }
 
@@ -547,10 +575,18 @@ impl HostServices {
 
     /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
     /// answers Pending.
-    fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
+    fn start_connect(&mut self, request: Placed<SocketRequest>) -> HostResponse {
+        let Placed {
+            call: request,
+            values,
+        } = request;
         let offered = request.protocols.clone();
-        let host = request.url.grant_name();
-        self.open(SocketKind::WebSocket, host, |backend, plugin, id, inbox| {
+        let opened = Opened {
+            socket: SocketId(0),
+            kind: SocketKind::WebSocket,
+            host: request.url.grant_name(),
+        };
+        self.open(opened, values, |backend, plugin, id, inbox| {
             backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
         })
     }
@@ -569,25 +605,30 @@ impl HostServices {
 
     /// Hands the backend an event stream
     /// [`check_event_stream`](Self::check_event_stream) allowed, and answers Pending.
-    fn start_event_stream(&mut self, request: HttpRequest) -> HostResponse {
-        let host = request.url.grant_name();
-        self.open(
-            SocketKind::EventStream,
-            host,
-            |backend, plugin, id, inbox| {
-                let events = ServerEvents::new(id, inbox, &request);
-                backend.open_event_stream(plugin, request, events)
-            },
-        )
+    fn start_event_stream(&mut self, request: Placed<HttpRequest>) -> HostResponse {
+        let Placed {
+            call: request,
+            values,
+        } = request;
+        let opened = Opened {
+            socket: SocketId(0),
+            kind: SocketKind::EventStream,
+            host: request.url.grant_name(),
+        };
+        self.open(opened, values, |backend, plugin, id, inbox| {
+            let events = ServerEvents::new(id, inbox, &request);
+            backend.open_event_stream(plugin, request, events)
+        })
     }
 
-    /// Opens a connection or event stream to `host` with `open`, which gets the backend, the
-    /// plugin's id, the call's id and the inbox its events go to, unless the node holds as many
-    /// as it may. Answers Pending.
+    /// Opens the connection or event stream that `opened` describes with `open`, unless the
+    /// node holds as many as it may, and answers Pending. `open` gets the backend, the
+    /// plugin's id, the call's id and the inbox its events go to, and returns the backend's
+    /// number for it. The host hides `secrets` in its failures.
     fn open(
         &mut self,
-        kind: SocketKind,
-        host: String,
+        mut opened: Opened,
+        secrets: Vec<String>,
         open: impl FnOnce(&mut dyn NetBackend, &str, u64, Inbox) -> SocketId,
     ) -> HostResponse {
         self.forget_finished_sockets();
@@ -602,13 +643,18 @@ impl HostServices {
         }
         let id = self.next_id;
         let inbox = self.link.inbox().clone();
+        inbox.hide_in_failures(id, secrets);
         match self.net_backend(|backend, plugin| open(backend, plugin, id, inbox)) {
             Ok(socket) => {
                 self.next_id += 1;
-                self.sockets.insert(id, Opened { socket, kind, host });
+                opened.socket = socket;
+                self.sockets.insert(id, opened);
                 HostResponse::Pending { id }
             }
-            Err(refusal) => HostResponse::Error(refusal),
+            Err(refusal) => {
+                self.link.inbox().stop_hiding(id);
+                HostResponse::Error(refusal)
+            }
         }
     }
 
@@ -627,7 +673,7 @@ impl HostServices {
                 message: text,
             })
         };
-        let Some(opened) = self.sockets.get(&id).cloned() else {
+        let Some(opened) = self.sockets.get(&id) else {
             return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
         };
         if opened.kind == SocketKind::EventStream {
@@ -641,8 +687,10 @@ impl HostServices {
         match self.link.inbox().stream_state(id) {
             StreamState::Open => {
                 let message = self.add_secrets_to_message(message, secrets, &opened.host)?;
+                // The connection may fail later with a message that quotes what it sent.
+                self.link.inbox().hide_in_failures(id, message.values);
                 self.net_backend(|backend, _plugin| {
-                    backend.send(opened.socket, message.as_socket_message());
+                    backend.send(opened.socket, message.call.as_socket_message());
                 })
             }
             StreamState::Opening => refusal(

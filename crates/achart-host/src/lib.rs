@@ -5,10 +5,11 @@
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
-//! each plugin's private store in a [`StorageBackend`] (ADR 0021), and sends its HTTP requests
-//! and holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022,
-//! ADR 0024, ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
-//! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a plugin's services to its node.
+//! each plugin's private store in a [`StorageBackend`] (ADR 0021), sends its HTTP requests and
+//! holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022, ADR 0024,
+//! ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
+//! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a
+//! plugin's services to its node.
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native

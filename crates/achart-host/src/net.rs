@@ -49,6 +49,8 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 ///
 /// It fails the call with [`ErrorKind::Failed`] when no response came, such as when the host
 /// can't be reached or TLS fails. Any other response, 404 or 500 included, is the call's value.
+/// A failure's message reaches the plugin, after the host replaces each secret it put into the
+/// call with `<secret>` (ADR 0026), so it may quote the URL.
 ///
 /// # WebSocket connections
 ///

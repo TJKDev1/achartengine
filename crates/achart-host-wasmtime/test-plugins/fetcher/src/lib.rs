@@ -3,9 +3,11 @@
 //! When it's built, it sends a `GET` to `https://prices.example.com/last?symbol=BTC` with an
 //! `accept` header. The host adds the user's token `prices-key` as an `x-api-key` header, and
 //! an HMAC-SHA256 of the query under the signing key `prices-secret`, in hex, as the query
-//! parameter `signature` (ADR 0026). The update that brings the response outputs one row at the update's time: the
-//! response's status and the length of its body. Updates before then output nothing, and the
-//! update that brings a failure fails with its message. It has no settings and no inputs, so it
+//! parameter `signature` (ADR 0026).
+//!
+//! The update that brings the response outputs one row at the update's time: the response's
+//! status and the length of its body. Updates before then output nothing, and the update that
+//! brings a failure fails with its message. It has no settings and no inputs, so it
 //! updates only when it's woken.
 
 use achart_sdk::Settings;

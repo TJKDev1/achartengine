@@ -92,11 +92,13 @@ A message holds the plugin's bytes and the values of tokens, such as Bybit's API
 signature covers. A hash inside a message, such as Kraken's SHA-256 of nonce and body, covers
 only what the plugin knows, so the plugin computes it and passes the result as bytes.
 
-**Places.** A header is added after the plugin's headers, and its name is checked as theirs are.
+**Places.** A header is added after the plugin's headers, and its name is checked as theirs
+are; a header already set, by the plugin or another use, is refused.
 A query parameter is appended to the URL's query, its value percent-encoded, and its name must
 be letters, digits, `-`, `.`, `_` and `~`. A marker must occur in the plugin's body or message
-exactly once, and the markers of two uses must not overlap. A request takes all three, an event
-stream a header or query parameter, a connect a query parameter, and a send a marker.
+exactly once, and the markers of two uses must not overlap. The value replaces its marker as
+it is, without escaping for the body's format. A request takes all three, an event stream a
+header or query parameter, a connect a query parameter, and a send a marker.
 
 **The checks.** On top of the call's own checks, a use is refused if:
 
@@ -107,6 +109,10 @@ stream a header or query parameter, a connect a query parameter, and a send a ma
 - its place doesn't fit the call, or a name or marker breaks the rules above (Malformed).
 - the app has no secret by that name, a key form of base64 doesn't decode, or a token holds a
   control character, which a header can't carry (Failed).
+
+**Failures.** A backend's error may quote the URL or the message it failed to send. The host
+remembers the values it put into each call, both as they are and percent-encoded, and replaces
+each in the call's failures with `<secret>` before the plugin reads them.
 
 **The backend.** The app implements `SecretBackend`, whose `secret(name)` returns a `Secret`:
 its value, whether it's a token or a signing key, and its hosts. It answers at once, since the

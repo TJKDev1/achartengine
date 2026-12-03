@@ -42,7 +42,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let [a, b, c] = [0, 1, 2].map(|i| chunk.get(i).copied().unwrap_or(0));
-        let group = u32::from(a) << 16 | u32::from(b) << 8 | u32::from(c);
+        let group = (u32::from(a) << 16) + (u32::from(b) << 8) + u32::from(c);
         // A chunk of n bytes fills n + 1 characters, and `=` pads the group to 4.
         for i in 0..4 {
             if i <= chunk.len() {
@@ -73,7 +73,7 @@ pub(super) fn base64_decode(text: &str) -> Option<Vec<u8>> {
         let mut value = 0_u32;
         for &byte in group.get(..4 - padding)? {
             let sextet = BASE64.iter().position(|&letter| letter == byte)?;
-            value = value << 6 | u32::try_from(sextet).ok()?;
+            value = (value << 6) + u32::try_from(sextet).ok()?;
         }
         value <<= 6 * padding;
         // A group of 4 characters holds 3 bytes, less one for each `=`.

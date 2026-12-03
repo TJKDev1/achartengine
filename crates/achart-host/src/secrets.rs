@@ -107,14 +107,14 @@ pub(crate) struct Keyring<'k> {
 }
 
 impl Keyring<'_> {
-    /// Puts each use's value into `target`, a call to `host` as a `net` grant names it, or
-    /// says why the host refuses the call.
+    /// Puts each use's value into `target`, a call to `host` as a `net` grant names it, and
+    /// returns the values as the call holds them, or says why the host refuses the call.
     pub(crate) fn fill(
         &self,
         uses: &[SecretUse<'_>],
         host: &str,
         target: Target<'_>,
-    ) -> Result<(), HostError> {
+    ) -> Result<Vec<String>, HostError> {
         let Target {
             call,
             mut url,
@@ -122,6 +122,7 @@ impl Keyring<'_> {
             body,
         } = target;
         let mut markers = Vec::new();
+        let mut placed = Vec::new();
         for secret_use in uses {
             let (place, value) = match secret_use {
                 SecretUse::Insert { secret, place } => {
@@ -134,24 +135,27 @@ impl Keyring<'_> {
                     let headers = headers
                         .as_deref_mut()
                         .ok_or_else(|| no_place(call, "header"))?;
-                    add_header(headers, name, value)?;
+                    add_header(headers, name, value.clone())?;
+                    placed.push(value);
                 }
                 SecretPlace::Query(name) => {
                     let url = url.as_deref_mut().ok_or_else(|| no_place(call, "query"))?;
-                    add_query(url, name, &value)?;
+                    placed.push(add_query(url, name, &value)?);
+                    placed.push(value);
                 }
                 SecretPlace::Marker(marker) => {
                     if body.is_none() {
                         return Err(no_place(call, "body"));
                     }
-                    markers.push((marker, value));
+                    markers.push((marker, value.clone()));
+                    placed.push(value);
                 }
             }
         }
         if let Some(body) = body {
             *body = replace_markers(body, &markers)?;
         }
-        Ok(())
+        Ok(placed)
     }
 
     /// The secret `name`, if the plugin may use it as a `kind` in a call to `host`, or why the
@@ -236,6 +240,15 @@ fn add_header(
     value: String,
 ) -> Result<(), HostError> {
     check_header(name, "").map_err(malformed)?;
+    if headers
+        .iter()
+        .any(|(set, _)| set.eq_ignore_ascii_case(name))
+    {
+        return Err(malformed(format!(
+            "the {} header is set twice",
+            name.to_ascii_lowercase()
+        )));
+    }
     if value.chars().any(|c| c.is_control() && c != '\t') {
         return Err(failed(format!(
             "the value for the {name} header holds a control character, such as a line break"
@@ -245,15 +258,17 @@ fn add_header(
     Ok(())
 }
 
-/// Appends the query parameter `name=value` to `url`, or says why the host refuses it.
-fn add_query(url: &mut Url, name: &str, value: &str) -> Result<(), HostError> {
+/// Appends the query parameter `name=value` to `url` and returns the value as the URL holds
+/// it, or says why the host refuses it.
+fn add_query(url: &mut Url, name: &str, value: &str) -> Result<String, HostError> {
     if name.is_empty() || !name.bytes().all(encoding::is_unreserved) {
         return Err(malformed(format!(
             "{name:?} isn't a query parameter's name: letters, digits, '-', '.', '_' and '~'"
         )));
     }
-    url.append_query(name, &encoding::percent_encode(value));
-    Ok(())
+    let encoded = encoding::percent_encode(value);
+    url.append_query(name, &encoded);
+    Ok(encoded)
 }
 
 /// `body` with each marker replaced by its value, or why the host refuses: each marker must
