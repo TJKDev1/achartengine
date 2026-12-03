@@ -8,14 +8,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::Grants;
 use crate::link::Inbox;
 use crate::net::{SOCKET_SCHEMES, Url, check_url, is_token_char, malformed};
+use crate::{Grants, MAX_HTTP_RESPONSE_BYTES};
 
 /// How many bytes of messages the host holds for a node between two of its updates, over all
-/// its connections. 16 MiB matches [`MAX_HTTP_RESPONSE_BYTES`](crate::MAX_HTTP_RESPONSE_BYTES),
-/// so a plugin with `net` budgets the same memory for its feeds as for a response.
-pub const MAX_UNREAD_SOCKET_BYTES: usize = 16 * 1024 * 1024;
+/// its connections: 16 MiB, as many as [`MAX_HTTP_RESPONSE_BYTES`], so a plugin with `net`
+/// budgets the same memory for its feeds as for a response.
+pub const MAX_UNREAD_SOCKET_BYTES: usize = MAX_HTTP_RESPONSE_BYTES;
 
 /// How many events the host holds for a node between two of its updates, over all its
 /// connections. 10,000 is 10 seconds of a feed that sends 1,000 trades a second, while an app
