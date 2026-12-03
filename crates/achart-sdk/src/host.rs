@@ -21,7 +21,10 @@ use core::marker::PhantomData;
 
 use achart_abi::{CallValue, HostRequest, HostResponse};
 
-pub use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, LogLevel, SocketEvent};
+pub use achart_abi::{
+    ErrorKind, HostError, HttpMethod, HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart,
+    SecretPlace, SecretUse, Signature, SignatureEncoding, SocketEvent,
+};
 
 pub mod net;
 pub(crate) mod results;

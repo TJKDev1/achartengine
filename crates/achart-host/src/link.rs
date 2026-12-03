@@ -4,6 +4,7 @@ use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
@@ -87,6 +88,10 @@ struct Results {
     /// The connections and event streams whose stream of events hasn't ended, and those whose
     /// last events wait for the node (ADR 0024, ADR 0025).
     streams: BTreeMap<u64, Stream>,
+    /// The secret values the host put into each call, which it hides in the call's failures
+    /// (ADR 0026). A backend's error may quote the URL or the request, and the plugin must not
+    /// read them there.
+    hidden: BTreeMap<u64, Vec<String>>,
 }
 
 /// A connection's stream of events.
@@ -124,11 +129,32 @@ impl Inbox {
     }
 
     /// Queues `result` for the node, unless the plugin forgot its call.
-    pub(crate) fn push(&self, result: CallResult) {
+    pub(crate) fn push(&self, mut result: CallResult) {
         let mut results = self.0.borrow_mut();
+        let hidden = results.hidden.remove(&result.id).unwrap_or_default();
+        hide_in(&mut result.outcome, &hidden);
         if results.unfinished.remove(&result.id) != Some(false) {
             results.arrived.push_back(result);
         }
+    }
+
+    /// Adds `values`, which the host put into call `id`, to those it hides in the call's
+    /// failures. Add them before the backend can report, which may be before it returns.
+    pub(crate) fn hide_in_failures(&self, id: u64, values: Vec<String>) {
+        let values: Vec<String> = values
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let mut results = self.0.borrow_mut();
+        results.hidden.entry(id).or_default().extend(values);
+    }
+
+    /// Forgets the values hidden in call `id`'s failures, for a call the backend never got.
+    pub(crate) fn stop_hiding(&self, id: u64) {
+        self.0.borrow_mut().hidden.remove(&id);
     }
 
     /// Throws away the result of call `id`, now if it has arrived or else when it does.
@@ -177,9 +203,17 @@ impl Inbox {
             Ok(event)
         });
         let closes = admitted.as_ref().is_ok_and(SocketEvent::ends_stream);
-        let outcome = admitted.and_then(|event| encode_event(&event));
+        let mut outcome = admitted.and_then(|event| encode_event(&event));
         let failed = outcome.is_err();
-        stream.ended = failed || closes;
+        let ended = failed || closes;
+        stream.ended = ended;
+        hide_in(
+            &mut outcome,
+            results.hidden.get(&id).map_or(&[], Vec::as_slice),
+        );
+        if ended {
+            results.hidden.remove(&id);
+        }
         results.arrived.push_back(CallResult { id, outcome });
         if failed { Err(StreamEnded) } else { Ok(()) }
     }
@@ -210,10 +244,20 @@ impl Inbox {
     pub(crate) fn end_stream(&self, id: u64) -> bool {
         let mut results = self.0.borrow_mut();
         results.arrived.retain(|result| result.id != id);
+        results.hidden.remove(&id);
         results
             .streams
             .remove(&id)
             .is_some_and(|stream| !stream.ended)
+    }
+}
+
+/// Replaces each of `hidden` in a failure's message with `<secret>`.
+fn hide_in<T>(outcome: &mut Result<T, HostError>, hidden: &[String]) {
+    if let Err(error) = outcome {
+        for value in hidden {
+            error.message = error.message.replace(value.as_str(), "<secret>");
+        }
     }
 }
 

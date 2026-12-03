@@ -1,4 +1,8 @@
-use achart_host_wasmtime::testing::{HttpResponse, NodeLink, TestHost, plugin_node_in};
+use std::rc::Rc;
+
+use achart_host_wasmtime::testing::{
+    CannedSecrets, HttpResponse, NodeLink, Secret, SecretKind, TestHost, plugin_node_in,
+};
 use achart_sdk::Settings;
 use achart_sdk::core::{
     ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
@@ -7,7 +11,28 @@ use achart_sdk::host::{ErrorKind, HostError, HttpMethod};
 
 const FUEL: u64 = 10_000_000;
 
-const URL: &str = "https://prices.example.com/last";
+/// The URL the plugin's request reaches, with the HMAC-SHA256 of `symbol=BTC` under `Jefe`.
+const URL: &str = concat!(
+    "https://prices.example.com/last?symbol=BTC",
+    "&signature=d5d7e68e9937e3aa2019d598af2025da9113f6f4d20929b5ef82e45169b2a351"
+);
+
+/// A host holding the user's secrets for the prices host: the token `prices-key` and the
+/// signing key `prices-secret`.
+fn host_with_secrets() -> TestHost {
+    let mut secrets = CannedSecrets::new();
+    let secret = |value: &str, kind| Secret {
+        value: value.into(),
+        kind,
+        hosts: vec!["prices.example.com".into()],
+    };
+    secrets.set("prices-key", secret("tok-123", SecretKind::Token));
+    secrets.set("prices-secret", secret("Jefe", SecretKind::SigningKey));
+    TestHost {
+        secrets: Rc::new(secrets),
+        ..TestHost::default()
+    }
+}
 
 /// A graph running the fetcher plugin in `host`.
 struct Run {
@@ -57,7 +82,7 @@ impl Run {
 
 #[test]
 fn the_response_reaches_the_plugin() {
-    let host = TestHost::default();
+    let host = host_with_secrets();
     let response = HttpResponse {
         status: 200,
         headers: vec![("content-type".into(), "text/plain".into())],
@@ -80,13 +105,17 @@ fn the_response_reaches_the_plugin() {
     assert_eq!(request.url.to_string(), URL);
     assert_eq!(
         request.headers,
-        [(String::from("accept"), String::from("text/plain"))]
+        [
+            (String::from("accept"), String::from("text/plain")),
+            (String::from("x-api-key"), String::from("tok-123")),
+        ],
+        "the plugin's header, then the token"
     );
 }
 
 #[test]
 fn a_failed_request_fails_the_update_that_brings_it() {
-    let host = TestHost::default();
+    let host = host_with_secrets();
     host.net.borrow_mut().respond(
         URL,
         Err(HostError {
@@ -98,4 +127,19 @@ fn a_failed_request_fails_the_update_that_brings_it() {
     let errors = run.graph.step(Timestamp(0)).unwrap_err();
     let shown = format!("{errors:?}");
     assert!(shown.contains("the connection timed out"), "{shown}");
+}
+
+#[test]
+fn a_secret_the_user_hasnt_set_fails_the_plugins_init() {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let settings = Settings::new().encode().unwrap();
+    let Err(error) = plugin_node_in(&TestHost::default(), &wasm, &settings, FUEL) else {
+        panic!("the plugin starts without its secrets");
+    };
+    assert!(
+        error
+            .message
+            .contains("the user hasn't set the secret \"prices-key\""),
+        "{error:?}"
+    );
 }

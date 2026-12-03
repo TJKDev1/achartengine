@@ -1,7 +1,14 @@
 pub mod achart_host
 pub use achart_host::HttpMethod
 pub use achart_host::HttpResponse
+pub use achart_host::KeyForm
 pub use achart_host::LogLevel
+pub use achart_host::MacAlgorithm
+pub use achart_host::MessagePart
+pub use achart_host::SecretPlace
+pub use achart_host::SecretUse
+pub use achart_host::Signature
+pub use achart_host::SignatureEncoding
 pub use achart_host::SocketEvent
 pub use achart_host::SocketMessage
 pub use achart_host::manifest
@@ -64,6 +71,29 @@ impl core::marker::Unpin for achart_host::Scheme
 impl core::marker::UnsafeUnpin for achart_host::Scheme
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Scheme
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Scheme
+pub enum achart_host::SecretKind
+pub achart_host::SecretKind::SigningKey
+pub achart_host::SecretKind::Token
+impl core::clone::Clone for achart_host::SecretKind
+pub fn achart_host::SecretKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::SecretKind
+impl core::cmp::PartialEq for achart_host::SecretKind
+pub fn achart_host::SecretKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::SecretKind
+pub fn achart_host::SecretKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_host::SecretKind
+pub fn achart_host::SecretKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_host::SecretKind
+impl core::marker::StructuralPartialEq for achart_host::SecretKind
+impl core::marker::Forget for achart_host::SecretKind
+impl core::marker::Freeze for achart_host::SecretKind
+impl core::marker::Move for achart_host::SecretKind
+impl core::marker::Send for achart_host::SecretKind
+impl core::marker::Sync for achart_host::SecretKind
+impl core::marker::Unpin for achart_host::SecretKind
+impl core::marker::UnsafeUnpin for achart_host::SecretKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SecretKind
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SecretKind
 pub enum achart_host::SentMessage
 pub achart_host::SentMessage::Binary(alloc::vec::Vec<u8>)
 pub achart_host::SentMessage::Text(alloc::string::String)
@@ -151,6 +181,25 @@ impl core::marker::Unpin for achart_host::CannedNet
 impl core::marker::UnsafeUnpin for achart_host::CannedNet
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedNet
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedNet
+pub struct achart_host::CannedSecrets
+impl achart_host::CannedSecrets
+pub fn achart_host::CannedSecrets::new() -> Self
+pub fn achart_host::CannedSecrets::set(&mut self, &str, achart_host::Secret)
+impl achart_host::SecretBackend for achart_host::CannedSecrets
+pub fn achart_host::CannedSecrets::secret(&self, &str) -> core::option::Option<achart_host::Secret>
+impl core::default::Default for achart_host::CannedSecrets
+pub fn achart_host::CannedSecrets::default() -> Self
+impl core::fmt::Debug for achart_host::CannedSecrets
+pub fn achart_host::CannedSecrets::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::CannedSecrets
+impl core::marker::Freeze for achart_host::CannedSecrets
+impl core::marker::Move for achart_host::CannedSecrets
+impl core::marker::Send for achart_host::CannedSecrets
+impl core::marker::Sync for achart_host::CannedSecrets
+impl core::marker::Unpin for achart_host::CannedSecrets
+impl core::marker::UnsafeUnpin for achart_host::CannedSecrets
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedSecrets
+impl core::panic::unwind_safe::UnwindSafe for achart_host::CannedSecrets
 pub struct achart_host::CannedSocket
 pub achart_host::CannedSocket::closed: bool
 pub achart_host::CannedSocket::events: core::option::Option<achart_host::SocketEvents>
@@ -215,6 +264,7 @@ pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
+pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
 pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -397,6 +447,27 @@ impl core::marker::Unpin for achart_host::Region
 impl core::marker::UnsafeUnpin for achart_host::Region
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
+pub struct achart_host::Secret
+pub achart_host::Secret::hosts: alloc::vec::Vec<alloc::string::String>
+pub achart_host::Secret::kind: achart_host::SecretKind
+pub achart_host::Secret::value: alloc::string::String
+impl core::clone::Clone for achart_host::Secret
+pub fn achart_host::Secret::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Secret
+impl core::cmp::PartialEq for achart_host::Secret
+pub fn achart_host::Secret::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Secret
+pub fn achart_host::Secret::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Secret
+impl core::marker::Forget for achart_host::Secret
+impl core::marker::Freeze for achart_host::Secret
+impl core::marker::Move for achart_host::Secret
+impl core::marker::Send for achart_host::Secret
+impl core::marker::Sync for achart_host::Secret
+impl core::marker::Unpin for achart_host::Secret
+impl core::marker::UnsafeUnpin for achart_host::Secret
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Secret
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Secret
 pub struct achart_host::ServerEvents
 impl achart_host::ServerEvents
 pub fn achart_host::ServerEvents::body(&mut self, &[u8]) -> core::result::Result<(), achart_host::StreamEnded>
@@ -562,6 +633,10 @@ pub type achart_host::Runtime::Module
 pub type achart_host::Runtime::Plugin<H: achart_host::HostCall + 'static>: achart_host::Plugin
 pub fn achart_host::Runtime::instantiate<H: achart_host::HostCall + 'static>(&self, &Self::Module, achart_host::Limits, H) -> core::result::Result<Self::Plugin, achart_host::PluginError>
 pub fn achart_host::Runtime::load(&self, &[u8]) -> core::result::Result<Self::Module, achart_host::PluginError>
+pub trait achart_host::SecretBackend
+pub fn achart_host::SecretBackend::secret(&self, &str) -> core::option::Option<achart_host::Secret>
+impl achart_host::SecretBackend for achart_host::CannedSecrets
+pub fn achart_host::CannedSecrets::secret(&self, &str) -> core::option::Option<achart_host::Secret>
 pub trait achart_host::StorageBackend
 pub fn achart_host::StorageBackend::start(&mut self, &str, achart_host::StorageCall)
 impl achart_host::StorageBackend for achart_host::MemoryStorage

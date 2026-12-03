@@ -57,10 +57,14 @@
 //! | Storage delete host call | `[3, key: str]` |
 //! | Storage keys host call | `[4]` |
 //! | Forget host call | `[5, id]` |
-//! | HTTP host call | `[6, method, url: str, headers: [[name: str, value: str], ...], body: bin]`; method `0` GET, `1` HEAD, `2` POST, `3` PUT, `4` PATCH, `5` DELETE |
-//! | Connect host call | `[7, url: str, protocols: [str, ...]]` |
-//! | Send host call | `[8, id, message]`; message `[0, text: str]` or `[1, bytes: bin]` |
-//! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...]]` |
+//! | HTTP host call | `[6, method, url: str, headers: [[name: str, value: str], ...], body: bin, secrets]`; method `0` GET, `1` HEAD, `2` POST, `3` PUT, `4` PATCH, `5` DELETE |
+//! | Connect host call | `[7, url: str, protocols: [str, ...], secrets]` |
+//! | Send host call | `[8, id, message, secrets]`; message `[0, text: str]` or `[1, bytes: bin]` |
+//! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...], secrets]` |
+//! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
+//! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
+//! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
+//! | Key form, algorithm, encoding | key form `0` UTF-8, `1` base64; algorithm `0` HMAC-SHA256, `1` HMAC-SHA512; encoding `0` lower-case hex, `1` upper-case hex, `2` base64 |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
 //! | Error answer to a host call | `[2, kind, message: str]` |
@@ -104,7 +108,8 @@ mod write;
 
 pub use host_call::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
-    HttpResponse, LogLevel, SocketEvent, SocketMessage,
+    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature,
+    SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};

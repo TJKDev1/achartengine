@@ -16,6 +16,7 @@ fn event_stream(url: &str) -> HostRequest<'_> {
     HostRequest::EventStream {
         url,
         headers: vec![("authorization", "Bearer t")],
+        secrets: Vec::new(),
     }
 }
 
@@ -81,6 +82,7 @@ fn the_services_refuse_an_event_stream_as_they_refuse_a_get() {
     let accept = HostRequest::EventStream {
         url: URL,
         headers: vec![("accept", "*/*")],
+        secrets: Vec::new(),
     };
     assert_eq!(
         call(&mut plugin, &accept),
@@ -121,6 +123,7 @@ fn an_event_stream_takes_no_sends() {
     let send = HostRequest::Send {
         id: 0,
         message: SocketMessage::Text("a"),
+        secrets: Vec::new(),
     };
     assert_eq!(
         call(&mut plugin, &send),
@@ -155,6 +158,7 @@ fn connections_and_event_streams_share_the_limit_and_the_numbers() {
     let connect = HostRequest::Connect {
         url: "wss://stream.example.com/trades",
         protocols: vec![],
+        secrets: Vec::new(),
     };
     for n in 0..MAX_SOCKETS_PER_NODE {
         let request = if n % 2 == 0 {

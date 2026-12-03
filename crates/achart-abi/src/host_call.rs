@@ -18,6 +18,9 @@
 //! (ADR 0024). [`HostRequest::EventStream`] follows a stream of server-sent events, whose call
 //! gets the same events (ADR 0025).
 //!
+//! Each of those four calls ends with a list of [`SecretUse`]s, with which the host puts the
+//! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
+//!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
 
@@ -31,10 +34,14 @@ use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
 mod http;
+mod secret;
 mod socket;
 mod value;
 
 pub use http::{HttpMethod, HttpResponse};
+pub use secret::{
+    KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature, SignatureEncoding,
+};
 pub use socket::{SocketEvent, SocketMessage};
 pub use value::CallValue;
 
@@ -118,6 +125,8 @@ pub enum HostRequest<'a> {
         headers: Vec<(&'a str, &'a str)>,
         /// The body, empty for none.
         body: &'a [u8],
+        /// The secrets to put into the request, in a header, a query parameter or the body.
+        secrets: Vec<SecretUse<'a>>,
     },
     /// Opens a WebSocket connection. It needs the `net` permission for the URL's host. The
     /// host answers [`HostResponse::Pending`], and the call gets a result for each
@@ -127,6 +136,8 @@ pub enum HostRequest<'a> {
         url: &'a str,
         /// The subprotocols to offer the server, in order of preference, none twice.
         protocols: Vec<&'a str>,
+        /// The secrets to put into the URL's query.
+        secrets: Vec<SecretUse<'a>>,
     },
     /// Sends a message on the connection that call `id` opened, once its
     /// [`SocketEvent::Opened`] has arrived. The host answers [`HostResponse::Done`].
@@ -135,6 +146,8 @@ pub enum HostRequest<'a> {
         id: u64,
         /// What to send.
         message: SocketMessage<'a>,
+        /// The secrets to put into the message, in place of markers.
+        secrets: Vec<SecretUse<'a>>,
     },
     /// Follows a stream of server-sent events with a `GET`. It needs the `net` permission for
     /// the URL's host. The host answers [`HostResponse::Pending`], and the call gets a result
@@ -145,6 +158,8 @@ pub enum HostRequest<'a> {
         url: &'a str,
         /// The headers, as name and value, in the order to send them.
         headers: Vec<(&'a str, &'a str)>,
+        /// The secrets to put into the request, in a header or a query parameter.
+        secrets: Vec<SecretUse<'a>>,
     },
 }
 
@@ -235,27 +250,36 @@ impl<'a> HostRequest<'a> {
                 url,
                 headers,
                 body,
-            } => {
-                writer.array(5);
-                writer.uint(HTTP);
-                writer.uint(method.tag());
-                writer.str(url);
-                write_headers(&mut writer, headers);
-                writer.bin_len(body.len());
-                writer.raw(body);
-            }
-            Self::Connect { url, protocols } => {
+                ..
+            } => write_http(&mut writer, *method, url, headers, body),
+            Self::Connect { url, protocols, .. } => {
                 socket::write_connect(&mut writer, CONNECT, url, protocols);
             }
-            Self::Send { id, message } => socket::write_send(&mut writer, SEND, *id, *message),
-            Self::EventStream { url, headers } => {
-                writer.array(3);
-                writer.uint(EVENT_STREAM);
-                writer.str(url);
-                write_headers(&mut writer, headers);
-            }
+            Self::Send { id, message, .. } => socket::write_send(&mut writer, SEND, *id, *message),
+            Self::EventStream { url, headers, .. } => write_event_stream(&mut writer, url, headers),
+        }
+        // The network calls each end with their secret uses.
+        if let Some(secrets) = self.secrets() {
+            secret::write_uses(&mut writer, secrets);
         }
         writer.finish()
+    }
+
+    /// The secret uses of a network call, which ends with them, or `None` for another call.
+    #[must_use]
+    pub fn secrets(&self) -> Option<&[SecretUse<'a>]> {
+        match self {
+            Self::Http { secrets, .. }
+            | Self::Connect { secrets, .. }
+            | Self::Send { secrets, .. }
+            | Self::EventStream { secrets, .. } => Some(secrets),
+            Self::Log { .. }
+            | Self::StorageGet { .. }
+            | Self::StorageSet { .. }
+            | Self::StorageDelete { .. }
+            | Self::StorageKeys
+            | Self::Forget { .. } => None,
+        }
     }
 
     /// Decodes a request. The host gets these bytes from a plugin, so it answers the error
@@ -321,22 +345,19 @@ impl<'a> HostRequest<'a> {
                 }
             }
             HTTP => {
-                check_fields(fields, 5, "an HTTP request: an array of 5")?;
+                check_fields(fields, 6, "an HTTP request: an array of 6")?;
                 read_http(reader)?
             }
             CONNECT => {
-                check_fields(fields, 3, "a connect call: an array of 3")?;
+                check_fields(fields, 4, "a connect call: an array of 4")?;
                 read_connect(reader)?
             }
             SEND => {
-                check_fields(fields, 3, "a send call: an array of 3")?;
-                Self::Send {
-                    id: reader.uint("a call id: an integer")?,
-                    message: socket::read_message(reader)?,
-                }
+                check_fields(fields, 4, "a send call: an array of 4")?;
+                read_send(reader)?
             }
             EVENT_STREAM => {
-                check_fields(fields, 3, "an event stream call: an array of 3")?;
+                check_fields(fields, 4, "an event stream call: an array of 4")?;
                 read_event_stream(reader)?
             }
             tag => return Err(Unread::Unknown(tag)),
@@ -374,12 +395,39 @@ fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError
     let url = reader.str("a URL: a str")?;
     let headers = read_headers(reader)?;
     let body = reader.bin("an HTTP body: a bin")?;
+    let secrets = secret::read_uses(reader)?;
     Ok(HostRequest::Http {
         method,
         url,
         headers,
         body,
+        secrets,
     })
+}
+
+/// Writes the start of an HTTP request, up to its secret uses.
+fn write_http(
+    writer: &mut Writer,
+    method: HttpMethod,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) {
+    writer.array(6);
+    writer.uint(HTTP);
+    writer.uint(method.tag());
+    writer.str(url);
+    write_headers(writer, headers);
+    writer.bin_len(body.len());
+    writer.raw(body);
+}
+
+/// Writes the start of an event stream call, up to its secret uses.
+fn write_event_stream(writer: &mut Writer, url: &str, headers: &[(&str, &str)]) {
+    writer.array(4);
+    writer.uint(EVENT_STREAM);
+    writer.str(url);
+    write_headers(writer, headers);
 }
 
 /// Writes headers as `[[name: str, value: str], ...]`.
@@ -400,10 +448,26 @@ fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a str)>, 
     Ok(headers)
 }
 
+fn read_send<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let id = reader.uint("a call id: an integer")?;
+    let message = socket::read_message(reader)?;
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::Send {
+        id,
+        message,
+        secrets,
+    })
+}
+
 fn read_event_stream<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
     let url = reader.str("a URL: a str")?;
     let headers = read_headers(reader)?;
-    Ok(HostRequest::EventStream { url, headers })
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::EventStream {
+        url,
+        headers,
+        secrets,
+    })
 }
 
 fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
@@ -413,7 +477,12 @@ fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeEr
     for _ in 0..len {
         protocols.push(reader.str("a subprotocol: a str")?);
     }
-    Ok(HostRequest::Connect { url, protocols })
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::Connect {
+        url,
+        protocols,
+        secrets,
+    })
 }
 
 fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {

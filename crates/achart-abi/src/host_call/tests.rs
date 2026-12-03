@@ -1,4 +1,7 @@
-use super::{ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SocketMessage};
+use super::{
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretPlace, SecretUse,
+    SocketMessage,
+};
 use crate::DecodeError;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -33,6 +36,10 @@ fn requests() -> Vec<HostRequest<'static>> {
                 url: "https://api.example.com/orders?limit=5",
                 headers: alloc::vec![("accept", "application/json"), ("x-empty", "")],
                 body: b"{}",
+                secrets: alloc::vec![SecretUse::Insert {
+                    secret: "api-key",
+                    place: SecretPlace::Header("x-api-key"),
+                }],
             },
         ])
         .chain(stream_requests())
@@ -41,6 +48,7 @@ fn requests() -> Vec<HostRequest<'static>> {
             url: "",
             headers: Vec::new(),
             body: &[],
+            secrets: Vec::new(),
         }))
         .collect()
 }
@@ -51,30 +59,46 @@ fn stream_requests() -> [HostRequest<'static>; 7] {
         HostRequest::Connect {
             url: "wss://stream.example.com/trades",
             protocols: alloc::vec!["v2", "v1"],
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "listen-key",
+                place: SecretPlace::Query("key"),
+            }],
         },
         HostRequest::Connect {
             url: "",
             protocols: Vec::new(),
+            secrets: Vec::new(),
         },
         HostRequest::Send {
             id: 3,
-            message: SocketMessage::Text("subscribe"),
+            message: SocketMessage::Text("subscribe $KEY"),
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "api-key",
+                place: SecretPlace::Marker("$KEY"),
+            }],
         },
         HostRequest::Send {
             id: u64::MAX,
             message: SocketMessage::Binary(&[0, 255]),
+            secrets: Vec::new(),
         },
         HostRequest::Send {
             id: 0,
             message: SocketMessage::Text(""),
+            secrets: Vec::new(),
         },
         HostRequest::EventStream {
             url: "https://stream.example.com/events",
             headers: alloc::vec![("authorization", "Bearer t"), ("last-event-id", "41")],
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "api-key",
+                place: SecretPlace::Header("x-api-key"),
+            }],
         },
         HostRequest::EventStream {
             url: "",
             headers: Vec::new(),
+            secrets: Vec::new(),
         },
     ]
 }
@@ -188,13 +212,14 @@ fn the_http_layout_is_fixed() {
         url: "u",
         headers: alloc::vec![("n", "v")],
         body: &[7],
+        secrets: Vec::new(),
     };
     assert_eq!(
         request.encode().unwrap(),
         [
-            0x95, 6, 3, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0xc4, 1, 7
+            0x96, 6, 3, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0xc4, 1, 7, 0x90
         ],
-        "tag, method, URL, headers, body"
+        "tag, method, URL, headers, body, secrets"
     );
 }
 
@@ -203,79 +228,51 @@ fn the_socket_layouts_are_fixed() {
     let connect = HostRequest::Connect {
         url: "u",
         protocols: alloc::vec!["p"],
+        secrets: Vec::new(),
     };
     assert_eq!(
         connect.encode().unwrap(),
-        [0x93, 7, 0xa1, b'u', 0x91, 0xa1, b'p'],
-        "tag, URL, subprotocols"
+        [0x94, 7, 0xa1, b'u', 0x91, 0xa1, b'p', 0x90],
+        "tag, URL, subprotocols, secrets"
     );
     for (message, bytes) in [
         (
             SocketMessage::Text("t"),
-            &[0x93, 8, 5, 0x92, 0, 0xa1, b't'][..],
+            &[0x94, 8, 5, 0x92, 0, 0xa1, b't', 0x90][..],
         ),
         (
             SocketMessage::Binary(&[7]),
-            &[0x93, 8, 5, 0x92, 1, 0xc4, 1, 7],
+            &[0x94, 8, 5, 0x92, 1, 0xc4, 1, 7, 0x90],
         ),
     ] {
-        let send = HostRequest::Send { id: 5, message };
+        let send = HostRequest::Send {
+            id: 5,
+            message,
+            secrets: Vec::new(),
+        };
         assert_eq!(
             send.encode().unwrap(),
             bytes,
-            "tag, id, message: {message:?}"
+            "tag, id, message, secrets: {message:?}"
         );
     }
     let event_stream = HostRequest::EventStream {
         url: "u",
         headers: alloc::vec![("n", "v")],
+        secrets: Vec::new(),
     };
     assert_eq!(
         event_stream.encode().unwrap(),
-        [0x93, 9, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v'],
-        "tag, URL, headers"
+        [
+            0x94, 9, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0x90
+        ],
+        "tag, URL, headers, secrets"
     );
 }
 
-#[test]
-fn a_socket_call_with_the_wrong_fields_is_malformed() {
-    for (bytes, expected) in [
-        (
-            &[0x92, 7, 0xa0][..],
-            "a connect call: an array of 3 at byte 0",
-        ),
-        (&[0x93, 7, 0xa0, 0xa0], "subprotocols: an array at byte 3"),
-        (&[0x93, 7, 0xa0, 0x91, 0], "a subprotocol: a str at byte 4"),
-        (
-            &[0x94, 8, 0, 0x92, 0, 0xa0],
-            "a send call: an array of 3 at byte 0",
-        ),
-        (
-            &[0x93, 8, 0, 0x93, 0, 0xa0, 0],
-            "a socket message: [0, str] or [1, bin] at byte 3",
-        ),
-        (
-            &[0x93, 8, 0, 0x92, 2, 0xa0],
-            "a socket message: [0, str] or [1, bin] at byte 4",
-        ),
-        (
-            &[0x93, 8, 0, 0x92, 0, 0xc4, 0],
-            "a text message: a str at byte 5",
-        ),
-        (
-            &[0x93, 8, 0, 0x92, 1, 0xa0],
-            "a binary message: a bin at byte 5",
-        ),
-        (
-            &[0x94, 9, 0xa0, 0x90, 0],
-            "an event stream call: an array of 3 at byte 0",
-        ),
-        (&[0x93, 9, 0xa0, 0xa0], "HTTP headers: an array at byte 3"),
-        (
-            &[0x93, 9, 0xa0, 0x91, 0x91, 0xa0],
-            "an HTTP header: an array of 2 at byte 4",
-        ),
-    ] {
+/// Checks that each call in `cases` is refused as malformed, with what the decoder expected.
+fn assert_malformed(cases: &[(&[u8], &str)]) {
+    for (bytes, expected) in cases {
         assert_eq!(
             HostRequest::decode(bytes),
             Err(error(
@@ -285,6 +282,77 @@ fn a_socket_call_with_the_wrong_fields_is_malformed() {
             "{bytes:x?}"
         );
     }
+}
+
+#[test]
+fn a_connect_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (&[0x92, 7, 0xa0], "a connect call: an array of 4 at byte 0"),
+        (
+            &[0x94, 7, 0xa0, 0xa0, 0x90],
+            "subprotocols: an array at byte 3",
+        ),
+        (
+            &[0x94, 7, 0xa0, 0x91, 0, 0x90],
+            "a subprotocol: a str at byte 4",
+        ),
+        (
+            &[0x94, 7, 0xa0, 0x90, 0xa0],
+            "secret uses: an array at byte 4",
+        ),
+    ]);
+}
+
+#[test]
+fn a_send_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (
+            &[0x95, 8, 0, 0x92, 0, 0xa0, 0x90, 0],
+            "a send call: an array of 4 at byte 0",
+        ),
+        (
+            &[0x94, 8, 0, 0x93, 0, 0xa0, 0, 0x90],
+            "a socket message: [0, str] or [1, bin] at byte 3",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 2, 0xa0, 0x90],
+            "a socket message: [0, str] or [1, bin] at byte 4",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 0, 0xc4, 0, 0x90],
+            "a text message: a str at byte 5",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 1, 0xa0, 0x90],
+            "a binary message: a bin at byte 5",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 0, 0xa0, 0xa0],
+            "secret uses: an array at byte 6",
+        ),
+    ]);
+}
+
+#[test]
+fn an_event_stream_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (
+            &[0x95, 9, 0xa0, 0x90, 0x90, 0],
+            "an event stream call: an array of 4 at byte 0",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0xa0, 0x90],
+            "HTTP headers: an array at byte 3",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0x91, 0x91, 0xa0, 0x90],
+            "an HTTP header: an array of 2 at byte 4",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0x90, 0xa0],
+            "secret uses: an array at byte 4",
+        ),
+    ]);
 }
 
 #[test]
@@ -356,20 +424,24 @@ fn a_storage_call_with_the_wrong_fields_is_malformed() {
 fn an_http_request_with_the_wrong_fields_is_malformed() {
     for (bytes, expected) in [
         (
-            &[0x94, 6, 0, 0xa0, 0x90][..],
-            "an HTTP request: an array of 5 at byte 0",
+            &[0x95, 6, 0, 0xa0, 0x90, 0xc4, 0][..],
+            "an HTTP request: an array of 6 at byte 0",
         ),
         (
-            &[0x95, 6, 6, 0xa0, 0x90, 0xc4, 0],
+            &[0x96, 6, 6, 0xa0, 0x90, 0xc4, 0, 0x90],
             "an HTTP method: 0 to 5 at byte 2",
         ),
         (
-            &[0x95, 6, 0, 0xa0, 0x91, 0x91, 0xa0, 0xc4, 0],
+            &[0x96, 6, 0, 0xa0, 0x91, 0x91, 0xa0, 0xc4, 0, 0x90],
             "an HTTP header: an array of 2 at byte 5",
         ),
         (
-            &[0x95, 6, 0, 0xa0, 0x90, 0xa0],
+            &[0x96, 6, 0, 0xa0, 0x90, 0xa0, 0x90],
             "an HTTP body: a bin at byte 5",
+        ),
+        (
+            &[0x96, 6, 0, 0xa0, 0x90, 0xc4, 0, 0xa0],
+            "secret uses: an array at byte 7",
         ),
     ] {
         assert_eq!(

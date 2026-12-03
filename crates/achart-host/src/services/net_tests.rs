@@ -77,6 +77,7 @@ fn get(url: &str) -> HostRequest<'_> {
         url,
         headers: Vec::new(),
         body: &[],
+        secrets: Vec::new(),
     }
 }
 
@@ -107,6 +108,7 @@ fn a_request_answers_pending_and_its_response_reaches_the_node() {
         url: "https://api.example.com/orders",
         headers: vec![("Content-Type", "application/json"), ("x-id", "7")],
         body: b"{}",
+        secrets: Vec::new(),
     };
     assert_eq!(call(&mut plugin, &request), HostResponse::Pending { id: 0 });
     assert_eq!(
@@ -218,6 +220,7 @@ fn a_malformed_request_is_refused_before_the_backend_sees_it() {
                 url: "https://example.com/",
                 headers: vec![("host", "evil.com")],
                 body: &[],
+                secrets: Vec::new(),
             },
             "the host sets the host header itself",
         ),
@@ -227,6 +230,7 @@ fn a_malformed_request_is_refused_before_the_backend_sees_it() {
                 url: "https://example.com/",
                 headers: Vec::new(),
                 body: b"x",
+                secrets: Vec::new(),
             },
             "a HEAD request can't have a body",
         ),
@@ -236,6 +240,7 @@ fn a_malformed_request_is_refused_before_the_backend_sees_it() {
                 url: "https://example.com/",
                 headers: Vec::new(),
                 body: b"x",
+                secrets: Vec::new(),
             },
             "a GET request can't have a body",
         ),
@@ -254,6 +259,7 @@ fn a_malformed_request_is_refused_before_the_backend_sees_it() {
         url: "https://example.com/",
         headers: Vec::new(),
         body: b"x",
+        secrets: Vec::new(),
     };
     assert_eq!(
         call(&mut plugin, &delete),
@@ -270,6 +276,7 @@ fn a_denied_host_is_refused_before_its_headers_are_checked() {
         url: "https://evil.com/",
         headers: vec![("host", "example.com")],
         body: &[],
+        secrets: Vec::new(),
     };
     assert_eq!(
         call(&mut plugin, &request),

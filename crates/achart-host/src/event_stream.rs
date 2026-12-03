@@ -156,15 +156,19 @@ pub(crate) fn check_event_stream(
     headers: &[(&str, &str)],
 ) -> Result<HttpRequest, HostError> {
     let request = check_request(grants, HttpMethod::Get, url, headers, &[])?;
-    if headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("accept"))
-    {
+    refuse_accept(headers.iter().map(|&(name, _)| name))?;
+    Ok(request)
+}
+
+/// Refuses an event stream whose headers, named by `names`, set `accept`, which the backend
+/// sets itself. The services check the headers again once the plugin's secrets are in.
+pub(crate) fn refuse_accept<'n>(mut names: impl Iterator<Item = &'n str>) -> Result<(), HostError> {
+    if names.any(|name| name.eq_ignore_ascii_case("accept")) {
         return Err(malformed(
             "the host sets an event stream's accept header itself".into(),
         ));
     }
-    Ok(request)
+    Ok(())
 }
 
 /// Parses an event stream's body into events, as the HTML standard's event-stream format says.
