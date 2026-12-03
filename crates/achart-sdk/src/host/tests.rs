@@ -211,6 +211,7 @@ fn a_dropped_connection_throws_its_events_away_until_the_last() {
     // Natively the host can't be told to forget the call, so its events still come.
     drop(connection(4));
     results::arrive(vec![text(4, "a"), text(4, "b")]).unwrap();
+    assert_eq!(results::take_event(4), None, "thrown away as they arrive");
     results::arrive(vec![closed(4)]).unwrap();
     assert_eq!(
         results::arrive(vec![text(4, "c")]),

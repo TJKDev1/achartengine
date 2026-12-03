@@ -2,7 +2,9 @@ use achart_host_wasmtime::testing::{
     NodeLink, SentMessage, SocketMessage, TestHost, plugin_node_in,
 };
 use achart_sdk::Settings;
-use achart_sdk::core::{ColumnValues, Graph, NodeDescription, NodeId, Timestamp};
+use achart_sdk::core::{
+    ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
+};
 use achart_sdk::host::{ErrorKind, HostError};
 
 const FUEL: u64 = 10_000_000;
@@ -22,6 +24,17 @@ impl Run {
         let settings = Settings::new().encode().unwrap();
         let (node, link) = plugin_node_in(&host, &wasm, &settings, FUEL).unwrap();
         assert!(node.journaled(), "a plugin with net is journaled");
+        assert_eq!(
+            node.outputs(),
+            [Schema {
+                columns: vec![
+                    ColumnSpec::new("messages", ColumnType::I64),
+                    ColumnSpec::new("last_bytes", ColumnType::I64),
+                ],
+                key: Some(ColumnType::Timestamp),
+            }],
+            "the ports the plugin declared"
+        );
         let mut graph = Graph::with_seed(1);
         let description = NodeDescription {
             kind: "test.listener".into(),
