@@ -314,7 +314,8 @@ fn a_node_holds_at_most_a_few_connections() {
     let too_many = refused(
         ErrorKind::TooLarge,
         &alloc::format!(
-            "the node already holds {MAX_SOCKETS_PER_NODE} connections, the most it may"
+            "the node already holds {MAX_SOCKETS_PER_NODE} connections and event streams, the \
+             most it may"
         ),
     );
     assert_eq!(call(&mut plugin, &connect(URL)), too_many);

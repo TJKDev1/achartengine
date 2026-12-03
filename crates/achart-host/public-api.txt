@@ -108,8 +108,26 @@ impl core::marker::Unpin for achart_host::StorageCall
 impl core::marker::UnsafeUnpin for achart_host::StorageCall
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::StorageCall
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::StorageCall
+pub struct achart_host::CannedEventStream
+pub achart_host::CannedEventStream::closed: bool
+pub achart_host::CannedEventStream::events: core::option::Option<achart_host::ServerEvents>
+pub achart_host::CannedEventStream::id: achart_host::SocketId
+pub achart_host::CannedEventStream::plugin: alloc::string::String
+pub achart_host::CannedEventStream::request: achart_host::HttpRequest
+impl core::fmt::Debug for achart_host::CannedEventStream
+pub fn achart_host::CannedEventStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::CannedEventStream
+impl core::marker::Freeze for achart_host::CannedEventStream
+impl core::marker::Move for achart_host::CannedEventStream
+impl !core::marker::Send for achart_host::CannedEventStream
+impl !core::marker::Sync for achart_host::CannedEventStream
+impl core::marker::Unpin for achart_host::CannedEventStream
+impl core::marker::UnsafeUnpin for achart_host::CannedEventStream
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedEventStream
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedEventStream
 pub struct achart_host::CannedNet
 impl achart_host::CannedNet
+pub fn achart_host::CannedNet::event_streams(&mut self) -> &mut [achart_host::CannedEventStream]
 pub fn achart_host::CannedNet::new() -> Self
 pub fn achart_host::CannedNet::respond(&mut self, &str, core::result::Result<achart_abi::host_call::http::HttpResponse, achart_abi::host_call::HostError>)
 pub fn achart_host::CannedNet::sent(&self) -> &[(alloc::string::String, achart_host::HttpRequest)]
@@ -117,6 +135,7 @@ pub fn achart_host::CannedNet::sockets(&mut self) -> &mut [achart_host::CannedSo
 impl achart_host::NetBackend for achart_host::CannedNet
 pub fn achart_host::CannedNet::close(&mut self, achart_host::SocketId)
 pub fn achart_host::CannedNet::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
+pub fn achart_host::CannedNet::open_event_stream(&mut self, &str, achart_host::HttpRequest, achart_host::ServerEvents) -> achart_host::SocketId
 pub fn achart_host::CannedNet::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
 pub fn achart_host::CannedNet::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 impl core::default::Default for achart_host::CannedNet
@@ -135,6 +154,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedNet
 pub struct achart_host::CannedSocket
 pub achart_host::CannedSocket::closed: bool
 pub achart_host::CannedSocket::events: core::option::Option<achart_host::SocketEvents>
+pub achart_host::CannedSocket::id: achart_host::SocketId
 pub achart_host::CannedSocket::plugin: alloc::string::String
 pub achart_host::CannedSocket::request: achart_host::SocketRequest
 pub achart_host::CannedSocket::sent: alloc::vec::Vec<achart_host::SentMessage>
@@ -377,6 +397,23 @@ impl core::marker::Unpin for achart_host::Region
 impl core::marker::UnsafeUnpin for achart_host::Region
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
+pub struct achart_host::ServerEvents
+impl achart_host::ServerEvents
+pub fn achart_host::ServerEvents::body(&mut self, &[u8]) -> core::result::Result<(), achart_host::StreamEnded>
+pub fn achart_host::ServerEvents::ended(self)
+pub fn achart_host::ServerEvents::fail(self, achart_abi::host_call::HostError)
+pub fn achart_host::ServerEvents::response(&mut self, u16, &str) -> core::result::Result<(), achart_host::StreamEnded>
+impl core::fmt::Debug for achart_host::ServerEvents
+pub fn achart_host::ServerEvents::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::ServerEvents
+impl core::marker::Freeze for achart_host::ServerEvents
+impl core::marker::Move for achart_host::ServerEvents
+impl !core::marker::Send for achart_host::ServerEvents
+impl !core::marker::Sync for achart_host::ServerEvents
+impl core::marker::Unpin for achart_host::ServerEvents
+impl core::marker::UnsafeUnpin for achart_host::ServerEvents
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::ServerEvents
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::ServerEvents
 pub struct achart_host::SocketEvents
 impl achart_host::SocketEvents
 pub fn achart_host::SocketEvents::closed(self, u16, &str)
@@ -488,6 +525,7 @@ impl core::marker::Unpin for achart_host::Url
 impl core::marker::UnsafeUnpin for achart_host::Url
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Url
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Url
+pub const achart_host::EVENT_STREAM_TYPE: &str
 pub const achart_host::MAX_HOST_CALL_BYTES: u32
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
@@ -504,11 +542,13 @@ pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plu
 pub trait achart_host::NetBackend
 pub fn achart_host::NetBackend::close(&mut self, achart_host::SocketId)
 pub fn achart_host::NetBackend::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
+pub fn achart_host::NetBackend::open_event_stream(&mut self, &str, achart_host::HttpRequest, achart_host::ServerEvents) -> achart_host::SocketId
 pub fn achart_host::NetBackend::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
 pub fn achart_host::NetBackend::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 impl achart_host::NetBackend for achart_host::CannedNet
 pub fn achart_host::CannedNet::close(&mut self, achart_host::SocketId)
 pub fn achart_host::CannedNet::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId
+pub fn achart_host::CannedNet::open_event_stream(&mut self, &str, achart_host::HttpRequest, achart_host::ServerEvents) -> achart_host::SocketId
 pub fn achart_host::CannedNet::request(&mut self, &str, achart_host::HttpRequest, achart_host::Completion<achart_abi::host_call::http::HttpResponse>)
 pub fn achart_host::CannedNet::send(&mut self, achart_host::SocketId, achart_abi::host_call::socket::SocketMessage<'_>)
 pub trait achart_host::Plugin

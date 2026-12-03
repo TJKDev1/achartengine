@@ -15,7 +15,8 @@
 //!
 //! [`HostRequest::Connect`] opens a WebSocket connection, whose call gets a result for each
 //! [`SocketEvent`] until the connection ends, and [`HostRequest::Send`] sends a message on it
-//! (ADR 0024).
+//! (ADR 0024). [`HostRequest::EventStream`] follows a stream of server-sent events, whose call
+//! gets the same events (ADR 0025).
 //!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
 //! without parsing the message.
@@ -47,6 +48,7 @@ const FORGET: u64 = 5;
 const HTTP: u64 = 6;
 const CONNECT: u64 = 7;
 const SEND: u64 = 8;
+const EVENT_STREAM: u64 = 9;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -133,6 +135,16 @@ pub enum HostRequest<'a> {
         id: u64,
         /// What to send.
         message: SocketMessage<'a>,
+    },
+    /// Follows a stream of server-sent events with a `GET`. It needs the `net` permission for
+    /// the URL's host. The host answers [`HostResponse::Pending`], and the call gets a result
+    /// for each [`SocketEvent`] as a [`HostRequest::Connect`] does, with a
+    /// [`SocketEvent::ServerEvent`] for each event the server sends (ADR 0025).
+    EventStream {
+        /// An absolute URL. It must be `https://`, except that `http://` may reach localhost.
+        url: &'a str,
+        /// The headers, as name and value, in the order to send them.
+        headers: Vec<(&'a str, &'a str)>,
     },
 }
 
@@ -228,10 +240,7 @@ impl<'a> HostRequest<'a> {
                 writer.uint(HTTP);
                 writer.uint(method.tag());
                 writer.str(url);
-                writer.array(headers.len());
-                for (name, value) in headers {
-                    http::write_header(&mut writer, name, value);
-                }
+                write_headers(&mut writer, headers);
                 writer.bin_len(body.len());
                 writer.raw(body);
             }
@@ -239,6 +248,12 @@ impl<'a> HostRequest<'a> {
                 socket::write_connect(&mut writer, CONNECT, url, protocols);
             }
             Self::Send { id, message } => socket::write_send(&mut writer, SEND, *id, *message),
+            Self::EventStream { url, headers } => {
+                writer.array(3);
+                writer.uint(EVENT_STREAM);
+                writer.str(url);
+                write_headers(&mut writer, headers);
+            }
         }
         writer.finish()
     }
@@ -320,6 +335,10 @@ impl<'a> HostRequest<'a> {
                     message: socket::read_message(reader)?,
                 }
             }
+            EVENT_STREAM => {
+                check_fields(fields, 3, "an event stream call: an array of 3")?;
+                read_event_stream(reader)?
+            }
             tag => return Err(Unread::Unknown(tag)),
         })
     }
@@ -353,11 +372,7 @@ fn check_fields(
 fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
     let method = http::read_method(reader)?;
     let url = reader.str("a URL: a str")?;
-    let len = reader.array("HTTP headers: an array")?;
-    let mut headers = reader.vec_for(len);
-    for _ in 0..len {
-        headers.push(http::read_header(reader)?);
-    }
+    let headers = read_headers(reader)?;
     let body = reader.bin("an HTTP body: a bin")?;
     Ok(HostRequest::Http {
         method,
@@ -365,6 +380,30 @@ fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError
         headers,
         body,
     })
+}
+
+/// Writes headers as `[[name: str, value: str], ...]`.
+fn write_headers(writer: &mut Writer, headers: &[(&str, &str)]) {
+    writer.array(headers.len());
+    for (name, value) in headers {
+        http::write_header(writer, name, value);
+    }
+}
+
+/// Reads the headers [`write_headers`] wrote.
+fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a str)>, DecodeError> {
+    let len = reader.array("HTTP headers: an array")?;
+    let mut headers = reader.vec_for(len);
+    for _ in 0..len {
+        headers.push(http::read_header(reader)?);
+    }
+    Ok(headers)
+}
+
+fn read_event_stream<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let url = reader.str("a URL: a str")?;
+    let headers = read_headers(reader)?;
+    Ok(HostRequest::EventStream { url, headers })
 }
 
 fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {

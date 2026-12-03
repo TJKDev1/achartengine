@@ -106,7 +106,7 @@ reads the response in its first update.
   parts. Proposed: keep it until a plugin needs more.
 - **Streaming responses.** Server-sent events and chunked feeds stay open like a WebSocket.
   Proposed: they reuse the events of #97's connections ([ADR 0024](0024-websocket-connections.md)),
-  in #172.
+  in #172. Settled for server-sent events by [ADR 0025](0025-server-sent-events.md).
 - **Private addresses.** A granted name may resolve to a private or loopback address, through
   the server's DNS or a rebinding attack. Options: leave it, since the user granted the name;
   or have the backend refuse a private address unless the grant names it. Proposed: leave it

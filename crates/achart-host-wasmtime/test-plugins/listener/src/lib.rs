@@ -57,7 +57,7 @@ impl Node for Listener {
                     self.messages += 1;
                     last_bytes = Some(text.len());
                 }
-                SocketEvent::Binary(_) => {}
+                SocketEvent::Binary(_) | SocketEvent::ServerEvent { .. } => {}
                 SocketEvent::Closed { code, reason } => {
                     return Err(node_error(format!("closed with {code}: {reason}")));
                 }

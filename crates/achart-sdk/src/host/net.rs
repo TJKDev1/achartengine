@@ -1,5 +1,5 @@
-//! HTTP requests and WebSocket connections through the host, which need the `net`
-//! permission for the URL's host (DESIGN §8, ADR 0022, ADR 0024).
+//! HTTP requests, WebSocket connections and server-sent events through the host, which need
+//! the `net` permission for the URL's host (DESIGN §8, ADR 0022, ADR 0024, ADR 0025).
 //!
 //! The host sends the request and returns the response with a later update, through the
 //! [`Token`] each function returns. A response with any status, 404 or 500 included, is an
@@ -106,7 +106,12 @@
 //!                     let _refused = feed.send_text(r#"{"subscribe":"BTC-USD"}"#);
 //!                 }
 //!                 Ok(SocketEvent::Text(trade)) => trades.push(trade),
-//!                 Ok(SocketEvent::Binary(_) | SocketEvent::Closed { .. }) | Err(_) => {}
+//!                 Ok(
+//!                     SocketEvent::Binary(_)
+//!                     | SocketEvent::Closed { .. }
+//!                     | SocketEvent::ServerEvent { .. },
+//!                 )
+//!                 | Err(_) => {}
 //!             }
 //!         }
 //!         if feed.has_ended() {
@@ -117,6 +122,85 @@
 //! }
 //! # let mut trades = Trades::new();
 //! # assert!(trades.read_trades().is_empty());
+//! ```
+//!
+//! # Server-sent events
+//!
+//! [`event_stream`] sends a `GET` with `headers` to an `https://` URL, or `http://` to
+//! localhost, and follows the stream of server-sent events it answers with. It returns an
+//! [`EventStream`]. The host refuses it for the reasons it refuses a request, and if it sets
+//! the `accept` header, which the host sets to `text/event-stream` (Malformed).
+//!
+//! Each event reaches the node with a later update, as a connection's do: first
+//! [`SocketEvent::Opened`], then a [`SocketEvent::ServerEvent`] for each event, until
+//! [`SocketEvent::Closed`] or a failure ends the stream. The stream fails with
+//! [`ErrorKind::Failed`] if the response's status isn't 200 or its content type isn't
+//! `text/event-stream`. The host doesn't connect again: to resume, call [`event_stream`] again
+//! with a `last-event-id` header holding the last event's id. Each event's id is the last one
+//! the server set, or else the `last-event-id` the stream sent, so it's always the place to
+//! resume from. Event streams count against the limits of connections, and a node may hold 8
+//! of the two together.
+//!
+//! A node that connects again at once after every failure can spin: a 401 fails each new
+//! stream as soon as it opens. Connect again after [`SocketEvent::Closed`], and after a failure
+//! only once some time has passed.
+//!
+//! A node that follows a stream of quotes:
+//!
+//! ```
+//! use achart_sdk::host::{SocketEvent, net};
+//!
+//! struct Quotes {
+//!     feed: Option<net::EventStream>,
+//!     /// The id of the last event read, to resume from.
+//!     last_id: String,
+//! }
+//!
+//! impl Quotes {
+//!     /// Follows the stream, from the event after `last_id` if it isn't empty.
+//!     fn follow(last_id: String) -> Self {
+//!         let url = "https://stream.example.com/quotes";
+//!         let mut headers = vec![("authorization", "Bearer token")];
+//!         if !last_id.is_empty() {
+//!             headers.push(("last-event-id", last_id.as_str()));
+//!         }
+//!         let feed = net::event_stream(url, &headers).ok();
+//!         Self { feed, last_id }
+//!     }
+//!
+//!     /// Called in each update: the quotes that arrived since the last.
+//!     fn read_quotes(&mut self) -> Vec<String> {
+//!         let mut quotes = Vec::new();
+//!         let Some(feed) = self.feed.as_mut() else {
+//!             return quotes;
+//!         };
+//!         let mut closed = false;
+//!         while let Some(event) = feed.next_event() {
+//!             match event {
+//!                 Ok(SocketEvent::ServerEvent { event, data, id }) => {
+//!                     if event == "quote" {
+//!                         quotes.push(data);
+//!                     }
+//!                     self.last_id = id;
+//!                 }
+//!                 Ok(SocketEvent::Closed { .. }) => closed = true,
+//!                 Ok(SocketEvent::Opened { .. } | SocketEvent::Text(_) | SocketEvent::Binary(_))
+//!                 | Err(_) => {}
+//!             }
+//!         }
+//!         if closed {
+//!             // The server ended the response, so resume after the last event read.
+//!             let last_id = core::mem::take(&mut self.last_id);
+//!             *self = Self::follow(last_id);
+//!         } else if feed.has_ended() {
+//!             // It failed: stay down rather than retry at once.
+//!             self.feed = None;
+//!         }
+//!         quotes
+//!     }
+//! }
+//! # let mut quotes = Quotes::follow(String::new());
+//! # assert!(quotes.read_quotes().is_empty());
 //! ```
 //!
 //! [`ErrorKind::Failed`]: super::ErrorKind::Failed
@@ -175,26 +259,52 @@ pub fn connect(url: &str, protocols: &[&str]) -> Result<Connection, HostError> {
     Ok(Connection::waiting_for(id))
 }
 
+/// Sends a `GET` with `headers`, as name and value, to `url`, and follows the server-sent
+/// events it answers with.
+///
+/// # Errors
+///
+/// Why the host refused the call.
+pub fn event_stream(url: &str, headers: &[(&str, &str)]) -> Result<EventStream, HostError> {
+    let request = HostRequest::EventStream {
+        url,
+        headers: headers.to_vec(),
+    };
+    let id = start_pending(&request, results::Kind::Stream)?;
+    Ok(EventStream::waiting_for(id))
+}
+
 /// A WebSocket the plugin opened with [`connect`]. Keep it in the node and read its events with
 /// [`next_event`](Self::next_event) in each update. The host wakes the node when events arrive.
 ///
 /// Dropping it closes the connection, and the events still on their way are thrown away.
 #[must_use = "the connection's events arrive through it, and dropping it closes it"]
 pub struct Connection {
+    events: Events,
+}
+
+/// A stream of server-sent events the plugin follows with [`event_stream`]. It works as a
+/// [`Connection`] does, without sends: keep it in the node, read its events in each update, and
+/// drop it to close the stream.
+#[must_use = "the stream's events arrive through it, and dropping it closes it"]
+pub struct EventStream {
+    events: Events,
+}
+
+/// The events of a connection or event stream.
+struct Events {
     id: u64,
-    /// Whether [`next_event`](Self::next_event) has returned the connection's last event.
+    /// Whether [`next`](Self::next) has returned the last event.
     ended: bool,
 }
 
-impl Connection {
-    /// The connection of connect call `id`, which the host answered Pending.
-    pub(super) fn waiting_for(id: u64) -> Self {
+impl Events {
+    /// The events of call `id`, which the host answered Pending.
+    fn waiting_for(id: u64) -> Self {
         Self { id, ended: false }
     }
 
-    /// The oldest event that has arrived and hasn't been read, or `None` if there's none now.
-    /// After [`SocketEvent::Closed`] or an error, it returns `None` for good.
-    pub fn next_event(&mut self) -> Option<Result<SocketEvent, HostError>> {
+    fn next(&mut self) -> Option<Result<SocketEvent, HostError>> {
         if self.ended {
             return None;
         }
@@ -205,11 +315,62 @@ impl Connection {
         self.ended = event.as_ref().map_or(true, SocketEvent::ends_stream);
         Some(event)
     }
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        abandon(self.id, results::Kind::Stream);
+    }
+}
+
+impl EventStream {
+    /// The stream of event stream call `id`, which the host answered Pending.
+    pub(super) fn waiting_for(id: u64) -> Self {
+        Self {
+            events: Events::waiting_for(id),
+        }
+    }
+
+    /// The oldest event that has arrived and hasn't been read, or `None` if there's none now.
+    /// After [`SocketEvent::Closed`] or an error, it returns `None` for good.
+    pub fn next_event(&mut self) -> Option<Result<SocketEvent, HostError>> {
+        self.events.next()
+    }
+
+    /// Whether [`next_event`](Self::next_event) has returned the stream's last event.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.events.ended
+    }
+}
+
+impl fmt::Debug for EventStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EventStream")
+            .field("id", &self.events.id)
+            .field("ended", &self.events.ended)
+            .finish()
+    }
+}
+
+impl Connection {
+    /// The connection of connect call `id`, which the host answered Pending.
+    pub(super) fn waiting_for(id: u64) -> Self {
+        Self {
+            events: Events::waiting_for(id),
+        }
+    }
+
+    /// The oldest event that has arrived and hasn't been read, or `None` if there's none now.
+    /// After [`SocketEvent::Closed`] or an error, it returns `None` for good.
+    pub fn next_event(&mut self) -> Option<Result<SocketEvent, HostError>> {
+        self.events.next()
+    }
 
     /// Whether [`next_event`](Self::next_event) has returned the connection's last event.
     #[must_use]
     pub fn has_ended(&self) -> bool {
-        self.ended
+        self.events.ended
     }
 
     /// Sends a text message, once [`SocketEvent::Opened`] has arrived.
@@ -238,23 +399,17 @@ impl Connection {
 
     fn send(&self, message: SocketMessage<'_>) -> Result<(), HostError> {
         finish(&HostRequest::Send {
-            id: self.id,
+            id: self.events.id,
             message,
         })
-    }
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        abandon(self.id, results::Kind::Stream);
     }
 }
 
 impl fmt::Debug for Connection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Connection")
-            .field("id", &self.id)
-            .field("ended", &self.ended)
+            .field("id", &self.events.id)
+            .field("ended", &self.events.ended)
             .finish()
     }
 }

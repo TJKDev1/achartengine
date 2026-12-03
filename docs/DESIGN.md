@@ -158,7 +158,7 @@ A node is described by its kind (a plugin's id and role, or a built-in name) and
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
 ### 6.3 Update protocol (D7)
-A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives. A WebSocket connection's call gets a result for each event until the connection ends ([ADR 0024](adr/0024-websocket-connections.md)).
+A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives. A WebSocket connection's call gets a result for each event until the connection ends ([ADR 0024](adr/0024-websocket-connections.md)), and so does a stream of server-sent events ([ADR 0025](adr/0025-server-sent-events.md)).
 
 Messages a node receives on each input port, as `Change` values:
 
@@ -205,7 +205,7 @@ A node says it is a source or broker with `Node::journaled`. For every step the 
 
 Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)), which the host reads before running them. The user approves them at install time, and may approve only some. The plugin still runs, with `Grants` holding what both the manifest and the user allow, and the host refuses a call that needs anything else with a denied error ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 
-- `net: [hosts]`: outbound network to the listed hosts only: HTTP requests over HTTPS and WebSocket connections over WSS, or plain HTTP and WS to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md), [ADR 0024](adr/0024-websocket-connections.md)).
+- `net: [hosts]`: outbound network to the listed hosts only: HTTP requests and server-sent events over HTTPS and WebSocket connections over WSS, or plain HTTP and WS to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md), [ADR 0024](adr/0024-websocket-connections.md), [ADR 0025](adr/0025-server-sent-events.md)).
 - `storage`: a private key-value store and file area.
 - `secrets: [names]`: the host **signs or authenticates requests on the plugin's behalf**. Plugins never see raw keys.
 - `orders: paper | live`: can submit orders to a broker node. `live` asks for an extra confirmation.

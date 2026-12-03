@@ -9,8 +9,9 @@
 //! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result
 //! arrives with a later update, where the node takes it from the token (ADR 0021). A
 //! WebSocket from [`net::connect`] is a [`net::Connection`], whose events arrive the same way
-//! (ADR 0024). There's no async: the node keeps the token or connection and checks it each
-//! update.
+//! (ADR 0024), and so do those of an [`net::EventStream`] from [`net::event_stream`]
+//! (ADR 0025). There's no async: the node keeps the token, connection or stream and checks it
+//! each update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
 //! calls that need I/O fail with [`ErrorKind::Failed`].

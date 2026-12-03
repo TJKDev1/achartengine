@@ -1,7 +1,7 @@
-//! Network access for plugins, behind the `net` permission (DESIGN §8, ADR 0022, ADR 0024):
-//! the [`NetBackend`] the app implements, the checked [`Url`], and the checks every HTTP
-//! request and WebSocket connection passes, which [`HostServices`](crate::HostServices) lists
-//! for the app.
+//! Network access for plugins, behind the `net` permission (DESIGN §8, ADR 0022, ADR 0024,
+//! ADR 0025): the [`NetBackend`] the app implements, the checked [`Url`], and the checks every
+//! HTTP request, WebSocket connection and event stream passes, which
+//! [`HostServices`](crate::HostServices) lists for the app.
 
 use achart_abi::manifest::Permission;
 use achart_abi::{ErrorKind, HostError, HttpMethod, HttpResponse, SocketMessage};
@@ -11,7 +11,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Completion, Grants, SocketEvents, SocketId, SocketRequest};
+use crate::{Completion, Grants, ServerEvents, SocketEvents, SocketId, SocketRequest};
 
 /// The longest response body a [`NetBackend`] may deliver, in bytes. 16 MiB holds about
 /// 150,000 bars as JSON at about 110 bytes a bar, far more than the 1,000 to 5,000 bars that
@@ -22,8 +22,8 @@ use crate::{Completion, Grants, SocketEvents, SocketId, SocketRequest};
 /// otherwise. A plugin out of memory fails its update, and the response is lost.
 pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Where the app sends plugins' HTTP requests and opens their WebSocket connections. The
-/// desktop app uses an HTTP client, and a browser `fetch` and `WebSocket`.
+/// Where the app sends plugins' HTTP requests and opens their WebSocket connections and event
+/// streams. The desktop app uses an HTTP client, and a browser `fetch` and `WebSocket`.
 ///
 /// # HTTP requests
 ///
@@ -67,9 +67,23 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// The host has no clock, so pings, pongs and timeouts are the backend's. The host fails a
 /// stream whose server chose a subprotocol the plugin didn't offer, so the backend needn't.
 ///
+/// # Event streams
+///
+/// The services check an event stream as they check a `GET` request, then hand it to
+/// [`open_event_stream`](Self::open_event_stream) with the [`ServerEvents`] that the backend
+/// reports through. The backend sends the request with the plugin's headers and an `accept`
+/// header of [`EVENT_STREAM_TYPE`](crate::EVENT_STREAM_TYPE), and reports the response's status
+/// and content type. It then passes on the body's bytes as they come, after undoing any
+/// transfer or content encoding, and the host parses them into events. A browser backend uses
+/// `fetch` with a streamed body, since `EventSource` can't send headers.
+///
+/// The rules for requests hold, except that the backend reads the body for as long as the stream lasts, with no limit
+/// on its length, and closes the connection once a report returns
+/// [`StreamEnded`](crate::StreamEnded) or [`close`](Self::close) names it.
+///
 /// The app must not hold the backend borrowed while it removes or restarts nodes: the host
 /// then can't call [`close`](Self::close), and the backend learns that the stream ended only
-/// when it next reports on that socket.
+/// when it next reports on that connection or event stream.
 pub trait NetBackend {
     /// Sends `request` for the plugin with id `plugin`. Finish `done` with the response.
     fn request(&mut self, plugin: &str, request: HttpRequest, done: Completion<HttpResponse>);
@@ -82,8 +96,18 @@ pub trait NetBackend {
     /// Sends `message` on connection `socket`, which has opened and whose stream hasn't ended.
     fn send(&mut self, socket: SocketId, message: SocketMessage<'_>);
 
-    /// Closes connection `socket` with code 1000, because the plugin closed it or its node
-    /// went away. Report nothing more on it.
+    /// Sends the event stream's `request`, a `GET`, for the plugin with id `plugin`, and
+    /// returns the number that [`close`](Self::close) names it by. Connections and event
+    /// streams share these numbers. Report the response through `events`, at once or later.
+    fn open_event_stream(
+        &mut self,
+        plugin: &str,
+        request: HttpRequest,
+        events: ServerEvents,
+    ) -> SocketId;
+
+    /// Closes connection or event stream `socket`, because the plugin closed it or its node
+    /// went away. A WebSocket closes with code 1000. Report nothing more on it.
     fn close(&mut self, socket: SocketId);
 }
 
@@ -291,8 +315,9 @@ impl fmt::Display for Url {
 /// A [`NetBackend`] that answers from responses set beforehand, and keeps each request it
 /// was sent. It finishes each call before `request` returns, and tests use it.
 ///
-/// It keeps each connection a plugin opens as a [`CannedSocket`], whose events the test
-/// reports, and gives connection `n` the [`SocketId`] `n`.
+/// It keeps each connection a plugin opens as a [`CannedSocket`], and each event stream as a
+/// [`CannedEventStream`], whose events the test reports. It numbers connections and event
+/// streams together from 0, in the order the plugins open them.
 ///
 /// A URL with no response set fails with [`ErrorKind::Failed`], as an unreachable host does.
 /// It holds a response to the backend's rules: one with a body past
@@ -304,12 +329,17 @@ pub struct CannedNet {
     responses: BTreeMap<String, Result<HttpResponse, HostError>>,
     sent: Vec<(String, HttpRequest)>,
     sockets: Vec<CannedSocket>,
+    event_streams: Vec<CannedEventStream>,
+    /// The id of the next connection or event stream.
+    next_socket: u64,
 }
 
 /// A connection a plugin opened in a [`CannedNet`]. The test reports its events, and reads what
 /// the plugin sent.
 #[derive(Debug)]
 pub struct CannedSocket {
+    /// The number the backend gave it.
+    pub id: SocketId,
     /// The id of the plugin that opened it.
     pub plugin: String,
     /// What the plugin asked for.
@@ -319,6 +349,21 @@ pub struct CannedSocket {
     pub events: Option<SocketEvents>,
     /// What the plugin sent, oldest first.
     pub sent: Vec<SentMessage>,
+    /// Whether the host closed it.
+    pub closed: bool,
+}
+
+/// An event stream a plugin opened in a [`CannedNet`]. The test reports its response.
+#[derive(Debug)]
+pub struct CannedEventStream {
+    /// The number the backend gave it.
+    pub id: SocketId,
+    /// The id of the plugin that opened it.
+    pub plugin: String,
+    /// What the plugin asked for.
+    pub request: HttpRequest,
+    /// Where the test reports the response, until it ends the stream or the host closes it.
+    pub events: Option<ServerEvents>,
     /// Whether the host closed it.
     pub closed: bool,
 }
@@ -351,14 +396,21 @@ impl CannedNet {
         &self.sent
     }
 
-    /// Each connection opened so far, oldest first, so connection `n` has [`SocketId`] `n`.
+    /// Each connection opened so far, oldest first.
     pub fn sockets(&mut self) -> &mut [CannedSocket] {
         &mut self.sockets
     }
 
-    fn canned_socket(&mut self, socket: SocketId) -> Option<&mut CannedSocket> {
-        let index = usize::try_from(socket.0).ok()?;
-        self.sockets.get_mut(index)
+    /// Each event stream opened so far, oldest first.
+    pub fn event_streams(&mut self) -> &mut [CannedEventStream] {
+        &mut self.event_streams
+    }
+
+    /// The id for the next connection or event stream.
+    fn take_socket_id(&mut self) -> SocketId {
+        let id = SocketId(self.next_socket);
+        self.next_socket += 1;
+        id
     }
 }
 
@@ -378,8 +430,9 @@ impl NetBackend for CannedNet {
     }
 
     fn connect(&mut self, plugin: &str, request: SocketRequest, events: SocketEvents) -> SocketId {
-        let id = SocketId(u64::try_from(self.sockets.len()).unwrap_or(u64::MAX));
+        let id = self.take_socket_id();
         self.sockets.push(CannedSocket {
+            id,
             plugin: plugin.into(),
             request,
             events: Some(events),
@@ -390,7 +443,7 @@ impl NetBackend for CannedNet {
     }
 
     fn send(&mut self, socket: SocketId, message: SocketMessage<'_>) {
-        if let Some(socket) = self.canned_socket(socket) {
+        if let Some(socket) = self.sockets.iter_mut().find(|canned| canned.id == socket) {
             socket.sent.push(match message {
                 SocketMessage::Text(text) => SentMessage::Text(text.into()),
                 SocketMessage::Binary(bytes) => SentMessage::Binary(bytes.into()),
@@ -398,11 +451,37 @@ impl NetBackend for CannedNet {
         }
     }
 
+    fn open_event_stream(
+        &mut self,
+        plugin: &str,
+        request: HttpRequest,
+        events: ServerEvents,
+    ) -> SocketId {
+        let id = self.take_socket_id();
+        self.event_streams.push(CannedEventStream {
+            id,
+            plugin: plugin.into(),
+            request,
+            events: Some(events),
+            closed: false,
+        });
+        id
+    }
+
     fn close(&mut self, socket: SocketId) {
-        if let Some(socket) = self.canned_socket(socket) {
-            socket.closed = true;
-            // The host has ended the stream, so this reports nothing.
-            socket.events = None;
+        // Connections and event streams share ids, so at most one of these finds `socket`. The
+        // host has ended its stream, so dropping its events reports nothing.
+        if let Some(canned) = self.sockets.iter_mut().find(|canned| canned.id == socket) {
+            canned.closed = true;
+            canned.events = None;
+        }
+        if let Some(canned) = self
+            .event_streams
+            .iter_mut()
+            .find(|canned| canned.id == socket)
+        {
+            canned.closed = true;
+            canned.events = None;
         }
     }
 }

@@ -84,8 +84,8 @@ struct Results {
     arrived: VecDeque<CallResult>,
     /// The calls that haven't finished, and whether the plugin still wants each one's result.
     unfinished: BTreeMap<u64, bool>,
-    /// The connections whose stream of events hasn't ended, and those whose last events wait
-    /// for the node (ADR 0024).
+    /// The connections and event streams whose stream of events hasn't ended, and those whose
+    /// last events wait for the node (ADR 0024, ADR 0025).
     streams: BTreeMap<u64, Stream>,
 }
 
@@ -246,10 +246,15 @@ fn check_order(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError
             stream.opened = true;
             Ok(())
         }
-        SocketEvent::Text(_) | SocketEvent::Binary(_) if !stream.opened => {
+        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::ServerEvent { .. }
+            if !stream.opened =>
+        {
             out_of_order("the app reported a message before the connection opened")
         }
-        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::Closed { .. } => Ok(()),
+        SocketEvent::Text(_)
+        | SocketEvent::Binary(_)
+        | SocketEvent::ServerEvent { .. }
+        | SocketEvent::Closed { .. } => Ok(()),
     }
 }
 
