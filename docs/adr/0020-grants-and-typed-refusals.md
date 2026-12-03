@@ -45,7 +45,9 @@ approvals have, narrowed to what both allow:
 - `net` hosts and `secrets` names are the ones in both lists, in the manifest's order. A list
   with nothing in both grants nothing.
 - `orders` is live only if both say live, and paper otherwise. A user can let a plugin that asks
-  for live orders trade on paper.
+  for live orders trade on paper, but neither the plugin nor the user may mistake a paper order
+  for a live one: each order's result names the mode it ran in, and the app shows "paper only"
+  where the user approves the plugin and wherever its orders appear.
 - A permission the manifest doesn't ask for is never granted, whatever the user approved, so the
   manifest the user reviewed bounds what the plugin can do.
 
@@ -75,6 +77,11 @@ for.
 
 Unknown call is now told apart from malformed: a host that's older than the plugin's SDK
 answers a new call with Unknown call.
+
+The order calls don't exist yet. Whoever designs them (#166) must carry the mode in each
+order's result, so a strategy never reports a paper fill as a real trade. They must also let a
+plugin read its granted mode before its first order, so one built only for live trading can stop,
+and give the app that mode to label the approval screen and the plugin's orders.
 
 Adding a kind needs a new ABI version, as adding a precision or unit does (ADR 0016). Storage
 (#164) needs no new kind: its quota is Too large, and a failed write is Failed.
