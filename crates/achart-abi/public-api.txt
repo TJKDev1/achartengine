@@ -232,6 +232,9 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::Connect
 pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
 pub achart_abi::HostRequest::Connect::url: &'a str
+pub achart_abi::HostRequest::EventStream
+pub achart_abi::HostRequest::EventStream::headers: alloc::vec::Vec<(&'a str, &'a str)>
+pub achart_abi::HostRequest::EventStream::url: &'a str
 pub achart_abi::HostRequest::Forget
 pub achart_abi::HostRequest::Forget::id: u64
 pub achart_abi::HostRequest::Http
@@ -473,6 +476,10 @@ pub achart_abi::SocketEvent::Closed::code: u16
 pub achart_abi::SocketEvent::Closed::reason: alloc::string::String
 pub achart_abi::SocketEvent::Opened
 pub achart_abi::SocketEvent::Opened::protocol: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent
+pub achart_abi::SocketEvent::ServerEvent::data: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent::event: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent::id: alloc::string::String
 pub achart_abi::SocketEvent::Text(alloc::string::String)
 impl achart_abi::SocketEvent
 pub fn achart_abi::SocketEvent::ends_stream(&self) -> bool

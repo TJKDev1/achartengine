@@ -16,7 +16,7 @@ use crate::{DecodeError, TooLarge};
 /// | `Option<Vec<u8>>` | `nil`, or the bytes as a `bin` | storage get |
 /// | `Vec<String>` | `[str, ...]` | storage keys |
 /// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
-/// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed | connect, once per event |
+/// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
 ///
 /// [`CallResult`]: crate::CallResult
 /// [`HostResponse::Pending`]: crate::HostResponse::Pending

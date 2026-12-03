@@ -13,14 +13,15 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
+use crate::event_stream::check_event_stream;
 use crate::link::{Inbox, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::socket::check_connect;
 use crate::{
     Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
-    NetBackend, NodeLink, Plugin, PluginError, Region, SocketEvents, SocketId, SocketRequest,
-    StorageBackend, StorageCall, copy_in, copy_out,
+    NetBackend, NodeLink, Plugin, PluginError, Region, ServerEvents, SocketEvents, SocketId,
+    SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -79,17 +80,24 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 ///
 /// - no connection with the id is open: the plugin never opened it, closed it, or has read
 ///   its end (Malformed).
+/// - the id is an event stream's, which takes no messages (Malformed).
 /// - the node's read licence forbids redistribution, as for a request (Denied).
 /// - the node hasn't taken the connection's Opened event in an update yet (Malformed). Sends
 ///   follow what the node has seen, so they don't depend on when the backend reported.
 /// - its stream has ended, which can happen before the plugin reads the end (Failed).
 ///
-/// A node may hold [`MAX_SOCKETS_PER_NODE`] connections open, and a connect past that is
-/// refused (Too large).
+/// # Event streams
 ///
-/// Forgetting a connect call closes its connection, and the services close each connection
-/// still open when they're dropped, so a node that's removed or restarted leaves none open
-/// (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
+/// The services refuse an event stream ([`HostRequest::EventStream`]) for the same reasons as a
+/// `GET` request, and if it sets the `accept` header, which the backend sets to
+/// `text/event-stream` (Malformed) (ADR 0025).
+///
+/// A node may hold [`MAX_SOCKETS_PER_NODE`] connections and event streams open, counted
+/// together, and a connect or event stream past that is refused (Too large).
+///
+/// Forgetting a connect or event stream call closes its connection, and the services close
+/// each one still open when they're dropped, so a node that's removed or restarted leaves none
+/// open (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
 /// finds it borrowed reaches the backend only when it next reports on that socket.
 ///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
@@ -102,12 +110,21 @@ pub struct HostServices {
     link: NodeLink,
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
-    /// The connections the plugin opened and hasn't closed, by the id of their connect call.
-    /// One whose stream has ended stays until the node has taken its last events, so a send
-    /// before then is refused as Failed, and after it as Malformed.
-    sockets: BTreeMap<u64, SocketId>,
+    /// The connections and event streams the plugin opened and hasn't closed, by the id of
+    /// their call. One whose stream has ended stays until the node has taken its last events,
+    /// so a send before then is refused as Failed, and after it as Malformed.
+    sockets: BTreeMap<u64, Opened>,
     /// The id of the next pending call.
     next_id: u64,
+}
+
+/// A connection or event stream the plugin opened.
+#[derive(Clone, Copy, Debug)]
+struct Opened {
+    /// The number the backend gave it.
+    socket: SocketId,
+    /// Whether it's a WebSocket, which takes sends, rather than an event stream.
+    takes_sends: bool,
 }
 
 /// A backend the app gave the services, and the plugin's id in it.
@@ -245,16 +262,17 @@ impl HostServices {
                 url,
                 headers,
                 body,
-            }) => match self.check_http(method, url, &headers, body) {
-                Ok(request) => self.start_http(request),
-                Err(refusal) => HostResponse::Error(refusal),
-            },
-            Ok(HostRequest::Connect { url, protocols }) => {
-                match self.check_connect(url, &protocols) {
-                    Ok(request) => self.start_connect(request),
-                    Err(refusal) => HostResponse::Error(refusal),
-                }
-            }
+            }) => self
+                .check_http(method, url, &headers, body)
+                .map_or_else(HostResponse::Error, |request| self.start_http(request)),
+            Ok(HostRequest::Connect { url, protocols }) => self
+                .check_connect(url, &protocols)
+                .map_or_else(HostResponse::Error, |request| self.start_connect(request)),
+            Ok(HostRequest::EventStream { url, headers }) => self
+                .check_event_stream(url, &headers)
+                .map_or_else(HostResponse::Error, |request| {
+                    self.start_event_stream(request)
+                }),
             Ok(HostRequest::Send { id, message }) => match self.send(id, message) {
                 Ok(()) => HostResponse::Done,
                 Err(refusal) => HostResponse::Error(refusal),
@@ -372,24 +390,62 @@ impl HostServices {
     /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
     /// answers Pending.
     fn start_connect(&mut self, request: SocketRequest) -> HostResponse {
+        let offered = request.protocols.clone();
+        self.open(true, |backend, plugin, id, inbox| {
+            backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
+        })
+    }
+
+    /// The request an event stream call asks for, if it passes the checks [`HostServices`]
+    /// lists, or why the host refuses it.
+    fn check_event_stream(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<HttpRequest, HostError> {
+        let request = check_event_stream(&self.grants, url, headers)?;
+        self.check_redistribution()?;
+        Ok(request)
+    }
+
+    /// Hands the backend an event stream
+    /// [`check_event_stream`](Self::check_event_stream) allowed, and answers Pending.
+    fn start_event_stream(&mut self, request: HttpRequest) -> HostResponse {
+        self.open(false, |backend, plugin, id, inbox| {
+            backend.open_event_stream(plugin, request, ServerEvents::new(id, inbox))
+        })
+    }
+
+    /// Opens a connection or event stream with `open`, which gets the backend, the plugin's
+    /// id, the call's id and the inbox its events go to, unless the node holds as many as it
+    /// may. Answers Pending.
+    fn open(
+        &mut self,
+        takes_sends: bool,
+        open: impl FnOnce(&mut dyn NetBackend, &str, u64, Inbox) -> SocketId,
+    ) -> HostResponse {
         self.forget_finished_sockets();
         if self.sockets.len() >= MAX_SOCKETS_PER_NODE {
             return refuse(
                 ErrorKind::TooLarge,
                 format!(
-                    "the node already holds {MAX_SOCKETS_PER_NODE} connections, the most it may"
+                    "the node already holds {MAX_SOCKETS_PER_NODE} connections and event \
+                     streams, the most it may"
                 ),
             );
         }
         let id = self.next_id;
         let inbox = self.link.inbox().clone();
-        let offered = request.protocols.clone();
-        match self.net_backend(|backend, plugin| {
-            backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
-        }) {
+        match self.net_backend(|backend, plugin| open(backend, plugin, id, inbox)) {
             Ok(socket) => {
                 self.next_id += 1;
-                self.sockets.insert(id, socket);
+                self.sockets.insert(
+                    id,
+                    Opened {
+                        socket,
+                        takes_sends,
+                    },
+                );
                 HostResponse::Pending { id }
             }
             Err(refusal) => HostResponse::Error(refusal),
@@ -405,13 +461,21 @@ impl HostServices {
                 message: text,
             })
         };
-        let Some(&socket) = self.sockets.get(&id) else {
+        let Some(&opened) = self.sockets.get(&id) else {
             return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
         };
+        if !opened.takes_sends {
+            return refusal(
+                ErrorKind::Malformed,
+                format!("{id} is an event stream, which takes no messages"),
+            );
+        }
         // Before the connection's state, so a node that may not send learns nothing more.
         self.check_redistribution()?;
         match self.link.inbox().stream_state(id) {
-            StreamState::Open => self.net_backend(|backend, _plugin| backend.send(socket, message)),
+            StreamState::Open => {
+                self.net_backend(|backend, _plugin| backend.send(opened.socket, message))
+            }
             StreamState::Opening => refusal(
                 ErrorKind::Malformed,
                 format!("connection {id} hasn't opened yet"),
@@ -428,9 +492,10 @@ impl HostServices {
         self.sockets.retain(|&id, _| inbox.knows_stream(id));
     }
 
-    /// Stops connection `id`'s events, and closes its socket if its stream hadn't ended.
+    /// Stops connection or event stream `id`'s events, and closes it if its stream hadn't
+    /// ended.
     fn close(&mut self, id: u64) {
-        let Some(socket) = self.sockets.remove(&id) else {
+        let Some(Opened { socket, .. }) = self.sockets.remove(&id) else {
             return;
         };
         if self.link.inbox().end_stream(id) {
@@ -635,3 +700,6 @@ mod net_tests;
 
 #[cfg(test)]
 mod socket_tests;
+
+#[cfg(test)]
+mod event_stream_tests;

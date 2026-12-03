@@ -34,27 +34,8 @@ fn requests() -> Vec<HostRequest<'static>> {
                 headers: alloc::vec![("accept", "application/json"), ("x-empty", "")],
                 body: b"{}",
             },
-            HostRequest::Connect {
-                url: "wss://stream.example.com/trades",
-                protocols: alloc::vec!["v2", "v1"],
-            },
-            HostRequest::Connect {
-                url: "",
-                protocols: Vec::new(),
-            },
-            HostRequest::Send {
-                id: 3,
-                message: SocketMessage::Text("subscribe"),
-            },
-            HostRequest::Send {
-                id: u64::MAX,
-                message: SocketMessage::Binary(&[0, 255]),
-            },
-            HostRequest::Send {
-                id: 0,
-                message: SocketMessage::Text(""),
-            },
         ])
+        .chain(stream_requests())
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
             method,
             url: "",
@@ -62,6 +43,40 @@ fn requests() -> Vec<HostRequest<'static>> {
             body: &[],
         }))
         .collect()
+}
+
+/// The calls that open and use connections and event streams.
+fn stream_requests() -> [HostRequest<'static>; 7] {
+    [
+        HostRequest::Connect {
+            url: "wss://stream.example.com/trades",
+            protocols: alloc::vec!["v2", "v1"],
+        },
+        HostRequest::Connect {
+            url: "",
+            protocols: Vec::new(),
+        },
+        HostRequest::Send {
+            id: 3,
+            message: SocketMessage::Text("subscribe"),
+        },
+        HostRequest::Send {
+            id: u64::MAX,
+            message: SocketMessage::Binary(&[0, 255]),
+        },
+        HostRequest::Send {
+            id: 0,
+            message: SocketMessage::Text(""),
+        },
+        HostRequest::EventStream {
+            url: "https://stream.example.com/events",
+            headers: alloc::vec![("authorization", "Bearer t"), ("last-event-id", "41")],
+        },
+        HostRequest::EventStream {
+            url: "",
+            headers: Vec::new(),
+        },
+    ]
 }
 
 fn error(kind: ErrorKind, message: &str) -> HostError {
@@ -211,6 +226,15 @@ fn the_socket_layouts_are_fixed() {
             "tag, id, message: {message:?}"
         );
     }
+    let event_stream = HostRequest::EventStream {
+        url: "u",
+        headers: alloc::vec![("n", "v")],
+    };
+    assert_eq!(
+        event_stream.encode().unwrap(),
+        [0x93, 9, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v'],
+        "tag, URL, headers"
+    );
 }
 
 #[test]
@@ -242,6 +266,15 @@ fn a_socket_call_with_the_wrong_fields_is_malformed() {
             &[0x93, 8, 0, 0x92, 1, 0xa0],
             "a binary message: a bin at byte 5",
         ),
+        (
+            &[0x94, 9, 0xa0, 0x90, 0],
+            "an event stream call: an array of 3 at byte 0",
+        ),
+        (&[0x93, 9, 0xa0, 0xa0], "HTTP headers: an array at byte 3"),
+        (
+            &[0x93, 9, 0xa0, 0x91, 0x91, 0xa0],
+            "an HTTP header: an array of 2 at byte 4",
+        ),
     ] {
         assert_eq!(
             HostRequest::decode(bytes),
@@ -257,8 +290,8 @@ fn a_socket_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 9, 0, 0xa0][..], 9), // tag 9, with a log's fields
-        (&[0x91, 0x7f], 127),         // tag 127, alone
+        (&[0x93, 10, 0, 0xa0][..], 10), // tag 10, with a log's fields
+        (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
             HostRequest::decode(bytes),

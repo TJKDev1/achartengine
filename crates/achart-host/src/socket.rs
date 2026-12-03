@@ -143,7 +143,10 @@ impl SocketEvents {
 
     /// Reports `event`, and forgets the inbox once the stream has ended, so `Drop` reports
     /// nothing more.
-    fn report(&mut self, event: Result<SocketEvent, HostError>) -> Result<(), StreamEnded> {
+    pub(crate) fn report(
+        &mut self,
+        event: Result<SocketEvent, HostError>,
+    ) -> Result<(), StreamEnded> {
         let inbox = self.inbox.as_ref().ok_or(StreamEnded)?;
         let delivered = inbox.push_event(self.id, event);
         if delivered.is_err() {

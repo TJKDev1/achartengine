@@ -247,6 +247,54 @@ fn a_connection_shows_its_call() {
     assert_eq!(format!("{feed:?}"), "Connection { id: 7, ended: false }");
 }
 
+/// An event stream for event stream call `id`, as `event_stream` makes when the host answers
+/// Pending.
+fn event_stream(id: u64) -> net::EventStream {
+    results::wait_for(id, results::Kind::Stream);
+    net::EventStream::waiting_for(id)
+}
+
+#[test]
+fn an_event_stream_reads_its_events_until_the_last() {
+    let mut feed = event_stream(10);
+    assert_eq!(feed.next_event(), None, "nothing arrived yet");
+    let quote = SocketEvent::ServerEvent {
+        event: "quote".into(),
+        data: "1".into(),
+        id: "7".into(),
+    };
+    results::arrive(vec![ok(10, &quote), closed(10)]).unwrap();
+    assert_eq!(feed.next_event(), Some(Ok(quote)));
+    assert!(!feed.has_ended());
+    assert!(matches!(
+        feed.next_event(),
+        Some(Ok(SocketEvent::Closed { .. }))
+    ));
+    assert!(feed.has_ended());
+    assert_eq!(feed.next_event(), None, "nothing after the last");
+}
+
+#[test]
+fn a_dropped_event_stream_throws_its_events_away() {
+    drop(event_stream(11));
+    results::arrive(vec![text(11, "a")]).unwrap();
+    assert_eq!(results::take_event(11), None, "thrown away as it arrives");
+}
+
+#[test]
+fn natively_event_streams_fail() {
+    assert_eq!(
+        net::event_stream("https://example.com/", &[("a", "b")]).unwrap_err(),
+        failed("there's no host when a plugin runs natively")
+    );
+}
+
+#[test]
+fn an_event_stream_shows_its_call() {
+    let feed = event_stream(12);
+    assert_eq!(format!("{feed:?}"), "EventStream { id: 12, ended: false }");
+}
+
 #[test]
 fn a_token_shows_its_call() {
     let get = token::<()>(9);

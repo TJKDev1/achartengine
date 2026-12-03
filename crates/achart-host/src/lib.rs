@@ -6,7 +6,8 @@
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
 //! each plugin's private store in a [`StorageBackend`] (ADR 0021), and sends its HTTP requests
-//! and holds its WebSocket connections in a [`NetBackend`] (ADR 0022, ADR 0024). A
+//! and holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022,
+//! ADR 0024, ADR 0025). A
 //! [`NodeLink`] carries the results of those calls from a plugin's services to its node.
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
@@ -19,6 +20,7 @@
 
 extern crate alloc;
 
+mod event_stream;
 mod grants;
 mod link;
 mod manifest_section;
@@ -38,15 +40,17 @@ pub use achart_abi::LogLevel;
 pub use achart_abi::manifest;
 /// The parts of an HTTP request and its response.
 pub use achart_abi::{HttpMethod, HttpResponse};
-/// What a plugin sends on a WebSocket connection, and what reaches it.
+/// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
+/// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
+pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::NodeLink;
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use net::{
-    CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend, RESERVED_HEADERS,
-    Scheme, SentMessage, Url,
+    CannedEventStream, CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend,
+    RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
