@@ -6,8 +6,8 @@
 
 ## Context
 
-With `secrets: [names]` the host signs or authenticates a plugin's requests, and the plugin
-never sees a raw key (DESIGN §8). The requests are the HTTP requests, WebSocket connections and
+A plugin lists the names of the secrets it needs in its manifest's `secrets` permission, and the
+host then signs or authenticates its requests, so the plugin never sees a raw key (DESIGN §8). The requests are the HTTP requests, WebSocket connections and
 event streams of ADR 0022, 0024 and 0025.
 
 Exchanges and data vendors authenticate in a few ways. Many send a token as it is, in a header
@@ -78,7 +78,7 @@ Option 1 for each.
 **The uses.** The HTTP, connect, send and event stream calls each end with
 `secrets: [use, ...]`, so `ABI_VERSION` is 8. The uses run in order.
 
-| Value | Encoding |
+| Field | Encoding |
 |-------|----------|
 | Insert a token | `[0, secret: str, place]` |
 | Sign | `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` |
@@ -134,10 +134,11 @@ A source can read a vendor's API with a token, and a broker can sign orders, wit
 holding a key. A browser backend can authenticate a WebSocket, which takes no headers.
 
 A server that echoes a request can give a plugin a token, which the user entered for that
-server. It can also give back a signature of a message the plugin chose, which the plugin could
-then send to another host it was granted. The exchange's own limits on a key, such as no
-withdrawals and an IP allow list, are the defence there, and the app's trust screen should say
-so.
+server.
+
+It can also give back a signature of a message the plugin chose, which the plugin could then
+send to another host it was granted. The exchange's own limits on a key, such as no withdrawals
+and an IP allow list, are the defence there, and the app's trust screen should say so.
 
 Signing schemes outside HMAC, such as Coinbase's ES256 JWTs or Ed25519 keys, need another
 algorithm and a new `ABI_VERSION`. A token that must be transformed before it's sent, such as

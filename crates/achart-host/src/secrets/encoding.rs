@@ -23,15 +23,16 @@ pub(super) fn encode(bytes: &[u8], encoding: SignatureEncoding) -> String {
 fn hex(bytes: &[u8], digits: &[u8; 16]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
-        text.push(digit(digits, byte >> 4));
-        text.push(digit(digits, byte & 0xf));
+        text.push(symbol(digits, byte >> 4));
+        text.push(symbol(digits, byte & 0xf));
     }
     text
 }
 
-/// The digit for `value`, which is below the number of digits.
-fn digit(digits: &[u8], value: u8) -> char {
-    digits
+/// The symbol for `value` in `symbols`, a hex or base64 alphabet. Callers pass a value below
+/// the alphabet's length, so the `?` never shows.
+fn symbol(symbols: &[u8], value: u8) -> char {
+    symbols
         .get(usize::from(value))
         .copied()
         .map_or('?', char::from)
@@ -46,8 +47,9 @@ fn base64_encode(bytes: &[u8]) -> String {
         // A chunk of n bytes fills n + 1 characters, and `=` pads the group to 4.
         for i in 0..4 {
             if i <= chunk.len() {
+                // The mask leaves 6 bits, all of them in the last byte.
                 let [.., sextet] = ((group >> (18 - 6 * i)) & 0x3f).to_be_bytes();
-                text.push(digit(BASE64, sextet));
+                text.push(symbol(BASE64, sextet));
             } else {
                 text.push('=');
             }
@@ -76,7 +78,7 @@ pub(super) fn base64_decode(text: &str) -> Option<Vec<u8>> {
             value = (value << 6) + u32::try_from(sextet).ok()?;
         }
         value <<= 6 * padding;
-        // A group of 4 characters holds 3 bytes, less one for each `=`.
+        // `value` holds the group's 24 bits: 3 bytes, less one for each `=`.
         let [_, high, middle, low] = value.to_be_bytes();
         decoded.extend_from_slice([high, middle, low].get(..3 - padding)?);
     }
@@ -96,8 +98,8 @@ pub(super) fn percent_encode(text: &str) -> String {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');
-            encoded.push(digit(UPPER_HEX, byte >> 4));
-            encoded.push(digit(UPPER_HEX, byte & 0xf));
+            encoded.push(symbol(UPPER_HEX, byte >> 4));
+            encoded.push(symbol(UPPER_HEX, byte & 0xf));
         }
     }
     encoded

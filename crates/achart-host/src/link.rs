@@ -88,10 +88,10 @@ struct Results {
     /// The connections and event streams whose stream of events hasn't ended, and those whose
     /// last events wait for the node (ADR 0024, ADR 0025).
     streams: BTreeMap<u64, Stream>,
-    /// The secret values the host put into each call, which it removes from the call's
-    /// failures (ADR 0026). A backend's error may quote the URL or the request, and the plugin
-    /// must not read them there.
-    secrets: BTreeMap<u64, Vec<String>>,
+    /// The secret values the host put into each call, which it hides in the call's failures
+    /// (ADR 0026). A backend's error may quote the URL or the request, and the plugin must not
+    /// read them there.
+    hidden: BTreeMap<u64, Vec<String>>,
 }
 
 /// A connection's stream of events.
@@ -131,10 +131,8 @@ impl Inbox {
     /// Queues `result` for the node, unless the plugin forgot its call.
     pub(crate) fn push(&self, mut result: CallResult) {
         let mut results = self.0.borrow_mut();
-        let secrets = results.secrets.remove(&result.id);
-        if let (Err(error), Some(secrets)) = (&mut result.outcome, &secrets) {
-            hide_secrets(error, secrets);
-        }
+        let hidden = results.hidden.remove(&result.id).unwrap_or_default();
+        hide_in(&mut result.outcome, &hidden);
         if results.unfinished.remove(&result.id) != Some(false) {
             results.arrived.push_back(result);
         }
@@ -147,19 +145,16 @@ impl Inbox {
             .into_iter()
             .filter(|value| !value.is_empty())
             .collect();
-        if !values.is_empty() {
-            self.0
-                .borrow_mut()
-                .secrets
-                .entry(id)
-                .or_default()
-                .extend(values);
+        if values.is_empty() {
+            return;
         }
+        let mut results = self.0.borrow_mut();
+        results.hidden.entry(id).or_default().extend(values);
     }
 
     /// Forgets the values hidden in call `id`'s failures, for a call the backend never got.
     pub(crate) fn stop_hiding(&self, id: u64) {
-        self.0.borrow_mut().secrets.remove(&id);
+        self.0.borrow_mut().hidden.remove(&id);
     }
 
     /// Throws away the result of call `id`, now if it has arrived or else when it does.
@@ -212,13 +207,12 @@ impl Inbox {
         let failed = outcome.is_err();
         let ended = failed || closes;
         stream.ended = ended;
-        if let Err(error) = &mut outcome
-            && let Some(secrets) = results.secrets.get(&id)
-        {
-            hide_secrets(error, secrets);
-        }
+        hide_in(
+            &mut outcome,
+            results.hidden.get(&id).map_or(&[], Vec::as_slice),
+        );
         if ended {
-            results.secrets.remove(&id);
+            results.hidden.remove(&id);
         }
         results.arrived.push_back(CallResult { id, outcome });
         if failed { Err(StreamEnded) } else { Ok(()) }
@@ -250,7 +244,7 @@ impl Inbox {
     pub(crate) fn end_stream(&self, id: u64) -> bool {
         let mut results = self.0.borrow_mut();
         results.arrived.retain(|result| result.id != id);
-        results.secrets.remove(&id);
+        results.hidden.remove(&id);
         results
             .streams
             .remove(&id)
@@ -258,11 +252,11 @@ impl Inbox {
     }
 }
 
-/// `error` with each of `secrets` in its message replaced by `<secret>`.
-fn hide_secrets(error: &mut HostError, secrets: &[String]) {
-    for secret in secrets {
-        if error.message.contains(secret.as_str()) {
-            error.message = error.message.replace(secret.as_str(), "<secret>");
+/// Replaces each of `hidden` in a failure's message with `<secret>`.
+fn hide_in<T>(outcome: &mut Result<T, HostError>, hidden: &[String]) {
+    if let Err(error) = outcome {
+        for value in hidden {
+            error.message = error.message.replace(value.as_str(), "<secret>");
         }
     }
 }

@@ -27,7 +27,7 @@ pub enum SecretUse<'a> {
 pub struct Signature<'a> {
     /// The name of the signing key. A token can't sign.
     pub key: &'a str,
-    /// How the key's value gives the HMAC's key bytes.
+    /// How to turn the key's value into the HMAC's key bytes.
     pub key_form: KeyForm,
     /// The HMAC's hash.
     pub algorithm: MacAlgorithm,
@@ -60,12 +60,12 @@ pub enum MessagePart<'a> {
     Token(&'a str),
 }
 
-/// How a signing key's value gives the bytes of the HMAC's key.
+/// How to turn a signing key's value into the bytes of the HMAC's key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyForm {
     /// The value's UTF-8 bytes, as most exchanges use them.
     Utf8,
-    /// The bytes the value holds in base64 with padding, as Kraken's keys are given.
+    /// The value decoded from base64 with padding, as Kraken gives its keys.
     Base64,
 }
 
@@ -159,22 +159,26 @@ fn write_signature(writer: &mut Writer, signature: &Signature<'_>) {
     writer.uint(signature.key_form.tag());
     writer.uint(signature.algorithm.tag());
     writer.array(signature.message.len());
-    for part in &signature.message {
-        writer.array(2);
-        match part {
-            MessagePart::Bytes(bytes) => {
-                writer.uint(BYTES);
-                writer.bin_len(bytes.len());
-                writer.raw(bytes);
-            }
-            MessagePart::Token(name) => {
-                writer.uint(TOKEN);
-                writer.str(name);
-            }
-        }
+    for &part in &signature.message {
+        write_part(writer, part);
     }
     writer.uint(signature.encoding.tag());
     write_place(writer, signature.place);
+}
+
+fn write_part(writer: &mut Writer, part: MessagePart<'_>) {
+    writer.array(2);
+    match part {
+        MessagePart::Bytes(bytes) => {
+            writer.uint(BYTES);
+            writer.bin_len(bytes.len());
+            writer.raw(bytes);
+        }
+        MessagePart::Token(name) => {
+            writer.uint(TOKEN);
+            writer.str(name);
+        }
+    }
 }
 
 fn write_place(writer: &mut Writer, place: SecretPlace<'_>) {

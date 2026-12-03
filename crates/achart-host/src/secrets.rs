@@ -107,8 +107,9 @@ pub(crate) struct Keyring<'k> {
 }
 
 impl Keyring<'_> {
-    /// Puts each use's value into `target`, a call to `host` as a `net` grant names it, and
-    /// returns the values as the call holds them, or says why the host refuses the call.
+    /// Puts each use's value into `target`, a call to `host` as a `net` grant names it, or
+    /// says why the host refuses the call. Returns each form of each value the call now holds,
+    /// for the host to hide in the call's failures.
     pub(crate) fn fill(
         &self,
         uses: &[SecretUse<'_>],
@@ -125,9 +126,10 @@ impl Keyring<'_> {
         let mut placed = Vec::new();
         for secret_use in uses {
             let (place, value) = match secret_use {
-                SecretUse::Insert { secret, place } => {
-                    (*place, self.lookup(secret, SecretKind::Token, host)?.value)
-                }
+                SecretUse::Insert { secret, place } => (
+                    *place,
+                    self.authorize(secret, SecretKind::Token, host)?.value,
+                ),
                 SecretUse::Sign(signature) => (signature.place, self.sign(signature, host)?),
             };
             match place {
@@ -140,6 +142,7 @@ impl Keyring<'_> {
                 }
                 SecretPlace::Query(name) => {
                     let url = url.as_deref_mut().ok_or_else(|| no_place(call, "query"))?;
+                    // A failure may quote the value percent-encoded or decoded, so hide both.
                     placed.push(add_query(url, name, &value)?);
                     placed.push(value);
                 }
@@ -158,9 +161,10 @@ impl Keyring<'_> {
         Ok(placed)
     }
 
-    /// The secret `name`, if the plugin may use it as a `kind` in a call to `host`, or why the
-    /// host refuses.
-    fn lookup(&self, name: &str, kind: SecretKind, host: &str) -> Result<Secret, HostError> {
+    /// The secret `name`, if the plugin may use it as a `kind` in a call to `host`: its grant
+    /// names it, the app has it, and the user set it as a `kind` for `host`. Or why the host
+    /// refuses.
+    fn authorize(&self, name: &str, kind: SecretKind, host: &str) -> Result<Secret, HostError> {
         if !self
             .grants
             .allows(&Permission::Secrets(alloc::vec![name.into()]))
@@ -197,7 +201,7 @@ impl Keyring<'_> {
 
     /// The signature `signature` asks for, written in its encoding, or why the host refuses.
     fn sign(&self, signature: &Signature<'_>, host: &str) -> Result<String, HostError> {
-        let key = self.lookup(signature.key, SecretKind::SigningKey, host)?;
+        let key = self.authorize(signature.key, SecretKind::SigningKey, host)?;
         let key = match signature.key_form {
             KeyForm::Utf8 => key.value.into_bytes(),
             KeyForm::Base64 => encoding::base64_decode(&key.value).ok_or_else(|| {
@@ -212,20 +216,22 @@ impl Keyring<'_> {
             match part {
                 MessagePart::Bytes(bytes) => message.extend_from_slice(bytes),
                 MessagePart::Token(name) => message.extend_from_slice(
-                    self.lookup(name, SecretKind::Token, host)?.value.as_bytes(),
+                    self.authorize(name, SecretKind::Token, host)?
+                        .value
+                        .as_bytes(),
                 ),
             }
         }
         let mac = match signature.algorithm {
-            MacAlgorithm::HmacSha256 => hmac::<Hmac<Sha256>>(&key, &message)?,
-            MacAlgorithm::HmacSha512 => hmac::<Hmac<Sha512>>(&key, &message)?,
+            MacAlgorithm::HmacSha256 => mac_of::<Hmac<Sha256>>(&key, &message)?,
+            MacAlgorithm::HmacSha512 => mac_of::<Hmac<Sha512>>(&key, &message)?,
         };
         Ok(encoding::encode(&mac, signature.encoding))
     }
 }
 
 /// The HMAC of `message` under `key`.
-fn hmac<M: Mac + KeyInit>(key: &[u8], message: &[u8]) -> Result<Vec<u8>, HostError> {
+fn mac_of<M: Mac + KeyInit>(key: &[u8], message: &[u8]) -> Result<Vec<u8>, HostError> {
     // An HMAC takes a key of any length, so this never fails.
     let mut mac = <M as KeyInit>::new_from_slice(key)
         .map_err(|_invalid| failed("the HMAC refused its key".into()))?;
