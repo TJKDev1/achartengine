@@ -20,6 +20,8 @@ declare -A allowed=(
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-sources]="achart-core"
   [achart-indicators]="achart-core"
+  # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
+  [achart-trading]="achart-core"
   [achart-transforms]="achart-core"
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
@@ -50,6 +52,7 @@ declare -A forbidden=(
   [achart-sources]="$engine_forbidden"
   [achart-indicators]="$engine_forbidden"
   [achart-transforms]="$engine_forbidden"
+  [achart-trading]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-series]="$engine_forbidden"

@@ -1,0 +1,47 @@
+pub mod achart_trading
+pub struct achart_trading::BacktestBroker
+impl achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::new() -> Self
+impl achart_core::recompute::Recompute for achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::BacktestBroker::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::BacktestBroker::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::clone(&self) -> Self
+impl core::default::Default for achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::default() -> Self
+impl core::fmt::Debug for achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_trading::BacktestBroker
+impl core::marker::Forget for achart_trading::BacktestBroker
+impl core::marker::Freeze for achart_trading::BacktestBroker
+impl core::marker::Move for achart_trading::BacktestBroker
+impl core::marker::Send for achart_trading::BacktestBroker
+impl core::marker::Sync for achart_trading::BacktestBroker
+impl core::marker::Unpin for achart_trading::BacktestBroker
+impl core::marker::UnsafeUnpin for achart_trading::BacktestBroker
+impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::BacktestBroker
+impl core::panic::unwind_safe::UnwindSafe for achart_trading::BacktestBroker
+pub struct achart_trading::MaCross
+impl achart_trading::MaCross
+pub fn achart_trading::MaCross::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> core::option::Option<Self>
+impl achart_core::recompute::Recompute for achart_trading::MaCross
+pub fn achart_trading::MaCross::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::MaCross::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::MaCross::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_trading::MaCross
+pub fn achart_trading::MaCross::clone(&self) -> Self
+impl core::fmt::Debug for achart_trading::MaCross
+pub fn achart_trading::MaCross::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_trading::MaCross
+impl core::marker::Freeze for achart_trading::MaCross
+impl core::marker::Move for achart_trading::MaCross
+impl core::marker::Send for achart_trading::MaCross
+impl core::marker::Sync for achart_trading::MaCross
+impl core::marker::Unpin for achart_trading::MaCross
+impl core::marker::UnsafeUnpin for achart_trading::MaCross
+impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::MaCross
+impl core::panic::unwind_safe::UnwindSafe for achart_trading::MaCross
+pub fn achart_trading::fills_schema() -> achart_core::schema::Schema
+pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
+pub fn achart_trading::positions_schema() -> achart_core::schema::Schema

@@ -142,6 +142,8 @@ A plugin exports one or more **roles**. Each role is a versioned message interfa
 | `shell` | Arranges panels and charts into a whole UI | "Scalper layout" |
 | `service` | An API other plugins call over the bus | Symbol search, calendar |
 
+A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading`, and a strategy doesn't see its fills yet, because the graph has no cycles ([ADR 0027](adr/0027-orders-as-datasets.md)).
+
 ### 6.2 Graph
 Nodes have typed **ports** described by a dataset schema (column names and types, key type). The engine:
 - checks connections,
@@ -208,7 +210,7 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `net: [hosts]`: outbound network to the listed hosts only: HTTP requests and server-sent events over HTTPS and WebSocket connections over WSS, or plain HTTP and WS to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md), [ADR 0024](adr/0024-websocket-connections.md), [ADR 0025](adr/0025-server-sent-events.md)).
 - `storage`: a private key-value store and file area.
 - `secrets: [names]`: the host **signs or authenticates requests on the plugin's behalf**. Plugins never see raw keys. A call names a secret and where its value or an HMAC signature goes: a header, a query parameter, or a marker in the body or a WebSocket message. The user enters each secret once, as a token or a signing key, for the hosts it may go to, and any plugin granted its name may use it ([ADR 0026](adr/0026-secrets.md)).
-- `orders: paper | live`: can submit orders to a broker node. `live` asks for an extra confirmation. A user may grant paper to a plugin that asks for live, and then each order's result says it ran on paper and the app labels the plugin "paper only" ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
+- `orders: paper | live`: can wire orders to a broker node ([ADR 0027](adr/0027-orders-as-datasets.md)). `live` asks for an extra confirmation. A user may grant paper to a plugin that asks for live, and then each order's result says it ran on paper and the app labels the plugin "paper only" ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 - `read-graph`: can observe other nodes' outputs beyond its wired inputs.
 - `notify`: OS notifications and sounds.
 - `clipboard`, `files: pick` (a file chosen by the user through a dialog).
@@ -315,6 +317,8 @@ crates/
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
   achart-indicators/      first-party indicators as native nodes; plugins/ builds them as plugins (T3)
   achart-sources/         first-party sources, native until the SDK exists (T1)
+  achart-trading/         orders, fills and positions, an MA-cross strategy and a backtest broker
+                          (T8, ADR 0027)
   achart-transforms/      first-party transforms (resample, volume profile, align), native for now
                           (T2, T5)
   achart-series/          first-party series (candles, OHLC bars, lines, area, baseline, histogram,
