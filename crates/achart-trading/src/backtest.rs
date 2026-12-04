@@ -149,10 +149,13 @@ impl Account {
     /// Fills every order from before `time` at `open`, the open of the bar at `time`. An order
     /// with no quantity is skipped.
     fn fill_orders_before(&mut self, time: Timestamp, open: f64, orders: &Orders<'_>) {
-        while let Some(&order_time) = orders.times.get(self.next_order)
-            && order_time < time
-        {
-            if let Some(quantity) = orders.quantity.get(self.next_order) {
+        let unfilled = orders.times.get(self.next_order..).unwrap_or_default();
+        let due = unfilled
+            .iter()
+            .take_while(|&&order_time| order_time < time)
+            .count();
+        for order in self.next_order..self.next_order + due {
+            if let Some(quantity) = orders.quantity.get(order) {
                 self.position += quantity;
                 self.cash -= quantity * open;
                 self.fills.push(Fill {
@@ -161,8 +164,8 @@ impl Account {
                     price: open,
                 });
             }
-            self.next_order += 1;
         }
+        self.next_order += due;
     }
 
     /// Records the position after a bar, and the profit or loss at its `close`.
