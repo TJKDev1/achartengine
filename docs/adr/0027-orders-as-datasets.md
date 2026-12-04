@@ -33,9 +33,9 @@ paper fill as a trade.
 
 ## Decision
 
-Option 1. It needs nothing new in the graph, and T8 has to prove the flow and determinism, which
-option 1 gets from the graph as it is. A strategy that needs its fills can get option 3 later as
-an addition, without changing the datasets below.
+Option 1. It needs nothing new in the graph. T8 has to show that orders flow and that runs are
+deterministic, and the graph as it is already gives both. A strategy that needs its fills can
+get option 3 later as an addition, without changing the datasets below.
 
 The schemas live in a new crate, `achart-trading`, which depends only on `achart-core`. Markets
 stay out of the core (DESIGN §1, principle 3):
@@ -54,16 +54,11 @@ orders, fees and slippage are later columns and settings.
 `live` answers ADR 0020: each fill says whether it was a real trade. A backtest's and a paper
 broker's fills are all `false`.
 
-The crate has two nodes, both in the `Recompute` style:
-
-- `MaCross` reads a fast and a slow average on two inputs and is long or flat. It buys when the
-  fast one crosses above and sells what it holds when it crosses back. It doesn't see its fills,
-  so it assumes each order fills, which a backtest's market orders do.
-- `BacktestBroker` reads bars and orders, fills each order at the open of the first bar after
-  it, and writes the position and the profit or loss at each bar's close.
-
-Neither is journaled. The backtest broker's fills follow from its inputs, so a replay runs it
-again. A paper or live broker depends on the outside world and must be journaled (DESIGN §7).
+The crate has two nodes for T8. `MaCross` is long or flat and trades the crossings of two
+averages, assuming each order fills. `BacktestBroker` fills each order at the open of the first
+bar after it. Neither is journaled: the backtest broker's fills follow from its inputs, so a
+replay runs it again. A paper or live broker depends on the outside world and must be journaled
+(DESIGN §7).
 
 ## Consequences
 
@@ -71,9 +66,10 @@ T8's test runs a random walk, two SMAs, `MaCross` and `BacktestBroker`: two runs
 seed give the same outputs hash, and so does a replay of the journal.
 
 A strategy can't react to a rejected or partial fill. That waits for fills that come back one
-step late (option 3), which needs its own issue and decision.
+step late (option 3), which #177 decides.
 
-The `orders` grant isn't checked yet. No plugin can be a strategy or a broker until the host
-knows which input port takes orders, and #166 decides how it learns that and refuses to wire a
-plugin without the grant into one. #166 also gives a plugin its granted mode before its first
-order, as ADR 0020 asks.
+The `orders` grant isn't checked yet. #166 decides how the host learns which input port takes
+orders, and refuses to wire a plugin without the grant into one. Until then no plugin can be a
+strategy or a broker.
+
+#166 also gives a plugin its granted mode before its first order, as ADR 0020 asks.

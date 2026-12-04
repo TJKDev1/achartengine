@@ -7,25 +7,26 @@ use achart_core::{
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
-use crate::columns::{F64Column, f64_column, keyed_by_time, times, wrong_input_count};
+use crate::datasets::{F64Column, f64_column, keyed_by_time, time_key, wrong_input_count};
 use crate::schemas::orders_schema;
 
 /// Buys when a fast average crosses above a slow one, and sells what it bought when it crosses
 /// back below.
 ///
-/// Input 0 is the fast average and input 1 the slow one, each keyed by time, with the `f64`
-/// column the strategy was created with for it. Two SMA nodes of the same bars fit. The output
-/// is an orders dataset of [`orders_schema`].
+/// Input 0 is the fast average and input 1 the slow one. Each is keyed by time and has the
+/// `f64` column named in [`new`](Self::new), so two SMAs of the same bars fit. The output is an
+/// orders dataset of [`orders_schema`].
 ///
-/// The strategy is long or flat. It compares the averages at each time both have a value, and
-/// a crossing is a change of `fast > slow` between two such times. A crossing above buys
-/// `quantity` at that time, and a crossing below sells it if the strategy holds it. The first
-/// comparison is no crossing, so the strategy waits for one instead of buying into a trend
-/// that is already under way.
+/// The strategy is long or flat. It compares the averages at each time both have a value. A
+/// crossing above buys `quantity` at that time, and a crossing below sells it if the strategy
+/// holds it. Averages that touch and part again haven't crossed: a time where they are equal is
+/// skipped. The first comparison is no crossing, so the strategy waits for one instead of
+/// buying into a trend that is already under way.
 ///
-/// It doesn't see its fills (ADR 0027): it assumes each order fills, which a backtest broker's
-/// market orders do once a later bar comes.
+/// It doesn't see its fills (ADR 0027). It assumes each order fills, as a backtest broker's
+/// market orders do.
 ///
 /// It works out every order again on each update. Wrap it in a
 /// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the new
@@ -51,30 +52,36 @@ impl MaCross {
         })
     }
 
-    /// The orders for the averages, as times and signed quantities.
+    /// The orders for the averages: their times, and their signed quantities.
     fn orders(&self, fast: Line<'_>, slow: Line<'_>) -> (Vec<Timestamp>, Vec<f64>) {
-        let mut orders = (Vec::new(), Vec::new());
+        let mut times = Vec::new();
+        let mut quantities = Vec::new();
         let mut was_above = None;
         let mut long = false;
+        // A longer average starts later, so walk the slow one's rows and look the fast one up.
         for (row, &time) in slow.times.iter().enumerate() {
             let (Some(slow_value), Some(fast_value)) = (slow.values.get(row), fast.at(time)) else {
                 continue;
             };
-            let above = fast_value > slow_value;
-            let quantity = match (was_above, above, long) {
-                (Some(false), true, false) => Some(self.quantity),
-                (Some(true), false, true) => Some(-self.quantity),
-                _ => None,
+            let above = match fast_value.partial_cmp(&slow_value) {
+                Some(Ordering::Greater) => true,
+                Some(Ordering::Less) => false,
+                Some(Ordering::Equal) | None => continue,
             };
-            if let Some(quantity) = quantity {
-                orders.0.push(time);
-                orders.1.push(quantity);
-                // A buy happens above and a sell below.
-                long = above;
+            let crossed_up = was_above == Some(false) && above;
+            let crossed_down = was_above == Some(true) && !above;
+            if crossed_up && !long {
+                times.push(time);
+                quantities.push(self.quantity);
+                long = true;
+            } else if crossed_down && long {
+                times.push(time);
+                quantities.push(-self.quantity);
+                long = false;
             }
             was_above = Some(above);
         }
-        orders
+        (times, quantities)
     }
 }
 
@@ -124,18 +131,19 @@ struct Line<'a> {
 impl<'a> Line<'a> {
     fn read(input: &'a Dataset, column: &str, what: &str) -> Result<Self, NodeError> {
         Ok(Self {
-            times: times(input, what)?,
+            times: time_key(input, what)?,
             values: f64_column(input, column, what)?,
         })
     }
 
-    /// The value at `time`, or `None` if there is no row at `time` or it is missing. Of rows
+    /// The value at `time`, or `None` if there is no row at `time` or it has no value. Of rows
     /// that share a time, the first counts.
     fn at(self, time: Timestamp) -> Option<f64> {
         let row = self.times.partition_point(|&t| t < time);
-        (self.times.get(row) == Some(&time))
-            .then(|| self.values.get(row))
-            .flatten()
+        if self.times.get(row) != Some(&time) {
+            return None;
+        }
+        self.values.get(row)
     }
 }
 

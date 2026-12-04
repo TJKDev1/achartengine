@@ -1,14 +1,14 @@
 //! A broker that fills orders against past bars (DESIGN §10, T8).
 
 use achart_core::{
-    Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, NodeError, Recompute, Schema,
-    Timestamp,
+    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, NodeError,
+    Recompute, Schema, Timestamp,
 };
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::columns::{
-    F64Column, f64_column, keyed_by_time, optional_f64, times, wrong_input_count,
+use crate::datasets::{
+    F64Column, f64_column, keyed_by_time, optional_f64, time_key, wrong_input_count,
 };
 use crate::schemas::{fills_schema, positions_schema};
 
@@ -20,15 +20,18 @@ use crate::schemas::{fills_schema, positions_schema};
 /// output 1 is a row of [`positions_schema`] for each bar.
 ///
 /// An order fills at the first bar whose time is after the order's, so a strategy that decided
-/// on a bar's close can't trade at a price from before it. A bar with a missing open fills
-/// nothing, and the orders wait for the next. An order with no bar after it yet stays unfilled,
-/// and fills when one arrives. There are no fees, no slippage and no limit on the position.
+/// on a bar's close can't trade at a price from before it. A bar with no open fills nothing,
+/// and the orders wait for the next bar that has one, however far off it is. An order with no
+/// bar after it yet stays unfilled, and fills when one arrives. There are no fees, no slippage
+/// and no limit on the position.
 ///
 /// The profit or loss at a bar is the cash the fills so far brought in or paid, plus the
-/// position valued at the bar's close. It is missing where the close is.
+/// position valued at the bar's close. It is missing where the close is. Its licence allows
+/// only what the licences of the opens, the closes and the quantities all allow, since it
+/// is worked out from all three.
 ///
-/// Its fills follow from its inputs alone, so it isn't journaled: a replay runs it again. A
-/// broker that trades on paper or for real depends on the outside world, and must be.
+/// It isn't journaled, because its fills follow from its inputs, so a replay runs it again
+/// (ADR 0027).
 ///
 /// It works out every fill again on each update. Wrap it in a
 /// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the
@@ -75,12 +78,15 @@ impl Recompute for BacktestBroker {
         let bars = Bars::read(bars)?;
         let orders = Orders::read(orders)?;
         let mut account = Account::default();
-        for row in 0..bars.times.len() {
-            account.run_bar(&bars, &orders, row);
+        for (row, &time) in bars.times.iter().enumerate() {
+            if let Some(open) = bars.open.get(row) {
+                account.fill_orders_before(time, open, &orders);
+            }
+            account.close_bar(bars.close.get(row));
         }
         Ok(vec![
-            account.fills(&bars, &orders)?,
-            account.positions(&bars, &orders)?,
+            account.fills_dataset(&bars, &orders)?,
+            account.positions_dataset(&bars, &orders)?,
         ])
     }
 }
@@ -95,7 +101,7 @@ struct Bars<'a> {
 impl<'a> Bars<'a> {
     fn read(input: &'a Dataset) -> Result<Self, NodeError> {
         Ok(Self {
-            times: times(input, "bars")?,
+            times: time_key(input, "bars")?,
             open: f64_column(input, "open", "bars")?,
             close: f64_column(input, "close", "bars")?,
         })
@@ -111,10 +117,17 @@ struct Orders<'a> {
 impl<'a> Orders<'a> {
     fn read(input: &'a Dataset) -> Result<Self, NodeError> {
         Ok(Self {
-            times: times(input, "orders")?,
+            times: time_key(input, "orders")?,
             quantity: f64_column(input, "quantity", "orders")?,
         })
     }
+}
+
+/// An order the broker filled.
+struct Fill {
+    time: Timestamp,
+    quantity: f64,
+    price: f64,
 }
 
 /// What the broker has done so far, bar by bar.
@@ -125,71 +138,83 @@ struct Account {
     position: f64,
     /// What the fills brought in, less what they paid.
     cash: f64,
-    fill_times: Vec<Timestamp>,
-    fill_quantities: Vec<f64>,
-    fill_prices: Vec<f64>,
-    /// The position and the profit or loss after each bar.
-    positions: Vec<f64>,
-    pnl: Vec<Option<f64>>,
+    fills: Vec<Fill>,
+    /// The position after each bar's fills.
+    position_after_bar: Vec<f64>,
+    /// The profit or loss at each bar's close.
+    pnl_at_close: Vec<Option<f64>>,
 }
 
 impl Account {
-    /// Fills the orders from before bar `row` at its open, then values the position at its
-    /// close.
-    fn run_bar(&mut self, bars: &Bars<'_>, orders: &Orders<'_>, row: usize) {
-        let Some(&time) = bars.times.get(row) else {
-            return;
-        };
-        if let Some(open) = bars.open.get(row) {
-            while let Some(&order_time) = orders.times.get(self.next_order)
-                && order_time < time
-            {
-                if let Some(quantity) = orders.quantity.get(self.next_order) {
-                    self.fill(time, quantity, open);
-                }
-                self.next_order += 1;
+    /// Fills every order from before `time` at `open`, the open of the bar at `time`. An order
+    /// with no quantity is skipped.
+    fn fill_orders_before(&mut self, time: Timestamp, open: f64, orders: &Orders<'_>) {
+        while let Some(&order_time) = orders.times.get(self.next_order)
+            && order_time < time
+        {
+            if let Some(quantity) = orders.quantity.get(self.next_order) {
+                self.position += quantity;
+                self.cash -= quantity * open;
+                self.fills.push(Fill {
+                    time,
+                    quantity,
+                    price: open,
+                });
             }
+            self.next_order += 1;
         }
-        self.positions.push(self.position);
-        let pnl = bars
-            .close
-            .get(row)
-            .map(|close| self.cash + self.position * close);
-        self.pnl.push(pnl);
     }
 
-    fn fill(&mut self, time: Timestamp, quantity: f64, price: f64) {
-        self.position += quantity;
-        self.cash -= quantity * price;
-        self.fill_times.push(time);
-        self.fill_quantities.push(quantity);
-        self.fill_prices.push(price);
+    /// Records the position after a bar, and the profit or loss at its `close`.
+    fn close_bar(&mut self, close: Option<f64>) {
+        self.position_after_bar.push(self.position);
+        let pnl = close.map(|close| self.cash + self.position * close);
+        self.pnl_at_close.push(pnl);
     }
 
     /// The fills, with the orders' quantity metadata and the bars' open price metadata.
-    fn fills(&self, bars: &Bars<'_>, orders: &Orders<'_>) -> Result<Dataset, NodeError> {
-        let count = self.fill_times.len();
+    fn fills_dataset(&self, bars: &Bars<'_>, orders: &Orders<'_>) -> Result<Dataset, NodeError> {
+        let times = self.fills.iter().map(|fill| fill.time).collect();
+        let quantities = self.fills.iter().map(|fill| fill.quantity).collect();
+        let prices = self.fills.iter().map(|fill| fill.price).collect();
         let columns = vec![
-            Column::new("time", ColumnValues::Timestamp(self.fill_times.clone())),
-            Column::new("quantity", ColumnValues::F64(self.fill_quantities.clone()))
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("quantity", ColumnValues::F64(quantities))
                 .with_meta(orders.quantity.meta().clone()),
-            Column::new("price", ColumnValues::F64(self.fill_prices.clone()))
-                .with_meta(bars.open.meta().clone()),
-            Column::new("live", ColumnValues::Bool(vec![false; count])),
+            Column::new("price", ColumnValues::F64(prices)).with_meta(bars.open.meta().clone()),
+            Column::new("live", ColumnValues::Bool(vec![false; self.fills.len()])),
         ];
         keyed_by_time(columns, "fills")
     }
 
-    /// The position and profit or loss at each bar.
-    fn positions(&self, bars: &Bars<'_>, orders: &Orders<'_>) -> Result<Dataset, NodeError> {
+    /// The position and the profit or loss at each bar.
+    fn positions_dataset(
+        &self,
+        bars: &Bars<'_>,
+        orders: &Orders<'_>,
+    ) -> Result<Dataset, NodeError> {
         let columns = vec![
             Column::new("time", ColumnValues::Timestamp(bars.times.to_vec())),
-            Column::new("position", ColumnValues::F64(self.positions.clone()))
-                .with_meta(orders.quantity.meta().clone()),
-            optional_f64("pnl", &self.pnl, bars.close.meta().derived()),
+            Column::new(
+                "position",
+                ColumnValues::F64(self.position_after_bar.clone()),
+            )
+            .with_meta(orders.quantity.meta().clone()),
+            optional_f64("pnl", &self.pnl_at_close, pnl_meta(bars, orders)),
         ];
         keyed_by_time(columns, "positions")
     }
+}
+
+/// The profit's metadata: the close's unit and decimals, and a licence that allows only what
+/// the opens, the closes and the quantities all allow.
+fn pnl_meta(bars: &Bars<'_>, orders: &Orders<'_>) -> ColumnMeta {
+    let mut meta = bars.close.meta().derived();
+    meta.licence = meta
+        .licence
+        .and(bars.open.meta().licence)
+        .and(orders.quantity.meta().licence);
+    meta
 }
 
 #[cfg(test)]

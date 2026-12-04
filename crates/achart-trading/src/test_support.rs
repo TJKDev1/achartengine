@@ -29,7 +29,7 @@ pub(crate) fn line(name: &str, rows: &[(i64, Option<f64>)]) -> Dataset {
     Dataset::new(
         vec![
             Column::new("time", ColumnValues::Timestamp(times)),
-            gappy(name, &values),
+            column_with_gaps(name, &values),
         ],
         Some("time"),
     )
@@ -37,15 +37,15 @@ pub(crate) fn line(name: &str, rows: &[(i64, Option<f64>)]) -> Dataset {
 }
 
 /// Bars with `time`, `open` and `close`, one per `(time, open, close)`.
-pub(crate) fn bars(rows: &[(i64, Option<f64>, Option<f64>)]) -> Dataset {
+pub(crate) fn bars_from(rows: &[(i64, Option<f64>, Option<f64>)]) -> Dataset {
     let times = rows.iter().map(|&(t, _, _)| Timestamp(t)).collect();
     let opens: Vec<Option<f64>> = rows.iter().map(|&(_, open, _)| open).collect();
     let closes: Vec<Option<f64>> = rows.iter().map(|&(_, _, close)| close).collect();
     Dataset::new(
         vec![
             Column::new("time", ColumnValues::Timestamp(times)),
-            gappy("open", &opens),
-            gappy("close", &closes),
+            column_with_gaps("open", &opens),
+            column_with_gaps("close", &closes),
         ],
         Some("time"),
     )
@@ -53,7 +53,7 @@ pub(crate) fn bars(rows: &[(i64, Option<f64>, Option<f64>)]) -> Dataset {
 }
 
 /// Orders, one per `(time, quantity)`.
-pub(crate) fn orders(rows: &[(i64, Option<f64>)]) -> Dataset {
+pub(crate) fn orders_from(rows: &[(i64, Option<f64>)]) -> Dataset {
     line("quantity", rows)
 }
 
@@ -84,7 +84,7 @@ pub(crate) fn values(dataset: &Dataset, name: &str) -> Vec<Option<f64>> {
 
 /// An `f64` column, missing where the value is `None`. A missing row holds 1000, far from the
 /// other values, so a node that reads it gives a result the tests notice.
-fn gappy(name: &str, values: &[Option<f64>]) -> Column {
+fn column_with_gaps(name: &str, values: &[Option<f64>]) -> Column {
     let placeholders = values.iter().map(|value| value.unwrap_or(1000.0)).collect();
     let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Column::with_validity(name, ColumnValues::F64(placeholders), validity)

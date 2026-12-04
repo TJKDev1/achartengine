@@ -68,20 +68,18 @@ fn waits_for_a_crossing_before_the_first_trade() {
 }
 
 #[test]
-fn equal_averages_are_not_above() {
-    let fast = at_each_time(&[2.0, 3.0, 4.0, 3.0]);
-    let slow = at_each_time(&[3.0, 3.0, 3.0, 3.0]);
+fn averages_that_touch_and_part_again_have_not_crossed() {
+    let fast = at_each_time(&[2.0, 4.0, 3.0, 4.0, 3.0, 2.0]);
+    let slow = at_each_time(&[3.0, 3.0, 3.0, 3.0, 3.0, 3.0]);
     assert_eq!(
         orders_for(&fast, &slow),
-        [(3, 2.0), (4, -2.0)],
-        "touching at 2 is no crossing, and falling back to equal at 4 is one"
+        [(2, 2.0), (6, -2.0)],
+        "buys at 2; the touches at 3 and 5 are skipped, so only the fall below at 6 sells"
     );
 }
 
 #[test]
 fn compares_only_times_both_averages_have_values_at() {
-    // The slow average starts later, as a longer SMA of the same bars does. Time 3 is missing
-    // in the fast one, and time 4 in the slow one, so the crossing shows at 5.
     let fast = [
         (1, Some(9.0)),
         (2, Some(1.0)),
@@ -90,7 +88,29 @@ fn compares_only_times_both_averages_have_values_at() {
         (5, Some(9.0)),
     ];
     let slow = [(2, Some(5.0)), (3, Some(5.0)), (4, None), (5, Some(5.0))];
-    assert_eq!(orders_for(&fast, &slow), [(5, 2.0)]);
+    assert_eq!(
+        orders_for(&fast, &slow),
+        [(5, 2.0)],
+        "the slow average starts at 2, where the fast one is below. 3 has no fast value and 4 no          slow one, so the crossing shows at 5"
+    );
+}
+
+#[test]
+fn a_value_that_is_not_finite_is_skipped() {
+    for (value, case) in [(f64::NAN, "NaN"), (f64::NEG_INFINITY, "infinite")] {
+        let fast = [
+            (1, Some(1.0)),
+            (2, Some(9.0)),
+            (3, Some(value)),
+            (4, Some(9.0)),
+        ];
+        let slow = at_each_time(&[5.0, 5.0, 5.0, 5.0]);
+        assert_eq!(
+            orders_for(&fast, &slow),
+            [(2, 2.0)],
+            "a {case} fast average at 3 neither sells nor buys again at 4"
+        );
+    }
 }
 
 #[test]

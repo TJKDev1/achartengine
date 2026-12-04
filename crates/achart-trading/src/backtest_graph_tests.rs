@@ -1,5 +1,6 @@
-//! T8 (DESIGN §10): an MA-cross strategy trading through a backtest broker gives the same
-//! outputs every time it runs on the same seed, and a replay of its journal gives them too.
+//! T8, the strategy and broker test of DESIGN §10: an MA-cross strategy trading through a
+//! backtest broker gives the same outputs every time it runs on the same seed, and a replay of
+//! its journal gives them too.
 
 use crate::test_support::{describe, recompute, values};
 use crate::{BacktestBroker, MaCross};
@@ -114,7 +115,7 @@ fn a_replay_of_the_journal_gives_the_same_outputs() {
 }
 
 #[test]
-fn trading_bar_by_bar_ends_where_trading_all_at_once_does() {
+fn an_incremental_run_matches_one_recompute() {
     let backtest = Backtest::new(7).run();
     let bars = backtest.output(backtest.walk, 0);
     let orders = backtest.output(backtest.strategy, 0);

@@ -1,4 +1,4 @@
-//! Reading the columns of an input, and building output datasets.
+//! Reading a node's input datasets and building its output datasets.
 
 use achart_core::{
     Column, ColumnMeta, ColumnValues, Dataset, DatasetError, NodeError, Timestamp, Validity,
@@ -6,21 +6,21 @@ use achart_core::{
 use alloc::format;
 use alloc::vec::Vec;
 
-/// The time key of `input`.
+/// The time key of `input`, which the error calls `what`.
 ///
 /// # Errors
 ///
 /// When `input` has no time key, which the graph's schema check rules out.
-pub(crate) fn times<'a>(input: &'a Dataset, what: &str) -> Result<&'a [Timestamp], NodeError> {
-    match input.key().map(|key| &key.values) {
-        Some(ColumnValues::Timestamp(times)) => Ok(times),
-        _ => Err(NodeError {
+pub(crate) fn time_key<'a>(input: &'a Dataset, what: &str) -> Result<&'a [Timestamp], NodeError> {
+    let Some(ColumnValues::Timestamp(times)) = input.key().map(|key| &key.values) else {
+        return Err(NodeError {
             message: format!("the {what} have no time key"),
-        }),
-    }
+        });
+    };
+    Ok(times)
 }
 
-/// The `f64` column called `name` of `input`.
+/// The `f64` column called `name` of `input`, which the error calls `what`.
 ///
 /// # Errors
 ///
@@ -30,15 +30,21 @@ pub(crate) fn f64_column<'a>(
     name: &str,
     what: &str,
 ) -> Result<F64Column<'a>, NodeError> {
-    match input.column(name).map(|column| (column, &column.values)) {
-        Some((column, ColumnValues::F64(values))) => Ok(F64Column { column, values }),
-        _ => Err(NodeError {
+    let Some((column, ColumnValues::F64(values))) =
+        input.column(name).map(|column| (column, &column.values))
+    else {
+        return Err(NodeError {
             message: format!("the {what} have no f64 column `{name}`"),
-        }),
-    }
+        });
+    };
+    Ok(F64Column { column, values })
 }
 
-/// An `f64` column that gives no value for a missing row instead of its placeholder.
+/// An `f64` column that gives no value for a missing row, nor for NaN or an infinity.
+///
+/// Series draw NaN as a gap, as they do a missing row (ADR 0015). A NaN price added to the
+/// broker's cash would make every later profit NaN, and a NaN average compares as neither above
+/// nor below the other, so both nodes read such a value as missing.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct F64Column<'a> {
     column: &'a Column,
@@ -51,10 +57,11 @@ impl<'a> F64Column<'a> {
         &self.column.meta
     }
 
-    /// The value of `row`, or `None` if the row is missing or past the last row.
+    /// The value of `row`, or `None` if the row is missing, isn't finite or is past the last
+    /// row.
     pub(crate) fn get(self, row: usize) -> Option<f64> {
         let value = *self.values.get(row)?;
-        self.column.is_valid(row).then_some(value)
+        (self.column.is_valid(row) && value.is_finite()).then_some(value)
     }
 }
 
@@ -68,7 +75,7 @@ pub(crate) fn optional_f64(name: &str, values: &[Option<f64>], meta: ColumnMeta)
     Column::with_validity(name, ColumnValues::F64(placeholders), validity).with_meta(meta)
 }
 
-/// A dataset of `columns` keyed by `time`, the first of them.
+/// A dataset of `columns` keyed by `time`, the first of them, which the error calls `what`.
 ///
 /// # Errors
 ///
@@ -80,7 +87,7 @@ pub(crate) fn keyed_by_time(columns: Vec<Column>, what: &str) -> Result<Dataset,
     })
 }
 
-/// A [`NodeError`] saying a node got the wrong number of inputs.
+/// The error for a node that got `got` inputs instead of `expected`.
 pub(crate) fn wrong_input_count(node: &str, expected: usize, got: usize) -> NodeError {
     NodeError {
         message: format!("{node} has {expected} inputs, got {got}"),
