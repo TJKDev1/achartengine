@@ -16,8 +16,9 @@ use crate::rows::{change_for, time_key};
 ///
 /// The input needs a time key and the columns passed to [`BarReplay::new`]. The output is the
 /// input's rows whose time is at or before [`Context::now`], with all of the input's columns
-/// and their metadata. A step to a bar's time shows that bar whole, so the host steps from one
-/// bar's time to the next.
+/// and their metadata. Its schema lists only the columns passed to [`BarReplay::new`], so a
+/// node downstream can be wired to read only those. A step to a bar's time shows that bar
+/// whole, so the host steps from one bar's time to the next.
 ///
 /// A step that only moves the clock doesn't change the input, so the node doesn't update by
 /// itself. The host [wakes](achart_core::Graph::wake) it each time it moves the clock, and the
@@ -85,19 +86,18 @@ impl Node for BarReplay {
         } else {
             first_changed_row(self.input_rows, input.changes)
         };
-        let sent = self.shown;
-        self.input_rows = times.len();
-        self.shown = shown;
         let change = match changed {
             None => Some(Change::Reset(copy_rows(input.dataset, 0..shown)?)),
             Some(changed) => {
                 // Rows past what was sent or what is shown now don't count: nothing downstream
                 // has them, or they are about to go.
-                let first = changed.min(sent).min(shown);
+                let first = changed.min(self.shown).min(shown);
                 let rows = copy_rows(input.dataset, first..shown)?;
-                change_for(first, sent, shown, rows)
+                change_for(first, self.shown, shown, rows)
             }
         };
+        self.input_rows = times.len();
+        self.shown = shown;
         Ok(vec![change.into_iter().collect()])
     }
 }
