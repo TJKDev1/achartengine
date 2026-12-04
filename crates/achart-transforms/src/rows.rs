@@ -1,5 +1,5 @@
-//! What the nodes that resend their output from the first row that changed have in common:
-//! reading a time key, and the change that replaces the rows from there on.
+//! Helpers that `Align` and `BarReplay` share: reading a time key, and building the change that
+//! resends the output from the first row that changed.
 
 use achart_core::{Change, ColumnValues, Dataset, NodeError, Timestamp};
 use alloc::format;
@@ -25,14 +25,14 @@ pub(crate) fn time_key<'a>(input: &'a Dataset, name: &str) -> Result<&'a [Timest
     }
 }
 
-/// The change that replaces the output rows from `first` on with `rows`, when `sent` rows were
-/// sent before and there are `now` rows after. `None` if nothing changed.
-pub(crate) fn change_for(first: usize, sent: usize, now: usize, rows: Dataset) -> Option<Change> {
-    if first == sent && now == sent {
+/// The change that replaces output rows `first..sent` with `rows`, leaving `len` rows. `None`
+/// if nothing changed.
+pub(crate) fn change_for(first: usize, sent: usize, len: usize, rows: Dataset) -> Option<Change> {
+    if first == sent && len == sent {
         None
     } else if first == sent {
         Some(Change::Append(rows))
-    } else if first + 1 == sent && now == sent {
+    } else if first + 1 == sent && len == sent {
         Some(Change::UpdateLast(rows))
     } else {
         Some(Change::Revise {

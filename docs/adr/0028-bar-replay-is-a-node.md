@@ -47,10 +47,9 @@ one node, and the host already knows when it moves the clock.
 
 ## Consequences
 
-T12's test replays CSV bars through bar replay into a resample, an SMA, an EMA of an SMA, a
-volume profile, `MaCross` and `BacktestBroker`. No node downstream sees a bar before its time,
-stepping bar by bar ends with the outputs of a run on every bar at once, moving the clock back
-gives the outputs that time had, and a replay of the journal gives the same outputs hash.
+T12's test, in `achart-trading`, replays CSV bars through the node into the nodes of T1 to T8.
+It shows that the nodes downstream need no changes for replay, and that stepping, seeking back
+and a replay of the journal all agree with a run on every bar at once.
 
 The host has to wake the node whenever it moves the clock, or it doesn't update. A replay of a
 journal repeats the recorded wakes, so the host's mistakes repeat too.

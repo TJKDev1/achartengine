@@ -108,7 +108,7 @@ fn a_clock_before_every_bar_shows_none() {
     let mut replay = ReplayGraph::new(vec![vec![Change::Reset(bars(&ROWS))]]);
     replay.feed(0);
     assert_eq!(replay.output().row_count(), 0);
-    assert_eq!(replay.output().columns().len(), 6, "the columns are there");
+    assert_eq!(replay.output().schema(), bars(&ROWS).schema());
     replay.seek(60);
     assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[60]))]);
 }
@@ -205,6 +205,8 @@ fn a_new_bar_the_clock_has_passed_shows_at_once() {
 fn a_change_to_the_last_shown_bar_updates_it() {
     let mut forming = ROWS;
     forming[1].4 = 9.0;
+    // With the clock at 120, the second batch changes the bar at 240, which isn't shown, and the
+    // third revises the bar at 120, the last one shown.
     let mut replay = ReplayGraph::new(vec![
         vec![Change::Reset(bars(&ROWS))],
         vec![Change::UpdateLast(bars(&forming[3..]))],
