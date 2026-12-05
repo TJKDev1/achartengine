@@ -31,6 +31,8 @@ const READ_GRAPH: u64 = 4;
 const NOTIFY: u64 = 5;
 const CLIPBOARD: u64 = 6;
 const FILES_PICK: u64 = 7;
+const BUS: u64 = 8;
+const USER_HOSTS: u64 = 9;
 
 /// A role a plugin exports (DESIGN §6.1). The other roles get variants when their messages
 /// exist.
@@ -38,18 +40,23 @@ const FILES_PICK: u64 = 7;
 pub enum Role {
     /// Indicators and analytics: a graph node that computes outputs from inputs.
     Compute,
+    /// Side effects out of the app, such as an alert: a graph node with inputs and no outputs,
+    /// which speaks the compute messages (ADR 0029).
+    Sink,
 }
 
 impl Role {
     const fn tag(self) -> u64 {
         match self {
             Self::Compute => 0,
+            Self::Sink => 1,
         }
     }
 
     const fn from_tag(tag: u64) -> Option<Self> {
         match tag {
             0 => Some(Self::Compute),
+            1 => Some(Self::Sink),
             _ => None,
         }
     }
@@ -84,6 +91,18 @@ pub enum Permission {
     Clipboard,
     /// A file the user picks through a dialog.
     FilesPick,
+    /// Publishing and subscribing to these topics of the bus (ADR 0029). Each topic follows
+    /// [`valid_id`]'s rule.
+    Bus {
+        /// The topics the plugin may publish on.
+        publish: Vec<String>,
+        /// The topics the plugin may subscribe to.
+        subscribe: Vec<String>,
+    },
+    /// Outbound network to the hosts the user names when they approve the plugin, granted as
+    /// [`Permission::Net`] hosts (ADR 0029). A webhook sink asks for it, since its host is the
+    /// user's choice.
+    UserHosts,
 }
 
 /// What a manifest is, as a decode error says it.
@@ -152,7 +171,7 @@ fn malformed(expected: &'static str, at: usize) -> DecodeError {
 
 fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
-    const EXPECTED_ROLE: &str = "a role: 0";
+    const EXPECTED_ROLE: &str = "a role: 0 or 1";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);
@@ -191,7 +210,7 @@ fn read_permissions(reader: &mut Reader<'_>) -> Result<Vec<Permission>, DecodeEr
 }
 
 fn read_permission(reader: &mut Reader<'_>) -> Result<Permission, DecodeError> {
-    const EXPECTED: &str = "a permission: tag 0 to 7, with its fields";
+    const EXPECTED: &str = "a permission: tag 0 to 9, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let tag = reader.uint(EXPECTED)?;
@@ -204,6 +223,11 @@ fn read_permission(reader: &mut Reader<'_>) -> Result<Permission, DecodeError> {
         (NOTIFY, 1) => Permission::Notify,
         (CLIPBOARD, 1) => Permission::Clipboard,
         (FILES_PICK, 1) => Permission::FilesPick,
+        (BUS, 3) => Permission::Bus {
+            publish: read_topics(reader)?,
+            subscribe: read_topics(reader)?,
+        },
+        (USER_HOSTS, 1) => Permission::UserHosts,
         _ => return Err(malformed(EXPECTED, at)),
     })
 }
@@ -215,14 +239,35 @@ fn read_orders(reader: &mut Reader<'_>) -> Result<Orders, DecodeError> {
 
 /// Reads the names of a `secrets` permission, each of which must pass [`valid_id`].
 fn read_secret_names(reader: &mut Reader<'_>) -> Result<Vec<String>, DecodeError> {
-    const EXPECTED: &str = "a secret's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
-    let len = reader.array("secret names: an array of strs")?;
+    read_ids(
+        reader,
+        "secret names: an array of strs",
+        "a secret's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+    )
+}
+
+/// Reads one of a `bus` permission's lists of topics, each of which must pass [`valid_id`].
+fn read_topics(reader: &mut Reader<'_>) -> Result<Vec<String>, DecodeError> {
+    read_ids(
+        reader,
+        "topics: an array of strs",
+        "a topic: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+    )
+}
+
+/// Reads an array of strs, each of which must pass [`valid_id`].
+fn read_ids(
+    reader: &mut Reader<'_>,
+    expected_array: &'static str,
+    expected: &'static str,
+) -> Result<Vec<String>, DecodeError> {
+    let len = reader.array(expected_array)?;
     let mut names = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
-        let name = reader.str(EXPECTED)?;
+        let name = reader.str(expected)?;
         if !valid_id(name) {
-            return Err(malformed(EXPECTED, at));
+            return Err(malformed(expected, at));
         }
         names.push(name.into());
     }
@@ -315,6 +360,15 @@ pub enum StaticPermission {
     Clipboard,
     /// [`Permission::FilesPick`].
     FilesPick,
+    /// [`Permission::Bus`].
+    Bus {
+        /// The topics the plugin may publish on.
+        publish: &'static [&'static str],
+        /// The topics the plugin may subscribe to.
+        subscribe: &'static [&'static str],
+    },
+    /// [`Permission::UserHosts`].
+    UserHosts,
 }
 
 impl StaticPermission {
@@ -329,6 +383,8 @@ impl StaticPermission {
             Self::Notify => NOTIFY,
             Self::Clipboard => CLIPBOARD,
             Self::FilesPick => FILES_PICK,
+            Self::Bus { .. } => BUS,
+            Self::UserHosts => USER_HOSTS,
         }
     }
 }
@@ -384,6 +440,11 @@ impl StaticManifest {
                 return Err(
                     "each secret's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
                 );
+            }
+            if let StaticPermission::Bus { publish, subscribe } = permission
+                && !(all_valid_ids(publish) && all_valid_ids(subscribe))
+            {
+                return Err("each topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
             }
             let mut others = rest;
             while let [other, tail @ ..] = others {
@@ -454,12 +515,13 @@ const fn write_permission<const N: usize>(
         StaticPermission::Net(strs) | StaticPermission::Secrets(strs) => {
             writer.array(2);
             writer.uint(permission.tag());
-            writer.array(strs.len());
-            let mut strs = *strs;
-            while let [str, rest @ ..] = strs {
-                writer.str(str);
-                strs = rest;
-            }
+            write_strs(writer, strs);
+        }
+        StaticPermission::Bus { publish, subscribe } => {
+            writer.array(3);
+            writer.uint(permission.tag());
+            write_strs(writer, publish);
+            write_strs(writer, subscribe);
         }
         StaticPermission::Orders(orders) => {
             writer.array(2);
@@ -470,10 +532,21 @@ const fn write_permission<const N: usize>(
         | StaticPermission::ReadGraph
         | StaticPermission::Notify
         | StaticPermission::Clipboard
-        | StaticPermission::FilesPick => {
+        | StaticPermission::FilesPick
+        | StaticPermission::UserHosts => {
             writer.array(1);
             writer.uint(permission.tag());
         }
+    }
+}
+
+/// Writes `strs` as an array of strs.
+const fn write_strs<const N: usize>(writer: &mut ConstWriter<N>, strs: &[&str]) {
+    writer.array(strs.len());
+    let mut rest = strs;
+    while let [str, tail @ ..] = rest {
+        writer.str(str);
+        rest = tail;
     }
 }
 

@@ -94,8 +94,8 @@ fn a_log_line_reaches_the_nodes_log() {
 fn a_call_that_doesnt_decode_gets_an_error() {
     let (mut plugin, logs) = plugin(100);
     assert_eq!(
-        call(&mut plugin, &[0x93, 10, 0, 0xa0]),
-        refused(ErrorKind::UnknownCall, "there's no host call with tag 10"),
+        call(&mut plugin, &[0x93, 12, 0, 0xa0]),
+        refused(ErrorKind::UnknownCall, "there's no host call with tag 12"),
         "an unknown kind of call is refused as unknown"
     );
     assert_eq!(

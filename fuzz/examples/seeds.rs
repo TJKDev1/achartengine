@@ -134,7 +134,13 @@ fn manifests() -> Seeds {
             StaticPermission::Notify,
             StaticPermission::Clipboard,
             StaticPermission::FilesPick,
+            StaticPermission::Bus {
+                publish: &["alert"],
+                subscribe: &["selection"],
+            },
+            StaticPermission::UserHosts,
         ],
+        roles: &[Role::Compute, Role::Sink],
         ..SMA
     };
     const SMA_BYTES: [u8; SMA.encoded_len()] = match SMA.encode() {

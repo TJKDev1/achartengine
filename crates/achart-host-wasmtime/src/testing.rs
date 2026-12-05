@@ -23,11 +23,13 @@ use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
     Timestamp,
 };
+/// The permissions a [`TestHost`]'s user approves.
+pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
-    CannedNet, CannedSecrets, CannedSocket, HttpResponse, LogLine, Logs, MemoryStorage, NodeLink,
-    Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
+    Bus, CannedNet, CannedSecrets, CannedSocket, HttpResponse, Listener, LogLine, Logs,
+    MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
 
@@ -136,7 +138,7 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 ///
 /// # Errors
 ///
-/// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
+/// If the manifest is missing, invalid or has neither the compute nor the sink role, if wasmtime can't load or
 /// start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
@@ -158,6 +160,12 @@ pub struct TestHost {
     /// The secrets the plugins may use, which a test sets before it runs them, as in
     /// `TestHost { secrets: Rc::new(secrets), ..TestHost::default() }`.
     pub secrets: Rc<CannedSecrets>,
+    /// The bus the plugins publish and subscribe on. A test that runs the nodes in a graph
+    /// calls [`Bus::deliver`] after each step, as an app does.
+    pub bus: Bus,
+    /// The permissions the user approved, or `None` to approve every one a plugin asks for.
+    /// A plugin that asks for `user-hosts` gets the hosts of a `net` approval here.
+    pub approved: Option<Vec<Permission>>,
 }
 
 impl Default for TestHost {
@@ -167,6 +175,8 @@ impl Default for TestHost {
             storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
             net: Rc::new(RefCell::new(CannedNet::new())),
             secrets: Rc::new(CannedSecrets::new()),
+            bus: Bus::new(),
+            approved: None,
         }
     }
 }
@@ -186,27 +196,30 @@ pub fn plugin_node_in(
     fuel: u64,
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
-    if !manifest.roles.contains(&Role::Compute) {
-        return Err(NodeError {
-            message: format!("`{}` isn't a compute plugin", manifest.id),
-        });
-    }
-    // A test plugin gets every permission it asks for, as if the user approved them all.
-    let grants = Grants::new(&manifest, &manifest.permissions);
+    let role = [Role::Compute, Role::Sink]
+        .into_iter()
+        .find(|role| manifest.roles.contains(role))
+        .ok_or_else(|| NodeError {
+            message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
+        })?;
+    let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
+    let grants = Grants::new(&manifest, approved);
     let services = HostServices::new(host.logs.clone(), grants)
         .with_storage(
             &manifest.id,
             Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
         )
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
-        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets));
-    node_without_manifest(wasm, settings, fuel, services)
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
+        .with_bus(host.bus.clone());
+    node_without_manifest(wasm, role, settings, fuel, services)
 }
 
 /// [`plugin_node`] without reading the manifest, answering host calls with `services`. Tests
 /// whose modules are written in the text format, and so have no manifest, call it directly.
 fn node_without_manifest(
     wasm: &[u8],
+    role: Role,
     settings: &[u8],
     fuel: u64,
     services: HostServices,
@@ -222,7 +235,7 @@ fn node_without_manifest(
     let plugin = runtime
         .instantiate(&module, limits, services)
         .map_err(|error| node_error(&error))?;
-    let node = PluginNode::new(plugin, settings, fuel, link.clone())?;
+    let node = PluginNode::new(plugin, role, settings, fuel, link.clone())?;
     Ok((Box::new(node), link))
 }
 

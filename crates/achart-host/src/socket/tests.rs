@@ -273,7 +273,7 @@ fn report_texts(events: &mut SocketEvents, count: usize, bytes: usize) -> Result
 fn a_node_that_falls_behind_loses_the_connection() {
     let too_large = Err(error(
         ErrorKind::TooLarge,
-        "the plugin fell behind: its connections' unread messages passed the host's limit",
+        "the plugin fell behind: its unread messages passed the host's limit",
     ));
     let chunk = MAX_UNREAD_SOCKET_BYTES / 4;
     // Opened counts as an event, so the messages may take the rest.

@@ -15,6 +15,7 @@ use crate::{DecodeError, TooLarge};
 /// | `()` | `nil` | storage set and delete |
 /// | `Option<Vec<u8>>` | `nil`, or the bytes as a `bin` | storage get |
 /// | `Vec<String>` | `[str, ...]` | storage keys |
+/// | `Vec<u8>` | the bytes as a `bin` | subscribe, once per message |
 /// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
 /// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
 ///
@@ -74,6 +75,22 @@ impl CallValue for Option<Vec<u8>> {
         } else {
             Some(reader.bin("a stored value: a bin or nil")?.to_vec())
         };
+        reader.end()?;
+        Ok(value)
+    }
+}
+
+impl CallValue for Vec<u8> {
+    fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        let mut writer = Writer::new();
+        writer.bin_len(self.len());
+        writer.raw(self);
+        writer.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let value = reader.bin("a message: a bin")?.to_vec();
         reader.end()?;
         Ok(value)
     }

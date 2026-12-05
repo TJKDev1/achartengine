@@ -21,6 +21,7 @@
 
 extern crate alloc;
 
+mod bus;
 mod event_stream;
 mod grants;
 mod link;
@@ -49,6 +50,7 @@ pub use achart_abi::{
 /// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
+pub use bus::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::NodeLink;
@@ -63,6 +65,7 @@ pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
+    MAX_SUBSCRIPTIONS_PER_NODE,
 };
 pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,

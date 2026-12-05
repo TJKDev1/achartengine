@@ -1,5 +1,6 @@
 //! The results of the plugin's pending host calls, between the Update that brings them and the
-//! [`Token`](super::Token) or [`Connection`](super::net::Connection) that takes them.
+//! [`Token`](super::Token), [`Connection`](super::net::Connection) or
+//! [`Subscription`](super::bus::Subscription) that takes them.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -29,19 +30,34 @@ struct Calls {
     abandoned: BTreeMap<u64, Kind>,
 }
 
-/// Whether a call has one result or a stream of them.
+/// Whether a call has one result or a stream of them, and what ends the stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Once,
+    /// A connection's or event stream's events, which a failure or a Closed event ends.
     Stream,
+    /// A subscription's messages, which only a failure ends.
+    Subscription,
+}
+
+impl Kind {
+    /// Whether `outcome` is the last result a call of this kind gets.
+    fn ends(self, outcome: &Outcome) -> bool {
+        match self {
+            Self::Once => true,
+            Self::Stream => ends_stream(outcome),
+            Self::Subscription => outcome.is_err(),
+        }
+    }
 }
 
 enum Waiting {
     /// A call with one result, once it arrives.
     Once(Option<Outcome>),
-    /// A connection's events that haven't been read, oldest first, and whether the last of
-    /// them has arrived.
+    /// A connection's events or a subscription's messages that haven't been read, oldest
+    /// first, and whether the last of them has arrived.
     Stream {
+        kind: Kind,
         events: VecDeque<Outcome>,
         ended: bool,
     },
@@ -51,7 +67,8 @@ enum Waiting {
 pub(crate) fn wait_for(id: u64, kind: Kind) {
     let waiting = match kind {
         Kind::Once => Waiting::Once(None),
-        Kind::Stream => Waiting::Stream {
+        Kind::Stream | Kind::Subscription => Waiting::Stream {
+            kind,
             events: VecDeque::new(),
             ended: false,
         },
@@ -70,7 +87,7 @@ pub(crate) fn arrive(results: Vec<CallResult>) -> Result<(), String> {
     CALLS.with_borrow_mut(|calls| {
         for CallResult { id, outcome } in results {
             if let Some(&kind) = calls.abandoned.get(&id) {
-                if kind == Kind::Once || ends_stream(&outcome) {
+                if kind.ends(&outcome) {
                     calls.abandoned.remove(&id);
                 }
                 continue;
@@ -81,8 +98,12 @@ pub(crate) fn arrive(results: Vec<CallResult>) -> Result<(), String> {
                 }
                 Some(Waiting::Once(Some(_))) => return Err(format!("result {id} came twice")),
                 Some(Waiting::Once(slot)) => *slot = Some(outcome),
-                Some(Waiting::Stream { events, ended }) => {
-                    *ended = ends_stream(&outcome);
+                Some(Waiting::Stream {
+                    kind,
+                    events,
+                    ended,
+                }) => {
+                    *ended = kind.ends(&outcome);
                     events.push_back(outcome);
                 }
             }
@@ -117,7 +138,7 @@ pub(crate) fn take(id: u64) -> Option<Outcome> {
 /// caller.
 pub(crate) fn take_event(id: u64) -> Option<Outcome> {
     CALLS.with_borrow_mut(|calls| {
-        let Waiting::Stream { events, ended } = calls.waiting.get_mut(&id)? else {
+        let Waiting::Stream { events, ended, .. } = calls.waiting.get_mut(&id)? else {
             return None;
         };
         let event = events.pop_front()?;

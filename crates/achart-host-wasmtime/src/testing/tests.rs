@@ -213,7 +213,8 @@ fn a_host_call_that_doesnt_decode_gets_an_error_answer() {
             (i64.add (local.get $answer) (i64.const 0xffffffff))))
     "#;
     let services = HostServices::new(Logs::new(), Grants::default());
-    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, services).unwrap_err();
+    let error =
+        node_without_manifest(wat.as_bytes(), Role::Compute, b"", FUEL, services).unwrap_err();
     assert!(
         error.message.starts_with("couldn't decode the host call"),
         "the host's answer reaches the node's error: {}",
