@@ -1,6 +1,7 @@
 //! Aligning one dataset onto another's times (an as-of join), written as a [`Node`] that updates
 //! incrementally.
 
+use crate::rows::{change_for, time_key};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Schema, StrValues, Timestamp, Validity, first_changed_row,
@@ -253,27 +254,6 @@ struct Times<'a> {
     other: &'a [Timestamp],
 }
 
-/// The time key of `input`, called `name` in the error.
-///
-/// # Errors
-///
-/// When `input` has no time key. It doesn't happen in practice, because the graph checks the
-/// inputs against [`Align::inputs`] when they are connected.
-fn time_key<'a>(input: &'a Dataset, name: &str) -> Result<&'a [Timestamp], NodeError> {
-    match input.key().map(|key| &key.values) {
-        Some(ColumnValues::Timestamp(times)) => Ok(times),
-        Some(
-            ColumnValues::F64(_)
-            | ColumnValues::I64(_)
-            | ColumnValues::Str(_)
-            | ColumnValues::Bool(_),
-        )
-        | None => Err(NodeError {
-            message: format!("{name} has no time key"),
-        }),
-    }
-}
-
 /// The latest input-1 time an output row at `time` can take, `lag` nanoseconds before it,
 /// or `None` if that is before every timestamp.
 fn as_of(time: Timestamp, lag: i64) -> Option<Timestamp> {
@@ -347,23 +327,6 @@ fn pick<T: Copy>(values: &[T], matches: &[Option<usize>], placeholder: T) -> Vec
                 .unwrap_or(placeholder)
         })
         .collect()
-}
-
-/// The change that replaces the output rows from `first` on with `rows`, when `sent` rows were
-/// sent before and there are `now` rows after. `None` if nothing changed.
-fn change_for(first: usize, sent: usize, now: usize, rows: Dataset) -> Option<Change> {
-    if first == sent && now == sent {
-        None
-    } else if first == sent {
-        Some(Change::Append(rows))
-    } else if first + 1 == sent && now == sent {
-        Some(Change::UpdateLast(rows))
-    } else {
-        Some(Change::Revise {
-            rows: first..sent,
-            with: rows,
-        })
-    }
 }
 
 #[cfg(test)]

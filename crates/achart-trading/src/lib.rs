@@ -30,4 +30,6 @@ pub use schemas::{fills_schema, orders_schema, positions_schema};
 #[cfg(test)]
 mod backtest_graph_tests;
 #[cfg(test)]
+mod bar_replay_graph_tests;
+#[cfg(test)]
 mod test_support;

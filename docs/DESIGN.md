@@ -201,6 +201,7 @@ A step reports every error it meets and keeps updating the nodes that don't depe
 - Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
 
 A node says it is a source or broker with `Node::journaled`. For every step the journal records the host's edits since the step before (adds, replaces, removes, restores by an undo, restarts, connects, disconnects and wakes), the time, and what each journaled node returned: its changes per port, or its error. A replay starts from an empty graph with the same seed. It applies the edits, building nodes from their descriptions through the host's factory ([ADR 0008](adr/0008-settings-replace-the-node.md)), feeds the recorded results back without calling the journaled nodes, and runs every other node again. Every node has a description ([ADR 0017](adr/0017-every-node-has-a-description.md)), so every run can be replayed. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree.
+- **Bar replay** is the node `BarReplay` between a source and the rest of the graph, which passes on the rows the clock has reached and is woken each time the host moves the clock ([ADR 0028](adr/0028-bar-replay-is-a-node.md)).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
 ## 8. Permissions (D9)
@@ -319,8 +320,8 @@ crates/
   achart-sources/         first-party sources, native until the SDK exists (T1)
   achart-trading/         orders, fills and positions, an MA-cross strategy and a backtest broker
                           (T8, ADR 0027)
-  achart-transforms/      first-party transforms (resample, volume profile, align), native for now
-                          (T2, T5)
+  achart-transforms/      first-party transforms (resample, volume profile, align, bar replay),
+                          native for now (T2, T5, T12)
   achart-series/          first-party series (candles, OHLC bars, lines, area, baseline, histogram,
                           markers, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)

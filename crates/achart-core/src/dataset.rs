@@ -187,8 +187,10 @@ impl Dataset {
         Ok(())
     }
 
-    /// The rows in `rows` as a dataset of their own, or `None` if `rows` is out of range.
-    pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
+    /// The rows in `rows` as a dataset of their own, with the same columns, metadata and key, or
+    /// `None` if `rows` is out of range. An empty range gives the columns with no rows.
+    #[must_use]
+    pub fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
         if rows.start > rows.end || rows.end > self.row_count {
             return None;
         }

@@ -18,6 +18,8 @@ workspace = true
 achart-core = { path = "../achart-core", version = "0.0.0" }
 
 [dev-dependencies]
-# The T8 test runs the strategy and broker on a random walk and two SMAs.
+# The T8 test runs the strategy and broker on a random walk and two SMAs, and the T12 test
+# replays CSV bars through the nodes of T1 to T8.
 achart-indicators = { path = "../achart-indicators", version = "0.0.0" }
 achart-sources = { path = "../achart-sources", version = "0.0.0" }
+achart-transforms = { path = "../achart-transforms", version = "0.0.0" }

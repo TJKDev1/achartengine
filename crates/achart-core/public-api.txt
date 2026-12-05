@@ -610,6 +610,7 @@ impl achart_core::Dataset
 pub fn achart_core::Dataset::append(&mut self, &Self) -> core::result::Result<(), achart_core::EditError>
 pub fn achart_core::Dataset::column(&self, &str) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::columns(&self) -> &[achart_core::Column]
+pub fn achart_core::Dataset::copy_rows(&self, core::ops::range::Range<usize>) -> core::option::Option<Self>
 pub fn achart_core::Dataset::key(&self) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::licence(&self) -> achart_core::Licence
 pub fn achart_core::Dataset::new(alloc::vec::Vec<achart_core::Column>, core::option::Option<&str>) -> core::result::Result<Self, achart_core::DatasetError>
