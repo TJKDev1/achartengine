@@ -50,7 +50,7 @@ pub use achart_abi::{
 /// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
-pub use bus::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
+pub use bus::{Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::NodeLink;

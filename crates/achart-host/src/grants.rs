@@ -4,6 +4,7 @@
 use achart_abi::manifest::{Manifest, Orders, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem;
 
 /// The permissions a plugin instance runs with. Give them to its
 /// [`HostServices`](crate::HostServices), which refuses a host call they don't allow with
@@ -26,31 +27,29 @@ impl Grants {
     /// both ask for, narrowed to what both allow. Net hosts, secret names and bus topics are the
     /// ones in both lists, and `orders` is paper unless both say live.
     ///
-    /// A manifest that asks for [`Permission::UserHosts`] gets every host of the user's `net`
-    /// approval, since the user named them (ADR 0029). They're granted as
-    /// [`Permission::Net`], in place of the manifest's `net` if it has one, or else where it
-    /// asks for `user-hosts`.
+    /// `user-hosts` grants the hosts the user named (ADR 0029): a manifest that asks for it gets
+    /// one `net` grant of every host in the user's `net` approval, in place of its own `net`
+    /// and `user-hosts`, where the first of them is.
     ///
     /// A list with nothing in both grants nothing. Only the first approval of each kind counts.
     #[must_use]
     pub fn new(manifest: &Manifest, approved: &[Permission]) -> Self {
-        let hosts = if manifest.permissions.contains(&Permission::UserHosts) {
-            Hosts::UserNamed {
-                manifest_has_net: manifest
-                    .permissions
-                    .iter()
-                    .any(|asked| matches!(asked, Permission::Net(_))),
-            }
-        } else {
-            Hosts::Listed
-        };
-        Self {
-            permissions: manifest
-                .permissions
-                .iter()
-                .filter_map(|asked| narrow(asked, approved, hosts))
-                .collect(),
-        }
+        let user_hosts = manifest.permissions.contains(&Permission::UserHosts);
+        let mut net_granted = false;
+        let permissions = manifest
+            .permissions
+            .iter()
+            .filter_map(|asked| {
+                let named_by_user =
+                    user_hosts && matches!(asked, Permission::Net(_) | Permission::UserHosts);
+                if !named_by_user {
+                    return narrow(asked, approved);
+                }
+                let first = !mem::replace(&mut net_granted, true);
+                first.then(|| user_named(approved)).flatten()
+            })
+            .collect();
+        Self { permissions }
     }
 
     /// Whether the plugin may do what `needed` describes. A call needs a narrow permission,
@@ -58,7 +57,7 @@ impl Grants {
     /// cover all of it.
     #[must_use]
     pub fn allows(&self, needed: &Permission) -> bool {
-        narrow(needed, &self.permissions, Hosts::Listed).as_ref() == Some(needed)
+        narrow(needed, &self.permissions).as_ref() == Some(needed)
     }
 
     /// The permissions granted, at most one of each kind, so the app can show them.
@@ -68,38 +67,15 @@ impl Grants {
     }
 }
 
-/// Which hosts a `net` grant may hold.
-#[derive(Clone, Copy)]
-enum Hosts {
-    /// Those the manifest lists.
-    Listed,
-    /// Any the user approves, since the manifest asks for `user-hosts`. They go to the
-    /// manifest's `net`, if it has one.
-    UserNamed { manifest_has_net: bool },
-}
-
 /// The part of `asked` that the first permission of its kind in `approved` allows, or `None` if
 /// `approved` has none of that kind or the part is empty.
-fn narrow(asked: &Permission, approved: &[Permission], hosts: Hosts) -> Option<Permission> {
+fn narrow(asked: &Permission, approved: &[Permission]) -> Option<Permission> {
     // This match lists every kind, so a new one must decide here how it narrows. The lookups
     // inside only pick out the first approval of one kind, which a new kind can't change.
     match asked {
-        Permission::Net(listed) => {
-            let approved = approved_hosts(approved)?;
-            match hosts {
-                Hosts::Listed => Some(Permission::Net(in_both(listed, approved)?)),
-                Hosts::UserNamed { .. } => user_named(approved),
-            }
-        }
-        Permission::UserHosts => match hosts {
-            Hosts::UserNamed {
-                manifest_has_net: false,
-            } => user_named(approved_hosts(approved)?),
-            Hosts::UserNamed {
-                manifest_has_net: true,
-            }
-            | Hosts::Listed => None,
-        },
+        Permission::Net(hosts) => Some(Permission::Net(in_both(hosts, approved_hosts(approved)?)?)),
+        // `Grants::new` turns it into `net`, and no call needs it.
+        Permission::UserHosts => None,
         Permission::Secrets(names) => {
             let approved = approved.iter().find_map(|permission| {
                 if let Permission::Secrets(names) = permission {
@@ -166,9 +142,10 @@ fn approved_hosts(approved: &[Permission]) -> Option<&Vec<String>> {
     })
 }
 
-/// A `net` grant of the hosts the user named, or `None` if they named none.
-fn user_named(hosts: &[String]) -> Option<Permission> {
-    (!hosts.is_empty()).then(|| Permission::Net(hosts.to_vec()))
+/// A `net` grant of every host in the user's `net` approval, or `None` if there are none.
+fn user_named(approved: &[Permission]) -> Option<Permission> {
+    let hosts = approved_hosts(approved)?;
+    (!hosts.is_empty()).then(|| Permission::Net(hosts.clone()))
 }
 
 /// The strings of `asked` that `approved` also has, in `asked`'s order, or `None` if there are

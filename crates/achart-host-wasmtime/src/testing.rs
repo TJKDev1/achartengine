@@ -28,7 +28,7 @@ pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
-    Bus, CannedNet, CannedSecrets, CannedSocket, HttpResponse, Listener, LogLine, Logs,
+    Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
@@ -138,8 +138,8 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 ///
 /// # Errors
 ///
-/// If the manifest is missing, invalid or has neither the compute nor the sink role, if wasmtime can't load or
-/// start the module, or if the plugin's Init fails.
+/// If the manifest is missing, invalid or has neither the compute nor the sink role, if
+/// wasmtime can't load or start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }

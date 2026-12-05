@@ -373,6 +373,10 @@ fn a_message_that_doesnt_decode_is_malformed_and_ends_the_subscription() {
         Some(Err(ErrorKind::Malformed))
     );
     assert!(alerts.has_ended());
+    // Natively the host can't be told to forget the call, so its later messages are thrown
+    // away as they arrive instead of piling up.
+    results::arrive(vec![ok(21, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(21), None);
 }
 
 #[test]

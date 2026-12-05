@@ -6,13 +6,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use achart_host_wasmtime::testing::{
-    CannedNet, HttpResponse, LogLine, NodeLink, Permission, TestHost, plugin_node_in,
+    CannedNet, Delivered, HttpResponse, LogLine, NodeLink, Permission, TestHost, plugin_node_in,
 };
 use achart_indicators::Sma;
 use achart_sdk::Settings;
 use achart_sdk::core::{
-    Change, Column, ColumnValues, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError,
-    NodeId, Recomputed, Schema, Timestamp,
+    Change, Column, ColumnMeta, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
+    LicenceRule, Node, NodeDescription, NodeError, NodeId, Recomputed, Schema, Timestamp,
 };
 use achart_sdk::host::bus::{ALERT, Alert};
 use achart_sdk::host::{HttpMethod, LogLevel};
@@ -77,6 +77,14 @@ fn alert_node(host: &TestHost, settings: &Settings) -> (Box<dyn Node>, NodeLink)
     let (node, link) = plugin_node_in(host, &wasm, &settings.encode().unwrap(), FUEL).unwrap();
     assert!(node.journaled(), "a plugin with permissions is journaled");
     assert!(node.outputs().is_empty(), "a sink has no outputs");
+    assert_eq!(
+        node.inputs(),
+        [Schema {
+            columns: Vec::new(),
+            key: Some(ColumnType::Timestamp),
+        }],
+        "any dataset keyed by time"
+    );
     (node, link)
 }
 
@@ -168,10 +176,15 @@ impl Run {
     }
 }
 
-fn decode_all(messages: &[Vec<u8>]) -> Vec<Alert> {
-    messages
+/// The alerts the bus delivered, each of which carries the licence of the orders' rows: they
+/// allow everything.
+fn decode_all(delivered: &[Delivered]) -> Vec<Alert> {
+    delivered
         .iter()
-        .map(|message| Alert::decode(message).unwrap())
+        .map(|delivered| {
+            assert_eq!(delivered.licence, Licence::default());
+            Alert::decode(&delivered.message).unwrap()
+        })
         .collect()
 }
 
@@ -364,7 +377,13 @@ fn an_empty_webhook_posts_nothing() {
     let errors = run_script(&host, &settings(""), batches);
     assert_eq!(errors, Vec::<String>::new());
     assert!(host.net.borrow().sent().is_empty());
-    assert_eq!(lines_at(&host.logs.take(), LogLevel::Info), ["order 1"]);
+    let lines = host.logs.take();
+    assert_eq!(lines_at(&lines, LogLevel::Info), ["order 1"]);
+    assert_eq!(
+        lines_at(&lines, LogLevel::Warn),
+        Vec::<String>::new(),
+        "no request was tried"
+    );
 }
 
 #[test]
@@ -404,4 +423,58 @@ fn bad_settings_are_refused() {
         };
         assert!(refusal.message.contains(error), "{refusal:?}");
     }
+}
+
+/// `rows` whose quantities' licence forbids sending them outside the app.
+fn licensed_rows(times: &[i64], quantities: &[f64]) -> Dataset {
+    let meta = ColumnMeta {
+        licence: NO_REDISTRIBUTION,
+        ..ColumnMeta::default()
+    };
+    Dataset::new(
+        vec![
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(times.iter().copied().map(Timestamp).collect()),
+            ),
+            Column::new("quantity", ColumnValues::F64(quantities.to_vec())).with_meta(meta),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+const NO_REDISTRIBUTION: Licence = Licence {
+    export: LicenceRule::Allowed,
+    redistribute: LicenceRule::Forbidden,
+};
+
+#[test]
+fn alerts_from_licensed_rows_stay_in_the_app() {
+    let host = host(approved_with_host());
+    let alerts = host.bus.listen(ALERT);
+    let batches = vec![
+        vec![Change::Reset(licensed_rows(&[], &[]))],
+        vec![Change::Append(licensed_rows(&[1], &[1.0]))],
+    ];
+    let errors = run_script(&host, &settings(WEBHOOK), batches);
+    assert_eq!(errors, Vec::<String>::new());
+    let delivered = alerts.take();
+    assert_eq!(
+        delivered
+            .iter()
+            .map(|delivered| delivered.licence)
+            .collect::<Vec<_>>(),
+        [NO_REDISTRIBUTION],
+        "the alert reaches the app, carrying the rows' licence"
+    );
+    assert!(host.net.borrow().sent().is_empty(), "nothing left the app");
+    let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
+    assert_eq!(
+        warnings,
+        [
+            "couldn't post the alert: the node has read rows whose licence forbids sending them \
+          outside the app"
+        ]
+    );
 }

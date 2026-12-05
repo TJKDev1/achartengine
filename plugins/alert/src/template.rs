@@ -16,16 +16,28 @@ enum Part {
 }
 
 impl Template {
-    /// Parses `text`, in which `{name}` stands for the value in column `name`.
+    /// Parses `text`, in which `{name}` stands for the value in column `name`, and `{{` and `}}`
+    /// for `{` and `}`.
     ///
     /// # Errors
     ///
-    /// If a `{` has no `}` after it, a `}` has no `{` before it, or a name is empty.
+    /// If a `{` has no `}` after it, a `}` is neither doubled nor closes a name, or a name is
+    /// empty.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut parts = Vec::new();
+        let mut literal = String::new();
         let mut rest = text;
-        while let Some(open) = rest.find(['{', '}']) {
-            let (before, from_brace) = rest.split_at(open);
+        while let Some(brace) = rest.find(['{', '}']) {
+            let (before, from_brace) = rest.split_at(brace);
+            literal.push_str(before);
+            if let Some(after) = from_brace
+                .strip_prefix("{{")
+                .or_else(|| from_brace.strip_prefix("}}"))
+            {
+                literal.push_str(from_brace.get(..1).unwrap_or_default());
+                rest = after;
+                continue;
+            }
             let Some(inside) = from_brace.strip_prefix('{') else {
                 return Err(format!("the text has a `}}` without a `{{`: {text:?}"));
             };
@@ -38,14 +50,15 @@ impl Template {
                      {text:?}"
                 ));
             }
-            if !before.is_empty() {
-                parts.push(Part::Text(before.into()));
+            if !literal.is_empty() {
+                parts.push(Part::Text(core::mem::take(&mut literal)));
             }
             parts.push(Part::Column(name.into()));
             rest = after;
         }
-        if !rest.is_empty() {
-            parts.push(Part::Text(rest.into()));
+        literal.push_str(rest);
+        if !literal.is_empty() {
+            parts.push(Part::Text(literal));
         }
         Ok(Self { parts })
     }

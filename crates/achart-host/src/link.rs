@@ -103,6 +103,9 @@ struct Results {
     /// (ADR 0026). A backend's error may quote the URL or the request, and the plugin must not
     /// read them there.
     hidden: BTreeMap<u64, Vec<String>>,
+    /// The licence of the messages the bus delivered to the node, which the graph's record of
+    /// what it has read can't see (ADR 0029).
+    received: Licence,
 }
 
 /// A connection's stream of events.
@@ -233,14 +236,20 @@ impl Inbox {
     }
 
     /// Queues a message for subscribe call `id`, whose stream [`open_stream`](Self::open_stream)
-    /// opened (ADR 0029). Messages count against the same limits as connections' events, and
-    /// a message past them fails the subscription.
+    /// opened, and adds its `licence` to what the node has received (ADR 0029). Messages count
+    /// against the same limits as connections' events, and a message past them fails the
+    /// subscription.
     ///
     /// # Errors
     ///
     /// [`StreamEnded`] if the subscription has ended, before this message or because it
     /// failed now.
-    pub(crate) fn push_message(&self, id: u64, message: &[u8]) -> Result<(), StreamEnded> {
+    pub(crate) fn push_message(
+        &self,
+        id: u64,
+        message: &[u8],
+        licence: Licence,
+    ) -> Result<(), StreamEnded> {
         let mut results = self.0.borrow_mut();
         let budget = unread_budget(&results.streams);
         let stream = results
@@ -255,9 +264,19 @@ impl Inbox {
             })
         });
         let failed = outcome.is_err();
+        // The failure is the last result the subscription gets.
         stream.ended = failed;
+        if !failed {
+            results.received = results.received.and(licence);
+        }
         results.arrived.push_back(CallResult { id, outcome });
         if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// The licence of every message the node has received on the bus. It only gets stricter,
+    /// so only a new plugin instance, from replacing or restarting the node, clears it.
+    pub(crate) fn received_licence(&self) -> Licence {
+        self.0.borrow().received
     }
 
     /// A handle that doesn't keep the inbox alive, for the bus, which outlives nodes.

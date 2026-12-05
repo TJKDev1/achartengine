@@ -53,7 +53,8 @@ fn parse_refuses_unmatched_braces_and_empty_names() {
         ("bought {quantity", "a `{` without a `}`"),
         ("bought }", "a `}` without a `{`"),
         ("{}", "must have a column's name"),
-        ("{{a}}", "must have a column's name"),
+        ("{a{b}", "must have a column's name"),
+        ("{{a}", "a `}` without a `{`"),
     ] {
         let Err(message) = Template::parse(text) else {
             panic!("{text:?} parsed");
@@ -80,5 +81,23 @@ fn render_names_a_missing_column() {
     assert_eq!(
         template.render(&rows(), 0),
         Err("the input has no column `volume`".into())
+    );
+}
+
+#[test]
+fn doubled_braces_write_braces() {
+    let template = Template::parse("{{\"qty\": {quantity}}}").unwrap();
+    assert_eq!(
+        template.parts,
+        [
+            Part::Text("{\"qty\": ".into()),
+            Part::Column("quantity".into()),
+            Part::Text("}".into()),
+        ]
+    );
+    assert_eq!(template.render(&rows(), 0).unwrap(), "{\"qty\": 1.5}");
+    assert_eq!(
+        Template::parse("{{}}").unwrap().parts,
+        [Part::Text("{}".into())]
     );
 }

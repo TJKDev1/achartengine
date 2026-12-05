@@ -6,6 +6,10 @@
 //! a node that subscribes gets it in a later update, as a result of its subscribe call. The
 //! host wakes the node then.
 //!
+//! A message carries the licence of the rows its publisher had read. Once a node receives one
+//! whose licence forbids redistribution, the host refuses its network calls, as if it had read
+//! those rows itself.
+//!
 //! A sink that tells the user when a row arrives:
 //!
 //! ```
@@ -89,7 +93,12 @@ impl Subscription {
             <Vec<u8> as CallValue>::decode(&bytes)
                 .map_err(|error| malformed(format!("couldn't decode the message: {error}")))
         });
-        self.ended = message.is_err();
+        if message.is_err() {
+            self.ended = true;
+            // A message that doesn't decode ends the subscription here, so stop the host
+            // sending more. After the host's own failure this does nothing.
+            abandon(self.id, results::Kind::Subscription);
+        }
         Some(message)
     }
 

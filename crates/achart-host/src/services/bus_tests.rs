@@ -1,14 +1,19 @@
 use achart_abi::manifest::{Manifest, Permission, Role};
-use achart_abi::{CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse};
+use achart_abi::{
+    CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
+};
+use achart_core::{Licence, LicenceRule};
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::{HostServices, Logs, MAX_SUBSCRIPTIONS_PER_NODE};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Bus, Grants, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_SOCKET_EVENTS, NodeLink, Plugin,
-    Region, Runtime, copy_in, copy_out,
+    Bus, CannedNet, Delivered, Grants, Limits, Listener, MAX_QUEUED_BUS_MESSAGES,
+    MAX_UNREAD_SOCKET_EVENTS, NetBackend, NodeLink, Plugin, Region, Runtime, copy_in, copy_out,
 };
 
 fn topics(names: &[&str]) -> Vec<String> {
@@ -42,6 +47,8 @@ fn plugin_on(
         services = services.with_bus(bus.clone());
     }
     let link = services.link();
+    // As a node does while its plugin handles Init.
+    link.read_licence().set(Some(Licence::default()));
     let limits = Limits {
         fuel: 1_000_000,
         memory_bytes: 2 * 64 * 1024,
@@ -76,6 +83,15 @@ fn refused(kind: ErrorKind, message: &str) -> HostResponse {
     })
 }
 
+/// The messages a listener holds, without their licences.
+fn messages(listener: &Listener) -> Vec<Vec<u8>> {
+    listener
+        .take()
+        .into_iter()
+        .map(|delivered| delivered.message)
+        .collect()
+}
+
 fn message(id: u64, bytes: &[u8]) -> CallResult {
     CallResult {
         id,
@@ -103,7 +119,7 @@ fn a_published_message_reaches_subscribers_after_delivery() {
         HostResponse::Done
     );
     assert!(!link.has_results(), "nothing arrives before the delivery");
-    assert!(app.take().is_empty());
+    assert!(messages(&app).is_empty());
 
     bus.deliver();
     assert_eq!(
@@ -111,7 +127,7 @@ fn a_published_message_reaches_subscribers_after_delivery() {
         [message(0, b"one"), message(0, b"two")],
         "in the order they were published"
     );
-    assert_eq!(app.take(), [b"one".to_vec(), b"two".to_vec()]);
+    assert_eq!(messages(&app), [b"one".to_vec(), b"two".to_vec()]);
 
     bus.deliver();
     assert!(
@@ -330,5 +346,141 @@ fn a_removed_node_stops_getting_messages() {
     let app = bus.listen("alert");
     bus.publish("alert", b"to the app".to_vec()).unwrap();
     bus.deliver();
-    assert_eq!(app.take(), [b"to the app".to_vec()]);
+    assert_eq!(messages(&app), [b"to the app".to_vec()]);
+}
+
+const NO_REDISTRIBUTION: Licence = Licence {
+    export: LicenceRule::Allowed,
+    redistribute: LicenceRule::Forbidden,
+};
+
+fn get(url: &str) -> HostRequest<'_> {
+    HostRequest::Http {
+        method: HttpMethod::Get,
+        url,
+        headers: Vec::new(),
+        body: &[],
+        secrets: Vec::new(),
+    }
+}
+
+#[test]
+fn a_message_carries_what_its_publisher_had_read() {
+    let bus = Bus::new();
+    let (mut publisher, publisher_link) = plugin_on(Some(&bus), &[bus_permission(&["alert"], &[])]);
+    let app = bus.listen("alert");
+
+    publisher_link.read_licence().set(Some(NO_REDISTRIBUTION));
+    call(&mut publisher, &publish("alert", b"licensed"));
+    publisher_link.read_licence().set(None);
+    call(&mut publisher, &publish("alert", b"unknown"));
+    bus.publish("alert", b"from the app".to_vec()).unwrap();
+    bus.deliver();
+
+    let forbids_all = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Forbidden,
+    };
+    assert_eq!(
+        app.take(),
+        [
+            Delivered {
+                message: b"licensed".to_vec(),
+                licence: NO_REDISTRIBUTION,
+            },
+            Delivered {
+                message: b"unknown".to_vec(),
+                licence: forbids_all,
+            },
+            Delivered {
+                message: b"from the app".to_vec(),
+                licence: Licence::default(),
+            },
+        ],
+        "a publish the host can't see the reads of forbids everything; the app's allow all"
+    );
+}
+
+#[test]
+fn a_licensed_message_stops_its_subscriber_sending_out_of_the_app() {
+    let bus = Bus::new();
+    let (mut publisher, publisher_link) = plugin_on(Some(&bus), &[bus_permission(&["alert"], &[])]);
+    let net = Rc::new(RefCell::new(CannedNet::new()));
+    let backend: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<CannedNet>>::clone(&net);
+    let permissions = [
+        bus_permission(&["relay"], &["alert"]),
+        Permission::Net(vec!["example.com".into()]),
+    ];
+    let services = HostServices::new(Logs::new(), grants(&permissions))
+        .with_bus(bus.clone())
+        .with_net("test.bus", backend);
+    let subscriber_link = services.link();
+    subscriber_link.read_licence().set(Some(Licence::default()));
+    let limits = Limits {
+        fuel: 1_000_000,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut subscriber = TestRuntime.instantiate(&(), limits, services).unwrap();
+
+    assert_eq!(
+        call(&mut subscriber, &subscribe("alert")),
+        HostResponse::Pending { id: 0 }
+    );
+    assert_eq!(
+        call(&mut subscriber, &get("https://example.com/")),
+        HostResponse::Pending { id: 1 },
+        "a request before the message"
+    );
+    publisher_link.read_licence().set(Some(NO_REDISTRIBUTION));
+    call(&mut publisher, &publish("alert", b"licensed"));
+    bus.deliver();
+
+    assert_eq!(
+        call(&mut subscriber, &get("https://example.com/")),
+        refused(
+            ErrorKind::Denied,
+            "the node has read rows whose licence forbids sending them outside the app"
+        ),
+        "the message's licence joined the subscriber's record"
+    );
+    let relayed = bus.listen("relay");
+    call(&mut subscriber, &publish("relay", b"again"));
+    bus.deliver();
+    assert_eq!(
+        relayed.take().first().map(|delivered| delivered.licence),
+        Some(NO_REDISTRIBUTION),
+        "a message passed on keeps the licence"
+    );
+    assert_eq!(net.borrow().sent().len(), 1, "only the request before");
+}
+
+#[test]
+fn a_failed_subscription_no_longer_counts_once_the_node_has_read_it() {
+    let bus = Bus::new();
+    let (mut plugin, link) = plugin_on(Some(&bus), &[bus_permission(&[], &["alert", "other"])]);
+    for _ in 1..MAX_SUBSCRIPTIONS_PER_NODE {
+        call(&mut plugin, &subscribe("other"));
+    }
+    let last = MAX_SUBSCRIPTIONS_PER_NODE as u64 - 1;
+    assert_eq!(
+        call(&mut plugin, &subscribe("alert")),
+        HostResponse::Pending { id: last }
+    );
+    for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
+        bus.publish("alert", Vec::new()).unwrap();
+    }
+    bus.deliver();
+    bus.publish("alert", Vec::new()).unwrap();
+    bus.deliver();
+    let results = link.take_results();
+    assert!(
+        results.last().is_some_and(|result| result.outcome.is_err()),
+        "the alert subscription fell behind"
+    );
+    assert_eq!(
+        call(&mut plugin, &subscribe("alert")),
+        HostResponse::Pending { id: last + 1 },
+        "its place is free again"
+    );
 }

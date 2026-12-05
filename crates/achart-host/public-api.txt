@@ -277,6 +277,26 @@ impl<T> core::marker::Unpin for achart_host::Completion<T> where core::marker::P
 impl<T> core::marker::UnsafeUnpin for achart_host::Completion<T> where core::marker::PhantomData<fn(T)>: core::marker::UnsafeUnpin
 impl<T> !core::panic::unwind_safe::RefUnwindSafe for achart_host::Completion<T>
 impl<T> !core::panic::unwind_safe::UnwindSafe for achart_host::Completion<T>
+pub struct achart_host::Delivered
+pub achart_host::Delivered::licence: achart_core::meta::Licence
+pub achart_host::Delivered::message: alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_host::Delivered
+pub fn achart_host::Delivered::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Delivered
+impl core::cmp::PartialEq for achart_host::Delivered
+pub fn achart_host::Delivered::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Delivered
+pub fn achart_host::Delivered::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Delivered
+impl core::marker::Forget for achart_host::Delivered
+impl core::marker::Freeze for achart_host::Delivered
+impl core::marker::Move for achart_host::Delivered
+impl core::marker::Send for achart_host::Delivered
+impl core::marker::Sync for achart_host::Delivered
+impl core::marker::Unpin for achart_host::Delivered
+impl core::marker::UnsafeUnpin for achart_host::Delivered
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Delivered
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Delivered
 pub struct achart_host::Grants
 impl achart_host::Grants
 pub fn achart_host::Grants::allows(&self, &achart_abi::manifest::Permission) -> bool
@@ -371,7 +391,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Limits
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Limits
 pub struct achart_host::Listener
 impl achart_host::Listener
-pub fn achart_host::Listener::take(&self) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub fn achart_host::Listener::dropped(&self) -> u64
+pub fn achart_host::Listener::take(&self) -> alloc::vec::Vec<achart_host::Delivered>
 impl core::fmt::Debug for achart_host::Listener
 pub fn achart_host::Listener::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_host::Listener
