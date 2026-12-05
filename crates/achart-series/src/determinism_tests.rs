@@ -1,28 +1,24 @@
-//! Runs the first vertical slice, a random walk through an SMA and two EMAs into candles and
-//! lines, and a volume profile of the same walk, and checks their outputs against hashes
-//! written down from an earlier run (DESIGN §7).
+//! Runs a random walk through an SMA and two EMAs into lines, and draws the walk as an area, a
+//! baseline and a histogram, and checks their outputs against hashes written down from an
+//! earlier run (DESIGN §7). `achart-market-series` runs the same walk into candles, OHLC bars,
+//! markers and a volume profile.
 //!
 //! CI runs this on Linux, Windows, macOS and as wasm32 under wasmtime, so every platform has
 //! to give the same bits. A change that means to alter these outputs, such as a new formula
 //! in the walk, updates the hashes; the failure message prints the new ones.
 
 use crate::{
-    AreaStyle, BaselineStyle, CandleStyle, HistogramColors, HistogramStyle, MarkerStyle, OhlcStyle,
-    ProfileStyle, ValueScale, area, baseline, candles, histogram, line, markers, ohlc_bars,
-    volume_profile,
+    AreaStyle, BaselineStyle, HistogramColors, HistogramStyle, ValueScale, area, baseline,
+    histogram, line,
 };
 use achart_core::NodeDescription;
-use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
+use achart_core::{Graph, NodeId, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
-use achart_transforms::VolumeProfile;
 use achart_view::{LinearScale, LogScale, Span, TimeScale};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
-use alloc::format;
-use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// A description for a node the test builds itself. Nothing builds it again from this.
@@ -34,12 +30,9 @@ fn describe(kind: &str) -> NodeDescription {
 }
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
-const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
-const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
-const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
-const PROFILE_DRAW_HASH: u64 = 0xe677_3860_d3bf_5461;
-const MARKS_DRAW_HASH: u64 = 0x0f88_3772_1b27_6ef6;
-const MARKERS_DRAW_HASH: u64 = 0xe9f7_b318_4bcd_209f;
+const LINEAR_DRAW_HASH: u64 = 0x84b3_b5c9_a407_14f7;
+const LOG_DRAW_HASH: u64 = 0x3e6b_2307_7c15_80c3;
+const MARKS_DRAW_HASH: u64 = 0x4e45_1137_6d29_b4cc;
 
 struct Slice {
     graph: Graph,
@@ -92,7 +85,7 @@ fn last_200_minutes() -> TimeScale {
     .unwrap()
 }
 
-/// The candles and the three lines on a 1200 by 600 surface, showing the last 200 minutes.
+/// The three lines on a 1200 by 600 surface, showing the last 200 minutes.
 fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
     let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
     let x = last_200_minutes();
@@ -100,7 +93,7 @@ fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
         color: Color::rgb(41, 98, 255),
         width: 1.5,
     };
-    let mut commands = candles(output(slice.walk), &x, y, CandleStyle::default()).unwrap();
+    let mut commands = Vec::new();
     for (node, column) in [
         (slice.sma, "sma"),
         (slice.ema_of_sma, "ema"),
@@ -112,16 +105,16 @@ fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
 }
 
 #[test]
-fn the_vertical_slice_gives_the_same_bits_everywhere() {
+fn the_lines_give_the_same_bits_everywhere() {
     let slice = run();
     // Wide enough for any walk of 300 bars at 5%, so no bar falls off the chart.
     let prices = Span::new(1.0, 10_000.0);
     let pixels = Span::new(600.0, 0.0);
     let linear = draw(&slice, &LinearScale::new(prices, pixels).unwrap());
     let log = draw(&slice, &LogScale::new(prices, pixels).unwrap());
-    // Otherwise a hash of nothing could pass.
+    // Otherwise a hash of nothing could pass: one polyline at least for each line.
     for commands in [&linear, &log] {
-        assert!(commands.len() >= 7, "only {} commands", commands.len());
+        assert!(commands.len() >= 3, "only {} commands", commands.len());
     }
 
     let actual = [
@@ -157,15 +150,14 @@ fn the_other_marks_give_the_same_bits_everywhere() {
         ..BaselineStyle::default()
     };
     let drawn = [
-        ohlc_bars(bars, &x, &log, OhlcStyle::default()),
         histogram(bars, "volume", &x, &volume, by_bar),
         area(bars, "close", &x, &linear, AreaStyle::default()),
         baseline(bars, "close", &x, &log, around_100),
     ]
     .map(Result::unwrap);
-    // Otherwise a hash of nothing could pass: OHLC bars and the histogram give one or two
-    // commands, and area and baseline a fill and a line at least.
-    for (commands, least) in drawn.iter().zip([1, 1, 2, 2]) {
+    // Otherwise a hash of nothing could pass: the histogram gives one or two commands, and area
+    // and baseline a fill and a line at least.
+    for (commands, least) in drawn.iter().zip([1, 2, 2]) {
         assert!(commands.len() >= least, "only {} commands", commands.len());
     }
 
@@ -176,99 +168,8 @@ fn the_other_marks_give_the_same_bits_everywhere() {
     );
 }
 
-#[test]
-fn markers_give_the_same_bits_everywhere() {
-    let slice = run();
-    let bars = slice.graph.output(slice.walk.output(0)).unwrap();
-    // An event every 7 minutes from minute 50, so some fall before the view and some between
-    // bars, alternately above and below, with every third label empty.
-    let minutes: Vec<i64> = (50..=300).step_by(7).collect();
-    let positions = minutes
-        .iter()
-        .map(|m| if m % 2 == 0 { "above" } else { "below" });
-    let texts: Vec<String> = minutes
-        .iter()
-        .map(|m| {
-            if m % 3 == 0 {
-                String::new()
-            } else {
-                format!("event {m}")
-            }
-        })
-        .collect();
-    let events = Dataset::new(
-        vec![
-            Column::new(
-                "time",
-                ColumnValues::Timestamp(
-                    minutes
-                        .iter()
-                        .map(|m| Timestamp(m * 60_000 + 30_000))
-                        .collect(),
-                ),
-            ),
-            Column::new(
-                "position",
-                ColumnValues::Str(StrValues::from_strs(positions).unwrap()),
-            ),
-            Column::new(
-                "text",
-                ColumnValues::Str(StrValues::from_strs(texts.iter().map(String::as_str)).unwrap()),
-            ),
-        ],
-        Some("time"),
-    )
-    .unwrap();
-    let log = LogScale::new(Span::new(1.0, 10_000.0), Span::new(600.0, 0.0)).unwrap();
-    let drawn = markers(
-        &events,
-        bars,
-        &last_200_minutes(),
-        &log,
-        MarkerStyle::default(),
-    )
-    .unwrap();
-    // Otherwise a hash of nothing could pass: two triangle commands and a label for most events
-    // in view.
-    assert!(drawn.len() >= 20, "only {} commands", drawn.len());
-
-    let actual = draw_hash(&drawn);
-    assert_eq!(
-        actual, MARKERS_DRAW_HASH,
-        "the outputs changed; if that was meant, the new hash is {actual:#x}"
-    );
-}
-
-#[test]
-fn the_volume_profile_gives_the_same_bits_everywhere() {
-    let mut graph = Graph::with_seed(0x5EED);
-    let walk = graph.add_node(
-        Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
-        describe("walk"),
-    );
-    let profile = VolumeProfile::new(0.5).unwrap();
-    let profile = graph.add_node(Box::new(Recomputed::new(profile)), describe("profile"));
-    graph.connect(walk.output(0), profile.input(0)).unwrap();
-    for minute in 1..=300 {
-        graph.wake(walk);
-        graph.step(Timestamp(minute * 60_000)).unwrap();
-    }
-    let rows = graph.output(profile.output(0)).unwrap();
-    let prices = LinearScale::new(Span::new(1.0, 10_000.0), Span::new(600.0, 0.0)).unwrap();
-    let volume = LinearScale::new(Span::new(0.0, 50_000.0), Span::new(1200.0, 900.0)).unwrap();
-    let drawn = volume_profile(rows, &prices, &volume, ProfileStyle::default()).unwrap();
-    assert!(rows.row_count() >= 10, "only {} rows", rows.row_count());
-    assert_eq!(drawn.len(), 1, "one command of bars");
-
-    let actual = [graph.outputs_hash(), draw_hash(&drawn)];
-    assert_eq!(
-        actual,
-        [PROFILE_GRAPH_HASH, PROFILE_DRAW_HASH],
-        "the outputs changed; if that was meant, the new hashes are {actual:#x?}"
-    );
-}
-
 /// 64-bit FNV-1a over the commands, writing each `f32` as its bits so `-0.0` and `0.0` differ.
+/// `achart-market-series` hashes its draw lists the same way, with a copy of this function.
 fn draw_hash(commands: &[Command]) -> u64 {
     let mut hash = Fnv(0xcbf2_9ce4_8422_2325);
     for command in commands {

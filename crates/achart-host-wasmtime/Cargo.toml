@@ -28,7 +28,7 @@ testing = ["dep:achart-core"]
 
 [dev-dependencies]
 # The harness's tests run the native SMA beside the SMA plugin, and encode its settings.
-achart-indicators = { path = "../achart-indicators", version = "0.0.0" }
+achart-indicators = { path = "../../plugins/indicators", version = "0.0.0" }
 achart-abi = { path = "../achart-abi", version = "0.0.0" }
 # Lets the tests write their plugins as WebAssembly text.
 wasmtime = { version = "51", default-features = false, features = ["wat"] }

@@ -1,6 +1,6 @@
 [package]
-name = "achart-transforms"
-description = "First-party transforms of AChartEngine: resampling bars, volume profiles and aligning datasets."
+name = "achart-sources"
+description = "First-party data sources of AChartEngine: CSV bars and a seeded random walk."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,4 +15,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-core = { path = "../../crates/achart-core", version = "0.0.0" }

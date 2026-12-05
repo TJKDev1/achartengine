@@ -5,8 +5,9 @@ use achart_draw::{Color, Command, Point, Rect, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{Columns, Ohlc, bar_width, merged_bars};
-use crate::{SeriesError, ValueScale};
+use crate::bars::{Ohlc, merged_bars};
+use achart_series::rows::{Columns, bar_width};
+use achart_series::{SeriesError, ValueScale};
 
 /// How candles look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,7 +68,7 @@ pub fn candles(
     let prices = Ohlc::read(bars)?;
     let columns = Columns::in_view(prices.times, x);
     let (mut up, mut down) = (CandleGroup::default(), CandleGroup::default());
-    let body_width = bar_width(columns.spacing, style.body_fraction);
+    let body_width = bar_width(columns.spacing(), style.body_fraction);
     for bar in merged_bars(&prices, &columns, x, y) {
         let group = if bar.up { &mut up } else { &mut down };
         group.add(bar.center, body_width, bar.pixels);
@@ -125,10 +126,10 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
 )]
 mod tests {
     use super::{CandleStyle, candles};
-    use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
     use achart_draw::{Color, Command, Point, Rect, Stroke};
+    use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;

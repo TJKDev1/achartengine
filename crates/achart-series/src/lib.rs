@@ -1,27 +1,24 @@
-//! First-party series of AChartEngine (DESIGN §10, T4 and T5).
+//! The generic series of AChartEngine (DESIGN §10, T4 and T5).
 //!
 //! A series turns a dataset into draw commands, given the scales from `achart-view` that place its
-//! rows on screen. [`candles()`] draws bars as candlesticks and [`ohlc_bars()`] as OHLC bars.
-//! [`line()`] draws one column as a line, [`area()`] fills between that line and a base value,
-//! [`baseline()`] fills it in one colour above the base and another under it, and
+//! rows on screen. [`line()`] draws one column as a line, [`area()`] fills between that line and a
+//! base value, [`baseline()`] fills it in one colour above the base and another under it, and
 //! [`histogram()`] draws the column as bars from a base value. Each takes a time-keyed dataset,
-//! a [`TimeScale`](achart_view::TimeScale) for x, and a [`ValueScale`] for y, so prices can be
+//! a [`TimeScale`](achart_view::TimeScale) for x, and a [`ValueScale`] for y, so values can be
 //! on a linear or a log scale. They draw only the rows in the time scale's domain and one row
 //! past each end, and a bounded number of marks per pixel column however many rows it holds
-//! ([`pixel_columns`](achart_view::pixel_columns)): lines keep each column's extremes, bars
-//! merge, and a histogram keeps its tallest bars.
+//! ([`pixel_columns`](achart_view::pixel_columns)): lines keep each column's extremes, and a
+//! histogram keeps its tallest bars.
 //!
-//! [`markers()`] draws an event dataset, such as signals or earnings dates, as triangles above
-//! or below the bars of another dataset, with optional labels.
-//!
-//! [`volume_profile()`] draws a dataset keyed by price instead of time: one bar per row of
-//! prices, placed by a [`ValueScale`] for price and a [`LinearScale`] for volume.
+//! [`rows`] reads datasets for a series and groups the rows in view by pixel column. Series in
+//! other crates build on it, such as the candles, OHLC bars, markers and volume profile of
+//! `achart-market-series` (ADR 0029).
 //!
 //! The series are plain functions because graph ports carry datasets, and a series' output is a
 //! draw list.
 //!
-//! Like `achart-indicators`, they are native code until the plugin SDK can build them as plugins.
-//! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
+//! They are native code until the plugin SDK can build them as plugins. The crate is `no_std` +
+//! `alloc` under the same rules as `achart-core` (ADR 0002).
 
 #![no_std]
 
@@ -33,22 +30,14 @@ use core::fmt;
 
 mod area;
 mod baseline;
-mod candles;
 mod histogram;
 mod line;
-mod markers;
-mod ohlc;
-mod profile;
-mod rows;
+pub mod rows;
 
 pub use area::{AreaStyle, area};
 pub use baseline::{BaselineStyle, baseline};
-pub use candles::{CandleStyle, candles};
 pub use histogram::{HistogramColors, HistogramStyle, histogram};
 pub use line::line;
-pub use markers::{MarkerStyle, markers};
-pub use ohlc::{OhlcStyle, ohlc_bars};
-pub use profile::{ProfileStyle, volume_profile};
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.
 pub trait ValueScale {

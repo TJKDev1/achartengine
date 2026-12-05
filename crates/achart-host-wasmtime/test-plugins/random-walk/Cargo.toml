@@ -19,7 +19,7 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
-achart-sources = { path = "../../../achart-sources", version = "0.0.0" }
+achart-sources = { path = "../../../../plugins/sources", version = "0.0.0" }
 achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }
 
 [dev-dependencies]

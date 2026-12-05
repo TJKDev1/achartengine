@@ -1,6 +1,6 @@
 # AChartEngine — Design
 
-Status: **draft**. Brainstormed 2026-11-25. Implementation has started; see `crates/`.
+Status: **draft**. Brainstormed 2026-11-25. Implementation has started; see `crates/` for the engine and `plugins/` for the first-party plugins.
 
 ## 1. Vision
 
@@ -317,22 +317,28 @@ crates/
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
+  achart-series/          generic series (lines, area, baseline, histogram) and the tools other
+                          series read datasets with (T4, ADR 0029)
   achart-desktop/         native host for desktop apps: windows, wasmtime, real I/O,
                           workspaces, plugin installs and the trust screens (ADR 0023)
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
-  achart-indicators/      first-party indicators as native nodes; plugins/ builds them as plugins (T3)
-  achart-sources/         first-party sources, native until the SDK exists (T1)
-  achart-trading/         orders, fills and positions, an MA-cross strategy and a backtest broker
-                          (T8, ADR 0027)
-  achart-transforms/      first-party transforms (resample, volume profile, align, bar replay),
-                          native for now (T2, T5, T12)
-  achart-series/          first-party series (candles, OHLC bars, lines, area, baseline, histogram,
-                          markers, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)
-plugins/                  first-party plugins (T1–T10); so far sma and ema, built from achart-indicators
-                          with achart-sdk, and the alert sink (T9)
+plugins/                  first-party plugins, and the native crates they're built from, which assume
+                          a kind of data such as bars or orders. Published, but outside the engine:
+                          engine crates use them only in tests (ADR 0029)
+  indicators/             achart-indicators: SMA and EMA as native nodes (T3)
+  sma/, ema/              those indicators built as plugins with achart-sdk
+  alert/                  the alert sink, built as a plugin with achart-sdk (T9)
+  sources/                achart-sources: CSV bars and a random walk, native until the SDK can
+                          build sources (T1)
+  transforms/             achart-transforms: resample, volume profile, align and bar replay,
+                          native for now (T2, T5, T12)
+  trading/                achart-trading: orders, fills and positions, an MA-cross strategy and a
+                          backtest broker (T8, ADR 0027)
+  market-series/          achart-market-series: candles, OHLC bars, markers and volume profiles,
+                          native for now (T4, T5)
 demo/                     demo app: achart-desktop with a plain shell and the example plugins
 ```
 

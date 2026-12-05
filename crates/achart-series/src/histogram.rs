@@ -98,10 +98,11 @@ pub fn histogram(
         })
     };
     let columns = Columns::in_view(times, x);
-    let width = bar_width(columns.spacing, style.bar_fraction);
+    let width = bar_width(columns.spacing(), style.bar_fraction);
     let bars = columns
-        .rows
-        .into_iter()
+        .rows()
+        .iter()
+        .cloned()
         .flat_map(|column| tallest(column.filter_map(candidate), style.base))
         .filter_map(|bar| {
             let center = to_f32(x.pixel_of(*times.get(bar.row)?));

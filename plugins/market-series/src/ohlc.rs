@@ -6,8 +6,9 @@ use achart_draw::{Color, Command, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
-use crate::rows::{Columns, Ohlc, bar_width, merged_bars};
-use crate::{SeriesError, ValueScale};
+use crate::bars::{Ohlc, merged_bars};
+use achart_series::rows::{Columns, bar_width};
+use achart_series::{SeriesError, ValueScale};
 
 /// How OHLC bars look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +62,7 @@ pub fn ohlc_bars(
     let prices = Ohlc::read(bars)?;
     let columns = Columns::in_view(prices.times, x);
     let (mut up, mut down) = (Vec::new(), Vec::new());
-    let tick = bar_width(columns.spacing, style.tick_fraction) / 2.0;
+    let tick = bar_width(columns.spacing(), style.tick_fraction) / 2.0;
     for bar in merged_bars(&prices, &columns, x, y) {
         let (center, [open_y, high_y, low_y, close_y]) = (bar.center, bar.pixels);
         let segments = if bar.up { &mut up } else { &mut down };
@@ -93,10 +94,10 @@ pub fn ohlc_bars(
 #[cfg(test)]
 mod tests {
     use super::{OhlcStyle, ohlc_bars};
-    use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
     use achart_draw::{Color, Command, Point, Stroke};
+    use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;

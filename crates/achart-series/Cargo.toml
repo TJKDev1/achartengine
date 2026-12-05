@@ -1,6 +1,6 @@
 [package]
 name = "achart-series"
-description = "First-party series of AChartEngine: candles, lines, markers and other marks drawn from datasets."
+description = "The generic series of AChartEngine: lines, areas, baselines and histograms drawn from datasets, and the tools to read datasets for other series."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,5 @@ achart-draw = { path = "../achart-draw", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
 
 [dev-dependencies]
-achart-indicators = { path = "../achart-indicators" }
-achart-sources = { path = "../achart-sources" }
-achart-transforms = { path = "../achart-transforms" }
+achart-indicators = { path = "../../plugins/indicators" }
+achart-sources = { path = "../../plugins/sources" }

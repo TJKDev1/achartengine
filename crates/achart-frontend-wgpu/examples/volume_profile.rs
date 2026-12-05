@@ -11,7 +11,7 @@ use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
 use achart_draw::{Color, Command, Point};
 use achart_frontend_wgpu::WindowRenderer;
-use achart_series::{CandleStyle, ProfileStyle, candles, volume_profile};
+use achart_market_series::{CandleStyle, ProfileStyle, candles, volume_profile};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
 use achart_view::{LinearScale, Span, TimeScale};

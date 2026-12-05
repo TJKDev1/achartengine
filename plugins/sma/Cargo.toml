@@ -20,7 +20,7 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
-achart-indicators = { path = "../../crates/achart-indicators", version = "0.0.0" }
+achart-indicators = { path = "../indicators", version = "0.0.0" }
 achart-sdk = { path = "../../crates/achart-sdk", version = "0.0.0" }
 
 [dev-dependencies]
