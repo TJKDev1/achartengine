@@ -18,7 +18,11 @@
 //! (ADR 0024). [`HostRequest::EventStream`] follows a stream of server-sent events, whose call
 //! gets the same events (ADR 0025).
 //!
-//! Each of those four calls ends with a list of [`SecretUse`]s, with which the host puts the
+//! [`HostRequest::Publish`] publishes a message on the bus, and [`HostRequest::Subscribe`]
+//! subscribes to a topic, whose call gets a result for each message published on it
+//! (ADR 0029).
+//!
+//! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
 //! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
@@ -56,6 +60,8 @@ const HTTP: u64 = 6;
 const CONNECT: u64 = 7;
 const SEND: u64 = 8;
 const EVENT_STREAM: u64 = 9;
+const PUBLISH: u64 = 10;
+const SUBSCRIBE: u64 = 11;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -161,6 +167,23 @@ pub enum HostRequest<'a> {
         /// The secrets to put into the request, in a header or a query parameter.
         secrets: Vec<SecretUse<'a>>,
     },
+    /// Publishes `message` on the bus under `topic`. It needs the `bus` permission to publish
+    /// on the topic. The host answers [`HostResponse::Done`], and the message reaches the
+    /// topic's subscribers after the step (ADR 0029).
+    Publish {
+        /// The topic, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`.
+        topic: &'a str,
+        /// The message, MessagePack in the layout the topic defines.
+        message: &'a [u8],
+    },
+    /// Subscribes to `topic` on the bus. It needs the `bus` permission to subscribe to the
+    /// topic. The host answers [`HostResponse::Pending`], and the call gets a result for each
+    /// message published on the topic, whose value is the message as a `Vec<u8>`, until the
+    /// plugin forgets the call or a failed result ends it (ADR 0029).
+    Subscribe {
+        /// The topic.
+        topic: &'a str,
+    },
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -257,6 +280,8 @@ impl<'a> HostRequest<'a> {
             }
             Self::Send { id, message, .. } => socket::write_send(&mut writer, SEND, *id, *message),
             Self::EventStream { url, headers, .. } => write_event_stream(&mut writer, url, headers),
+            Self::Publish { topic, message } => write_publish(&mut writer, topic, message),
+            Self::Subscribe { topic } => write_subscribe(&mut writer, topic),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -278,7 +303,9 @@ impl<'a> HostRequest<'a> {
             | Self::StorageSet { .. }
             | Self::StorageDelete { .. }
             | Self::StorageKeys
-            | Self::Forget { .. } => None,
+            | Self::Forget { .. }
+            | Self::Publish { .. }
+            | Self::Subscribe { .. } => None,
         }
     }
 
@@ -360,6 +387,8 @@ impl<'a> HostRequest<'a> {
                 check_fields(fields, 4, "an event stream call: an array of 4")?;
                 read_event_stream(reader)?
             }
+            PUBLISH => read_publish(reader, fields)?,
+            SUBSCRIBE => read_subscribe(reader, fields)?,
             tag => return Err(Unread::Unknown(tag)),
         })
     }
@@ -482,6 +511,43 @@ fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeEr
         url,
         protocols,
         secrets,
+    })
+}
+
+fn write_publish(writer: &mut Writer, topic: &str, message: &[u8]) {
+    writer.array(3);
+    writer.uint(PUBLISH);
+    writer.str(topic);
+    writer.bin_len(message.len());
+    writer.raw(message);
+}
+
+fn write_subscribe(writer: &mut Writer, topic: &str) {
+    writer.array(2);
+    writer.uint(SUBSCRIBE);
+    writer.str(topic);
+}
+
+/// Reads a publish call of `fields` fields, after its tag.
+fn read_publish<'a>(
+    reader: &mut Reader<'a>,
+    fields: usize,
+) -> Result<HostRequest<'a>, DecodeError> {
+    check_fields(fields, 3, "a publish call: an array of 3")?;
+    Ok(HostRequest::Publish {
+        topic: reader.str("a topic: a str")?,
+        message: reader.bin("a message: a bin")?,
+    })
+}
+
+/// Reads a subscribe call of `fields` fields, after its tag.
+fn read_subscribe<'a>(
+    reader: &mut Reader<'a>,
+    fields: usize,
+) -> Result<HostRequest<'a>, DecodeError> {
+    check_fields(fields, 2, "a subscribe call: an array of 2")?;
+    Ok(HostRequest::Subscribe {
+        topic: reader.str("a topic: a str")?,
     })
 }
 

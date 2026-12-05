@@ -19,6 +19,8 @@
 //! through its `achart::host_call` import, and the host answers with a [`HostResponse`]
 //! (ADR 0014).
 //!
+//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029).
+//!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes.
 //!
@@ -26,7 +28,7 @@
 //!
 //! Every message is an array whose first element is a tag. Requests, responses, host calls
 //! and the host's answers to them each number their tags separately. Lengths, counts and times
-//! (milliseconds, [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
+//! (nanoseconds, [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
 //!
 //! | Value | Encoding |
 //! |-------|----------|
@@ -61,6 +63,8 @@
 //! | Connect host call | `[7, url: str, protocols: [str, ...], secrets]` |
 //! | Send host call | `[8, id, message, secrets]`; message `[0, text: str]` or `[1, bytes: bin]` |
 //! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...], secrets]` |
+//! | Publish host call | `[10, topic: str, message: bin]` |
+//! | Subscribe host call | `[11, topic: str]` |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -98,6 +102,7 @@
 
 extern crate alloc;
 
+pub mod bus;
 mod data;
 mod host_call;
 pub mod manifest;

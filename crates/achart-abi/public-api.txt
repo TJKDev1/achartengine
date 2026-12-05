@@ -1,4 +1,29 @@
 pub mod achart_abi
+pub mod achart_abi::bus
+pub struct achart_abi::bus::Alert
+pub achart_abi::bus::Alert::text: alloc::string::String
+pub achart_abi::bus::Alert::time: achart_core::column::Timestamp
+impl achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Alert::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::bus::Alert
+impl core::cmp::PartialEq for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::Alert
+impl core::marker::Forget for achart_abi::bus::Alert
+impl core::marker::Freeze for achart_abi::bus::Alert
+impl core::marker::Move for achart_abi::bus::Alert
+impl core::marker::Send for achart_abi::bus::Alert
+impl core::marker::Sync for achart_abi::bus::Alert
+impl core::marker::Unpin for achart_abi::bus::Alert
+impl core::marker::UnsafeUnpin for achart_abi::bus::Alert
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Alert
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Alert
+pub const achart_abi::bus::ALERT: &str
 pub mod achart_abi::manifest
 pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)
@@ -47,6 +72,9 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::Orders
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Orders
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Orders
 pub enum achart_abi::manifest::Permission
+pub achart_abi::manifest::Permission::Bus
+pub achart_abi::manifest::Permission::Bus::publish: alloc::vec::Vec<alloc::string::String>
+pub achart_abi::manifest::Permission::Bus::subscribe: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::manifest::Permission::Clipboard
 pub achart_abi::manifest::Permission::FilesPick
 pub achart_abi::manifest::Permission::Net(alloc::vec::Vec<alloc::string::String>)
@@ -55,6 +83,7 @@ pub achart_abi::manifest::Permission::Orders(achart_abi::manifest::Orders)
 pub achart_abi::manifest::Permission::ReadGraph
 pub achart_abi::manifest::Permission::Secrets(alloc::vec::Vec<alloc::string::String>)
 pub achart_abi::manifest::Permission::Storage
+pub achart_abi::manifest::Permission::UserHosts
 impl core::clone::Clone for achart_abi::manifest::Permission
 pub fn achart_abi::manifest::Permission::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Permission
@@ -74,6 +103,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Permissio
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Permission
 pub enum achart_abi::manifest::Role
 pub achart_abi::manifest::Role::Compute
+pub achart_abi::manifest::Role::Sink
 impl core::clone::Clone for achart_abi::manifest::Role
 pub fn achart_abi::manifest::Role::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Role
@@ -93,6 +123,9 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::Role
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Role
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Role
 pub enum achart_abi::manifest::StaticPermission
+pub achart_abi::manifest::StaticPermission::Bus
+pub achart_abi::manifest::StaticPermission::Bus::publish: &'static [&'static str]
+pub achart_abi::manifest::StaticPermission::Bus::subscribe: &'static [&'static str]
 pub achart_abi::manifest::StaticPermission::Clipboard
 pub achart_abi::manifest::StaticPermission::FilesPick
 pub achart_abi::manifest::StaticPermission::Net(&'static [&'static str])
@@ -101,6 +134,7 @@ pub achart_abi::manifest::StaticPermission::Orders(achart_abi::manifest::Orders)
 pub achart_abi::manifest::StaticPermission::ReadGraph
 pub achart_abi::manifest::StaticPermission::Secrets(&'static [&'static str])
 pub achart_abi::manifest::StaticPermission::Storage
+pub achart_abi::manifest::StaticPermission::UserHosts
 impl core::clone::Clone for achart_abi::manifest::StaticPermission
 pub fn achart_abi::manifest::StaticPermission::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::StaticPermission
@@ -248,6 +282,9 @@ pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
+pub achart_abi::HostRequest::Publish
+pub achart_abi::HostRequest::Publish::message: &'a [u8]
+pub achart_abi::HostRequest::Publish::topic: &'a str
 pub achart_abi::HostRequest::Send
 pub achart_abi::HostRequest::Send::id: u64
 pub achart_abi::HostRequest::Send::message: achart_abi::SocketMessage<'a>
@@ -260,6 +297,8 @@ pub achart_abi::HostRequest::StorageKeys
 pub achart_abi::HostRequest::StorageSet
 pub achart_abi::HostRequest::StorageSet::key: &'a str
 pub achart_abi::HostRequest::StorageSet::value: &'a [u8]
+pub achart_abi::HostRequest::Subscribe
+pub achart_abi::HostRequest::Subscribe::topic: &'a str
 impl<'a> achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
@@ -872,6 +911,9 @@ pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec
 impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for alloc::vec::Vec<u8>
+pub fn alloc::vec::Vec<u8>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn alloc::vec::Vec<u8>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

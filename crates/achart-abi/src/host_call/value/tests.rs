@@ -17,6 +17,8 @@ fn values_round_trip() {
     round_trip(&None::<Vec<u8>>);
     round_trip(&Some(Vec::<u8>::new()));
     round_trip(&Some(vec![1_u8, 2, 3]));
+    round_trip(&Vec::<u8>::new());
+    round_trip(&vec![0_u8, 255]);
     round_trip(&Vec::<String>::new());
     round_trip(&vec![String::from("a"), String::new(), String::from("ünï")]);
 }
@@ -29,6 +31,11 @@ fn the_layout_is_fixed() {
         Some(vec![7_u8]).encode().unwrap(),
         [0xc4, 1, 7],
         "a value is a bin"
+    );
+    assert_eq!(
+        vec![7_u8].encode().unwrap(),
+        [0xc4, 1, 7],
+        "a message is a bin"
     );
     assert_eq!(
         vec![String::from("k")].encode().unwrap(),

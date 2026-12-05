@@ -36,8 +36,9 @@ Option 1. The section holds one MessagePack value:
   `achart.sma`. Two plugins with the same id are the same plugin.
 - `version` is the plugin's version, which the SDK takes from the crate's `Cargo.toml`. The host
   only checks that it isn't empty until it compares versions (#130).
-- `roles` lists at least one role, each once. A role is an integer: `0` is compute. The other
-  roles of DESIGN §6.1 get numbers when their messages exist.
+- `roles` lists at least one role, each once. A role is an integer: `0` is compute and `1` is
+  sink ([ADR 0029](0029-bus-and-sinks.md)). The other roles of DESIGN §6.1 get numbers when
+  their messages exist.
 - `permissions` lists each kind at most once:
 
   | Permission | Encoding |
@@ -50,9 +51,12 @@ Option 1. The section holds one MessagePack value:
   | `notify` | `[5]` |
   | `clipboard` | `[6]` |
   | `files: pick` | `[7]` |
+  | `bus: {publish: [topics], subscribe: [topics]}` | `[8, [topic: str, ...], [topic: str, ...]]` |
+  | `user-hosts` | `[9]` |
 
 A module with no `achart.manifest` section, or with two, isn't a plugin, and `read_manifest`
-refuses it. `compute_plugin!` takes the id and the permissions, and fills in the rest.
+refuses it. `compute_plugin!` and `sink_plugin!` take the id and the permissions, and fill in
+the rest.
 
 ## Consequences
 

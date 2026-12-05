@@ -1,18 +1,20 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
-use achart_abi::manifest::Permission;
+use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::{
     ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, SocketMessage,
 };
-use achart_core::LicenceRule;
-use alloc::collections::{BTreeMap, VecDeque};
+use achart_core::{Licence, LicenceRule};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
+use crate::bus::UNKNOWN_LICENCE;
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::link::{Inbox, StreamState};
 use crate::memory::check_inside_memory;
@@ -20,7 +22,7 @@ use crate::net::check_request;
 use crate::secrets::{Keyring, Target};
 use crate::socket::check_connect;
 use crate::{
-    Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
+    Bus, Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
     NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend, SentMessage, ServerEvents,
     SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
 };
@@ -28,6 +30,10 @@ use crate::{
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
 /// memory.
 pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
+
+/// How many subscriptions one node may hold. A sink or panel usually needs one or two, and each
+/// one is checked against every message on the bus.
+pub const MAX_SUBSCRIPTIONS_PER_NODE: usize = 16;
 
 /// How many lines a [`Logs`] keeps. A plugin that logs more loses its oldest lines.
 pub const MAX_LOG_LINES: usize = 1000;
@@ -125,6 +131,19 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// services replace each value they put into a call with `<secret>` in the call's failures,
 /// since a backend's error may quote the URL or the message.
 ///
+/// # The bus
+///
+/// A publish ([`HostRequest::Publish`]) or subscribe ([`HostRequest::Subscribe`]) is refused as
+/// Malformed if its topic isn't 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, Denied if the
+/// plugin's `bus` grant doesn't name the topic for that call, Failed if the app gave plugins no
+/// [`Bus`], and Too large if the bus is full or the node already holds
+/// [`MAX_SUBSCRIPTIONS_PER_NODE`] subscriptions. Forgetting a subscribe call ends its
+/// subscription.
+///
+/// A message carries the licence of what the node had read when it published, and the licence
+/// of each message the node receives joins its read record, so the checks above refuse the
+/// node's network calls while a message it got forbids redistribution (ADR 0029).
+///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
 /// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
@@ -136,6 +155,10 @@ pub struct HostServices {
     storage: Option<Backend<dyn StorageBackend>>,
     net: Option<Backend<dyn NetBackend>>,
     secrets: Option<Secrets>,
+    bus: Option<Bus>,
+    /// The ids of the plugin's subscribe calls whose subscription hasn't ended, or whose last
+    /// result the node hasn't taken.
+    subscriptions: BTreeSet<u64>,
     /// The connections and event streams the plugin opened and hasn't closed, by the id of
     /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
     /// One whose stream has ended stays until the node has taken its last events, so a send
@@ -214,6 +237,8 @@ impl HostServices {
             storage: None,
             net: None,
             secrets: None,
+            bus: None,
+            subscriptions: BTreeSet::new(),
             sockets: BTreeMap::new(),
             next_id: 0,
         }
@@ -246,6 +271,14 @@ impl HostServices {
     #[must_use]
     pub fn with_secrets(mut self, backend: Rc<dyn SecretBackend>) -> Self {
         self.secrets = Some(Secrets(backend));
+        self
+    }
+
+    /// The same services, publishing and subscribing on `bus`, which every plugin shares
+    /// (ADR 0029).
+    #[must_use]
+    pub fn with_bus(mut self, bus: Bus) -> Self {
+        self.bus = Some(bus);
         self
     }
 
@@ -351,17 +384,26 @@ impl HostServices {
                 .map_or_else(HostResponse::Error, |request| {
                     self.start_event_stream(request)
                 }),
-            HostRequest::Send { id, message, .. } => self
-                .send(id, message, uses)
-                .map_or_else(HostResponse::Error, |()| HostResponse::Done),
+            HostRequest::Send { id, message, .. } => done_or_refused(self.send(id, message, uses)),
+            HostRequest::Publish { topic, message } => {
+                done_or_refused(self.publish(topic, message))
+            }
+            HostRequest::Subscribe { topic } => pending_or_refused(self.subscribe(topic)),
         }
     }
 
-    /// Throws away call `id`'s results, closing its connection if it opened one.
+    /// Throws away call `id`'s results, closing its connection if it opened one and ending its
+    /// subscription if it subscribed.
     fn forget(&mut self, id: u64) -> HostResponse {
         self.forget_finished_sockets();
+        self.forget_finished_subscriptions();
         if self.sockets.contains_key(&id) {
             self.close(id);
+            HostResponse::Done
+        } else if self.subscriptions.remove(&id) {
+            // The bus drops the subscriber at its next delivery, when the inbox doesn't know
+            // the stream.
+            self.link.inbox().end_stream(id);
             HostResponse::Done
         } else if self.link.inbox().forget(id) {
             HostResponse::Done
@@ -426,7 +468,7 @@ impl HostServices {
             kind: ErrorKind::Denied,
             message: message.into(),
         };
-        let Some(licence) = self.link.read_licence().get() else {
+        let Some(licence) = self.held_licence() else {
             return Err(denied(
                 "the host can't tell what the node has read outside Init and Update",
             ));
@@ -707,6 +749,82 @@ impl HostServices {
         }
     }
 
+    /// Publishes `message` on `topic`, or says why the host refuses to.
+    fn publish(&self, topic: &str, message: &[u8]) -> Result<(), HostError> {
+        let needed = Permission::Bus {
+            publish: vec![topic.into()],
+            subscribe: Vec::new(),
+        };
+        let bus = self.check_bus(topic, &needed, "publish on")?;
+        let licence = self.held_licence().unwrap_or(UNKNOWN_LICENCE);
+        bus.publish_under(topic, message.to_vec(), licence)
+            .map_err(|full| HostError {
+                kind: ErrorKind::TooLarge,
+                message: full.to_string(),
+            })
+    }
+
+    /// Subscribes to `topic` and returns the call's id, or says why the host refuses to.
+    fn subscribe(&mut self, topic: &str) -> Result<u64, HostError> {
+        let needed = Permission::Bus {
+            publish: Vec::new(),
+            subscribe: vec![topic.into()],
+        };
+        let bus = self.check_bus(topic, &needed, "subscribe to")?.clone();
+        self.forget_finished_subscriptions();
+        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS_PER_NODE {
+            return Err(HostError {
+                kind: ErrorKind::TooLarge,
+                message: format!(
+                    "the node already holds {MAX_SUBSCRIPTIONS_PER_NODE} subscriptions, the most \
+                     it may"
+                ),
+            });
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let inbox = self.link.inbox();
+        inbox.open_stream(id);
+        bus.subscribe(topic, inbox, id);
+        self.subscriptions.insert(id);
+        Ok(id)
+    }
+
+    /// The bus, if the plugin may `verb` `topic`, which takes the `needed` grant, or why the
+    /// host refuses.
+    fn check_bus(&self, topic: &str, needed: &Permission, verb: &str) -> Result<&Bus, HostError> {
+        let refusal = |kind, message| HostError { kind, message };
+        if !valid_id(topic) {
+            return Err(refusal(
+                ErrorKind::Malformed,
+                "a topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'".into(),
+            ));
+        }
+        if !self.grants.allows(needed) {
+            return Err(refusal(
+                ErrorKind::Denied,
+                format!("the plugin wasn't granted the bus permission to {verb} `{topic}`"),
+            ));
+        }
+        self.bus
+            .as_ref()
+            .ok_or_else(|| refusal(ErrorKind::Failed, "the app gives plugins no bus".into()))
+    }
+
+    /// The licence of what the node holds: the rows it has read and the bus messages it has
+    /// received. `None` outside Init and Update, where the host can't tell what it has read.
+    fn held_licence(&self) -> Option<Licence> {
+        let read = self.link.read_licence().get()?;
+        Some(read.and(self.link.inbox().received_licence()))
+    }
+
+    /// Drops the subscriptions whose last result the node has taken: one that failed, so it no
+    /// longer counts against [`MAX_SUBSCRIPTIONS_PER_NODE`].
+    fn forget_finished_subscriptions(&mut self) {
+        let inbox = self.link.inbox();
+        self.subscriptions.retain(|&id| inbox.knows_stream(id));
+    }
+
     /// Drops the connections whose last events the node has taken. The plugin has read their
     /// end, so they no longer count against [`MAX_SOCKETS_PER_NODE`], and a send or forget on
     /// one is refused as on an id that never connected.
@@ -809,6 +927,16 @@ fn refuse_key(key: &str) -> Option<HostResponse> {
     } else {
         None
     }
+}
+
+/// Pending with the call's id, or the refusal.
+fn pending_or_refused(outcome: Result<u64, HostError>) -> HostResponse {
+    outcome.map_or_else(HostResponse::Error, |id| HostResponse::Pending { id })
+}
+
+/// Done, or the refusal.
+fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
+    outcome.map_or_else(HostResponse::Error, |()| HostResponse::Done)
 }
 
 fn refuse(kind: ErrorKind, message: String) -> HostResponse {
@@ -929,3 +1057,6 @@ mod event_stream_tests;
 
 #[cfg(test)]
 mod secrets_tests;
+
+#[cfg(test)]
+mod bus_tests;

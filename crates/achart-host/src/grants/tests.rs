@@ -174,3 +174,89 @@ fn only_the_first_approval_of_a_kind_counts() {
     let grants = Grants::new(&asked, &[net(&["a.example"]), net(&["b.example"])]);
     assert_eq!(grants.permissions(), [net(&["a.example"])]);
 }
+
+fn bus(publish: &[&str], subscribe: &[&str]) -> Permission {
+    Permission::Bus {
+        publish: strings(publish),
+        subscribe: strings(subscribe),
+    }
+}
+
+#[test]
+fn bus_topics_are_the_ones_in_both_lists_of_each_kind() {
+    let asked = manifest(vec![bus(&["alert", "orders"], &["selection", "crosshair"])]);
+    let grants = Grants::new(&asked, &[bus(&["orders", "news"], &["crosshair", "alert"])]);
+    assert_eq!(grants.permissions(), [bus(&["orders"], &["crosshair"])]);
+    assert!(grants.allows(&bus(&["orders"], &[])));
+    assert!(grants.allows(&bus(&[], &["crosshair"])));
+    assert!(!grants.allows(&bus(&["alert"], &[])), "not approved");
+    assert!(
+        !grants.allows(&bus(&[], &["orders"])),
+        "approved for publishing only"
+    );
+    assert!(
+        !grants.allows(&bus(&[], &[])),
+        "an empty need isn't granted"
+    );
+}
+
+#[test]
+fn a_bus_grant_may_have_one_list_empty() {
+    let asked = manifest(vec![bus(&["alert"], &["selection"])]);
+    let publish_only = Grants::new(&asked, &[bus(&["alert"], &[])]);
+    assert_eq!(publish_only.permissions(), [bus(&["alert"], &[])]);
+    let nothing = Grants::new(&asked, &[bus(&["news"], &["news"])]);
+    assert!(nothing.permissions().is_empty(), "no topic in both");
+}
+
+#[test]
+fn user_hosts_grant_the_hosts_the_user_named() {
+    let asked = manifest(vec![Permission::Storage, Permission::UserHosts]);
+    let grants = Grants::new(
+        &asked,
+        &[
+            Permission::Storage,
+            net(&["hooks.example.com", "my.server"]),
+        ],
+    );
+    assert_eq!(
+        grants.permissions(),
+        [
+            Permission::Storage,
+            net(&["hooks.example.com", "my.server"])
+        ],
+        "net, where the manifest asks for user-hosts"
+    );
+    assert!(grants.allows(&net(&["my.server"])));
+    assert!(!grants.allows(&net(&["other.example"])));
+    assert!(
+        !grants.allows(&Permission::UserHosts),
+        "only net is granted"
+    );
+}
+
+#[test]
+fn user_hosts_join_the_manifest_s_own_net() {
+    let asked = manifest(vec![
+        net(&["a.example", "b.example"]),
+        Permission::UserHosts,
+    ]);
+    let grants = Grants::new(&asked, &[net(&["b.example", "my.server"])]);
+    assert_eq!(
+        grants.permissions(),
+        [net(&["b.example", "my.server"])],
+        "one net, without the listed host the user didn't approve"
+    );
+}
+
+#[test]
+fn user_hosts_grant_nothing_without_a_host() {
+    let asked = manifest(vec![Permission::UserHosts]);
+    assert!(Grants::new(&asked, &[]).permissions().is_empty());
+    assert!(Grants::new(&asked, &[net(&[])]).permissions().is_empty());
+    let unasked = Grants::new(&manifest(Vec::new()), &[net(&["my.server"])]);
+    assert!(
+        unasked.permissions().is_empty(),
+        "the manifest must ask for user-hosts"
+    );
+}

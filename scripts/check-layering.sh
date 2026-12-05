@@ -31,6 +31,7 @@ declare -A allowed=(
   # First-party plugins: a native crate's node, built as a plugin with the SDK.
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
+  [achart-plugin-alert]="achart-sdk"
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL and one that holds a
   # WebSocket open.

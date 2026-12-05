@@ -43,6 +43,17 @@ fn requests() -> Vec<HostRequest<'static>> {
             },
         ])
         .chain(stream_requests())
+        .chain([
+            HostRequest::Publish {
+                topic: "alert",
+                message: &[0x92, 1, 0xa0],
+            },
+            HostRequest::Publish {
+                topic: "",
+                message: &[],
+            },
+            HostRequest::Subscribe { topic: "alert" },
+        ])
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
             method,
             url: "",
@@ -356,9 +367,37 @@ fn an_event_stream_with_the_wrong_fields_is_malformed() {
 }
 
 #[test]
+fn the_bus_layouts_are_fixed() {
+    let publish = HostRequest::Publish {
+        topic: "t",
+        message: &[7],
+    };
+    assert_eq!(
+        publish.encode().unwrap(),
+        [0x93, 10, 0xa1, b't', 0xc4, 1, 7]
+    );
+    let subscribe = HostRequest::Subscribe { topic: "t" };
+    assert_eq!(subscribe.encode().unwrap(), [0x92, 11, 0xa1, b't']);
+}
+
+#[test]
+fn a_bus_call_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (&[0x92, 10, 0xa0], "a publish call: an array of 3 at byte 0"),
+        (&[0x93, 10, 0, 0xc4, 0], "a topic: a str at byte 2"),
+        (&[0x93, 10, 0xa0, 0xa0], "a message: a bin at byte 3"),
+        (
+            &[0x93, 11, 0xa0, 0],
+            "a subscribe call: an array of 2 at byte 0",
+        ),
+        (&[0x92, 11, 0xc4, 0], "a topic: a str at byte 2"),
+    ]);
+}
+
+#[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 10, 0, 0xa0][..], 10), // tag 10, with a log's fields
+        (&[0x93, 12, 0, 0xa0][..], 12), // tag 12, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(

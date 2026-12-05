@@ -10,7 +10,8 @@
 //! arrives with a later update, where the node takes it from the token (ADR 0021). A
 //! WebSocket from [`net::connect`] is a [`net::Connection`], whose events arrive the same way
 //! (ADR 0024), and so do those of an [`net::EventStream`] from [`net::event_stream`]
-//! (ADR 0025). There's no async: the node keeps the token, connection or stream and checks it
+//! (ADR 0025), and so do a [`bus::Subscription`]'s messages from [`bus::subscribe`]
+//! (ADR 0029). There's no async: the node keeps the token, connection or stream and checks it
 //! each update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
@@ -26,6 +27,7 @@ pub use achart_abi::{
     SecretPlace, SecretUse, Signature, SignatureEncoding, SocketEvent,
 };
 
+pub mod bus;
 pub mod net;
 pub(crate) mod results;
 pub mod storage;

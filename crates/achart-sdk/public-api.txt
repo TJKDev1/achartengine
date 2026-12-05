@@ -19,6 +19,29 @@ pub use achart_sdk::host::SecretUse
 pub use achart_sdk::host::Signature
 pub use achart_sdk::host::SignatureEncoding
 pub use achart_sdk::host::SocketEvent
+pub mod achart_sdk::host::bus
+pub use achart_sdk::host::bus::ALERT
+pub use achart_sdk::host::bus::Alert
+pub struct achart_sdk::host::bus::Subscription
+impl achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::has_ended(&self) -> bool
+pub fn achart_sdk::host::bus::Subscription::next_message(&mut self) -> core::option::Option<core::result::Result<alloc::vec::Vec<u8>, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::bus::Subscription
+impl core::marker::Freeze for achart_sdk::host::bus::Subscription
+impl core::marker::Move for achart_sdk::host::bus::Subscription
+impl core::marker::Send for achart_sdk::host::bus::Subscription
+impl core::marker::Sync for achart_sdk::host::bus::Subscription
+impl core::marker::Unpin for achart_sdk::host::bus::Subscription
+impl core::marker::UnsafeUnpin for achart_sdk::host::bus::Subscription
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::bus::Subscription
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::publish(&str, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::publish_alert(&achart_abi::bus::Alert) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::subscribe(&str) -> core::result::Result<achart_sdk::host::bus::Subscription, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::net
 pub struct achart_sdk::host::net::Connection
 impl achart_sdk::host::net::Connection
@@ -84,6 +107,7 @@ impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Token<T> w
 impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::UnwindSafe
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub macro achart_sdk::compute_plugin!
+pub macro achart_sdk::sink_plugin!
 pub struct achart_sdk::ComputePlugin
 impl achart_sdk::ComputePlugin
 pub fn achart_sdk::ComputePlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>

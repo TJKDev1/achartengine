@@ -39,6 +39,9 @@
 //! achart_sdk::compute_plugin!(nothing, id = "example.nothing");
 //! ```
 //!
+//! A sink, whose node has inputs and no outputs, is exported the same way with [`sink_plugin!`]
+//! (ADR 0029).
+//!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`], which
 //! answers requests the way the exports do.
@@ -150,12 +153,57 @@ macro_rules! compute_plugin {
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
+        $crate::__export_plugin!(Compute, $make, $id, [$($($permission),*)?]);
+    };
+}
+
+/// Exports a sink plugin and writes its manifest, as [`compute_plugin!`] does for a compute
+/// plugin. A sink sends things out of the app, such as an alert, and its node has inputs and
+/// no outputs: the host refuses one that declares outputs (ADR 0029).
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Notify;
+/// # impl Recompute for Notify {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn notify(_: &Settings) -> Result<Recomputed<Notify>, String> {
+/// #     Ok(Recomputed::new(Notify))
+/// # }
+/// achart_sdk::sink_plugin!(notify, id = "example.notify", permissions = [
+///     achart_sdk::Permission::UserHosts,
+///     achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
+/// ]);
+/// ```
+#[macro_export]
+macro_rules! sink_plugin {
+    (
+        $make:path,
+        id = $id:literal
+        $(, permissions = [$($permission:expr),* $(,)?])?
+        $(,)?
+    ) => {
+        $crate::__export_plugin!(Sink, $make, $id, [$($($permission),*)?]);
+    };
+}
+
+/// What [`compute_plugin!`] and [`sink_plugin!`] expand to, with the plugin's role.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_plugin {
+    ($role:ident, $make:path, $id:literal, [$($permission:expr),*]) => {
         const _: () = {
             const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
                 id: $id,
                 version: env!("CARGO_PKG_VERSION"),
-                roles: &[$crate::__private::Role::Compute],
-                permissions: &[$($($permission),*)?],
+                roles: &[$crate::__private::Role::$role],
+                permissions: &[$($permission),*],
             };
 
             // Checked on every target, so a plugin's native build refuses a bad manifest too.

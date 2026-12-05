@@ -4,6 +4,7 @@
 use achart_abi::manifest::{Manifest, Orders, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem;
 
 /// The permissions a plugin instance runs with. Give them to its
 /// [`HostServices`](crate::HostServices), which refuses a host call they don't allow with
@@ -23,19 +24,32 @@ pub struct Grants {
 
 impl Grants {
     /// What a plugin with `manifest` may do when the user approved `approved`: each permission
-    /// both ask for, narrowed to what both allow. Net hosts and secret names are the ones in
-    /// both lists, and `orders` is paper unless both say live.
+    /// both ask for, narrowed to what both allow. Net hosts, secret names and bus topics are the
+    /// ones in both lists, and `orders` is paper unless both say live.
+    ///
+    /// `user-hosts` grants the hosts the user named (ADR 0029): a manifest that asks for it gets
+    /// one `net` grant of every host in the user's `net` approval, in place of its own `net`
+    /// and `user-hosts`, where the first of them is.
     ///
     /// A list with nothing in both grants nothing. Only the first approval of each kind counts.
     #[must_use]
     pub fn new(manifest: &Manifest, approved: &[Permission]) -> Self {
-        Self {
-            permissions: manifest
-                .permissions
-                .iter()
-                .filter_map(|asked| narrow(asked, approved))
-                .collect(),
-        }
+        let user_hosts = manifest.permissions.contains(&Permission::UserHosts);
+        let mut net_granted = false;
+        let permissions = manifest
+            .permissions
+            .iter()
+            .filter_map(|asked| {
+                let named_by_user =
+                    user_hosts && matches!(asked, Permission::Net(_) | Permission::UserHosts);
+                if !named_by_user {
+                    return narrow(asked, approved);
+                }
+                let first = !mem::replace(&mut net_granted, true);
+                first.then(|| user_named(approved)).flatten()
+            })
+            .collect();
+        Self { permissions }
     }
 
     /// Whether the plugin may do what `needed` describes. A call needs a narrow permission,
@@ -59,16 +73,9 @@ fn narrow(asked: &Permission, approved: &[Permission]) -> Option<Permission> {
     // This match lists every kind, so a new one must decide here how it narrows. The lookups
     // inside only pick out the first approval of one kind, which a new kind can't change.
     match asked {
-        Permission::Net(hosts) => {
-            let approved = approved.iter().find_map(|permission| {
-                if let Permission::Net(hosts) = permission {
-                    Some(hosts)
-                } else {
-                    None
-                }
-            })?;
-            Some(Permission::Net(in_both(hosts, approved)?))
-        }
+        Permission::Net(hosts) => Some(Permission::Net(in_both(hosts, approved_hosts(approved)?)?)),
+        // `Grants::new` turns it into `net`, and no call needs it.
+        Permission::UserHosts => None,
         Permission::Secrets(names) => {
             let approved = approved.iter().find_map(|permission| {
                 if let Permission::Secrets(names) = permission {
@@ -79,6 +86,7 @@ fn narrow(asked: &Permission, approved: &[Permission]) -> Option<Permission> {
             })?;
             Some(Permission::Secrets(in_both(names, approved)?))
         }
+        Permission::Bus { publish, subscribe } => narrow_bus(publish, subscribe, approved),
         Permission::Orders(asked) => {
             let approved = approved.iter().find_map(|permission| {
                 if let Permission::Orders(orders) = permission {
@@ -101,6 +109,43 @@ fn narrow(asked: &Permission, approved: &[Permission]) -> Option<Permission> {
         | Permission::Clipboard
         | Permission::FilesPick => approved.contains(asked).then(|| asked.clone()),
     }
+}
+
+/// The topics of each list that the first `bus` in `approved` also has, or `None` if both
+/// lists come out empty.
+fn narrow_bus(
+    publish: &[String],
+    subscribe: &[String],
+    approved: &[Permission],
+) -> Option<Permission> {
+    let (approved_publish, approved_subscribe) = approved.iter().find_map(|permission| {
+        if let Permission::Bus { publish, subscribe } = permission {
+            Some((publish, subscribe))
+        } else {
+            None
+        }
+    })?;
+    let publish = in_both(publish, approved_publish).unwrap_or_default();
+    let subscribe = in_both(subscribe, approved_subscribe).unwrap_or_default();
+    (!(publish.is_empty() && subscribe.is_empty()))
+        .then_some(Permission::Bus { publish, subscribe })
+}
+
+/// The hosts of the first `net` in `approved`.
+fn approved_hosts(approved: &[Permission]) -> Option<&Vec<String>> {
+    approved.iter().find_map(|permission| {
+        if let Permission::Net(hosts) = permission {
+            Some(hosts)
+        } else {
+            None
+        }
+    })
+}
+
+/// A `net` grant of every host in the user's `net` approval, or `None` if there are none.
+fn user_named(approved: &[Permission]) -> Option<Permission> {
+    let hosts = approved_hosts(approved)?;
+    (!hosts.is_empty()).then(|| Permission::Net(hosts.clone()))
 }
 
 /// The strings of `asked` that `approved` also has, in `asked`'s order, or `None` if there are

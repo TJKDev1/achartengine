@@ -3,7 +3,7 @@
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
-use alloc::rc::Rc;
+use alloc::rc::{Rc, Weak};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
@@ -79,6 +79,17 @@ impl NodeLink {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Inbox(Rc<RefCell<Results>>);
 
+/// An [`Inbox`] that's gone once its node and services are.
+#[derive(Clone, Debug)]
+pub(crate) struct WeakInbox(Weak<RefCell<Results>>);
+
+impl WeakInbox {
+    /// The inbox, if its node or services are still there.
+    pub(crate) fn upgrade(&self) -> Option<Inbox> {
+        self.0.upgrade().map(Inbox)
+    }
+}
+
 #[derive(Debug, Default)]
 struct Results {
     /// The results the node hasn't taken, in the order they arrived.
@@ -92,6 +103,9 @@ struct Results {
     /// (ADR 0026). A backend's error may quote the URL or the request, and the plugin must not
     /// read them there.
     hidden: BTreeMap<u64, Vec<String>>,
+    /// The licence of the messages the bus delivered to the node, which the graph's record of
+    /// what it has read can't see (ADR 0029).
+    received: Licence,
 }
 
 /// A connection's stream of events.
@@ -199,7 +213,10 @@ impl Inbox {
             .ok_or(StreamEnded)?;
         let admitted = event.and_then(|event| {
             check_order(stream, &event)?;
-            count_unread(stream, budget, &event)?;
+            // Closed is exempt, since it frees what the stream held.
+            if !event.ends_stream() {
+                count_unread(stream, budget, event.message_bytes())?;
+            }
             Ok(event)
         });
         let closes = admitted.as_ref().is_ok_and(SocketEvent::ends_stream);
@@ -216,6 +233,55 @@ impl Inbox {
         }
         results.arrived.push_back(CallResult { id, outcome });
         if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// Queues a message for subscribe call `id`, whose stream [`open_stream`](Self::open_stream)
+    /// opened, and adds its `licence` to what the node has received (ADR 0029). Messages count
+    /// against the same limits as connections' events, and a message past them fails the
+    /// subscription.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the subscription has ended, before this message or because it
+    /// failed now.
+    pub(crate) fn push_message(
+        &self,
+        id: u64,
+        message: &[u8],
+        licence: Licence,
+    ) -> Result<(), StreamEnded> {
+        let mut results = self.0.borrow_mut();
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&id)
+            .filter(|stream| !stream.ended)
+            .ok_or(StreamEnded)?;
+        let outcome = count_unread(stream, budget, message.len()).and_then(|()| {
+            message.to_vec().encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the message is longer than 4 GiB".into(),
+            })
+        });
+        let failed = outcome.is_err();
+        // The failure is the last result the subscription gets.
+        stream.ended = failed;
+        if !failed {
+            results.received = results.received.and(licence);
+        }
+        results.arrived.push_back(CallResult { id, outcome });
+        if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// The licence of every message the node has received on the bus. It only gets stricter,
+    /// so only a new plugin instance, from replacing or restarting the node, clears it.
+    pub(crate) fn received_licence(&self) -> Licence {
+        self.0.borrow().received
+    }
+
+    /// A handle that doesn't keep the inbox alive, for the bus, which outlives nodes.
+    pub(crate) fn downgrade(&self) -> WeakInbox {
+        WeakInbox(Rc::downgrade(&self.0))
     }
 
     /// Whether connection `id` may take a send now.
@@ -302,23 +368,17 @@ fn check_order(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError
     }
 }
 
-/// Counts `event` as unread, or says why the stream fails: the node, with `budget` events and
-/// bytes left, has fallen behind. Closed is exempt, since it frees what the stream held.
+/// Counts an event or message of `bytes` as unread, or says why the stream fails: the node,
+/// with `budget` events and bytes left, has fallen behind.
 fn count_unread(
     stream: &mut Stream,
     (events_left, bytes_left): (usize, usize),
-    event: &SocketEvent,
+    bytes: usize,
 ) -> Result<(), HostError> {
-    if event.ends_stream() {
-        return Ok(());
-    }
-    let bytes = event.message_bytes();
     if events_left == 0 || bytes > bytes_left {
         return Err(HostError {
             kind: ErrorKind::TooLarge,
-            message: "the plugin fell behind: its connections' unread messages passed the \
-                      host's limit"
-                .into(),
+            message: "the plugin fell behind: its unread messages passed the host's limit".into(),
         });
     }
     stream.unread_events += 1;

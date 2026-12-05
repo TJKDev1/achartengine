@@ -19,7 +19,7 @@ const SMA: StaticManifest = StaticManifest {
 const EVERY_PERMISSION: StaticManifest = StaticManifest {
     id: "test.every-permission_2",
     version: "1.2.3-beta.1",
-    roles: &[Role::Compute],
+    roles: &[Role::Sink, Role::Compute],
     permissions: &[
         StaticPermission::Net(&["api.example.com", "ws.example.com"]),
         StaticPermission::Storage,
@@ -29,6 +29,11 @@ const EVERY_PERMISSION: StaticManifest = StaticManifest {
         StaticPermission::Notify,
         StaticPermission::Clipboard,
         StaticPermission::FilesPick,
+        StaticPermission::Bus {
+            publish: &["alert"],
+            subscribe: &["selection", "crosshair.sync"],
+        },
+        StaticPermission::UserHosts,
     ],
 };
 
@@ -55,7 +60,7 @@ fn a_manifest_survives_a_round_trip() {
         Ok(Manifest {
             id: "test.every-permission_2".into(),
             version: "1.2.3-beta.1".into(),
-            roles: vec![Role::Compute],
+            roles: vec![Role::Sink, Role::Compute],
             permissions: vec![
                 Permission::Net(strings(&["api.example.com", "ws.example.com"])),
                 Permission::Storage,
@@ -65,6 +70,11 @@ fn a_manifest_survives_a_round_trip() {
                 Permission::Notify,
                 Permission::Clipboard,
                 Permission::FilesPick,
+                Permission::Bus {
+                    publish: strings(&["alert"]),
+                    subscribe: strings(&["selection", "crosshair.sync"]),
+                },
+                Permission::UserHosts,
             ],
         })
     );
@@ -97,6 +107,25 @@ fn the_layout_matches_adr_0012() {
     // Roles: an array of 1, compute. Permissions: an empty array.
     expected.extend_from_slice(&[0x91, 0, 0x90]);
     assert_eq!(encode(&SMA), expected);
+}
+
+#[test]
+fn the_sink_role_and_the_bus_and_user_hosts_permissions_match_adr_0029() {
+    const ALERT: StaticManifest = StaticManifest {
+        roles: &[Role::Sink],
+        permissions: &[
+            StaticPermission::Bus {
+                publish: &["a"],
+                subscribe: &[],
+            },
+            StaticPermission::UserHosts,
+        ],
+        ..SMA
+    };
+    let bytes = encode(&ALERT);
+    // Roles: [1]. Permissions: [[8, ["a"], []], [9]].
+    let tail = [0x91, 1, 0x92, 0x93, 8, 0x91, 0xa1, b'a', 0x90, 0x91, 9];
+    assert!(bytes.ends_with(&tail), "{bytes:x?}");
 }
 
 #[test]
@@ -176,6 +205,49 @@ fn check_finds_what_decode_would_refuse() {
 }
 
 #[test]
+fn check_finds_bad_topics_and_roles_too() {
+    let cases = [
+        (
+            StaticManifest {
+                permissions: &[StaticPermission::Bus {
+                    publish: &["alert"],
+                    subscribe: &["Alert"],
+                }],
+                ..SMA
+            },
+            "each topic",
+        ),
+        (
+            StaticManifest {
+                permissions: &[StaticPermission::Bus {
+                    publish: &[""],
+                    subscribe: &[],
+                }],
+                ..SMA
+            },
+            "each topic",
+        ),
+        (
+            StaticManifest {
+                roles: &[Role::Sink, Role::Sink],
+                ..SMA
+            },
+            "each role",
+        ),
+    ];
+    for (manifest, error) in cases {
+        let Err(message) = manifest.check() else {
+            panic!("{manifest:?} passes its check");
+        };
+        assert!(message.contains(error), "{message:?} for {manifest:?}");
+        assert!(
+            Manifest::decode(&encode(&manifest)).is_err(),
+            "decode refuses {manifest:?} too"
+        );
+    }
+}
+
+#[test]
 fn ids_are_short_lowercase_ascii() {
     for id in ["a", "achart.sma", "my-plugin_2", "0", &"a".repeat(64)] {
         assert!(valid_id(id), "{id:?} is valid");
@@ -221,7 +293,7 @@ fn decode_refuses_bad_roles() {
         "no roles"
     );
     assert_eq!(
-        malformed_at(&sma_with(&[0x91, 1], &[0x90])),
+        malformed_at(&sma_with(&[0x91, 2], &[0x90])),
         roles_at + 1,
         "an unknown role"
     );
@@ -235,12 +307,16 @@ fn decode_refuses_bad_roles() {
 #[test]
 fn decode_refuses_bad_permissions() {
     let permissions_at = encode(&SMA).len() - 1;
-    let cases: [(&[u8], usize); 7] = [
-        (&[0x91, 0x91, 8], 1),          // an unknown kind
-        (&[0x91, 0x91, 0], 1),          // net without its hosts
-        (&[0x91, 0x92, 1, 0x90], 1),    // storage with a field
-        (&[0x92, 0x91, 1, 0x91, 1], 3), // storage twice
-        (&[0x91, 0x92, 3, 0xc0], 3),    // orders with nil for live
+    let cases: [(&[u8], usize); 11] = [
+        (&[0x91, 0x91, 10], 1),                        // an unknown kind
+        (&[0x91, 0x92, 8, 0x90], 1),                   // bus with one list
+        (&[0x91, 0x92, 9, 0x90], 1),                   // user hosts with a field
+        (&[0x91, 0x93, 8, 0x91, 0xa0, 0x90], 4),       // a topic that's empty
+        (&[0x91, 0x93, 8, 0x90, 0x91, 0xa1, b'K'], 5), // a topic in upper case
+        (&[0x91, 0x91, 0], 1),                         // net without its hosts
+        (&[0x91, 0x92, 1, 0x90], 1),                   // storage with a field
+        (&[0x92, 0x91, 1, 0x91, 1], 3),                // storage twice
+        (&[0x91, 0x92, 3, 0xc0], 3),                   // orders with nil for live
         // secrets named "k" and "K", the second in upper case
         (&[0x91, 0x92, 2, 0x92, 0xa1, b'k', 0xa1, b'K'], 6),
         (&[0x91, 0x92, 2, 0x91, 0xa0], 4), // a secret with an empty name

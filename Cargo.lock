@@ -66,6 +66,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-plugin-alert"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-indicators",
+ "achart-sdk",
+ "achart-sources",
+ "achart-trading",
+]
+
+[[package]]
 name = "achart-plugin-ema"
 version = "0.0.0"
 dependencies = [

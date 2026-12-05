@@ -3,8 +3,8 @@ use core::marker::PhantomData;
 use achart_abi::{CallResult, CallValue};
 
 use super::{
-    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, net, results,
-    storage,
+    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, net,
+    results, storage,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -330,4 +330,72 @@ fn an_event_stream_shows_its_call() {
 fn a_token_shows_its_call() {
     let get = token::<()>(9);
     assert_eq!(format!("{get:?}"), "Token { id: 9, .. }");
+}
+
+/// A subscription for subscribe call `id`, as `subscribe` makes when the host answers Pending.
+fn subscription(id: u64) -> bus::Subscription {
+    results::wait_for(id, results::Kind::Subscription);
+    bus::Subscription::waiting_for(id)
+}
+
+#[test]
+fn a_subscription_reads_its_messages_until_a_failure() {
+    let mut alerts = subscription(20);
+    assert_eq!(alerts.next_message(), None, "nothing arrived yet");
+    // A message that happens to read as a Closed event doesn't end a subscription.
+    let looks_closed = closed(20).outcome.unwrap();
+    results::arrive(vec![ok(20, &vec![1_u8]), ok(20, &looks_closed)]).unwrap();
+    assert_eq!(alerts.next_message(), Some(Ok(vec![1])));
+    assert_eq!(alerts.next_message(), Some(Ok(looks_closed)));
+    assert!(!alerts.has_ended());
+    results::arrive(vec![CallResult {
+        id: 20,
+        outcome: Err(failed("fell behind")),
+    }])
+    .unwrap();
+    assert_eq!(alerts.next_message(), Some(Err(failed("fell behind"))));
+    assert!(alerts.has_ended());
+    assert_eq!(alerts.next_message(), None, "nothing after the failure");
+    assert_eq!(
+        results::arrive(vec![ok(20, &vec![2_u8])]),
+        Err("no host call is waiting for result 20".into())
+    );
+}
+
+#[test]
+fn a_message_that_doesnt_decode_is_malformed_and_ends_the_subscription() {
+    let mut alerts = subscription(21);
+    results::arrive(vec![ok(21, &())]).unwrap();
+    assert_eq!(
+        alerts
+            .next_message()
+            .map(|message| message.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed))
+    );
+    assert!(alerts.has_ended());
+    // Natively the host can't be told to forget the call, so its later messages are thrown
+    // away as they arrive instead of piling up.
+    results::arrive(vec![ok(21, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(21), None);
+}
+
+#[test]
+fn a_dropped_subscription_throws_its_messages_away() {
+    // Natively the host can't be told to forget the call, so its messages still come.
+    drop(subscription(22));
+    results::arrive(vec![ok(22, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(22), None, "thrown away as they arrive");
+    results::arrive(vec![ok(22, &vec![2_u8])]).unwrap();
+}
+
+#[test]
+fn natively_bus_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(bus::publish("alert", &[]), Err(no_host.clone()));
+    let alert = bus::Alert {
+        time: achart_core::Timestamp(0),
+        text: String::new(),
+    };
+    assert_eq!(bus::publish_alert(&alert), Err(no_host.clone()));
+    assert_eq!(bus::subscribe("alert").unwrap_err(), no_host);
 }

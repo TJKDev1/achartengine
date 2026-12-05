@@ -1,3 +1,4 @@
+use achart_abi::manifest::Role;
 use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
@@ -57,7 +58,7 @@ fn node_answering_with_fuel(responses: &[Response], fuel: u64) -> Result<TestNod
 fn node_linked(responses: &[Response], fuel: u64, link: NodeLink) -> Result<TestNode, NodeError> {
     let mut plugin = TestPlugin::new();
     plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
-    PluginNode::new(plugin, b"settings", fuel, link)
+    PluginNode::new(plugin, Role::Compute, b"settings", fuel, link)
 }
 
 fn error(message: &str) -> NodeError {
@@ -202,7 +203,7 @@ fn a_response_that_isnt_a_message_fails_the_request() {
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(vec![0xc1]);
     assert_eq!(
-        PluginNode::new(plugin, b"", FUEL, NodeLink::default()).unwrap_err(),
+        PluginNode::new(plugin, Role::Compute, b"", FUEL, NodeLink::default()).unwrap_err(),
         error("couldn't decode the plugin's response: expected a response: an array at byte 0"),
         "0xc1 is never valid MessagePack"
     );
@@ -264,7 +265,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
         link: link.clone(),
         seen: Vec::new(),
     };
-    let mut node = PluginNode::new(watching, b"", FUEL, link.clone()).unwrap();
+    let mut node = PluginNode::new(watching, Role::Compute, b"", FUEL, link.clone()).unwrap();
     assert_eq!(
         node.plugin.seen.drain(..).collect::<Vec<_>>(),
         [Some(Licence::default())],
@@ -300,7 +301,7 @@ fn a_failed_update_clears_the_read_licence() {
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(ports().encode().unwrap());
     plugin.responses.push_back(vec![0xc1]);
-    let mut node = PluginNode::new(plugin, b"", FUEL, link.clone()).unwrap();
+    let mut node = PluginNode::new(plugin, Role::Compute, b"", FUEL, link.clone()).unwrap();
     let dataset = bars(&[1.0]);
     let mut rng = Rng::new(1);
     let mut context = Context::new(Timestamp(7), &mut rng, true).with_read_licence(Licence {
@@ -327,7 +328,7 @@ fn a_failed_init_clears_the_read_licence() {
     let link = NodeLink::default();
     let mut plugin = TestPlugin::new();
     plugin.responses.push_back(vec![0xc1]);
-    assert!(PluginNode::new(plugin, b"", FUEL, link.clone()).is_err());
+    assert!(PluginNode::new(plugin, Role::Compute, b"", FUEL, link.clone()).is_err());
     assert_eq!(link.read_licence().get(), None);
 }
 
@@ -383,4 +384,24 @@ fn the_link_says_whether_the_node_is_journaled() {
     assert!(!node.journaled(), "a node with a default link isn't");
     let node = node_linked(&[ports()], FUEL, NodeLink::new(true)).unwrap();
     assert!(node.journaled(), "a node whose link says so is");
+}
+
+#[test]
+fn a_sink_with_outputs_is_refused() {
+    let sink = |outputs: Vec<Schema>| {
+        let mut plugin = TestPlugin::new();
+        let ports = Response::Ports {
+            inputs: vec![schema("close")],
+            outputs,
+        };
+        plugin.responses = [ports.encode().unwrap()].into();
+        PluginNode::new(plugin, Role::Sink, b"", FUEL, NodeLink::default())
+    };
+    assert_eq!(
+        sink(vec![schema("sma")]).unwrap_err(),
+        error("a sink has no outputs, but the plugin declared 1")
+    );
+    let node = sink(Vec::new()).unwrap();
+    assert_eq!(node.inputs(), [schema("close")]);
+    assert!(node.outputs().is_empty());
 }

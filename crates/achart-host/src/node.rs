@@ -1,5 +1,6 @@
-//! Runs a compute plugin as a node of the graph.
+//! Runs a compute or sink plugin as a node of the graph.
 
+use achart_abi::manifest::Role;
 use achart_abi::{Response, encode_init, encode_update};
 use achart_core::{Change, Context, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
@@ -47,17 +48,20 @@ pub struct PluginNode<P> {
 }
 
 impl<P: Plugin> PluginNode<P> {
-    /// Starts `plugin` with `settings`, encoded however the plugin chose (ADR 0008), and asks
-    /// it for its ports. Every request, this one included, gets `fuel`. The node shares `link`
-    /// with the plugin's [`HostServices`](crate::HostServices), from
+    /// Starts `plugin` as a node of `role` with `settings`, encoded however the plugin chose
+    /// (ADR 0008), and asks it for its ports. Every request, this one included, gets `fuel`.
+    /// The node shares `link` with the plugin's [`HostServices`](crate::HostServices), from
     /// [`HostServices::link`](crate::HostServices::link).
+    ///
+    /// Both roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029).
     ///
     /// # Errors
     ///
-    /// The plugin's own error if it refuses the settings, or why the request failed: a trap, a
-    /// limit, or a response that breaks the ABI.
+    /// The plugin's own error if it refuses the settings, why the request failed (a trap, a
+    /// limit, or a response that breaks the ABI), or that a sink declared outputs.
     pub fn new(
         mut plugin: P,
+        role: Role,
         settings: &[u8],
         fuel: u64,
         link: NodeLink,
@@ -69,6 +73,14 @@ impl<P: Plugin> PluginNode<P> {
         let response = exchange(&mut plugin, fuel, &request);
         read_licence.set(None);
         match response? {
+            Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
+                Err(NodeError {
+                    message: format!(
+                        "a sink has no outputs, but the plugin declared {}",
+                        outputs.len()
+                    ),
+                })
+            }
             Response::Ports { inputs, outputs } => Ok(Self {
                 plugin,
                 fuel,
