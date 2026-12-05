@@ -139,7 +139,7 @@ impl Columns {
             .map(|&time| to_f32(x.pixel_of(time)))
             .collect();
         Self {
-            spacing: spacing(&firsts, merged.then_some(width), x),
+            spacing: smallest_gap(&firsts, merged.then_some(width), x),
             rows,
         }
     }
@@ -162,12 +162,6 @@ impl Columns {
     }
 }
 
-/// Whether the rows of `column` have more than one time, so a bar drawn for them merges bars.
-fn holds_several_times(times: &[Timestamp], column: &Range<usize>) -> bool {
-    let last = column.end.checked_sub(1).and_then(|row| times.get(row));
-    times.get(column.start) != last
-}
-
 /// The rows of `times` inside the domain of `x`, plus one row on each side if there is one.
 ///
 /// The extra rows let a line run to the edge of the view instead of stopping at the last row
@@ -187,19 +181,6 @@ pub fn bar_width(spacing: f32, fraction: f32) -> f32 {
     (spacing * fraction.clamp(0.0, 1.0)).max(1.0)
 }
 
-/// The smallest gap in pixels between neighbouring bars at `centers`, as
-/// [`Columns::spacing`] describes it. Pass the width of a pixel column as `merged_column` when a
-/// column merges rows at several times.
-fn spacing(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f32 {
-    centers
-        .iter()
-        .zip(centers.iter().skip(1))
-        .map(|(a, b)| (b - a).abs())
-        .chain(merged_column.map(to_f32))
-        .reduce(f32::min)
-        .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
-}
-
 /// Narrows a pixel position from the `f64` of the scales to the `f32` of draw commands.
 #[expect(
     clippy::cast_possible_truncation,
@@ -208,6 +189,25 @@ fn spacing(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f32 {
 #[must_use]
 pub const fn to_f32(position: f64) -> f32 {
     position as f32
+}
+
+/// Whether the rows of `column` have more than one time, so a bar drawn for them merges bars.
+fn holds_several_times(times: &[Timestamp], column: &Range<usize>) -> bool {
+    let last = column.end.checked_sub(1).and_then(|row| times.get(row));
+    times.get(column.start) != last
+}
+
+/// The smallest gap in pixels between neighbouring bars at `centers`, as
+/// [`Columns::spacing`] describes it. Pass the width of a pixel column as `merged_column` when a
+/// column merges rows at several times.
+fn smallest_gap(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f32 {
+    centers
+        .iter()
+        .zip(centers.iter().skip(1))
+        .map(|(a, b)| (b - a).abs())
+        .chain(merged_column.map(to_f32))
+        .reduce(f32::min)
+        .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
 }
 
 #[cfg(test)]

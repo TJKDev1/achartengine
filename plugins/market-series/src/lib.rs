@@ -11,8 +11,8 @@
 //! placed by a [`ValueScale`](achart_series::ValueScale) for price and a
 //! [`LinearScale`](achart_view::LinearScale) for volume.
 //!
-//! They build on `achart-series`, whose `rows` module reads datasets for every series, so missing
-//! values and bar placement match those of a line or a histogram.
+//! All four read their datasets with [`achart_series::rows`], as the series of `achart-series`
+//! do.
 //!
 //! Like `achart-indicators`, they are native code until the plugin SDK can build them as
 //! plugins. The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).

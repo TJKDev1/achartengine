@@ -1,4 +1,7 @@
 //! Datasets and scales the tests share.
+//!
+//! Most of these copy the helpers in `achart-series`'s own `test_support`, which another crate
+//! can't use, since test code isn't part of a crate's public API.
 
 use achart_core::{Column, ColumnValues, Dataset, Timestamp, Validity};
 use achart_view::{LinearScale, Span, TimeScale};
@@ -8,14 +11,14 @@ use alloc::vec::Vec;
 /// Bars with `time`, `open`, `high`, `low` and `close`, keyed by `time`.
 pub(crate) fn bars(rows: &[(i64, [f64; 4])]) -> Dataset {
     let times = rows.iter().map(|&(t, _)| Timestamp(t)).collect();
-    let part = |i: usize| -> Vec<f64> { rows.iter().map(|(_, ohlc)| ohlc[i]).collect() };
+    let price_column = |i: usize| -> Vec<f64> { rows.iter().map(|(_, ohlc)| ohlc[i]).collect() };
     Dataset::new(
         vec![
             Column::new("time", ColumnValues::Timestamp(times)),
-            Column::new("open", ColumnValues::F64(part(0))),
-            Column::new("high", ColumnValues::F64(part(1))),
-            Column::new("low", ColumnValues::F64(part(2))),
-            Column::new("close", ColumnValues::F64(part(3))),
+            Column::new("open", ColumnValues::F64(price_column(0))),
+            Column::new("high", ColumnValues::F64(price_column(1))),
+            Column::new("low", ColumnValues::F64(price_column(2))),
+            Column::new("close", ColumnValues::F64(price_column(3))),
         ],
         Some("time"),
     )

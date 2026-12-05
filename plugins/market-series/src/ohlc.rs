@@ -59,11 +59,11 @@ pub fn ohlc_bars(
     y: &impl ValueScale,
     style: OhlcStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let prices = Ohlc::read(bars)?;
-    let columns = Columns::in_view(prices.times, x);
+    let ohlc = Ohlc::read(bars)?;
+    let columns = Columns::in_view(ohlc.times, x);
     let (mut up, mut down) = (Vec::new(), Vec::new());
     let tick = bar_width(columns.spacing(), style.tick_fraction) / 2.0;
-    for bar in merged_bars(&prices, &columns, x, y) {
+    for bar in merged_bars(&ohlc, &columns, x, y) {
         let (center, [open_y, high_y, low_y, close_y]) = (bar.center, bar.pixels);
         let segments = if bar.up { &mut up } else { &mut down };
         segments.extend([

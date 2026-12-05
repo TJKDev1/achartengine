@@ -47,14 +47,14 @@ pub(crate) struct PlacedBar {
     pub(crate) up: bool,
 }
 
-/// One bar for the bars of `prices` in each of `columns`, as resampling would
-/// merge them: the first open, the highest high, the lowest low and the last close.
+/// Merges the bars of `ohlc` in each pixel column of `columns` into one, as resampling would:
+/// the first open, the highest high, the lowest low and the last close.
 ///
-/// A column's bar sits halfway between its first and last bar, so a column of one bar keeps
-/// that bar's place. Bars with a price, or a pixel a scale gives it, that is NaN or infinite
-/// are left out, and a column of only such bars draws nothing.
+/// The merged bar sits halfway between the column's first and last bar, so a column of one bar
+/// keeps that bar's place. A bar is left out if a price, or the pixel a scale gives it, is NaN
+/// or infinite. A column with no bar left draws nothing.
 pub(crate) fn merged_bars(
-    prices: &Ohlc<'_>,
+    ohlc: &Ohlc<'_>,
     columns: &Columns,
     x: &TimeScale,
     y: &impl ValueScale,
@@ -62,28 +62,31 @@ pub(crate) fn merged_bars(
     columns
         .rows()
         .iter()
-        .filter_map(|column| merge_column(prices, column.clone(), x, y))
+        .filter_map(|column| merge_column(ohlc, column.clone(), x, y))
         .collect()
 }
 
-/// The bar [`merged_bars`] draws for the bars of `prices` in `column`, one pixel column.
+/// The bar [`merged_bars`] draws for the bars of `ohlc` in `column`, one pixel column.
 fn merge_column(
-    prices: &Ohlc<'_>,
+    ohlc: &Ohlc<'_>,
     column: Range<usize>,
     x: &TimeScale,
     y: &impl ValueScale,
 ) -> Option<PlacedBar> {
     let mut bars = column.filter_map(|row| {
-        let (time, ohlc) = prices.at(row)?;
-        let finite = ohlc
+        let (time, prices) = ohlc.at(row)?;
+        let finite = prices
             .iter()
             .all(|&price| to_f32(y.pixel_of(price)).is_finite());
-        finite.then_some((time, ohlc))
+        finite.then_some((time, prices))
     });
     let (first_time, [open, mut high, mut low, mut close]) = bars.next()?;
     let mut last_time = first_time;
     for (time, [_, bar_high, bar_low, bar_close]) in bars {
-        (high, low, close, last_time) = (high.max(bar_high), low.min(bar_low), bar_close, time);
+        high = high.max(bar_high);
+        low = low.min(bar_low);
+        close = bar_close;
+        last_time = time;
     }
     // Placing only the first and last bar on x, instead of every bar, halves the time a
     // million candles take.
@@ -106,8 +109,8 @@ mod tests {
     #[test]
     fn a_bar_with_a_missing_price_reads_it_as_nan() {
         let dataset = without(&closes(&[1.0, 2.0, 3.0]), "close", &[1]);
-        let prices = Ohlc::read(&dataset).unwrap();
-        let at = |row| prices.at(row).map(|(_, ohlc)| ohlc);
+        let ohlc = Ohlc::read(&dataset).unwrap();
+        let at = |row| ohlc.at(row).map(|(_, prices)| prices);
         assert_eq!(at(0), Some([1.0; 4]), "a full bar");
         let bar = at(1).unwrap();
         assert_eq!(bar[..3], [2.0; 3], "open, high and low of bar 1");

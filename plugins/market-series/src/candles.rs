@@ -65,11 +65,11 @@ pub fn candles(
     y: &impl ValueScale,
     style: CandleStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let prices = Ohlc::read(bars)?;
-    let columns = Columns::in_view(prices.times, x);
+    let ohlc = Ohlc::read(bars)?;
+    let columns = Columns::in_view(ohlc.times, x);
     let (mut up, mut down) = (CandleGroup::default(), CandleGroup::default());
     let body_width = bar_width(columns.spacing(), style.body_fraction);
-    for bar in merged_bars(&prices, &columns, x, y) {
+    for bar in merged_bars(&ohlc, &columns, x, y) {
         let group = if bar.up { &mut up } else { &mut down };
         group.add(bar.center, body_width, bar.pixels);
     }

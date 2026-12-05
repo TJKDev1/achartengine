@@ -14,11 +14,11 @@ histograms with candles, OHLC bars, markers on bars and the volume profile.
 
 No engine crate depends on them. Tests and the wgpu examples use them as dev-dependencies, and
 two test plugins of `achart-host-wasmtime` build `achart-sources`' random walk as a plugin.
-They exist to prove the extension points of DESIGN §10 (T1 to T5, T8, T12), and DESIGN already
-calls them "native for now", until the SDK can build them as plugins, as it builds `sma` and `ema`
-in `plugins/`. Sitting in `crates/`, they read as part of the engine, and a reader looking for the
-engine finds a trading strategy next to the dataflow graph. Principle 3 says market concepts live
-in plugins and optional crates.
+They prove the extension points of DESIGN §10 (T1 to T5, T8, T12). DESIGN calls them "native for
+now": once the SDK can build them as plugins, as it builds `sma` and `ema`, they become plugins.
+In `crates/` they read as part of the engine, and someone looking for the engine finds a trading
+strategy next to the dataflow graph. DESIGN's principle 3 puts market concepts in plugins and
+optional crates.
 
 ADR 0023's test still applies to them: a second app on the engine that charts markets would have
 to write candles, resampling and CSV bars again, so they stay reusable.
@@ -72,9 +72,8 @@ engine when an engine crate needs it, as ADR 0023 moves code once a second user 
 The engine's v0.1 API (M5) covers `crates/`. The crates in `plugins/` are published too, but they
 change with the plugin API they prove, and are expected to turn into plugins built with the SDK.
 
-Without the market crates, the `src` folders of `crates/` have about 26,000 lines outside their
-test files, and those of `plugins/` about 4,400. The core and the view have about 6,300 each, and
-the plugin host with its ABI, runtime and SDK about 9,500.
+After the move, the `src` folders of `crates/` have about 26,000 lines outside their test files,
+and those of `plugins/` about 4,400: the market code was about a seventh of what `crates/` held.
 
 `achart_series::rows` is public API now, so changing how a series reads a dataset is an API change.
 
