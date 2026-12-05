@@ -127,3 +127,60 @@ fn a_listener_keeps_its_newest_messages_and_counts_the_rest() {
     );
     assert_eq!(alerts.dropped(), 2);
 }
+
+fn delivered(len: usize) -> super::Delivered {
+    super::Delivered {
+        message: vec![0; len],
+        licence: achart_core::Licence::default(),
+    }
+}
+
+/// The lengths of a mailbox's messages, oldest first.
+fn lengths(mailbox: &super::Mailbox) -> Vec<usize> {
+    mailbox
+        .messages
+        .iter()
+        .map(|delivered| delivered.message.len())
+        .collect()
+}
+
+#[test]
+fn a_mailbox_takes_a_message_of_exactly_its_byte_limit_and_drops_a_longer_one() {
+    let mut mailbox = super::Mailbox::default();
+    mailbox.push(delivered(1));
+    mailbox.push(delivered(MAX_QUEUED_BUS_BYTES + 1));
+    assert_eq!(
+        lengths(&mailbox),
+        [1],
+        "the long one is dropped, the rest kept"
+    );
+    assert_eq!(mailbox.dropped, 1);
+    mailbox.push(delivered(MAX_QUEUED_BUS_BYTES));
+    assert_eq!(
+        lengths(&mailbox),
+        [MAX_QUEUED_BUS_BYTES],
+        "one at the limit is kept, making way"
+    );
+    assert_eq!(mailbox.dropped, 2);
+}
+
+#[test]
+fn a_mailbox_drops_only_as_many_old_messages_as_it_must() {
+    let mut mailbox = super::Mailbox::default();
+    mailbox.push(delivered(1));
+    mailbox.push(delivered(MAX_QUEUED_BUS_BYTES - 1));
+    assert_eq!(
+        lengths(&mailbox),
+        [1, MAX_QUEUED_BUS_BYTES - 1],
+        "exactly at the limit, nothing goes"
+    );
+    assert_eq!(mailbox.bytes, MAX_QUEUED_BUS_BYTES);
+    mailbox.push(delivered(1));
+    assert_eq!(
+        lengths(&mailbox),
+        [MAX_QUEUED_BUS_BYTES - 1, 1],
+        "the oldest makes room, and the next fits"
+    );
+    assert_eq!(mailbox.bytes, MAX_QUEUED_BUS_BYTES);
+    assert_eq!(mailbox.dropped, 1);
+}
