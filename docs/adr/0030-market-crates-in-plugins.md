@@ -1,4 +1,4 @@
-# 0029: The market crates live in `plugins/`
+# 0030: The market crates live in `plugins/`
 
 - Status: accepted
 - Date: 2026-12-05

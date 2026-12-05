@@ -12,7 +12,7 @@
 //!
 //! [`rows`] reads datasets for a series and groups the rows in view by pixel column. Series in
 //! other crates build on it, such as the candles, OHLC bars, markers and volume profile of
-//! `achart-market-series` (ADR 0029).
+//! `achart-market-series` (ADR 0030).
 //!
 //! The series are plain functions because graph ports carry datasets, and a series' output is a
 //! draw list.

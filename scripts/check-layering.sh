@@ -23,7 +23,7 @@ declare -A allowed=(
   [achart-frontend-wgpu]="achart-draw"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
-  # First-party market crates in plugins/ (ADR 0029). The engine crates above may use them only
+  # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
   # as dev-dependencies; the test plugins below may build them as plugins.
   [achart-sources]="achart-core"
   [achart-indicators]="achart-core"

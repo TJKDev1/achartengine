@@ -1,4 +1,4 @@
-//! Market series of AChartEngine (DESIGN §10, T4 and T5, ADR 0029).
+//! Market series of AChartEngine (DESIGN §10, T4 and T5, ADR 0030).
 //!
 //! [`candles()`] and [`ohlc_bars()`] draw a dataset of bars, a time key plus `open`, `high`,
 //! `low` and `close` columns, as candlesticks and as OHLC bars. Zoomed out, both merge the bars
