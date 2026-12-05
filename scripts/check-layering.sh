@@ -18,16 +18,19 @@ declare -A allowed=(
   [achart-abi]="achart-core"
   [achart-host]="achart-core achart-abi"
   [achart-host-wasmtime]="achart-host achart-core"
-  [achart-sources]="achart-core"
-  [achart-indicators]="achart-core"
-  # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
-  [achart-trading]="achart-core"
-  [achart-transforms]="achart-core"
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
+  # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
+  # as dev-dependencies; the test plugins below may build them as plugins.
+  [achart-sources]="achart-core"
+  [achart-indicators]="achart-core"
+  [achart-transforms]="achart-core"
+  # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
+  [achart-trading]="achart-core"
+  [achart-market-series]="achart-core achart-draw achart-view achart-series"
   # First-party plugins: a native crate's node, built as a plugin with the SDK.
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
@@ -57,6 +60,7 @@ declare -A forbidden=(
   [achart-draw]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-market-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"

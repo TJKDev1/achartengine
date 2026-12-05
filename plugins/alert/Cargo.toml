@@ -27,6 +27,6 @@ achart-sdk = { path = "../../crates/achart-sdk", version = "0.0.0" }
 achart-host-wasmtime = { path = "../../crates/achart-host-wasmtime", version = "0.0.0", features = [
   "testing",
 ] }
-achart-indicators = { path = "../../crates/achart-indicators", version = "0.0.0" }
-achart-sources = { path = "../../crates/achart-sources", version = "0.0.0" }
-achart-trading = { path = "../../crates/achart-trading", version = "0.0.0" }
+achart-indicators = { path = "../indicators", version = "0.0.0" }
+achart-sources = { path = "../sources", version = "0.0.0" }
+achart-trading = { path = "../trading", version = "0.0.0" }

@@ -7,8 +7,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::rows::{f64_column, to_f32};
-use crate::{SeriesError, ValueScale};
+use achart_series::rows::{f64_column, to_f32};
+use achart_series::{SeriesError, ValueScale};
 
 /// How a volume profile looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,10 +115,10 @@ fn shrink_row(row: Rect, fraction: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::{ProfileStyle, volume_profile};
-    use crate::SeriesError;
     use crate::test_support::price_scale;
     use achart_core::{Column, ColumnValues, Dataset};
     use achart_draw::{Color, Command, Rect};
+    use achart_series::SeriesError;
     use achart_view::{LinearScale, LogScale, Span};
     use alloc::string::String;
     use alloc::vec;

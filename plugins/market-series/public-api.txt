@@ -1,0 +1,100 @@
+pub mod achart_market_series
+pub struct achart_market_series::CandleStyle
+pub achart_market_series::CandleStyle::body_fraction: f32
+pub achart_market_series::CandleStyle::down: achart_draw::Color
+pub achart_market_series::CandleStyle::up: achart_draw::Color
+pub achart_market_series::CandleStyle::wick_width: f32
+impl core::clone::Clone for achart_market_series::CandleStyle
+pub fn achart_market_series::CandleStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_market_series::CandleStyle
+pub fn achart_market_series::CandleStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::CandleStyle
+pub fn achart_market_series::CandleStyle::default() -> Self
+impl core::fmt::Debug for achart_market_series::CandleStyle
+pub fn achart_market_series::CandleStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::CandleStyle
+impl core::marker::StructuralPartialEq for achart_market_series::CandleStyle
+impl core::marker::Forget for achart_market_series::CandleStyle
+impl core::marker::Freeze for achart_market_series::CandleStyle
+impl core::marker::Move for achart_market_series::CandleStyle
+impl core::marker::Send for achart_market_series::CandleStyle
+impl core::marker::Sync for achart_market_series::CandleStyle
+impl core::marker::Unpin for achart_market_series::CandleStyle
+impl core::marker::UnsafeUnpin for achart_market_series::CandleStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::CandleStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::CandleStyle
+pub struct achart_market_series::MarkerStyle
+pub achart_market_series::MarkerStyle::above: achart_draw::Color
+pub achart_market_series::MarkerStyle::below: achart_draw::Color
+pub achart_market_series::MarkerStyle::gap: f32
+pub achart_market_series::MarkerStyle::size: f32
+pub achart_market_series::MarkerStyle::text_size: f32
+impl core::clone::Clone for achart_market_series::MarkerStyle
+pub fn achart_market_series::MarkerStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_market_series::MarkerStyle
+pub fn achart_market_series::MarkerStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::MarkerStyle
+pub fn achart_market_series::MarkerStyle::default() -> Self
+impl core::fmt::Debug for achart_market_series::MarkerStyle
+pub fn achart_market_series::MarkerStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::MarkerStyle
+impl core::marker::StructuralPartialEq for achart_market_series::MarkerStyle
+impl core::marker::Forget for achart_market_series::MarkerStyle
+impl core::marker::Freeze for achart_market_series::MarkerStyle
+impl core::marker::Move for achart_market_series::MarkerStyle
+impl core::marker::Send for achart_market_series::MarkerStyle
+impl core::marker::Sync for achart_market_series::MarkerStyle
+impl core::marker::Unpin for achart_market_series::MarkerStyle
+impl core::marker::UnsafeUnpin for achart_market_series::MarkerStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::MarkerStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::MarkerStyle
+pub struct achart_market_series::OhlcStyle
+pub achart_market_series::OhlcStyle::down: achart_draw::Color
+pub achart_market_series::OhlcStyle::line_width: f32
+pub achart_market_series::OhlcStyle::tick_fraction: f32
+pub achart_market_series::OhlcStyle::up: achart_draw::Color
+impl core::clone::Clone for achart_market_series::OhlcStyle
+pub fn achart_market_series::OhlcStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_market_series::OhlcStyle
+pub fn achart_market_series::OhlcStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::OhlcStyle
+pub fn achart_market_series::OhlcStyle::default() -> Self
+impl core::fmt::Debug for achart_market_series::OhlcStyle
+pub fn achart_market_series::OhlcStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::OhlcStyle
+impl core::marker::StructuralPartialEq for achart_market_series::OhlcStyle
+impl core::marker::Forget for achart_market_series::OhlcStyle
+impl core::marker::Freeze for achart_market_series::OhlcStyle
+impl core::marker::Move for achart_market_series::OhlcStyle
+impl core::marker::Send for achart_market_series::OhlcStyle
+impl core::marker::Sync for achart_market_series::OhlcStyle
+impl core::marker::Unpin for achart_market_series::OhlcStyle
+impl core::marker::UnsafeUnpin for achart_market_series::OhlcStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::OhlcStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::OhlcStyle
+pub struct achart_market_series::ProfileStyle
+pub achart_market_series::ProfileStyle::color: achart_draw::Color
+pub achart_market_series::ProfileStyle::row_fraction: f32
+impl core::clone::Clone for achart_market_series::ProfileStyle
+pub fn achart_market_series::ProfileStyle::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_market_series::ProfileStyle
+pub fn achart_market_series::ProfileStyle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::ProfileStyle
+pub fn achart_market_series::ProfileStyle::default() -> Self
+impl core::fmt::Debug for achart_market_series::ProfileStyle
+pub fn achart_market_series::ProfileStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::ProfileStyle
+impl core::marker::StructuralPartialEq for achart_market_series::ProfileStyle
+impl core::marker::Forget for achart_market_series::ProfileStyle
+impl core::marker::Freeze for achart_market_series::ProfileStyle
+impl core::marker::Move for achart_market_series::ProfileStyle
+impl core::marker::Send for achart_market_series::ProfileStyle
+impl core::marker::Sync for achart_market_series::ProfileStyle
+impl core::marker::Unpin for achart_market_series::ProfileStyle
+impl core::marker::UnsafeUnpin for achart_market_series::ProfileStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::ProfileStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::ProfileStyle
+pub fn achart_market_series::candles(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_market_series::markers(&achart_core::dataset::Dataset, &achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::MarkerStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_market_series::ohlc_bars(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::OhlcStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_market_series::volume_profile(&achart_core::dataset::Dataset, &impl achart_series::ValueScale, &achart_view::scale::linear::LinearScale, achart_market_series::ProfileStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>

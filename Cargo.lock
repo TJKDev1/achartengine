@@ -25,6 +25,7 @@ dependencies = [
  "achart-core",
  "achart-draw",
  "achart-indicators",
+ "achart-market-series",
  "achart-series",
  "achart-sources",
  "achart-transforms",
@@ -63,6 +64,19 @@ name = "achart-indicators"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+]
+
+[[package]]
+name = "achart-market-series"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-draw",
+ "achart-indicators",
+ "achart-series",
+ "achart-sources",
+ "achart-transforms",
+ "achart-view",
 ]
 
 [[package]]
@@ -112,7 +126,6 @@ dependencies = [
  "achart-draw",
  "achart-indicators",
  "achart-sources",
- "achart-transforms",
  "achart-view",
 ]
 

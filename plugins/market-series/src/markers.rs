@@ -8,8 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::rows::{F64Column, StrColumn, f64_column, str_column, time_key, to_f32, visible};
-use crate::{SeriesError, ValueScale};
+use achart_series::rows::{
+    F64Column, StrColumn, f64_column, str_column, time_key, to_f32, visible,
+};
+use achart_series::{SeriesError, ValueScale};
 
 /// How markers look.
 ///
@@ -366,10 +368,11 @@ impl Drawn {
 #[cfg(test)]
 mod tests {
     use super::{MarkerStyle, markers};
+    use crate::CandleStyle;
     use crate::test_support::{bars, price_scale, time_scale, without};
-    use crate::{CandleStyle, SeriesError};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
     use achart_draw::{Color, Command, Point};
+    use achart_series::SeriesError;
     use achart_view::{LinearScale, Span};
     use alloc::string::String;
     use alloc::vec;
