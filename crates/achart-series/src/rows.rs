@@ -92,8 +92,8 @@ impl<'a> StrColumn<'a> {
 
 /// An `f64` column that reads a missing row as NaN.
 ///
-/// Every series already skips a NaN value or breaks its line there, so a missing value is
-/// drawn as a gap without each series checking the column's validity.
+/// Series skip a NaN value or break a line at it, so a missing value draws as a gap without each
+/// series checking the column's validity.
 #[derive(Clone, Copy, Debug)]
 pub struct F64Column<'a> {
     column: &'a Column,
@@ -152,9 +152,10 @@ impl Columns {
 
     /// The smallest gap in pixels between the first rows of neighbouring columns.
     ///
-    /// When a column merges rows at several times, the gap is at most the column's width, since
-    /// the rows it merges were closer. One pair of columns much closer than the rest narrows
-    /// every bar. With no gap to measure, it is the width of the whole time scale.
+    /// A column that merges rows at several times counts its own pixel width as a gap, since the
+    /// rows it merges were closer than that. One pair of columns much closer than the rest
+    /// narrows every bar. With fewer than two columns and no merging, the spacing is the pixel
+    /// width of the whole time scale.
     #[must_use]
     pub const fn spacing(&self) -> f32 {
         self.spacing

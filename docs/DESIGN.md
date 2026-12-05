@@ -317,8 +317,8 @@ crates/
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
-  achart-series/          generic series (lines, area, baseline, histogram) and the tools other
-                          series read datasets with (T4, ADR 0029)
+  achart-series/          generic series (lines, area, baseline, histogram) and the helpers other
+                          series use to read datasets (T4, ADR 0029)
   achart-desktop/         native host for desktop apps: windows, wasmtime, real I/O,
                           workspaces, plugin installs and the trust screens (ADR 0023)
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
@@ -327,7 +327,7 @@ crates/
 abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins, and the native crates they're built from, which assume
                           a kind of data such as bars or orders. Published, but outside the engine:
-                          engine crates use them only in tests (ADR 0029)
+                          engine crates use them only in tests and test plugins (ADR 0029)
   indicators/             achart-indicators: SMA and EMA as native nodes (T3)
   sma/, ema/              those indicators built as plugins with achart-sdk
   alert/                  the alert sink, built as a plugin with achart-sdk (T9)

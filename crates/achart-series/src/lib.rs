@@ -1,4 +1,4 @@
-//! The generic series of AChartEngine (DESIGN §10, T4 and T5).
+//! The generic series of AChartEngine (DESIGN §10, T4).
 //!
 //! A series turns a dataset into draw commands, given the scales from `achart-view` that place its
 //! rows on screen. [`line()`] draws one column as a line, [`area()`] fills between that line and a
@@ -17,7 +17,7 @@
 //! The series are plain functions because graph ports carry datasets, and a series' output is a
 //! draw list.
 //!
-//! They are native code until the plugin SDK can build them as plugins. The crate is `no_std` +
+//! The series are native code until the plugin SDK can build them as plugins. The crate is `no_std` +
 //! `alloc` under the same rules as `achart-core` (ADR 0002).
 
 #![no_std]

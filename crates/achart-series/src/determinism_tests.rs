@@ -1,6 +1,6 @@
-//! Runs a random walk through an SMA and two EMAs into lines, and draws the walk as an area, a
-//! baseline and a histogram, and checks their outputs against hashes written down from an
-//! earlier run (DESIGN §7). `achart-market-series` runs the same walk into candles, OHLC bars,
+//! Runs a random walk through an SMA and two EMAs into lines. It also draws the walk as an area,
+//! a baseline and a histogram, and checks all of these against hashes written down from an
+//! earlier run (DESIGN §7). `achart-market-series` draws the same walk as candles, OHLC bars,
 //! markers and a volume profile.
 //!
 //! CI runs this on Linux, Windows, macOS and as wasm32 under wasmtime, so every platform has

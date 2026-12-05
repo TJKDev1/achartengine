@@ -1,7 +1,7 @@
-//! Runs the first vertical slice, a random walk through an SMA and two EMAs into candles and
-//! lines, and a volume profile of the same walk, and checks their outputs against hashes
-//! written down from an earlier run (DESIGN §7). `achart-series` has the same checks for its
-//! series alone.
+//! Runs the first vertical slice (DESIGN §10, T1, T3 and T4): a random walk through an SMA and two
+//! EMAs, drawn as candles and lines. It also draws a volume profile of the same walk, and checks
+//! the outputs against hashes written down from an earlier run (DESIGN §7). `achart-series`
+//! checks its own series the same way, without the candles.
 //!
 //! CI runs this on Linux, Windows, macOS and as wasm32 under wasmtime, so every platform has
 //! to give the same bits. A change that means to alter these outputs, such as a new formula

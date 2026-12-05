@@ -12,7 +12,8 @@
 an MA-cross strategy and a backtest broker). `achart-series` mixed lines, areas, baselines and
 histograms with candles, OHLC bars, markers on bars and the volume profile.
 
-No engine crate depends on them. Only tests and the wgpu examples use them, as dev-dependencies.
+No engine crate depends on them. Tests and the wgpu examples use them as dev-dependencies, and
+two test plugins of `achart-host-wasmtime` build `achart-sources`' random walk as a plugin.
 They exist to prove the extension points of DESIGN §10 (T1 to T5, T8, T12), and DESIGN already
 calls them "native for now", until the SDK can build them as plugins, as it builds `sma` and `ema`
 in `plugins/`. Sitting in `crates/`, they read as part of the engine, and a reader looking for the
@@ -48,7 +49,8 @@ Option 3, and split `achart-series`.
 draw commands, the ABI, the host and its runtime, the SDK, the wgpu frontend and the generic
 series. `plugins/` holds the first-party plugins and the native crates they are built from, which
 assume a kind of data such as bars or orders. A crate in `crates/` may use one in `plugins/` only
-as a dev-dependency, and `scripts/check-layering.sh` holds each crate to its list.
+as a dev-dependency, and a test plugin in `crates/` may build one as a plugin.
+`scripts/check-layering.sh` holds each crate to its list.
 
 The four crates move to `plugins/sources`, `plugins/indicators`, `plugins/transforms` and
 `plugins/trading`, under the same names. Candles, OHLC bars, markers and the volume profile move
@@ -56,9 +58,10 @@ to a new crate, `achart-market-series`, in `plugins/market-series`. Markers go w
 because they place themselves on the merged bar the candles draw in each pixel column.
 
 `achart-series` makes its helpers public as `achart_series::rows`: the time key, `f64` and string
-columns that read a missing value as NaN or no string, the rows in view, the rows grouped by
-pixel column and the bar width. A third-party series needs the same things, so they're useful
-beyond the market crate, and every series then reads missing values and places bars the same way.
+columns, the rows in view, the rows grouped by pixel column and the bar width. An `f64` column
+reads a missing value as NaN, and a string column as no string. A third-party series needs the
+same helpers, and sharing them makes every series read missing values and place bars the same
+way.
 Reading a dataset as bars, and merging the bars in a pixel column, stay in the market crate.
 
 `Align` is generic, but it stays in `achart-transforms` with the other transforms. It moves to the
@@ -69,8 +72,9 @@ engine when an engine crate needs it, as ADR 0023 moves code once a second user 
 The engine's v0.1 API (M5) covers `crates/`. The crates in `plugins/` are published too, but they
 change with the plugin API they prove, and are expected to turn into plugins built with the SDK.
 
-Without the market crates, `crates/` has about 26,000 lines outside its test files, and `plugins/`
-about 4,400. Most of the engine's size is the core, the view and the plugin host.
+Without the market crates, the `src` folders of `crates/` have about 26,000 lines outside their
+test files, and those of `plugins/` about 4,400. The core and the view have about 6,300 each, and
+the plugin host with its ABI, runtime and SDK about 9,500.
 
 `achart_series::rows` is public API now, so changing how a series reads a dataset is an API change.
 
