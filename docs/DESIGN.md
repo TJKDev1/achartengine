@@ -144,6 +144,8 @@ A plugin exports one or more **roles**. Each role is a versioned message interfa
 
 A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading`, and a strategy doesn't see its fills yet, because the graph has no cycles ([ADR 0027](adr/0027-orders-as-datasets.md)).
 
+So far plugins export `compute` and `sink`. A sink speaks the compute messages, and the host refuses one that declares outputs ([ADR 0029](adr/0029-bus-and-sinks.md)).
+
 ### 6.2 Graph
 Nodes have typed **ports** described by a dataset schema (column names and types, key type). The engine:
 - checks connections,
@@ -188,6 +190,8 @@ A step reports every error it meets and keeps updating the nodes that don't depe
 - Covers commands, keybindings, context-menu entries, selection, crosshair sync and services.
 - Uses the same versioned message format as roles.
 
+Publish and subscribe exist so far ([ADR 0029](adr/0029-bus-and-sinks.md)). The app makes one `Bus` and gives it to every plugin's host services. A plugin publishes and subscribes through host calls, behind the `bus` permission (§8), and gets each message as a result of its subscribe call. Messages published during a step reach their subscribers when the app calls `Bus::deliver` after it, in the order they were published, so what a node sees doesn't depend on where the graph put it. The first topic is `alert`. Request and response come with service contracts (#98).
+
 ### 6.5 API evolution
 - Role interfaces are semver'd.
 - New optional functions and roles are minor versions.
@@ -213,6 +217,8 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `secrets: [names]`: the host **signs or authenticates requests on the plugin's behalf**. Plugins never see raw keys. A call names a secret and where its value or an HMAC signature goes: a header, a query parameter, or a marker in the body or a WebSocket message. The user enters each secret once, as a token or a signing key, for the hosts it may go to, and any plugin granted its name may use it ([ADR 0026](adr/0026-secrets.md)).
 - `orders: paper | live`: can send orders to a broker node, over a wire ([ADR 0027](adr/0027-orders-as-datasets.md)). The host doesn't check this grant yet (#166). `live` asks for an extra confirmation. A user may grant paper to a plugin that asks for live, and then each order's result says it ran on paper and the app labels the plugin "paper only" ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 - `read-graph`: can observe other nodes' outputs beyond its wired inputs.
+- `bus: {publish: [topics], subscribe: [topics]}`: can publish on and subscribe to these topics of the bus (§6.4, [ADR 0029](adr/0029-bus-and-sinks.md)).
+- `user-hosts`: outbound network, as `net`, to the hosts the user names when they approve the plugin, such as a webhook sink's server ([ADR 0029](adr/0029-bus-and-sinks.md)).
 - `notify`: OS notifications and sounds.
 - `clipboard`, `files: pick` (a file chosen by the user through a dialog).
 
@@ -326,7 +332,7 @@ crates/
                           markers, volume profile), native for now (T4, T5)
 abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins (T1–T10); so far sma and ema, built from achart-indicators
-                          with achart-sdk
+                          with achart-sdk, and the alert sink (T9)
 demo/                     demo app: achart-desktop with a plain shell and the example plugins
 ```
 
