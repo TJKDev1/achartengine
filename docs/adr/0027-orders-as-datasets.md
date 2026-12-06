@@ -73,3 +73,4 @@ orders, and refuses to wire a plugin without the grant into one. Until then no p
 strategy or a broker.
 
 #166 also gives a plugin its granted mode before its first order, as ADR 0020 asks.
+[ADR 0031](0031-order-ports-and-arming.md) settles both with tags on ports.

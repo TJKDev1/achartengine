@@ -82,6 +82,9 @@ The order calls don't exist yet. Whoever designs them (#166) must carry the mode
 order's result, so a strategy never reports a paper fill as a real trade. They must also let a
 plugin read its granted mode before its first order, so one built only for live trading can stop,
 and give the app that mode to label the approval screen and the plugin's orders.
+[ADR 0031](0031-order-ports-and-arming.md) does this with port tags and orders as datasets
+instead of calls: a paper strategy can't be wired into a live broker, the `live` column of the
+fills names the mode, Init carries the grant, and `Grants::orders` gives it to the app.
 
 Adding a kind needs a new ABI version, as adding a precision or unit does (ADR 0016). Storage
 (#164) needs no new kind: its quota is Too large, and a failed write is Failed.
