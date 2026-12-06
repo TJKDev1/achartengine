@@ -24,6 +24,7 @@ pub(super) fn bars_output() -> Schema {
             ColumnSpec::new("close", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -32,6 +33,7 @@ pub(super) fn needs_close() -> Schema {
     Schema {
         columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -360,6 +362,7 @@ impl Node for TimesOnly {
         vec![Schema {
             columns: vec![ColumnSpec::new("t", ColumnType::Timestamp)],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
     fn update(
@@ -1379,4 +1382,74 @@ fn run_error_messages() {
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
+}
+
+/// `Scale(1.0)` with tags on its input or its output.
+#[derive(Debug)]
+struct Tagged {
+    input: &'static [&'static str],
+    output: &'static [&'static str],
+}
+
+fn with_tags(mut schema: Schema, tags: &[&str]) -> Schema {
+    schema.tags = tags.iter().map(|&tag| tag.to_owned()).collect();
+    schema
+}
+
+impl Node for Tagged {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![with_tags(needs_close(), self.input)]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![with_tags(bars_output(), self.output)]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Scale(1.0).update(context, inputs)
+    }
+}
+
+#[test]
+fn an_input_takes_only_an_output_with_its_tags() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("source"),
+    );
+    let strategy = graph.add_node(
+        Box::new(Tagged {
+            input: &[],
+            output: &["orders"],
+        }),
+        describe("strategy"),
+    );
+    let broker = graph.add_node(
+        Box::new(Tagged {
+            input: &["orders"],
+            output: &[],
+        }),
+        describe("broker"),
+    );
+    assert_eq!(
+        graph.connect(source.output(0), broker.input(0)),
+        Err(ConnectError::Mismatch {
+            from: source.output(0),
+            to: broker.input(0),
+            mismatch: SchemaMismatch::MissingTag {
+                tag: "orders".to_owned(),
+            },
+        }),
+        "an output with the columns but not the tag"
+    );
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), broker.input(0)).unwrap();
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        graph.output(broker.output(0)),
+        Some(&bars(&[1.0])),
+        "a tagged output publishes its datasets, which have no tags"
+    );
 }

@@ -9,7 +9,8 @@
 //! holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022, ADR 0024,
 //! ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
 //! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a
-//! plugin's services to its node.
+//! plugin's services to its node, and lets the app arm a live broker, whose node passes its
+//! orders on only while armed (ADR 0031).
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -29,6 +30,7 @@ mod manifest_section;
 mod memory;
 mod net;
 mod node;
+mod order_gate;
 mod runtime;
 mod secrets;
 mod services;
@@ -53,7 +55,7 @@ pub use achart_abi::{SocketEvent, SocketMessage};
 pub use bus::{Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
-pub use link::NodeLink;
+pub use link::{NodeLink, OrdersGate};
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use net::{

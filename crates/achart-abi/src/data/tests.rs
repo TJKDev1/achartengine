@@ -368,6 +368,12 @@ fn schemas_round_trip() {
         Schema {
             columns: vec![ColumnSpec::new("close", ColumnType::F64)],
             key: None,
+            tags: Vec::new(),
+        },
+        Schema {
+            columns: vec![ColumnSpec::new("quantity", ColumnType::F64)],
+            key: Some(ColumnType::Timestamp),
+            tags: vec!["orders".into(), "orders-live".into()],
         },
     ] {
         let mut writer = Writer::new();

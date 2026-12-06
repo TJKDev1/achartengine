@@ -1,13 +1,15 @@
 //! Runs a compute or sink plugin as a node of the graph.
 
-use achart_abi::manifest::Role;
+use achart_abi::manifest::{Orders, Role};
+use achart_abi::tags::{LIVE_ORDERS, ORDERS};
 use achart_abi::{Response, encode_init, encode_update};
-use achart_core::{Change, Context, Input, Licence, Node, NodeError, Schema};
+use achart_core::{Change, ColumnType, Context, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::order_gate::OrderGate;
 use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
@@ -34,6 +36,10 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// While the plugin handles Init, the node lends a licence that allows everything, since the
 /// plugin hasn't read any rows yet, so a source can send a request when it's built (ADR 0022).
 ///
+/// Init tells the plugin the orders it was granted, and the node keeps only the port tags its
+/// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
+/// drops orders until the app arms the node through its link, and makes the node journaled.
+///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
 /// results a failed Update carried are gone. An error from the node means the plugin can't be
 /// trusted, so drop it rather than update it again.
@@ -44,6 +50,8 @@ pub struct PluginNode<P> {
     fuel: u64,
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
+    /// A gate for each input that needs [`LIVE_ORDERS`].
+    gates: Vec<Option<OrderGate>>,
     link: NodeLink,
 }
 
@@ -55,10 +63,14 @@ impl<P: Plugin> PluginNode<P> {
     ///
     /// Both roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029).
     ///
+    /// The node drops an output tag the plugin's grants don't allow, so a strategy without the
+    /// `orders` grant runs but can't feed a broker. Its link starts disarmed (ADR 0031).
+    ///
     /// # Errors
     ///
     /// The plugin's own error if it refuses the settings, why the request failed (a trap, a
-    /// limit, or a response that breaks the ABI), or that a sink declared outputs.
+    /// limit, or a response that breaks the ABI), that a sink declared outputs, that a port has
+    /// a tag the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no time key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -66,7 +78,7 @@ impl<P: Plugin> PluginNode<P> {
         fuel: u64,
         link: NodeLink,
     ) -> Result<Self, NodeError> {
-        let request = encode_init(settings).map_err(|error| node_error(&error))?;
+        let request = encode_init(settings, link.orders()).map_err(|error| node_error(&error))?;
         let read_licence = link.read_licence();
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
@@ -81,13 +93,19 @@ impl<P: Plugin> PluginNode<P> {
                     ),
                 })
             }
-            Response::Ports { inputs, outputs } => Ok(Self {
-                plugin,
-                fuel,
-                inputs,
-                outputs,
-                link,
-            }),
+            Response::Ports { inputs, outputs } => {
+                let gates = gates_for(&inputs)?;
+                let outputs = granted_outputs(outputs, link.orders())?;
+                link.arming().install(gates.iter().any(Option::is_some));
+                Ok(Self {
+                    plugin,
+                    fuel,
+                    inputs,
+                    outputs,
+                    gates,
+                    link,
+                })
+            }
             Response::Error(message) => Err(NodeError { message }),
             Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
@@ -110,7 +128,12 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
+        let passed = self.pass_orders(inputs)?;
+        let changes: Vec<&[Change]> = inputs
+            .iter()
+            .zip(&passed)
+            .map(|(input, passed)| passed.as_deref().unwrap_or(input.changes))
+            .collect();
         let results = self.link.take_results();
         let request = encode_update(
             context.now(),
@@ -137,7 +160,87 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     }
 
     fn journaled(&self) -> bool {
-        self.link.journaled()
+        // What passes a gate depends on when the user armed it, which a replay can't know.
+        self.link.journaled() || self.gates.iter().any(Option::is_some)
+    }
+}
+
+impl<P> PluginNode<P> {
+    /// The changes each gate lets through, or `None` for an input without one.
+    fn pass_orders(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Option<Vec<Change>>>, NodeError> {
+        let arming = self.link.arming();
+        self.gates
+            .iter_mut()
+            .zip(inputs)
+            .map(|(gate, input)| {
+                gate.as_mut()
+                    .map(|gate| gate.pass(input.changes, arming))
+                    .transpose()
+            })
+            .collect()
+    }
+}
+
+/// A gate for each of `inputs` that needs [`LIVE_ORDERS`].
+///
+/// # Errors
+///
+/// If an input has a tag the host doesn't know, or needs [`LIVE_ORDERS`] without a time key,
+/// which the gate needs to tell new orders from those it has seen.
+fn gates_for(inputs: &[Schema]) -> Result<Vec<Option<OrderGate>>, NodeError> {
+    inputs
+        .iter()
+        .enumerate()
+        .map(|(port, input)| {
+            let mut gated = false;
+            for tag in &input.tags {
+                match tag.as_str() {
+                    ORDERS => {}
+                    LIVE_ORDERS => gated = true,
+                    unknown => return Err(unknown_tag("input", port, unknown)),
+                }
+            }
+            if gated && input.key != Some(ColumnType::Timestamp) {
+                return Err(NodeError {
+                    message: format!(
+                        "input {port} takes live orders, so it needs a time key, but it doesn't"
+                    ),
+                });
+            }
+            Ok(gated.then(OrderGate::default))
+        })
+        .collect()
+}
+
+/// `outputs` with only the tags that `orders`, the plugin's grant, allows.
+///
+/// # Errors
+///
+/// If an output has a tag the host doesn't know.
+fn granted_outputs(
+    mut outputs: Vec<Schema>,
+    orders: Option<Orders>,
+) -> Result<Vec<Schema>, NodeError> {
+    for (port, output) in outputs.iter_mut().enumerate() {
+        let mut kept = Vec::new();
+        for tag in output.tags.drain(..) {
+            let granted = match tag.as_str() {
+                ORDERS => orders.is_some(),
+                LIVE_ORDERS => orders == Some(Orders::Live),
+                unknown => return Err(unknown_tag("output", port, unknown)),
+            };
+            if granted {
+                kept.push(tag);
+            }
+        }
+        output.tags = kept;
+    }
+    Ok(outputs)
+}
+
+fn unknown_tag(side: &str, port: usize, tag: &str) -> NodeError {
+    NodeError {
+        message: format!("{side} {port} has the tag `{tag}`, which the host doesn't know"),
     }
 }
 

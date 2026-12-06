@@ -170,6 +170,7 @@ impl Recompute for VolumeProfile {
                 .map(|name| ColumnSpec::new(name, ColumnType::F64))
                 .to_vec(),
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 
@@ -179,6 +180,7 @@ impl Recompute for VolumeProfile {
                 .map(|name| ColumnSpec::new(name, ColumnType::F64))
                 .to_vec(),
             key: Some(ColumnType::F64),
+            tags: Vec::new(),
         }]
     }
 

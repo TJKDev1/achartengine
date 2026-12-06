@@ -17,6 +17,7 @@ pub(crate) fn input_schema(column: &str) -> Schema {
     Schema {
         columns: vec![ColumnSpec::new(column, ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: vec![],
     }
 }
 
@@ -28,6 +29,7 @@ pub(crate) fn output_schema(name: &str) -> Schema {
             ColumnSpec::new(name, ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: vec![],
     }
 }
 

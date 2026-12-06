@@ -283,6 +283,7 @@ fn the_replay_needs_and_promises_its_columns_and_a_time_key() {
     let schema = achart_core::Schema {
         columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     };
     assert_eq!(replay.inputs(), vec![schema.clone()]);
     assert_eq!(replay.outputs(), vec![schema]);

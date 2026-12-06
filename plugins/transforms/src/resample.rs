@@ -130,6 +130,7 @@ impl Node for Resample {
         vec![Schema {
             columns,
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 
@@ -143,6 +144,7 @@ impl Node for Resample {
         vec![Schema {
             columns,
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

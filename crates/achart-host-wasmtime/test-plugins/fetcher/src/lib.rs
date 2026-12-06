@@ -45,6 +45,7 @@ impl Node for Fetcher {
                 ColumnSpec::new("bytes", ColumnType::I64),
             ],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

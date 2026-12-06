@@ -50,6 +50,7 @@ impl Node for AlertSink {
         vec![Schema {
             columns: Vec::new(),
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

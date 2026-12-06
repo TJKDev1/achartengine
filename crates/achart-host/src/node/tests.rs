@@ -1,4 +1,5 @@
-use achart_abi::manifest::Role;
+use achart_abi::manifest::{Orders, Role};
+use achart_abi::tags::{LIVE_ORDERS, ORDERS};
 use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
@@ -9,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{NodeLink, Plugin, PluginError};
+use crate::{NodeLink, OrdersGate, Plugin, PluginError};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -36,6 +37,7 @@ fn schema(column: &str) -> Schema {
     Schema {
         columns: vec![ColumnSpec::new(column, ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -99,6 +101,7 @@ fn the_node_has_the_ports_the_plugin_answers_init_with() {
         [Request::Init {
             abi_version: ABI_VERSION,
             settings: b"settings".to_vec(),
+            orders: None,
         }],
         "Init carries the ABI version and the settings"
     );
@@ -382,7 +385,7 @@ fn an_update_carries_the_results_that_arrived_once() {
 fn the_link_says_whether_the_node_is_journaled() {
     let node = node_answering(&[ports()]).unwrap();
     assert!(!node.journaled(), "a node with a default link isn't");
-    let node = node_linked(&[ports()], FUEL, NodeLink::new(true)).unwrap();
+    let node = node_linked(&[ports()], FUEL, NodeLink::new(true, None)).unwrap();
     assert!(node.journaled(), "a node whose link says so is");
 }
 
@@ -404,4 +407,183 @@ fn a_sink_with_outputs_is_refused() {
     let node = sink(Vec::new()).unwrap();
     assert_eq!(node.inputs(), [schema("close")]);
     assert!(node.outputs().is_empty());
+}
+
+fn tagged(mut schema: Schema, tags: &[&str]) -> Schema {
+    schema.tags = tags.iter().map(|&tag| tag.into()).collect();
+    schema
+}
+
+fn orders_input(tags: &[&str]) -> Schema {
+    tagged(schema("quantity"), tags)
+}
+
+/// Orders of one unit at each of `times`.
+fn orders(times: &[i64]) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(times.iter().copied().map(Timestamp).collect()),
+            ),
+            Column::new("quantity", ColumnValues::F64(vec![1.0; times.len()])),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn init_tells_the_plugin_its_granted_orders() {
+    for orders in [None, Some(Orders::Paper), Some(Orders::Live)] {
+        let node = node_linked(&[ports()], FUEL, NodeLink::new(false, orders)).unwrap();
+        let [Request::Init { orders: told, .. }] = &requests(&node)[..] else {
+            panic!("one Init");
+        };
+        assert_eq!(*told, orders, "{orders:?}");
+    }
+}
+
+#[test]
+fn output_tags_need_the_grant() {
+    let both = [ORDERS, LIVE_ORDERS];
+    let cases: [(Option<Orders>, &[&str]); 3] = [
+        (None, &[]),
+        (Some(Orders::Paper), &[ORDERS]),
+        (Some(Orders::Live), &both),
+    ];
+    for (orders, kept) in cases {
+        let declared = Response::Ports {
+            inputs: Vec::new(),
+            outputs: vec![tagged(schema("quantity"), &both)],
+        };
+        let node = node_linked(&[declared], FUEL, NodeLink::new(false, orders)).unwrap();
+        assert_eq!(
+            node.outputs(),
+            [tagged(schema("quantity"), kept)],
+            "granted {orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tag_the_host_doesnt_know_fails_the_node() {
+    let unknown = || tagged(schema("close"), &["orders-later"]);
+    let cases = [
+        (
+            Response::Ports {
+                inputs: vec![schema("close"), unknown()],
+                outputs: Vec::new(),
+            },
+            "input 1 has the tag `orders-later`, which the host doesn't know",
+        ),
+        (
+            Response::Ports {
+                inputs: Vec::new(),
+                outputs: vec![unknown()],
+            },
+            "output 0 has the tag `orders-later`, which the host doesn't know",
+        ),
+    ];
+    for (declared, message) in cases {
+        let link = NodeLink::new(false, Some(Orders::Live));
+        assert_eq!(
+            node_linked(&[declared], FUEL, link).unwrap_err(),
+            error(message)
+        );
+    }
+}
+
+#[test]
+fn a_live_orders_input_needs_a_time_key() {
+    let mut input = orders_input(&[LIVE_ORDERS]);
+    input.key = None;
+    let declared = Response::Ports {
+        inputs: vec![input],
+        outputs: Vec::new(),
+    };
+    assert_eq!(
+        node_answering(&[declared]).unwrap_err(),
+        error("input 0 takes live orders, so it needs a time key, but it doesn't")
+    );
+}
+
+#[test]
+fn only_a_live_orders_input_gets_a_gate() {
+    let cases: [(&[&str], Option<OrdersGate>); 3] = [
+        (&[], None),
+        (&[ORDERS], None),
+        (&[ORDERS, LIVE_ORDERS], Some(OrdersGate::Disarmed)),
+    ];
+    for (tags, gate) in cases {
+        let link = NodeLink::default();
+        let declared = Response::Ports {
+            inputs: vec![orders_input(tags)],
+            outputs: Vec::new(),
+        };
+        let node = node_linked(&[declared], FUEL, link.clone()).unwrap();
+        assert_eq!(link.orders_gate(), gate, "{tags:?}");
+        assert_eq!(node.journaled(), gate.is_some(), "{tags:?} journaled");
+        assert_eq!(link.arm(), gate.is_some(), "{tags:?} can be armed");
+    }
+}
+
+#[test]
+fn a_new_node_starts_disarmed() {
+    let link = NodeLink::default();
+    let declared = || Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    node_linked(&[declared()], FUEL, link.clone()).unwrap();
+    assert!(link.arm());
+    node_linked(&[declared()], FUEL, link.clone()).unwrap();
+    assert_eq!(link.orders_gate(), Some(OrdersGate::Disarmed));
+}
+
+#[test]
+fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
+    let link = NodeLink::default();
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    let changed = || Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let mut node = node_linked(
+        &[declared, changed(), changed(), changed()],
+        FUEL,
+        link.clone(),
+    )
+    .unwrap();
+    let mut rng = Rng::new(0);
+    let steps = [
+        (Change::Reset(orders(&[1])), false),
+        (Change::Append(orders(&[2])), false),
+        (Change::Append(orders(&[3])), true),
+    ];
+    for (change, arm) in steps {
+        if arm {
+            assert!(link.arm());
+        }
+        update_at_time_7(&mut node, &mut rng, &orders(&[1, 2, 3]), &[change]).unwrap();
+    }
+    let sent: Vec<Vec<Change>> = requests(&node)
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { mut inputs, .. } => inputs.pop(),
+            Request::Init { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            vec![Change::Reset(orders(&[]))],
+            Vec::new(),
+            vec![Change::Append(orders(&[3]))],
+        ],
+        "the history and the order before arming stay back"
+    );
 }

@@ -115,6 +115,7 @@ impl Dataset {
                 .map(|column| ColumnSpec::new(column.name.clone(), column.values.column_type()))
                 .collect(),
             key: self.key().map(|column| column.values.column_type()),
+            tags: Vec::new(),
         }
     }
 
@@ -801,6 +802,7 @@ mod tests {
                     ColumnSpec::new("volume", ColumnType::I64),
                 ],
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             },
             "keyed bars"
         );

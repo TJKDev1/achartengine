@@ -207,6 +207,9 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManife
 pub const achart_abi::manifest::MAX_ID_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub mod achart_abi::tags
+pub const achart_abi::tags::LIVE_ORDERS: &str
+pub const achart_abi::tags::ORDERS: &str
 pub enum achart_abi::DecodeError
 pub achart_abi::DecodeError::InvalidDataset(achart_core::dataset::DatasetError)
 pub achart_abi::DecodeError::Malformed
@@ -496,6 +499,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::MessagePart<'a>
 pub enum achart_abi::Request
 pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
+pub achart_abi::Request::Init::orders: core::option::Option<achart_abi::manifest::Orders>
 pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::Update
 pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
@@ -917,5 +921,5 @@ pub fn alloc::vec::Vec<u8>::encode(&self) -> core::result::Result<alloc::vec::Ve
 impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
-pub fn achart_abi::encode_init(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

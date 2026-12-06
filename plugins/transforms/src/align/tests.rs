@@ -749,10 +749,12 @@ fn ports_describe_the_columns() {
             achart_core::Schema {
                 columns: Vec::new(),
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             },
             achart_core::Schema {
                 columns: vec![close.clone()],
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             },
         ],
         "input 0 needs only times, input 1 the close too"
@@ -762,6 +764,7 @@ fn ports_describe_the_columns() {
         vec![achart_core::Schema {
             columns: vec![ColumnSpec::new("time", ColumnType::Timestamp), close],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }],
         "the output has the times and the close"
     );

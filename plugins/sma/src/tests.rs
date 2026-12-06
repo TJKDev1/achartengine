@@ -33,7 +33,7 @@ fn answer(plugin: &mut ComputePlugin, request: &[u8]) -> Response {
 }
 
 fn init(plugin: &mut ComputePlugin, settings: &[u8]) -> Response {
-    answer(plugin, &encode_init(settings).unwrap())
+    answer(plugin, &encode_init(settings, None).unwrap())
 }
 
 fn update(plugin: &mut ComputePlugin, starting_over: bool, changes: &[Change]) -> Response {
@@ -75,27 +75,27 @@ fn init_refuses_bad_settings() {
     let cases = [
         (
             "no column",
-            encode_init(&no_column).unwrap(),
+            encode_init(&no_column, None).unwrap(),
             "the setting `column` is missing",
         ),
         (
             "no period",
-            encode_init(&no_period).unwrap(),
+            encode_init(&no_period, None).unwrap(),
             "the setting `period` is missing",
         ),
         (
             "period 0",
-            encode_init(&settings(0, "close")).unwrap(),
+            encode_init(&settings(0, "close"), None).unwrap(),
             "the period must be from 1 to u32::MAX",
         ),
         (
             "period below 0",
-            encode_init(&settings(-1, "close")).unwrap(),
+            encode_init(&settings(-1, "close"), None).unwrap(),
             "the period must be from 1 to u32::MAX",
         ),
         (
             "period past u32::MAX",
-            encode_init(&settings(1 << 32, "close")).unwrap(),
+            encode_init(&settings(1 << 32, "close"), None).unwrap(),
             "the period must be from 1 to u32::MAX",
         ),
     ];

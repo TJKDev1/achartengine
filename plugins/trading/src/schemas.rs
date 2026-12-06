@@ -3,11 +3,18 @@
 use achart_core::{ColumnSpec, ColumnType, Schema};
 use alloc::vec;
 
+/// The tag of a port that carries orders (ADR 0031). A strategy's orders output has it, and a
+/// broker's orders input needs it, so an output that only happens to have a `quantity` column
+/// can't feed a broker. The host gives it to a plugin's output only with the `orders` grant.
+pub const ORDERS_TAG: &str = "orders";
+
 /// What a strategy writes and a broker reads: `time` and `quantity`, keyed by `time`.
 ///
 /// Each row is a market order. `quantity` is signed: above 0 buys, below 0 sells. `time` is the
 /// time of the row the strategy decided on, such as the bar whose close crossed a line, so a
 /// broker fills the order after that bar, never during it. A missing quantity is no order.
+///
+/// The schema is tagged [`ORDERS_TAG`].
 #[must_use]
 pub fn orders_schema() -> Schema {
     Schema {
@@ -16,6 +23,7 @@ pub fn orders_schema() -> Schema {
             ColumnSpec::new("quantity", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: vec![ORDERS_TAG.into()],
     }
 }
 
@@ -35,6 +43,7 @@ pub fn fills_schema() -> Schema {
             ColumnSpec::new("live", ColumnType::Bool),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: vec![],
     }
 }
 
@@ -51,5 +60,6 @@ pub fn positions_schema() -> Schema {
             ColumnSpec::new("pnl", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: vec![],
     }
 }

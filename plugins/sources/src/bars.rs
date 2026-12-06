@@ -22,6 +22,7 @@ pub fn bars_schema() -> Schema {
             ColumnSpec::new("volume", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 

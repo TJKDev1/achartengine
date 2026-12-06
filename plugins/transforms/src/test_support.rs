@@ -154,6 +154,7 @@ impl Node for Probe {
         vec![Schema {
             columns: Vec::new(),
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
     fn outputs(&self) -> Vec<Schema> {

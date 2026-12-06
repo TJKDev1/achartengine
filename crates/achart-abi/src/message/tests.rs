@@ -1,4 +1,5 @@
 use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
+use crate::manifest::Orders;
 use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
@@ -21,11 +22,22 @@ fn closes(values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn requests() -> [Request; 3] {
+fn requests() -> [Request; 5] {
     [
         Request::Init {
             abi_version: ABI_VERSION,
             settings: vec![0x92, 0xa5, b'c', b'l', b'o', b's', b'e', 20],
+            orders: None,
+        },
+        Request::Init {
+            abi_version: ABI_VERSION,
+            settings: Vec::new(),
+            orders: Some(Orders::Paper),
+        },
+        Request::Init {
+            abi_version: ABI_VERSION,
+            settings: Vec::new(),
+            orders: Some(Orders::Live),
         },
         Request::Update {
             now: Timestamp(-60_000),
@@ -62,6 +74,7 @@ fn responses() -> [Response; 4] {
             inputs: vec![Schema {
                 columns: vec![ColumnSpec::new("close", ColumnType::F64)],
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             }],
             outputs: vec![closes(&[]).schema(), closes(&[]).schema()],
         },
@@ -102,11 +115,14 @@ fn requests_and_responses_round_trip() {
 #[test]
 fn the_borrowing_encoders_match_the_requests() {
     let settings = [1, 2, 3];
-    let init = Request::Init {
-        abi_version: ABI_VERSION,
-        settings: settings.to_vec(),
-    };
-    assert_eq!(encode_init(&settings), init.encode());
+    for orders in [None, Some(Orders::Paper), Some(Orders::Live)] {
+        let init = Request::Init {
+            abi_version: ABI_VERSION,
+            settings: settings.to_vec(),
+            orders,
+        };
+        assert_eq!(encode_init(&settings, orders), init.encode(), "{orders:?}");
+    }
 
     let changes = [Change::Append(closes(&[5.0]))];
     let update = Request::Update {
@@ -136,12 +152,45 @@ fn the_borrowing_encoders_match_the_requests() {
 }
 
 #[test]
-fn the_layout_is_fixed() {
-    let init = Request::Init {
-        abi_version: 7,
-        settings: vec![0xab],
+fn the_init_layout_is_fixed() {
+    for (orders, encoded) in [
+        (None, 0xc0),
+        (Some(Orders::Paper), 0xc2),
+        (Some(Orders::Live), 0xc3),
+    ] {
+        let init = Request::Init {
+            abi_version: 7,
+            settings: vec![0xab],
+            orders,
+        };
+        assert_eq!(
+            init.encode().unwrap(),
+            [0x94, 0, 7, 0xc4, 1, 0xab, encoded],
+            "{orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_schemas_tags_follow_its_key() {
+    let tagged = Response::Ports {
+        inputs: Vec::new(),
+        outputs: vec![Schema {
+            columns: Vec::new(),
+            key: None,
+            tags: vec!["ab".into()],
+        }],
     };
-    assert_eq!(init.encode().unwrap(), [0x93, 0, 7, 0xc4, 1, 0xab]);
+    assert_eq!(
+        tagged.encode().unwrap(),
+        [
+            0x93, 0, 0x90, 0x91, 0x93, 0x90, 0xc0, 0x91, 0xa2, b'a', b'b'
+        ]
+    );
+}
+
+#[test]
+fn the_layout_is_fixed() {
     let rng = Rng::from_state([1, 2, 3, 0x80]).unwrap();
     let update = Request::Update {
         now: Timestamp(-1),
@@ -195,6 +244,7 @@ fn unknown_messages_are_refused() {
         &[0x92, 2, 0][..],      // tag 2
         &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],          // an init of 2 fields
+        &[0x93, 0, 9, 0xc4, 0], // an init of 3 fields, as before ABI version 9
     ] {
         assert!(
             matches!(
@@ -261,7 +311,7 @@ fn every_truncated_message_is_an_error() {
 
 #[test]
 fn versions_past_u32_are_refused() {
-    let bytes = [0x93, 0, 0xcf, 0, 0, 0, 1, 0, 0, 0, 0, 0xc4, 0];
+    let bytes = [0x94, 0, 0xcf, 0, 0, 0, 1, 0, 0, 0, 0, 0xc4, 0, 0xc0];
     assert_eq!(
         Request::decode(&bytes),
         Err(DecodeError::Malformed {

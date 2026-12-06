@@ -1077,8 +1077,12 @@ impl Graph {
         if let (Change::Reset(dataset), Some(declared)) =
             (change, wiring::output_schema(&self.ports, output))
         {
-            dataset
-                .schema()
+            // Tags belong to the port, and a dataset has none, so it's checked with the port's.
+            let produced = Schema {
+                tags: declared.tags.clone(),
+                ..dataset.schema()
+            };
+            produced
                 .satisfies(declared)
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }

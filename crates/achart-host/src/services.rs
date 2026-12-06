@@ -227,13 +227,18 @@ impl HostServices {
     /// [`ErrorKind::Failed`] until then.
     #[must_use]
     pub fn new(logs: Logs, grants: Grants) -> Self {
-        // Every permission reaches outside the graph, so a replay can't run a plugin that has
-        // one and expect the same answers.
-        let journaled = !grants.permissions().is_empty();
+        // Every permission but `orders` reaches outside the graph, so a replay can't run a
+        // plugin that has one and expect the same answers. A strategy's orders follow from its
+        // inputs, so a replay runs it again (ADR 0031).
+        let journaled = grants
+            .permissions()
+            .iter()
+            .any(|permission| !matches!(permission, Permission::Orders(_)));
+        let orders = grants.orders();
         Self {
             logs,
             grants,
-            link: NodeLink::new(journaled),
+            link: NodeLink::new(journaled, orders),
             storage: None,
             net: None,
             secrets: None,

@@ -1,5 +1,6 @@
 //! What a plugin's [`HostServices`](crate::HostServices) and its node share.
 
+use achart_abi::manifest::Orders;
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -22,22 +23,60 @@ use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnd
 /// the app wakes every node whose link [`has_results`](Self::has_results), and the node passes
 /// them on in its next Update (ADR 0021).
 ///
-/// A default link connects to no services: its node gets no results and isn't journaled.
+/// The app arms a live broker through it too: a node whose input needs
+/// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS) passes the orders on only while the link is
+/// armed (ADR 0031).
+///
+/// A default link connects to no services: its node gets no results, has no grant of orders
+/// and isn't journaled.
 #[derive(Clone, Debug, Default)]
 pub struct NodeLink {
     /// What the node lends the services while it updates (ADR 0016).
     read_licence: ReadLicence,
     results: Inbox,
-    /// Whether the plugin has any permission, which makes its node journaled.
+    /// Whether the plugin has a permission that reaches outside the graph, which makes its
+    /// node journaled.
     journaled: bool,
+    /// The orders the plugin was granted, which Init tells it (ADR 0031).
+    orders: Option<Orders>,
+    arming: Arming,
 }
 
 impl NodeLink {
-    pub(crate) fn new(journaled: bool) -> Self {
+    pub(crate) fn new(journaled: bool, orders: Option<Orders>) -> Self {
         Self {
             journaled,
+            orders,
             ..Self::default()
         }
+    }
+
+    /// Whether the node's live orders pass on, or `None` if it has no input that needs
+    /// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS). A new node starts disarmed.
+    #[must_use]
+    pub fn orders_gate(&self) -> Option<OrdersGate> {
+        self.arming.state()
+    }
+
+    /// Lets the node's live orders pass on, from the next order its gate sees. Call it once the
+    /// user has confirmed. Returns `false`, and arms nothing, if the node has no gate.
+    #[must_use = "arming fails on a node without a gate"]
+    pub fn arm(&self) -> bool {
+        self.arming.arm()
+    }
+
+    /// Stops the node's live orders until [`arm`](Self::arm). Does nothing to a node without a
+    /// gate.
+    pub fn disarm(&self) {
+        self.arming.disarm();
+    }
+
+    pub(crate) fn orders(&self) -> Option<Orders> {
+        self.orders
+    }
+
+    pub(crate) fn arming(&self) -> &Arming {
+        &self.arming
     }
 
     /// Whether results wait for the node's next update, so the app should wake it.
@@ -72,6 +111,49 @@ impl NodeLink {
 
     pub(crate) fn journaled(&self) -> bool {
         self.journaled
+    }
+}
+
+/// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::orders_gate`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrdersGate {
+    /// Orders that arrive are dropped. A new node starts here.
+    Disarmed,
+    /// Orders that arrive pass on, once each.
+    Armed,
+}
+
+/// The gate's state that a node and the app share, or `None` while the node has no gate.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Arming(Rc<Cell<Option<OrdersGate>>>);
+
+impl Arming {
+    /// Gives the node a gate, disarmed, or takes it away.
+    pub(crate) fn install(&self, gated: bool) {
+        self.0.set(gated.then_some(OrdersGate::Disarmed));
+    }
+
+    pub(crate) fn state(&self) -> Option<OrdersGate> {
+        self.0.get()
+    }
+
+    /// Arms the gate, and returns whether there is one.
+    pub(crate) fn arm(&self) -> bool {
+        let gated = self.0.get().is_some();
+        if gated {
+            self.0.set(Some(OrdersGate::Armed));
+        }
+        gated
+    }
+
+    pub(crate) fn armed(&self) -> bool {
+        self.0.get() == Some(OrdersGate::Armed)
+    }
+
+    pub(crate) fn disarm(&self) {
+        if self.0.get().is_some() {
+            self.0.set(Some(OrdersGate::Disarmed));
+        }
     }
 }
 

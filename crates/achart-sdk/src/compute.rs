@@ -55,7 +55,11 @@ impl ComputePlugin {
             Request::Init {
                 abi_version,
                 settings,
-            } => self.init(abi_version, &settings),
+                orders,
+            } => {
+                crate::host::set_granted_orders(orders);
+                self.init(abi_version, &settings)
+            }
             Request::Update {
                 now,
                 starting_over,
