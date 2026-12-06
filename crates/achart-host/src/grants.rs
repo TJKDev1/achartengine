@@ -60,6 +60,18 @@ impl Grants {
         narrow(needed, &self.permissions).as_ref() == Some(needed)
     }
 
+    /// The orders the plugin may send, or `None` without the `orders` permission.
+    #[must_use]
+    pub fn orders(&self) -> Option<Orders> {
+        self.permissions.iter().find_map(|permission| {
+            if let Permission::Orders(orders) = permission {
+                Some(*orders)
+            } else {
+                None
+            }
+        })
+    }
+
     /// The permissions granted, at most one of each kind, so the app can show them.
     #[must_use]
     pub fn permissions(&self) -> &[Permission] {

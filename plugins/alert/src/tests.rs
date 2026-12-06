@@ -82,6 +82,7 @@ fn alert_node(host: &TestHost, settings: &Settings) -> (Box<dyn Node>, NodeLink)
         [Schema {
             columns: Vec::new(),
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }],
         "any dataset keyed by time"
     );

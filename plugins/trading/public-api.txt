@@ -42,6 +42,7 @@ impl core::marker::Unpin for achart_trading::MaCross
 impl core::marker::UnsafeUnpin for achart_trading::MaCross
 impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::MaCross
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::MaCross
+pub const achart_trading::ORDERS_TAG: &str
 pub fn achart_trading::fills_schema() -> achart_core::schema::Schema
 pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::positions_schema() -> achart_core::schema::Schema

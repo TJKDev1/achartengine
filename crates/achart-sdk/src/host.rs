@@ -17,9 +17,11 @@
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
 //! calls that need I/O fail with [`ErrorKind::Failed`].
 
+use core::cell::Cell;
 use core::fmt;
 use core::marker::PhantomData;
 
+use achart_abi::manifest::Orders;
 use achart_abi::{CallValue, HostRequest, HostResponse};
 
 pub use achart_abi::{
@@ -48,6 +50,38 @@ pub fn log(level: LogLevel, message: &str) {
     };
     // The answer is Done or why the host refused the line, and a log line has no one to tell.
     let _answer = send(&request);
+}
+
+thread_local! {
+    /// What Init said the plugin was granted.
+    static GRANTED_ORDERS: Cell<Option<Orders>> = const { Cell::new(None) };
+}
+
+/// The orders the user granted this plugin, or `None` without the `orders` permission
+/// (ADR 0031).
+///
+/// The host says in Init, before the function that builds the node runs, so a strategy built
+/// only for live trading can refuse to start on paper:
+///
+/// ```
+/// use achart_sdk::Orders;
+/// use achart_sdk::host::orders;
+///
+/// fn check_live() -> Result<(), String> {
+///     match orders() {
+///         Some(Orders::Live) => Ok(()),
+///         Some(Orders::Paper) | None => Err("this strategy only trades live".into()),
+///     }
+/// }
+/// ```
+#[must_use]
+pub fn orders() -> Option<Orders> {
+    GRANTED_ORDERS.with(Cell::get)
+}
+
+/// Keeps what Init said the plugin was granted, for [`orders`].
+pub(crate) fn set_granted_orders(orders: Option<Orders>) {
+    GRANTED_ORDERS.with(|granted| granted.set(orders));
 }
 
 /// The result of a host call that needs I/O, which arrives with a later update.

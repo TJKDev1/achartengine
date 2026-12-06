@@ -12,6 +12,27 @@ pub use achart_host::SignatureEncoding
 pub use achart_host::SocketEvent
 pub use achart_host::SocketMessage
 pub use achart_host::manifest
+pub enum achart_host::ArmState
+pub achart_host::ArmState::Armed
+pub achart_host::ArmState::Disarmed
+impl core::clone::Clone for achart_host::ArmState
+pub fn achart_host::ArmState::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ArmState
+impl core::cmp::PartialEq for achart_host::ArmState
+pub fn achart_host::ArmState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::ArmState
+pub fn achart_host::ArmState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::ArmState
+impl core::marker::StructuralPartialEq for achart_host::ArmState
+impl core::marker::Forget for achart_host::ArmState
+impl core::marker::Freeze for achart_host::ArmState
+impl core::marker::Move for achart_host::ArmState
+impl core::marker::Send for achart_host::ArmState
+impl core::marker::Sync for achart_host::ArmState
+impl core::marker::Unpin for achart_host::ArmState
+impl core::marker::UnsafeUnpin for achart_host::ArmState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ArmState
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ArmState
 pub enum achart_host::PluginError
 pub achart_host::PluginError::Abi(alloc::string::String)
 pub achart_host::PluginError::DeadlineExceeded
@@ -301,6 +322,7 @@ pub struct achart_host::Grants
 impl achart_host::Grants
 pub fn achart_host::Grants::allows(&self, &achart_abi::manifest::Permission) -> bool
 pub fn achart_host::Grants::new(&achart_abi::manifest::Manifest, &[achart_abi::manifest::Permission]) -> Self
+pub fn achart_host::Grants::orders(&self) -> core::option::Option<achart_abi::manifest::Orders>
 pub fn achart_host::Grants::permissions(&self) -> &[achart_abi::manifest::Permission]
 impl core::clone::Clone for achart_host::Grants
 pub fn achart_host::Grants::clone(&self) -> Self
@@ -467,6 +489,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MemoryStorage
 impl core::panic::unwind_safe::UnwindSafe for achart_host::MemoryStorage
 pub struct achart_host::NodeLink
 impl achart_host::NodeLink
+pub fn achart_host::NodeLink::arm(&self) -> bool
+pub fn achart_host::NodeLink::arm_state(&self) -> core::option::Option<achart_host::ArmState>
+pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self

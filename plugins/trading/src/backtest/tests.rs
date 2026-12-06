@@ -1,8 +1,9 @@
 use super::BacktestBroker;
 use crate::test_support::{bars_from, orders_from, recompute, times, values};
-use crate::{fills_schema, positions_schema};
+use crate::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 use achart_core::{
-    Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Precision, Unit,
+    Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Precision, Recompute, Schema,
+    SchemaMismatch, Unit,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -260,4 +261,28 @@ fn the_pnl_allows_only_what_every_column_it_reads_allows() {
             "a licence on the {column}"
         );
     }
+}
+
+#[test]
+fn only_an_output_tagged_orders_feeds_the_orders_input() {
+    assert_eq!(ORDERS_TAG, achart_abi::tags::ORDERS, "the host's tag");
+    let [_, orders_input] = &BacktestBroker::new().inputs()[..] else {
+        panic!("two inputs");
+    };
+    assert_eq!(
+        orders_schema().satisfies(orders_input),
+        Ok(()),
+        "a strategy's orders"
+    );
+    let untagged = Schema {
+        tags: Vec::new(),
+        ..orders_schema()
+    };
+    assert_eq!(
+        untagged.satisfies(orders_input),
+        Err(SchemaMismatch::MissingTag {
+            tag: ORDERS_TAG.into()
+        }),
+        "a `quantity` column without the tag"
+    );
 }

@@ -142,7 +142,7 @@ A plugin exports one or more **roles**. Each role is a versioned message interfa
 | `shell` | Arranges panels and charts into a whole UI | "Scalper layout" |
 | `service` | An API other plugins call over the bus | Symbol search, calendar |
 
-A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading`, and a strategy doesn't see its fills yet, because the graph has no cycles ([ADR 0027](adr/0027-orders-as-datasets.md)).
+A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading`, and a strategy doesn't see its fills yet, because the graph has no cycles ([ADR 0027](adr/0027-orders-as-datasets.md)). The orders port is tagged `orders`, and a live broker's input also needs `orders-live` ([ADR 0031](adr/0031-order-ports-and-arming.md)).
 
 So far plugins export `compute` and `sink`. A sink speaks the compute messages, and the host refuses one that declares outputs ([ADR 0029](adr/0029-bus-and-sinks.md)).
 
@@ -153,7 +153,7 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 - caches outputs,
 - sends only the changes downstream.
 
-An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`. Output schemas are fixed when a node is added and don't depend on its inputs, so a transform that passes extra columns through, such as Heikin-Ashi, can't describe its output yet (#70).
+An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. A port may also have tags, strings the core gives no meaning: an input that lists a tag takes only an output that has it, so a broker's orders input refuses an output that merely has a `quantity` column ([ADR 0031](adr/0031-order-ports-and-arming.md)). The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`. Output schemas are fixed when a node is added and don't depend on its inputs, so a transform that passes extra columns through, such as Heikin-Ashi, can't describe its output yet (#70).
 
 Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are.
 
@@ -215,7 +215,7 @@ Plugins declare these in their manifest ([ADR 0012](adr/0012-plugin-manifest.md)
 - `net: [hosts]`: outbound network to the listed hosts only: HTTP requests and server-sent events over HTTPS and WebSocket connections over WSS, or plain HTTP and WS to localhost. A host on a port other than the scheme's default is listed as `host:port` ([ADR 0022](adr/0022-http-host-calls.md), [ADR 0024](adr/0024-websocket-connections.md), [ADR 0025](adr/0025-server-sent-events.md)).
 - `storage`: a private key-value store and file area.
 - `secrets: [names]`: the host **signs or authenticates requests on the plugin's behalf**. Plugins never see raw keys. A call names a secret and where its value or an HMAC signature goes: a header, a query parameter, or a marker in the body or a WebSocket message. The user enters each secret once, as a token or a signing key, for the hosts it may go to, and any plugin granted its name may use it ([ADR 0026](adr/0026-secrets.md)).
-- `orders: paper | live`: can send orders to a broker node, over a wire ([ADR 0027](adr/0027-orders-as-datasets.md)). The host doesn't check this grant yet (#166). `live` asks for an extra confirmation. A user may grant paper to a plugin that asks for live, and then each order's result says it ran on paper and the app labels the plugin "paper only" ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
+- `orders: paper | live`: can send orders to a broker node, over a wire ([ADR 0027](adr/0027-orders-as-datasets.md)). The host gives a plugin's output the `orders` tag only with this grant, and `orders-live` only with `live`, so a paper strategy can't be wired into a live broker. A broker granted `net` is treated as live, whatever it declares. Init tells the plugin its grant. A live broker's orders pass through a gate that drops them until the user arms it, and a new node or a reset of its orders input disarms it ([ADR 0031](adr/0031-order-ports-and-arming.md)). A user may grant paper to a plugin that asks for live, and then the app labels the plugin "paper only" ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 - `read-graph`: can observe other nodes' outputs beyond its wired inputs.
 - `bus: {publish: [topics], subscribe: [topics]}`: can publish on and subscribe to these topics of the bus (§6.4, [ADR 0029](adr/0029-bus-and-sinks.md)).
 - `user-hosts`: outbound network, as `net`, to the hosts the user names when they approve the plugin, such as a webhook sink's server ([ADR 0029](adr/0029-bus-and-sinks.md)).

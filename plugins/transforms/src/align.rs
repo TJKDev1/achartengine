@@ -159,10 +159,12 @@ impl Node for Align {
             Schema {
                 columns: Vec::new(),
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             },
             Schema {
                 columns: self.columns.clone(),
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             },
         ]
     }
@@ -173,6 +175,7 @@ impl Node for Align {
         vec![Schema {
             columns,
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

@@ -37,6 +37,7 @@ impl Node for Listener {
                 ColumnSpec::new("last_bytes", ColumnType::I64),
             ],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

@@ -25,7 +25,7 @@ mod schemas;
 
 pub use backtest::BacktestBroker;
 pub use ma_cross::MaCross;
-pub use schemas::{fills_schema, orders_schema, positions_schema};
+pub use schemas::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 
 #[cfg(test)]
 mod backtest_graph_tests;

@@ -137,6 +137,7 @@ fn each_input_needs_its_column_and_a_time_key() {
     let untimed = Schema {
         columns: vec![ColumnSpec::new("fast", ColumnType::F64)],
         key: None,
+        tags: Vec::new(),
     };
     assert!(untimed.satisfies(&fast_input).is_err(), "no time key");
 }
@@ -148,7 +149,7 @@ fn no_crossings_give_an_empty_orders_dataset() {
         &line("slow", &at_each_time(&[2.0, 2.0])),
     );
     assert_eq!(orders.row_count(), 0);
-    assert_eq!(orders.schema(), orders_schema(), "even with no rows");
+    assert_eq!(orders.schema(), untagged_orders(), "even with no rows");
 }
 
 #[test]
@@ -156,5 +157,13 @@ fn the_orders_are_of_the_orders_schema() {
     let fast = at_each_time(&[1.0, 4.0]);
     let slow = at_each_time(&[3.0, 3.0]);
     let orders = run(&line("fast", &fast), &line("slow", &slow));
-    assert_eq!(orders.schema(), orders_schema());
+    assert_eq!(orders.schema(), untagged_orders());
+}
+
+/// The orders schema without its tag, which belongs to the port and not to a dataset.
+fn untagged_orders() -> Schema {
+    Schema {
+        tags: Vec::new(),
+        ..orders_schema()
+    }
 }

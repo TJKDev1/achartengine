@@ -1,4 +1,4 @@
-use achart_abi::manifest::{Manifest, Permission, Role};
+use achart_abi::manifest::{Manifest, Orders, Permission, Role};
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse};
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -365,15 +365,43 @@ fn nodes_of_one_plugin_share_its_store() {
 }
 
 #[test]
-fn a_plugin_with_any_permission_is_journaled() {
+fn a_plugin_with_any_permission_but_orders_is_journaled() {
     let cases = [
         (Vec::new(), false),
         (vec![Permission::Storage], true),
         (vec![Permission::Notify], true),
+        (vec![Permission::Orders(Orders::Live)], false),
+        (
+            vec![Permission::Orders(Orders::Paper), Permission::Notify],
+            true,
+        ),
     ];
     for (permissions, journaled) in cases {
         let services = HostServices::new(Logs::new(), grants(&permissions));
         assert_eq!(services.link().journaled(), journaled, "{permissions:?}");
+    }
+}
+
+#[test]
+fn the_link_carries_the_granted_orders() {
+    for orders in [None, Some(Orders::Paper), Some(Orders::Live)] {
+        let permissions: Vec<Permission> = orders.map(Permission::Orders).into_iter().collect();
+        let services = HostServices::new(Logs::new(), grants(&permissions));
+        assert_eq!(services.grants().orders(), orders, "the grants");
+        assert_eq!(services.link().granted_orders(), orders, "the link");
+    }
+}
+
+#[test]
+fn the_link_says_whether_the_plugin_reaches_the_network() {
+    let cases = [
+        (Vec::new(), false),
+        (vec![Permission::Storage], false),
+        (vec![Permission::Net(vec!["api.example.com".into()])], true),
+    ];
+    for (permissions, networked) in cases {
+        let services = HostServices::new(Logs::new(), grants(&permissions));
+        assert_eq!(services.link().networked(), networked, "{permissions:?}");
     }
 }
 

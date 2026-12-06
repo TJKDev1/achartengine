@@ -118,6 +118,7 @@ fn line_schema(name: &str) -> Schema {
     Schema {
         columns: vec![ColumnSpec::new(name, ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 

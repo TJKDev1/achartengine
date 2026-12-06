@@ -2,6 +2,7 @@
 
 use core::fmt;
 
+use achart_abi::manifest::Orders;
 use achart_abi::{ABI_VERSION, Request, Response, Settings};
 use achart_core::{Change, Context, Dataset, Input, Node, Rng, Timestamp};
 
@@ -55,7 +56,8 @@ impl ComputePlugin {
             Request::Init {
                 abi_version,
                 settings,
-            } => self.init(abi_version, &settings),
+                orders,
+            } => self.init(abi_version, &settings, orders),
             Request::Update {
                 now,
                 starting_over,
@@ -70,13 +72,20 @@ impl ComputePlugin {
         }
     }
 
-    /// Handles Init: builds the node and answers with its ports.
-    fn init(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
+    /// Handles Init: builds the node and answers with its ports. The node's constructor can
+    /// read `orders`, the plugin's grant, from [`host::orders`](crate::host::orders).
+    fn init(
+        &mut self,
+        abi_version: u32,
+        settings: &[u8],
+        orders: Option<Orders>,
+    ) -> Result<Response, String> {
         if abi_version != ABI_VERSION {
             return Err(format!(
                 "built for ABI version {ABI_VERSION}, but the host speaks {abi_version}"
             ));
         }
+        crate::host::set_granted_orders(orders);
         let settings = Settings::decode(settings)
             .map_err(|error| format!("couldn't decode the settings: {error}"))?;
         let node = (self.make)(&settings)?;

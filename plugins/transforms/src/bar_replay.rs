@@ -52,6 +52,7 @@ impl BarReplay {
         Schema {
             columns: self.columns.clone(),
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }
     }
 }

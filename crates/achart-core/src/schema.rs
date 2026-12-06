@@ -21,18 +21,28 @@ pub struct Schema {
     /// The key is matched by type alone, so an input that needs a time key accepts one called
     /// `t` or `time`. An input lists the key column in `columns` only if it needs that name.
     pub key: Option<ColumnType>,
+    /// What the port is, beyond its columns: on an output what it carries, on an input what it
+    /// needs. An output satisfies an input only if it has every tag the input lists.
+    ///
+    /// The core gives tags no meaning. The host gives a plugin's ports the tags its grants
+    /// allow, such as `orders` for a strategy's orders, so an output with the right columns
+    /// but without the grant can't feed a broker (ADR 0031).
+    pub tags: Vec<String>,
 }
 
 impl Schema {
     /// Checks that a dataset with this schema has everything `required` asks for.
     ///
-    /// Extra columns are fine. If `required` has no key, any key or none is fine.
+    /// Extra columns and tags are fine. If `required` has no key, any key or none is fine.
     ///
     /// # Errors
     ///
-    /// The key is checked first, then the required columns in order. The first failure is
-    /// returned.
+    /// The tags are checked first, then the key, then the required columns in order. The first
+    /// failure is returned.
     pub fn satisfies(&self, required: &Self) -> Result<(), SchemaMismatch> {
+        if let Some(tag) = required.tags.iter().find(|tag| !self.tags.contains(tag)) {
+            return Err(SchemaMismatch::MissingTag { tag: tag.clone() });
+        }
         if let Some(expected) = required.key {
             match self.key {
                 None => return Err(SchemaMismatch::MissingKey { expected }),
@@ -89,6 +99,11 @@ impl ColumnSpec {
 /// Why a schema doesn't satisfy another, from [`Schema::satisfies`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SchemaMismatch {
+    /// A required tag is missing, so the output isn't the kind of port the input takes.
+    MissingTag {
+        /// The tag the input needs.
+        tag: String,
+    },
     /// A key is required, but there is none.
     MissingKey {
         /// The required key type.
@@ -120,6 +135,7 @@ pub enum SchemaMismatch {
 impl fmt::Display for SchemaMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingTag { tag } => write!(f, "isn't tagged `{tag}`, which is needed"),
             Self::MissingKey { expected } => {
                 write!(f, "has no key, but a {expected:?} key is needed")
             }
@@ -157,6 +173,7 @@ mod tests {
                 ColumnSpec::new("volume", ColumnType::I64),
             ],
             key: Some(ColumnType::Timestamp),
+            tags: vec![],
         }
     }
 
@@ -164,6 +181,7 @@ mod tests {
         Schema {
             columns: vec![ColumnSpec::new(column, column_type)],
             key,
+            tags: vec![],
         }
     }
 
@@ -181,6 +199,7 @@ mod tests {
                 ColumnSpec::new("close", ColumnType::F64),
             ],
             key: Some(ColumnType::Timestamp),
+            tags: vec![],
         };
         let close = needs("close", ColumnType::F64, Some(ColumnType::Timestamp));
         assert_eq!(renamed.satisfies(&close), Ok(()), "key called `time`");
@@ -245,6 +264,58 @@ mod tests {
         }
     }
 
+    fn tagged(schema: Schema, tags: &[&str]) -> Schema {
+        Schema {
+            tags: tags.iter().map(|&tag| tag.to_owned()).collect(),
+            ..schema
+        }
+    }
+
+    #[test]
+    fn an_output_needs_every_tag_the_input_needs() {
+        let orders = needs("quantity", ColumnType::F64, Some(ColumnType::Timestamp));
+        let live = tagged(orders.clone(), &["orders", "orders-live"]);
+        let cases = [
+            (&[][..], Some("orders")),
+            (&["orders"], Some("orders-live")),
+            (&["orders-live"], Some("orders")),
+            (&["orders", "orders-live"], None),
+            (&["other", "orders-live", "orders"], None),
+        ];
+        for (tags, missing) in cases {
+            let expected = missing.map_or(Ok(()), |tag| {
+                Err(SchemaMismatch::MissingTag {
+                    tag: tag.to_owned(),
+                })
+            });
+            assert_eq!(
+                tagged(orders.clone(), tags).satisfies(&live),
+                expected,
+                "an output tagged {tags:?}"
+            );
+        }
+        assert_eq!(
+            tagged(orders.clone(), &["orders"]).satisfies(&orders),
+            Ok(()),
+            "an input without tags takes a tagged output"
+        );
+    }
+
+    #[test]
+    fn the_tags_are_checked_before_the_key() {
+        let required = tagged(
+            needs("high", ColumnType::F64, Some(ColumnType::I64)),
+            &["orders"],
+        );
+        assert!(
+            matches!(
+                bars().satisfies(&required),
+                Err(SchemaMismatch::MissingTag { .. })
+            ),
+            "a missing tag, a wrong key and a missing column: the tag is reported"
+        );
+    }
+
     #[test]
     fn the_key_is_checked_before_the_columns() {
         let required = needs("high", ColumnType::F64, Some(ColumnType::I64));
@@ -260,6 +331,12 @@ mod tests {
     #[test]
     fn error_messages() {
         let cases = [
+            (
+                SchemaMismatch::MissingTag {
+                    tag: "orders".to_owned(),
+                },
+                "isn't tagged `orders`, which is needed",
+            ),
             (
                 SchemaMismatch::MissingKey {
                     expected: ColumnType::Timestamp,

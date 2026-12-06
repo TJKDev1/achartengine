@@ -10,13 +10,14 @@ use alloc::vec::Vec;
 use crate::datasets::{
     F64Column, f64_column, keyed_by_time, optional_f64, time_key, wrong_input_count,
 };
-use crate::schemas::{fills_schema, positions_schema};
+use crate::schemas::{ORDERS_TAG, fills_schema, positions_schema};
 
 /// Fills each market order at the open of the first bar after it, and tracks the position and
 /// the profit or loss bar by bar.
 ///
 /// Input 0 is bars keyed by time with `open` and `close` columns, and input 1 is orders of
-/// [`orders_schema`](crate::orders_schema). Output 0 is fills of [`fills_schema`], every one with `live` false, and
+/// [`orders_schema`](crate::orders_schema), which only an output tagged
+/// [`ORDERS_TAG`](crate::ORDERS_TAG) can feed. Output 0 is fills of [`fills_schema`], every one with `live` false, and
 /// output 1 is a row of [`positions_schema`] for each bar.
 ///
 /// An order fills at the first bar whose time is after the order's, so a strategy that decided
@@ -55,10 +56,12 @@ impl Recompute for BacktestBroker {
                 ColumnSpec::new("close", ColumnType::F64),
             ],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         };
         let orders = Schema {
             columns: vec![ColumnSpec::new("quantity", ColumnType::F64)],
             key: Some(ColumnType::Timestamp),
+            tags: vec![ORDERS_TAG.into()],
         };
         vec![bars, orders]
     }

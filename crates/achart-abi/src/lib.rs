@@ -19,7 +19,8 @@
 //! through its `achart::host_call` import, and the host answers with a [`HostResponse`]
 //! (ADR 0014).
 //!
-//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029).
+//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029), and the
+//! [`tags`] module the port tags the host knows (ADR 0031).
 //!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes.
@@ -33,7 +34,8 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
-//! | Init request | `[0, abi_version, settings: bin]` |
+//! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
+//! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
@@ -45,7 +47,7 @@
 //! | Append | `[1, dataset]` |
 //! | Update last | `[2, dataset]` |
 //! | Revise | `[3, start, end, dataset]` |
-//! | Schema | `[columns: [[name, type], ...], key: type or nil]` |
+//! | Schema | `[columns: [[name, type], ...], key: type or nil, tags: [str, ...]]` |
 //! | Dataset | `[columns: [[name, type, values, validity, meta], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
 //! | Column metadata | nil for the default, or `[precision, unit, licence]` |
@@ -109,6 +111,7 @@ pub mod manifest;
 mod message;
 mod read;
 mod settings;
+pub mod tags;
 mod write;
 
 pub use host_call::{

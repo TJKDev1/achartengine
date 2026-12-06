@@ -442,6 +442,8 @@ pub achart_core::SchemaMismatch::MissingColumn
 pub achart_core::SchemaMismatch::MissingColumn::column: alloc::string::String
 pub achart_core::SchemaMismatch::MissingKey
 pub achart_core::SchemaMismatch::MissingKey::expected: achart_core::ColumnType
+pub achart_core::SchemaMismatch::MissingTag
+pub achart_core::SchemaMismatch::MissingTag::tag: alloc::string::String
 impl core::clone::Clone for achart_core::SchemaMismatch
 pub fn achart_core::SchemaMismatch::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SchemaMismatch
@@ -958,6 +960,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
 pub struct achart_core::Schema
 pub achart_core::Schema::columns: alloc::vec::Vec<achart_core::ColumnSpec>
 pub achart_core::Schema::key: core::option::Option<achart_core::ColumnType>
+pub achart_core::Schema::tags: alloc::vec::Vec<alloc::string::String>
 impl achart_core::Schema
 pub fn achart_core::Schema::satisfies(&self, &Self) -> core::result::Result<(), achart_core::SchemaMismatch>
 impl core::clone::Clone for achart_core::Schema

@@ -60,6 +60,7 @@ impl Node for Counter {
         vec![Schema {
             columns: vec![ColumnSpec::new("count", ColumnType::I64)],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
 

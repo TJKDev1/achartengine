@@ -18,6 +18,8 @@ workspace = true
 achart-core = { path = "../../crates/achart-core", version = "0.0.0" }
 
 [dev-dependencies]
+# A test checks that `ORDERS_TAG` is the tag the host gives a plugin's orders (ADR 0031).
+achart-abi = { path = "../../crates/achart-abi", version = "0.0.0" }
 # The T8 test runs the strategy and broker on a random walk and two SMAs, and the T12 test
 # replays CSV bars through the nodes of T1 to T8.
 achart-indicators = { path = "../indicators", version = "0.0.0" }

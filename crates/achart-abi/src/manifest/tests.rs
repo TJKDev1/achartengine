@@ -93,11 +93,11 @@ fn paper_orders_survive_a_round_trip() {
 #[test]
 fn the_layout_matches_adr_0012() {
     assert_eq!(
-        ABI_VERSION, 8,
-        "the expected bytes start with ABI version 8"
+        ABI_VERSION, 9,
+        "the expected bytes start with ABI version 9"
     );
-    // An array of 5, then ABI version 8
-    let mut expected = vec![0x95, 8];
+    // An array of 5, then ABI version 9
+    let mut expected = vec![0x95, 9];
     // A str of 10 bytes, the id
     expected.push(0xaa);
     expected.extend_from_slice(b"achart.sma");
@@ -259,12 +259,12 @@ fn ids_are_short_lowercase_ascii() {
 
 #[test]
 fn decode_refuses_another_abi_version_before_reading_the_rest() {
-    // [6, then fields that ABI version 8 wouldn't accept]
+    // [6, then fields that ABI version 9 wouldn't accept]
     let bytes = [0x95, 6, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(6)));
-    // [9, then six fields where version 8 has four: an array of 7, not 5]
-    let bytes = [0x97, 9, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
-    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(9)));
+    // [10, then six fields where version 9 has four: an array of 7, not 5]
+    let bytes = [0x97, 10, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
+    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(10)));
 }
 
 /// The SMA's manifest with `roles` and `permissions` replaced by raw MessagePack.
@@ -347,7 +347,7 @@ fn decode_refuses_a_bad_id_or_version() {
 
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
-    assert_eq!(malformed_at(&[0x94, 8]), 0, "an array of 4");
+    assert_eq!(malformed_at(&[0x94, 9]), 0, "an array of 4");
     let mut six_fields = encode(&SMA);
     six_fields[0] = 0x96;
     six_fields.push(0xc0);
@@ -432,7 +432,7 @@ fn a_writer_too_short_for_its_message_still_counts_every_byte() {
 fn errors_say_what_went_wrong() {
     assert_eq!(
         ManifestError::AbiVersion(2).to_string(),
-        "the plugin was built for ABI version 2, but the host speaks 8"
+        "the plugin was built for ABI version 2, but the host speaks 9"
     );
     assert_eq!(
         ManifestError::Decode(DecodeError::TrailingBytes { at: 5 }).to_string(),

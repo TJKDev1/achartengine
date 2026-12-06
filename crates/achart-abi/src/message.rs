@@ -6,13 +6,14 @@ use alloc::vec::Vec;
 
 use crate::data::{read_port_changes, read_schema, write_port_changes, write_schema};
 use crate::host_call::{CallResult, read_results, write_results};
+use crate::manifest::Orders;
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 8;
+pub const ABI_VERSION: u32 = 9;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -32,6 +33,9 @@ pub enum Request {
         abi_version: u32,
         /// The node's settings, in the encoding the plugin chose (ADR 0008).
         settings: Vec<u8>,
+        /// The orders the plugin was granted, or `None` without the `orders` permission, so a
+        /// plugin built only for live trading can refuse paper (ADR 0031).
+        orders: Option<Orders>,
     },
     /// Asks the node to update, as [`Node::update`](achart_core::Node::update) does.
     Update {
@@ -62,7 +66,8 @@ impl Request {
             Self::Init {
                 abi_version,
                 settings,
-            } => encode_init_with(*abi_version, settings),
+                orders,
+            } => encode_init_with(*abi_version, settings, *orders),
             Self::Update {
                 now,
                 starting_over,
@@ -83,9 +88,10 @@ impl Request {
         let fields = reader.array("a request: an array")?;
         let tag = reader.uint("a request's tag: 0 or 1")?;
         let request = match (tag, fields) {
-            (INIT, 3) => Self::Init {
+            (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
                 settings: reader.bin("settings: a bin")?.to_vec(),
+                orders: read_granted_orders(&mut reader)?,
             },
             (UPDATE, 6) => Self::Update {
                 now: Timestamp(reader.int("a time: an integer")?),
@@ -107,23 +113,41 @@ impl Request {
 }
 
 /// Encodes an Init request with the current [`ABI_VERSION`], without copying the settings into a
-/// [`Request`] first.
+/// [`Request`] first. `orders` is what the plugin was granted, if anything.
 ///
 /// # Errors
 ///
 /// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
-pub fn encode_init(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
-    encode_init_with(ABI_VERSION, settings)
+pub fn encode_init(settings: &[u8], orders: Option<Orders>) -> Result<Vec<u8>, TooLarge> {
+    encode_init_with(ABI_VERSION, settings, orders)
 }
 
-fn encode_init_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+fn encode_init_with(
+    abi_version: u32,
+    settings: &[u8],
+    orders: Option<Orders>,
+) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
-    writer.array(3);
+    writer.array(4);
     writer.uint(INIT);
     writer.uint(abi_version.into());
     writer.bin_len(settings.len());
     writer.raw(settings);
+    match orders {
+        Some(orders) => writer.bool(matches!(orders, Orders::Live)),
+        None => writer.nil(),
+    }
     writer.finish()
+}
+
+/// Init's granted orders: nil without the permission, or whether they're live, the bool the
+/// manifest writes for `orders` too.
+fn read_granted_orders(reader: &mut Reader<'_>) -> Result<Option<Orders>, DecodeError> {
+    if reader.nil() {
+        return Ok(None);
+    }
+    let live = reader.bool("the granted orders: nil or a bool")?;
+    Ok(Some(if live { Orders::Live } else { Orders::Paper }))
 }
 
 /// Encodes an Update request from the changes the graph holds, without copying them into a

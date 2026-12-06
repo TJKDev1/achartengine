@@ -62,7 +62,7 @@ fn changes(change: Change) -> Response {
 #[test]
 fn init_answers_with_the_emas_ports() {
     let mut plugin = ComputePlugin::new(ema);
-    let request = encode_init(&settings(3, "high")).unwrap();
+    let request = encode_init(&settings(3, "high"), None).unwrap();
     let Response::Ports { inputs, outputs } = answer(&mut plugin, &request) else {
         panic!("Init gets ports");
     };
@@ -92,7 +92,7 @@ fn init_refuses_bad_settings() {
     ];
     for (case, settings, message) in cases {
         let mut plugin = ComputePlugin::new(ema);
-        let request = encode_init(&settings).unwrap();
+        let request = encode_init(&settings, None).unwrap();
         assert_eq!(
             answer(&mut plugin, &request),
             Response::Error(message.into()),
@@ -105,7 +105,10 @@ fn init_refuses_bad_settings() {
 fn a_new_bar_costs_one_value() {
     let mut plugin = ComputePlugin::new(ema);
     // Period 3 gives alpha = 0.5, which keeps the values exact.
-    answer(&mut plugin, &encode_init(&settings(3, "close")).unwrap());
+    answer(
+        &mut plugin,
+        &encode_init(&settings(3, "close"), None).unwrap(),
+    );
     let reset = [Change::Reset(bars(1, &[2.0, 4.0]))];
     assert_eq!(
         update(&mut plugin, true, &reset),

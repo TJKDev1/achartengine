@@ -38,6 +38,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     let init = Request::Init {
         abi_version: achart_abi::ABI_VERSION,
         settings: sma_settings().encode()?,
+        orders: Some(Orders::Live),
     };
     let update = Request::Update {
         now: Timestamp(-60_000),
@@ -83,6 +84,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         inputs: vec![Schema {
             columns: vec![ColumnSpec::new("close", ColumnType::F64)],
             key: Some(ColumnType::Timestamp),
+            tags: vec!["orders".into(), "orders-live".into()],
         }],
         outputs: vec![every_type()?.schema()],
     };

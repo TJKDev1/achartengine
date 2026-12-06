@@ -24,6 +24,7 @@ pub(super) fn bars_schema() -> Schema {
             ColumnSpec::new("close", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -141,6 +142,7 @@ impl Node for Jitter {
         vec![Schema {
             columns: vec![ColumnSpec::new("close", ColumnType::F64)],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
     fn outputs(&self) -> Vec<Schema> {
