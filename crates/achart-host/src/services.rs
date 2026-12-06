@@ -235,10 +235,15 @@ impl HostServices {
             .iter()
             .any(|permission| !matches!(permission, Permission::Orders(_)));
         let orders = grants.orders();
+        // `user-hosts` is granted as `net`, so this covers it too.
+        let networked = grants
+            .permissions()
+            .iter()
+            .any(|permission| matches!(permission, Permission::Net(_)));
         Self {
             logs,
             grants,
-            link: NodeLink::new(journaled, orders),
+            link: NodeLink::new(journaled, orders, networked),
             storage: None,
             net: None,
             secrets: None,

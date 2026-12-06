@@ -41,14 +41,17 @@ pub struct NodeLink {
     journaled: bool,
     /// The orders the plugin was granted, which Init tells it (ADR 0031).
     orders: Option<Orders>,
+    /// Whether the plugin was granted network access, which makes an orders input live.
+    networked: bool,
     arming: Arming,
 }
 
 impl NodeLink {
-    pub(crate) fn new(journaled: bool, orders: Option<Orders>) -> Self {
+    pub(crate) fn new(journaled: bool, orders: Option<Orders>, networked: bool) -> Self {
         Self {
             journaled,
             orders,
+            networked,
             ..Self::default()
         }
     }
@@ -75,6 +78,10 @@ impl NodeLink {
 
     pub(crate) fn granted_orders(&self) -> Option<Orders> {
         self.orders
+    }
+
+    pub(crate) fn networked(&self) -> bool {
+        self.networked
     }
 
     pub(crate) fn arming(&self) -> &Arming {

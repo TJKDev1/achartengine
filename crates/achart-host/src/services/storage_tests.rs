@@ -393,6 +393,19 @@ fn the_link_carries_the_granted_orders() {
 }
 
 #[test]
+fn the_link_says_whether_the_plugin_reaches_the_network() {
+    let cases = [
+        (Vec::new(), false),
+        (vec![Permission::Storage], false),
+        (vec![Permission::Net(vec!["api.example.com".into()])], true),
+    ];
+    for (permissions, networked) in cases {
+        let services = HostServices::new(Logs::new(), grants(&permissions));
+        assert_eq!(services.link().networked(), networked, "{permissions:?}");
+    }
+}
+
+#[test]
 fn the_services_show_the_plugin_they_store_for() {
     let services = HostServices::new(Logs::new(), Grants::default()).with_storage(PLUGIN, memory());
     let shown = alloc::format!("{services:?}");

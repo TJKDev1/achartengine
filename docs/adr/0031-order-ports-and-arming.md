@@ -108,11 +108,12 @@ a broker plugin yet, because no broker plugin trades for real.
 
 Every `Schema` literal gains `tags`, and every plugin is built for ABI version 9.
 
-A live broker that doesn't declare `orders-live` on its input gets no gate, and a paper strategy
-can feed it. The host can't tell from outside that a plugin trades for real, and a broker
-plugin holds the user's exchange key through `secrets`, so the user already trusts it with
-their account when they approve it. The app should show `orders-live` on the approval screen of
-a plugin with `secrets` and an orders input, and warn when a broker lacks it.
+The host can't tell from outside that a broker trades for real, so it doesn't wait for the
+broker to say so. A plugin granted `net` may reach an exchange, so an input of its that needs
+`orders` needs `orders-live` too, whatever it declares, and gets a gate. A paper broker that
+talks to an exchange's test network is treated as live: the user arms it, and only a strategy
+granted live can feed it. A broker without `net` can't reach an exchange, and keeps the tags it
+declares.
 
 Strategies still can't see their fills (#177). Limit orders, which the gate's "pass once" rule
 would have to cover for cancels, come with #177 as well.

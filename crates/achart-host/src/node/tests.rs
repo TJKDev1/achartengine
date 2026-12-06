@@ -385,7 +385,7 @@ fn an_update_carries_the_results_that_arrived_once() {
 fn the_link_says_whether_the_node_is_journaled() {
     let node = node_answering(&[ports()]).unwrap();
     assert!(!node.journaled(), "a node with a default link isn't");
-    let node = node_linked(&[ports()], FUEL, NodeLink::new(true, None)).unwrap();
+    let node = node_linked(&[ports()], FUEL, NodeLink::new(true, None, false)).unwrap();
     assert!(node.journaled(), "a node whose link says so is");
 }
 
@@ -436,7 +436,7 @@ fn orders(times: &[i64]) -> Dataset {
 #[test]
 fn init_tells_the_plugin_its_granted_orders() {
     for orders in [None, Some(Orders::Paper), Some(Orders::Live)] {
-        let node = node_linked(&[ports()], FUEL, NodeLink::new(false, orders)).unwrap();
+        let node = node_linked(&[ports()], FUEL, NodeLink::new(false, orders, false)).unwrap();
         let [Request::Init { orders: told, .. }] = &requests(&node)[..] else {
             panic!("one Init");
         };
@@ -457,7 +457,7 @@ fn output_tags_need_the_grant() {
             inputs: Vec::new(),
             outputs: vec![tagged(schema("quantity"), &both)],
         };
-        let node = node_linked(&[declared], FUEL, NodeLink::new(false, orders)).unwrap();
+        let node = node_linked(&[declared], FUEL, NodeLink::new(false, orders, false)).unwrap();
         assert_eq!(
             node.outputs(),
             [tagged(schema("quantity"), kept)],
@@ -486,7 +486,7 @@ fn a_tag_the_host_doesnt_know_fails_the_node() {
         ),
     ];
     for (declared, message) in cases {
-        let link = NodeLink::new(false, Some(Orders::Live));
+        let link = NodeLink::new(false, Some(Orders::Live), false);
         assert_eq!(
             node_linked(&[declared], FUEL, link).unwrap_err(),
             error(message)
@@ -588,4 +588,32 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
         ],
         "the history and the order before arming stay back"
     );
+}
+
+#[test]
+fn a_networked_plugins_orders_input_is_live_and_gated() {
+    let cases: [(&[&str], bool, &[&str]); 4] = [
+        (&[ORDERS], true, &[ORDERS, LIVE_ORDERS]),
+        (&[ORDERS], false, &[ORDERS]),
+        (&[ORDERS, LIVE_ORDERS], true, &[ORDERS, LIVE_ORDERS]),
+        (&[], true, &[]),
+    ];
+    for (declared, networked, needed) in cases {
+        let link = NodeLink::new(true, None, networked);
+        let ports = Response::Ports {
+            inputs: vec![orders_input(declared)],
+            outputs: Vec::new(),
+        };
+        let node = node_linked(&[ports], FUEL, link.clone()).unwrap();
+        assert_eq!(
+            node.inputs(),
+            [orders_input(needed)],
+            "{declared:?}, networked {networked}"
+        );
+        assert_eq!(
+            link.arm_state().is_some(),
+            needed.contains(&LIVE_ORDERS),
+            "{declared:?}, networked {networked}: gated"
+        );
+    }
 }

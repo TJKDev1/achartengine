@@ -94,8 +94,11 @@ impl<P: Plugin> PluginNode<P> {
                     ),
                 })
             }
-            Response::Ports { inputs, outputs } => {
-                let gates = gates_for(&inputs)?;
+            Response::Ports {
+                mut inputs,
+                outputs,
+            } => {
+                let gates = gates_for(&mut inputs, link.networked())?;
                 let outputs = granted_outputs(outputs, link.granted_orders())?;
                 // Only once the ports are valid, so a failed node leaves the link as it was.
                 // A new node starts disarmed.
@@ -186,22 +189,31 @@ impl<P> PluginNode<P> {
 
 /// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`].
 ///
+/// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever
+/// it declares: a broker that can reach the network may trade for real, so it takes only live
+/// orders and passes them only while armed (ADR 0031).
+///
 /// # Errors
 ///
 /// If an input has a tag the host doesn't know, or needs [`LIVE_ORDERS`] without a time key,
 /// which the gate needs to tell new orders from those it has seen.
-fn gates_for(inputs: &[Schema]) -> Result<Vec<Option<OrderGate>>, NodeError> {
+fn gates_for(inputs: &mut [Schema], networked: bool) -> Result<Vec<Option<OrderGate>>, NodeError> {
     inputs
-        .iter()
+        .iter_mut()
         .enumerate()
         .map(|(port, input)| {
+            let mut takes_orders = false;
             let mut gated = false;
             for tag in &input.tags {
                 match tag.as_str() {
-                    ORDERS => {}
+                    ORDERS => takes_orders = true,
                     LIVE_ORDERS => gated = true,
                     unknown => return Err(unknown_tag("input", port, unknown)),
                 }
+            }
+            if takes_orders && networked && !gated {
+                input.tags.push(LIVE_ORDERS.into());
+                gated = true;
             }
             if gated && input.key != Some(ColumnType::Timestamp) {
                 return Err(NodeError {
