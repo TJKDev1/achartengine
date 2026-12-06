@@ -525,6 +525,8 @@ fn only_a_live_orders_input_gets_a_gate() {
         assert_eq!(link.orders_gate(), gate, "{tags:?}");
         assert_eq!(node.journaled(), gate.is_some(), "{tags:?} journaled");
         assert_eq!(link.arm(), gate.is_some(), "{tags:?} can be armed");
+        link.disarm();
+        assert_eq!(link.orders_gate(), gate, "{tags:?} disarmed again");
     }
 }
 
