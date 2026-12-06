@@ -55,7 +55,7 @@ pub use achart_abi::{SocketEvent, SocketMessage};
 pub use bus::{Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
-pub use link::{NodeLink, OrdersGate};
+pub use link::{ArmState, NodeLink};
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
 pub use net::{

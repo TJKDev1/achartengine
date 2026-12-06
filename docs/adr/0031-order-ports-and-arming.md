@@ -65,24 +65,34 @@ their tags directly: `achart-trading`'s `MaCross` tags its output `orders`, and
 
 **The granted mode.** Init carries it as a fourth element, `nil` without the permission or a
 bool that's `true` for live, as the manifest writes it, so a plugin built only for live trading
-can refuse to start. The SDK keeps it for the node's
-constructor, in `achart_sdk::host::orders()`. Init's layout changed, so `ABI_VERSION` is now 9.
+can refuse to start. The SDK keeps it for the node's constructor, in `achart_sdk::host::orders()`.
+Init's layout changed, so `ABI_VERSION` is now 9.
 
 **Arming.** An input that needs `orders-live` passes through a gate in the plugin's node. Each
-order row passes once, when the gate first sees its time, and only if the broker is armed then.
-A row the gate has seen never passes later, so arming doesn't send orders that queued up while
-it was disarmed, and a strategy's later version of a row it already sent, from an update or a
-revise, doesn't reach the broker either. An order at a live exchange can't be taken back by
-changing the dataset.
+order row passes once, when the gate first sees it, and only if the broker is armed then. A row
+the gate has seen never passes later, so arming doesn't send orders that queued up while it was
+disarmed, and a strategy's later version of a row it already sent, from an update or a revise,
+doesn't reach the broker either. An order at a live exchange can't be taken back by changing
+the dataset.
 
-The broker's copy of the input holds the orders that passed since its last reset. A reset of
-the input reaches the broker as an empty reset and disarms it, since a reset means the wire, the
-strategy or its data changed. A new node starts disarmed too, so replacing, restarting or
-rebuilding it on reload asks the user again.
+The gate tells new rows by the last time it saw. An update or a revise rewrites rows, so only
+its rows after that time are new, but a row an append adds at that time is a second order on
+the same bar, and is new. The time only moves forward, even across a reset whose history ends
+earlier, so an order dated before the latest one the gate saw never passes. In live trading
+each new decision comes after the last, and dropping a backdated order is safer than sending
+one twice.
+
+The broker's copy of the input holds the orders that passed since its last reset. A reset
+reaches the broker as an empty reset, and its rows never pass, since they're the strategy's
+history. Every reset but the input's first disarms the broker, since it means the wire, the
+strategy or its data changed. The first is the input's start, which the user may have armed
+the new node for. A new node starts disarmed, so replacing, restarting or rebuilding it on
+reload asks the user again.
 
 The app arms and disarms through the node's `NodeLink` with `arm` and `disarm`, and reads the
-state with `orders_gate`. Arming fails on a node that has no gate. A node with a gate is
-journaled, since what passes depends on when the user armed it.
+state with `arm_state`. Arming fails on a node that has no gate. One link serves one node, and
+a node built on it takes over its arming. A node with a gate is journaled, since what passes
+depends on when the user armed it.
 
 **Journaling.** `orders` no longer makes a plugin journaled on its own. A strategy's orders
 follow from its inputs, as `MaCross`'s do, so a replay can run it again (ADR 0027). Any other
@@ -90,11 +100,11 @@ permission still makes it journaled.
 
 ## Consequences
 
-The tests check each piece where it lives: the graph refuses an output without the tag an
-input needs, a plugin node keeps only the output tags its grant allows and tells the plugin its
-grant in Init, and a gated input drops orders until the link is armed, never passes a reset's
-rows, and is disarmed by a later reset or a new node. A test on wasmtime with a strategy and a
-broker plugin waits for a broker plugin that trades for real.
+Each piece is tested where it lives. The graph refuses an output without the tag an input
+needs. A plugin node keeps only the output tags its grant allows, and tells the plugin its
+grant in Init. A gated input drops orders until the link is armed, never passes a reset's rows,
+and is disarmed by a later reset or a new node. No test on wasmtime wires a strategy plugin to
+a broker plugin yet, because no broker plugin trades for real.
 
 Every `Schema` literal gains `tags`, and every plugin is built for ABI version 9.
 

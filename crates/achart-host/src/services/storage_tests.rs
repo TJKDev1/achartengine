@@ -388,7 +388,7 @@ fn the_link_carries_the_granted_orders() {
         let permissions: Vec<Permission> = orders.map(Permission::Orders).into_iter().collect();
         let services = HostServices::new(Logs::new(), grants(&permissions));
         assert_eq!(services.grants().orders(), orders, "the grants");
-        assert_eq!(services.link().orders(), orders, "the link");
+        assert_eq!(services.link().granted_orders(), orders, "the link");
     }
 }
 

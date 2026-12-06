@@ -14,7 +14,9 @@ use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnd
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
 /// [`HostServices::link`](crate::HostServices::link) and give it to
-/// [`PluginNode::new`](crate::PluginNode::new). Clones share one connection. It holds an `Rc`,
+/// [`PluginNode::new`](crate::PluginNode::new). One link serves one node: a node built on it
+/// takes over its arming, so build a node again with fresh services. Clones share one
+/// connection. It holds an `Rc`,
 /// so a node and its services stay on one thread.
 ///
 /// The results of the plugin's pending host calls reach the node through it. A result arrives
@@ -54,7 +56,7 @@ impl NodeLink {
     /// Whether the node's live orders pass on, or `None` if it has no input that needs
     /// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS). A new node starts disarmed.
     #[must_use]
-    pub fn orders_gate(&self) -> Option<OrdersGate> {
+    pub fn arm_state(&self) -> Option<ArmState> {
         self.arming.state()
     }
 
@@ -71,7 +73,7 @@ impl NodeLink {
         self.arming.disarm();
     }
 
-    pub(crate) fn orders(&self) -> Option<Orders> {
+    pub(crate) fn granted_orders(&self) -> Option<Orders> {
         self.orders
     }
 
@@ -114,9 +116,9 @@ impl NodeLink {
     }
 }
 
-/// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::orders_gate`].
+/// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::arm_state`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OrdersGate {
+pub enum ArmState {
     /// Orders that arrive are dropped. A new node starts here.
     Disarmed,
     /// Orders that arrive pass on, once each.
@@ -125,15 +127,15 @@ pub enum OrdersGate {
 
 /// The gate's state that a node and the app share, or `None` while the node has no gate.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Arming(Rc<Cell<Option<OrdersGate>>>);
+pub(crate) struct Arming(Rc<Cell<Option<ArmState>>>);
 
 impl Arming {
     /// Gives the node a gate, disarmed, or takes it away.
     pub(crate) fn install(&self, gated: bool) {
-        self.0.set(gated.then_some(OrdersGate::Disarmed));
+        self.0.set(gated.then_some(ArmState::Disarmed));
     }
 
-    pub(crate) fn state(&self) -> Option<OrdersGate> {
+    pub(crate) fn state(&self) -> Option<ArmState> {
         self.0.get()
     }
 
@@ -141,18 +143,18 @@ impl Arming {
     pub(crate) fn arm(&self) -> bool {
         let gated = self.0.get().is_some();
         if gated {
-            self.0.set(Some(OrdersGate::Armed));
+            self.0.set(Some(ArmState::Armed));
         }
         gated
     }
 
     pub(crate) fn armed(&self) -> bool {
-        self.0.get() == Some(OrdersGate::Armed)
+        self.0.get() == Some(ArmState::Armed)
     }
 
     pub(crate) fn disarm(&self) {
         if self.0.get().is_some() {
-            self.0.set(Some(OrdersGate::Disarmed));
+            self.0.set(Some(ArmState::Disarmed));
         }
     }
 }

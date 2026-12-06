@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{NodeLink, OrdersGate, Plugin, PluginError};
+use crate::{ArmState, NodeLink, Plugin, PluginError};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -510,10 +510,10 @@ fn a_live_orders_input_needs_a_time_key() {
 
 #[test]
 fn only_a_live_orders_input_gets_a_gate() {
-    let cases: [(&[&str], Option<OrdersGate>); 3] = [
+    let cases: [(&[&str], Option<ArmState>); 3] = [
         (&[], None),
         (&[ORDERS], None),
-        (&[ORDERS, LIVE_ORDERS], Some(OrdersGate::Disarmed)),
+        (&[ORDERS, LIVE_ORDERS], Some(ArmState::Disarmed)),
     ];
     for (tags, gate) in cases {
         let link = NodeLink::default();
@@ -522,11 +522,11 @@ fn only_a_live_orders_input_gets_a_gate() {
             outputs: Vec::new(),
         };
         let node = node_linked(&[declared], FUEL, link.clone()).unwrap();
-        assert_eq!(link.orders_gate(), gate, "{tags:?}");
+        assert_eq!(link.arm_state(), gate, "{tags:?}");
         assert_eq!(node.journaled(), gate.is_some(), "{tags:?} journaled");
         assert_eq!(link.arm(), gate.is_some(), "{tags:?} can be armed");
         link.disarm();
-        assert_eq!(link.orders_gate(), gate, "{tags:?} disarmed again");
+        assert_eq!(link.arm_state(), gate, "{tags:?} disarmed again");
     }
 }
 
@@ -540,7 +540,7 @@ fn a_new_node_starts_disarmed() {
     node_linked(&[declared()], FUEL, link.clone()).unwrap();
     assert!(link.arm());
     node_linked(&[declared()], FUEL, link.clone()).unwrap();
-    assert_eq!(link.orders_gate(), Some(OrdersGate::Disarmed));
+    assert_eq!(link.arm_state(), Some(ArmState::Disarmed));
 }
 
 #[test]

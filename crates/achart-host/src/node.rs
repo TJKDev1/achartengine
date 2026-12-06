@@ -78,7 +78,8 @@ impl<P: Plugin> PluginNode<P> {
         fuel: u64,
         link: NodeLink,
     ) -> Result<Self, NodeError> {
-        let request = encode_init(settings, link.orders()).map_err(|error| node_error(&error))?;
+        let request =
+            encode_init(settings, link.granted_orders()).map_err(|error| node_error(&error))?;
         let read_licence = link.read_licence();
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
@@ -95,7 +96,9 @@ impl<P: Plugin> PluginNode<P> {
             }
             Response::Ports { inputs, outputs } => {
                 let gates = gates_for(&inputs)?;
-                let outputs = granted_outputs(outputs, link.orders())?;
+                let outputs = granted_outputs(outputs, link.granted_orders())?;
+                // Only once the ports are valid, so a failed node leaves the link as it was.
+                // A new node starts disarmed.
                 link.arming().install(gates.iter().any(Option::is_some));
                 Ok(Self {
                     plugin,
@@ -181,7 +184,7 @@ impl<P> PluginNode<P> {
     }
 }
 
-/// A gate for each of `inputs` that needs [`LIVE_ORDERS`].
+/// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`].
 ///
 /// # Errors
 ///

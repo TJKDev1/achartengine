@@ -140,7 +140,8 @@ fn encode_init_with(
     writer.finish()
 }
 
-/// Init's granted orders: nil without the permission, or whether they're live.
+/// Init's granted orders: nil without the permission, or whether they're live, the bool the
+/// manifest writes for `orders` too.
 fn read_granted_orders(reader: &mut Reader<'_>) -> Result<Option<Orders>, DecodeError> {
     if reader.nil() {
         return Ok(None);

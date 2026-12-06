@@ -328,3 +328,14 @@ fn the_node_can_read_its_granted_orders_when_it_is_built() {
         assert_eq!(answer(&mut plugin, &request), expected, "{orders:?}");
     }
 }
+
+#[test]
+fn an_init_for_another_abi_version_grants_nothing() {
+    let refused = Request::Init {
+        abi_version: ABI_VERSION + 1,
+        settings: Settings::new().encode().unwrap(),
+        orders: Some(Orders::Live),
+    };
+    answer(&mut ComputePlugin::new(make), &refused.encode().unwrap());
+    assert_eq!(crate::host::orders(), None);
+}

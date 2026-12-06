@@ -60,8 +60,7 @@ impl Grants {
         narrow(needed, &self.permissions).as_ref() == Some(needed)
     }
 
-    /// The orders the plugin may send, or `None` without the `orders` permission. The app shows
-    /// "paper only" on a plugin that asked for live and got paper (ADR 0020).
+    /// The orders the plugin may send, or `None` without the `orders` permission.
     #[must_use]
     pub fn orders(&self) -> Option<Orders> {
         self.permissions.iter().find_map(|permission| {

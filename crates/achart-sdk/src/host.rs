@@ -57,9 +57,11 @@ thread_local! {
     static GRANTED_ORDERS: Cell<Option<Orders>> = const { Cell::new(None) };
 }
 
-/// The orders the user granted the plugin, or `None` without the `orders` permission
-/// (ADR 0031). The host tells the plugin in Init, before the function that builds its node runs,
-/// so a strategy built only for live trading can refuse to start on paper:
+/// The orders the user granted this plugin, or `None` without the `orders` permission
+/// (ADR 0031).
+///
+/// The host says in Init, before the function that builds the node runs, so a strategy built
+/// only for live trading can refuse to start on paper:
 ///
 /// ```
 /// use achart_sdk::Orders;
@@ -72,9 +74,6 @@ thread_local! {
 ///     }
 /// }
 /// ```
-///
-/// The host also drops the plugin's `orders` and `orders-live` port tags that the grant doesn't
-/// cover, so a paper strategy can't feed a live broker whatever it declares.
 #[must_use]
 pub fn orders() -> Option<Orders> {
     GRANTED_ORDERS.with(Cell::get)

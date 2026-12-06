@@ -3,7 +3,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::OrderGate;
-use crate::link::{Arming, OrdersGate};
+use crate::link::{ArmState, Arming};
 
 /// Orders of one unit at each of `times`.
 fn orders(times: &[i64]) -> Dataset {
@@ -68,7 +68,7 @@ fn a_later_reset_disarms() {
         [Change::Reset(orders(&[]))],
         "the reset reaches the broker empty"
     );
-    assert_eq!(arming.state(), Some(OrdersGate::Disarmed), "and disarms it");
+    assert_eq!(arming.state(), Some(ArmState::Disarmed), "and disarms it");
 }
 
 #[test]
@@ -152,5 +152,41 @@ fn each_change_of_an_update_is_gated_in_turn() {
         passed,
         [Change::Append(orders(&[2])), Change::Reset(orders(&[]))],
         "the order before the reset passes, and the reset disarms before the one after it"
+    );
+}
+
+#[test]
+fn an_append_at_the_last_time_is_a_second_order_on_that_bar() {
+    let arming = gated(true);
+    let mut gate = started(&[], &arming);
+    gate.pass(&[Change::Append(orders(&[3]))], &arming).unwrap();
+    let passed = gate.pass(&[Change::Append(orders(&[3]))], &arming).unwrap();
+    assert_eq!(passed, [Change::Append(orders(&[3]))], "an append");
+    let passed = gate
+        .pass(&[Change::UpdateLast(orders(&[3]))], &arming)
+        .unwrap();
+    assert_eq!(passed, [], "an update of it");
+}
+
+#[test]
+fn an_order_dated_before_the_latest_seen_never_passes() {
+    let arming = gated(true);
+    let mut gate = started(&[1, 10], &arming);
+    gate.pass(&[Change::Reset(orders(&[1, 5]))], &arming)
+        .unwrap();
+    assert!(arming.arm());
+    let passed = gate.pass(&[Change::Append(orders(&[6]))], &arming).unwrap();
+    assert_eq!(
+        passed,
+        [],
+        "a history that ends earlier doesn't move the time back"
+    );
+    let passed = gate
+        .pass(&[Change::Append(orders(&[11]))], &arming)
+        .unwrap();
+    assert_eq!(
+        passed,
+        [Change::Append(orders(&[11]))],
+        "a later order passes"
     );
 }

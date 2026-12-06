@@ -34,7 +34,8 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
-//! | Init request | `[0, abi_version, settings: bin, orders]`; orders is nil without the permission, or `true` for live and `false` for paper |
+//! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
+//! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
