@@ -3,10 +3,12 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem;
 
 use super::wiring::{self, Edge};
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
+use crate::column::Timestamp;
 use crate::dataset::Dataset;
 use crate::journal::JournalStep;
 
@@ -27,6 +29,9 @@ pub(super) struct Inbox {
     /// The node gets a reset on every input instead of `changes`.
     /// [`Node::update`](super::Node::update) lists when.
     pub(super) needs_reset: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
+    /// node last updated.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 impl Inbox {
@@ -36,6 +41,7 @@ impl Inbox {
             next_step: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
+            load_older: None,
         }
     }
 
@@ -46,12 +52,35 @@ impl Inbox {
             next_step: Vec::new(),
             woken: false,
             needs_reset: false,
+            load_older: None,
         }
     }
 
     /// Whether the node should update in this step.
     pub(super) fn is_due(&self) -> bool {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
+    }
+
+    /// Empties the inbox for an update.
+    ///
+    /// The changes are drained even when resets replace them, so stale changes can't reach a
+    /// later update.
+    pub(super) fn take(&mut self) -> Taken {
+        let taken = Taken {
+            queued: self.changes.iter_mut().map(mem::take).collect(),
+            starting_over: self.needs_reset,
+            load_older: self.load_older.take(),
+        };
+        self.woken = false;
+        self.needs_reset = false;
+        taken
+    }
+
+    /// Wakes the node and asks it for rows back to `from`, or to an earlier time asked for
+    /// since it last updated.
+    pub(super) fn ask_older(&mut self, from: Timestamp) {
+        self.woken = true;
+        self.load_older = Some(self.load_older.map_or(from, |asked| asked.min(from)));
     }
 
     /// Whether a feedback edge brought changes for the next step.
@@ -83,6 +112,16 @@ impl Inbox {
         self.woken = false;
         self.needs_reset = true;
     }
+}
+
+/// What [`Inbox::take`] empties out of an inbox for one update.
+pub(super) struct Taken {
+    /// The changes queued on each input port.
+    pub(super) queued: Vec<Vec<Change>>,
+    /// The node gets a reset on every input instead of `queued`.
+    pub(super) starting_over: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 /// How [`Graph::run_step`](super::Graph::run_step) gets a node's result.
@@ -162,29 +201,66 @@ pub(super) fn input_datasets<'a>(
 
 /// Whether `sent`, node `node`'s changes on each input, may bring older data, so the rows the
 /// node returns may come from it ([`Graph::publish`](super::Graph::publish), ADR 0037).
+/// `datasets` are the inputs' datasets with `sent` applied.
 ///
-/// A reset or a revise does over a forward edge. Over a feedback edge only a reset does
-/// (ADR 0042): a source in the loop that got a revise sends its new rows on as a revise too,
-/// so if that revise counted, every step after one would mute the next, and a live strategy
-/// fed its broker's fills would never pass another order. A revise over the edge can make the
-/// node rewrite rows it sent, which go on as a revise or an update that no order gate passes.
-/// The rows it adds at the end are no older than those a late append on the edge could bring.
-pub(super) fn holds_history(ports: &[Ports], node: NodeId, sent: &[Vec<Change>]) -> bool {
-    let edges = ports
+/// A reset or a revise does, with one exception over a feedback edge (ADR 0042): a revise of
+/// no rows at the end, which is how the graph sends on the new rows of a node that got a revise
+/// itself. A source in the loop that got one would send its new rows that way, so if they
+/// counted, every step after one would hold back the next, and a live strategy fed its broker's
+/// fills would never pass another order.
+pub(super) fn holds_history(
+    ports: &[Ports],
+    node: NodeId,
+    datasets: &[&Dataset],
+    sent: &[Vec<Change>],
+) -> bool {
+    let sources = ports
         .get(node.0)
         .map_or(&[][..], |ports| &ports.sources[..]);
     sent.iter().enumerate().any(|(port, changes)| {
-        let over_feedback = edges
+        let over_feedback = sources
             .get(port)
             .copied()
             .flatten()
             .is_some_and(|source| source.edge == Edge::Feedback);
-        changes.iter().any(|change| match change {
-            Change::Reset(_) => true,
-            Change::Revise { .. } => !over_feedback,
-            Change::Append(_) | Change::UpdateLast(_) => false,
-        })
+        let rows = datasets.get(port).map_or(0, |dataset| dataset.row_count());
+        if over_feedback {
+            !only_new_rows(changes, rows)
+        } else {
+            changes.iter().any(|change| match change {
+                Change::Reset(_) | Change::Revise { .. } => true,
+                Change::Append(_) | Change::UpdateLast(_) => false,
+            })
+        }
     })
+}
+
+/// Whether `changes`, which left a dataset with `rows` rows, only add rows at its end or update
+/// its last row: appends, updates of the last row, and revises of no rows at the end.
+pub(super) fn only_new_rows(changes: &[Change], rows: usize) -> bool {
+    // Walks back from the end, so `rows` is the row count after each change in turn.
+    let mut rows = rows;
+    for change in changes.iter().rev() {
+        let before = match change {
+            Change::Reset(_) => return false,
+            Change::Append(new) => rows.checked_sub(new.row_count()),
+            Change::UpdateLast(_) => Some(rows),
+            Change::Revise { rows: range, with } => {
+                let before = rows
+                    .checked_sub(with.row_count())
+                    .and_then(|kept| kept.checked_add(range.len()));
+                if !range.is_empty() || before != Some(range.start) {
+                    return false;
+                }
+                before
+            }
+        };
+        let Some(before) = before else {
+            return false;
+        };
+        rows = before;
+    }
+    true
 }
 
 /// A reset of each of `datasets`, for a node starting over.

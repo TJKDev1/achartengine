@@ -455,3 +455,58 @@ fn a_feedback_edge_from_an_output_with_no_empty_dataset_is_refused() {
     );
     graph.connect(from, counter.input(1)).unwrap();
 }
+
+#[test]
+fn only_new_rows_at_the_end_dont_count_as_history_over_a_feedback_edge() {
+    use super::run::only_new_rows;
+    let rows = |times: &[i64]| {
+        let times: Vec<Timestamp> = times.iter().copied().map(Timestamp).collect();
+        let closes = vec![1.0; times.len()];
+        Dataset::new(
+            vec![
+                Column::new("t", ColumnValues::Timestamp(times)),
+                Column::new("close", ColumnValues::F64(closes)),
+            ],
+            Some("t"),
+        )
+        .unwrap()
+    };
+    let at_end = |start: usize, times: &[i64]| Change::Revise {
+        rows: start..start,
+        with: rows(times),
+    };
+    // Each case leaves a dataset of 4 rows.
+    let cases = [
+        (vec![Change::Append(rows(&[4]))], true, "an append"),
+        (vec![Change::UpdateLast(rows(&[4]))], true, "an update"),
+        (
+            vec![at_end(3, &[4])],
+            true,
+            "a revise of no rows at the end",
+        ),
+        (
+            vec![at_end(2, &[3]), Change::Append(rows(&[4]))],
+            true,
+            "a revise at the end, then an append",
+        ),
+        (vec![at_end(0, &[0])], false, "older rows at the start"),
+        (vec![at_end(2, &[3])], false, "rows in the middle"),
+        (
+            vec![Change::Revise {
+                rows: 3..4,
+                with: rows(&[4]),
+            }],
+            false,
+            "a rewrite of the last row",
+        ),
+        (vec![Change::Reset(rows(&[1, 2, 3, 4]))], false, "a reset"),
+        (
+            vec![Change::Append(rows(&[1, 2, 3, 4, 5]))],
+            false,
+            "more rows than are left",
+        ),
+    ];
+    for (changes, expected, case) in cases {
+        assert_eq!(only_new_rows(&changes, 4), expected, "{case}");
+    }
+}

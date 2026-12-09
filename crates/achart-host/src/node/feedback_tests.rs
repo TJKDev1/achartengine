@@ -224,11 +224,11 @@ fn run_loop(fills: Vec<Change>) -> (Dataset, Rc<RefCell<Broker>>, NodeLink) {
 }
 
 #[test]
-fn orders_rewritten_by_a_fill_revised_in_never_reach_the_broker() {
+fn orders_rewritten_by_an_older_fill_never_reach_the_broker() {
     let (orders, shared, link) = run_loop(vec![
         Change::Reset(keyed("quantity", &[], Vec::new())),
         Change::Append(keyed("quantity", &[2], vec![1.0])),
-        // In step 3 the broker reports a fill at 1 before the one at 2. It reaches the
+        // In step 3 the broker loads an older fill at 1, before the one at 2. It reaches the
         // strategy in step 4 and raises the quantity of the orders at 2 and 3.
         Change::Revise {
             rows: 0..0,
@@ -242,8 +242,10 @@ fn orders_rewritten_by_a_fill_revised_in_never_reach_the_broker() {
         ColumnValues::F64(vec![1.0, 2.0, 3.0, 3.0, 4.0]),
         "the strategy rewrote the orders at 2 and 3"
     );
-    // The order at 4 goes on in the revise that rewrites 2 and 3, so the gate holds it back
-    // with them. The revise fed back doesn't hold back the order at 5 (ADR 0042).
+    // The older fill counts as history, and the order at 4 goes on in the revise that rewrites
+    // 2 and 3, so the gate holds it back with them. The broker sends the fill at 4 on as a
+    // revise of no rows at the end, since its orders input got a revise, and that doesn't
+    // count when fed back, so the order at 5 passes (ADR 0042).
     assert_eq!(orders_passed(&shared.borrow()), [3, 5]);
     assert_eq!(link.arm_state(), Some(crate::ArmState::Armed));
 }

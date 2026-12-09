@@ -113,17 +113,17 @@ forward edge, through the gate on a live broker's orders input, whatever feeds t
 gate passes only an append's rows, each once, and never one dated before the last it saw
 ([ADR 0031](0031-order-ports-and-arming.md), [ADR 0037](0037-history-never-arrives-as-an-append.md)).
 
-ADR 0037 makes every append a node returns a revise when one of its inputs got a reset or a
-revise. Over a feedback edge only a reset counts. A broker whose orders input got a revise
-sends its new fills on as a revise too, so with revises counting, a strategy that got one would
-send its next orders as a revise, the broker its next fills, and so on: once history entered
-the loop, no live order would pass again. A revise fed back can make the strategy rewrite
-orders it sent, and those go on as a revise or an update, which the gate never passes. The
-rows the strategy adds at the end are no older than those a fill appended late, which no rule
-can hold back either. A reset fed back, such as the broker's first or one after a reconnect,
-still counts, so the orders a strategy adds in the step it arrives don't pass. Two tests in
-`achart-host` wire a gated broker's fills back into a strategy, one revising a fill in and one
-resetting the fills, and check that no rewritten order passes and new ones do.
+ADR 0037 makes every append a node returns a revise of no rows at the end when one of its
+inputs got a reset or a revise. Over a feedback edge, that one kind of revise doesn't count. A
+broker whose orders input got a revise sends its new fills on that way, so if it counted, a
+strategy that got one would send its next orders the same way, the broker its next fills, and
+so on: once history entered the loop, no live order would pass again. Such a revise only adds
+rows at the end, as an append does, and an append fed back never counted. Every other revise
+fed back counts, such as older fills loaded in at the start or a fill rewritten, and so does a
+reset, such as the broker's first or one after a reconnect: the orders a strategy adds in the
+step it gets one don't pass. Two tests in `achart-host` wire a gated broker's fills back into
+a strategy, one revising an older fill in and one resetting the fills, and check that no
+rewritten order passes and new ones do.
 
 ## Consequences
 
