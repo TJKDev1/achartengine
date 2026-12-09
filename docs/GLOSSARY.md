@@ -99,6 +99,12 @@ node is added ([§6.2](DESIGN.md#62-graph)).
 the graph's seed and the node's id, so adding a node doesn't change what the others draw
 ([§7](DESIGN.md#7-determinism-d8)).
 
+**Settings schema**: the settings a plugin's node takes, each with a type, a default, limits and
+a label, in groups a form shows as sections. It is stored in the module's `achart.settings`
+section, and the host checks a node's settings against it before it builds the node
+([§4.4](DESIGN.md#44-plugin-host-achart-host), [ADR 0040](adr/0040-settings-schemas.md)). It is
+unrelated to a dataset's **Schema**.
+
 **Shell**: the plugin role that arranges panels and charts into a whole UI, such as a scalper
 layout ([§6.1](DESIGN.md#61-roles)).
 

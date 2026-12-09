@@ -12,6 +12,7 @@ pub use achart_host::SignatureEncoding
 pub use achart_host::SocketEvent
 pub use achart_host::SocketMessage
 pub use achart_host::manifest
+pub use achart_host::settings_schema
 pub enum achart_host::ArmState
 pub achart_host::ArmState::Armed
 pub achart_host::ArmState::Disarmed
@@ -318,6 +319,46 @@ impl core::marker::Unpin for achart_host::Delivered
 impl core::marker::UnsafeUnpin for achart_host::Delivered
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Delivered
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Delivered
+pub struct achart_host::FormEntry<'a>
+pub achart_host::FormEntry::columns: alloc::vec::Vec<&'a str>
+pub achart_host::FormEntry::field: &'a achart_abi::settings_schema::Field
+pub achart_host::FormEntry::problem: core::option::Option<achart_abi::settings_schema::Problem>
+pub achart_host::FormEntry::value: achart_abi::settings::Setting
+impl<'a> core::clone::Clone for achart_host::FormEntry<'a>
+pub fn achart_host::FormEntry<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for achart_host::FormEntry<'a>
+pub fn achart_host::FormEntry<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_host::FormEntry<'a>
+pub fn achart_host::FormEntry<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_host::FormEntry<'a>
+impl<'a> core::marker::Forget for achart_host::FormEntry<'a>
+impl<'a> core::marker::Freeze for achart_host::FormEntry<'a>
+impl<'a> core::marker::Move for achart_host::FormEntry<'a>
+impl<'a> core::marker::Send for achart_host::FormEntry<'a>
+impl<'a> core::marker::Sync for achart_host::FormEntry<'a>
+impl<'a> core::marker::Unpin for achart_host::FormEntry<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_host::FormEntry<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_host::FormEntry<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_host::FormEntry<'a>
+pub struct achart_host::FormSection<'a>
+pub achart_host::FormSection::entries: alloc::vec::Vec<achart_host::FormEntry<'a>>
+pub achart_host::FormSection::label: &'a str
+impl<'a> core::clone::Clone for achart_host::FormSection<'a>
+pub fn achart_host::FormSection<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for achart_host::FormSection<'a>
+pub fn achart_host::FormSection<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_host::FormSection<'a>
+pub fn achart_host::FormSection<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_host::FormSection<'a>
+impl<'a> core::marker::Forget for achart_host::FormSection<'a>
+impl<'a> core::marker::Freeze for achart_host::FormSection<'a>
+impl<'a> core::marker::Move for achart_host::FormSection<'a>
+impl<'a> core::marker::Send for achart_host::FormSection<'a>
+impl<'a> core::marker::Sync for achart_host::FormSection<'a>
+impl<'a> core::marker::Unpin for achart_host::FormSection<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_host::FormSection<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_host::FormSection<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_host::FormSection<'a>
 pub struct achart_host::Grants
 impl achart_host::Grants
 pub fn achart_host::Grants::allows(&self, &achart_abi::manifest::Permission) -> bool
@@ -652,6 +693,27 @@ impl core::marker::Unpin for achart_host::ServerEvents
 impl core::marker::UnsafeUnpin for achart_host::ServerEvents
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::ServerEvents
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::ServerEvents
+pub struct achart_host::SettingsForm<'a>
+pub achart_host::SettingsForm::sections: alloc::vec::Vec<achart_host::FormSection<'a>>
+pub achart_host::SettingsForm::unknown: alloc::vec::Vec<alloc::string::String>
+impl<'a> achart_host::SettingsForm<'a>
+pub fn achart_host::SettingsForm<'a>::new(&'a achart_abi::settings_schema::SettingsSchema, &achart_abi::settings::Settings, core::option::Option<&'a achart_core::schema::Schema>) -> Self
+impl<'a> core::clone::Clone for achart_host::SettingsForm<'a>
+pub fn achart_host::SettingsForm<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for achart_host::SettingsForm<'a>
+pub fn achart_host::SettingsForm<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_host::SettingsForm<'a>
+pub fn achart_host::SettingsForm<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Forget for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Freeze for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Move for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Send for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Sync for achart_host::SettingsForm<'a>
+impl<'a> core::marker::Unpin for achart_host::SettingsForm<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_host::SettingsForm<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_host::SettingsForm<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_host::SettingsForm<'a>
 pub struct achart_host::SocketEvents
 impl achart_host::SocketEvents
 pub fn achart_host::SocketEvents::closed(self, u16, &str)
@@ -833,8 +895,10 @@ pub trait achart_host::StorageBackend
 pub fn achart_host::StorageBackend::start(&mut self, &str, achart_host::StorageCall)
 impl achart_host::StorageBackend for achart_host::MemoryStorage
 pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
+pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema, &[u8]) -> core::result::Result<achart_abi::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>
+pub fn achart_host::read_settings_schema(&[u8]) -> core::result::Result<core::option::Option<achart_abi::settings_schema::SettingsSchema>, achart_host::PluginError>
 pub fn achart_host::reload(&mut achart_core::graph::Graph, &str, &str, &mut dyn achart_core::description::NodeFactory) -> core::result::Result<alloc::vec::Vec<achart_core::graph::NodeId>, achart_host::ReloadError>
 pub type achart_host::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>

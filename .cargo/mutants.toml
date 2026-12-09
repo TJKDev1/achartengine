@@ -11,6 +11,9 @@ exclude_re = [
   # Sinks have no outputs, so replacing `outputs` with `vec![]` is the same. Add a sink here only
   # when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink)>::outputs",
+  # `Graph::current_outputs` only lets `rederive` skip the topological sort when no schema
+  # changed. Returning an empty list makes it sort anyway, which gives the same graph.
+  'achart-core/src/graph/derive\.rs:.* Graph::current_outputs( |$)',
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",

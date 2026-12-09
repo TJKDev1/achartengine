@@ -5,7 +5,8 @@
 //! replay repeats them without knowing they were an undo. Making them records their own
 //! inverses, which become the redo step. A new edit clears what could be redone.
 //!
-//! Every edit is in the history except [`wake`](Graph::wake), which has nothing to take back.
+//! Every edit is in the history except [`wake`](Graph::wake), which has nothing to take back,
+//! and the empty ids a [load](Graph::load) reserves, since a load isn't an edit the user made.
 //! Every edit can be taken back, since every node has a description to build it again from.
 //! A [replay](Graph::replay) clears the history and its edits stay out of it, because the
 //! journal doesn't say which edits were undos or which were grouped. The history keeps the

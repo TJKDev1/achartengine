@@ -1,7 +1,9 @@
-//! Reads a plugin's manifest from its module before anything runs (ADR 0012).
+//! Reads a plugin's manifest (ADR 0012) and settings schema (ADR 0040) from its module before
+//! anything runs.
 
-use achart_abi::Manifest;
 use achart_abi::manifest::SECTION;
+use achart_abi::{Manifest, SettingsSchema, settings_schema};
+use alloc::format;
 use alloc::string::ToString;
 
 use crate::PluginError;
@@ -17,14 +19,58 @@ const CUSTOM: u8 = 0;
 /// # Errors
 ///
 /// [`PluginError::InvalidModule`] if `wasm` isn't a WebAssembly module, has no
-/// `achart.manifest` section or has two, or the manifest doesn't decode, for instance because
-/// the plugin was built for another ABI version.
+/// `achart.manifest` section or has two, or the manifest doesn't decode, for instance because the
+/// plugin was built for another ABI version.
 pub fn read_manifest(wasm: &[u8]) -> Result<Manifest, PluginError> {
+    decode_manifest(read_sections(wasm)?.manifest)
+}
+
+/// Reads the settings schema from the module `wasm`, without compiling or running it, or
+/// `None` if the plugin declares none. A host then can't check the node's settings before
+/// Init, and an app can't show a form for them.
+///
+/// The schema's layout belongs to the ABI version, so this reads the manifest too and refuses
+/// a plugin [`read_manifest`] refuses.
+///
+/// # Errors
+///
+/// As [`read_manifest`], and [`PluginError::InvalidModule`] if the module has two
+/// `achart.settings` sections or the schema doesn't decode.
+pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, PluginError> {
+    let sections = read_sections(wasm)?;
+    decode_manifest(sections.manifest)?;
+    if sections.settings_twice {
+        return Err(PluginError::InvalidModule(
+            "the module has two achart.settings sections".into(),
+        ));
+    }
+    sections
+        .settings
+        .map(|payload| {
+            SettingsSchema::decode(payload).map_err(|error| {
+                PluginError::InvalidModule(format!("invalid settings schema: {error}"))
+            })
+        })
+        .transpose()
+}
+
+/// The payloads of the custom sections the host reads.
+struct Sections<'a> {
+    manifest: &'a [u8],
+    /// The first settings schema, if there is one.
+    settings: Option<&'a [u8]>,
+    /// Whether there is a second, which only reading the schema refuses, so a host that reads
+    /// just the manifest isn't affected by the section.
+    settings_twice: bool,
+}
+
+/// Finds the manifest and the settings schema among the module's sections.
+fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
     let invalid = |message: &str| PluginError::InvalidModule(message.into());
     let mut rest = wasm
         .strip_prefix(&HEADER)
         .ok_or_else(|| invalid("not a WebAssembly module"))?;
-    let mut manifest = None;
+    let (mut manifest, mut settings, mut settings_twice) = (None, None, false);
     while let Some((&id, after_id)) = rest.split_first() {
         let (size, after_size) = read_u32(after_id)
             .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
@@ -41,8 +87,20 @@ pub fn read_manifest(wasm: &[u8]) -> Result<Manifest, PluginError> {
         if name == SECTION.as_bytes() && manifest.replace(payload).is_some() {
             return Err(invalid("the module has two achart.manifest sections"));
         }
+        if name == settings_schema::SECTION.as_bytes() {
+            settings_twice |= settings.is_some();
+            settings.get_or_insert(payload);
+        }
     }
-    let payload = manifest.ok_or_else(|| invalid("the module has no achart.manifest section"))?;
+    let manifest = manifest.ok_or_else(|| invalid("the module has no achart.manifest section"))?;
+    Ok(Sections {
+        manifest,
+        settings,
+        settings_twice,
+    })
+}
+
+fn decode_manifest(payload: &[u8]) -> Result<Manifest, PluginError> {
     Manifest::decode(payload).map_err(|error| PluginError::InvalidModule(error.to_string()))
 }
 

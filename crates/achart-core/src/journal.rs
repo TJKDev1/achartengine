@@ -112,6 +112,20 @@ pub enum HostEdit {
         /// The drawing removed.
         id: DrawingId,
     },
+    /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
+    /// `from` up to its first row.
+    LoadOlder {
+        /// The source asked.
+        node: NodeId,
+        /// The earliest time wanted.
+        from: Timestamp,
+    },
+    /// [`Graph::load`](crate::Graph::load) left id `node` empty: its node was removed before
+    /// the graph was saved, or the factory couldn't build it.
+    Reserve {
+        /// The id left empty.
+        node: NodeId,
+    },
 }
 
 impl fmt::Display for HostEdit {
@@ -136,6 +150,10 @@ impl fmt::Display for HostEdit {
             }
             Self::SetDrawing { id, .. } => write!(f, "change the state of {id}"),
             Self::RemoveDrawing { id } => write!(f, "remove {id}"),
+            Self::LoadOlder { node, from } => {
+                write!(f, "ask {node} for rows from time {}", from.0)
+            }
+            Self::Reserve { node } => write!(f, "leave {node} empty"),
         }
     }
 }
