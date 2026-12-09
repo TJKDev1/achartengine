@@ -109,7 +109,10 @@ impl Tool for Trendline {
 ///
 /// A reader ignores items after the fifth, so a later version can add fields at the end. Such a
 /// version writes nil as the fifth item for a line without a colour. A reader from before
-/// colours ignores the fifth item and draws the line in the theme's colour.
+/// colours ignores the fifth item and draws the line in the theme's colour. [`decode`] keeps only
+/// the fields it knows, so a line this version moves loses the fields a later version added.
+///
+/// [`decode`]: Self::decode
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrendlineState {
     /// The end the user pressed first, handle 0.

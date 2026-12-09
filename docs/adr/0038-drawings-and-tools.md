@@ -111,6 +111,9 @@ when the line has one. A line without a colour saves the same four items as befo
 saved before #212 read as lines without a colour, and a reader from before #212 ignores the fifth
 item and draws a coloured line in the theme's colour. A later version that adds a sixth item
 writes nil as the fifth for a line without a colour, and this reader reads nil as no colour.
+An older version still drops the fields it doesn't know when it moves a line, as the version
+before #212 drops the colour. Keeping unknown fields through an edit would need the state to
+carry bytes it can't read, which no tool needs yet.
 
 A colour per drawing is the tool's business, not the graph's: the graph still keeps the state
 without reading it, and each tool decides whether its drawings have colours.

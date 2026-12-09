@@ -48,7 +48,9 @@ pub enum ColorToken {
     /// The selected drawing, whatever its colour.
     DrawingSelected,
     /// The inside of a selected drawing's handles. It needs contrast with
-    /// [`HandleOutline`](Self::HandleOutline), which marks the handle against the chart.
+    /// [`HandleOutline`](Self::HandleOutline), which marks the handle against the chart. The
+    /// built-in palettes use their background colour, so a theme that changes
+    /// [`Background`](Self::Background) should change this too.
     HandleFill,
     /// The edge of a selected drawing's handles.
     HandleOutline,

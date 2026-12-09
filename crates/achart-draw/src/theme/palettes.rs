@@ -19,8 +19,9 @@ pub(super) const fn light(token: ColorToken) -> Color {
     const DOWN: Color = hex(0xd3_2f_2f);
     const LINE: Color = hex(0x29_62_ff);
     const NEUTRAL: Color = hex(0x66_77_80);
-    // A deep orange, as the dark palette's orange has a contrast of 2.2 on white.
-    const DRAWING: Color = hex(0xe6_51_00);
+    // A dark amber, as the dark palette's orange has a contrast of 2.2 on white, and redder
+    // oranges look like the down colour.
+    const DRAWING: Color = hex(0xb2_6a_00);
     match token {
         ColorToken::Background | ColorToken::OnAccent | ColorToken::HandleFill => hex(0xff_ff_ff),
         ColorToken::Surface => hex(0xf3_f4_f6),
