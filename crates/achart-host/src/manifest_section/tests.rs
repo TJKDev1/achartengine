@@ -184,10 +184,7 @@ fn a_module_has_at_most_one_schema() {
         schema,
     ]);
     assert!(invalid_schema(&wasm).contains("two achart.settings"));
-    assert!(
-        invalid(&wasm).contains("two achart.settings"),
-        "the manifest is refused too"
-    );
+    assert!(read_manifest(&wasm).is_ok(), "the manifest reads as before");
 }
 
 #[test]

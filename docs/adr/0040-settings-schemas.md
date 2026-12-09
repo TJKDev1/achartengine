@@ -107,5 +107,7 @@ section's layout is part of the ABI, and changing it, such as adding a kind, cha
 - A schema can't depend on run time: options that come from data, such as a list of symbols,
   need a request (option 2) or a service, later. The column field is the one case covered now,
   since the form gets the input's columns from the app.
+- Ranges are closed, so a plugin that takes values below a bound, such as a volatility below
+  1, declares a slightly narrower range, and the host refuses the values between.
 - The schema has eight kinds. A dropdown of numbers is a choice of strs, and a date or a
   multi-select would need a new kind and a new `ABI_VERSION`.

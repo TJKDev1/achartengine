@@ -463,6 +463,7 @@ pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_ab
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema
@@ -1255,6 +1256,7 @@ pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_ab
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema

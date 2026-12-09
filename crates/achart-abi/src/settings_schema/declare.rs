@@ -2,7 +2,6 @@
 //! and its encoding at compile time.
 
 use achart_core::ColumnType;
-use alloc::string::String;
 use core::ops::RangeInclusive;
 
 use super::{
@@ -225,6 +224,8 @@ impl StaticSettingsSchema {
     ///
     /// A message naming the first rule the schema breaks.
     pub const fn check(&self) -> Result<(), &'static str> {
+        // A `const fn` can't use `?` or `for`, so this and the functions below return errors by
+        // hand and walk slices with `while let` and slice patterns.
         let mut groups = self.groups;
         while let [group, later_groups @ ..] = groups {
             if group.label.is_empty() {
@@ -337,7 +338,6 @@ impl StaticField {
 
 impl StaticFieldKind {
     fn to_kind(self) -> FieldKind {
-        let owned = |default: &str| String::from(default);
         match self {
             Self::Int {
                 default,
@@ -363,24 +363,24 @@ impl StaticFieldKind {
             },
             Self::Bool { default } => FieldKind::Bool { default },
             Self::Text { default } => FieldKind::Text {
-                default: owned(default),
+                default: default.into(),
             },
             Self::Choice { default, options } => FieldKind::Choice {
-                default: owned(default),
+                default: default.into(),
                 options: options
                     .iter()
                     .map(|option| Choice {
-                        value: owned(option.value),
-                        label: owned(option.label),
+                        value: option.value.into(),
+                        label: option.label.into(),
                     })
                     .collect(),
             },
             Self::Colour { default } => FieldKind::Colour {
-                default: owned(default),
+                default: default.into(),
             },
             Self::LineStyle { default } => FieldKind::LineStyle { default },
             Self::Column { default, types } => FieldKind::Column {
-                default: owned(default),
+                default: default.into(),
                 types: types.to_vec(),
             },
         }

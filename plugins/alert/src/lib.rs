@@ -24,7 +24,6 @@
 mod json;
 mod template;
 
-use achart_sdk::Setting;
 use achart_sdk::Settings;
 use achart_sdk::core::{
     Change, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema, Timestamp,
@@ -149,14 +148,9 @@ fn row_time(rows: &Dataset, row: usize) -> Result<Timestamp, NodeError> {
 /// Builds the sink from `settings`, or says which setting is wrong.
 fn alert_sink(settings: &Settings) -> Result<AlertSink, String> {
     let text = Template::parse(settings.str("text")?)?;
-    let webhook = match settings.get("webhook") {
-        None => None,
-        Some(Setting::Str(url)) if url.is_empty() => None,
-        Some(Setting::Str(url)) => Some(url.clone()),
-        Some(Setting::Bool(_) | Setting::Int(_) | Setting::F64(_)) => {
-            return Err("the setting `webhook` must be a str".into());
-        }
-    };
+    let webhook = Some(settings.str("webhook")?)
+        .filter(|url| !url.is_empty())
+        .map(String::from);
     Ok(AlertSink {
         text,
         webhook,

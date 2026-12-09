@@ -58,7 +58,9 @@ pub struct FormEntry<'a> {
     pub field: &'a Field,
     /// The setting's value, or the field's default if it isn't set.
     pub value: Setting,
-    /// What is wrong with the setting, for the UI to show beside it.
+    /// What is wrong with the setting, for the UI to show beside it. A missing setting shows
+    /// its default with [`Problem::Missing`], which a UI can show as a note that the default
+    /// will be used once the settings are saved with it.
     pub problem: Option<Problem>,
     /// For a column field, the names of the input's columns of the types it takes, which a UI
     /// offers to pick from. Empty for other kinds, and when the form has no input.
@@ -85,11 +87,7 @@ impl<'a> SettingsForm<'a> {
                     .collect(),
             })
             .collect();
-        let unknown = settings
-            .iter()
-            .filter(|(name, _)| schema.field(name).is_none())
-            .map(|(name, _)| name.into())
-            .collect();
+        let unknown = schema.unknown(settings).map(String::from).collect();
         Self { sections, unknown }
     }
 }

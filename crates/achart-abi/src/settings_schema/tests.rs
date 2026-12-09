@@ -807,7 +807,7 @@ fn errors_name_the_setting_and_say_what_is_wrong() {
     };
     assert_eq!(
         both.to_string(),
-        "the setting `period` must be from 1 to 500; the setting `zebra` isn't one the plugin takes"
+        "the setting `period` must be from 1 to 500; the setting `zebra` isn't a setting the plugin takes"
     );
     let cases = [
         (Problem::Missing, "is missing"),
@@ -820,6 +820,27 @@ fn errors_name_the_setting_and_say_what_is_wrong() {
         (
             Problem::F64OutOfRange { min: 0.5, max: 2.0 },
             "must be from 0.5 to 2",
+        ),
+        (
+            Problem::F64OutOfRange {
+                min: 0.5,
+                max: f64::INFINITY,
+            },
+            "must be at least 0.5",
+        ),
+        (
+            Problem::F64OutOfRange {
+                min: f64::NEG_INFINITY,
+                max: 2.0,
+            },
+            "must be at most 2",
+        ),
+        (
+            Problem::F64OutOfRange {
+                min: f64::NEG_INFINITY,
+                max: f64::INFINITY,
+            },
+            "must be a number",
         ),
         (Problem::NotAnOption, "must be one of its options"),
         (
@@ -869,4 +890,12 @@ fn line_styles_have_names_that_read_back() {
     let names: Vec<&str> = LineStyle::ALL.iter().map(|style| style.name()).collect();
     assert_eq!(names, ["solid", "dashed", "dotted"]);
     assert_eq!(LineStyle::from_name("Solid"), None, "names are lowercase");
+}
+
+#[test]
+fn unknown_lists_the_names_the_schema_lacks() {
+    let settings = defaults().with("zebra", true).with("apple", 1_i64);
+    let schema = EVERY_KIND.to_schema();
+    let unknown: Vec<&str> = schema.unknown(&settings).collect();
+    assert_eq!(unknown, ["apple", "zebra"]);
 }

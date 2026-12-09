@@ -179,9 +179,9 @@ pub mod __private {
 /// achart_sdk::compute_plugin!(quotes, id = "Example Quotes");
 /// ```
 ///
-/// `settings`, which may be left out, comes between the two and is the plugin's
-/// [`settings_schema::SettingsSchema`]: the settings `make` reads, with their limits,
-/// defaults and labels. The macro writes it into the module's `achart.settings` section, where
+/// `settings = SETTINGS` is optional and goes after `id` and before `permissions`. `SETTINGS`
+/// is the plugin's [`settings_schema::SettingsSchema`]: the settings `make` reads, with their
+/// limits, defaults and labels. The macro writes it into the module's `achart.settings` section, where
 /// the host reads it to check a node's settings before Init and an app reads it to show a
 /// form (ADR 0040). A schema that breaks the rules there, such as a default outside its range,
 /// doesn't compile:
@@ -311,8 +311,8 @@ macro_rules! __export_plugin {
 
         $(
             const _: () = {
-                // Not called `SETTINGS`, which is what a plugin usually calls its own, since an item
-                // named like the one it is set to would refer to itself.
+                // A plugin usually names its own schema `SETTINGS`, and a `const SETTINGS =
+                // SETTINGS` here would refer to itself, so this one has another name.
                 const __ACHART_SETTINGS: $crate::settings_schema::SettingsSchema = $settings;
 
                 // Checked on every target, as the manifest is.
