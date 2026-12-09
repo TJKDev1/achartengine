@@ -14,7 +14,8 @@ use std::sync::Arc;
 use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Recomputed, Timestamp};
 use achart_core::{NodeDescription, NodeFactory};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
-use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken, Theme};
+use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
 use achart_frontend_wgpu::{InputTranslator, WindowRenderer};
 use achart_indicators::Sma;
 use achart_market_series::{CandleStyle, candles};
@@ -44,16 +45,15 @@ const BARS: i64 = 240;
 const MINUTE: i64 = 60_000_000_000;
 /// How many bars the moving average spans.
 const AVERAGE_BARS: u32 = 20;
-const BACKGROUND: Color = Color::rgb(19, 23, 34);
 const AVERAGE_STROKE: Stroke = Stroke {
-    color: Color::rgb(41, 98, 255),
-    width: 2.0,
+    color: Paint::Token(ColorToken::Line),
+    width: Length::Token(LengthToken::LineWidth),
 };
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
-/// The title above the chart, in pixels per em.
-const TITLE_SIZE: f32 = 14.0;
-const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
+/// The title above the chart, sized to fit the margin rather than by the theme.
+const TITLE_SIZE: Length = Length::Pixels(14.0);
+const TITLE_COLOR: Paint = Paint::Token(ColorToken::Text);
 /// The window's title when the pointer isn't over a bar.
 const TITLE: &str = "AChartEngine candles";
 /// How many pixels from a bar the pointer may be and still pick it.
@@ -330,7 +330,7 @@ impl App {
             let tools: [&dyn Tool; 1] = [&self.trendline];
             let size = shown.window.inner_size();
             let commands = self.chart.draw_list(size, &self.editor, &tools)?;
-            shown.renderer.draw(BACKGROUND, &commands)?;
+            shown.renderer.draw(&Theme::default(), &commands)?;
         }
         Ok(())
     }

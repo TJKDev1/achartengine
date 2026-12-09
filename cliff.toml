@@ -1,5 +1,5 @@
 # git-cliff config: generates CHANGELOG.md from Conventional Commits.
-# Usage: git cliff -o CHANGELOG.md
+# Usage: git cliff --unreleased, then edit the output into CHANGELOG.md (see CONTRIBUTING).
 
 [changelog]
 header = """

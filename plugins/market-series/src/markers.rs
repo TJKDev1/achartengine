@@ -2,7 +2,8 @@
 //! a signal, a fill or an earnings date, with an optional label.
 
 use achart_core::{Dataset, Timestamp};
-use achart_draw::{Color, Command, Point};
+use achart_draw::theme::ColorToken;
+use achart_draw::{Command, Paint, Point};
 use achart_view::{TimeScale, pixel_columns};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,24 +20,25 @@ use achart_series::{SeriesError, ValueScale};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MarkerStyle {
     /// The colour of markers above their bar, and of their labels.
-    pub above: Color,
+    pub above: Paint,
     /// The colour of markers below their bar, and of their labels.
-    pub below: Color,
+    pub below: Paint,
     /// The width and height of each triangle, in pixels.
     pub size: f32,
     /// The space between a bar and its marker, and between a marker and its label, in pixels.
     pub gap: f32,
-    /// The font size of labels, in pixels.
+    /// The font size of labels, in pixels. It is a number of pixels rather than a theme token,
+    /// because a label below its marker is placed by its size.
     pub text_size: f32,
 }
 
 impl Default for MarkerStyle {
-    /// Red markers above bars and green ones below, 8 pixels across, 4 pixels from their bar,
-    /// with 12-pixel labels.
+    /// Markers in the theme's [`ColorToken::Down`] above bars and [`ColorToken::Up`] below, 8
+    /// pixels across, 4 pixels from their bar, with 12-pixel labels.
     fn default() -> Self {
         Self {
-            above: Color::rgb(239, 83, 80),
-            below: Color::rgb(38, 166, 154),
+            above: ColorToken::Down.into(),
+            below: ColorToken::Up.into(),
             size: 8.0,
             gap: 4.0,
             text_size: 12.0,
@@ -350,7 +352,7 @@ impl Drawn {
         self.labels.push(Command::Text {
             origin: Point::new(left, baseline),
             content: String::from(content),
-            size: style.text_size,
+            size: style.text_size.into(),
             color,
         });
     }
@@ -371,7 +373,7 @@ mod tests {
     use crate::CandleStyle;
     use crate::test_support::{bars, price_scale, time_scale, without};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
-    use achart_draw::{Color, Command, Point};
+    use achart_draw::{Color, Command, Length, Paint, Point};
     use achart_series::SeriesError;
     use achart_view::{LinearScale, Span};
     use alloc::string::String;
@@ -379,8 +381,8 @@ mod tests {
     use alloc::vec::Vec;
 
     const STYLE: MarkerStyle = MarkerStyle {
-        above: Color::rgb(255, 0, 0),
-        below: Color::rgb(0, 255, 0),
+        above: Paint::Color(Color::rgb(255, 0, 0)),
+        below: Paint::Color(Color::rgb(0, 255, 0)),
         size: 4.0,
         gap: 2.0,
         text_size: 10.0,
@@ -418,7 +420,7 @@ mod tests {
         )
     }
 
-    fn triangles(color: Color, triangles: &[[(f32, f32); 3]]) -> Command {
+    fn triangles(color: Paint, triangles: &[[(f32, f32); 3]]) -> Command {
         Command::FillTriangles {
             color,
             triangles: triangles
@@ -428,11 +430,11 @@ mod tests {
         }
     }
 
-    fn label(content: &str, (x, y): (f32, f32), color: Color) -> Command {
+    fn label(content: &str, (x, y): (f32, f32), color: Paint) -> Command {
         Command::Text {
             origin: Point::new(x, y),
             content: String::from(content),
-            size: 10.0,
+            size: Length::Pixels(10.0),
             color,
         }
     }

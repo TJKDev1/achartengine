@@ -124,6 +124,11 @@ order ([§6.3](DESIGN.md#63-update-protocol-d7)).
 an output that has it, which is how a broker's orders input refuses anything but orders
 ([§6.2](DESIGN.md#62-graph), [ADR 0031](adr/0031-order-ports-and-arming.md)).
 
+**Theme token**: a named colour, length or duration of the theme, such as `color.up` or
+`width.line`. Draw commands name tokens instead of fixed values, and the host resolves them with
+the current theme when it draws, so changing the theme restyles every plugin without running it
+([§4.3](DESIGN.md#43-widget-library-achart-ui), [ADR 0039](adr/0039-theme-tokens.md)).
+
 **Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps
 no state: the host's editor runs the gestures and asks the tool to create, drag and draw a
 drawing's state ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md)).

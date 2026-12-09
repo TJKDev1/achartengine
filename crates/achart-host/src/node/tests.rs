@@ -74,7 +74,7 @@ fn error(message: &str) -> NodeError {
 
 /// The requests the node's plugin got, decoded.
 fn requests(node: &TestNode) -> Vec<Request> {
-    let requests = &node.plugin.requests;
+    let requests = &node.plugin.borrow().requests;
     requests
         .iter()
         .map(|r| Request::decode(r).unwrap())
@@ -109,7 +109,7 @@ fn the_node_has_the_ports_the_plugin_answers_init_with() {
         "Init carries the ABI version and the settings"
     );
     assert_eq!(
-        node.plugin.fuel(),
+        node.plugin.borrow().fuel(),
         Ok(FUEL - FUEL_PER_REQUEST),
         "Init ran on the node's fuel"
     );
@@ -130,6 +130,11 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
                 rng: Rng::new(0),
             },
             "the plugin answered Init with changes instead of its ports",
+        ),
+        (
+            "output schemas",
+            Response::Outputs(Vec::new()),
+            "the plugin answered Init with output schemas instead of its ports",
         ),
     ];
     for (case, response, message) in cases {
@@ -171,7 +176,7 @@ fn updates_send_the_changes_and_return_the_plugins() {
          the changes"
     );
     assert_eq!(
-        node.plugin.fuel(),
+        node.plugin.borrow().fuel(),
         Ok(FUEL - FUEL_PER_REQUEST),
         "each request starts with the node's fuel"
     );
@@ -189,6 +194,11 @@ fn an_update_fails_unless_the_plugin_answers_with_changes() {
             "ports",
             ports(),
             "the plugin answered Update with its ports instead of changes",
+        ),
+        (
+            "output schemas",
+            Response::Outputs(vec![schema("sma")]),
+            "the plugin answered Update with output schemas instead of changes",
         ),
     ];
     for (case, response, message) in cases {
@@ -273,7 +283,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     };
     let mut node = PluginNode::new(watching, Role::Compute, b"", FUEL, link.clone()).unwrap();
     assert_eq!(
-        node.plugin.seen.drain(..).collect::<Vec<_>>(),
+        node.plugin.get_mut().seen.drain(..).collect::<Vec<_>>(),
         [Some(Licence::default())],
         "Init sees a licence that allows everything, since the plugin has read nothing"
     );
@@ -295,7 +305,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     let mut context = Context::new(Timestamp(8), &mut rng, false);
     node.update(&mut context, &input).unwrap();
     assert_eq!(
-        node.plugin.seen,
+        node.plugin.borrow().seen,
         [Some(licence), None],
         "the first update's rules, then nothing for a context that doesn't know them"
     );
@@ -374,7 +384,7 @@ fn an_update_carries_the_results_that_arrived_once() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { results, .. } => Some(results),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -579,7 +589,7 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -739,7 +749,7 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -896,6 +906,165 @@ fn an_update_whose_fuel_couldnt_be_set_records_no_fuel() {
     );
 }
 
+/// `schema(column)` with a `volume` column after it, as a pass-through gives it.
+fn with_volume(column: &str) -> Schema {
+    let mut schema = schema(column);
+    schema
+        .columns
+        .push(ColumnSpec::new("volume", ColumnType::F64));
+    schema
+}
+
+#[test]
+fn outputs_for_asks_the_plugin() {
+    let derived = Response::Outputs(vec![with_volume("sma")]);
+    let node = node_answering(&[ports(), derived]).unwrap();
+    let inputs = [with_volume("close")];
+    assert_eq!(node.outputs_for(&inputs), [with_volume("sma")]);
+    assert_eq!(
+        requests(&node).get(1),
+        Some(&Request::OutputsFor {
+            inputs: inputs.to_vec(),
+        }),
+        "OutputsFor carries the input schemas"
+    );
+    assert_eq!(
+        node.plugin.borrow().fuel(),
+        Ok(FUEL - FUEL_PER_REQUEST),
+        "OutputsFor runs on the node's fuel"
+    );
+}
+
+#[test]
+fn a_derived_output_loses_tags_its_port_didnt_declare() {
+    let both = [ORDERS, LIVE_ORDERS];
+    let cases: [(Option<Orders>, &[&str]); 3] = [
+        (None, &[]),
+        (Some(Orders::Paper), &[ORDERS]),
+        (Some(Orders::Live), &both),
+    ];
+    for (orders, kept) in cases {
+        let declared = Response::Ports {
+            inputs: vec![orders_input(&both)],
+            outputs: vec![tagged(schema("quantity"), &both)],
+        };
+        // The plugin passes its input through with its tags, and adds one the host doesn't know.
+        let derived = Response::Outputs(vec![tagged(
+            schema("quantity"),
+            &[ORDERS, LIVE_ORDERS, "unknown"],
+        )]);
+        let link = NodeLink::new(false, orders, false);
+        let node = node_linked(&[declared, derived], FUEL, link).unwrap();
+        assert_eq!(
+            node.outputs_for(&[orders_input(&both)]),
+            [tagged(schema("quantity"), kept)],
+            "granted {orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_derived_output_regains_declared_tags_the_plugin_left_off() {
+    let declared = Response::Ports {
+        inputs: vec![schema("close")],
+        outputs: vec![tagged(schema("quantity"), &[ORDERS])],
+    };
+    let derived = Response::Outputs(vec![with_volume("quantity")]);
+    let link = NodeLink::new(false, Some(Orders::Paper), false);
+    let node = node_linked(&[declared, derived], FUEL, link).unwrap();
+    assert_eq!(
+        node.outputs_for(&[schema("close")]),
+        [tagged(with_volume("quantity"), &[ORDERS])],
+        "a granted tag the plugin left off is kept"
+    );
+}
+
+#[test]
+fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
+    let cases = [
+        (
+            "an error, as a plugin built before OutputsFor answers",
+            // What a plugin built before OutputsFor says.
+            Some(Response::Error(
+                "couldn't decode the request: expected a request: tag 0 or 1, with its fields \
+                 at byte 0"
+                    .into(),
+            )),
+        ),
+        (
+            "too many schemas",
+            Some(Response::Outputs(vec![with_volume("sma"), schema("sma")])),
+        ),
+        ("too few schemas", Some(Response::Outputs(Vec::new()))),
+        ("ports", Some(ports())),
+        (
+            "changes",
+            Some(Response::Changes {
+                outputs: Vec::new(),
+                rng: Rng::new(1),
+            }),
+        ),
+    ];
+    for (case, answer) in cases {
+        let responses: Vec<Response> = [Some(ports()), answer].into_iter().flatten().collect();
+        let node = node_answering(&responses).unwrap();
+        assert_eq!(
+            node.outputs_for(&[with_volume("close")]),
+            [schema("sma")],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_outputs_for_breaks_the_node() {
+    // The plugin has no response left for OutputsFor, so its call traps.
+    let mut node = node_answering(&[ports()]).unwrap();
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "the node keeps its declared outputs"
+    );
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "and asks no more"
+    );
+    assert_eq!(
+        requests(&node).len(),
+        2,
+        "Init and one OutputsFor reached the plugin"
+    );
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Err(error(
+            "the plugin failed while deriving its output schemas: plugin trapped: no \
+             response left"
+        )),
+        "the update fails with the cause, without calling the plugin"
+    );
+    assert_eq!(node.plugin.borrow().requests.len(), 2, "no Update was sent");
+}
+
+#[test]
+fn a_refused_outputs_for_leaves_the_node_working() {
+    let changes = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    let refusal = Response::Error("unknown request".into());
+    let mut node = node_answering(&[ports(), refusal, changes]).unwrap();
+    assert_eq!(node.outputs_for(&[schema("close")]), [schema("sma")]);
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Ok(vec![Vec::new()])
+    );
+}
+
 /// A source of orders that starts with none. Asked for older rows, it sends its orders at
 /// times 1 and 2 as a revise at row 0, as [`Context::load_older`] says a source should, and
 /// otherwise its next live batch.
@@ -974,7 +1143,7 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(

@@ -2,7 +2,7 @@
 //!
 //! The host and a plugin exchange MessagePack messages through plugin memory. This crate
 //! encodes and decodes them, so the host (`achart-host`) and plugins agree on every byte without
-//! a plugin linking the host. A compute plugin answers two [`Request`]s:
+//! a plugin linking the host. A compute plugin answers three [`Request`]s:
 //!
 //! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
@@ -11,6 +11,10 @@
 //!   calls that finished since then. The plugin answers with its changes per output port and
 //!   the generator after it drew from it, [`Response::Changes`], or [`Response::Error`]. The
 //!   host keeps the generator (DESIGN §7).
+//! - **`OutputsFor`**, with the schemas feeding the node's inputs, whenever the graph derives the
+//!   node's output schemas (ADR 0032). The plugin answers with its output schemas,
+//!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
+//!   and the host keeps its declared schemas (ADR 0043).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
@@ -41,10 +45,12 @@
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
+//! | `OutputsFor` request | `[2, inputs: [schema, ...]]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
+//! | Outputs response | `[3, outputs: [schema, ...]]` |
 //! | Changes | `[change, ...]` |
 //! | Reset | `[0, dataset]` |
 //! | Append | `[1, dataset]` |
@@ -125,7 +131,7 @@ pub use host_call::{
     SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
-pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
+pub use message::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
 pub use settings::{Setting, SettingError, Settings};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
 

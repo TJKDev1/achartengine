@@ -305,12 +305,283 @@ impl core::marker::Unpin for achart_draw::input::WheelEvent
 impl core::marker::UnsafeUnpin for achart_draw::input::WheelEvent
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::WheelEvent
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::WheelEvent
+pub mod achart_draw::theme
+pub enum achart_draw::theme::ColorToken
+pub achart_draw::theme::ColorToken::Accent
+pub achart_draw::theme::ColorToken::AreaFill
+pub achart_draw::theme::ColorToken::Background
+pub achart_draw::theme::ColorToken::Border
+pub achart_draw::theme::ColorToken::Crosshair
+pub achart_draw::theme::ColorToken::Down
+pub achart_draw::theme::ColorToken::DownFill
+pub achart_draw::theme::ColorToken::Grid
+pub achart_draw::theme::ColorToken::Line
+pub achart_draw::theme::ColorToken::Neutral
+pub achart_draw::theme::ColorToken::NeutralFill
+pub achart_draw::theme::ColorToken::OnAccent
+pub achart_draw::theme::ColorToken::Surface
+pub achart_draw::theme::ColorToken::Text
+pub achart_draw::theme::ColorToken::TextMuted
+pub achart_draw::theme::ColorToken::Up
+pub achart_draw::theme::ColorToken::UpFill
+impl achart_draw::theme::ColorToken
+pub const achart_draw::theme::ColorToken::ALL: [Self; 17]
+pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
+impl core::clone::Clone for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::ColorToken
+impl core::cmp::Ord for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<achart_draw::theme::ColorToken> for achart_draw::Paint
+pub fn achart_draw::Paint::from(achart_draw::theme::ColorToken) -> Self
+impl core::fmt::Debug for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::theme::ColorToken
+pub fn achart_draw::theme::ColorToken::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_draw::theme::ColorToken
+impl core::marker::StructuralPartialEq for achart_draw::theme::ColorToken
+impl core::marker::Forget for achart_draw::theme::ColorToken
+impl core::marker::Freeze for achart_draw::theme::ColorToken
+impl core::marker::Move for achart_draw::theme::ColorToken
+impl core::marker::Send for achart_draw::theme::ColorToken
+impl core::marker::Sync for achart_draw::theme::ColorToken
+impl core::marker::Unpin for achart_draw::theme::ColorToken
+impl core::marker::UnsafeUnpin for achart_draw::theme::ColorToken
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::ColorToken
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::ColorToken
+pub enum achart_draw::theme::LengthToken
+pub achart_draw::theme::LengthToken::FocusWidth
+pub achart_draw::theme::LengthToken::LargeSpace
+pub achart_draw::theme::LengthToken::LargeTextSize
+pub achart_draw::theme::LengthToken::LineWidth
+pub achart_draw::theme::LengthToken::MediumRadius
+pub achart_draw::theme::LengthToken::MediumSpace
+pub achart_draw::theme::LengthToken::SmallRadius
+pub achart_draw::theme::LengthToken::SmallSpace
+pub achart_draw::theme::LengthToken::SmallTextSize
+pub achart_draw::theme::LengthToken::TextSize
+pub achart_draw::theme::LengthToken::ThinLineWidth
+impl achart_draw::theme::LengthToken
+pub const achart_draw::theme::LengthToken::ALL: [Self; 11]
+pub const fn achart_draw::theme::LengthToken::default_pixels(self) -> f32
+pub fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
+impl core::clone::Clone for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::LengthToken
+impl core::cmp::Ord for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<achart_draw::theme::LengthToken> for achart_draw::Length
+pub fn achart_draw::Length::from(achart_draw::theme::LengthToken) -> Self
+impl core::fmt::Debug for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::theme::LengthToken
+pub fn achart_draw::theme::LengthToken::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_draw::theme::LengthToken
+impl core::marker::StructuralPartialEq for achart_draw::theme::LengthToken
+impl core::marker::Forget for achart_draw::theme::LengthToken
+impl core::marker::Freeze for achart_draw::theme::LengthToken
+impl core::marker::Move for achart_draw::theme::LengthToken
+impl core::marker::Send for achart_draw::theme::LengthToken
+impl core::marker::Sync for achart_draw::theme::LengthToken
+impl core::marker::Unpin for achart_draw::theme::LengthToken
+impl core::marker::UnsafeUnpin for achart_draw::theme::LengthToken
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::LengthToken
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::LengthToken
+pub enum achart_draw::theme::MotionToken
+pub achart_draw::theme::MotionToken::Fast
+pub achart_draw::theme::MotionToken::Normal
+pub achart_draw::theme::MotionToken::Slow
+impl achart_draw::theme::MotionToken
+pub const achart_draw::theme::MotionToken::ALL: [Self; 3]
+pub const fn achart_draw::theme::MotionToken::default_millis(self) -> u32
+pub fn achart_draw::theme::MotionToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::MotionToken::name(self) -> &'static str
+impl core::clone::Clone for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::MotionToken
+impl core::cmp::Ord for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::theme::MotionToken
+pub fn achart_draw::theme::MotionToken::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_draw::theme::MotionToken
+impl core::marker::StructuralPartialEq for achart_draw::theme::MotionToken
+impl core::marker::Forget for achart_draw::theme::MotionToken
+impl core::marker::Freeze for achart_draw::theme::MotionToken
+impl core::marker::Move for achart_draw::theme::MotionToken
+impl core::marker::Send for achart_draw::theme::MotionToken
+impl core::marker::Sync for achart_draw::theme::MotionToken
+impl core::marker::Unpin for achart_draw::theme::MotionToken
+impl core::marker::UnsafeUnpin for achart_draw::theme::MotionToken
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::MotionToken
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::MotionToken
+pub enum achart_draw::theme::Palette
+pub achart_draw::theme::Palette::ColorBlind
+pub achart_draw::theme::Palette::Dark
+pub achart_draw::theme::Palette::Light
+impl achart_draw::theme::Palette
+pub const achart_draw::theme::Palette::ALL: [Self; 3]
+pub const fn achart_draw::theme::Palette::color(self, achart_draw::theme::ColorToken) -> achart_draw::Color
+pub fn achart_draw::theme::Palette::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::Palette::name(self) -> &'static str
+impl core::clone::Clone for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::Palette
+impl core::cmp::PartialEq for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::eq(&self, &Self) -> bool
+impl core::default::Default for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::default() -> Self
+impl core::fmt::Debug for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::theme::Palette
+pub fn achart_draw::theme::Palette::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_draw::theme::Palette
+impl core::marker::StructuralPartialEq for achart_draw::theme::Palette
+impl core::marker::Forget for achart_draw::theme::Palette
+impl core::marker::Freeze for achart_draw::theme::Palette
+impl core::marker::Move for achart_draw::theme::Palette
+impl core::marker::Send for achart_draw::theme::Palette
+impl core::marker::Sync for achart_draw::theme::Palette
+impl core::marker::Unpin for achart_draw::theme::Palette
+impl core::marker::UnsafeUnpin for achart_draw::theme::Palette
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Palette
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Palette
+pub enum achart_draw::theme::Problem
+pub achart_draw::theme::Problem::BadColor(alloc::string::String)
+pub achart_draw::theme::Problem::BadLength(alloc::string::String)
+pub achart_draw::theme::Problem::BadMotion(alloc::string::String)
+pub achart_draw::theme::Problem::BaseInOverrides
+pub achart_draw::theme::Problem::NotAssignment
+pub achart_draw::theme::Problem::Repeated(alloc::string::String)
+pub achart_draw::theme::Problem::UnknownName(alloc::string::String)
+pub achart_draw::theme::Problem::UnknownPalette(alloc::string::String)
+impl core::clone::Clone for achart_draw::theme::Problem
+pub fn achart_draw::theme::Problem::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::Problem
+impl core::cmp::PartialEq for achart_draw::theme::Problem
+pub fn achart_draw::theme::Problem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::theme::Problem
+pub fn achart_draw::theme::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_draw::theme::Problem
+pub fn achart_draw::theme::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::Problem
+impl core::marker::Forget for achart_draw::theme::Problem
+impl core::marker::Freeze for achart_draw::theme::Problem
+impl core::marker::Move for achart_draw::theme::Problem
+impl core::marker::Send for achart_draw::theme::Problem
+impl core::marker::Sync for achart_draw::theme::Problem
+impl core::marker::Unpin for achart_draw::theme::Problem
+impl core::marker::UnsafeUnpin for achart_draw::theme::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Problem
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Problem
+pub struct achart_draw::theme::FileError
+pub achart_draw::theme::FileError::line: usize
+pub achart_draw::theme::FileError::problem: achart_draw::theme::Problem
+impl core::clone::Clone for achart_draw::theme::FileError
+pub fn achart_draw::theme::FileError::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::FileError
+impl core::cmp::PartialEq for achart_draw::theme::FileError
+pub fn achart_draw::theme::FileError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_draw::theme::FileError
+impl core::fmt::Debug for achart_draw::theme::FileError
+pub fn achart_draw::theme::FileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_draw::theme::FileError
+pub fn achart_draw::theme::FileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::FileError
+impl core::marker::Forget for achart_draw::theme::FileError
+impl core::marker::Freeze for achart_draw::theme::FileError
+impl core::marker::Move for achart_draw::theme::FileError
+impl core::marker::Send for achart_draw::theme::FileError
+impl core::marker::Sync for achart_draw::theme::FileError
+impl core::marker::Unpin for achart_draw::theme::FileError
+impl core::marker::UnsafeUnpin for achart_draw::theme::FileError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::FileError
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::FileError
+pub struct achart_draw::theme::Overrides
+pub achart_draw::theme::Overrides::colors: alloc::collections::btree::map::BTreeMap<achart_draw::theme::ColorToken, achart_draw::Color>
+pub achart_draw::theme::Overrides::lengths: alloc::collections::btree::map::BTreeMap<achart_draw::theme::LengthToken, f32>
+pub achart_draw::theme::Overrides::motions: alloc::collections::btree::map::BTreeMap<achart_draw::theme::MotionToken, u32>
+impl achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::apply(&mut self, &Self)
+pub fn achart_draw::theme::Overrides::is_empty(&self) -> bool
+impl achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::parse(&str) -> core::result::Result<Self, achart_draw::theme::FileError>
+impl core::clone::Clone for achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::eq(&self, &Self) -> bool
+impl core::default::Default for achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::default() -> Self
+impl core::fmt::Debug for achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_draw::theme::Overrides
+pub fn achart_draw::theme::Overrides::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::Overrides
+impl core::marker::Forget for achart_draw::theme::Overrides
+impl core::marker::Freeze for achart_draw::theme::Overrides
+impl core::marker::Move for achart_draw::theme::Overrides
+impl core::marker::Send for achart_draw::theme::Overrides
+impl core::marker::Sync for achart_draw::theme::Overrides
+impl core::marker::Unpin for achart_draw::theme::Overrides
+impl core::marker::UnsafeUnpin for achart_draw::theme::Overrides
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Overrides
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Overrides
+pub struct achart_draw::theme::Theme
+pub achart_draw::theme::Theme::overrides: achart_draw::theme::Overrides
+pub achart_draw::theme::Theme::palette: achart_draw::theme::Palette
+impl achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::color(&self, achart_draw::theme::ColorToken) -> achart_draw::Color
+pub fn achart_draw::theme::Theme::length(&self, achart_draw::theme::LengthToken) -> f32
+pub fn achart_draw::theme::Theme::motion(&self, achart_draw::theme::MotionToken) -> u32
+pub fn achart_draw::theme::Theme::new(achart_draw::theme::Palette) -> Self
+pub fn achart_draw::theme::Theme::paint(&self, achart_draw::Paint) -> achart_draw::Color
+pub fn achart_draw::theme::Theme::pixels(&self, achart_draw::Length) -> f32
+pub fn achart_draw::theme::Theme::with(&self, &achart_draw::theme::Overrides) -> Self
+impl achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::parse(&str) -> core::result::Result<Self, achart_draw::theme::FileError>
+impl core::clone::Clone for achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::eq(&self, &Self) -> bool
+impl core::default::Default for achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::default() -> Self
+impl core::fmt::Debug for achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::Theme
+impl core::marker::Forget for achart_draw::theme::Theme
+impl core::marker::Freeze for achart_draw::theme::Theme
+impl core::marker::Move for achart_draw::theme::Theme
+impl core::marker::Send for achart_draw::theme::Theme
+impl core::marker::Sync for achart_draw::theme::Theme
+impl core::marker::Unpin for achart_draw::theme::Theme
+impl core::marker::UnsafeUnpin for achart_draw::theme::Theme
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Theme
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Theme
 pub enum achart_draw::Command
 pub achart_draw::Command::FillRects
-pub achart_draw::Command::FillRects::color: achart_draw::Color
+pub achart_draw::Command::FillRects::color: achart_draw::Paint
 pub achart_draw::Command::FillRects::rects: alloc::vec::Vec<achart_draw::Rect>
 pub achart_draw::Command::FillTriangles
-pub achart_draw::Command::FillTriangles::color: achart_draw::Color
+pub achart_draw::Command::FillTriangles::color: achart_draw::Paint
 pub achart_draw::Command::FillTriangles::triangles: alloc::vec::Vec<[achart_draw::Point; 3]>
 pub achart_draw::Command::Polyline
 pub achart_draw::Command::Polyline::points: alloc::vec::Vec<achart_draw::Point>
@@ -319,10 +590,10 @@ pub achart_draw::Command::Segments
 pub achart_draw::Command::Segments::segments: alloc::vec::Vec<[achart_draw::Point; 2]>
 pub achart_draw::Command::Segments::stroke: achart_draw::Stroke
 pub achart_draw::Command::Text
-pub achart_draw::Command::Text::color: achart_draw::Color
+pub achart_draw::Command::Text::color: achart_draw::Paint
 pub achart_draw::Command::Text::content: alloc::string::String
 pub achart_draw::Command::Text::origin: achart_draw::Point
-pub achart_draw::Command::Text::size: f32
+pub achart_draw::Command::Text::size: achart_draw::Length
 impl core::clone::Clone for achart_draw::Command
 pub fn achart_draw::Command::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::Command
@@ -339,6 +610,57 @@ impl core::marker::Unpin for achart_draw::Command
 impl core::marker::UnsafeUnpin for achart_draw::Command
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Command
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Command
+pub enum achart_draw::Length
+pub achart_draw::Length::Pixels(f32)
+pub achart_draw::Length::Token(achart_draw::theme::LengthToken)
+impl core::clone::Clone for achart_draw::Length
+pub fn achart_draw::Length::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::Length
+pub fn achart_draw::Length::eq(&self, &Self) -> bool
+impl core::convert::From<achart_draw::theme::LengthToken> for achart_draw::Length
+pub fn achart_draw::Length::from(achart_draw::theme::LengthToken) -> Self
+impl core::convert::From<f32> for achart_draw::Length
+pub fn achart_draw::Length::from(f32) -> Self
+impl core::fmt::Debug for achart_draw::Length
+pub fn achart_draw::Length::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::Length
+impl core::marker::StructuralPartialEq for achart_draw::Length
+impl core::marker::Forget for achart_draw::Length
+impl core::marker::Freeze for achart_draw::Length
+impl core::marker::Move for achart_draw::Length
+impl core::marker::Send for achart_draw::Length
+impl core::marker::Sync for achart_draw::Length
+impl core::marker::Unpin for achart_draw::Length
+impl core::marker::UnsafeUnpin for achart_draw::Length
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Length
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::Length
+pub enum achart_draw::Paint
+pub achart_draw::Paint::Color(achart_draw::Color)
+pub achart_draw::Paint::Token(achart_draw::theme::ColorToken)
+impl core::clone::Clone for achart_draw::Paint
+pub fn achart_draw::Paint::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::Paint
+impl core::cmp::PartialEq for achart_draw::Paint
+pub fn achart_draw::Paint::eq(&self, &Self) -> bool
+impl core::convert::From<achart_draw::Color> for achart_draw::Paint
+pub fn achart_draw::Paint::from(achart_draw::Color) -> Self
+impl core::convert::From<achart_draw::theme::ColorToken> for achart_draw::Paint
+pub fn achart_draw::Paint::from(achart_draw::theme::ColorToken) -> Self
+impl core::fmt::Debug for achart_draw::Paint
+pub fn achart_draw::Paint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::Paint
+pub fn achart_draw::Paint::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_draw::Paint
+impl core::marker::StructuralPartialEq for achart_draw::Paint
+impl core::marker::Forget for achart_draw::Paint
+impl core::marker::Freeze for achart_draw::Paint
+impl core::marker::Move for achart_draw::Paint
+impl core::marker::Send for achart_draw::Paint
+impl core::marker::Sync for achart_draw::Paint
+impl core::marker::Unpin for achart_draw::Paint
+impl core::marker::UnsafeUnpin for achart_draw::Paint
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Paint
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::Paint
 pub struct achart_draw::Color
 pub achart_draw::Color::a: u8
 pub achart_draw::Color::b: u8
@@ -351,6 +673,8 @@ pub fn achart_draw::Color::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::Color
 impl core::cmp::PartialEq for achart_draw::Color
 pub fn achart_draw::Color::eq(&self, &Self) -> bool
+impl core::convert::From<achart_draw::Color> for achart_draw::Paint
+pub fn achart_draw::Paint::from(achart_draw::Color) -> Self
 impl core::fmt::Debug for achart_draw::Color
 pub fn achart_draw::Color::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::hash::Hash for achart_draw::Color
@@ -411,8 +735,8 @@ impl core::marker::UnsafeUnpin for achart_draw::Rect
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Rect
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Rect
 pub struct achart_draw::Stroke
-pub achart_draw::Stroke::color: achart_draw::Color
-pub achart_draw::Stroke::width: f32
+pub achart_draw::Stroke::color: achart_draw::Paint
+pub achart_draw::Stroke::width: achart_draw::Length
 impl core::clone::Clone for achart_draw::Stroke
 pub fn achart_draw::Stroke::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::Stroke

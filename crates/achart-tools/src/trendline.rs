@@ -36,8 +36,8 @@ impl Default for Trendline {
     fn default() -> Self {
         Self {
             stroke: Stroke {
-                color: Color::rgb(255, 152, 0),
-                width: 2.0,
+                color: Color::rgb(255, 152, 0).into(),
+                width: 2.0.into(),
             },
         }
     }
