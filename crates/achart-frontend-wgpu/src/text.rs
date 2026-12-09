@@ -523,10 +523,18 @@ mod tests {
     }
 
     /// Fills what's left of the atlas with empty rows as wide as it.
+    ///
+    /// Each row takes at least one texel of height, so the atlas is full after `size` rows at
+    /// most. The bound keeps a broken allocator from looping forever.
     fn fill_atlas(text: &mut Text) {
         let atlas = text.atlas_mut();
         let row = vec![0; atlas.size() as usize];
-        while atlas.insert(atlas.size(), 1, &row).is_some() {}
+        let filled = (0..=atlas.size()).any(|_| atlas.insert(atlas.size(), 1, &row).is_none());
+        assert!(
+            filled,
+            "the atlas should be full within {} rows",
+            atlas.size()
+        );
     }
 
     #[test]
