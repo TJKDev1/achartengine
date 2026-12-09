@@ -10,7 +10,9 @@
 //! ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
 //! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a
 //! plugin's services to its node, and lets the app arm a live broker, whose node passes its
-//! orders on only while armed (ADR 0031).
+//! orders on only while armed (ADR 0031). Each link's [`Meter`] records the fuel and time of
+//! the node's latest update, and [`reload`] builds a plugin's nodes again from a new module
+//! (ADR 0034).
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -28,9 +30,11 @@ mod grants;
 mod link;
 mod manifest_section;
 mod memory;
+mod meter;
 mod net;
 mod node;
 mod order_gate;
+mod reload;
 mod runtime;
 mod secrets;
 mod services;
@@ -58,11 +62,13 @@ pub use grants::Grants;
 pub use link::{ArmState, NodeLink};
 pub use manifest_section::read_manifest;
 pub use memory::{Region, copy_in, copy_out};
+pub use meter::{Clock, Meter, Metered, Usage};
 pub use net::{
     CannedEventStream, CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend,
     RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
+pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
 pub use services::{

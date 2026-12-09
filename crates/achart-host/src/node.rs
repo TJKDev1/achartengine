@@ -40,6 +40,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
 /// drops orders until the app arms the node through its link, and makes the node journaled.
 ///
+/// Each update that reaches the plugin records the fuel it spent and the time it took in the
+/// link's [`Meter`](crate::Meter), whether it succeeds or not (ADR 0034).
+///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
 /// results a failed Update carried are gone. An error from the node means the plugin can't be
 /// trusted, so drop it rather than update it again.
@@ -83,7 +86,7 @@ impl<P: Plugin> PluginNode<P> {
         let read_licence = link.read_licence();
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
-        let response = exchange(&mut plugin, fuel, &request);
+        let (response, _spent) = exchange(&mut plugin, fuel, &request);
         read_licence.set(None);
         match response? {
             Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
@@ -134,6 +137,8 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let meter = self.link.meter();
+        let started_at_tick = meter.read_clock();
         let passed = self.pass_orders(inputs)?;
         let changes: Vec<&[Change]> = inputs
             .iter()
@@ -151,8 +156,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         .map_err(|error| node_error(&error))?;
         let read_licence = self.link.read_licence();
         read_licence.set(context.read_licence());
-        let response = exchange(&mut self.plugin, self.fuel, &request);
+        let (response, spent) = exchange(&mut self.plugin, self.fuel, &request);
         read_licence.set(None);
+        // Before `response?`, so a failed update is recorded too.
+        meter.record(context.now(), started_at_tick, spent);
         match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
@@ -259,12 +266,32 @@ fn unknown_tag(side: &str, port: usize, tag: &str) -> NodeError {
     }
 }
 
+/// The fuel `plugin` spent since it was given `fuel`, or `None` if its backend can't say.
+fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
+    let left = plugin.fuel().ok()?;
+    Some(fuel.saturating_sub(left))
+}
+
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
-fn exchange(plugin: &mut dyn Plugin, fuel: u64, request: &[u8]) -> Result<Response, NodeError> {
-    plugin.set_fuel(fuel).map_err(|error| node_error(&error))?;
-    let response = call_export(plugin, request).map_err(|error| node_error(&error))?;
-    Response::decode(&response)
-        .map_err(|error| node_error(&format!("couldn't decode the plugin's response: {error}")))
+///
+/// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
+/// the plugin's gauge then still shows what the previous request left.
+fn exchange(
+    plugin: &mut dyn Plugin,
+    fuel: u64,
+    request: &[u8],
+) -> (Result<Response, NodeError>, Option<u64>) {
+    if let Err(error) = plugin.set_fuel(fuel) {
+        return (Err(node_error(&error)), None);
+    }
+    let response = call_export(plugin, request)
+        .map_err(|error| node_error(&error))
+        .and_then(|response| {
+            Response::decode(&response).map_err(|error| {
+                node_error(&format!("couldn't decode the plugin's response: {error}"))
+            })
+        });
+    (response, spent_fuel(plugin, fuel))
 }
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.

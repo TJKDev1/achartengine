@@ -214,6 +214,29 @@ impl core::marker::Unpin for achart_view::SessionError
 impl core::marker::UnsafeUnpin for achart_view::SessionError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::SessionError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::SessionError
+pub enum achart_view::Shape
+pub achart_view::Shape::Disc
+pub achart_view::Shape::Disc::center: achart_draw::Point
+pub achart_view::Shape::Disc::radius: f32
+pub achart_view::Shape::Rect(achart_draw::Rect)
+pub achart_view::Shape::Segment([achart_draw::Point; 2])
+impl core::clone::Clone for achart_view::Shape
+pub fn achart_view::Shape::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Shape
+pub fn achart_view::Shape::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Shape
+pub fn achart_view::Shape::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Shape
+impl core::marker::StructuralPartialEq for achart_view::Shape
+impl core::marker::Forget for achart_view::Shape
+impl core::marker::Freeze for achart_view::Shape
+impl core::marker::Move for achart_view::Shape
+impl core::marker::Send for achart_view::Shape
+impl core::marker::Sync for achart_view::Shape
+impl core::marker::Unpin for achart_view::Shape
+impl core::marker::UnsafeUnpin for achart_view::Shape
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Shape
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Shape
 pub enum achart_view::Snap
 pub achart_view::Snap::Free
 pub achart_view::Snap::ToRow
@@ -235,6 +258,32 @@ impl core::marker::Unpin for achart_view::Snap
 impl core::marker::UnsafeUnpin for achart_view::Snap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Snap
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Snap
+pub enum achart_view::Target
+pub achart_view::Target::Drawing(achart_view::DrawingId)
+pub achart_view::Target::Handle
+pub achart_view::Target::Handle::drawing: achart_view::DrawingId
+pub achart_view::Target::Handle::handle: usize
+pub achart_view::Target::Series
+pub achart_view::Target::Series::row: usize
+pub achart_view::Target::Series::series: achart_view::SeriesId
+impl core::clone::Clone for achart_view::Target
+pub fn achart_view::Target::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Target
+impl core::cmp::PartialEq for achart_view::Target
+pub fn achart_view::Target::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Target
+pub fn achart_view::Target::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Target
+impl core::marker::StructuralPartialEq for achart_view::Target
+impl core::marker::Forget for achart_view::Target
+impl core::marker::Freeze for achart_view::Target
+impl core::marker::Move for achart_view::Target
+impl core::marker::Send for achart_view::Target
+impl core::marker::Sync for achart_view::Target
+impl core::marker::Unpin for achart_view::Target
+impl core::marker::UnsafeUnpin for achart_view::Target
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Target
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Target
 pub enum achart_view::TimeParts
 pub achart_view::TimeParts::Clock(achart_view::ClockPrecision)
 pub achart_view::TimeParts::Date
@@ -408,6 +457,31 @@ impl core::marker::Unpin for achart_view::Crosshair
 impl core::marker::UnsafeUnpin for achart_view::Crosshair
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Crosshair
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Crosshair
+pub struct achart_view::DrawingId(pub u64)
+impl core::clone::Clone for achart_view::DrawingId
+pub fn achart_view::DrawingId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::DrawingId
+impl core::cmp::Ord for achart_view::DrawingId
+pub fn achart_view::DrawingId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::DrawingId
+pub fn achart_view::DrawingId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::DrawingId
+pub fn achart_view::DrawingId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::DrawingId
+pub fn achart_view::DrawingId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::DrawingId
+pub fn achart_view::DrawingId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::DrawingId
+impl core::marker::StructuralPartialEq for achart_view::DrawingId
+impl core::marker::Forget for achart_view::DrawingId
+impl core::marker::Freeze for achart_view::DrawingId
+impl core::marker::Move for achart_view::DrawingId
+impl core::marker::Send for achart_view::DrawingId
+impl core::marker::Sync for achart_view::DrawingId
+impl core::marker::Unpin for achart_view::DrawingId
+impl core::marker::UnsafeUnpin for achart_view::DrawingId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::DrawingId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::DrawingId
 pub struct achart_view::Extremes
 impl achart_view::Extremes
 pub const fn achart_view::Extremes::add(&mut self, usize, f64)
@@ -430,6 +504,46 @@ impl core::marker::Unpin for achart_view::Extremes
 impl core::marker::UnsafeUnpin for achart_view::Extremes
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Extremes
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Extremes
+pub struct achart_view::Hit
+pub achart_view::Hit::distance: f64
+pub achart_view::Hit::target: achart_view::Target
+impl core::clone::Clone for achart_view::Hit
+pub fn achart_view::Hit::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Hit
+pub fn achart_view::Hit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Hit
+pub fn achart_view::Hit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Hit
+impl core::marker::StructuralPartialEq for achart_view::Hit
+impl core::marker::Forget for achart_view::Hit
+impl core::marker::Freeze for achart_view::Hit
+impl core::marker::Move for achart_view::Hit
+impl core::marker::Send for achart_view::Hit
+impl core::marker::Sync for achart_view::Hit
+impl core::marker::Unpin for achart_view::Hit
+impl core::marker::UnsafeUnpin for achart_view::Hit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Hit
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Hit
+pub struct achart_view::HitShape
+pub achart_view::HitShape::shape: achart_view::Shape
+pub achart_view::HitShape::target: achart_view::Target
+impl core::clone::Clone for achart_view::HitShape
+pub fn achart_view::HitShape::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::HitShape
+pub fn achart_view::HitShape::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::HitShape
+pub fn achart_view::HitShape::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::HitShape
+impl core::marker::StructuralPartialEq for achart_view::HitShape
+impl core::marker::Forget for achart_view::HitShape
+impl core::marker::Freeze for achart_view::HitShape
+impl core::marker::Move for achart_view::HitShape
+impl core::marker::Send for achart_view::HitShape
+impl core::marker::Sync for achart_view::HitShape
+impl core::marker::Unpin for achart_view::HitShape
+impl core::marker::UnsafeUnpin for achart_view::HitShape
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::HitShape
+impl core::panic::unwind_safe::UnwindSafe for achart_view::HitShape
 pub struct achart_view::LinearScale
 impl achart_view::LinearScale
 pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span
@@ -472,6 +586,7 @@ pub achart_view::Locale::time_separator: char
 impl achart_view::Locale
 pub fn achart_view::Locale::number(&self, core::option::Option<f64>, &achart_view::NumberFormat) -> alloc::string::String
 pub fn achart_view::Locale::time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
+pub fn achart_view::Locale::unambiguous_time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
 impl core::clone::Clone for achart_view::Locale
 pub fn achart_view::Locale::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::Locale
@@ -664,6 +779,31 @@ impl<'a> core::marker::Unpin for achart_view::PixelColumns<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::PixelColumns<'a>
+pub struct achart_view::SeriesId(pub u64)
+impl core::clone::Clone for achart_view::SeriesId
+pub fn achart_view::SeriesId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::SeriesId
+impl core::cmp::Ord for achart_view::SeriesId
+pub fn achart_view::SeriesId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::SeriesId
+pub fn achart_view::SeriesId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::SeriesId
+pub fn achart_view::SeriesId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::SeriesId
+pub fn achart_view::SeriesId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::SeriesId
+pub fn achart_view::SeriesId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::SeriesId
+impl core::marker::StructuralPartialEq for achart_view::SeriesId
+impl core::marker::Forget for achart_view::SeriesId
+impl core::marker::Freeze for achart_view::SeriesId
+impl core::marker::Move for achart_view::SeriesId
+impl core::marker::Send for achart_view::SeriesId
+impl core::marker::Sync for achart_view::SeriesId
+impl core::marker::Unpin for achart_view::SeriesId
+impl core::marker::UnsafeUnpin for achart_view::SeriesId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::SeriesId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::SeriesId
 pub struct achart_view::SeriesValues<'a>
 pub achart_view::SeriesValues::columns: &'a [&'a [f64]]
 pub achart_view::SeriesValues::times: &'a [achart_core::column::Timestamp]
@@ -882,6 +1022,7 @@ pub const achart_view::ZoneOffsets::UTC: Self
 pub fn achart_view::ZoneOffsets::changes(&self) -> &[achart_view::OffsetChange]
 pub fn achart_view::ZoneOffsets::fixed(i32) -> core::result::Result<Self, achart_view::ZoneError>
 pub const fn achart_view::ZoneOffsets::initial_offset_seconds(&self) -> i32
+pub fn achart_view::ZoneOffsets::local_time_repeats(&self, achart_core::column::Timestamp) -> bool
 pub fn achart_view::ZoneOffsets::new(i32, alloc::vec::Vec<achart_view::OffsetChange>) -> core::result::Result<Self, achart_view::ZoneError>
 pub fn achart_view::ZoneOffsets::offset_seconds_at(&self, achart_core::column::Timestamp) -> i32
 impl core::clone::Clone for achart_view::ZoneOffsets
@@ -902,4 +1043,5 @@ impl core::marker::UnsafeUnpin for achart_view::ZoneOffsets
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneOffsets
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneOffsets
 pub const achart_view::VERSION: &str
+pub fn achart_view::hit_test(&[achart_view::HitShape], achart_draw::Point, f64) -> core::option::Option<achart_view::Hit>
 pub fn achart_view::pixel_columns<'a>(&'a [achart_core::column::Timestamp], core::ops::range::Range<usize>, &achart_view::TimeScale) -> achart_view::PixelColumns<'a>

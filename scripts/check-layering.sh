@@ -13,7 +13,7 @@ set -euo pipefail
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
   [achart-core]=""
-  # The view: scales now, and the viewport, layout and hit-testing later (ADR 0013).
+  # The view: scales, the viewport, layout and hit-testing (ADR 0013); hit shapes use draw points.
   [achart-view]="achart-core achart-draw"
   [achart-abi]="achart-core"
   [achart-host]="achart-core achart-abi"
@@ -21,6 +21,9 @@ declare -A allowed=(
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
+  # workspace.json: the saved graph from core, settings from the ABI, viewport and panes from
+  # the view (ADR 0035).
+  [achart-workspace]="achart-core achart-abi achart-view"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
   # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
@@ -59,6 +62,7 @@ declare -A forbidden=(
   [achart-trading]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
+  [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-market-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"

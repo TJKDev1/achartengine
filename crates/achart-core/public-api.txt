@@ -241,6 +241,8 @@ pub achart_core::HostEdit::Remove::node: achart_core::NodeId
 pub achart_core::HostEdit::Replace
 pub achart_core::HostEdit::Replace::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Replace::node: achart_core::NodeId
+pub achart_core::HostEdit::Reserve
+pub achart_core::HostEdit::Reserve::node: achart_core::NodeId
 pub achart_core::HostEdit::Restart
 pub achart_core::HostEdit::Restart::node: achart_core::NodeId
 pub achart_core::HostEdit::Restore
@@ -292,6 +294,32 @@ impl core::marker::Unpin for achart_core::LicenceRule
 impl core::marker::UnsafeUnpin for achart_core::LicenceRule
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LicenceRule
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LicenceRule
+pub enum achart_core::LoadError
+pub achart_core::LoadError::IdTooHigh
+pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
+pub achart_core::LoadError::IdsOutOfOrder
+pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
+impl core::clone::Clone for achart_core::LoadError
+pub fn achart_core::LoadError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::LoadError
+impl core::cmp::PartialEq for achart_core::LoadError
+pub fn achart_core::LoadError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::LoadError
+impl core::fmt::Debug for achart_core::LoadError
+pub fn achart_core::LoadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::LoadError
+pub fn achart_core::LoadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::LoadError
+impl core::marker::StructuralPartialEq for achart_core::LoadError
+impl core::marker::Forget for achart_core::LoadError
+impl core::marker::Freeze for achart_core::LoadError
+impl core::marker::Move for achart_core::LoadError
+impl core::marker::Send for achart_core::LoadError
+impl core::marker::Sync for achart_core::LoadError
+impl core::marker::Unpin for achart_core::LoadError
+impl core::marker::UnsafeUnpin for achart_core::LoadError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LoadError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::LoadError
 pub enum achart_core::Precision
 pub achart_core::Precision::Auto
 pub achart_core::Precision::Decimals(u8)
@@ -590,6 +618,33 @@ impl core::marker::Unpin for achart_core::ColumnSpec
 impl core::marker::UnsafeUnpin for achart_core::ColumnSpec
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ColumnSpec
 impl core::panic::unwind_safe::UnwindSafe for achart_core::ColumnSpec
+pub struct achart_core::Connection
+pub achart_core::Connection::from: achart_core::OutputPort
+pub achart_core::Connection::to: achart_core::InputPort
+impl core::clone::Clone for achart_core::Connection
+pub fn achart_core::Connection::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Connection
+impl core::cmp::Ord for achart_core::Connection
+pub fn achart_core::Connection::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::Connection
+pub fn achart_core::Connection::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::Connection
+pub fn achart_core::Connection::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::Connection
+pub fn achart_core::Connection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::Connection
+pub fn achart_core::Connection::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::Connection
+impl core::marker::StructuralPartialEq for achart_core::Connection
+impl core::marker::Forget for achart_core::Connection
+impl core::marker::Freeze for achart_core::Connection
+impl core::marker::Move for achart_core::Connection
+impl core::marker::Send for achart_core::Connection
+impl core::marker::Sync for achart_core::Connection
+impl core::marker::Unpin for achart_core::Connection
+impl core::marker::UnsafeUnpin for achart_core::Connection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Connection
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Connection
 pub struct achart_core::Context<'a>
 impl achart_core::Context<'_>
 pub fn achart_core::Context<'_>::load_older(&self) -> core::option::Option<achart_core::Timestamp>
@@ -645,6 +700,7 @@ impl achart_core::Graph
 pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::NodeError>
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
+pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
 pub fn achart_core::Graph::licence(&self, achart_core::OutputPort) -> core::option::Option<achart_core::Licence>
@@ -670,6 +726,12 @@ pub fn achart_core::Graph::end_group(&mut self)
 pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
+impl achart_core::Graph
+pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
+pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
+impl achart_core::Graph
+pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
+pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<(achart_core::OutputPort, achart_core::InputPort)>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self
 impl core::fmt::Debug for achart_core::Graph
@@ -816,6 +878,21 @@ impl core::marker::Unpin for achart_core::Licence
 impl core::marker::UnsafeUnpin for achart_core::Licence
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Licence
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Licence
+pub struct achart_core::Loaded
+pub achart_core::Loaded::graph: achart_core::Graph
+pub achart_core::Loaded::unbuilt: alloc::vec::Vec<achart_core::Unbuilt>
+pub achart_core::Loaded::unconnected: alloc::vec::Vec<achart_core::Unconnected>
+impl core::fmt::Debug for achart_core::Loaded
+pub fn achart_core::Loaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_core::Loaded
+impl core::marker::Freeze for achart_core::Loaded
+impl core::marker::Move for achart_core::Loaded
+impl !core::marker::Send for achart_core::Loaded
+impl !core::marker::Sync for achart_core::Loaded
+impl core::marker::Unpin for achart_core::Loaded
+impl core::marker::UnsafeUnpin for achart_core::Loaded
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_core::Loaded
+impl !core::panic::unwind_safe::UnwindSafe for achart_core::Loaded
 pub struct achart_core::NodeDescription
 pub achart_core::NodeDescription::kind: alloc::string::String
 pub achart_core::NodeDescription::settings: alloc::vec::Vec<u8>
@@ -859,6 +936,9 @@ impl core::marker::UnsafeUnpin for achart_core::NodeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::NodeError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::NodeError
 pub struct achart_core::NodeId(_)
+impl achart_core::NodeId
+pub const fn achart_core::NodeId::from_index(usize) -> Self
+pub const fn achart_core::NodeId::index(self) -> usize
 impl achart_core::NodeId
 pub fn achart_core::NodeId::input(self, usize) -> achart_core::InputPort
 pub fn achart_core::NodeId::output(self, usize) -> achart_core::OutputPort
@@ -924,6 +1004,7 @@ impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: core::clone::Clone> core::clone::Clone for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::clone(&self) -> Self
@@ -962,6 +1043,51 @@ impl core::marker::Unpin for achart_core::Rng
 impl core::marker::UnsafeUnpin for achart_core::Rng
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Rng
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
+pub struct achart_core::SavedGraph
+pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
+pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
+pub achart_core::SavedGraph::seed: u64
+impl achart_core::SavedGraph
+pub fn achart_core::SavedGraph::keep_unbuilt(&mut self, &[achart_core::Unbuilt], &[achart_core::Unconnected])
+impl core::clone::Clone for achart_core::SavedGraph
+pub fn achart_core::SavedGraph::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedGraph
+impl core::cmp::PartialEq for achart_core::SavedGraph
+pub fn achart_core::SavedGraph::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::SavedGraph
+pub fn achart_core::SavedGraph::default() -> Self
+impl core::fmt::Debug for achart_core::SavedGraph
+pub fn achart_core::SavedGraph::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedGraph
+impl core::marker::Forget for achart_core::SavedGraph
+impl core::marker::Freeze for achart_core::SavedGraph
+impl core::marker::Move for achart_core::SavedGraph
+impl core::marker::Send for achart_core::SavedGraph
+impl core::marker::Sync for achart_core::SavedGraph
+impl core::marker::Unpin for achart_core::SavedGraph
+impl core::marker::UnsafeUnpin for achart_core::SavedGraph
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedGraph
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedGraph
+pub struct achart_core::SavedNode
+pub achart_core::SavedNode::description: achart_core::NodeDescription
+pub achart_core::SavedNode::id: achart_core::NodeId
+impl core::clone::Clone for achart_core::SavedNode
+pub fn achart_core::SavedNode::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedNode
+impl core::cmp::PartialEq for achart_core::SavedNode
+pub fn achart_core::SavedNode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::SavedNode
+pub fn achart_core::SavedNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedNode
+impl core::marker::Forget for achart_core::SavedNode
+impl core::marker::Freeze for achart_core::SavedNode
+impl core::marker::Move for achart_core::SavedNode
+impl core::marker::Send for achart_core::SavedNode
+impl core::marker::Sync for achart_core::SavedNode
+impl core::marker::Unpin for achart_core::SavedNode
+impl core::marker::UnsafeUnpin for achart_core::SavedNode
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedNode
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedNode
 pub struct achart_core::Schema
 pub achart_core::Schema::columns: alloc::vec::Vec<achart_core::ColumnSpec>
 pub achart_core::Schema::key: core::option::Option<achart_core::ColumnType>
@@ -1040,6 +1166,46 @@ impl core::marker::Unpin for achart_core::Timestamp
 impl core::marker::UnsafeUnpin for achart_core::Timestamp
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Timestamp
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Timestamp
+pub struct achart_core::Unbuilt
+pub achart_core::Unbuilt::error: achart_core::NodeError
+pub achart_core::Unbuilt::node: achart_core::SavedNode
+impl core::clone::Clone for achart_core::Unbuilt
+pub fn achart_core::Unbuilt::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Unbuilt
+impl core::cmp::PartialEq for achart_core::Unbuilt
+pub fn achart_core::Unbuilt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Unbuilt
+pub fn achart_core::Unbuilt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Unbuilt
+impl core::marker::Forget for achart_core::Unbuilt
+impl core::marker::Freeze for achart_core::Unbuilt
+impl core::marker::Move for achart_core::Unbuilt
+impl core::marker::Send for achart_core::Unbuilt
+impl core::marker::Sync for achart_core::Unbuilt
+impl core::marker::Unpin for achart_core::Unbuilt
+impl core::marker::UnsafeUnpin for achart_core::Unbuilt
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unbuilt
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Unbuilt
+pub struct achart_core::Unconnected
+pub achart_core::Unconnected::connection: achart_core::Connection
+pub achart_core::Unconnected::error: achart_core::ConnectError
+impl core::clone::Clone for achart_core::Unconnected
+pub fn achart_core::Unconnected::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Unconnected
+impl core::cmp::PartialEq for achart_core::Unconnected
+pub fn achart_core::Unconnected::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Unconnected
+pub fn achart_core::Unconnected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Unconnected
+impl core::marker::Forget for achart_core::Unconnected
+impl core::marker::Freeze for achart_core::Unconnected
+impl core::marker::Move for achart_core::Unconnected
+impl core::marker::Send for achart_core::Unconnected
+impl core::marker::Sync for achart_core::Unconnected
+impl core::marker::Unpin for achart_core::Unconnected
+impl core::marker::UnsafeUnpin for achart_core::Unconnected
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unconnected
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Unconnected
 pub struct achart_core::Validity
 impl achart_core::Validity
 pub fn achart_core::Validity::all_valid(usize) -> Self
@@ -1069,16 +1235,19 @@ impl core::marker::Unpin for achart_core::Validity
 impl core::marker::UnsafeUnpin for achart_core::Validity
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Validity
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Validity
+pub const achart_core::MAX_LOADED_ID: usize
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::journaled(&self) -> bool
 pub fn achart_core::Node::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Node::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 pub trait achart_core::NodeFactory
 pub fn achart_core::NodeFactory::build(&mut self, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
@@ -1087,5 +1256,6 @@ pub fn F::build(&mut self, &achart_core::NodeDescription) -> core::result::Resul
 pub trait achart_core::Recompute: core::fmt::Debug
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recompute::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::recompute(&mut self, &mut achart_core::Context<'_>, &[&achart_core::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::Dataset>, achart_core::NodeError>
 pub fn achart_core::first_changed_row(usize, &[achart_core::Change]) -> core::option::Option<usize>

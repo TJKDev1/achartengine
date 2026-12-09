@@ -15,9 +15,10 @@ use crate::rows::{change_for, time_key};
 /// downstream see bars as they would arrive live (DESIGN §7, ADR 0028).
 ///
 /// The input needs a time key and the columns given to [`BarReplay::new`]. The output carries
-/// every input column with its metadata, but its schema lists only the columns given to
-/// [`BarReplay::new`], so nodes downstream can be wired to read only those. A bar shows whole
-/// once the clock reaches its time, so the host steps the clock to each bar's time in turn.
+/// every input column with its metadata. Its output schema is its input's
+/// ([`Node::outputs_for`]), so a node downstream can read a column the replay wasn't told
+/// about, such as open interest. A bar shows whole once the clock reaches its time, so the host
+/// steps the clock to each bar's time in turn.
 ///
 /// A step that only moves the clock doesn't change the input, so the node doesn't update by
 /// itself. The host [wakes](achart_core::Graph::wake) it each time it moves the clock, and the
@@ -28,7 +29,7 @@ use crate::rows::{change_for, time_key};
 /// a row the clock has reached is passed on from that row; rows past the clock wait for it.
 #[derive(Clone, Debug)]
 pub struct BarReplay {
-    /// The columns the input needs, and the output promises.
+    /// The columns the input needs, and the output promises while the input is unconnected.
     columns: Vec<ColumnSpec>,
     /// How many rows the input had after the last update.
     input_rows: usize,
@@ -64,6 +65,10 @@ impl Node for BarReplay {
 
     fn outputs(&self) -> Vec<Schema> {
         vec![self.schema()]
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        inputs.to_vec()
     }
 
     fn update(

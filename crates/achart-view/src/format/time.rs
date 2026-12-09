@@ -28,6 +28,16 @@ pub enum TimeParts {
     DateAndClock(ClockPrecision),
 }
 
+impl TimeParts {
+    /// Whether the label shows a time of day.
+    pub(super) const fn shows_clock(self) -> bool {
+        match self {
+            Self::Year | Self::Month | Self::Date => false,
+            Self::Clock(_) | Self::DateAndClock(_) => true,
+        }
+    }
+}
+
 /// The finest unit a time of day shows. The examples use a 24-hour clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClockPrecision {
@@ -60,6 +70,26 @@ pub(super) fn write(locale: &Locale, days: i64, time_of_day: i64, parts: TimePar
             date_text(locale, date),
             clock_text(locale, time_of_day, precision)
         ),
+    }
+}
+
+/// A UTC offset as `+05:45` or `-05:00`, with seconds when it has any, as some offsets from
+/// before 1970 do: `+00:19:32`.
+///
+/// The separator is always `:`, as in ISO 8601, since a locale's `.` would read as decimals
+/// after a time such as `14.30.15.250`.
+pub(super) fn offset_text(locale: &Locale, offset_seconds: i32) -> String {
+    let sign = if offset_seconds < 0 {
+        locale.minus_sign
+    } else {
+        '+'
+    };
+    let total = offset_seconds.unsigned_abs();
+    let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
+    let hours_and_minutes = format!("{sign}{hours:02}:{minutes:02}");
+    match seconds {
+        0 => hours_and_minutes,
+        _ => format!("{hours_and_minutes}:{seconds:02}"),
     }
 }
 

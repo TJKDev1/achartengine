@@ -201,7 +201,17 @@ name = "achart-view"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+ "achart-draw",
  "libm",
+]
+
+[[package]]
+name = "achart-workspace"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+ "achart-view",
 ]
 
 [[package]]
