@@ -51,6 +51,11 @@
 //! from whole inputs to whole outputs into a node, for a plugin that doesn't want to handle
 //! changes (DESIGN §6.3).
 //!
+//! A node whose output columns depend on its inputs', such as a transform that passes extra
+//! columns through, overrides [`outputs_for`](achart_core::Node::outputs_for). The SDK calls it
+//! when the graph derives the node's output schemas, and the host keeps the declared outputs'
+//! tags (ADR 0043).
+//!
 //! The [`host`] module calls the host as ordinary functions, such as [`host::log`], which adds
 //! a line to the node's log, and [`host::storage`], the plugin's private key-value store.
 //!

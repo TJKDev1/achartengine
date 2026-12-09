@@ -9,15 +9,15 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Graph, Input, Node,
-    NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
+    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing, Graph, Input,
+    Node, NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
 };
 use achart_view::{
     AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, Span, Viewport, ViewportError, YAxis,
     YRange,
 };
 
-use crate::{Drawing, FORMAT_VERSION, ReadError, SyntaxError, Workspace};
+use crate::{FORMAT_VERSION, ReadError, SyntaxError, Workspace};
 
 /// A source of one `close` per step, drawn from its random numbers.
 #[derive(Debug)]
@@ -142,16 +142,16 @@ fn saved_chart() -> (Graph, Workspace) {
         .unwrap();
     graph.remove(removed);
     graph.connect(noise.output(0), pass.input(0)).unwrap();
+    graph.add_drawing(Drawing {
+        tool: String::from("trendline"),
+        state: vec![0x92, 0x01, 0xff],
+    });
     let mut viewport = Viewport::new(Timestamp(-10), Timestamp(1_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(-1.5, 2.0));
     let workspace = Workspace {
         graph: graph.save(),
         viewport: Some(viewport),
         panes: Some(layout()),
-        drawings: vec![Drawing {
-            tool: String::from("trendline"),
-            state: vec![0x92, 0x01, 0xff],
-        }],
     };
     (graph, workspace)
 }
@@ -226,10 +226,10 @@ fn a_missing_plugin_is_reported_and_the_rest_loads() {
         .collect();
     assert_eq!(
         unconnected,
-        vec![Connection {
-            from: NodeId::from_index(0).output(0),
-            to: NodeId::from_index(1).input(0),
-        }],
+        vec![Connection::forward(
+            NodeId::from_index(0).output(0),
+            NodeId::from_index(1).input(0)
+        )],
         "only the connection to it"
     );
 
@@ -246,6 +246,34 @@ fn a_missing_plugin_is_reported_and_the_rest_loads() {
     assert_eq!(
         again, workspace.graph,
         "saving again keeps the missing node"
+    );
+}
+
+#[test]
+fn version_2_still_opens() {
+    // This file is frozen too. It is version 1's file with a feedback edge added.
+    let text = include_str!("../fixtures/version-2.json");
+    let mut expected = Workspace::from_json(include_str!("../fixtures/version-1.json")).unwrap();
+    expected.graph.connections.push(Connection::feedback(
+        NodeId::from_index(2).output(0),
+        NodeId::from_index(0).input(0),
+    ));
+    assert_eq!(Workspace::from_json(text), Ok(expected));
+}
+
+#[test]
+fn version_1_has_only_forward_edges() {
+    // Version 1 ignores members it doesn't know, so an `edge` there changes nothing.
+    let text = r#"{"version": 1, "seed": 0, "nodes": [], "drawings": [],
+        "connections": [{"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 0},
+            "edge": "feedback"}]}"#;
+    let connections = Workspace::from_json(text).unwrap().graph.connections;
+    assert_eq!(
+        connections,
+        [Connection::forward(
+            NodeId::from_index(1).output(0),
+            NodeId::from_index(0).input(0)
+        )]
     );
 }
 
@@ -284,24 +312,24 @@ fn version_1_still_opens() {
                     },
                 },
             ],
-            connections: vec![Connection {
-                from: NodeId::from_index(0).output(0),
-                to: NodeId::from_index(2).input(0),
+            connections: vec![Connection::forward(
+                NodeId::from_index(0).output(0),
+                NodeId::from_index(2).input(0),
+            )],
+            drawings: vec![Drawing {
+                tool: String::from("trendline"),
+                state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
             }],
         },
         viewport: Some(viewport),
         panes: Some(layout()),
-        drawings: vec![Drawing {
-            tool: String::from("trendline"),
-            state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
-        }],
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r#"{
-  "version": 1,
+  "version": 2,
   "seed": 7,
   "nodes": [
     {
@@ -332,6 +360,17 @@ const WRITTEN: &str = r#"{
         "node": 2,
         "port": 3
       }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      },
+      "edge": "feedback"
     }
   ],
   "viewport": {
@@ -386,10 +425,17 @@ fn writes_the_current_format() {
                     },
                 },
             ],
-            connections: vec![Connection {
-                from: NodeId::from_index(1).output(0),
-                to: NodeId::from_index(2).input(3),
-            }],
+            connections: vec![
+                Connection::forward(
+                    NodeId::from_index(1).output(0),
+                    NodeId::from_index(2).input(3),
+                ),
+                Connection::feedback(
+                    NodeId::from_index(2).output(0),
+                    NodeId::from_index(1).input(0),
+                ),
+            ],
+            drawings: Vec::new(),
         },
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: Some(
@@ -404,7 +450,6 @@ fn writes_the_current_format() {
             }])
             .unwrap(),
         ),
-        drawings: Vec::new(),
     };
     assert_eq!(workspace.to_json(), WRITTEN);
 }
@@ -430,10 +475,10 @@ fn settings_keep_their_types_and_bits() {
                 description: describe("x", &settings),
             }],
             connections: Vec::new(),
+            drawings: Vec::new(),
         },
         viewport: None,
         panes: None,
-        drawings: Vec::new(),
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(read, workspace, "the same bytes come back");
@@ -466,10 +511,10 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                     },
                 }],
                 connections: Vec::new(),
+                drawings: Vec::new(),
             },
             viewport: None,
             panes: None,
-            drawings: Vec::new(),
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
@@ -477,8 +522,8 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
     }
 }
 
-/// A version 1 workspace that the error cases below change one part of.
-const BASE: &str = r#"{"version": 1, "seed": 0,
+/// A workspace of the current version that the error cases below change one part of.
+const BASE: &str = r#"{"version": 2, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
     "viewport": {"start": 0, "end": 1, "y": "auto"},
@@ -505,8 +550,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 1"#,
-        by: r#""version": "1""#,
+        part: r#""version": 2"#,
+        by: r#""version": "2""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -623,6 +668,12 @@ const BAD_VALUES: &[BadValue] = &[
         by: r#""nodes": [3]"#,
         path: "nodes[0]",
         expected: "an object",
+    },
+    BadValue {
+        part: r#""to": {"node": 0, "port": 1}"#,
+        by: r#""to": {"node": 0, "port": 1}, "edge": "back""#,
+        path: "connections[0].edge",
+        expected: r#""forward" or "feedback""#,
     },
     BadValue {
         part: r#""from": {"node": 0, "port": 0}"#,
@@ -874,7 +925,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 1",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 2",
         ),
         (
             ReadError::Field {
@@ -895,4 +946,23 @@ fn read_errors_say_what_is_wrong() {
     for (error, message) in cases {
         assert_eq!(format!("{error}"), message);
     }
+}
+
+#[test]
+fn version_2_reads_each_kind_of_edge() {
+    let text = r#"{"version": 2, "seed": 0, "nodes": [], "drawings": [], "connections": [
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 0}, "edge": "forward"},
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 1}, "edge": "feedback"},
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 2}}]}"#;
+    let from = NodeId::from_index(1).output(0);
+    let to = |port| NodeId::from_index(0).input(port);
+    assert_eq!(
+        Workspace::from_json(text).unwrap().graph.connections,
+        [
+            Connection::forward(from, to(0)),
+            Connection::feedback(from, to(1)),
+            Connection::forward(from, to(2)),
+        ],
+        "named forward, named feedback, and forward by default"
+    );
 }

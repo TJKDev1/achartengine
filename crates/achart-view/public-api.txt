@@ -1,4 +1,5 @@
 pub mod achart_view
+pub use achart_view::DrawingId
 pub enum achart_view::AxisSide
 pub achart_view::AxisSide::Hidden
 pub achart_view::AxisSide::Left
@@ -259,9 +260,9 @@ impl core::marker::UnsafeUnpin for achart_view::Snap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Snap
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Snap
 pub enum achart_view::Target
-pub achart_view::Target::Drawing(achart_view::DrawingId)
+pub achart_view::Target::Drawing(achart_core::drawing::DrawingId)
 pub achart_view::Target::Handle
-pub achart_view::Target::Handle::drawing: achart_view::DrawingId
+pub achart_view::Target::Handle::drawing: achart_core::drawing::DrawingId
 pub achart_view::Target::Handle::handle: usize
 pub achart_view::Target::Series
 pub achart_view::Target::Series::row: usize
@@ -457,31 +458,6 @@ impl core::marker::Unpin for achart_view::Crosshair
 impl core::marker::UnsafeUnpin for achart_view::Crosshair
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Crosshair
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Crosshair
-pub struct achart_view::DrawingId(pub u64)
-impl core::clone::Clone for achart_view::DrawingId
-pub fn achart_view::DrawingId::clone(&self) -> Self
-impl core::cmp::Eq for achart_view::DrawingId
-impl core::cmp::Ord for achart_view::DrawingId
-pub fn achart_view::DrawingId::cmp(&self, &Self) -> core::cmp::Ordering
-impl core::cmp::PartialEq for achart_view::DrawingId
-pub fn achart_view::DrawingId::eq(&self, &Self) -> bool
-impl core::cmp::PartialOrd for achart_view::DrawingId
-pub fn achart_view::DrawingId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
-impl core::fmt::Debug for achart_view::DrawingId
-pub fn achart_view::DrawingId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for achart_view::DrawingId
-pub fn achart_view::DrawingId::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for achart_view::DrawingId
-impl core::marker::StructuralPartialEq for achart_view::DrawingId
-impl core::marker::Forget for achart_view::DrawingId
-impl core::marker::Freeze for achart_view::DrawingId
-impl core::marker::Move for achart_view::DrawingId
-impl core::marker::Send for achart_view::DrawingId
-impl core::marker::Sync for achart_view::DrawingId
-impl core::marker::Unpin for achart_view::DrawingId
-impl core::marker::UnsafeUnpin for achart_view::DrawingId
-impl core::panic::unwind_safe::RefUnwindSafe for achart_view::DrawingId
-impl core::panic::unwind_safe::UnwindSafe for achart_view::DrawingId
 pub struct achart_view::Extremes
 impl achart_view::Extremes
 pub const fn achart_view::Extremes::add(&mut self, usize, f64)
@@ -966,6 +942,7 @@ pub achart_view::Viewport::y: achart_view::YRange
 impl achart_view::Viewport
 pub const fn achart_view::Viewport::end(&self) -> achart_core::column::Timestamp
 pub const fn achart_view::Viewport::new(achart_core::column::Timestamp, achart_core::column::Timestamp) -> core::result::Result<Self, achart_view::ViewportError>
+pub fn achart_view::Viewport::older_rows_wanted(&self, &[achart_core::column::Timestamp], core::option::Option<achart_core::column::Timestamp>) -> core::option::Option<achart_core::column::Timestamp>
 pub fn achart_view::Viewport::pan(&mut self, i64)
 pub fn achart_view::Viewport::pan_sessions(&mut self, i64, &achart_view::Sessions)
 pub fn achart_view::Viewport::session_scale<'a>(&self, &'a achart_view::Sessions, achart_view::Span) -> core::result::Result<achart_view::SessionScale<'a>, achart_view::ScaleError>

@@ -1,0 +1,344 @@
+pub mod achart_tools
+pub enum achart_tools::Look
+pub achart_tools::Look::Plain
+pub achart_tools::Look::Selected
+impl core::clone::Clone for achart_tools::Look
+pub fn achart_tools::Look::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Look
+impl core::cmp::PartialEq for achart_tools::Look
+pub fn achart_tools::Look::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Look
+pub fn achart_tools::Look::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Look
+impl core::marker::StructuralPartialEq for achart_tools::Look
+impl core::marker::Forget for achart_tools::Look
+impl core::marker::Freeze for achart_tools::Look
+impl core::marker::Move for achart_tools::Look
+impl core::marker::Send for achart_tools::Look
+impl core::marker::Sync for achart_tools::Look
+impl core::marker::Unpin for achart_tools::Look
+impl core::marker::UnsafeUnpin for achart_tools::Look
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Look
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Look
+pub enum achart_tools::Part
+pub achart_tools::Part::Body
+pub achart_tools::Part::Handle(usize)
+impl core::clone::Clone for achart_tools::Part
+pub fn achart_tools::Part::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Part
+impl core::cmp::PartialEq for achart_tools::Part
+pub fn achart_tools::Part::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Part
+pub fn achart_tools::Part::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Part
+impl core::marker::StructuralPartialEq for achart_tools::Part
+impl core::marker::Forget for achart_tools::Part
+impl core::marker::Freeze for achart_tools::Part
+impl core::marker::Move for achart_tools::Part
+impl core::marker::Send for achart_tools::Part
+impl core::marker::Sync for achart_tools::Part
+impl core::marker::Unpin for achart_tools::Part
+impl core::marker::UnsafeUnpin for achart_tools::Part
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Part
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Part
+pub enum achart_tools::Response
+pub achart_tools::Response::Ignored
+pub achart_tools::Response::Used
+impl core::clone::Clone for achart_tools::Response
+pub fn achart_tools::Response::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Response
+impl core::cmp::PartialEq for achart_tools::Response
+pub fn achart_tools::Response::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Response
+pub fn achart_tools::Response::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Response
+impl core::marker::StructuralPartialEq for achart_tools::Response
+impl core::marker::Forget for achart_tools::Response
+impl core::marker::Freeze for achart_tools::Response
+impl core::marker::Move for achart_tools::Response
+impl core::marker::Send for achart_tools::Response
+impl core::marker::Sync for achart_tools::Response
+impl core::marker::Unpin for achart_tools::Response
+impl core::marker::UnsafeUnpin for achart_tools::Response
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Response
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Response
+pub enum achart_tools::ToolError
+pub achart_tools::ToolError::Malformed
+pub achart_tools::ToolError::Malformed::at: usize
+pub achart_tools::ToolError::Malformed::expected: &'static str
+pub achart_tools::ToolError::NoSuchPart(achart_tools::Part)
+pub achart_tools::ToolError::UnknownTool(alloc::string::String)
+impl core::clone::Clone for achart_tools::ToolError
+pub fn achart_tools::ToolError::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::ToolError
+impl core::cmp::PartialEq for achart_tools::ToolError
+pub fn achart_tools::ToolError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_tools::ToolError
+impl core::fmt::Debug for achart_tools::ToolError
+pub fn achart_tools::ToolError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_tools::ToolError
+pub fn achart_tools::ToolError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_tools::ToolError
+impl core::marker::Forget for achart_tools::ToolError
+impl core::marker::Freeze for achart_tools::ToolError
+impl core::marker::Move for achart_tools::ToolError
+impl core::marker::Send for achart_tools::ToolError
+impl core::marker::Sync for achart_tools::ToolError
+impl core::marker::Unpin for achart_tools::ToolError
+impl core::marker::UnsafeUnpin for achart_tools::ToolError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::ToolError
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::ToolError
+pub enum achart_tools::YScale
+pub achart_tools::YScale::Linear(achart_view::scale::linear::LinearScale)
+pub achart_tools::YScale::Log(achart_view::scale::log::LogScale)
+impl achart_tools::YScale
+pub fn achart_tools::YScale::pixel_of(&self, f64) -> f64
+pub fn achart_tools::YScale::value_at(&self, f64) -> f64
+impl core::clone::Clone for achart_tools::YScale
+pub fn achart_tools::YScale::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::YScale
+pub fn achart_tools::YScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::YScale
+pub fn achart_tools::YScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::YScale
+impl core::marker::StructuralPartialEq for achart_tools::YScale
+impl core::marker::Forget for achart_tools::YScale
+impl core::marker::Freeze for achart_tools::YScale
+impl core::marker::Move for achart_tools::YScale
+impl core::marker::Send for achart_tools::YScale
+impl core::marker::Sync for achart_tools::YScale
+impl core::marker::Unpin for achart_tools::YScale
+impl core::marker::UnsafeUnpin for achart_tools::YScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::YScale
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::YScale
+pub struct achart_tools::ChartPoint
+pub achart_tools::ChartPoint::time: achart_core::column::Timestamp
+pub achart_tools::ChartPoint::value: f64
+impl core::clone::Clone for achart_tools::ChartPoint
+pub fn achart_tools::ChartPoint::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::ChartPoint
+pub fn achart_tools::ChartPoint::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::ChartPoint
+pub fn achart_tools::ChartPoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::ChartPoint
+impl core::marker::StructuralPartialEq for achart_tools::ChartPoint
+impl core::marker::Forget for achart_tools::ChartPoint
+impl core::marker::Freeze for achart_tools::ChartPoint
+impl core::marker::Move for achart_tools::ChartPoint
+impl core::marker::Send for achart_tools::ChartPoint
+impl core::marker::Sync for achart_tools::ChartPoint
+impl core::marker::Unpin for achart_tools::ChartPoint
+impl core::marker::UnsafeUnpin for achart_tools::ChartPoint
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::ChartPoint
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::ChartPoint
+pub struct achart_tools::Created
+pub achart_tools::Created::dragging: achart_tools::Part
+pub achart_tools::Created::state: alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_tools::Created
+pub fn achart_tools::Created::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Created
+impl core::cmp::PartialEq for achart_tools::Created
+pub fn achart_tools::Created::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Created
+pub fn achart_tools::Created::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_tools::Created
+impl core::marker::Forget for achart_tools::Created
+impl core::marker::Freeze for achart_tools::Created
+impl core::marker::Move for achart_tools::Created
+impl core::marker::Send for achart_tools::Created
+impl core::marker::Sync for achart_tools::Created
+impl core::marker::Unpin for achart_tools::Created
+impl core::marker::UnsafeUnpin for achart_tools::Created
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Created
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Created
+pub struct achart_tools::Drag
+pub achart_tools::Drag::from: achart_draw::Point
+pub achart_tools::Drag::part: achart_tools::Part
+pub achart_tools::Drag::to: achart_draw::Point
+impl core::clone::Clone for achart_tools::Drag
+pub fn achart_tools::Drag::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::Drag
+pub fn achart_tools::Drag::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Drag
+pub fn achart_tools::Drag::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Drag
+impl core::marker::StructuralPartialEq for achart_tools::Drag
+impl core::marker::Forget for achart_tools::Drag
+impl core::marker::Freeze for achart_tools::Drag
+impl core::marker::Move for achart_tools::Drag
+impl core::marker::Send for achart_tools::Drag
+impl core::marker::Sync for achart_tools::Drag
+impl core::marker::Unpin for achart_tools::Drag
+impl core::marker::UnsafeUnpin for achart_tools::Drag
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Drag
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Drag
+pub struct achart_tools::Drawn
+pub achart_tools::Drawn::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_tools::Drawn::parts: alloc::vec::Vec<achart_tools::PartShape>
+impl core::clone::Clone for achart_tools::Drawn
+pub fn achart_tools::Drawn::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::Drawn
+pub fn achart_tools::Drawn::eq(&self, &Self) -> bool
+impl core::default::Default for achart_tools::Drawn
+pub fn achart_tools::Drawn::default() -> Self
+impl core::fmt::Debug for achart_tools::Drawn
+pub fn achart_tools::Drawn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_tools::Drawn
+impl core::marker::Forget for achart_tools::Drawn
+impl core::marker::Freeze for achart_tools::Drawn
+impl core::marker::Move for achart_tools::Drawn
+impl core::marker::Send for achart_tools::Drawn
+impl core::marker::Sync for achart_tools::Drawn
+impl core::marker::Unpin for achart_tools::Drawn
+impl core::marker::UnsafeUnpin for achart_tools::Drawn
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Drawn
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Drawn
+pub struct achart_tools::Editor
+impl achart_tools::Editor
+pub fn achart_tools::Editor::arm(&mut self, &str)
+pub fn achart_tools::Editor::armed(&self) -> core::option::Option<&str>
+pub fn achart_tools::Editor::draw(&self, &achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Frame) -> core::result::Result<achart_tools::Layer, achart_tools::ToolError>
+pub fn achart_tools::Editor::handle(&mut self, &achart_draw::input::Input, &mut achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Frame) -> core::result::Result<achart_tools::Response, achart_tools::ToolError>
+pub fn achart_tools::Editor::new(f64) -> Self
+pub const fn achart_tools::Editor::selected(&self) -> core::option::Option<achart_core::drawing::DrawingId>
+impl core::fmt::Debug for achart_tools::Editor
+pub fn achart_tools::Editor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_tools::Editor
+impl core::marker::Freeze for achart_tools::Editor
+impl core::marker::Move for achart_tools::Editor
+impl core::marker::Send for achart_tools::Editor
+impl core::marker::Sync for achart_tools::Editor
+impl core::marker::Unpin for achart_tools::Editor
+impl core::marker::UnsafeUnpin for achart_tools::Editor
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Editor
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Editor
+pub struct achart_tools::Frame
+pub achart_tools::Frame::time: achart_view::scale::time::TimeScale
+pub achart_tools::Frame::value: achart_tools::YScale
+impl achart_tools::Frame
+pub fn achart_tools::Frame::moved(&self, achart_tools::ChartPoint, achart_draw::Point, achart_draw::Point) -> achart_tools::ChartPoint
+pub fn achart_tools::Frame::pixel_of(&self, achart_tools::ChartPoint) -> achart_draw::Point
+pub fn achart_tools::Frame::point_at(&self, achart_draw::Point) -> achart_tools::ChartPoint
+impl core::clone::Clone for achart_tools::Frame
+pub fn achart_tools::Frame::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::Frame
+pub fn achart_tools::Frame::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::Frame
+pub fn achart_tools::Frame::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Frame
+impl core::marker::StructuralPartialEq for achart_tools::Frame
+impl core::marker::Forget for achart_tools::Frame
+impl core::marker::Freeze for achart_tools::Frame
+impl core::marker::Move for achart_tools::Frame
+impl core::marker::Send for achart_tools::Frame
+impl core::marker::Sync for achart_tools::Frame
+impl core::marker::Unpin for achart_tools::Frame
+impl core::marker::UnsafeUnpin for achart_tools::Frame
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Frame
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Frame
+pub struct achart_tools::Layer
+pub achart_tools::Layer::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_tools::Layer::failed: alloc::vec::Vec<(achart_core::drawing::DrawingId, achart_tools::ToolError)>
+pub achart_tools::Layer::shapes: alloc::vec::Vec<achart_view::hit::HitShape>
+impl core::clone::Clone for achart_tools::Layer
+pub fn achart_tools::Layer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::Layer
+pub fn achart_tools::Layer::eq(&self, &Self) -> bool
+impl core::default::Default for achart_tools::Layer
+pub fn achart_tools::Layer::default() -> Self
+impl core::fmt::Debug for achart_tools::Layer
+pub fn achart_tools::Layer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_tools::Layer
+impl core::marker::Forget for achart_tools::Layer
+impl core::marker::Freeze for achart_tools::Layer
+impl core::marker::Move for achart_tools::Layer
+impl core::marker::Send for achart_tools::Layer
+impl core::marker::Sync for achart_tools::Layer
+impl core::marker::Unpin for achart_tools::Layer
+impl core::marker::UnsafeUnpin for achart_tools::Layer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Layer
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Layer
+pub struct achart_tools::PartShape
+pub achart_tools::PartShape::part: achart_tools::Part
+pub achart_tools::PartShape::shape: achart_view::hit::Shape
+impl core::clone::Clone for achart_tools::PartShape
+pub fn achart_tools::PartShape::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::PartShape
+pub fn achart_tools::PartShape::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::PartShape
+pub fn achart_tools::PartShape::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::PartShape
+impl core::marker::StructuralPartialEq for achart_tools::PartShape
+impl core::marker::Forget for achart_tools::PartShape
+impl core::marker::Freeze for achart_tools::PartShape
+impl core::marker::Move for achart_tools::PartShape
+impl core::marker::Send for achart_tools::PartShape
+impl core::marker::Sync for achart_tools::PartShape
+impl core::marker::Unpin for achart_tools::PartShape
+impl core::marker::UnsafeUnpin for achart_tools::PartShape
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::PartShape
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::PartShape
+pub struct achart_tools::Trendline
+impl achart_tools::Trendline
+pub const achart_tools::Trendline::HANDLE_OUTLINE: f32
+pub const achart_tools::Trendline::HANDLE_SIZE: f32
+pub const achart_tools::Trendline::KIND: &'static str
+impl achart_tools::Tool for achart_tools::Trendline
+pub fn achart_tools::Trendline::create(&self, achart_draw::Point, &achart_tools::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
+pub fn achart_tools::Trendline::drag(&self, &[u8], achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
+pub fn achart_tools::Trendline::draw(&self, &[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<achart_tools::Drawn, achart_tools::ToolError>
+pub fn achart_tools::Trendline::kind(&self) -> &str
+impl core::clone::Clone for achart_tools::Trendline
+pub fn achart_tools::Trendline::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Trendline
+impl core::cmp::PartialEq for achart_tools::Trendline
+pub fn achart_tools::Trendline::eq(&self, &Self) -> bool
+impl core::default::Default for achart_tools::Trendline
+pub fn achart_tools::Trendline::default() -> Self
+impl core::fmt::Debug for achart_tools::Trendline
+pub fn achart_tools::Trendline::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::Trendline
+impl core::marker::StructuralPartialEq for achart_tools::Trendline
+impl core::marker::Forget for achart_tools::Trendline
+impl core::marker::Freeze for achart_tools::Trendline
+impl core::marker::Move for achart_tools::Trendline
+impl core::marker::Send for achart_tools::Trendline
+impl core::marker::Sync for achart_tools::Trendline
+impl core::marker::Unpin for achart_tools::Trendline
+impl core::marker::UnsafeUnpin for achart_tools::Trendline
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Trendline
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::Trendline
+pub struct achart_tools::TrendlineState
+pub achart_tools::TrendlineState::color: core::option::Option<achart_draw::Color>
+pub achart_tools::TrendlineState::end: achart_tools::ChartPoint
+pub achart_tools::TrendlineState::start: achart_tools::ChartPoint
+impl achart_tools::TrendlineState
+pub fn achart_tools::TrendlineState::decode(&[u8]) -> core::result::Result<Self, achart_tools::ToolError>
+pub fn achart_tools::TrendlineState::encode(&self) -> alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_tools::TrendlineState
+pub fn achart_tools::TrendlineState::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_tools::TrendlineState
+pub fn achart_tools::TrendlineState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_tools::TrendlineState
+pub fn achart_tools::TrendlineState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_tools::TrendlineState
+impl core::marker::StructuralPartialEq for achart_tools::TrendlineState
+impl core::marker::Forget for achart_tools::TrendlineState
+impl core::marker::Freeze for achart_tools::TrendlineState
+impl core::marker::Move for achart_tools::TrendlineState
+impl core::marker::Send for achart_tools::TrendlineState
+impl core::marker::Sync for achart_tools::TrendlineState
+impl core::marker::Unpin for achart_tools::TrendlineState
+impl core::marker::UnsafeUnpin for achart_tools::TrendlineState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::TrendlineState
+impl core::panic::unwind_safe::UnwindSafe for achart_tools::TrendlineState
+pub trait achart_tools::Tool
+pub fn achart_tools::Tool::create(&self, achart_draw::Point, &achart_tools::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
+pub fn achart_tools::Tool::drag(&self, &[u8], achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
+pub fn achart_tools::Tool::draw(&self, &[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<achart_tools::Drawn, achart_tools::ToolError>
+pub fn achart_tools::Tool::kind(&self) -> &str
+impl achart_tools::Tool for achart_tools::Trendline
+pub fn achart_tools::Trendline::create(&self, achart_draw::Point, &achart_tools::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
+pub fn achart_tools::Trendline::drag(&self, &[u8], achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
+pub fn achart_tools::Trendline::draw(&self, &[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<achart_tools::Drawn, achart_tools::ToolError>
+pub fn achart_tools::Trendline::kind(&self) -> &str

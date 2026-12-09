@@ -74,7 +74,9 @@ bytes, so people can read and edit them. An integer has no decimal point and an 
 one or an exponent, so each reads back as its type; a NaN or infinite `f64` is
 `{"f64": "NaN"}`. Any other bytes are kept as hex in `settings_msgpack`, since the factory must
 get the bytes it was saved with. A drawing is its tool's kind and its MessagePack state in hex,
-which the engine keeps without reading, as it does node settings; T6 decides what goes in it.
+which the engine keeps without reading, as it does node settings. The drawings are part of the
+`SavedGraph`, since the graph keeps them (ADR 0038), and `drawings` lists them in drawing order
+without their ids.
 The viewport and the panes are `null` when there is no chart, as in a headless run.
 
 ## Consequences

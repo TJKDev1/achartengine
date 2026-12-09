@@ -20,6 +20,25 @@ pub(crate) fn time_key<'a>(input: &'a Dataset, what: &str) -> Result<&'a [Timest
     Ok(times)
 }
 
+/// The timestamp column called `name` of `input`, which the error calls `what`.
+///
+/// # Errors
+///
+/// When `input` lacks it, which the graph's schema check rules out.
+pub(crate) fn timestamp_column<'a>(
+    input: &'a Dataset,
+    name: &str,
+    what: &str,
+) -> Result<&'a [Timestamp], NodeError> {
+    let Some(ColumnValues::Timestamp(times)) = input.column(name).map(|column| &column.values)
+    else {
+        return Err(NodeError {
+            message: format!("the {what} have no timestamp column `{name}`"),
+        });
+    };
+    Ok(times)
+}
+
 /// The `f64` column called `name` of `input`, which the error calls `what`.
 ///
 /// # Errors
@@ -55,6 +74,12 @@ impl<'a> F64Column<'a> {
     /// The column's metadata.
     pub(crate) fn meta(self) -> &'a ColumnMeta {
         &self.column.meta
+    }
+
+    /// Whether `row` exists and isn't missing. Its value may still be NaN or an infinity, which
+    /// [`get`](Self::get) reads as no value.
+    pub(crate) fn has_value(self, row: usize) -> bool {
+        self.column.is_valid(row)
     }
 
     /// The value of `row`, or `None` if the row is missing, isn't finite or is past the last

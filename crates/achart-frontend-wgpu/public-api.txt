@@ -44,7 +44,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::InputTran
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTranslator
 pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
-pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, achart_draw::Color, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::WindowRenderer::new<W>(alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 pub fn achart_frontend_wgpu::WindowRenderer::resize(&mut self, u32, u32)
 impl core::fmt::Debug for achart_frontend_wgpu::WindowRenderer

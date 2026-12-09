@@ -1077,6 +1077,8 @@ pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
 pub achart_abi::Request::Init::orders: core::option::Option<achart_abi::manifest::Orders>
 pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::OutputsFor
+pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
 pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Request::Update::now: achart_core::column::Timestamp
@@ -1107,6 +1109,7 @@ pub achart_abi::Response::Changes
 pub achart_abi::Response::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Response::Changes::rng: achart_core::rng::Rng
 pub achart_abi::Response::Error(alloc::string::String)
+pub achart_abi::Response::Outputs(alloc::vec::Vec<achart_core::schema::Schema>)
 pub achart_abi::Response::Ports
 pub achart_abi::Response::Ports::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Response::Ports::outputs: alloc::vec::Vec<achart_core::schema::Schema>
@@ -1601,4 +1604,5 @@ impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

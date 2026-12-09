@@ -557,6 +557,50 @@ fn changes_to_input_1_resend_the_rows_that_can_take_them() {
 }
 
 #[test]
+fn older_rows_of_input_1_resend_the_rows_that_had_none_before_them() {
+    let sent = sent_after_first_rows(
+        Vec::new(),
+        vec![Change::Revise {
+            rows: 0..0,
+            with: closes(&[(1, 10.0)]),
+        }],
+    );
+    assert_eq!(
+        sent,
+        vec![Change::Revise {
+            rows: 0..5,
+            with: aligned(&[
+                (1, Some(10.0)),
+                (2, Some(20.0)),
+                (5, Some(51.0)),
+                (7, Some(51.0)),
+                (10, Some(80.0)),
+            ]),
+        }]
+    );
+}
+
+#[test]
+fn older_rows_of_input_0_resend_every_row() {
+    let sent = sent_after_first_rows(
+        vec![Change::Revise {
+            rows: 0..0,
+            with: times(&[0]),
+        }],
+        Vec::new(),
+    );
+    let mut expected = vec![(0, None)];
+    expected.extend(FIRST_OUTPUT);
+    assert_eq!(
+        sent,
+        vec![Change::Revise {
+            rows: 0..5,
+            with: aligned(&expected),
+        }]
+    );
+}
+
+#[test]
 fn changes_to_both_inputs_resend_from_the_first_row_either_reaches() {
     let cases = [
         (

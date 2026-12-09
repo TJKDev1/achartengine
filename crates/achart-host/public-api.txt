@@ -648,16 +648,17 @@ impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for ach
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::journaled(&self) -> bool
 pub fn achart_host::PluginNode<P>::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_host::PluginNode<P>::outputs_for(&self, &[achart_core::schema::Schema]) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<P> core::marker::Forget for achart_host::PluginNode<P>
-impl<P> core::marker::Freeze for achart_host::PluginNode<P> where P: core::marker::Freeze
+impl<P> !core::marker::Freeze for achart_host::PluginNode<P>
 impl<P> core::marker::Move for achart_host::PluginNode<P>
 impl<P> !core::marker::Send for achart_host::PluginNode<P>
 impl<P> !core::marker::Sync for achart_host::PluginNode<P>
-impl<P> core::marker::Unpin for achart_host::PluginNode<P> where P: core::marker::Unpin
-impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where P: core::marker::UnsafeUnpin
+impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
 pub struct achart_host::Provider

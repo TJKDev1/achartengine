@@ -184,6 +184,33 @@ impl Node for Reader {
     }
 }
 
+/// A [`Pass`] with a second input, of any schema, that a feedback edge can feed. Its output
+/// derives from input 0 alone.
+#[derive(Debug)]
+struct Looped;
+
+impl Node for Looped {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close(), Schema::default()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        vec![inputs.first().cloned().unwrap_or_default()]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [input, _] = inputs else {
+            panic!("Looped has two inputs, got {}", inputs.len());
+        };
+        Ok(vec![input.changes.to_vec()])
+    }
+}
+
 /// Builds the nodes these tests use from their kinds.
 fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     Ok(match description.kind.as_str() {
@@ -191,6 +218,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "close" => Box::new(Source(close_bars())),
         "pass" => Pass::boxed(Derive::Input),
         "reader" => Box::new(Reader),
+        "looped" => Box::new(Looped),
         other => {
             return Err(NodeError {
                 message: String::from(other),
@@ -232,8 +260,8 @@ impl Chain {
     }
 
     /// The last pass's connection into the reader.
-    fn read_wire(&self) -> (OutputPort, InputPort) {
-        (self.second.output(0), self.reader.input(0))
+    fn read_wire(&self) -> Connection {
+        Connection::forward(self.second.output(0), self.reader.input(0))
     }
 
     /// What feeds the reader.
@@ -243,7 +271,7 @@ impl Chain {
 }
 
 fn source_of(graph: &Graph, input: InputPort) -> Option<OutputPort> {
-    super::wiring::input_slot(&graph.ports, input).and_then(|(_, source)| source)
+    super::wiring::connection_into(&graph.ports, input).map(|connection| connection.from)
 }
 
 #[test]
@@ -407,7 +435,7 @@ fn a_dropped_connection_made_again_is_no_longer_reported() {
         .graph
         .connect(chain.source.output(0), chain.first.input(0))
         .unwrap();
-    let (from, to) = chain.read_wire();
+    let Connection { from, to, .. } = chain.read_wire();
     chain.graph.connect(from, to).unwrap();
     assert_eq!(
         chain.graph.take_dropped(),
@@ -476,7 +504,7 @@ fn replacing_a_node_reports_the_connections_it_drops() {
     assert_eq!(
         chain.graph.take_dropped(),
         vec![
-            (chain.first.output(0), chain.second.input(0)),
+            Connection::forward(chain.first.output(0), chain.second.input(0)),
             chain.read_wire()
         ],
         "a source has no input, and its bars have no volume"
@@ -634,11 +662,14 @@ fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
             .collect(),
         connections: wires
             .iter()
-            .map(|&(from, to)| Connection {
-                from: NodeId::from_index(from).output(0),
-                to: NodeId::from_index(to).input(0),
+            .map(|&(from, to)| {
+                Connection::forward(
+                    NodeId::from_index(from).output(0),
+                    NodeId::from_index(to).input(0),
+                )
             })
             .collect(),
+        drawings: Vec::new(),
     }
 }
 
@@ -675,10 +706,7 @@ fn a_load_reports_a_connection_the_rebuilt_source_no_longer_derives_for() {
     assert_eq!(
         loaded.unconnected,
         vec![Unconnected {
-            connection: Connection {
-                from: pass.output(0),
-                to: reader.input(0),
-            },
+            connection: Connection::forward(pass.output(0), reader.input(0)),
             error: ConnectError::Mismatch {
                 from: pass.output(0),
                 to: reader.input(0),
@@ -716,10 +744,7 @@ fn a_load_tries_connections_around_a_cycle_in_the_order_saved() {
     assert_eq!(
         loaded.unconnected,
         vec![Unconnected {
-            connection: Connection {
-                from: second.output(0),
-                to: first.input(0),
-            },
+            connection: Connection::forward(second.output(0), first.input(0)),
             error: ConnectError::Cycle {
                 from: second.output(0),
                 to: first.input(0),
@@ -727,4 +752,81 @@ fn a_load_tries_connections_around_a_cycle_in_the_order_saved() {
         }],
         "the second would close the cycle"
     );
+}
+
+#[test]
+fn a_feedback_edge_hands_on_the_declared_schema() {
+    // The pass derives a volume from its source, but a feedback edge from it promises only the
+    // pass's declared columns, so a reader that needs the volume can't take it that way.
+    let mut graph = Graph::new();
+    let source = add(&mut graph, "volume");
+    let pass = add(&mut graph, "pass");
+    let reader = add(&mut graph, "reader");
+    graph.connect(source.output(0), pass.input(0)).unwrap();
+    assert_eq!(
+        graph.connect_feedback(pass.output(0), reader.input(0)),
+        Err(ConnectError::Mismatch {
+            from: pass.output(0),
+            to: reader.input(0),
+            mismatch: SchemaMismatch::MissingColumn {
+                column: "volume".to_owned()
+            },
+        })
+    );
+    graph.connect(pass.output(0), reader.input(0)).unwrap();
+}
+
+#[test]
+fn what_a_feedback_edge_feeds_derives_from_the_declared_schema() {
+    // `volume → first`, and `first` fed back into `second`.
+    let mut graph = Graph::new();
+    let source = add(&mut graph, "volume");
+    let first = add(&mut graph, "pass");
+    let second = add(&mut graph, "pass");
+    graph.connect(source.output(0), first.input(0)).unwrap();
+    graph
+        .connect_feedback(first.output(0), second.input(0))
+        .unwrap();
+    assert_eq!(
+        graph.output_schema(first.output(0)),
+        Some(&volume_bars().schema()),
+        "the first pass derives the volume"
+    );
+    assert_eq!(
+        graph.output_schema(second.output(0)),
+        Some(&bars_output()),
+        "the second derives from the first's declared schema"
+    );
+    graph.disconnect(first.input(0)).unwrap();
+    assert_eq!(
+        graph.output_schema(second.output(0)),
+        Some(&bars_output()),
+        "a change upstream of the feedback edge's source doesn't reach its target"
+    );
+    assert_eq!(graph.take_dropped(), Vec::new(), "the feedback edge stays");
+    assert_eq!(
+        source_of(&graph, second.input(0)),
+        Some(first.output(0)),
+        "still fed back"
+    );
+    graph.step(Timestamp(1)).unwrap();
+}
+
+#[test]
+fn a_load_makes_a_feedback_edge_before_what_relies_on_its_targets_derived_schema() {
+    // `volume → looped → reader`, and `looped → pass`, with the pass fed back into the
+    // looped node's input 1. The looped node derives the volume only once both its inputs are
+    // connected, and the feedback edge needn't wait for the pass's inputs.
+    let mut file = saved(
+        &["reader", "volume", "looped", "pass"],
+        &[(2, 0), (1, 2), (2, 3)],
+    );
+    let feedback = Connection::feedback(
+        NodeId::from_index(3).output(0),
+        NodeId::from_index(2).input(1),
+    );
+    file.connections.insert(2, feedback);
+    let loaded = Graph::load(&file, &mut build).unwrap();
+    assert_eq!(loaded.unconnected, Vec::new(), "every connection fits");
+    assert_eq!(loaded.graph.save().connections, file.connections);
 }

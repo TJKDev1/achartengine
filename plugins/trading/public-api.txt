@@ -22,6 +22,26 @@ impl core::marker::Unpin for achart_trading::BacktestBroker
 impl core::marker::UnsafeUnpin for achart_trading::BacktestBroker
 impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::BacktestBroker
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::BacktestBroker
+pub struct achart_trading::LimitDip
+impl achart_trading::LimitDip
+pub fn achart_trading::LimitDip::new(f64, f64, f64) -> core::option::Option<Self>
+impl achart_core::recompute::Recompute for achart_trading::LimitDip
+pub fn achart_trading::LimitDip::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::LimitDip::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_trading::LimitDip::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_trading::LimitDip
+pub fn achart_trading::LimitDip::clone(&self) -> Self
+impl core::fmt::Debug for achart_trading::LimitDip
+pub fn achart_trading::LimitDip::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_trading::LimitDip
+impl core::marker::Freeze for achart_trading::LimitDip
+impl core::marker::Move for achart_trading::LimitDip
+impl core::marker::Send for achart_trading::LimitDip
+impl core::marker::Sync for achart_trading::LimitDip
+impl core::marker::Unpin for achart_trading::LimitDip
+impl core::marker::UnsafeUnpin for achart_trading::LimitDip
+impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::LimitDip
+impl core::panic::unwind_safe::UnwindSafe for achart_trading::LimitDip
 pub struct achart_trading::MaCross
 impl achart_trading::MaCross
 pub fn achart_trading::MaCross::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> core::option::Option<Self>

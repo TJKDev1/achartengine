@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
-use achart_core::{Connection, NodeId, SavedNode};
+use achart_core::{Connection, Drawing, Edge, NodeId, SavedNode};
 use achart_view::{AxisSide, Pane, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
-use crate::{Drawing, FORMAT_VERSION, Workspace};
+use crate::{FORMAT_VERSION, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
@@ -29,7 +29,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
         ("panes", workspace.panes.as_ref().map_or(Json::Null, panes)),
         (
             "drawings",
-            Json::Array(workspace.drawings.iter().map(drawing).collect()),
+            Json::Array(graph.drawings.iter().map(drawing).collect()),
         ),
     ])
 }
@@ -73,11 +73,14 @@ fn setting(value: &Setting) -> Json {
     }
 }
 
+/// A connection, with an `edge` member only for a feedback edge.
 fn connection(connection: &Connection) -> Json {
-    object([
-        ("from", port(connection.from.node, connection.from.port)),
-        ("to", port(connection.to.node, connection.to.port)),
-    ])
+    let from = ("from", port(connection.from.node, connection.from.port));
+    let to = ("to", port(connection.to.node, connection.to.port));
+    match connection.edge {
+        Edge::Forward => object([from, to]),
+        Edge::Feedback => object([from, to, ("edge", Json::Str(String::from("feedback")))]),
+    }
 }
 
 fn port(node: NodeId, port: usize) -> Json {

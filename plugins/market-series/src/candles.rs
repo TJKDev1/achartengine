@@ -1,7 +1,8 @@
 //! The candlestick series: a body from open to close and a wick from high to low for each bar.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -13,24 +14,24 @@ use achart_series::{SeriesError, ValueScale};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CandleStyle {
     /// The colour of bars that close at or above their open.
-    pub up: Color,
+    pub up: Paint,
     /// The colour of bars that close below their open.
-    pub down: Color,
+    pub down: Paint,
     /// How much of the space between neighbouring bars a body fills, from 0 to 1.
     pub body_fraction: f32,
-    /// The width of the wicks, in pixels.
-    pub wick_width: f32,
+    /// The width of the wicks.
+    pub wick_width: Length,
 }
 
 impl Default for CandleStyle {
-    /// Green and red candles whose bodies fill 70% of the space between bars, with 1-pixel
-    /// wicks.
+    /// Candles in the theme's [`ColorToken::Up`] and [`ColorToken::Down`] whose bodies fill
+    /// 70% of the space between bars, with wicks [`LengthToken::ThinLineWidth`] wide.
     fn default() -> Self {
         Self {
-            up: Color::rgb(38, 166, 154),
-            down: Color::rgb(239, 83, 80),
+            up: ColorToken::Up.into(),
+            down: ColorToken::Down.into(),
             body_fraction: 0.7,
-            wick_width: 1.0,
+            wick_width: LengthToken::ThinLineWidth.into(),
         }
     }
 }
@@ -128,7 +129,7 @@ mod tests {
     use super::{CandleStyle, candles};
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
-    use achart_draw::{Color, Command, Point, Rect, Stroke};
+    use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
     use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
@@ -136,10 +137,10 @@ mod tests {
     use alloc::vec::Vec;
 
     const STYLE: CandleStyle = CandleStyle {
-        up: Color::rgb(0, 255, 0),
-        down: Color::rgb(255, 0, 0),
+        up: Paint::Color(Color::rgb(0, 255, 0)),
+        down: Paint::Color(Color::rgb(255, 0, 0)),
         body_fraction: 0.5,
-        wick_width: 1.0,
+        wick_width: Length::Pixels(1.0),
     };
 
     /// A bar at `time` that opens, closes and ranges at one `price`.
@@ -165,9 +166,12 @@ mod tests {
         }
     }
 
-    fn wicks(color: Color, segments: &[[(f32, f32); 2]]) -> Command {
+    fn wicks(color: Paint, segments: &[[(f32, f32); 2]]) -> Command {
         Command::Segments {
-            stroke: Stroke { color, width: 1.0 },
+            stroke: Stroke {
+                color,
+                width: Length::Pixels(1.0),
+            },
             segments: segments
                 .iter()
                 .map(|[a, b]| [Point::new(a.0, a.1), Point::new(b.0, b.1)])
@@ -175,7 +179,7 @@ mod tests {
         }
     }
 
-    fn bodies(color: Color, rects: &[[f32; 4]]) -> Command {
+    fn bodies(color: Paint, rects: &[[f32; 4]]) -> Command {
         Command::FillRects {
             color,
             rects: rects
