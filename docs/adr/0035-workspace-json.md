@@ -96,6 +96,8 @@ The viewport and the panes are `null` when there is no chart, as in a headless r
   byte-order mark, which some Windows editors write.
 - The undo history isn't saved, and a loaded graph's outputs start empty: its sources bring their
   data in again.
-- When output schemas derive from inputs (#70), building a node can drop connections that no
-  longer fit, which `Graph::take_dropped` gives. `Graph::load` should report those in
-  `unconnected` too, so `keep_unbuilt` and the app see every connection the load didn't make.
+- Output schemas derive from the inputs (ADR 0032), so `Graph::load` makes the connections into a
+  node before those out of it, whatever their saved order: a connection that relies on a derived
+  column fits only once its source is fed. A connection the rebuilt nodes' derived schemas no
+  longer fit is refused and reported in `unconnected`, so `keep_unbuilt` and the app see every
+  connection the load didn't make, and the loaded graph's `take_dropped` list starts empty.

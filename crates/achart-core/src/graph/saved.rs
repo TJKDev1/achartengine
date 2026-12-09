@@ -5,6 +5,8 @@
 //! its sources bring their data in again. The ids stay as they were, because each node's
 //! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
 
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -53,7 +55,8 @@ pub struct Loaded {
     pub unbuilt: Vec<Unbuilt>,
     /// The connections that couldn't be made, in the order they were saved. A connection to or
     /// from an unbuilt node is among them, and so is one the graph refuses between two built
-    /// nodes, such as one whose types no longer fit after a plugin changed.
+    /// nodes, such as one whose types no longer fit after a plugin changed, including the types
+    /// its source derives from what feeds it.
     pub unconnected: Vec<Unconnected>,
 }
 
@@ -160,7 +163,11 @@ impl Graph {
     ///
     /// Each node gets its saved id. A node the factory fails to build, such as one whose
     /// plugin isn't installed, leaves its id empty, and the rest of the graph loads without
-    /// it. A connection the graph refuses, such as one to an unbuilt node, is reported too.
+    /// it. A connection the graph refuses, such as one to an unbuilt node or one that no longer
+    /// fits what its source derives, is reported too. The connections into a node are made
+    /// before those out of it, so each output has its derived schema
+    /// ([`output_schema`](Self::output_schema)) by the time a connection relies on it, and the
+    /// loaded graph has nothing for [`take_dropped`](Self::take_dropped).
     /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
     ///
@@ -182,14 +189,7 @@ impl Graph {
             .iter()
             .filter_map(|node| graph.load_node(node, factory))
             .collect();
-        let unconnected = saved
-            .connections
-            .iter()
-            .filter_map(|&connection| {
-                let error = graph.connect(connection.from, connection.to).err()?;
-                Some(Unconnected { connection, error })
-            })
-            .collect();
+        let unconnected = graph.load_connections(&saved.connections);
         graph.history.end_replay();
         Ok(Loaded {
             graph,
@@ -217,6 +217,36 @@ impl Graph {
                 })
             }
         }
+    }
+
+    /// Makes `connections` in [wiring order](in_wiring_order), and returns the ones it couldn't
+    /// make, in the order given, then any that derivation dropped.
+    fn load_connections(&mut self, connections: &[Connection]) -> Vec<Unconnected> {
+        let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
+        for at in in_wiring_order(connections) {
+            if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
+                *error = self.connect(connection.from, connection.to).err();
+            }
+        }
+        let mut unconnected: Vec<Unconnected> = connections
+            .iter()
+            .zip(errors)
+            .filter_map(|(&connection, error)| {
+                Some(Unconnected {
+                    connection,
+                    error: error?,
+                })
+            })
+            .collect();
+        // The wiring order leaves derivation nothing to drop, except around a cycle a file
+        // shouldn't hold. Trying a dropped connection again reports why it doesn't fit.
+        for (from, to) in self.take_dropped() {
+            if let Err(error) = self.connect(from, to) {
+                let connection = Connection { from, to };
+                unconnected.push(Unconnected { connection, error });
+            }
+        }
+        unconnected
     }
 
     /// Hands out the next id without a node in it, as if its node had been removed, and
@@ -288,6 +318,54 @@ impl NodeId {
     pub const fn index(self) -> usize {
         self.0
     }
+}
+
+/// The positions of `connections` in the order to make them: the ones into a node before the
+/// ones out of it, and otherwise in the order given. Those around a cycle, which the graph
+/// refuses anyway, come last.
+///
+/// A node derives its output schemas only once every input is connected (ADR 0032), so a
+/// connection relying on a derived column fits only after the connections upstream of it. The
+/// saved order, by input port, would put a consumer with a lower id than its source first.
+fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
+    let mut waiting_inputs: BTreeMap<NodeId, usize> = BTreeMap::new();
+    let mut out_of: BTreeMap<NodeId, Vec<usize>> = BTreeMap::new();
+    for (at, connection) in connections.iter().enumerate() {
+        *waiting_inputs.entry(connection.to.node).or_default() += 1;
+        out_of.entry(connection.from.node).or_default().push(at);
+    }
+    let is_ready = |node: &NodeId, waiting: &BTreeMap<NodeId, usize>| {
+        waiting.get(node).is_none_or(|&count| count == 0)
+    };
+    let mut ready: BTreeSet<usize> = (0..connections.len())
+        .filter(|&at| {
+            connections
+                .get(at)
+                .is_some_and(|connection| is_ready(&connection.from.node, &waiting_inputs))
+        })
+        .collect();
+    let mut ordered = Vec::with_capacity(connections.len());
+    while let Some(at) = ready.pop_first() {
+        ordered.push(at);
+        let Some(to) = connections.get(at).map(|connection| connection.to.node) else {
+            continue;
+        };
+        if let Some(waiting) = waiting_inputs.get_mut(&to) {
+            *waiting = waiting.saturating_sub(1);
+        }
+        if is_ready(&to, &waiting_inputs) {
+            ready.extend(out_of.remove(&to).into_iter().flatten());
+        }
+    }
+    let mut made = vec![false; connections.len()];
+    for &at in &ordered {
+        if let Some(made) = made.get_mut(at) {
+            *made = true;
+        }
+    }
+    let around_cycles = made.iter().enumerate().filter(|(_, made)| !**made);
+    ordered.extend(around_cycles.map(|(at, _)| at));
+    ordered
 }
 
 /// Checks that `nodes`' ids ascend and stay within [`MAX_LOADED_ID`].
