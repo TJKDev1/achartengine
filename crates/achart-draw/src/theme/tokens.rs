@@ -43,11 +43,20 @@ pub enum ColorToken {
     /// Areas of neutral data, such as a volume profile, a see-through
     /// [`Neutral`](Self::Neutral).
     NeutralFill,
+    /// Drawings such as trendlines, unless the user gave one a colour of its own.
+    Drawing,
+    /// The selected drawing, whatever its colour.
+    DrawingSelected,
+    /// The inside of a selected drawing's handles. It needs contrast with
+    /// [`HandleOutline`](Self::HandleOutline), which marks the handle against the chart.
+    HandleFill,
+    /// The edge of a selected drawing's handles.
+    HandleOutline,
 }
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
         Self::Background,
         Self::Surface,
         Self::Text,
@@ -65,6 +74,10 @@ impl ColorToken {
         Self::AreaFill,
         Self::Neutral,
         Self::NeutralFill,
+        Self::Drawing,
+        Self::DrawingSelected,
+        Self::HandleFill,
+        Self::HandleOutline,
     ];
 
     /// The token's name in theme files, such as `color.up`.
@@ -88,6 +101,10 @@ impl ColorToken {
             Self::AreaFill => "color.area-fill",
             Self::Neutral => "color.neutral",
             Self::NeutralFill => "color.neutral-fill",
+            Self::Drawing => "color.drawing",
+            Self::DrawingSelected => "color.drawing-selected",
+            Self::HandleFill => "color.handle-fill",
+            Self::HandleOutline => "color.handle-outline",
         }
     }
 
@@ -109,6 +126,8 @@ pub enum LengthToken {
     ThinLineWidth,
     /// The ring around the control that has keyboard focus, 2 pixels.
     FocusWidth,
+    /// Lines of drawings such as trendlines, 2 pixels.
+    DrawingWidth,
     /// Body text and chart labels, 12 pixels.
     TextSize,
     /// Small print, such as axis labels, 10 pixels.
@@ -129,10 +148,11 @@ pub enum LengthToken {
 
 impl LengthToken {
     /// Every length token, in the order theme files list them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::LineWidth,
         Self::ThinLineWidth,
         Self::FocusWidth,
+        Self::DrawingWidth,
         Self::TextSize,
         Self::SmallTextSize,
         Self::LargeTextSize,
@@ -150,6 +170,7 @@ impl LengthToken {
             Self::LineWidth => "width.line",
             Self::ThinLineWidth => "width.thin",
             Self::FocusWidth => "width.focus",
+            Self::DrawingWidth => "width.drawing",
             Self::TextSize => "size.text",
             Self::SmallTextSize => "size.text-small",
             Self::LargeTextSize => "size.text-large",
@@ -172,7 +193,7 @@ impl LengthToken {
     pub const fn default_pixels(self) -> f32 {
         match self {
             Self::ThinLineWidth => 1.0,
-            Self::LineWidth | Self::FocusWidth | Self::SmallRadius => 2.0,
+            Self::LineWidth | Self::FocusWidth | Self::DrawingWidth | Self::SmallRadius => 2.0,
             Self::SmallSpace | Self::MediumRadius => 4.0,
             Self::MediumSpace => 8.0,
             Self::SmallTextSize => 10.0,

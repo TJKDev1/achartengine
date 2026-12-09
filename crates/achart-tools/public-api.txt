@@ -279,8 +279,8 @@ impl core::marker::UnsafeUnpin for achart_tools::PartShape
 impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::PartShape
 impl core::panic::unwind_safe::UnwindSafe for achart_tools::PartShape
 pub struct achart_tools::Trendline
-pub achart_tools::Trendline::stroke: achart_draw::Stroke
 impl achart_tools::Trendline
+pub const achart_tools::Trendline::HANDLE_OUTLINE: f32
 pub const achart_tools::Trendline::HANDLE_SIZE: f32
 pub const achart_tools::Trendline::KIND: &'static str
 impl achart_tools::Tool for achart_tools::Trendline
@@ -290,6 +290,7 @@ pub fn achart_tools::Trendline::draw(&self, &[u8], &achart_tools::Frame, achart_
 pub fn achart_tools::Trendline::kind(&self) -> &str
 impl core::clone::Clone for achart_tools::Trendline
 pub fn achart_tools::Trendline::clone(&self) -> Self
+impl core::cmp::Eq for achart_tools::Trendline
 impl core::cmp::PartialEq for achart_tools::Trendline
 pub fn achart_tools::Trendline::eq(&self, &Self) -> bool
 impl core::default::Default for achart_tools::Trendline
@@ -308,6 +309,7 @@ impl core::marker::UnsafeUnpin for achart_tools::Trendline
 impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::Trendline
 impl core::panic::unwind_safe::UnwindSafe for achart_tools::Trendline
 pub struct achart_tools::TrendlineState
+pub achart_tools::TrendlineState::color: core::option::Option<achart_draw::Color>
 pub achart_tools::TrendlineState::end: achart_tools::ChartPoint
 pub achart_tools::TrendlineState::start: achart_tools::ChartPoint
 impl achart_tools::TrendlineState

@@ -1,6 +1,6 @@
 # 0038: Drawings live in the graph, and the host drives stateless tools
 
-- Status: accepted
+- Status: accepted, amended for drawing colours (#212)
 - Date: 2026-12-09
 - Issue: #17
 
@@ -98,3 +98,19 @@ a native tool.
   until the editor learns it.
 - Snapping to bar values (DESIGN §9) fits in the editor or a tool's `drag` later.
 - The `tool` role's ABI messages and SDK export are follow-up work (#198).
+
+## Amendment: the trendline's colour (#212)
+
+The trendline draws with the drawing tokens of ADR 0039 in place of a fixed orange, so a theme
+change restyles it, and `Trendline` has no fields. A user can give one line a colour of its own:
+`TrendlineState::color`, a `Color` that the line is drawn in instead of `color.drawing` while it
+isn't selected.
+
+The colour is a fifth item in the state's array, the unsigned integer `0xRRGGBBAA`, written only
+when the line has one. A line without a colour saves the same four items as before, so states
+saved before #212 read as lines without a colour, and a reader from before #212 ignores the fifth
+item and draws a coloured line in the theme's colour. A later version that adds a sixth item
+writes nil as the fifth for a line without a colour, and this reader reads nil as no colour.
+
+A colour per drawing is the tool's business, not the graph's: the graph still keeps the state
+without reading it, and each tool decides whether its drawings have colours.

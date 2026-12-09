@@ -1,6 +1,7 @@
 //! Tests of drawings saved in a workspace and loaded back (ADR 0038, ADR 0035).
 
 use achart_core::{Drawing, DrawingId, Graph, Node, NodeDescription, NodeError};
+use achart_draw::Color;
 use achart_workspace::Workspace;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -16,11 +17,19 @@ fn chart() -> (Graph, [TrendlineState; 2]) {
     let rising = TrendlineState {
         start: at(100, 200.0),
         end: at(300, 400.0),
+        color: None,
     };
-    // Extreme values, to check that the JSON round trip keeps every bit.
+    // Extreme values and a colour of its own, to check that the JSON round trip keeps every
+    // bit.
     let falling = TrendlineState {
         start: at(-5, 0.25),
         end: at(i64::MAX, -1e300),
+        color: Some(Color {
+            r: 0xff,
+            g: 0x00,
+            b: 0x80,
+            a: 0xc0,
+        }),
     };
     let mut graph = Graph::with_seed(11);
     graph.add_drawing(trendline(rising));
@@ -75,7 +84,7 @@ fn a_trendline_survives_workspace_json() {
 #[test]
 fn a_loaded_trendline_draws_as_the_saved_one_did() {
     let (graph, _) = chart();
-    let tools: [&dyn Tool; 1] = [&Trendline::default()];
+    let tools: [&dyn Tool; 1] = [&Trendline];
     let editor = Editor::new(5.0);
     let before = editor.draw(&graph, &tools, &frame()).unwrap();
     let after = editor
