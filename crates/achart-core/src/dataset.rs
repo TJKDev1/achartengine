@@ -67,6 +67,30 @@ impl Dataset {
         })
     }
 
+    /// A dataset with `schema`'s columns and no rows, keyed by its first column of the key's
+    /// type, which a feedback edge's input reads until its source's first reset (ADR 0042).
+    ///
+    /// `None` if the schema can't describe a dataset: two columns share a name, or the key's
+    /// type has no column or can't be a key.
+    pub(crate) fn empty(schema: &Schema) -> Option<Self> {
+        let columns = schema
+            .columns
+            .iter()
+            .map(|spec| Column::new(spec.name.clone(), ColumnValues::empty(spec.column_type)))
+            .collect();
+        let key = match schema.key {
+            Some(key_type) => {
+                let column = schema
+                    .columns
+                    .iter()
+                    .find(|spec| spec.column_type == key_type)?;
+                Some(column.name.as_str())
+            }
+            None => None,
+        };
+        Self::new(columns, key).ok()
+    }
+
     /// Number of rows, which every column shares.
     #[must_use]
     pub fn row_count(&self) -> usize {
@@ -1012,6 +1036,66 @@ mod tests {
         ];
         for (error, message) in cases {
             assert_eq!(error.to_string(), message, "message for {error:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_dataset_has_a_schemas_columns_keyed_by_the_first_of_the_keys_type() {
+        let spec = |name: &str, column_type| ColumnSpec::new(name, column_type);
+        let schema = Schema {
+            columns: vec![
+                spec("symbol", ColumnType::Str),
+                spec("time", ColumnType::Timestamp),
+                spec("order", ColumnType::Timestamp),
+                spec("size", ColumnType::I64),
+                spec("live", ColumnType::Bool),
+            ],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        };
+        let expected = Dataset::new(
+            vec![
+                Column::new("symbol", ColumnValues::Str(StrValues::default())),
+                Column::new("time", ColumnValues::Timestamp(Vec::new())),
+                Column::new("order", ColumnValues::Timestamp(Vec::new())),
+                Column::new("size", ColumnValues::I64(Vec::new())),
+                Column::new("live", ColumnValues::Bool(Vec::new())),
+            ],
+            Some("time"),
+        )
+        .unwrap();
+        assert_eq!(Dataset::empty(&schema), Some(expected));
+        let unkeyed = Schema {
+            key: None,
+            ..schema.clone()
+        };
+        assert_eq!(Dataset::empty(&unkeyed).unwrap().key(), None, "no key");
+        for (columns, key, case) in [
+            (
+                vec![spec("p", ColumnType::F64)],
+                ColumnType::Timestamp,
+                "no column of the key's type",
+            ),
+            (
+                vec![spec("s", ColumnType::Str)],
+                ColumnType::Str,
+                "a key type that can't be a key",
+            ),
+            (
+                vec![
+                    spec("t", ColumnType::Timestamp),
+                    spec("t", ColumnType::Timestamp),
+                ],
+                ColumnType::Timestamp,
+                "two columns with one name",
+            ),
+        ] {
+            let schema = Schema {
+                columns,
+                key: Some(key),
+                tags: Vec::new(),
+            };
+            assert_eq!(Dataset::empty(&schema), None, "{case}");
         }
     }
 }

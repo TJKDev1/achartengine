@@ -1,12 +1,17 @@
 //! The dataflow graph: nodes with typed ports, wired output to input (DESIGN §6.2), and the
 //! scheduler that sends each node the changes on its inputs (DESIGN §6.3).
 //!
-//! The graph checks each connection when it is made, so a graph is always well typed and
-//! acyclic. [`Graph::step`] updates the nodes that have something new, in a stable order, and
-//! keeps the latest dataset on every output. It also records a [`Journal`] of the host's edits
+//! The graph checks each connection when it is made, so a graph is always well typed and the
+//! order its nodes run in has no loop. [`Graph::step`] updates the nodes that have something
+//! new, in that order, and keeps the latest dataset on every output. It also records a
+//! [`Journal`] of the host's edits
 //! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
 //! from (DESIGN §7), and a history of the host's edits that [`Graph::undo`] and [`Graph::redo`]
 //! walk.
+//!
+//! Wires may form a loop through a feedback edge, which hands a node's changes to another one
+//! step later, so a strategy can read its broker's fills (ADR 0042). The run order stays a line:
+//! a feedback edge's target runs before its source.
 //!
 //! The graph also records the licence rules of everything each node has read, so an output
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
@@ -36,7 +41,7 @@ mod wiring;
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
-use wiring::{Built, Ports, Signature};
+use wiring::{Built, Edge, Ports, Signature, Wire};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
 ///
@@ -389,7 +394,7 @@ impl Graph {
         let Some((description, signature)) = self.recipe(node) else {
             return false;
         };
-        let wires = wiring::disconnect_all(&mut self.ports, node);
+        let wires = self.disconnect_all(node);
         self.reset_slot(node, None);
         let restore = InverseEdit::Restore {
             node,
@@ -400,9 +405,11 @@ impl Graph {
         true
     }
 
-    /// Feeds output port `from` into input port `to`.
+    /// Feeds output port `from` into input port `to`, so `from`'s node runs first in each step
+    /// and `to`'s node gets its changes in the same step.
     ///
-    /// `to`'s node then updates in the next step, with a reset on every input.
+    /// After the connection, `to`'s node updates in the next step, with a reset on every
+    /// input.
     ///
     /// # Errors
     ///
@@ -411,28 +418,82 @@ impl Graph {
     /// 1. either port doesn't exist,
     /// 2. `to` is already connected,
     /// 3. the output's schema doesn't satisfy the input's,
-    /// 4. the connection would close a cycle.
+    /// 4. the connection would close a cycle: `to`'s node already runs before `from`'s.
     pub fn connect(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
-        self.wire(from, to)?;
-        self.record(
-            HostEdit::Connect { from, to },
-            vec![InverseEdit::Disconnect { input: to }],
-        );
-        Ok(())
+        self.connect_wire(Wire {
+            from,
+            to,
+            edge: Edge::Forward,
+        })
     }
 
-    /// Removes the connection into input port `port`, and returns the output port that fed it.
+    /// Feeds output port `from` into input port `to` over a feedback edge: `to`'s node gets the
+    /// changes `from`'s node makes in one step at the start of the next, and runs before it.
+    /// This is how a strategy reads its broker's fills (DESIGN §6.2, ADR 0042).
+    ///
+    /// Until `from`'s node sends its first reset on the port, `to` reads an empty dataset with
+    /// the columns of `from`'s schema, so the two nodes don't wait for each other. That needs
+    /// the schema to list its key column, as an output's schema should; if it doesn't, `to`'s
+    /// node waits for the first reset.
+    ///
+    /// After the connection, `to`'s node updates in the next step, with a reset on every
+    /// input.
+    ///
+    /// # Errors
+    ///
+    /// As for [`connect`](Self::connect), where the cycle is the other way round: `from`'s node
+    /// already runs before `to`'s, or they are the same node.
+    pub fn connect_feedback(
+        &mut self,
+        from: OutputPort,
+        to: InputPort,
+    ) -> Result<(), ConnectError> {
+        self.connect_wire(Wire {
+            from,
+            to,
+            edge: Edge::Feedback,
+        })
+    }
+
+    /// Removes the connection into input port `port`, of either kind, and returns the output
+    /// port that fed it.
     ///
     /// The node waits from then on, until the port is connected again. Its outputs keep their
     /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
     /// doesn't exist or wasn't connected.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
-        let from = wiring::disconnect(&mut self.ports, port)?;
+        let source = wiring::disconnect(&mut self.ports, port)?;
+        self.drop_next_step(port);
+        let wire = Wire {
+            from: source.from,
+            to: port,
+            edge: source.edge,
+        };
         self.record(
             HostEdit::Disconnect { input: port },
-            vec![InverseEdit::Connect { from, to: port }],
+            vec![InverseEdit::Connect(wire)],
         );
-        Some(from)
+        Some(source.from)
+    }
+
+    /// Whether a feedback edge holds changes for the next step, which makes its node due then.
+    ///
+    /// A host that steps only when it wakes a node should also step while this is `true`, or
+    /// a strategy never sees its last fills.
+    #[must_use]
+    pub fn feedback_waiting(&self) -> bool {
+        self.inboxes.iter().any(Inbox::has_next_step)
+    }
+
+    /// [`connect`](Self::connect) or [`connect_feedback`](Self::connect_feedback), by the
+    /// wire's edge.
+    fn connect_wire(&mut self, wire: Wire) -> Result<(), ConnectError> {
+        self.wire(wire)?;
+        self.record(
+            connect_edit(wire),
+            vec![InverseEdit::Disconnect { input: wire.to }],
+        );
+        Ok(())
     }
 
     /// Asks `node` to update in the next [`step`](Self::step), even if its inputs haven't
@@ -467,18 +528,18 @@ impl Graph {
     /// of one. `old` is how to build the node it replaces, and the ports that node declared.
     fn replace_with(&mut self, node: NodeId, old: (NodeDescription, Signature), new: Built) {
         let description = new.description.clone();
-        let wires = wiring::disconnect_all(&mut self.ports, node);
+        let wires = self.disconnect_all(node);
         self.reset_slot(node, Some(new));
         // Connecting again runs every check `connect` does, so only the connections that fit
         // the new ports come back. They are a subset of the old ones, so none closes a cycle.
-        for &(from, to) in &wires {
-            let _refused = self.wire(from, to);
+        for &wire in &wires {
+            let _refused = self.wire(wire);
         }
         // Putting the old node back keeps the wires that are left, since they fit it, so only
         // the dropped ones need connecting again.
         let dropped: Vec<_> = wires
             .into_iter()
-            .filter(|&(from, to)| !wiring::is_wired(&self.ports, from, to))
+            .filter(|&wire| !wiring::is_wired(&self.ports, wire))
             .collect();
         let (old, signature) = old;
         let put_back = InverseEdit::Replace {
@@ -570,10 +631,33 @@ impl Graph {
         self.history.record(inverse);
     }
 
-    /// [`connect`](Self::connect) without recording it.
-    fn wire(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
-        wiring::connect(&mut self.ports, from, to)?;
-        if let Some(inbox) = self.inboxes.get_mut(to.node.0) {
+    /// Removes every connection into and out of `node`, and returns them, as
+    /// [`wiring::disconnect_all`] does. The changes a feedback edge among them held for the
+    /// next step go too.
+    fn disconnect_all(&mut self, node: NodeId) -> Vec<Wire> {
+        let wires = wiring::disconnect_all(&mut self.ports, node);
+        for wire in &wires {
+            self.drop_next_step(wire.to);
+        }
+        wires
+    }
+
+    /// Drops the changes input `port` holds for the next step, once nothing feeds it over the
+    /// edge that brought them.
+    fn drop_next_step(&mut self, port: InputPort) {
+        if let Some(changes) = self
+            .inboxes
+            .get_mut(port.node.0)
+            .and_then(|inbox| inbox.next_step.get_mut(port.port))
+        {
+            changes.clear();
+        }
+    }
+
+    /// [`connect_wire`](Self::connect_wire) without recording it.
+    fn wire(&mut self, wire: Wire) -> Result<(), ConnectError> {
+        wiring::connect(&mut self.ports, wire)?;
+        if let Some(inbox) = self.inboxes.get_mut(wire.to.node.0) {
             inbox.rewired();
         }
         Ok(())
@@ -657,16 +741,18 @@ impl Graph {
 
     /// The order [`step`](Self::step) visits the nodes in.
     ///
-    /// Every node comes after the nodes feeding it. Among nodes that are ready at the same
-    /// time, the one added first goes first, so the same graph always gives the same order.
+    /// Every node comes after the nodes feeding it over forward edges, and before the nodes
+    /// feeding it over feedback edges. Among nodes that are ready at the same time, the one
+    /// added first goes first, so the same graph always gives the same order.
     #[must_use]
     pub fn order(&self) -> Vec<NodeId> {
-        let downstream = wiring::downstream(&self.ports);
-        let mut waiting_on: Vec<usize> = self
-            .ports
-            .iter()
-            .map(|ports| ports.sources.iter().flatten().count())
-            .collect();
+        let after = wiring::must_run_after(&self.ports);
+        let mut waiting_on = vec![0_usize; self.nodes.len()];
+        for next in after.iter().flatten() {
+            if let Some(count) = waiting_on.get_mut(next.0) {
+                *count += 1;
+            }
+        }
         // A BTreeSet hands out the lowest ready id first, which is what makes the order stable.
         let mut ready: BTreeSet<NodeId> = (0..self.nodes.len())
             .filter(|&node| waiting_on.get(node) == Some(&0))
@@ -675,7 +761,7 @@ impl Graph {
         let mut order = Vec::with_capacity(self.nodes.len());
         while let Some(node) = ready.pop_first() {
             order.push(node);
-            for &next in downstream.get(node.0).into_iter().flatten() {
+            for &next in after.get(node.0).into_iter().flatten() {
                 let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };
@@ -697,7 +783,10 @@ impl Graph {
     /// clock, and it shouldn't go back. Each step is added to the [`journal`](Self::journal).
     ///
     /// A node's changes reach its consumers in the same step, because they come later in the
-    /// order. A node waits, without an error, while an input is unconnected or its source has
+    /// order. Changes over a feedback edge are the exception: they arrive at the start of the
+    /// next step (ADR 0042).
+    ///
+    /// A node waits, without an error, while an input is unconnected or its source has
     /// produced nothing yet. [`Node::update`] says when a node gets resets instead of changes.
     ///
     /// # Errors
@@ -797,6 +886,9 @@ impl Graph {
             HostEdit::Connect { from, to } => {
                 self.connect(*from, *to).map_err(|_refused| diverged())
             }
+            HostEdit::ConnectFeedback { from, to } => self
+                .connect_feedback(*from, *to)
+                .map_err(|_refused| diverged()),
             HostEdit::Disconnect { input } => {
                 self.disconnect(*input).map(drop).ok_or_else(diverged)
             }
@@ -904,6 +996,9 @@ impl Graph {
     ) -> Result<(), Vec<RunError>> {
         let mut errors = Vec::new();
         let mut entries = Vec::new();
+        for inbox in &mut self.inboxes {
+            inbox.deliver_feedback();
+        }
         for id in self.order() {
             let due = self.inboxes.get(id.0).is_some_and(Inbox::is_due);
             let replayed = match plan(id, self.is_journaled(id), recorded) {
@@ -982,10 +1077,7 @@ impl Graph {
             rngs,
             ..
         } = self;
-        let Some(datasets) = ports
-            .get(id.0)
-            .and_then(|ports| input_datasets(ports, outputs))
-        else {
+        let Some(datasets) = input_datasets(ports, id, outputs) else {
             return Update::Waiting;
         };
         let (Some(node), Some(inbox), Some(rng)) = (
@@ -1131,17 +1223,23 @@ impl Graph {
         }
     }
 
+    /// Queues `change` for each input `output` feeds: for this step over a forward edge, and
+    /// for the next over a feedback edge.
     fn queue_for_consumers(&mut self, output: OutputPort, change: &Change) {
         let consumers = self
             .ports
             .get(output.node.0)
             .and_then(|ports| ports.consumers.get(output.port));
-        for consumer in consumers.into_iter().flatten() {
-            if let Some(queued) = self
-                .inboxes
-                .get_mut(consumer.node.0)
-                .and_then(|inbox| inbox.changes.get_mut(consumer.port))
-            {
+        for &consumer in consumers.into_iter().flatten() {
+            let Some(inbox) = self.inboxes.get_mut(consumer.node.0) else {
+                continue;
+            };
+            let queue = match wiring::edge_into(&self.ports, consumer) {
+                Some(Edge::Forward) => &mut inbox.changes,
+                Some(Edge::Feedback) => &mut inbox.next_step,
+                None => continue,
+            };
+            if let Some(queued) = queue.get_mut(consumer.port) {
                 queued.push(change.clone());
             }
         }
@@ -1191,18 +1289,20 @@ fn build_restart(
         .collect()
 }
 
-/// `first`, then a `Connect` for each of `wires`.
-fn then_connect(
-    first: InverseEdit,
-    wires: impl IntoIterator<Item = (OutputPort, InputPort)>,
-) -> Vec<InverseEdit> {
+/// `first`, then an edit that connects each of `wires` again, with its kind of edge.
+fn then_connect(first: InverseEdit, wires: impl IntoIterator<Item = Wire>) -> Vec<InverseEdit> {
     let mut edits = vec![first];
-    edits.extend(
-        wires
-            .into_iter()
-            .map(|(from, to)| InverseEdit::Connect { from, to }),
-    );
+    edits.extend(wires.into_iter().map(InverseEdit::Connect));
     edits
+}
+
+/// The edit the journal records for making `wire`.
+fn connect_edit(wire: Wire) -> HostEdit {
+    let Wire { from, to, edge } = wire;
+    match edge {
+        Edge::Forward => HostEdit::Connect { from, to },
+        Edge::Feedback => HostEdit::ConnectFeedback { from, to },
+    }
 }
 
 /// The licence rules of what node `id` is handed in an update: the records of the nodes behind
@@ -1218,7 +1318,7 @@ fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Cha
         .get(id.0)
         .into_iter()
         .flat_map(|ports| ports.sources.iter().flatten())
-        .filter_map(|source| read.get(source.node.0).copied());
+        .filter_map(|source| read.get(source.from.node.0).copied());
     let resets = sent.iter().flatten().filter_map(|change| match change {
         Change::Reset(dataset) => Some(dataset.licence()),
         Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
@@ -1275,3 +1375,6 @@ mod licence_tests;
 
 #[cfg(test)]
 mod restart_tests;
+
+#[cfg(test)]
+mod feedback_tests;

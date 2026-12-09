@@ -22,11 +22,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::wiring::{Built, Signature};
-use super::{Graph, NodeError, NodeId, Rebuild, UndoError};
+use super::wiring::{Built, Signature, Wire};
+use super::{Graph, NodeError, NodeId, Rebuild, UndoError, connect_edit};
+use crate::InputPort;
 use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
-use crate::{InputPort, OutputPort};
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
@@ -192,8 +192,8 @@ pub(super) enum InverseEdit {
         node: NodeId,
         rebuilds: Vec<Rebuild>,
     },
-    /// [`HostEdit::Connect`].
-    Connect { from: OutputPort, to: InputPort },
+    /// [`HostEdit::Connect`] or [`HostEdit::ConnectFeedback`], by the wire's edge.
+    Connect(Wire),
     /// [`HostEdit::Disconnect`].
     Disconnect { input: InputPort },
 }
@@ -217,7 +217,7 @@ impl InverseEdit {
                 .iter()
                 .map(|rebuild| (&rebuild.description, &rebuild.signature))
                 .collect(),
-            Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => Vec::new(),
+            Self::Remove { .. } | Self::Connect(_) | Self::Disconnect { .. } => Vec::new(),
         }
     }
 
@@ -232,7 +232,7 @@ impl InverseEdit {
                 node, description, ..
             } => HostEdit::Replace { node, description },
             Self::Restart { node, .. } => HostEdit::Restart { node },
-            Self::Connect { from, to } => HostEdit::Connect { from, to },
+            Self::Connect(wire) => connect_edit(wire),
             Self::Disconnect { input } => HostEdit::Disconnect { input },
         }
     }
@@ -254,10 +254,7 @@ impl InverseEdit {
                 description: description.clone(),
             },
             Self::Restart { node, .. } => HostEdit::Restart { node: *node },
-            Self::Connect { from, to } => HostEdit::Connect {
-                from: *from,
-                to: *to,
-            },
+            Self::Connect(wire) => connect_edit(*wire),
             Self::Disconnect { input } => HostEdit::Disconnect { input: *input },
         }
     }
@@ -399,7 +396,7 @@ impl Inverse {
                 InverseEdit::Remove { .. }
                 | InverseEdit::Restore { .. }
                 | InverseEdit::Restart { .. }
-                | InverseEdit::Connect { .. }
+                | InverseEdit::Connect(_)
                 | InverseEdit::Disconnect { .. },
             )
             | None => None,

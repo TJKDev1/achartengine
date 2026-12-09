@@ -116,4 +116,6 @@ granted live can feed it. A broker without `net` can't reach an exchange, and ke
 declares.
 
 Strategies still can't see their fills (#177). Limit orders, which the gate's "pass once" rule
-would have to cover for cancels, come with #177 as well.
+would have to cover for cancels, come with #177 as well. [ADR 0042](0042-feedback-edges.md)
+lets a strategy read its fills and adds limit orders that live one bar, so they need no
+cancel; resting orders and cancels are #201.

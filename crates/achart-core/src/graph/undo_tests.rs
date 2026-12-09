@@ -2,10 +2,10 @@
 
 use super::replay_tests::{Orders, RandomWalk, closes, describe, factory, replay_all, run};
 use super::{Graph, Node, NodeError, NodeId, ReplayError, UndoError, wiring};
+use crate::InputPort;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::journal::{HostEdit, JournalStep};
-use crate::{InputPort, OutputPort};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::ToString;
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 type NodeShape = (
     NodeId,
     Option<NodeDescription>,
-    Vec<Option<OutputPort>>,
+    Vec<Option<wiring::Source>>,
     Vec<Vec<InputPort>>,
 );
 
@@ -459,7 +459,12 @@ fn an_undo_that_diverges_clears_the_history() {
     let (mut graph, [_, jitter, last, spare]) = chain();
     let mut built = factory(RandomWalk::new(100.0));
     graph.remove(jitter);
-    wiring::connect(&mut graph.ports, spare.output(0), last.input(0)).unwrap();
+    let wire = wiring::Wire {
+        from: spare.output(0),
+        to: last.input(0),
+        edge: wiring::Edge::Forward,
+    };
+    wiring::connect(&mut graph.ports, wire).unwrap();
     assert_eq!(
         graph.undo(&mut built),
         Err(UndoError::Diverged {

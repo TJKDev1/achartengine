@@ -29,6 +29,11 @@ to show the values and the host what may be done with them ([§5](DESIGN.md#5-da
 **Dataset**: a set of columns of equal length, optionally with a key column. Bars, ticks, orders
 and events are all datasets ([§5](DESIGN.md#5-data-model)).
 
+**Feedback edge**: a connection that hands the changes its source makes in one step to its
+target at the start of the next, so a strategy can read its broker's fills although the graph
+has no cycles. The target runs before the source in every step
+([§6.2](DESIGN.md#62-graph), [ADR 0042](adr/0042-feedback-edges.md)).
+
 **Fuel**: the instruction budget the runtime backend gives a plugin for each call. Every request
 gets the same fuel, so a plugin stops at the same point on every run of the same backend
 ([§4.4](DESIGN.md#44-plugin-host-achart-host)).
@@ -38,8 +43,8 @@ The host refuses a call that needs anything else with a denied error
 ([§8](DESIGN.md#8-permissions-d9)).
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
-putting a node back), restart, connect, disconnect or wake. The journal records them, and undo
-takes them back
+putting a node back), restart, connect (over a forward or a feedback edge), disconnect or wake.
+The journal records them, and undo takes them back
 ([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each

@@ -4,6 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::wiring::Edge;
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
 use crate::dataset::Dataset;
@@ -17,6 +18,10 @@ pub(super) struct Inbox {
     /// The nodes before this one fill it during a step, and this node empties it later in the
     /// same step, by updating or starting over. So it is empty between steps.
     pub(super) changes: Vec<Vec<Change>>,
+    /// One list per input port: the changes a feedback edge brought in this step, which
+    /// [`deliver_feedback`](Self::deliver_feedback) moves to `changes` at the start of the next
+    /// (ADR 0042). Empty for an input fed over a forward edge.
+    pub(super) next_step: Vec<Vec<Change>>,
     /// The node is new or rewired, or [`Graph::wake`](super::Graph::wake) asked for it.
     pub(super) woken: bool,
     /// The node gets a reset on every input instead of `changes`.
@@ -28,6 +33,7 @@ impl Inbox {
     pub(super) fn new(inputs: usize) -> Self {
         Self {
             changes: vec![Vec::new(); inputs],
+            next_step: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
         }
@@ -37,6 +43,7 @@ impl Inbox {
     pub(super) fn never_due() -> Self {
         Self {
             changes: Vec::new(),
+            next_step: Vec::new(),
             woken: false,
             needs_reset: false,
         }
@@ -45,6 +52,19 @@ impl Inbox {
     /// Whether the node should update in this step.
     pub(super) fn is_due(&self) -> bool {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
+    }
+
+    /// Whether a feedback edge brought changes for the next step.
+    pub(super) fn has_next_step(&self) -> bool {
+        self.next_step.iter().any(|changes| !changes.is_empty())
+    }
+
+    /// Moves the changes feedback edges brought in the last step to `changes`, at the start of
+    /// a step. They come after nothing: `changes` is empty between steps.
+    pub(super) fn deliver_feedback(&mut self) {
+        for (changes, next_step) in self.changes.iter_mut().zip(&mut self.next_step) {
+            changes.append(next_step);
+        }
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -111,18 +131,32 @@ impl Failure {
     }
 }
 
-/// The datasets feeding a node, one per input port in port order. `None` if a port is
-/// unconnected or its source has no dataset yet.
+/// The datasets feeding `node`, one per input port in port order. `None` if a port is
+/// unconnected, or fed over a forward edge by a source that has no dataset yet.
+///
+/// A port fed over a feedback edge by a source with no dataset gets an empty dataset with the
+/// source's columns, so the node doesn't wait for a source that runs after it and may be
+/// waiting for it in turn (ADR 0042).
 pub(super) fn input_datasets<'a>(
-    ports: &Ports,
+    ports: &'a [Ports],
+    node: NodeId,
     outputs: &'a [Vec<Option<Dataset>>],
 ) -> Option<Vec<&'a Dataset>> {
     ports
+        .get(node.0)?
         .sources
         .iter()
         .map(|source| {
-            let from = (*source)?;
-            outputs.get(from.node.0)?.get(from.port)?.as_ref()
+            let source = (*source)?;
+            let from = source.from;
+            let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
+            match source.edge {
+                Edge::Forward => dataset,
+                Edge::Feedback => dataset.or_else(|| {
+                    let empty = ports.get(from.node.0)?.empty_outputs.get(from.port)?;
+                    empty.as_ref()
+                }),
+            }
         })
         .collect()
 }
