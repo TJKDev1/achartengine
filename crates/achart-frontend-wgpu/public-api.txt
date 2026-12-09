@@ -33,7 +33,6 @@ impl core::default::Default for achart_frontend_wgpu::InputTranslator
 pub fn achart_frontend_wgpu::InputTranslator::default() -> Self
 impl core::fmt::Debug for achart_frontend_wgpu::InputTranslator
 pub fn achart_frontend_wgpu::InputTranslator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_frontend_wgpu::InputTranslator
 impl core::marker::Forget for achart_frontend_wgpu::InputTranslator
 impl core::marker::Freeze for achart_frontend_wgpu::InputTranslator
 impl core::marker::Move for achart_frontend_wgpu::InputTranslator

@@ -14,7 +14,7 @@ use winit::keyboard::{self, ModifiersState};
 /// winit reports a button press without a position and modifier keys in an event of their own,
 /// so the translator keeps the last cursor position and modifiers and adds them to each event.
 /// Use one translator per window and pass it every event the window gets.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct InputTranslator {
     /// Where the cursor last moved to, or the origin before it has moved.
     cursor: Point,
@@ -58,11 +58,7 @@ impl InputTranslator {
                 self.modifiers = modifiers_of(modifiers.state());
                 None
             }
-            WindowEvent::Touch(touch) => Some(Input::Touch(TouchEvent {
-                phase: touch_phase(touch.phase),
-                finger: touch.id,
-                point: point_of(touch.location),
-            })),
+            WindowEvent::Touch(touch) => Some(touched(touch.phase, touch.id, touch.location)),
             _ => None,
         }
     }
@@ -132,6 +128,15 @@ fn point_of(position: PhysicalPosition<f64>) -> Point {
     Point::new(position.x as f32, position.y as f32)
 }
 
+/// The touch event of `finger` at `location`. Touches don't move the cursor.
+fn touched(phase: winit::event::TouchPhase, finger: u64, location: PhysicalPosition<f64>) -> Input {
+    Input::Touch(TouchEvent {
+        phase: touch_phase_of(phase),
+        finger,
+        point: point_of(location),
+    })
+}
+
 fn modifiers_of(state: ModifiersState) -> Modifiers {
     Modifiers {
         shift: state.shift_key(),
@@ -152,7 +157,7 @@ fn button_of(button: MouseButton) -> Button {
     }
 }
 
-fn touch_phase(phase: winit::event::TouchPhase) -> TouchPhase {
+fn touch_phase_of(phase: winit::event::TouchPhase) -> TouchPhase {
     match phase {
         winit::event::TouchPhase::Started => TouchPhase::Started,
         winit::event::TouchPhase::Moved => TouchPhase::Moved,
@@ -165,7 +170,7 @@ fn touch_phase(phase: winit::event::TouchPhase) -> TouchPhase {
 /// [`NamedKey`] has no name for are [`Key::Other`].
 fn key_of(key: &keyboard::Key) -> Key {
     match key {
-        keyboard::Key::Named(named) => named_key(*named).map_or(Key::Other, Key::Named),
+        keyboard::Key::Named(named) => named_key_of(*named).map_or(Key::Other, Key::Named),
         keyboard::Key::Character(text) => Key::Character(text.as_str().into()),
         keyboard::Key::Unidentified(_) | keyboard::Key::Dead(_) => Key::Other,
     }
@@ -175,7 +180,7 @@ fn key_of(key: &keyboard::Key) -> Key {
     clippy::wildcard_enum_match_arm,
     reason = "winit names hundreds of keys, and the engine names the ones charts use"
 )]
-fn named_key(key: keyboard::NamedKey) -> Option<NamedKey> {
+fn named_key_of(key: keyboard::NamedKey) -> Option<NamedKey> {
     use keyboard::NamedKey as Winit;
     Some(match key {
         Winit::Enter => NamedKey::Enter,

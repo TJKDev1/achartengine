@@ -2,7 +2,7 @@ use super::InputTranslator;
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
-    TouchPhase, WheelDelta, WheelEvent,
+    TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -137,10 +137,10 @@ fn named_keys_map_to_the_engines_names() {
         (Winit::Meta, Engine::Meta),
     ];
     for (winit, engine) in cases {
-        assert_eq!(super::named_key(winit), Some(engine), "{winit:?}");
+        assert_eq!(super::named_key_of(winit), Some(engine), "{winit:?}");
     }
     assert_eq!(
-        super::named_key(Winit::F5),
+        super::named_key_of(Winit::F5),
         None,
         "a key with no engine name"
     );
@@ -248,6 +248,22 @@ fn touch_phases_map_one_to_one() {
         (Winit::Cancelled, TouchPhase::Cancelled),
     ];
     for (winit, phase) in cases {
-        assert_eq!(super::touch_phase(winit), phase, "{winit:?}");
+        assert_eq!(super::touch_phase_of(winit), phase, "{winit:?}");
     }
+}
+
+#[test]
+fn touches_carry_their_finger_and_place() {
+    assert_eq!(
+        super::touched(
+            winit::event::TouchPhase::Moved,
+            3,
+            PhysicalPosition::new(7.5, 9.0)
+        ),
+        Input::Touch(TouchEvent {
+            phase: TouchPhase::Moved,
+            finger: 3,
+            point: Point::new(7.5, 9.0),
+        }),
+    );
 }

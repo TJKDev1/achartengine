@@ -79,15 +79,16 @@ pub struct Hit {
 /// and when `point` or `tolerance` is NaN or `tolerance` is negative.
 ///
 /// The search looks at every shape, so `shapes` should hold what is on screen: with level of
-/// detail (§5) that is a few marks per pixel column. A line series adds a segment from each
-/// row's point to the next; splitting it at the middle into two halves, each for the row at its
-/// end, reports the nearer row.
+/// detail (§5) that is a few marks per pixel column.
+///
+/// A line series has one segment between each pair of neighbouring rows. For a hit on it to name
+/// the nearer row, pass each segment as two halves, each tagged with the row at its outer end.
 #[must_use]
 pub fn hit_test(shapes: &[HitShape], point: Point, tolerance: f64) -> Option<Hit> {
     let mut best: Option<Hit> = None;
     for shape in shapes {
         let distance = shape.shape.distance_to(point);
-        // Also false when `distance` or `tolerance` is NaN.
+        // False when `distance` or `tolerance` is NaN, which `distance > tolerance` wouldn't be.
         let within = distance <= tolerance;
         if !within {
             continue;
@@ -126,8 +127,13 @@ impl Target {
 }
 
 impl Shape {
-    /// Pixels from `point` to the nearest part of the shape, 0 inside it.
+    /// Pixels from `point` to the nearest part of the shape, 0 inside it, or NaN when `point` or
+    /// the shape has a NaN coordinate.
     fn distance_to(self, point: Point) -> f64 {
+        // `f64::max` and `clamp` would turn a NaN into a number, so check first.
+        if point.x.is_nan() || point.y.is_nan() || self.has_nan() {
+            return f64::NAN;
+        }
         let (x, y) = (f64::from(point.x), f64::from(point.y));
         match self {
             Self::Disc { center, radius } => {
@@ -136,6 +142,20 @@ impl Shape {
             }
             Self::Segment([start, end]) => distance_to_segment((x, y), start, end),
             Self::Rect(rect) => distance_to_rect((x, y), rect),
+        }
+    }
+
+    /// Whether any of the shape's numbers is NaN. A segment's distance carries a NaN through
+    /// to its result, so only discs and rectangles need the check.
+    fn has_nan(self) -> bool {
+        match self {
+            Self::Disc { center, radius } => {
+                center.x.is_nan() || center.y.is_nan() || radius.is_nan()
+            }
+            Self::Segment(_) => false,
+            Self::Rect(rect) => [rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .any(|value| value.is_nan()),
         }
     }
 }
@@ -317,6 +337,60 @@ mod tests {
             assert_eq!(hit_test(&shapes, point, tolerance).is_some(), hit, "{case}");
         }
         assert_eq!(hit_test(&[], at(0.0, 0.0), 10.0), None, "no shapes");
+    }
+
+    #[test]
+    fn nan_points_and_shapes_are_never_hit() {
+        let nan = f32::NAN;
+        let disc = |x, y, radius| Shape::Disc {
+            center: at(x, y),
+            radius,
+        };
+        let rect = |x, y, width, height| {
+            Shape::Rect(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        };
+        let segment = |start_x, start_y, end_x, end_y| {
+            Shape::Segment([at(start_x, start_y), at(end_x, end_y)])
+        };
+        let near = [
+            disc(0.0, 0.0, 2.0),
+            rect(-1.0, -1.0, 2.0, 2.0),
+            segment(0.0, 0.0, 1.0, 0.0),
+        ];
+        // Each shape would hold (0, 0) or come within a pixel of it, but for its NaN.
+        let with_nan = [
+            disc(nan, 0.0, 2.0),
+            disc(0.0, nan, 2.0),
+            disc(0.0, 0.0, nan),
+            rect(nan, -1.0, 2.0, 2.0),
+            rect(-1.0, nan, 2.0, 2.0),
+            rect(-1.0, -1.0, nan, 2.0),
+            rect(-1.0, -1.0, 2.0, nan),
+            segment(nan, 0.0, 1.0, 0.0),
+            segment(0.0, nan, 1.0, 0.0),
+            segment(0.0, 0.0, nan, 0.0),
+            segment(0.0, 0.0, 1.0, nan),
+        ];
+        let cases = near
+            .iter()
+            .flat_map(|&shape| [(shape, at(nan, 0.0)), (shape, at(0.0, nan))])
+            .chain(with_nan.iter().map(|&shape| (shape, at(0.0, 0.0))));
+        for (shape, point) in cases {
+            let shapes = [HitShape {
+                target: DRAWING,
+                shape,
+            }];
+            assert_eq!(
+                hit_test(&shapes, point, 3.0),
+                None,
+                "{shape:?} at {point:?}"
+            );
+        }
     }
 
     /// The target `hit_test` picks among `shapes` at (0, 0) with a tolerance of 10 pixels.

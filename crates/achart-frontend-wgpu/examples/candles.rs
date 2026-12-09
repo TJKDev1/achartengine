@@ -49,7 +49,7 @@ const MARGIN: f64 = 24.0;
 /// The title above the chart, in pixels per em.
 const TITLE_SIZE: f32 = 14.0;
 const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
-/// The window's title, followed by the close of the bar under the pointer.
+/// The window's title when the pointer isn't over a bar.
 const TITLE: &str = "AChartEngine candles";
 /// How many pixels from a bar the pointer may be and still pick it.
 const HIT_TOLERANCE: f64 = 3.0;
@@ -109,13 +109,14 @@ impl Chart {
         Ok(commands)
     }
 
-    /// The bar under `point` in a window of `size`, within [`HIT_TOLERANCE`] pixels of its
-    /// range from low to high, and its close.
-    fn bar_at(&self, size: PhysicalSize<u32>, point: Point) -> Result<Option<f64>, Failure> {
+    /// The close of the bar whose range from low to high is within [`HIT_TOLERANCE`] pixels of
+    /// `point`, in a window of `size`.
+    fn close_at(&self, size: PhysicalSize<u32>, point: Point) -> Result<Option<f64>, Failure> {
         let Some((x, y)) = self.scales(size)? else {
             return Ok(None);
         };
         let (times, highs, lows) = (self.times()?, self.column("high")?, self.column("low")?);
+        // Bars are a minute apart, so each gets a minute's width.
         let half_bar = (x.pixel_of(Timestamp(MINUTE)) - x.pixel_of(Timestamp(0))) / 2.0;
         let shapes: Vec<HitShape> = times
             .iter()
@@ -245,12 +246,17 @@ impl App {
         Ok(())
     }
 
-    /// Shows the close of the bar under the pointer in the window's title.
-    fn pointer_moved(&mut self, point: Point) -> Result<(), Failure> {
+    /// Shows the close of the bar under the pointer in the window's title, or the plain title
+    /// once the pointer has left the window (`point` is `None`).
+    fn pointer_moved(&mut self, point: Option<Point>) -> Result<(), Failure> {
         let Some(shown) = &self.shown else {
             return Ok(());
         };
-        let title = match self.chart.bar_at(shown.window.inner_size(), point)? {
+        let close = match point {
+            Some(point) => self.chart.close_at(shown.window.inner_size(), point)?,
+            None => None,
+        };
+        let title = match close {
             Some(close) => format!("{TITLE}: close {close:.2}"),
             None => TITLE.to_owned(),
         };
@@ -277,18 +283,26 @@ impl ApplicationHandler for App {
 
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "the example handles three of winit's window events and ignores the rest"
+        reason = "the example handles three of winit's window events and ignores the rest; input goes through the translator"
     )]
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let input = self
             .shown
             .as_mut()
             .and_then(|shown| shown.input.translate(&event));
-        if let Some(Input::Pointer(PointerEvent {
-            action: PointerAction::Moved,
-            point,
-            ..
-        })) = input
+        let pointer = match input {
+            Some(Input::Pointer(PointerEvent {
+                action: PointerAction::Moved,
+                point,
+                ..
+            })) => Some(Some(point)),
+            Some(Input::Pointer(PointerEvent {
+                action: PointerAction::Left,
+                ..
+            })) => Some(None),
+            _ => None,
+        };
+        if let Some(point) = pointer
             && let Err(failure) = self.pointer_moved(point)
         {
             self.fail(event_loop, failure);

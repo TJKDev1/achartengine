@@ -22,14 +22,12 @@ pollster = "1.0.3"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 wgpu = "30.0.2"
 zeno = "0.3.3"
-# winit's default Wayland title bars draw their text with ttf-parser, which is unmaintained
-# (cargo deny). The frontend keeps the title bars and leaves out their text.
+# The library reads window events only. On Linux winit needs a backend to build, so it gets X11
+# and Wayland; window handles and title bars are the app's choice.
 winit = { version = "0.30.13", default-features = false, features = [
-  "rwh_06",
   "x11",
   "wayland",
   "wayland-dlopen",
-  "wayland-csd-adwaita-notitle",
 ] }
 
 [dev-dependencies]
@@ -40,3 +38,9 @@ achart-series = { path = "../achart-series" }
 achart-sources = { path = "../../plugins/sources" }
 achart-transforms = { path = "../../plugins/transforms" }
 achart-view = { path = "../achart-view" }
+# The example's window: handles for wgpu, and Wayland title bars. winit's default title bars draw
+# their text with ttf-parser, which is unmaintained (cargo deny), so they have no text.
+winit = { version = "0.30.13", default-features = false, features = [
+  "rwh_06",
+  "wayland-csd-adwaita-notitle",
+] }

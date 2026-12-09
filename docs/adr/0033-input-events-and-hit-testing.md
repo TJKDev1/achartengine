@@ -1,6 +1,6 @@
 # 0033: Input events live beside the draw commands, and hit-testing searches shapes
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: #113
 
@@ -44,7 +44,9 @@ event, in the pixels of draw commands, with the modifier keys held. Text typing 
 input-method events of ADR 0009. `achart-frontend-wgpu` turns winit's window events into them
 with an `InputTranslator`, which keeps the last cursor position and modifiers because winit reports
 those separately. That makes winit a normal dependency of the frontend, where DESIGN §4's
-diagram already puts it; it was a dev-dependency for the examples.
+diagram already puts it; it was a dev-dependency for the examples. The library turns on only
+the X11 and Wayland backends winit needs to build on Linux; window handles and title bars are
+features the app picks, as the `candles` example does.
 
 `achart_view::hit_test` takes a list of `HitShape`s (a disc, a segment or a rectangle, each with a
 `Target`), a point and a tolerance in pixels, and returns the target hit. Handles win over

@@ -30,7 +30,7 @@ pub enum Input {
 pub struct PointerEvent {
     /// What happened.
     pub action: PointerAction,
-    /// Where the pointer is. When it has left the surface, the last place it was on it.
+    /// Where the pointer is. After [`PointerAction::Left`], where it last was on the surface.
     pub point: Point,
     /// The modifier keys held at the time.
     pub modifiers: Modifiers,
@@ -77,23 +77,23 @@ pub struct WheelEvent {
     pub modifiers: Modifiers,
 }
 
-/// How far a scroll went, with winit's signs: positive `y` when the wheel turns away from the
-/// user, which moves the content down, and positive `x` when it moves the content right. A
-/// browser frontend negates the DOM's `deltaX` and `deltaY`, which have the opposite signs.
+/// How far a scroll went, signed by which way the content moves: positive `y` moves it down, as
+/// turning the wheel away from the user does, and positive `x` moves it right. These are winit's
+/// signs; a browser frontend negates the DOM's `deltaX` and `deltaY`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WheelDelta {
     /// Lines or notches, as a mouse wheel reports them.
     Lines {
-        /// Notches to the right.
+        /// Notches, positive when the content moves right.
         x: f32,
-        /// Notches up.
+        /// Notches, positive when the content moves down.
         y: f32,
     },
     /// Pixels, as a touchpad reports them.
     Pixels {
-        /// Pixels to the right.
+        /// Pixels the content moves right.
         x: f32,
-        /// Pixels up.
+        /// Pixels the content moves down.
         y: f32,
     },
 }
@@ -120,7 +120,7 @@ pub enum Key {
     Other,
 }
 
-/// The keys a chart's shortcuts and text fields need by name.
+/// The keys that shortcuts and edit commands need by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NamedKey {
     /// Enter or Return.
