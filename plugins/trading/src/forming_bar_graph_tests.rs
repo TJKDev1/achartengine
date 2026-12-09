@@ -17,18 +17,21 @@ use core::cell::RefCell;
 
 /// A minute, in nanoseconds.
 const MINUTE: i64 = 60_000_000_000;
-/// The first bar the source sends with its reset, and the first it appends live.
-const HISTORY: i64 = 60;
-const LIVE: i64 = 150;
-/// The live bar on which the source loads the hour before its history, and the last bar.
-const LOAD_OLDER: i64 = 200;
-const END: i64 = 300;
+/// The minute of the first bar the source sends with its reset.
+const FIRST_HISTORY_MINUTE: i64 = 60;
+/// The minute of the first bar the source appends live.
+const FIRST_LIVE_MINUTE: i64 = 150;
+/// The minute of the live bar on which the source loads the hour before its history.
+const LOAD_OLDER_MINUTE: i64 = 200;
+/// The minute after the last bar.
+const END_MINUTE: i64 = 300;
 
-/// Minute bars `minutes`, whose closes zigzag between 80 and 120 every 20 minutes. Every value
-/// of a bar is its close, so each hour opens at 100 and the closes cross it several times.
-fn minutes(minutes: core::ops::Range<i64>) -> Dataset {
-    let times: Vec<Timestamp> = minutes.clone().map(|n| Timestamp(n * MINUTE)).collect();
-    let closes: Vec<f64> = minutes
+/// Minute bars for the minutes in `range`, whose closes zigzag between 80 and 120 every 20
+/// minutes. Every value of a bar is its close. The zigzag starts 5 minutes in, so each hour
+/// opens at 100, between the extremes, and the closes cross it several times.
+fn minutes(range: core::ops::Range<i64>) -> Dataset {
+    let times: Vec<Timestamp> = range.clone().map(|n| Timestamp(n * MINUTE)).collect();
+    let closes: Vec<f64> = range
         .map(|n| {
             let step = f64::from(u8::try_from((n + 5) % 20).unwrap());
             80.0 + (step - 10.0).abs() * 4.0
@@ -45,7 +48,8 @@ fn minutes(minutes: core::ops::Range<i64>) -> Dataset {
     Dataset::new(columns, Some("time")).unwrap()
 }
 
-/// A source of minute bars: its reset has the bars from [`HISTORY`] up to [`LIVE`], and each
+/// A source of minute bars: its reset has the bars from [`FIRST_HISTORY_MINUTE`] up to
+/// [`FIRST_LIVE_MINUTE`], and each
 /// update after it appends the next bar. It loads older bars when the graph asks it to.
 #[derive(Debug)]
 struct Feed {
@@ -120,13 +124,19 @@ impl Node for Recorder {
     }
 }
 
-/// What the strategy and the alignment sent, change by change, for a [`Feed`] asked at
-/// [`LOAD_OLDER`] for the hour before its history.
-fn run() -> (Vec<Change>, Vec<Change>) {
+/// What the strategy and the alignment sent, change by change.
+struct Sent {
+    orders: Vec<Change>,
+    aligned: Vec<Change>,
+}
+
+/// Runs a [`Feed`] through the strategy, asking it at [`LOAD_OLDER_MINUTE`] for the hour before
+/// its history.
+fn run_session_with_load_older() -> Sent {
     let mut graph = Graph::with_seed(1);
     let feed = Feed {
-        first: HISTORY,
-        next: LIVE,
+        first: FIRST_HISTORY_MINUTE,
+        next: FIRST_LIVE_MINUTE,
     };
     let feed = graph.add_node(Box::new(feed), describe("feed"));
     let hours = graph.add_node(
@@ -153,26 +163,32 @@ fn run() -> (Vec<Change>, Vec<Change>) {
     ] {
         graph.connect(from, to).unwrap();
     }
-    // The first step is the reset.
-    for n in LIVE - 1..END {
-        if n == LOAD_OLDER {
+    // The first step is the reset. Each step runs at the time of the bar it appends.
+    for n in FIRST_LIVE_MINUTE - 1..END_MINUTE {
+        if n == LOAD_OLDER_MINUTE {
             graph.load_older(feed, Timestamp(0));
         }
         graph.wake(feed);
-        graph.step(Timestamp(n)).unwrap();
+        graph.step(Timestamp(n * MINUTE)).unwrap();
     }
-    let orders = orders.borrow().clone();
-    let aligned = aligned.borrow().clone();
-    (orders, aligned)
+    Sent {
+        orders: orders.borrow().clone(),
+        aligned: aligned.borrow().clone(),
+    }
 }
 
-/// The minutes of the orders each append in `changes` adds.
-fn appended_minutes(changes: &[Change]) -> Vec<i64> {
+/// The minutes of the orders that `changes` adds as appends, or as revises of no rows: the
+/// appends the graph held back.
+fn order_minutes(changes: &[Change], appended: bool) -> Vec<i64> {
     changes
         .iter()
         .filter_map(|change| match change {
-            Change::Append(rows) => Some(times(rows)),
-            Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
+            Change::Append(rows) if appended => Some(times(rows)),
+            Change::Revise { rows, with } if !appended && rows.is_empty() => Some(times(with)),
+            Change::Reset(_)
+            | Change::Append(_)
+            | Change::UpdateLast(_)
+            | Change::Revise { .. } => None,
         })
         .flatten()
         .map(|time| time / MINUTE)
@@ -181,34 +197,27 @@ fn appended_minutes(changes: &[Change]) -> Vec<i64> {
 
 #[test]
 fn a_strategy_behind_a_forming_hour_sends_live_orders() {
-    let (orders, aligned) = run();
+    let Sent { orders, aligned } = run_session_with_load_older();
     let revises = aligned
         .iter()
         .filter(|change| matches!(change, Change::Revise { rows, .. } if !rows.is_empty()))
         .count();
     assert!(
         revises > 100,
-        "the alignment rewrote the minutes of the forming hour on most steps, {revises} times"
+        "the alignment rewrote the minutes of the forming hour on most of the 150 live steps, \
+         {revises} times"
     );
     // The hour from minute 120 began in the history, so the orders in it are held back
     // until the next hour. Loading older bars at minute 200 makes every row history again,
     // until the hour from minute 240 begins.
     assert_eq!(
-        appended_minutes(&orders),
+        order_minutes(&orders, true),
         [181, 191, 241, 251, 261, 271, 281, 291],
         "the orders on live bars arrive as appends, and no others"
     );
-    let held_back: Vec<i64> = orders
-        .iter()
-        .filter_map(|change| match change {
-            Change::Revise { rows, with } if rows.is_empty() => Some(times(with)),
-            Change::Reset(_)
-            | Change::Append(_)
-            | Change::UpdateLast(_)
-            | Change::Revise { .. } => None,
-        })
-        .flatten()
-        .map(|time| time / MINUTE)
-        .collect();
-    assert_eq!(held_back, [151, 161, 171, 201, 211, 221, 231]);
+    assert_eq!(
+        order_minutes(&orders, false),
+        [151, 161, 171, 201, 211, 221, 231],
+        "the orders in an hour that holds history are held back"
+    );
 }

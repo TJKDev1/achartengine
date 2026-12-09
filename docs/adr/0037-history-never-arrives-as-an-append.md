@@ -95,18 +95,18 @@ another, or a revise and an append together, sends all its new rows as a revise:
 alert and pass no gate. So does a step in which a strategy changes the order on a forming bar
 and adds one on a new bar, since `Recomputed` sends both as one revise. These cost one step.
 
-A node that revises older rows on every live step mutes everything after it for as long as it
-does. `Align::new` is one: while input 1's last bar is forming, each update of it revises every
-output row that took it, so a strategy fed by it never sends a live order and an alert sink
-behind it never fires. `Align::completed` takes only finished bars and sends appends. A
-repainting indicator in `Recomputed` does the same. The graph can't tell such a revise from one
-that carries history: a live update can rewrite rows that came from a load of older bars, and
-a strategy with no orders yet would then append orders dated in that history. Missing an alert
-or an order is safer than sending a historical one to a live exchange.
-
-ADR 0044 narrows the rule: a revise that rewrites only rows that arrived live, and dates none
-before the first of them, carries no history, so `Align::new` mutes only the bar that was
+ADR 0044 narrows this rule: a revise that rewrites only rows that arrived live, and dates
+none before the first of them, carries no history, so `Align::new` mutes only the bar that was
 forming when the session started.
+
+Before ADR 0044, a node that revised older rows on every live step muted everything after it for
+as long as it does. `Align::new` is one: while input 1's last bar is forming, each update of it
+revises every output row that took it, so a strategy fed by it never sends a live order and an
+alert sink behind it never fires. `Align::completed` takes only finished bars and sends appends.
+A repainting indicator in `Recomputed` does the same. The graph can't tell such a revise from
+one that carries history: a live update can rewrite rows that came from a load of older bars,
+and a strategy with no orders yet would then append orders dated in that history. Missing an
+alert or an order is safer than sending a historical one to a live exchange.
 
 Indicators recompute from the first changed row, so a revise at the end costs them no more
 than an append.

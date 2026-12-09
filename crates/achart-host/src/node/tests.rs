@@ -702,7 +702,8 @@ impl Recompute for Whole {
 
 /// What an armed live broker gets on its orders input, one list per update, behind a strategy
 /// that passes on whole what a source sends in `batches`, one per step. Also checks that the
-/// broker is still armed at the end.
+/// broker is still armed at the end. The broker gets a reset empty, since a reset's rows are
+/// the strategy's history and never pass the gate.
 fn sent_to_an_armed_broker(batches: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
     let link = NodeLink::default();
     let declared = Response::Ports {
@@ -768,7 +769,7 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
 }
 
 #[test]
-fn an_armed_gate_passes_orders_after_a_revise_of_live_rows() {
+fn an_armed_gate_passes_only_orders_on_live_rows() {
     let batches = vec![
         vec![Change::Reset(orders(&[1]))],
         vec![Change::Append(orders(&[5]))],

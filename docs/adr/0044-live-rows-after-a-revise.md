@@ -39,12 +39,11 @@ would then append orders dated in that history.
 
 Option 1.
 
-**Live rows.** For each output the graph keeps the first of the rows at its end that arrived
-live. A reset leaves the output with none, and an append from a step without history adds
-some. Every change that carries history leaves the output with none, until its next append.
-Losing the live rows the output already had is the cautious end: a history change in the
-middle, such as older rows loaded in front, mutes the node until its next append, and the
-consumers until their revises start at or after it.
+**Live rows.** For each output the graph records where the run of live rows at its end begins:
+the rows that came as appends that carried no history. A reset leaves the output with none, and
+every change that carries history does too, until the output's next append. Losing the live
+rows the output already had is the cautious choice. A history change in the middle, such as
+older rows loaded in front, therefore mutes the node until its next append.
 
 **Which changes carry history.**
 
@@ -52,11 +51,14 @@ consumers until their revises start at or after it.
 - Every change a node returns from a step whose inputs carried history: an input's change
   carried it, or the node is starting over. This now includes an update of the last row,
   which ADR 0037 passed on as it was.
-- A revise from a step without history that doesn't keep the live rows: it rewrites a row
-  before the first live one, or after it applies the row at that index is gone or dated
-  before the one that was there.
+- Every change a node returns after one of its own that carried history in the same step, on
+  any port. A node can return older rows and then an append on the same port, and the append
+  may be history too.
+- A revise that doesn't keep the live rows: it rewrites a row before the first live one, or,
+  once applied, the row at the first live index is missing or dated before the row that was
+  there.
 
-An append or an update of the last row from a step without history carries none, as before.
+Any other append or update of the last row carries none, as before.
 
 **Why the date check.** Rows a source loads in front of an output whose every row arrived live,
 from an empty reset, come as a revise at row 0, which is the first live row. Rows that fill the
@@ -77,8 +79,15 @@ were loaded. `achart-trading`'s forming-bar test shows both, loading the older r
 cover each case of the rule, and a test in `achart-host` shows an armed gate passing an order
 after a revise of live rows and none after one that reaches history.
 
-Bar replay never appends, so its output never has live rows, and everything it sends carries
-history as before.
+Bar replay never appends, so its output never has live rows. It now sends an update of the
+last bar it shows as a revise of that row too, since an update of the last row from a step
+without history carries none: with a live source behind it, a strategy could otherwise append
+an order on a replayed bar.
+
+An update of the last row stays live even when that row came as history, as under ADR 0037. A
+strategy fed straight by a source, or by `Resample`, acts on the bar that was forming when the
+session started, since it's the live end. The bar stays back only behind a node that revises
+the rows that took it, such as `Align::new`.
 
 A revise of live rows can move a strategy's decision onto an earlier live bar, as a repainting
 indicator does. The strategy then appends an order dated before the latest bar, and the gate
@@ -86,8 +95,8 @@ passes it if it's at or after the last time the gate saw. Its inputs changed onl
 so the order follows from live data, as a decision made on the latest bar does.
 
 The rule still trusts nodes as ADR 0037 does. A node that keeps rows back and releases them as
-an append, or that rewrites live rows with values worked out from history without any history
-in its inputs, gets past it. No native node does either. A plugin with `orders: live` is
+an append, that rewrites live rows with values worked out from history without any history in
+its inputs, or that appends on one port before it returns history on a later one, gets past it. No native node does either. A plugin with `orders: live` is
 trusted with its orders anyway (ADR 0031).
 
 Each output port costs the graph one more `usize`, and each change a comparison of two keys.

@@ -29,10 +29,10 @@ use core::fmt;
 /// over. A backtest that must not see ahead uses [`Align::completed`] with the hourly period:
 /// each minute then takes the last hour that had ended by its time.
 /// Live, [`Align::new`] revises every row that took input 1's forming bar each time that bar
-/// updates. While the bar that was forming when the source's history ended is still forming,
-/// some of those rows came as history, so the graph passes no append after it on as one: a
-/// strategy fed by it sends no live order and an alert sink fires for nothing until the next
-/// bar starts (ADR 0037, ADR 0044). [`Align::completed`] doesn't revise.
+/// updates. The rows of the bar that was forming when the source's history ended came as
+/// history, so until that bar ends the graph passes no append after it on as one: a strategy
+/// fed by it sends no live order and an alert sink fires nothing (ADR 0044).
+/// [`Align::completed`] never revises a row for a forming bar.
 ///
 /// Each update rebuilds the output from the first row the changes on either input could reach:
 /// the first row of input 0 that changed, the first row that took an input-1 row that changed,
