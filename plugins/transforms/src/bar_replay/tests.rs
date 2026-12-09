@@ -325,3 +325,44 @@ fn a_replay_of_the_journal_moves_the_clock_the_same_way() {
     }
     assert_eq!(replayed.outputs_hash(), recorded.graph.outputs_hash());
 }
+
+#[test]
+fn the_output_has_the_schema_of_what_feeds_the_input() {
+    let fed = bars(&ROWS).schema();
+    assert_eq!(
+        replay_close().outputs_for(core::slice::from_ref(&fed)),
+        vec![fed],
+        "the replay passes every input column on, so it promises them all"
+    );
+}
+
+#[test]
+fn a_node_downstream_can_read_columns_the_replay_wasnt_told_about() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&ROWS))]]),
+        describe("script"),
+    );
+    let replay = graph.add_node(Box::new(replay_close()), describe("bar_replay"));
+    let resample = graph.add_node(
+        Box::new(crate::Resample::new(120).unwrap()),
+        describe("resample"),
+    );
+    assert!(
+        graph.connect(replay.output(0), resample.input(0)).is_err(),
+        "unfed, the replay promises only close, and a resample needs the volume too"
+    );
+    graph.connect(source.output(0), replay.input(0)).unwrap();
+    assert_eq!(
+        graph.output_schema(replay.output(0)),
+        Some(&bars(&ROWS).schema()),
+        "fed bars, the replay promises every bar column"
+    );
+    graph.connect(replay.output(0), resample.input(0)).unwrap();
+    graph.step(Timestamp(240)).unwrap();
+    assert_eq!(
+        graph.output(resample.output(0)).map(Dataset::row_count),
+        Some(3),
+        "the resample gets the replayed bars, volume included"
+    );
+}
