@@ -895,3 +895,96 @@ fn an_update_whose_fuel_couldnt_be_set_records_no_fuel() {
         "the failed update is recorded, without the fuel Init spent"
     );
 }
+
+/// A source of orders that starts with none. Asked for older rows, it sends its orders at
+/// times 1 and 2 as a revise at row 0, as [`Context::load_older`] says a source should, and
+/// otherwise its next live batch.
+#[derive(Debug)]
+struct OlderOrders(Vec<Vec<Change>>);
+
+impl Node for OlderOrders {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            return Ok(vec![vec![Change::Reset(orders(&[]))]]);
+        }
+        if context.load_older().is_some() {
+            return Ok(vec![vec![Change::Revise {
+                rows: 0..0,
+                with: orders(&[1, 2]),
+            }]]);
+        }
+        let batch = if self.0.is_empty() {
+            Vec::new()
+        } else {
+            self.0.remove(0)
+        };
+        Ok(vec![batch])
+    }
+}
+
+#[test]
+fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
+    let link = NodeLink::default();
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    let changed = || Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let broker = Rc::new(RefCell::new(
+        node_linked(
+            &[declared, changed(), changed(), changed()],
+            FUEL,
+            link.clone(),
+        )
+        .unwrap(),
+    ));
+    assert!(link.arm());
+    let describe = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+    };
+    let mut graph = Graph::with_seed(1);
+    let live = vec![vec![Change::Append(orders(&[5]))]];
+    let source = graph.add_node(Box::new(OlderOrders(live)), describe("source"));
+    let strategy = graph.add_node(Box::new(Recomputed::new(Whole)), describe("strategy"));
+    let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), gated.input(0)).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    // The user scrolls back: the older orders reach `Recomputed`'s empty output, which sends
+    // them on as an append, and the graph makes that a revise (ADR 0036, 0037).
+    assert!(graph.load_older(source, Timestamp(1)));
+    graph.step(Timestamp(1)).unwrap();
+    graph.wake(source);
+    graph.step(Timestamp(2)).unwrap();
+    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { mut inputs, .. } => inputs.pop(),
+            Request::Init { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            vec![Change::Reset(orders(&[]))],
+            Vec::new(),
+            vec![Change::Append(orders(&[5]))],
+        ],
+        "the loaded orders stay back, and the live one after them passes"
+    );
+    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
+}

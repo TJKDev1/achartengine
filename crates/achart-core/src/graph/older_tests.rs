@@ -2,7 +2,7 @@
 
 use super::replay_tests::describe;
 use super::tests::{Scale, bars_at, close_column, time_column};
-use super::{Context, Graph, Input, Node, NodeError, NodeId};
+use super::{Connection, Context, Graph, Input, Node, NodeError, NodeId, SavedGraph, SavedNode};
 use crate::change::Change;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -238,4 +238,44 @@ fn a_replay_of_a_request_to_a_missing_node_diverges() {
         .replay(&recorded, &mut factory(Asked::default()))
         .unwrap_err();
     assert_eq!(error, super::ReplayError::Diverged { edit });
+}
+
+#[test]
+fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
+    // Id 1 was removed before the save, so the load leaves it empty (#196).
+    let saved = SavedGraph {
+        seed: 1,
+        nodes: vec![
+            SavedNode {
+                id: NodeId(0),
+                description: describe("backfill"),
+            },
+            SavedNode {
+                id: NodeId(2),
+                description: describe("scale"),
+            },
+        ],
+        connections: vec![Connection {
+            from: NodeId(0).output(0),
+            to: NodeId(2).input(0),
+        }],
+    };
+    let mut graph = Graph::load(&saved, &mut factory(Asked::default()))
+        .unwrap()
+        .graph;
+    let (source, scale) = (NodeId(0), NodeId(2));
+    graph.step(NOW).unwrap();
+    assert!(!graph.load_older(NodeId(1), Timestamp(2)), "id 1 is empty");
+    assert!(graph.load_older(source, Timestamp(2)));
+    graph.step(NOW).unwrap();
+    assert_eq!(times(&graph, scale), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    let mut replayed = Graph::with_seed(1);
+    let mut nodes = factory(Asked::default());
+    for step in &graph.journal().steps {
+        replayed.replay(step, &mut nodes).unwrap();
+    }
+    assert_eq!(replayed.save(), graph.save(), "the same graph");
+    assert_eq!(times(&replayed, scale), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(replayed.outputs_hash(), graph.outputs_hash());
 }

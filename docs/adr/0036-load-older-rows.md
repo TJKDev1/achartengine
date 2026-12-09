@@ -56,8 +56,9 @@ loaded rows in the plugin's storage (#191).
 The journal format gains a variant, so a journal with it can't be read by an engine older than
 this change.
 
-Every node must handle a revise at row 0. The bundled ones do, with tests, but a node whose
-output is empty when the older rows arrive sends them on as an append, so an alert sink or an
-armed live broker treats them as new (#192).
+Every node must handle a revise at row 0. The bundled ones do, with tests. A node whose output
+is empty when the older rows arrive sends them on as an append, and the graph passes that on as
+a revise, so an alert sink or an armed live broker doesn't treat them as new (#192,
+[ADR 0037](0037-history-never-arrives-as-an-append.md)).
 
 A crosshair counts rows, so the app builds it again after the rows move.
