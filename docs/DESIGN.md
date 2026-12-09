@@ -2,6 +2,8 @@
 
 Status: **draft**. Brainstormed 2026-11-25. Implementation has started; see `crates/` for the engine and `plugins/` for the first-party plugins.
 
+Terms are defined in the [glossary](GLOSSARY.md).
+
 ## 1. Vision
 
 AChartEngine is a charting engine for anything that produces data over a dimension: stocks, crypto, server metrics, sensor data, sports odds, and more. It is written in Rust.

@@ -1,0 +1,115 @@
+# Glossary
+
+Terms that [DESIGN.md](DESIGN.md) uses, with the section that defines each. DESIGN and its ADRs
+win where this page and they disagree.
+
+**Arming**: the user's switch on a live broker. Its orders input passes through a gate that drops
+orders until the user arms it, and a new node or a reset of that input disarms it
+([§8](DESIGN.md#8-permissions-d9), [ADR 0031](adr/0031-order-ports-and-arming.md)).
+
+**Broker**: the plugin role that turns orders into fills and positions: a backtest, paper or live
+exchange ([§6.1](DESIGN.md#61-roles)). The plugin host also "brokers" I/O, meaning it makes
+network, storage and secret calls on a plugin's behalf ([§4.4](DESIGN.md#44-plugin-host-achart-host)).
+
+**Bus**: the channel between plugins and the app for commands, UI events and services, outside
+the graph's wires. Publish and subscribe exist so far; messages published during a step reach
+subscribers after it, in publish order ([§6.4](DESIGN.md#64-bus)).
+
+**Change**: one of the four messages a node receives on an input: `reset`, `append`,
+`update_last` or `revise` ([§6.3](DESIGN.md#63-update-protocol-d7)).
+
+**Column**: a named, typed array of values in a dataset: `f64`, `i64`, timestamp,
+string-dictionary or bool. It may have missing values and carries metadata
+([§5](DESIGN.md#5-data-model)).
+
+**Column metadata**: a column's precision, unit and licence (`ColumnMeta`). It tells the view how
+to show the values and the host what may be done with them ([§5](DESIGN.md#5-data-model)).
+
+**Dataset**: a set of columns of equal length, optionally with a key column. Bars, ticks, orders
+and events are all datasets ([§5](DESIGN.md#5-data-model)).
+
+**Description (node description)**: a node's kind (a plugin's id and role, or a built-in name) and
+its settings as MessagePack bytes. The host's factory builds a node from it, which is how journals,
+workspaces and undo rebuild nodes ([§6.2](DESIGN.md#62-graph), [ADR 0017](adr/0017-every-node-has-a-description.md)).
+
+**Fuel**: the instruction budget the runtime backend gives a plugin for each call. Every request
+gets the same fuel, so a plugin stops at the same point on every run of the same backend
+([§4.4](DESIGN.md#44-plugin-host-achart-host)).
+
+**Grants**: the permissions a plugin runs with: those its manifest declares and the user approved.
+The host refuses a call that needs anything else with a denied error
+([§8](DESIGN.md#8-permissions-d9)).
+
+**Host edit**: a change the host makes to the graph: add, replace, remove, restart, connect,
+disconnect or wake. The journal records them, and undo takes them back
+([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
+
+**Journal**: the record of a run. For every step it holds the host edits, the time, and what each
+journaled node (a source, a broker, or a plugin with any permission) returned, so a replay feeds
+those results back and runs every other node again ([§7](DESIGN.md#7-determinism-d8)).
+
+**Key**: the column a dataset is ordered by, often time. It must be an `f64`, `i64` or timestamp
+column in ascending order, with no NaN or missing values ([§5](DESIGN.md#5-data-model)).
+
+**Licence**: the part of column metadata that allows or forbids two uses of the values, export and
+redistribute. The graph records the licence of everything a node has read, and the host checks
+a sink's writes against that record ([§5](DESIGN.md#5-data-model), [§8](DESIGN.md#8-permissions-d9)).
+
+**Logical clock**: the time the engine gives nodes in place of the wall clock. The host passes it
+to each `step(now)`, and nodes read it from their `Context` ([§7](DESIGN.md#7-determinism-d8)).
+
+**Manifest**: a plugin's id, version, roles and permissions, stored in the module's
+`achart.manifest` section so the host can read it without running the plugin
+([§4.4](DESIGN.md#44-plugin-host-achart-host), [ADR 0012](adr/0012-plugin-manifest.md)).
+
+**Pane**: one of the stacked plots of a chart. Panes share the x-axis and each has its own height
+and y-axes. The layout is app state the journal doesn't record
+([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0018](adr/0018-panes-are-app-state.md)).
+
+**Port**: a typed input or output of a graph node, described by a dataset schema. An input lists
+only the columns it reads, the key type it needs and any tags it requires
+([§6.2](DESIGN.md#62-graph)).
+
+**`Recompute`**: the adapter in `achart-core` that turns every change into "here is the full
+input, give me the full output", so an indicator can be one function. The `Recomputed` node
+sends on only the rows that differ from its last output ([§6.3](DESIGN.md#63-update-protocol-d7)).
+
+**Revise**: the change that replaces rows `start..end` of a dataset with new rows, which may be
+more or fewer. Rows count from 0 in the dataset before the change, and the key must stay sorted
+([§6.3](DESIGN.md#63-update-protocol-d7)).
+
+**Role**: a versioned message interface a plugin exports, such as `source`, `compute`, `broker`,
+`sink` or `shell`. A plugin may export several ([§6.1](DESIGN.md#61-roles)).
+
+**Schema**: a dataset's column names and types and its key type. A port's schema is fixed when the
+node is added ([§6.2](DESIGN.md#62-graph)).
+
+**Seed**: the number a graph's random generators start from. Each node's generator is seeded from
+the graph's seed and the node's id, so adding a node doesn't change what the others draw
+([§7](DESIGN.md#7-determinism-d8)).
+
+**Shell**: the plugin role that arranges panels and charts into a whole UI, such as a scalper
+layout ([§6.1](DESIGN.md#61-roles)).
+
+**Sink**: the plugin role for side effects out of the app, such as an alert to Discord or a CSV
+export. It speaks the compute messages, and the host refuses a sink that declares outputs
+([§6.1](DESIGN.md#61-roles), [ADR 0029](adr/0029-bus-and-sinks.md)).
+
+**Source**: the plugin role that brings datasets in from outside, such as an exchange WebSocket or
+a CSV file. Sources and brokers are where non-determinism enters, so they are journaled
+([§6.1](DESIGN.md#61-roles), [§7](DESIGN.md#7-determinism-d8)).
+
+**Step and wake**: the graph runs in steps. `wake(node)` asks a node to update in the next
+`step(now)`, which updates every woken node and every node with changes waiting, in topological
+order ([§6.3](DESIGN.md#63-update-protocol-d7)).
+
+**Tags**: strings on a port that the core gives no meaning. An input that lists a tag accepts only
+an output that has it, which is how a broker's orders input refuses anything but orders
+([§6.2](DESIGN.md#62-graph), [ADR 0031](adr/0031-order-ports-and-arming.md)).
+
+**Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
+app state the journal doesn't record
+([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
+
+**Workspace**: a folder that holds a saved graph (`workspace.json`), its journals and a storage
+area per plugin ([§6.2](DESIGN.md#62-graph), [ADR 0010](adr/0010-workspace-folder.md)).
