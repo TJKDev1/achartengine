@@ -27,6 +27,9 @@ pub(super) struct Inbox {
     /// A change in `changes` may carry history, so the node's appends go on as revises
     /// ([`Graph::publish`](super::Graph::publish)).
     pub(super) history: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
+    /// node last updated.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 impl Inbox {
@@ -36,6 +39,7 @@ impl Inbox {
             woken: true,
             needs_reset: true,
             history: false,
+            load_older: None,
         }
     }
 
@@ -46,6 +50,7 @@ impl Inbox {
             woken: false,
             needs_reset: false,
             history: false,
+            load_older: None,
         }
     }
 
@@ -54,18 +59,28 @@ impl Inbox {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
     }
 
-    /// Empties the inbox for the node's update. The changes are drained even when resets
-    /// replace them, so stale changes can't reach a later update.
-    pub(super) fn deliver(&mut self) -> Delivery {
-        let delivery = Delivery {
-            changes: self.changes.iter_mut().map(mem::take).collect(),
+    /// Empties the inbox for an update.
+    ///
+    /// The changes are drained even when resets replace them, so stale changes can't reach a
+    /// later update.
+    pub(super) fn take(&mut self) -> Taken {
+        let taken = Taken {
+            queued: self.changes.iter_mut().map(mem::take).collect(),
             starting_over: self.needs_reset,
             from_history: self.needs_reset || self.history,
+            load_older: self.load_older.take(),
         };
         self.woken = false;
         self.needs_reset = false;
         self.history = false;
-        delivery
+        taken
+    }
+
+    /// Wakes the node and asks it for rows back to `from`, or to an earlier time asked for
+    /// since it last updated.
+    pub(super) fn ask_older(&mut self, from: Timestamp) {
+        self.woken = true;
+        self.load_older = Some(self.load_older.map_or(from, |asked| asked.min(from)));
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -86,14 +101,16 @@ impl Inbox {
     }
 }
 
-/// What a node's inbox held for its update.
-pub(super) struct Delivery {
-    /// The changes on each input since the node last updated.
-    pub(super) changes: Vec<Vec<Change>>,
-    /// The node gets resets in place of `changes`.
+/// What [`Inbox::take`] empties out of an inbox for one update.
+pub(super) struct Taken {
+    /// The changes queued on each input port.
+    pub(super) queued: Vec<Vec<Change>>,
+    /// The node gets a reset on every input instead of `queued`.
     pub(super) starting_over: bool,
-    /// The changes may carry history, or the node is starting over.
+    /// The queued changes may carry history, or the node is starting over.
     pub(super) from_history: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 /// How [`Graph::run_step`](super::Graph::run_step) gets a node's result.

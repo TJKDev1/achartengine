@@ -37,9 +37,7 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{
-    Delivery, Failure, Inbox, Plan, Update, input_datasets, keeps_live_rows, key_at, plan, resets,
-};
+use run::{Failure, Inbox, Plan, Update, input_datasets, keeps_live_rows, key_at, plan, resets};
 pub use saved::{
     Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
 };
@@ -131,6 +129,7 @@ pub struct Context<'a> {
     rng: &'a mut Rng,
     starting_over: bool,
     read_licence: Option<Licence>,
+    load_older: Option<Timestamp>,
 }
 
 impl<'a> Context<'a> {
@@ -145,6 +144,7 @@ impl<'a> Context<'a> {
             rng,
             starting_over,
             read_licence: None,
+            load_older: None,
         }
     }
 
@@ -189,6 +189,20 @@ impl Context<'_> {
     #[must_use]
     pub fn read_licence(&self) -> Option<Licence> {
         self.read_licence
+    }
+
+    /// The time the host asked this node to load rows back to, if [`Graph::load_older`] was
+    /// called since the node last updated.
+    ///
+    /// A source that can load them sends the rows it has between this time and its first row as
+    /// a [`Change::Revise`] of rows `0..0`, so the rows it sent before keep their place after
+    /// them. When the node is [starting over](Self::starting_over), it puts them at the start of
+    /// its reset instead, since this is the only time it sees the request. One that can't load
+    /// older rows, or has none, ignores the request. `None` for a context built with
+    /// [`Context::new`].
+    #[must_use]
+    pub fn load_older(&self) -> Option<Timestamp> {
+        self.load_older
     }
 }
 
@@ -498,6 +512,24 @@ impl Graph {
         }
         self.wake_inbox(node);
         self.edits.push(HostEdit::Wake { node });
+        true
+    }
+
+    /// Asks source `node` for its rows from `from` up to its current first row, and wakes it
+    /// for the next [`step`](Self::step). The host calls this when the user scrolls to the start
+    /// of a chart's data, and the node reads `from` from [`Context::load_older`].
+    ///
+    /// Two requests before the node updates count as one, for the earlier time. Returns `false`
+    /// if there is no such node. Like a wake, the request is journaled, so a replay asks again,
+    /// and it leaves nothing to undo.
+    pub fn load_older(&mut self, node: NodeId, from: Timestamp) -> bool {
+        if !self.exists(node) {
+            return false;
+        }
+        if let Some(inbox) = self.inboxes.get_mut(node.0) {
+            inbox.ask_older(from);
+        }
+        self.edits.push(HostEdit::LoadOlder { node, from });
         true
     }
 
@@ -897,6 +929,10 @@ impl Graph {
                 Ok(())
             }
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::LoadOlder { node, from } => self
+                .load_older(*node, *from)
+                .then_some(())
+                .ok_or_else(diverged),
             HostEdit::Reserve { node } => {
                 if *node != NodeId(self.nodes.len()) {
                     return Err(diverged());
@@ -1087,16 +1123,14 @@ impl Graph {
         ) else {
             return Update::Waiting;
         };
-        let Delivery {
-            changes,
-            starting_over,
-            from_history,
-        } = inbox.deliver();
+        let taken = inbox.take();
+        let starting_over = taken.starting_over;
         let sent = if starting_over {
             resets(&datasets)
         } else {
-            changes
+            taken.queued
         };
+        let from_history = taken.from_history;
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
@@ -1119,6 +1153,7 @@ impl Graph {
             rng,
             starting_over,
             read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
+            load_older: taken.load_older,
         };
         Update::Ran {
             result: node.update(&mut context, &inputs),
@@ -1439,6 +1474,9 @@ mod licence_tests;
 
 #[cfg(test)]
 mod restart_tests;
+
+#[cfg(test)]
+mod older_tests;
 
 #[cfg(test)]
 mod saved_tests;
