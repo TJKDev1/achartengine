@@ -749,7 +749,7 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
