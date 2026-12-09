@@ -2,11 +2,12 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
-use achart_core::{Connection, NodeId, SavedNode};
+use achart_core::{Connection, NodeId, SavedEdit, SavedHistory, SavedNode};
 use achart_view::{AxisSide, Pane, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
@@ -22,6 +23,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
             "connections",
             Json::Array(graph.connections.iter().map(connection).collect()),
         ),
+        ("history", history(&graph.history)),
         (
             "viewport",
             workspace.viewport.as_ref().map_or(Json::Null, viewport),
@@ -78,6 +80,55 @@ fn connection(connection: &Connection) -> Json {
         ("from", port(connection.from.node, connection.from.port)),
         ("to", port(connection.to.node, connection.to.port)),
     ])
+}
+
+fn history(history: &SavedHistory) -> Json {
+    let steps = |steps: &[Vec<SavedEdit>]| {
+        Json::Array(
+            steps
+                .iter()
+                .map(|step| Json::Array(step.iter().map(saved_edit).collect()))
+                .collect(),
+        )
+    };
+    object([
+        ("undo", steps(&history.undo)),
+        ("redo", steps(&history.redo)),
+    ])
+}
+
+/// An edit of the undo history: an object with the kind of edit in `edit`, and the members
+/// that kind needs beside it, as a node or a connection has them elsewhere.
+fn saved_edit(edit: &SavedEdit) -> Json {
+    let id = |node: NodeId| number(node.index());
+    match edit {
+        SavedEdit::Remove { node } => object([("edit", text("remove")), ("node", id(*node))]),
+        SavedEdit::Restore { node: saved } => tagged("restore", node(saved)),
+        SavedEdit::Replace { node: saved } => tagged("replace", node(saved)),
+        SavedEdit::Restart { node: start, nodes } => object([
+            ("edit", text("restart")),
+            ("node", id(*start)),
+            ("nodes", Json::Array(nodes.iter().map(node).collect())),
+        ]),
+        SavedEdit::Connect(wire) => tagged("connect", connection(wire)),
+        SavedEdit::Disconnect { input } => object([
+            ("edit", text("disconnect")),
+            ("input", port(input.node, input.port)),
+        ]),
+    }
+}
+
+/// `json`, an object, with an `edit` member naming `kind` first.
+fn tagged(kind: &str, json: Json) -> Json {
+    let mut members = vec![(String::from("edit"), text(kind))];
+    if let Json::Object(rest) = json {
+        members.extend(rest);
+    }
+    Json::Object(members)
+}
+
+fn text(value: &str) -> Json {
+    Json::Str(String::from(value))
 }
 
 fn port(node: NodeId, port: usize) -> Json {

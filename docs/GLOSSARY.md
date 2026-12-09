@@ -39,8 +39,10 @@ The host refuses a call that needs anything else with a denied error
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
 putting a node back), restart, connect, disconnect or wake. The journal records them, and undo
-takes them back
-([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
+takes them back. The journal also records marks for the undo history: where groups start and
+end, the edits each undo and redo made, and the history a load set, so a replay rebuilds it
+([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view),
+[ADR 0045](adr/0045-undo-history-across-reload-and-replay.md)).
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each
 journaled node (a source, a broker, or a plugin with any permission) returned, so a replay feeds

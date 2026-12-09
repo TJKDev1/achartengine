@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// A node's id, description and connections, for comparing graphs.
-type NodeShape = (
+pub(super) type NodeShape = (
     NodeId,
     Option<NodeDescription>,
     Vec<Option<OutputPort>>,
@@ -24,7 +24,7 @@ type NodeShape = (
 ///
 /// The inputs each output feeds are sorted, because an undo that connects a node again adds it
 /// at the end of its source's list. The order makes no difference to what the graph computes.
-fn shape(graph: &Graph) -> Vec<NodeShape> {
+pub(super) fn shape(graph: &Graph) -> Vec<NodeShape> {
     graph
         .nodes
         .iter()
@@ -47,7 +47,7 @@ fn shape(graph: &Graph) -> Vec<NodeShape> {
 }
 
 /// `walk → jitter → last`, and a `spare` jitter fed by nothing, seeded with 5.
-fn chain() -> (Graph, [NodeId; 4]) {
+pub(super) fn chain() -> (Graph, [NodeId; 4]) {
     let mut graph = Graph::with_seed(5);
     let mut nodes = factory(RandomWalk::new(100.0));
     let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
@@ -60,7 +60,7 @@ fn chain() -> (Graph, [NodeId; 4]) {
 }
 
 /// A factory that fails for every description.
-fn broken(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+pub(super) fn broken(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     Err(NodeError {
         message: "out of memory".to_owned(),
     })
@@ -150,21 +150,25 @@ fn undos_are_journaled_and_replay() {
     assert_eq!(
         graph.journal().steps[3].edits,
         [
-            HostEdit::Restore {
-                node: jitter,
-                description: describe("jitter")
-            },
-            HostEdit::Connect {
-                from: walk.output(0),
-                to: jitter.input(0)
-            },
-            HostEdit::Connect {
-                from: jitter.output(0),
-                to: last.input(0)
+            HostEdit::Undo {
+                edits: vec![
+                    HostEdit::Restore {
+                        node: jitter,
+                        description: describe("jitter")
+                    },
+                    HostEdit::Connect {
+                        from: walk.output(0),
+                        to: jitter.input(0)
+                    },
+                    HostEdit::Connect {
+                        from: jitter.output(0),
+                        to: last.input(0)
+                    },
+                ]
             },
             HostEdit::Wake { node: walk },
         ],
-        "the undo is recorded as the edits it made"
+        "the undo is recorded as the edits it made, marked as an undo"
     );
     graph.undo(&mut built).unwrap();
     graph.redo(&mut built).unwrap();
@@ -180,9 +184,10 @@ fn undos_are_journaled_and_replay() {
         "the same outputs"
     );
     assert_eq!(replayed.journal(), graph.journal(), "the same journal");
-    assert!(
-        !replayed.can_undo(),
-        "a replay's edits are not in the history, since the journal doesn't say which were undos"
+    assert_eq!(
+        replayed.save().history,
+        graph.save().history,
+        "the same history"
     );
 }
 
@@ -364,27 +369,29 @@ fn a_failed_undo_changes_nothing() {
     assert_eq!(shape(&graph), before, "the jitter and its wires are back");
     assert_eq!(
         graph.edits[removed.1.len()..],
-        [
-            HostEdit::Restore {
-                node: jitter,
-                description: describe("jitter"),
-            },
-            HostEdit::Connect {
-                from: walk.output(0),
-                to: jitter.input(0),
-            },
-            HostEdit::Connect {
-                from: jitter.output(0),
-                to: last.input(0),
-            },
-        ],
+        [HostEdit::Undo {
+            edits: vec![
+                HostEdit::Restore {
+                    node: jitter,
+                    description: describe("jitter"),
+                },
+                HostEdit::Connect {
+                    from: walk.output(0),
+                    to: jitter.input(0),
+                },
+                HostEdit::Connect {
+                    from: jitter.output(0),
+                    to: last.input(0),
+                },
+            ]
+        }],
         "only the undo that worked is journaled"
     );
 }
 
 /// A factory that builds every node as orders, which have an input and no output.
 #[expect(clippy::unnecessary_wraps, reason = "it is a node factory")]
-fn as_orders(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+pub(super) fn as_orders(_: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     Ok(Box::new(Orders))
 }
 
@@ -522,7 +529,7 @@ fn the_history_keeps_the_latest_steps() {
     );
     assert_eq!(graph.undo(&mut built), Ok(false), "and drops the others");
 
-    // A replay clears the history, but keeps the limit.
+    // A replay keeps the limit.
     let mut graph = Graph::new();
     graph.set_undo_limit(1);
     let empty = JournalStep {
@@ -625,16 +632,18 @@ fn a_dragged_setting_undoes_with_one_replace() {
     graph.undo(&mut built).unwrap();
     assert_eq!(
         graph.edits[made..],
-        [
-            HostEdit::Replace {
-                node: jitter,
-                description: describe("jitter"),
-            },
-            HostEdit::Connect {
-                from: walk.output(0),
-                to: jitter.input(0),
-            },
-        ],
+        [HostEdit::Undo {
+            edits: vec![
+                HostEdit::Replace {
+                    node: jitter,
+                    description: describe("jitter"),
+                },
+                HostEdit::Connect {
+                    from: walk.output(0),
+                    to: jitter.input(0),
+                },
+            ]
+        }],
         "one replace with the setting from before the drag"
     );
     assert_eq!(shape(&graph), before, "undone");
@@ -650,9 +659,11 @@ fn a_dragged_setting_undoes_with_one_replace() {
         .replace(jitter, describe("jitter"), &mut built)
         .unwrap();
     graph.end_group();
-    let made = graph.edits.len();
     graph.undo(&mut built).unwrap();
-    assert_eq!(graph.edits.len() - made, 3, "each replace is undone");
+    assert!(
+        matches!(graph.edits.last(), Some(HostEdit::Undo { edits }) if edits.len() == 3),
+        "each replace is undone"
+    );
 }
 
 #[test]
@@ -677,10 +688,8 @@ fn replays_put_back_only_removed_nodes() {
     graph.remove(NodeId(0));
     assert!(graph.can_undo(), "the remove can be undone");
     assert_eq!(graph.replay(&restore, &mut built), Ok(()), "it was removed");
-    assert!(
-        !graph.can_undo() && !graph.can_redo(),
-        "a replay clears the history, and keeps its own edits out"
-    );
+    assert_eq!(graph.undo(&mut built), Ok(true), "the replayed restore");
+    assert_eq!(shape(&graph), [], "is a step of its own");
 }
 
 #[test]

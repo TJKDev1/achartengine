@@ -4,6 +4,10 @@
 //! and description, and the connections. It holds no outputs, so a loaded graph starts over and
 //! its sources bring their data in again. The ids stay as they were, because each node's
 //! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
+//!
+//! It also holds the undo history, so the user can undo the edits made before the save
+//! (ADR 0045). A load puts the history back only if the graph loaded whole and the history
+//! fits it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -25,6 +29,57 @@ pub struct SavedGraph {
     pub nodes: Vec<SavedNode>,
     /// The connections, in the order to make them.
     pub connections: Vec<Connection>,
+    /// The undo history.
+    pub history: SavedHistory,
+}
+
+/// An undo history as a workspace stores it: the edits that take back each step, and those
+/// that make each undone step again.
+///
+/// It doesn't keep the ports each node it puts back declared, as the live history does, so
+/// an undo of a loaded step can't check that the factory built the node with the ports it had
+/// before the save. It relies on the factory building the same node from a description, as a
+/// replay does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedHistory {
+    /// The edits that take back each step, in order, the latest step last.
+    pub undo: Vec<Vec<SavedEdit>>,
+    /// The edits that make each undone step again, in order, the latest undone step last.
+    pub redo: Vec<Vec<SavedEdit>>,
+}
+
+/// An edit in a step of a [`SavedHistory`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedEdit {
+    /// Take `node` out of the graph.
+    Remove {
+        /// The node.
+        node: NodeId,
+    },
+    /// Put a removed node back.
+    Restore {
+        /// The node's id and how to build it.
+        node: SavedNode,
+    },
+    /// Put a new node in the place of the node with the same id.
+    Replace {
+        /// The new node's id and how to build it.
+        node: SavedNode,
+    },
+    /// Build `node` and every node downstream of it again.
+    Restart {
+        /// The node the restart starts from.
+        node: NodeId,
+        /// The nodes it builds again, `node` among them, in order of id.
+        nodes: Vec<SavedNode>,
+    },
+    /// Make a connection.
+    Connect(Connection),
+    /// Remove the connection into `input`.
+    Disconnect {
+        /// The input port.
+        input: InputPort,
+    },
 }
 
 /// A node of a [`SavedGraph`].
@@ -58,6 +113,11 @@ pub struct Loaded {
     /// nodes, such as one whose types no longer fit after a plugin changed, including the types
     /// its source derives from what feeds it.
     pub unconnected: Vec<Unconnected>,
+    /// Whether the load dropped the saved undo history, leaving the graph's empty. It does
+    /// when a node wasn't built or a connection wasn't made, since the history may undo an
+    /// edit of them, and when the history names a node the graph doesn't have, or one it has
+    /// where the history puts back a removed node.
+    pub history_dropped: bool,
 }
 
 /// A node [`Graph::load`] couldn't build.
@@ -120,8 +180,9 @@ impl fmt::Display for LoadError {
 impl core::error::Error for LoadError {}
 
 impl Graph {
-    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, and its
-    /// connections, by input port.
+    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
+    /// connections, by input port, and its undo history, where an open group's edits so far
+    /// are the latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -156,6 +217,7 @@ impl Graph {
             seed: self.journal.seed,
             nodes,
             connections,
+            history: self.saved_history(),
         }
     }
 
@@ -171,9 +233,14 @@ impl Graph {
     /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
     ///
-    /// The graph starts with an empty [undo history](Self::undo), and its journal's first step
-    /// holds the edits that built it, so a replay from an empty graph with the same seed
-    /// builds it again.
+    /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
+    /// can be undone. The load itself isn't an edit the user made, and can't be undone. The
+    /// history is dropped, and [`Loaded::history_dropped`] set, when the graph didn't load
+    /// whole or the history doesn't fit it. Ids the history puts nodes back in that are above
+    /// the highest saved node are left empty, as the ids of removed nodes are.
+    ///
+    /// The graph's journal's first step holds the edits that built it and the history it got,
+    /// so a replay from an empty graph with the same seed builds both again.
     ///
     /// # Errors
     ///
@@ -182,19 +249,31 @@ impl Graph {
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         let mut graph = Self::with_seed(saved.seed);
-        // Loading isn't an edit the user made, so undo can't take it apart.
-        graph.history.start_replay();
-        let unbuilt = saved
+        let unbuilt: Vec<Unbuilt> = saved
             .nodes
             .iter()
             .filter_map(|node| graph.load_node(node, factory))
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
-        graph.history.end_replay();
+        let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
+        let history_dropped = if loaded_whole && graph.history_fits(&saved.history) {
+            let highest = saved.history.node_ids().max();
+            while highest.is_some_and(|highest| graph.nodes.len() <= highest.0) {
+                graph.reserve();
+            }
+            // Replacing the history also drops what the load's own edits put in it, since
+            // loading isn't an edit the user made.
+            graph.set_history(saved.history.clone());
+            false
+        } else {
+            graph.set_history(SavedHistory::default());
+            saved.history != SavedHistory::default()
+        };
         Ok(Loaded {
             graph,
             unbuilt,
             unconnected,
+            history_dropped,
         })
     }
 
@@ -247,6 +326,58 @@ impl Graph {
             }
         }
         unconnected
+    }
+
+    /// Whether `history` fits the graph: each edit, going back through the steps to undo from
+    /// the present, and separately forward through the steps to redo, finds the nodes it
+    /// names there, or removed for an edit that puts one back. An id at or above the next one
+    /// counts as removed, since the load reserves it. Ids above [`MAX_LOADED_ID`] don't fit.
+    ///
+    /// It checks only which nodes are there, which is enough to catch a history that belongs
+    /// to another graph. An edit that doesn't fit in another way fails when it is undone, and
+    /// the undo clears the history then ([`UndoError::Diverged`](super::UndoError::Diverged)).
+    fn history_fits(&self, history: &SavedHistory) -> bool {
+        history.node_ids().all(|id| id.0 <= MAX_LOADED_ID)
+            && self.steps_fit(&history.undo)
+            && self.steps_fit(&history.redo)
+    }
+
+    /// Whether `steps`, made latest first from the present graph, find their nodes as
+    /// [`history_fits`](Self::history_fits) says.
+    fn steps_fit(&self, steps: &[Vec<SavedEdit>]) -> bool {
+        // Whether each node an edit has put back or removed so far is there.
+        let mut changed: BTreeMap<NodeId, bool> = BTreeMap::new();
+        for edit in steps.iter().rev().flatten() {
+            let there = |id: NodeId| changed.get(&id).copied().unwrap_or(self.exists(id));
+            let fits = match edit {
+                SavedEdit::Remove { node } => there(*node),
+                SavedEdit::Restore { node } => !there(node.id),
+                SavedEdit::Replace { node } => there(node.id),
+                SavedEdit::Restart { node, nodes } => {
+                    there(*node) && nodes.iter().all(|saved| there(saved.id))
+                }
+                SavedEdit::Connect(connection) => {
+                    there(connection.from.node) && there(connection.to.node)
+                }
+                SavedEdit::Disconnect { input } => there(input.node),
+            };
+            if !fits {
+                return false;
+            }
+            match edit {
+                SavedEdit::Remove { node } => {
+                    changed.insert(*node, false);
+                }
+                SavedEdit::Restore { node } => {
+                    changed.insert(node.id, true);
+                }
+                SavedEdit::Replace { .. }
+                | SavedEdit::Restart { .. }
+                | SavedEdit::Connect(_)
+                | SavedEdit::Disconnect { .. } => {}
+            }
+        }
+        true
     }
 
     /// Hands out the next id without a node in it, as if its node had been removed, and
@@ -302,6 +433,32 @@ impl SavedGraph {
     fn both_nodes_saved(&self, connection: Connection) -> bool {
         let saved = |id: NodeId| self.nodes.iter().any(|node| node.id == id);
         saved(connection.from.node) && saved(connection.to.node)
+    }
+}
+
+impl SavedHistory {
+    /// Every node id an edit names, with repeats.
+    fn node_ids(&self) -> impl Iterator<Item = NodeId> {
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .flatten()
+            .flat_map(SavedEdit::node_ids)
+    }
+}
+
+impl SavedEdit {
+    /// The ids of the nodes the edit names.
+    fn node_ids(&self) -> Vec<NodeId> {
+        match self {
+            Self::Remove { node } => vec![*node],
+            Self::Restore { node } | Self::Replace { node } => vec![node.id],
+            Self::Restart { node, nodes } => core::iter::once(*node)
+                .chain(nodes.iter().map(|saved| saved.id))
+                .collect(),
+            Self::Connect(connection) => vec![connection.from.node, connection.to.node],
+            Self::Disconnect { input } => vec![input.node],
+        }
     }
 }
 

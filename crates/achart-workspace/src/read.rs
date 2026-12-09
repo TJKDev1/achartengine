@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph, SavedNode, Timestamp,
+    Connection, InputPort, NodeDescription, NodeId, OutputPort, SavedEdit, SavedGraph,
+    SavedHistory, SavedNode, Timestamp,
 };
 use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
 
@@ -22,8 +23,23 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
         1 => version_1(&root),
+        2 => version_2(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
+}
+
+/// Version 2 is version 1 with the undo history.
+fn version_2(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let mut workspace = version_1(root)?;
+    let path = root.path("history");
+    let Some(json) = root.get("history") else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an object",
+        });
+    };
+    workspace.graph.history = history(json, path)?;
+    Ok(workspace)
 }
 
 fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
@@ -31,6 +47,7 @@ fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: root.items("nodes", node)?,
         connections: root.items("connections", connection)?,
+        history: SavedHistory::default(),
     };
     let viewport = match root.get("viewport") {
         None | Some(Json::Null) => None,
@@ -179,6 +196,67 @@ fn y_range(json: &Json) -> Option<YRange> {
             _ => None,
         },
         Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Array(_) => None,
+    }
+}
+
+fn history(json: &Json, path: String) -> Result<SavedHistory, ReadError> {
+    let history = Object::new(json, path)?;
+    Ok(SavedHistory {
+        undo: history.items("undo", step)?,
+        redo: history.items("redo", step)?,
+    })
+}
+
+/// A step of the undo history: an array of edits.
+fn step(json: &Json, path: String) -> Result<Vec<SavedEdit>, ReadError> {
+    let Json::Array(edits) = json else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an array of edits",
+        });
+    };
+    edits
+        .iter()
+        .enumerate()
+        .map(|(i, edit)| saved_edit(edit, format!("{path}[{i}]")))
+        .collect()
+}
+
+/// An edit of the undo history: an object whose `edit` member names the kind of edit, with
+/// that kind's members beside it.
+fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
+    let edit = Object::new(json, path.clone())?;
+    let kinds = "one of remove, restore, replace, restart, connect and disconnect";
+    let node_id = |name: &str| {
+        edit.field(name, "an unsigned integer", as_usize)
+            .map(NodeId::from_index)
+    };
+    let kind = edit.field("edit", kinds, |json| as_str(json).map(String::from))?;
+    match kind.as_str() {
+        "remove" => Ok(SavedEdit::Remove {
+            node: node_id("node")?,
+        }),
+        "restore" => Ok(SavedEdit::Restore {
+            node: node(json, path)?,
+        }),
+        "replace" => Ok(SavedEdit::Replace {
+            node: node(json, path)?,
+        }),
+        "restart" => Ok(SavedEdit::Restart {
+            node: node_id("node")?,
+            nodes: edit.items("nodes", node)?,
+        }),
+        "connect" => Ok(SavedEdit::Connect(connection(json, path)?)),
+        "disconnect" => {
+            let (node, port) = edit.field("input", "a port", port)?;
+            Ok(SavedEdit::Disconnect {
+                input: NodeId::from_index(node).input(port),
+            })
+        }
+        _ => Err(ReadError::Field {
+            path: edit.path("edit"),
+            expected: kinds,
+        }),
     }
 }
 

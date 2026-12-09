@@ -7,7 +7,7 @@ use core::fmt;
 use crate::change::Change;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
-use crate::graph::{InputPort, NodeError, NodeId, OutputPort};
+use crate::graph::{InputPort, NodeError, NodeId, OutputPort, SavedHistory};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
 /// host's edits, the time and the results of its [journaled](crate::Node::journaled) nodes.
@@ -36,6 +36,10 @@ pub struct JournalStep {
 }
 
 /// Something the host did to the graph between steps. Only edits that succeeded are recorded.
+///
+/// Besides the edits that change the graph, the journal marks what the undo history needs to be
+/// built again the same way: where groups start and end, which edits an undo or a redo made, and
+/// where the history was set or cleared (ADR 0045).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEdit {
     /// [`Graph::add_node`](crate::Graph::add_node) or
@@ -91,10 +95,32 @@ pub enum HostEdit {
         node: NodeId,
     },
     /// [`Graph::load`](crate::Graph::load) left id `node` empty: its node was removed before
-    /// the graph was saved, or the factory couldn't build it.
+    /// the graph was saved, the factory couldn't build it, or the loaded undo history puts it
+    /// back.
     Reserve {
         /// The id left empty.
         node: NodeId,
+    },
+    /// [`Graph::begin_group`](crate::Graph::begin_group) started a group.
+    BeginGroup,
+    /// [`Graph::end_group`](crate::Graph::end_group) ended the latest group started.
+    EndGroup,
+    /// [`Graph::undo`](crate::Graph::undo) took back the latest step by making `edits`.
+    Undo {
+        /// The edits the undo made, in order. None of them is an `Add`, a `Wake`, a `Reserve`
+        /// or one of these markers.
+        edits: Vec<HostEdit>,
+    },
+    /// [`Graph::redo`](crate::Graph::redo) made the latest undone step again by making `edits`.
+    Redo {
+        /// The edits the redo made, in order, of the same kinds as an `Undo`'s.
+        edits: Vec<HostEdit>,
+    },
+    /// The undo history was set to `history`: by a [load](crate::Graph::load), to the history
+    /// it was saved with, or emptied because it no longer matched the graph.
+    SetHistory {
+        /// The history, which is empty when it was cleared.
+        history: SavedHistory,
     },
 }
 
@@ -116,6 +142,16 @@ impl fmt::Display for HostEdit {
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
             Self::Reserve { node } => write!(f, "leave {node} empty"),
+            Self::BeginGroup => write!(f, "start a group of edits"),
+            Self::EndGroup => write!(f, "end a group of edits"),
+            Self::Undo { .. } => write!(f, "undo the latest step"),
+            Self::Redo { .. } => write!(f, "redo the latest step undone"),
+            Self::SetHistory { history } => write!(
+                f,
+                "set the undo history to {} steps to undo and {} to redo",
+                history.undo.len(),
+                history.redo.len()
+            ),
         }
     }
 }
@@ -127,6 +163,29 @@ pub struct JournalEntry {
     pub node: NodeId,
     /// Its changes per output port, or its error.
     pub result: Result<Vec<Vec<Change>>, NodeError>,
+}
+
+impl HostEdit {
+    /// Whether the edit only marks how the undo history is built (ADR 0045), and changes no
+    /// node or connection.
+    pub(crate) fn marks_history(&self) -> bool {
+        match self {
+            Self::BeginGroup
+            | Self::EndGroup
+            | Self::Undo { .. }
+            | Self::Redo { .. }
+            | Self::SetHistory { .. } => true,
+            Self::Add { .. }
+            | Self::Replace { .. }
+            | Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Restart { .. }
+            | Self::Connect { .. }
+            | Self::Disconnect { .. }
+            | Self::Wake { .. }
+            | Self::Reserve { .. } => false,
+        }
+    }
 }
 
 impl Journal {

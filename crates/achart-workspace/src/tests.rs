@@ -10,7 +10,8 @@ use alloc::vec::Vec;
 use achart_abi::Settings;
 use achart_core::{
     Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Graph, Input, Node,
-    NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
+    NodeDescription, NodeError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedNode, Schema,
+    Timestamp,
 };
 use achart_view::{
     AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, Span, Viewport, ViewportError, YAxis,
@@ -288,6 +289,7 @@ fn version_1_still_opens() {
                 from: NodeId::from_index(0).output(0),
                 to: NodeId::from_index(2).input(0),
             }],
+            history: SavedHistory::default(),
         },
         viewport: Some(viewport),
         panes: Some(layout()),
@@ -299,9 +301,193 @@ fn version_1_still_opens() {
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
+#[test]
+fn version_2_still_opens() {
+    // This file is frozen: a later format version must still read it to the same workspace.
+    let text = include_str!("../fixtures/version-2.json");
+    let node = |id: usize, kind: &str, settings: &Settings| SavedNode {
+        id: NodeId::from_index(id),
+        description: describe(kind, settings),
+    };
+    let noise = node(0, "noise", &Settings::new().with("scale", 2.5));
+    let pass = SavedNode {
+        id: NodeId::from_index(2),
+        description: NodeDescription {
+            kind: String::from("pass"),
+            settings: Vec::new(),
+        },
+    };
+    let wire = |from: usize, to: usize| Connection {
+        from: NodeId::from_index(from).output(0),
+        to: NodeId::from_index(to).input(0),
+    };
+    let history = SavedHistory {
+        undo: vec![
+            vec![SavedEdit::Remove {
+                node: NodeId::from_index(2),
+            }],
+            vec![
+                SavedEdit::Restore {
+                    node: node(1, "noise", &Settings::new()),
+                },
+                SavedEdit::Connect(wire(1, 2)),
+            ],
+            vec![
+                SavedEdit::Restart {
+                    node: NodeId::from_index(0),
+                    nodes: vec![noise.clone(), pass.clone()],
+                },
+                SavedEdit::Replace {
+                    node: node(2, "pass", &Settings::new().with("label", "x")),
+                },
+                SavedEdit::Disconnect {
+                    input: NodeId::from_index(2).input(0),
+                },
+            ],
+        ],
+        redo: vec![vec![SavedEdit::Remove {
+            node: NodeId::from_index(1),
+        }]],
+    };
+    let expected = Workspace {
+        graph: SavedGraph {
+            seed: 3,
+            nodes: vec![noise, pass],
+            connections: vec![wire(0, 2)],
+            history,
+        },
+        viewport: None,
+        panes: None,
+        drawings: Vec::new(),
+    };
+    assert_eq!(Workspace::from_json(text), Ok(expected));
+}
+
+#[test]
+fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
+    let (mut graph, workspace) = saved_chart();
+    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let loaded = Graph::load(&read.graph, &mut factory).unwrap();
+    assert!(!loaded.history_dropped, "the history fits");
+    let mut reopened = loaded.graph;
+    // Bounded, so a history that never empties fails instead of hanging.
+    for step in 0..10 {
+        let undone = graph.undo(&mut factory).unwrap();
+        assert_eq!(reopened.undo(&mut factory), Ok(undone), "undo {step}");
+        let (saved, reopened_saved) = (graph.save(), reopened.save());
+        assert_eq!(
+            (saved.nodes, saved.connections),
+            (reopened_saved.nodes, reopened_saved.connections),
+            "the same graph after undo {step}"
+        );
+        if !undone {
+            assert_eq!(step, 5, "three adds, a remove and a connect");
+            break;
+        }
+    }
+    assert!(reopened.can_redo(), "every step can be redone");
+}
+
+#[test]
+fn a_version_1_workspace_loads_with_no_history() {
+    let text = include_str!("../fixtures/version-1.json");
+    let read = Workspace::from_json(text).unwrap();
+    let loaded = Graph::load(&read.graph, &mut factory).unwrap();
+    assert!(!loaded.history_dropped, "there was none to drop");
+    assert!(!loaded.graph.can_undo() && !loaded.graph.can_redo());
+}
+
+/// A version 2 workspace with `history` as its history.
+fn with_history(history: &str) -> String {
+    format!(
+        r#"{{"version": 2, "seed": 0, "nodes": [], "connections": [], "drawings": [],
+        "history": {history}}}"#
+    )
+}
+
+/// Histories that are wrong, with the path and the expectation of the error they give.
+const BAD_HISTORIES: &[(&str, &str, &str)] = &[
+    ("[]", "history", "an object"),
+    (r#"{"undo": []}"#, "history.redo", "an array"),
+    (
+        r#"{"undo": [{}], "redo": []}"#,
+        "history.undo[0]",
+        "an array of edits",
+    ),
+    (
+        r#"{"undo": [[{"edit": "add"}]], "redo": []}"#,
+        "history.undo[0][0].edit",
+        "one of remove, restore, replace, restart, connect and disconnect",
+    ),
+    (
+        r#"{"undo": [[{"node": 1}]], "redo": []}"#,
+        "history.undo[0][0].edit",
+        "one of remove, restore, replace, restart, connect and disconnect",
+    ),
+    (
+        r#"{"undo": [], "redo": [[{"edit": "remove", "node": -1}]]}"#,
+        "history.redo[0][0].node",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restore", "id": 1}]], "redo": []}"#,
+        "history.undo[0][0].kind",
+        "a string",
+    ),
+    (
+        r#"{"undo": [[{"edit": "replace", "kind": "k", "settings": {}}]], "redo": []}"#,
+        "history.undo[0][0].id",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restart", "node": 0, "nodes": [{"id": 0}]}]], "redo": []}"#,
+        "history.undo[0][0].nodes[0].kind",
+        "a string",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restart", "nodes": []}]], "redo": []}"#,
+        "history.undo[0][0].node",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "connect", "from": {"node": 0, "port": 0}}]], "redo": []}"#,
+        "history.undo[0][0].to",
+        "a port",
+    ),
+    (
+        r#"{"undo": [[{"edit": "disconnect", "input": 3}]], "redo": []}"#,
+        "history.undo[0][0].input",
+        "a port",
+    ),
+];
+
+#[test]
+fn a_bad_history_is_reported_with_its_path() {
+    for &(history, path, expected) in BAD_HISTORIES {
+        let text = with_history(history);
+        assert_eq!(
+            Workspace::from_json(&text),
+            Err(ReadError::Field {
+                path: String::from(path),
+                expected,
+            }),
+            "{text}"
+        );
+    }
+    let missing = r#"{"version": 2, "seed": 0, "nodes": [], "connections": [], "drawings": []}"#;
+    assert_eq!(
+        Workspace::from_json(missing),
+        Err(ReadError::Field {
+            path: String::from("history"),
+            expected: "an object",
+        }),
+        "version 2 has a history"
+    );
+}
+
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r#"{
-  "version": 1,
+  "version": 2,
   "seed": 7,
   "nodes": [
     {
@@ -334,6 +520,33 @@ const WRITTEN: &str = r#"{
       }
     }
   ],
+  "history": {
+    "undo": [
+      [
+        {
+          "edit": "replace",
+          "id": 2,
+          "kind": "raw",
+          "settings_msgpack": "0aff"
+        },
+        {
+          "edit": "disconnect",
+          "input": {
+            "node": 2,
+            "port": 3
+          }
+        }
+      ]
+    ],
+    "redo": [
+      [
+        {
+          "edit": "remove",
+          "node": 1
+        }
+      ]
+    ]
+  },
   "viewport": {
     "start": 1,
     "end": 2,
@@ -360,6 +573,29 @@ const WRITTEN: &str = r#"{
   "drawings": []
 }
 "#;
+
+/// The history [`writes_the_current_format`] writes.
+fn written_history() -> SavedHistory {
+    SavedHistory {
+        undo: vec![vec![
+            SavedEdit::Replace {
+                node: SavedNode {
+                    id: NodeId::from_index(2),
+                    description: NodeDescription {
+                        kind: String::from("raw"),
+                        settings: vec![0x0a, 0xff],
+                    },
+                },
+            },
+            SavedEdit::Disconnect {
+                input: NodeId::from_index(2).input(3),
+            },
+        ]],
+        redo: vec![vec![SavedEdit::Remove {
+            node: NodeId::from_index(1),
+        }]],
+    }
+}
 
 #[test]
 fn writes_the_current_format() {
@@ -390,6 +626,7 @@ fn writes_the_current_format() {
                 from: NodeId::from_index(1).output(0),
                 to: NodeId::from_index(2).input(3),
             }],
+            history: written_history(),
         },
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: Some(
@@ -430,6 +667,7 @@ fn settings_keep_their_types_and_bits() {
                 description: describe("x", &settings),
             }],
             connections: Vec::new(),
+            history: SavedHistory::default(),
         },
         viewport: None,
         panes: None,
@@ -466,6 +704,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                     },
                 }],
                 connections: Vec::new(),
+                history: SavedHistory::default(),
             },
             viewport: None,
             panes: None,
@@ -874,7 +1113,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 1",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 2",
         ),
         (
             ReadError::Field {

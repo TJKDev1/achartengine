@@ -3,7 +3,7 @@
 use super::replay_tests::{RandomWalk, describe, factory, run};
 use super::{
     ConnectError, Connection, Graph, LoadError, MAX_LOADED_ID, NodeError, NodeId, SavedGraph,
-    SavedNode, Unbuilt, Unconnected,
+    SavedHistory, SavedNode, Unbuilt, Unconnected,
 };
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -43,12 +43,17 @@ fn wire(from: usize, to: usize) -> Connection {
 
 #[test]
 fn a_save_lists_the_seed_nodes_and_connections() {
+    let saved = chain(9).save();
     assert_eq!(
-        chain(9).save(),
+        SavedGraph {
+            history: SavedHistory::default(),
+            ..saved
+        },
         SavedGraph {
             seed: 9,
             nodes: vec![node(0, "walk"), node(2, "jitter"), node(3, "jitter")],
             connections: vec![wire(0, 2), wire(2, 3)],
+            history: SavedHistory::default(),
         }
     );
 }
@@ -79,6 +84,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(0, 1), wire(0, 2)],
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
@@ -108,6 +114,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
             seed: 1,
             nodes: vec![node(0, "walk"), node(2, "jitter")],
             connections: vec![wire(0, 2)],
+            history: SavedHistory::default(),
         },
         "the jitter keeps id 2 and its connection"
     );
@@ -124,6 +131,7 @@ fn keep_unbuilt_puts_a_missing_node_back_into_the_next_save() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(0, 1), wire(1, 2)],
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut again = loaded.graph.save();
@@ -137,6 +145,7 @@ fn keep_unbuilt_leaves_an_input_wired_since_the_load() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(1, 2)],
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut graph = loaded.graph;
@@ -163,6 +172,7 @@ fn keep_unbuilt_ignores_failed_connections_between_built_nodes() {
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "walk")],
         // A walk has no inputs, so this connection fails though both nodes build.
         connections: vec![wire(0, 2)],
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(loaded.unconnected.len(), 1, "the connection fails");
@@ -177,6 +187,7 @@ fn keep_unbuilt_drops_a_connection_to_a_node_removed_since() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "walk")],
         connections: vec![wire(0, 1)],
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut graph = loaded.graph;
@@ -197,6 +208,7 @@ fn keep_unbuilt_doesnt_add_a_node_twice() {
         seed: 1,
         nodes: vec![node(0, "plugin")],
         connections: Vec::new(),
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut again = loaded.graph.save();
@@ -211,6 +223,7 @@ fn a_new_node_after_a_load_gets_a_fresh_id() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(3, "plugin")],
         connections: Vec::new(),
+        history: SavedHistory::default(),
     };
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
@@ -225,6 +238,7 @@ fn ids_must_ascend() {
             seed: 0,
             nodes: ids.iter().map(|&id| node(id, "walk")).collect(),
             connections: Vec::new(),
+            history: SavedHistory::default(),
         };
         let refused = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err();
         assert_eq!(
@@ -244,6 +258,7 @@ fn ids_have_a_limit() {
         seed: 0,
         nodes: ids(MAX_LOADED_ID).to_vec(),
         connections: Vec::new(),
+        history: SavedHistory::default(),
     };
     let loaded = Graph::load(&at_limit, &mut factory(RandomWalk::new(100.0)));
     assert!(
@@ -254,6 +269,7 @@ fn ids_have_a_limit() {
         seed: 0,
         nodes: ids(MAX_LOADED_ID + 1).to_vec(),
         connections: Vec::new(),
+        history: SavedHistory::default(),
     };
     assert_eq!(
         Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err(),
@@ -272,9 +288,13 @@ fn ids_have_a_limit() {
 }
 
 #[test]
-fn a_load_leaves_nothing_to_undo() {
+fn a_load_itself_cant_be_undone() {
     let mut nodes = factory(RandomWalk::new(100.0));
-    let mut graph = Graph::load(&chain(0).save(), &mut nodes).unwrap().graph;
+    let saved = SavedGraph {
+        history: SavedHistory::default(),
+        ..chain(0).save()
+    };
+    let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
     assert!(!graph.can_undo(), "nothing to undo");
     assert_eq!(graph.undo(&mut nodes), Ok(false));
 }
@@ -285,6 +305,7 @@ fn a_loaded_graph_replays_from_its_journal() {
         seed: 3,
         nodes: vec![node(0, "walk"), node(2, "plugin"), node(3, "jitter")],
         connections: vec![wire(0, 3)],
+        history: SavedHistory::default(),
     };
     let mut graph = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)))
         .unwrap()

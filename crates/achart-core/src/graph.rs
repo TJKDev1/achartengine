@@ -36,10 +36,11 @@ mod saved;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
-use history::{History, InverseEdit};
+use history::{Direction, History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
 pub use saved::{
-    Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
+    Connection, LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    Unbuilt, Unconnected,
 };
 use wiring::{Built, Ports, Signature};
 
@@ -431,7 +432,7 @@ impl Graph {
         let restore = InverseEdit::Restore {
             node,
             description,
-            signature,
+            signature: Some(signature),
         };
         self.record(HostEdit::Remove { node }, then_connect(restore, wires));
         true
@@ -541,7 +542,7 @@ impl Graph {
         let put_back = InverseEdit::Replace {
             node,
             description: old,
-            signature,
+            signature: Some(signature),
         };
         let inverse = then_connect(put_back, dropped);
         self.record(HostEdit::Replace { node, description }, inverse);
@@ -619,7 +620,7 @@ impl Graph {
                 Some(Rebuild {
                     node: id,
                     description,
-                    signature,
+                    signature: Some(signature),
                 })
             })
             .collect()
@@ -793,9 +794,13 @@ impl Graph {
     /// runs as in [`step`](Self::step). The edits and the step are added to this graph's
     /// journal too.
     ///
-    /// A replay clears the [undo history](Self::undo), and its edits don't go into it. The
-    /// journal doesn't say which edits were undos or which were grouped, so a history built
-    /// from it would undo other steps than the recorded graph's.
+    /// A replay builds the [undo history](Self::undo) as the recorded graph did: its edits go
+    /// into the history, and it follows the journal's marks for groups, undos, redos and
+    /// histories set by a load (ADR 0045). With the same [limit](Self::set_undo_limit), a
+    /// replay from an empty graph ends with the recorded graph's history. An undo whose step
+    /// this graph's history doesn't hold on top clears the history, since it isn't the
+    /// recorded graph's; one that finds no step at all, because the replay started later or
+    /// keeps fewer steps, makes its edits and leaves a step to redo.
     ///
     /// # Errors
     ///
@@ -812,19 +817,17 @@ impl Graph {
             let node = factory.build(description)?;
             Ok(Built::new(node, description.clone()))
         };
-        self.history.start_replay();
-        let applied = recorded
+        recorded
             .edits
             .iter()
-            .try_for_each(|edit| self.apply(edit, &mut build));
-        self.history.end_replay();
-        applied?;
+            .try_for_each(|edit| self.apply(edit, &mut build))?;
         self.run_step(recorded.now, Some(recorded))
             .map_err(ReplayError::Run)
     }
 
     /// Makes `edit` again, for [`replay`](Self::replay) and [`undo`](Self::undo). `build`
-    /// builds each node the edit adds or puts in place.
+    /// builds each node the edit adds or puts in place. An undo makes no edit that marks the
+    /// history.
     fn apply(
         &mut self,
         edit: &HostEdit,
@@ -864,18 +867,7 @@ impl Graph {
             HostEdit::Disconnect { input } => {
                 self.disconnect(*input).map(drop).ok_or_else(diverged)
             }
-            HostEdit::Restart { node } => {
-                let set = self.restart_set(*node).ok_or_else(diverged)?;
-                let rebuilt = build_restart(&set, build).map_err(|error| match error {
-                    RestartError::NoSuchNode { .. } => diverged(),
-                    RestartError::Build { error, .. } => ReplayError::Build { error },
-                    RestartError::OtherPorts { .. } => {
-                        ReplayError::OtherPorts { edit: edit.clone() }
-                    }
-                })?;
-                self.restart_with(*node, set, rebuilt);
-                Ok(())
-            }
+            HostEdit::Restart { node } => self.apply_restart(edit, *node, build),
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
             HostEdit::Reserve { node } => {
                 if *node != NodeId(self.nodes.len()) {
@@ -884,7 +876,39 @@ impl Graph {
                 self.reserve();
                 Ok(())
             }
+            HostEdit::BeginGroup => {
+                self.begin_group();
+                Ok(())
+            }
+            HostEdit::EndGroup => {
+                self.end_group();
+                Ok(())
+            }
+            HostEdit::Undo { edits } => self.replay_step(edits, build, Direction::Undo),
+            HostEdit::Redo { edits } => self.replay_step(edits, build, Direction::Redo),
+            HostEdit::SetHistory { history } => {
+                self.set_history(history.clone());
+                Ok(())
+            }
         }
+    }
+
+    /// [`apply`](Self::apply) for `edit`, a restart of `node`.
+    fn apply_restart(
+        &mut self,
+        edit: &HostEdit,
+        node: NodeId,
+        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+    ) -> Result<(), ReplayError> {
+        let diverged = || ReplayError::Diverged { edit: edit.clone() };
+        let set = self.restart_set(node).ok_or_else(diverged)?;
+        let rebuilt = build_restart(&set, build).map_err(|error| match error {
+            RestartError::NoSuchNode { .. } => diverged(),
+            RestartError::Build { error, .. } => ReplayError::Build { error },
+            RestartError::OtherPorts { .. } => ReplayError::OtherPorts { edit: edit.clone() },
+        })?;
+        self.restart_with(node, set, rebuilt);
+        Ok(())
     }
 
     /// The steps run so far, with what the journaled nodes returned in each.
@@ -1271,8 +1295,9 @@ struct Rebuild {
     node: NodeId,
     /// How to build it.
     description: NodeDescription,
-    /// The ports it declared, which the node built for it has to declare too.
-    signature: Signature,
+    /// The ports it declared, which the node built for it has to declare too. `None` in a
+    /// history loaded from a workspace, which doesn't keep them.
+    signature: Option<Signature>,
 }
 
 /// Builds a node for each entry of `set` with `build`, in order, and checks that each declares
@@ -1287,7 +1312,11 @@ fn build_restart(
             let node = rebuild.node;
             let new =
                 build(&rebuild.description).map_err(|error| RestartError::Build { node, error })?;
-            if new.has(&rebuild.signature) {
+            if rebuild
+                .signature
+                .as_ref()
+                .is_none_or(|signature| new.has(signature))
+            {
                 Ok(new)
             } else {
                 Err(RestartError::OtherPorts { node })
@@ -1374,6 +1403,9 @@ mod edit_tests;
 
 #[cfg(test)]
 mod undo_tests;
+
+#[cfg(test)]
+mod reload_tests;
 
 #[cfg(test)]
 mod licence_tests;

@@ -1,6 +1,6 @@
 # 0035: What workspace.json holds, and the crate that writes it
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0045](0045-undo-history-across-reload-and-replay.md)
 - Date: 2026-12-09
 - Issue: #128
 

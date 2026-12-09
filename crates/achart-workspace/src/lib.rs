@@ -13,11 +13,11 @@
 //!
 //! # Format
 //!
-//! Version 1, the first, looks like this:
+//! Version 2 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 1,
+//!   "version": 2,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -48,6 +48,31 @@
 //!       }
 //!     }
 //!   ],
+//!   "history": {
+//!     "undo": [
+//!       [
+//!         {
+//!           "edit": "restore",
+//!           "id": 1,
+//!           "kind": "sma",
+//!           "settings": {
+//!             "column": "close",
+//!             "period": 10
+//!           }
+//!         }
+//!       ],
+//!       [
+//!         {
+//!           "edit": "disconnect",
+//!           "input": {
+//!             "node": 2,
+//!             "port": 0
+//!           }
+//!         }
+//!       ]
+//!     ],
+//!     "redo": []
+//!   },
 //!   "viewport": {
 //!     "start": 0,
 //!     "end": 86400000000000,
@@ -83,6 +108,12 @@
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
 //! - `viewport` and `panes` are `null` in a workspace without a chart, such as a headless run.
+//! - `history` is the undo history (ADR 0045): the steps to undo and to redo, the latest last,
+//!   each a list of the edits that take it back or make it again. An edit's `edit` member is
+//!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
+//!   `node`, and `nodes` to build again), `connect` (with a connection's members) or
+//!   `disconnect` (with `input`). Version 1, the first, is version 2 without `history`, and
+//!   opens with an empty history.
 //! - A drawing's state is its tool's MessagePack bytes, in hex: the engine has no drawing tools
 //!   yet (T6), so it keeps the state without reading it, as it does a node's settings.
 
@@ -108,7 +139,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
