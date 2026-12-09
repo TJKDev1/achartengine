@@ -2,11 +2,14 @@ use achart_abi::manifest::{Orders, Role};
 use achart_abi::tags::{LIVE_ORDERS, ORDERS};
 use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
-    LicenceRule, Node, NodeError, Rng, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
+    LicenceRule, Node, NodeDescription, NodeError, Recompute, Recomputed, Rng, Schema, Timestamp,
 };
+use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
@@ -616,4 +619,137 @@ fn a_networked_plugins_orders_input_is_live_and_gated() {
             "{declared:?}, networked {networked}: gated"
         );
     }
+}
+
+/// A node a graph owns while the test still reads its plugin's requests.
+#[derive(Debug)]
+struct Shared(Rc<RefCell<TestNode>>);
+
+impl Node for Shared {
+    fn inputs(&self) -> Vec<Schema> {
+        self.0.borrow().inputs()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        self.0.borrow().outputs()
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.0.borrow_mut().update(context, inputs)
+    }
+    fn journaled(&self) -> bool {
+        self.0.borrow().journaled()
+    }
+}
+
+/// A source that sends its next batch of orders each time it updates.
+#[derive(Debug)]
+struct Script(Vec<Vec<Change>>);
+
+impl Node for Script {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let batch = if self.0.is_empty() {
+            Vec::new()
+        } else {
+            self.0.remove(0)
+        };
+        Ok(vec![batch])
+    }
+}
+
+/// A strategy that passes its input on whole as live orders, as a [`Recomputed`] node does
+/// with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[ORDERS, LIVE_ORDERS])]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+#[test]
+fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
+    let link = NodeLink::default();
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    let changed = || Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let broker = Rc::new(RefCell::new(
+        node_linked(
+            &[declared, changed(), changed(), changed()],
+            FUEL,
+            link.clone(),
+        )
+        .unwrap(),
+    ));
+    assert!(link.arm());
+    let batches = vec![
+        vec![Change::Reset(orders(&[]))],
+        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
+        // an append, since what it had sent is empty, and the graph makes that a revise.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: orders(&[1, 2]),
+        }],
+        vec![Change::Append(orders(&[5]))],
+    ];
+    let steps = batches.len();
+    let mut graph = Graph::with_seed(1);
+    let describe = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+    };
+    let source = graph.add_node(Box::new(Script(batches)), describe("script"));
+    let strategy = graph.add_node(Box::new(Recomputed::new(Whole)), describe("strategy"));
+    let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), gated.input(0)).unwrap();
+    for step in (0..).take(steps) {
+        graph.wake(source);
+        graph.step(Timestamp(step)).unwrap();
+    }
+    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { mut inputs, .. } => inputs.pop(),
+            Request::Init { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            vec![Change::Reset(orders(&[]))],
+            Vec::new(),
+            vec![Change::Append(orders(&[5]))],
+        ],
+        "the historical orders stay back, and the live one after them passes"
+    );
+    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
 }

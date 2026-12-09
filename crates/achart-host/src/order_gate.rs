@@ -8,18 +8,21 @@ use crate::link::Arming;
 
 /// Passes the orders that reach a live broker's input while it's armed.
 ///
+/// Only an append's rows are new orders. The graph passes on what a node returns after an
+/// input's reset or revise as a revise, since it may come from older data (ADR 0037), so
+/// history never reaches the broker, even from a strategy that had made no orders. An update
+/// or a revise rewrites rows the gate has seen, or adds rows from history, and passes nothing.
+///
 /// Each order row passes once, when the gate first sees it, and only if the broker is armed
 /// then. A row the gate has seen never passes later: arming doesn't send the orders that came
-/// while it was disarmed, and a later version of a row, from an update or a revise, doesn't
-/// reach the broker, since an order at a live exchange can't be taken back by editing the
-/// dataset.
+/// while it was disarmed, and a later version of a row doesn't reach the broker, since an order
+/// at a live exchange can't be taken back by editing the dataset.
 ///
-/// The orders are keyed by time, so the gate tells new rows by the last time it saw. An update
-/// or a revise rewrites rows, so only its rows after that time are new. An append adds rows, so
-/// a row it adds at that time is new too: a second order on the same bar. The time only moves
-/// forward, even across a reset whose history ends earlier, so an order dated before the latest
-/// one the gate saw never passes. In live trading every new decision comes after the last, and
-/// dropping a backdated order is safer than sending one twice.
+/// The orders are keyed by time, so the gate also tells new rows by the last time it saw. An
+/// append's row at that time is new, a second order on the same bar, and one before it isn't.
+/// The time only moves forward, even across a reset whose history ends earlier, so an order
+/// dated before the latest one the gate saw never passes. In live trading every new decision
+/// comes after the last, and dropping a backdated order is safer than sending one twice.
 ///
 /// The broker's copy of the input holds the orders that passed since its last reset. A reset
 /// reaches it as an empty reset with the new columns: its rows are the strategy's history, and
@@ -32,15 +35,6 @@ pub(crate) struct OrderGate {
     last_seen: Option<Timestamp>,
     /// Whether the input's first reset has come, so the next one disarms.
     seen_reset: bool,
-}
-
-/// Which rows of a change are new to the gate.
-#[derive(Clone, Copy)]
-enum NewRows {
-    /// Those after the last time seen, for a change that rewrites rows.
-    After,
-    /// Those at the last time seen or after, for an append.
-    AtOrAfter,
 }
 
 impl OrderGate {
@@ -56,46 +50,46 @@ impl OrderGate {
     ) -> Result<Vec<Change>, NodeError> {
         let mut passed = Vec::new();
         for change in changes {
-            let new_rows = match change {
+            match change {
                 Change::Reset(rows) => {
                     if self.seen_reset {
                         arming.disarm();
                     }
                     self.seen_reset = true;
                     // The history is seen and never passed, even on an armed broker.
-                    self.mark_seen(rows, NewRows::After)?;
+                    self.mark_seen(rows)?;
                     passed.push(Change::Reset(rows_from(rows, rows.row_count())?));
-                    continue;
                 }
-                Change::Append(rows) => self.mark_seen(rows, NewRows::AtOrAfter)?,
+                Change::Append(rows) => {
+                    let new_rows = rows_from(rows, self.mark_seen(rows)?)?;
+                    if arming.armed() && new_rows.row_count() > 0 {
+                        passed.push(Change::Append(new_rows));
+                    }
+                }
                 Change::UpdateLast(rows) | Change::Revise { with: rows, .. } => {
-                    self.mark_seen(rows, NewRows::After)?
+                    self.mark_seen(rows)?;
                 }
-            };
-            if arming.armed() && new_rows.row_count() > 0 {
-                passed.push(Change::Append(new_rows));
             }
         }
         Ok(passed)
     }
 
-    /// Marks `rows` as seen, and returns those that are new.
-    fn mark_seen(&mut self, rows: &Dataset, new: NewRows) -> Result<Dataset, NodeError> {
+    /// Marks `rows` as seen, and returns the first that is at the last time seen before or
+    /// after it, which is the row count if there's none.
+    fn mark_seen(&mut self, rows: &Dataset) -> Result<usize, NodeError> {
         let Some(ColumnValues::Timestamp(times)) = rows.key().map(|key| &key.values) else {
             return Err(NodeError {
                 message: "the orders have no time key".into(),
             });
         };
-        // The key is sorted, so the new rows are the ones after a cut, which is at most the row
-        // count.
-        let first_new = self.last_seen.map_or(0, |seen| match new {
-            NewRows::After => times.partition_point(|&time| time <= seen),
-            NewRows::AtOrAfter => times.partition_point(|&time| time < seen),
-        });
+        // The key is sorted, so the rows from that time on are the ones after a cut.
+        let first_new = self
+            .last_seen
+            .map_or(0, |seen| times.partition_point(|&time| time < seen));
         if let Some(&last) = times.last() {
             self.last_seen = Some(self.last_seen.map_or(last, |seen| seen.max(last)));
         }
-        rows_from(rows, first_new)
+        Ok(first_new)
     }
 }
 

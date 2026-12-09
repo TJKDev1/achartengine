@@ -175,6 +175,8 @@ revise(rows, with)       // rows start..end replaced; `with` may be longer or sh
 
 The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `achart-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
 
+An append means new rows at the live end, so the alert sink fires for an append's rows and a live broker's order gate passes only those. History never arrives as one: when any input of a node got a reset or a revise in an update, the graph passes on each append the node returns as a revise of no rows at the end of the output, which applies the same. A node whose output is empty when older rows arrive would otherwise send them on as an append, since an empty output is a prefix of anything ([ADR 0037](adr/0037-history-never-arrives-as-an-append.md)).
+
 `revise` counts rows from 0 in the dataset before the change. The new rows are a dataset with the same columns and column metadata, and the result must keep the key sorted. A change that breaks either is an error, and the rows stay as they were.
 
 The graph runs in steps. `wake(node)` asks a node to update in the next `step(now)`; that is how sources pull in new data. A step updates every node that was woken or has changes waiting, in topological order. Each input gives the node the changes since its last update and the full cached dataset, so it can recompute whatever a change touches.

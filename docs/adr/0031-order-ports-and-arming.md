@@ -1,6 +1,6 @@
 # 0031: Port tags for orders, and arming a live broker
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0037](0037-history-never-arrives-as-an-append.md)
 - Date: 2026-12-06
 - Issue: #166, #127
 
@@ -75,9 +75,10 @@ disarmed, and a strategy's later version of a row it already sent, from an updat
 doesn't reach the broker either. An order at a live exchange can't be taken back by changing
 the dataset.
 
-The gate tells new rows by the last time it saw. An update or a revise rewrites rows, so only
-its rows after that time are new, but a row an append adds at that time is a second order on
-the same bar, and is new. The time only moves forward, even across a reset whose history ends
+The gate tells new rows by the last time it saw. A row an append adds at that time is a second
+order on the same bar, and is new. An update or a revise passes none of its rows, whatever
+their times, since the graph sends history on as a revise (ADR 0037). The time only moves
+forward, even across a reset whose history ends
 earlier, so an order dated before the latest one the gate saw never passes. In live trading
 each new decision comes after the last, and dropping a backdated order is safer than sending
 one twice.

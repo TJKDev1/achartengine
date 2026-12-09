@@ -3,6 +3,7 @@ use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId, RunErr
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::{Dataset, EditError};
+use crate::recompute::{Recompute, Recomputed};
 use crate::schema::{ColumnSpec, Schema, SchemaMismatch};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -1451,5 +1452,72 @@ fn an_input_takes_only_an_output_with_its_tags() {
         graph.output(broker.output(0)),
         Some(&bars(&[1.0])),
         "a tagged output publishes its datasets, which have no tags"
+    );
+}
+
+/// Passes its input on whole, as a [`Recomputed`] node does with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+#[test]
+fn an_append_after_an_inputs_revise_or_reset_goes_on_as_a_revise() {
+    let older = bars_at(&[Timestamp(1), Timestamp(2)], &[1.0, 2.0]);
+    let batches = [
+        vec![Change::Reset(bars(&[]))],
+        // Older rows reach an empty output, so `Recomputed` sends them as an append.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: older.clone(),
+        }],
+        vec![Change::Append(bar(5, 5.0))],
+        // A reset that adds rows to an empty output is history too.
+        vec![Change::Reset(bars(&[]))],
+        vec![Change::Reset(bar(3, 3.0))],
+    ];
+    let mut graph = Graph::with_seed(1);
+    let source = graph.add_node(script(batches), describe("node"));
+    let whole = graph.add_node(Box::new(Recomputed::new(Whole)), describe("node"));
+    let (probe, seen) = add_probe(&mut graph);
+    graph.connect(source.output(0), whole.input(0)).unwrap();
+    graph.connect(whole.output(0), probe.input(0)).unwrap();
+    for _ in 0..5 {
+        graph.wake(source);
+        graph.step(NOW).unwrap();
+    }
+    assert_eq!(
+        seen.seen(),
+        [
+            vec![Change::Reset(bars(&[]))],
+            vec![Change::Revise {
+                rows: 0..0,
+                with: older,
+            }],
+            vec![Change::Append(bar(5, 5.0))],
+            vec![Change::Revise {
+                rows: 0..3,
+                with: bars(&[]),
+            }],
+            vec![Change::Revise {
+                rows: 0..0,
+                with: bar(3, 3.0),
+            }],
+        ],
+        "history arrives as a revise, and a live row as an append"
     );
 }

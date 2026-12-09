@@ -7,7 +7,8 @@
 //!
 //! The input is any dataset keyed by time, such as a strategy's orders. Resets and revisions
 //! fire nothing, so connecting the sink to a chart's history, or seeking a bar replay back,
-//! doesn't fire old alerts.
+//! doesn't fire old alerts. Older rows loaded into a source come as a revise even where the
+//! input was empty, since the graph never passes history on as an append (ADR 0037).
 //!
 //! Settings:
 //!

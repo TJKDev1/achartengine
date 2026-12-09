@@ -12,7 +12,8 @@ use achart_indicators::Sma;
 use achart_sdk::Settings;
 use achart_sdk::core::{
     Change, Column, ColumnMeta, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
-    LicenceRule, Node, NodeDescription, NodeError, NodeId, Recomputed, Schema, Timestamp,
+    LicenceRule, Node, NodeDescription, NodeError, NodeId, Recompute, Recomputed, Schema,
+    Timestamp,
 };
 use achart_sdk::host::bus::{ALERT, Alert};
 use achart_sdk::host::{HttpMethod, LogLevel};
@@ -320,12 +321,30 @@ fn rows(times: &[i64], quantities: &[f64]) -> Dataset {
 /// The script feeding the alert plugin with `settings` in `host`, run one step per batch.
 /// Returns the step errors.
 fn run_script(host: &TestHost, settings: &Settings, batches: Vec<Vec<Change>>) -> Vec<String> {
+    run_script_through(host, settings, batches, None)
+}
+
+/// [`run_script`], with `through` between the script and the alert plugin if it's given.
+fn run_script_through(
+    host: &TestHost,
+    settings: &Settings,
+    batches: Vec<Vec<Change>>,
+    through: Option<Box<dyn Node>>,
+) -> Vec<String> {
     let steps = batches.len() + 1;
     let mut graph = Graph::with_seed(1);
     let source = graph.add_node(Box::new(Script { batches }), describe("script"));
     let (node, link) = alert_node(host, settings);
     let alert = graph.add_node(node, describe("achart.alert"));
-    graph.connect(source.output(0), alert.input(0)).unwrap();
+    let feed = match through {
+        Some(node) => {
+            let between = graph.add_node(node, describe("between"));
+            graph.connect(source.output(0), between.input(0)).unwrap();
+            between
+        }
+        None => source,
+    };
+    graph.connect(feed.output(0), alert.input(0)).unwrap();
     let mut errors = Vec::new();
     for step in (0..).take(steps) {
         graph.wake(source);
@@ -366,6 +385,59 @@ fn only_appended_rows_fire_and_a_failed_post_is_logged() {
     );
     let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
     assert_eq!(warnings, ["the webhook answered the alert with 500"]);
+}
+
+/// Passes its input on whole, as a [`Recomputed`] node does with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn recompute(
+        &mut self,
+        _context: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+#[test]
+fn older_rows_reaching_an_empty_input_fire_nothing() {
+    let host = host(approved_with_host());
+    let alerts = host.bus.listen(ALERT);
+    let batches = vec![
+        vec![Change::Reset(rows(&[], &[]))],
+        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
+        // an append, since what it had sent is empty, and the graph makes that a revise.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: rows(&[1, 2], &[1.0, 2.0]),
+        }],
+        vec![Change::Append(rows(&[5], &[3.0]))],
+    ];
+    let errors = run_script_through(
+        &host,
+        &settings(""),
+        batches,
+        Some(Box::new(Recomputed::new(Whole))),
+    );
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        decode_all(&alerts.take()),
+        [Alert {
+            time: Timestamp(5),
+            text: "order 3".into()
+        }],
+        "only the live row after the history fires"
+    );
 }
 
 #[test]
