@@ -87,6 +87,15 @@ fn rows_at(times: &[i64]) -> Dataset {
     bars(&rows)
 }
 
+/// The rows at `times`, added after the first `end` rows of the output as a revise, since the
+/// rows the clock reaches are history (ADR 0037).
+fn reached(end: usize, times: &[i64]) -> Change {
+    Change::Revise {
+        rows: end..end,
+        with: rows_at(times),
+    }
+}
+
 #[test]
 fn the_first_step_resets_to_the_rows_up_to_the_clock() {
     let mut replay = ReplayGraph::new(vec![vec![Change::Reset(bars(&ROWS))]]);
@@ -100,7 +109,7 @@ fn a_bar_shows_once_the_clock_reaches_its_time() {
     replay.feed(179);
     assert_eq!(replay.output(), &rows_at(&[60, 120]));
     replay.seek(180);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -110,20 +119,17 @@ fn a_clock_before_every_bar_shows_none() {
     assert_eq!(replay.output().row_count(), 0);
     assert_eq!(replay.output().schema(), bars(&ROWS).schema());
     replay.seek(60);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[60]))]);
+    assert_eq!(replay.last_seen(), vec![reached(0, &[60])]);
 }
 
 #[test]
-fn stepping_forward_appends_the_bars_the_clock_reaches() {
+fn stepping_forward_adds_the_bars_the_clock_reaches() {
     let mut replay = ReplayGraph::new(vec![vec![Change::Reset(bars(&ROWS))]]);
     replay.feed(60);
     replay.seek(200);
-    assert_eq!(
-        replay.last_seen(),
-        vec![Change::Append(rows_at(&[120, 180]))]
-    );
+    assert_eq!(replay.last_seen(), vec![reached(1, &[120, 180])]);
     replay.seek(1_000);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[240]))]);
+    assert_eq!(replay.last_seen(), vec![reached(3, &[240])]);
     assert_eq!(replay.output(), &bars(&ROWS));
 }
 
@@ -166,10 +172,7 @@ fn moving_back_and_forward_again_shows_the_same_bars() {
     replay.feed(240);
     replay.seek(60);
     replay.seek(180);
-    assert_eq!(
-        replay.last_seen(),
-        vec![Change::Append(rows_at(&[120, 180]))]
-    );
+    assert_eq!(replay.last_seen(), vec![reached(1, &[120, 180])]);
     assert_eq!(replay.output(), &rows_at(&[60, 120, 180]));
 }
 
@@ -186,7 +189,7 @@ fn a_new_bar_past_the_clock_waits_for_it() {
     replay.feed(120);
     assert_eq!(replay.updates(), updates, "nothing reached the clock");
     replay.seek(180);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -198,7 +201,7 @@ fn a_new_bar_the_clock_has_passed_shows_at_once() {
     ]);
     replay.feed(500);
     replay.feed(500);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -247,6 +250,27 @@ fn a_revise_of_shown_bars_passes_on_from_its_first_row() {
             with: bars(&revised[..3]),
         }]
     );
+}
+
+#[test]
+fn older_bars_pass_on_before_the_shown_ones() {
+    let mut replay = ReplayGraph::new(vec![
+        vec![Change::Reset(bars(&ROWS[2..]))],
+        vec![Change::Revise {
+            rows: 0..0,
+            with: bars(&ROWS[..2]),
+        }],
+    ]);
+    replay.feed(180);
+    replay.feed(180);
+    assert_eq!(
+        replay.last_seen(),
+        vec![Change::Revise {
+            rows: 0..1,
+            with: bars(&ROWS[..3]),
+        }]
+    );
+    assert_eq!(replay.output(), &bars(&ROWS[..3]));
 }
 
 #[test]
