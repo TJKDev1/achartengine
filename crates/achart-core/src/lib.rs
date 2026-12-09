@@ -17,6 +17,7 @@ mod change;
 mod column;
 mod dataset;
 mod description;
+mod drawing;
 mod graph;
 mod hash;
 mod journal;
@@ -30,6 +31,7 @@ pub use change::{Change, first_changed_row};
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
+pub use drawing::{Drawing, DrawingId};
 pub use graph::{
     ConnectError, Context, Graph, Input, InputPort, Node, NodeError, NodeId, OutputPort,
     ReplaceError, ReplayError, RestartError, RunError, UndoError,

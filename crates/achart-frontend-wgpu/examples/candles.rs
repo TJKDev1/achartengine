@@ -1,21 +1,26 @@
-//! Candles from a random walk with a 20-bar moving average, drawn in a window.
+//! Candles from a random walk with a 20-bar moving average, drawn in a window, with trendlines.
 //!
 //! Run it with `cargo run -p achart-frontend-wgpu --example candles`. The graph runs once at the
 //! start. Each frame builds the draw list for the window's size and hands it to the renderer.
 //! Moving the pointer over a bar hit-tests it and shows its close in the window's title.
+//!
+//! The chart starts with one trendline, read from a saved state. Press `T`, then drag or click
+//! twice to draw another. Drag a line or one of its ends to move it, press Delete to remove the
+//! selected one, and Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z, or Cmd for Ctrl) to undo and redo.
 
 use std::error::Error;
 use std::sync::Arc;
 
-use achart_core::NodeDescription;
-use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
-use achart_draw::input::{Input, PointerAction, PointerEvent};
+use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Recomputed, Timestamp};
+use achart_core::{NodeDescription, NodeFactory};
+use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
 use achart_draw::{Color, Command, Point, Rect, Stroke};
 use achart_frontend_wgpu::{InputTranslator, WindowRenderer};
 use achart_indicators::Sma;
 use achart_market_series::{CandleStyle, candles};
 use achart_series::line;
 use achart_sources::RandomWalk;
+use achart_tools::{ChartPoint, Editor, Frame, Response, Tool, Trendline, TrendlineState, YScale};
 use achart_view::{
     HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, hit_test,
 };
@@ -53,12 +58,18 @@ const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
 const TITLE: &str = "AChartEngine candles";
 /// How many pixels from a bar the pointer may be and still pick it.
 const HIT_TOLERANCE: f64 = 3.0;
+/// How many pixels from a trendline or its end a press may be and still grab it.
+const DRAWING_TOLERANCE: f64 = 6.0;
+/// How many edits the user can undo.
+const UNDO_STEPS: usize = 100;
 
 type Failure = Box<dyn Error>;
 
 fn main() -> Result<(), Failure> {
     let mut app = App {
         chart: Chart::simulate()?,
+        editor: Editor::new(DRAWING_TOLERANCE),
+        trendline: Trendline::default(),
         shown: None,
         failure: None,
     };
@@ -66,14 +77,16 @@ fn main() -> Result<(), Failure> {
     app.failure.map_or(Ok(()), Err)
 }
 
-/// The bars and their moving average.
+/// The graph, with the bars, their moving average and the trendlines.
 struct Chart {
+    graph: Graph,
     bars: Dataset,
     average: Dataset,
 }
 
 impl Chart {
-    /// Runs a random walk into a moving average for [`BARS`] steps.
+    /// Runs a random walk into a moving average for [`BARS`] steps, and puts back the
+    /// trendline [`saved_trendline`] saved.
     fn simulate() -> Result<Self, Failure> {
         // Any seed works. A fixed one draws the same chart on every run.
         let mut graph = Graph::with_seed(7);
@@ -91,20 +104,33 @@ impl Chart {
                 .map_err(|errors| format!("the graph failed: {errors:?}"))?;
         }
         let output = |port| graph.output(port).cloned().ok_or("no output");
+        let (bars, average) = (output(walk.output(0))?, output(sma.output(0))?);
+        graph.add_drawing(saved_trendline(&bars)?);
+        // Building the chart isn't something to undo, so the history starts after it: a limit
+        // of 0 drops every step so far, and the real limit comes back next.
+        graph.set_undo_limit(0);
+        graph.set_undo_limit(UNDO_STEPS);
         Ok(Self {
-            bars: output(walk.output(0))?,
-            average: output(sma.output(0))?,
+            graph,
+            bars,
+            average,
         })
     }
 
-    /// The draw list for a window of `size`. A window too small for the margins gets an empty
-    /// list.
-    fn draw_list(&self, size: PhysicalSize<u32>) -> Result<Vec<Command>, Failure> {
+    /// The draw list for a window of `size`, with the drawings `editor` draws on top. A
+    /// window too small for the margins gets an empty list.
+    fn draw_list(
+        &self,
+        size: PhysicalSize<u32>,
+        editor: &Editor,
+        tools: &[&dyn Tool],
+    ) -> Result<Vec<Command>, Failure> {
         let Some((x, y)) = self.scales(size)? else {
             return Ok(Vec::new());
         };
         let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
         commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
+        commands.extend(editor.draw(&self.graph, tools, &frame(x, y))?.commands);
         commands.push(self.title()?);
         Ok(commands)
     }
@@ -115,7 +141,11 @@ impl Chart {
         let Some((x, y)) = self.scales(size)? else {
             return Ok(None);
         };
-        let (times, highs, lows) = (self.times()?, self.column("high")?, self.column("low")?);
+        let (times, highs, lows) = (
+            times(&self.bars)?,
+            self.column("high")?,
+            self.column("low")?,
+        );
         // Bars are a minute apart, so each gets a minute's width.
         let half_bar = (x.pixel_of(Timestamp(MINUTE)) - x.pixel_of(Timestamp(0))) / 2.0;
         let shapes: Vec<HitShape> = times
@@ -149,7 +179,7 @@ impl Chart {
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
             return Ok(None);
         }
-        let times = self.times()?;
+        let times = times(&self.bars)?;
         let (Some(first), Some(last)) = (times.first(), times.last()) else {
             return Ok(None);
         };
@@ -166,14 +196,6 @@ impl Chart {
         Ok(Some((x, y)))
     }
 
-    /// The bars' times.
-    fn times(&self) -> Result<&[Timestamp], Failure> {
-        let Some(ColumnValues::Timestamp(times)) = self.bars.key().map(|key| &key.values) else {
-            return Err("the bars aren't keyed by time".into());
-        };
-        Ok(times)
-    }
-
     /// The name of the chart and the last close, in the top margin above the first bar.
     fn title(&self) -> Result<Command, Failure> {
         let close = self.column("close")?.last().ok_or("no bars")?;
@@ -187,11 +209,51 @@ impl Chart {
 
     /// The bars' `f64` column called `name`.
     fn column(&self, name: &str) -> Result<&[f64], Failure> {
-        let Some(ColumnValues::F64(values)) = self.bars.column(name).map(|column| &column.values)
-        else {
-            return Err(format!("the bars have no {name} column").into());
-        };
-        Ok(values)
+        column(&self.bars, name)
+    }
+}
+
+/// A trendline as a workspace would have saved it: from the close of the 20th bar to the close
+/// of the 200th.
+fn saved_trendline(bars: &Dataset) -> Result<Drawing, Failure> {
+    let (times, closes) = (times(bars)?, column(bars, "close")?);
+    let point = |row: usize| -> Result<ChartPoint, Failure> {
+        Ok(ChartPoint {
+            time: *times.get(row).ok_or("too few bars")?,
+            value: *closes.get(row).ok_or("too few bars")?,
+        })
+    };
+    let state = TrendlineState {
+        start: point(19)?,
+        end: point(199)?,
+    };
+    Ok(Drawing {
+        tool: Trendline::KIND.to_owned(),
+        state: state.encode(),
+    })
+}
+
+/// The times of `bars`.
+fn times(bars: &Dataset) -> Result<&[Timestamp], Failure> {
+    let Some(ColumnValues::Timestamp(times)) = bars.key().map(|key| &key.values) else {
+        return Err("the bars aren't keyed by time".into());
+    };
+    Ok(times)
+}
+
+/// The `f64` column of `bars` called `name`.
+fn column<'a>(bars: &'a Dataset, name: &str) -> Result<&'a [f64], Failure> {
+    let Some(ColumnValues::F64(values)) = bars.column(name).map(|column| &column.values) else {
+        return Err(format!("the bars have no {name} column").into());
+    };
+    Ok(values)
+}
+
+/// The frame drawings are placed in, from the chart's scales.
+fn frame(x: TimeScale, y: LinearScale) -> Frame {
+    Frame {
+        time: x,
+        value: YScale::Linear(y),
     }
 }
 
@@ -209,6 +271,29 @@ fn pixel_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     }
 }
 
+/// The factory for undo and redo. The history starts after the nodes were added, so an undo
+/// only ever puts drawings back, and never builds a node.
+struct NoNodes;
+
+impl NodeFactory for NoNodes {
+    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+        Err(NodeError {
+            message: format!("the example doesn't build {} nodes again", description.kind),
+        })
+    }
+}
+
+/// What a key press asks of the chart, apart from what the editor does with it.
+#[derive(Clone, Copy)]
+enum ChartCommand {
+    /// Arm the trendline tool.
+    DrawTrendline,
+    /// Take back the latest edit.
+    Undo,
+    /// Make the latest undone edit again.
+    Redo,
+}
+
 /// A window and the renderer drawing into it.
 struct Shown {
     window: Arc<Window>,
@@ -218,6 +303,8 @@ struct Shown {
 
 struct App {
     chart: Chart,
+    editor: Editor,
+    trendline: Trendline,
     /// The window, once the platform lets the app open one.
     shown: Option<Shown>,
     /// What stopped the app. winit's handlers can't return errors, so the first one is kept
@@ -240,10 +327,65 @@ impl App {
 
     fn redraw(&mut self) -> Result<(), Failure> {
         if let Some(shown) = &mut self.shown {
-            let commands = self.chart.draw_list(shown.window.inner_size())?;
+            let tools: [&dyn Tool; 1] = [&self.trendline];
+            let size = shown.window.inner_size();
+            let commands = self.chart.draw_list(size, &self.editor, &tools)?;
             shown.renderer.draw(BACKGROUND, &commands)?;
         }
         Ok(())
+    }
+
+    /// Acts on an input event: a chart command, else the editor's, else the title's.
+    fn input(&mut self, input: &Input) -> Result<(), Failure> {
+        let Some(size) = self.shown.as_ref().map(|shown| shown.window.inner_size()) else {
+            return Ok(());
+        };
+        let used = match command(input) {
+            Some(command) => self.run(command)?,
+            None => self.edit(input, size)?,
+        };
+        if used {
+            if let Some(shown) = &self.shown {
+                shown.window.request_redraw();
+            }
+            return Ok(());
+        }
+        match input {
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Moved,
+                point,
+                ..
+            }) => self.pointer_moved(Some(*point)),
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Left,
+                ..
+            }) => self.pointer_moved(None),
+            Input::Pointer(_) | Input::Wheel(_) | Input::Key(_) | Input::Touch(_) => Ok(()),
+        }
+    }
+
+    /// Passes `input` to the editor, and says whether it used it.
+    fn edit(&mut self, input: &Input, size: PhysicalSize<u32>) -> Result<bool, Failure> {
+        let Some((x, y)) = self.chart.scales(size)? else {
+            return Ok(false);
+        };
+        let tools: [&dyn Tool; 1] = [&self.trendline];
+        let response = self
+            .editor
+            .handle(input, &mut self.chart.graph, &tools, &frame(x, y))?;
+        Ok(response == Response::Used)
+    }
+
+    /// Runs `command`, and says whether it changed anything.
+    fn run(&mut self, command: ChartCommand) -> Result<bool, Failure> {
+        Ok(match command {
+            ChartCommand::DrawTrendline => {
+                self.editor.arm(Trendline::KIND);
+                false
+            }
+            ChartCommand::Undo => self.chart.graph.undo(&mut NoNodes)?,
+            ChartCommand::Redo => self.chart.graph.redo(&mut NoNodes)?,
+        })
     }
 
     /// Shows the close of the bar under the pointer in the window's title, or the plain title
@@ -270,6 +412,29 @@ impl App {
     }
 }
 
+/// The chart command a key press asks for: `T` draws a trendline, Ctrl+Z undoes, and Ctrl+Y or
+/// Ctrl+Shift+Z redoes. Cmd works as Ctrl, for macOS.
+fn command(input: &Input) -> Option<ChartCommand> {
+    let Input::Key(KeyEvent {
+        key: Key::Character(text),
+        state: KeyState::Pressed,
+        modifiers,
+    }) = input
+    else {
+        return None;
+    };
+    if modifiers.alt {
+        return None;
+    }
+    let shortcut = modifiers.control || modifiers.meta;
+    match (text.to_lowercase().as_str(), shortcut, modifiers.shift) {
+        ("t", false, _) => Some(ChartCommand::DrawTrendline),
+        ("z", true, false) => Some(ChartCommand::Undo),
+        ("z", true, true) | ("y", true, _) => Some(ChartCommand::Redo),
+        _ => None,
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.shown.is_some() {
@@ -290,20 +455,8 @@ impl ApplicationHandler for App {
             .shown
             .as_mut()
             .and_then(|shown| shown.input.translate(&event));
-        let pointer = match input {
-            Some(Input::Pointer(PointerEvent {
-                action: PointerAction::Moved,
-                point,
-                ..
-            })) => Some(Some(point)),
-            Some(Input::Pointer(PointerEvent {
-                action: PointerAction::Left,
-                ..
-            })) => Some(None),
-            _ => None,
-        };
-        if let Some(point) = pointer
-            && let Err(failure) = self.pointer_moved(point)
+        if let Some(input) = input
+            && let Err(failure) = self.input(&input)
         {
             self.fail(event_loop, failure);
         }

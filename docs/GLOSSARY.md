@@ -29,6 +29,11 @@ to show the values and the host what may be done with them ([§5](DESIGN.md#5-da
 **Dataset**: a set of columns of equal length, optionally with a key column. Bars, ticks, orders
 and events are all datasets ([§5](DESIGN.md#5-data-model)).
 
+**Drawing**: something the user draws on a chart, such as a trendline: the kind of the tool that
+made it and the tool's state as MessagePack bytes. The graph keeps drawings, so their edits are
+host edits that undo takes back
+([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0038](adr/0038-drawings-and-tools.md)).
+
 **Fuel**: the instruction budget the runtime backend gives a plugin for each call. Every request
 gets the same fuel, so a plugin stops at the same point on every run of the same backend
 ([§4.4](DESIGN.md#44-plugin-host-achart-host)).
@@ -38,7 +43,8 @@ The host refuses a call that needs anything else with a denied error
 ([§8](DESIGN.md#8-permissions-d9)).
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
-putting a node back), restart, connect, disconnect or wake. The journal records them, and undo
+putting a node back), restart, connect, disconnect or wake, or an add, change or remove of a
+drawing. The journal records them, and undo
 takes them back
 ([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
 
@@ -111,6 +117,10 @@ order ([§6.3](DESIGN.md#63-update-protocol-d7)).
 **Tags**: strings on a port that the core gives no meaning. An input that lists a tag accepts only
 an output that has it, which is how a broker's orders input refuses anything but orders
 ([§6.2](DESIGN.md#62-graph), [ADR 0031](adr/0031-order-ports-and-arming.md)).
+
+**Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps
+no state: the host's editor runs the gestures and asks the tool to create, drag and draw a
+drawing's state ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md)).
 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record

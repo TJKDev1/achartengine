@@ -21,6 +21,9 @@ declare -A allowed=(
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
+  # Drawing tools and the editor that drives them (ADR 0038): drawings live in the graph, and
+  # tools draw with draw commands and hit-test with the view.
+  [achart-tools]="achart-core achart-draw achart-view"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
   # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
@@ -60,6 +63,7 @@ declare -A forbidden=(
   [achart-draw]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-tools]="$engine_forbidden"
   [achart-market-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"

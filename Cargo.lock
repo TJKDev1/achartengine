@@ -28,6 +28,7 @@ dependencies = [
  "achart-market-series",
  "achart-series",
  "achart-sources",
+ "achart-tools",
  "achart-transforms",
  "achart-view",
  "harfrust",
@@ -176,6 +177,16 @@ dependencies = [
  "achart-host-wasmtime",
  "achart-sdk",
  "achart-sources",
+]
+
+[[package]]
+name = "achart-tools"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-draw",
+ "achart-view",
+ "rmp",
 ]
 
 [[package]]
