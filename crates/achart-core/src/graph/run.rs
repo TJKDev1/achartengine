@@ -8,7 +8,7 @@ use core::mem;
 use super::wiring::{self, Edge};
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
-use crate::column::Timestamp;
+use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::journal::JournalStep;
 
@@ -29,6 +29,14 @@ pub(super) struct Inbox {
     /// The node gets a reset on every input instead of `changes`.
     /// [`Node::update`](super::Node::update) lists when.
     pub(super) needs_reset: bool,
+    /// A change in `changes` carries history, so the node's appends go on as revises
+    /// ([`Graph::publish_change`](super::Graph::publish_change)).
+    pub(super) inputs_carry_history: bool,
+    /// One flag per input port: a change in `next_step` on it carries history of its source's
+    /// own making, so it counts once delivered. History the source only took from its own
+    /// inputs doesn't count over a feedback edge
+    /// ([`Graph::publish_change`](super::Graph::publish_change), ADR 0044).
+    pub(super) next_step_history: Vec<bool>,
     /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
     /// node last updated.
     pub(super) load_older: Option<Timestamp>,
@@ -41,6 +49,8 @@ impl Inbox {
             next_step: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
+            inputs_carry_history: false,
+            next_step_history: vec![false; inputs],
             load_older: None,
         }
     }
@@ -52,6 +62,8 @@ impl Inbox {
             next_step: Vec::new(),
             woken: false,
             needs_reset: false,
+            inputs_carry_history: false,
+            next_step_history: Vec::new(),
             load_older: None,
         }
     }
@@ -69,10 +81,12 @@ impl Inbox {
         let taken = Taken {
             queued: self.changes.iter_mut().map(mem::take).collect(),
             starting_over: self.needs_reset,
+            from_history: self.needs_reset || self.inputs_carry_history,
             load_older: self.load_older.take(),
         };
         self.woken = false;
         self.needs_reset = false;
+        self.inputs_carry_history = false;
         taken
     }
 
@@ -95,6 +109,9 @@ impl Inbox {
         for (changes, next_step) in self.changes.iter_mut().zip(&mut self.next_step) {
             changes.append(next_step);
         }
+        for history in &mut self.next_step_history {
+            self.inputs_carry_history |= mem::take(history);
+        }
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -111,6 +128,7 @@ impl Inbox {
         }
         self.woken = false;
         self.needs_reset = true;
+        self.inputs_carry_history = false;
     }
 }
 
@@ -120,6 +138,8 @@ pub(super) struct Taken {
     pub(super) queued: Vec<Vec<Change>>,
     /// The node gets a reset on every input instead of `queued`.
     pub(super) starting_over: bool,
+    /// A queued change carries history, or the node is starting over.
+    pub(super) from_history: bool,
     /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for.
     pub(super) load_older: Option<Timestamp>,
 }
@@ -147,7 +167,7 @@ pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes, and `from_history` whether any input got a reset or a revise.
+    /// of its queued changes, and `from_history` whether one of them carries history.
     Ran {
         result: Result<Vec<Vec<Change>>, NodeError>,
         starting_over: bool,
@@ -199,16 +219,85 @@ pub(super) fn input_datasets<'a>(
         .collect()
 }
 
-/// Whether `sent`, node `node`'s changes on each input, may bring older data, so the rows the
-/// node returns may come from it ([`Graph::publish`](super::Graph::publish), ADR 0037).
-/// `datasets` are the inputs' datasets with `sent` applied.
+/// Whether `change`, which has been applied to make `output`, keeps the output's live rows,
+/// those from `first_live` on (ADR 0044). `first_live_key` is the key row `first_live` had
+/// before the change, or `None` if there was no such row.
 ///
-/// A reset or a revise does, with one exception over a feedback edge (ADR 0042): a revise of
-/// no rows at the end, which is how the graph sends on the new rows of a node that got a revise
-/// itself. A source in the loop that got one would send its new rows that way, so if they
-/// counted, every step after one would hold back the next, and a live strategy fed its broker's
-/// fills would never pass another order.
-pub(super) fn holds_history(
+/// An append or an update of the last row keeps them, and a reset doesn't. A revise keeps them
+/// if it rewrites no row before `first_live` and the row now at `first_live` isn't dated
+/// earlier than the one that was there. Older rows loaded in front of the live rows fail the
+/// date check. An output with no live rows, or no key, has no key to compare, so its revises
+/// never keep them; bar replay relies on this.
+pub(super) fn keeps_live_rows(
+    change: &Change,
+    output: &Dataset,
+    first_live: usize,
+    first_live_key: Option<Key>,
+) -> bool {
+    match change {
+        Change::Append(_) | Change::UpdateLast(_) => true,
+        Change::Reset(_) => false,
+        Change::Revise { rows, .. } => {
+            first_live <= rows.start
+                && first_live_key.is_some_and(|before| {
+                    key_at(output, first_live).is_some_and(|after| after.is_at_or_after(before))
+                })
+        }
+    }
+}
+
+/// A key value, of the key column's type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Key {
+    F64(f64),
+    I64(i64),
+    Timestamp(Timestamp),
+}
+
+impl Key {
+    /// Whether `self` sorts at or after `other`. Keys of different types never do.
+    pub(super) fn is_at_or_after(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::F64(a), Self::F64(b)) => a >= b,
+            (Self::I64(a), Self::I64(b)) => a >= b,
+            (Self::Timestamp(a), Self::Timestamp(b)) => a >= b,
+            (Self::F64(_) | Self::I64(_) | Self::Timestamp(_), _) => false,
+        }
+    }
+}
+
+/// Whether `change` is an append whose first row is dated at or before `history_end`, the last
+/// row that came as history on the node's inputs
+/// ([`Graph::history_end`](super::Graph::history_end)), so it carries history (ADR 0044). An
+/// output keyed by another type than its inputs, or with no key, has nothing to compare.
+pub(super) fn appends_history(change: &Change, history_end: Option<Key>) -> bool {
+    match change {
+        Change::Append(rows) => history_end
+            .zip(key_at(rows, 0))
+            .is_some_and(|(end, first)| end.is_at_or_after(first)),
+        Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => false,
+    }
+}
+
+/// The key of row `row` of `dataset`, or `None` if it has no key or no such row.
+pub(super) fn key_at(dataset: &Dataset, row: usize) -> Option<Key> {
+    match &dataset.key()?.values {
+        ColumnValues::F64(values) => values.get(row).copied().map(Key::F64),
+        ColumnValues::I64(values) => values.get(row).copied().map(Key::I64),
+        ColumnValues::Timestamp(values) => values.get(row).copied().map(Key::Timestamp),
+        // Keys are never of these types.
+        ColumnValues::Str(_) | ColumnValues::Bool(_) => None,
+    }
+}
+
+/// Whether the changes node `node` got over its feedback edges carry history, apart from what
+/// their source flagged ([`Inbox::next_step_history`]). `datasets` are the inputs'
+/// datasets with `sent`, the changes on each input, applied.
+///
+/// Any change fed back carries history unless it only adds rows at the end or updates the last
+/// row ([`only_new_rows`]): a reset, older rows loaded in front, a fill rewritten (ADR 0042).
+/// Changes over a forward edge are left to the flag their source set.
+pub(super) fn feedback_brings_history(
     ports: &[Ports],
     node: NodeId,
     datasets: &[&Dataset],
@@ -224,14 +313,7 @@ pub(super) fn holds_history(
             .flatten()
             .is_some_and(|source| source.edge == Edge::Feedback);
         let rows = datasets.get(port).map_or(0, |dataset| dataset.row_count());
-        if over_feedback {
-            !only_new_rows(changes, rows)
-        } else {
-            changes.iter().any(|change| match change {
-                Change::Reset(_) | Change::Revise { .. } => true,
-                Change::Append(_) | Change::UpdateLast(_) => false,
-            })
-        }
+        over_feedback && !only_new_rows(changes, rows)
     })
 }
 

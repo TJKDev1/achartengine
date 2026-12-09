@@ -10,8 +10,8 @@ use crate::link::Arming;
 ///
 /// Only an append's rows can be new orders. An update or a revise passes nothing, because it
 /// rewrites rows the gate has seen or carries history: the graph sends a node's appends on as a
-/// revise after an input's reset or revise, and bar replay sends the bars it reaches as one
-/// (ADR 0037).
+/// revise after a change on an input that may carry history, and bar replay sends the bars it
+/// reaches as one (ADR 0037, ADR 0044).
 ///
 /// Each order row passes once, when the gate first sees it, and only if the broker is armed
 /// then. A row the gate has seen never passes later: arming doesn't send the orders that came
