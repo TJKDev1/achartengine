@@ -1,3 +1,4 @@
+use alloc::format;
 use alloc::string::ToString;
 
 use super::{Version, VersionRange, check_range};
@@ -124,6 +125,28 @@ fn comparisons_compare_the_parts_they_give() {
     assert_range("<=1.2.3", &["1.2.3", "1.0.0"], &["1.2.4"]);
     assert_range("<=1.2", &["1.2.9", "1.1.0"], &["1.3.0"]);
     assert_range("<=1", &["1.9.9"], &["2.0.0"]);
+    // A full part carries into the one before it, and nothing is above the largest version.
+    let max = "18446744073709551615";
+    assert_range(&format!(">1.2.{max}"), &["1.3.0"], &[&format!("1.2.{max}")]);
+    assert_range(
+        &format!("<=1.2.{max}"),
+        &[&format!("1.2.{max}")],
+        &["1.3.0"],
+    );
+    assert_range(
+        &format!(">1.{max}.{max}"),
+        &["2.0.0"],
+        &[&format!("1.{max}.{max}")],
+    );
+    assert_range(&format!(">1.{max}"), &["2.0.0"], &[&format!("1.{max}.0")]);
+    assert_range(&format!("<=1.{max}"), &[&format!("1.{max}.9")], &["2.0.0"]);
+    assert_range(&format!(">{max}"), &[], &[&format!("{max}.1.0")]);
+    assert_range(
+        &format!(">{max}.{max}.{max}"),
+        &[],
+        &[&format!("{max}.{max}.{max}")],
+    );
+    assert_range(&format!("<={max}"), &[&format!("{max}.9.9")], &[]);
 }
 
 #[test]

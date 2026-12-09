@@ -620,6 +620,11 @@ fn a_provider_that_falls_behind_stops_serving() {
         Some(&failure(0, ErrorKind::TooLarge, fell_behind)),
         "the serve call's last result"
     );
+    assert_eq!(
+        call(&mut provider, &serve("greeting")),
+        HostResponse::Pending { id: 1 },
+        "once the node has its serve call's failure, it may serve again"
+    );
 }
 
 #[test]

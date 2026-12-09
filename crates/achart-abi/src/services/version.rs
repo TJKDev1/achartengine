@@ -202,10 +202,10 @@ impl Comparator {
             Op::Exact | Op::Wildcard => same_parts(self, version),
             Op::GreaterEq => version >= lowest,
             Op::Less => version < lowest,
-            // `>1.2` takes `1.3.0` and above, and `<=1.2` takes everything below it, so both
-            // compare only the parts they give.
-            Op::Greater => version > lowest && !same_parts(self, version),
-            Op::LessEq => version < lowest || same_parts(self, version),
+            // `>1.2` takes `1.3.0` and above, and `<=1.2` takes everything below it. Past the
+            // largest version there is nothing above.
+            Op::Greater => next_up(self).is_some_and(|next| version >= next),
+            Op::LessEq => next_up(self).is_none_or(|next| version < next),
             Op::Tilde => {
                 version >= lowest
                     && version.major == major
@@ -213,6 +213,31 @@ impl Comparator {
             }
             Op::Caret => version >= lowest && caret_keeps_promises(self, version),
         }
+    }
+}
+
+/// The lowest version above every one with the parts `comparator` gives: `1.3.0` for `1.2`,
+/// and `1.3.0` for `1.2.18446744073709551615` too, since a full part carries into the one before
+/// it. `None` when every part is full, as nothing is above that.
+fn next_up(comparator: Comparator) -> Option<Version> {
+    let Comparator {
+        major,
+        minor,
+        patch,
+        ..
+    } = comparator;
+    let next_major = || Some(Version::new(major.checked_add(1)?, 0, 0));
+    let next_minor = |minor: u64| match minor.checked_add(1) {
+        Some(minor) => Some(Version::new(major, minor, 0)),
+        None => next_major(),
+    };
+    match (minor, patch) {
+        (Some(minor), Some(patch)) => match patch.checked_add(1) {
+            Some(patch) => Some(Version::new(major, minor, patch)),
+            None => next_minor(minor),
+        },
+        (Some(minor), None) => next_minor(minor),
+        (None, Some(_) | None) => next_major(),
     }
 }
 

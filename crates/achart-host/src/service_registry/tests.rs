@@ -151,6 +151,19 @@ fn unmet_needs_list_every_plugin_by_id() {
             "`p.z` needs `calendar` ^2, but the installed plugins provide only 1.5.0 in `p.c`",
         ]
     );
+    registry.install("p.d", provides(&[("calendar", "1.6.0")]));
+    assert_eq!(
+        registry
+            .unmet_needs_of("p.z")
+            .last()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some(
+            "`p.z` needs `calendar` ^2, but the installed plugins provide only 1.5.0 in `p.c`, \
+             1.6.0 in `p.d`"
+        ),
+        "a comma between providers"
+    );
 }
 
 #[test]

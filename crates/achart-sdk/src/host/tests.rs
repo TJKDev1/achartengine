@@ -415,6 +415,7 @@ fn serving_reads_requests_until_a_failure() {
     };
     results::arrive(vec![ok(30, &request)]).unwrap();
     assert_eq!(greeting.next_request(), Some(Ok(request)));
+    assert!(!greeting.has_ended());
     results::arrive(vec![CallResult {
         id: 30,
         outcome: Err(failed("fell behind")),
@@ -437,6 +438,18 @@ fn a_request_that_doesnt_decode_is_malformed_and_ends_the_serving() {
     );
     assert!(greeting.has_ended());
     assert_eq!(greeting.next_request(), None);
+}
+
+#[test]
+fn a_dropped_serving_throws_its_requests_away() {
+    // Natively the host can't be told to forget the call, so its requests still come.
+    drop(serving(32));
+    let request = service::ServiceRequest {
+        id: 5,
+        request: b"visitor".to_vec(),
+    };
+    results::arrive(vec![ok(32, &request)]).unwrap();
+    assert_eq!(results::take_event(32), None, "thrown away as they arrive");
 }
 
 #[test]
