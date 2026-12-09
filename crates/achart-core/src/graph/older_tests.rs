@@ -18,6 +18,9 @@ use core::cell::RefCell;
 
 const NOW: Timestamp = Timestamp(100);
 
+/// What a [`Backfill`] saw from [`Context::load_older`] at each update.
+type Asked = Rc<RefCell<Vec<Option<Timestamp>>>>;
+
 /// A source with bars at times 1 to 10, whose close is ten times the time. It starts with the
 /// bars from 6 on, and sends older ones when asked, as a revise of rows `0..0`. It records what
 /// [`Context::load_older`] said at each update, and isn't journaled, so a replay runs it again.
@@ -52,14 +55,16 @@ impl Node for Backfill {
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         self.asked.borrow_mut().push(context.load_older());
         let first = self.first.unwrap_or(6);
+        // The feed has bars from time 1 on, and a request never drops bars already sent.
+        let older = context.load_older().map(|from| from.0.clamp(1, first));
         if context.starting_over() {
-            self.first = Some(first);
-            return Ok(vec![vec![Change::Reset(Self::bars(first, 11))]]);
+            let from = older.unwrap_or(first);
+            self.first = Some(from);
+            return Ok(vec![vec![Change::Reset(Self::bars(from, 11))]]);
         }
-        let Some(from) = context.load_older() else {
+        let Some(from) = older else {
             return Ok(vec![Vec::new()]);
         };
-        let from = from.0.clamp(1, first);
         self.first = Some(from);
         Ok(vec![vec![Change::Revise {
             rows: 0..0,
@@ -67,8 +72,6 @@ impl Node for Backfill {
         }]])
     }
 }
-
-type Asked = Rc<RefCell<Vec<Option<Timestamp>>>>;
 
 /// `Backfill → Scale(2)`, with its source sent. Returns the graph, the source, the scale and
 /// what the source is asked from then on.
@@ -133,6 +136,27 @@ fn a_source_asked_for_older_rows_prepends_them_downstream() {
 }
 
 #[test]
+fn a_source_starting_over_sees_the_request() {
+    let asked = Asked::default();
+    let mut graph = Graph::new();
+    let source = graph
+        .add_described(describe("backfill"), &mut factory(Rc::clone(&asked)))
+        .unwrap();
+    assert!(graph.load_older(source, Timestamp(3)));
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        *asked.borrow(),
+        [Some(Timestamp(3))],
+        "the new source saw the time"
+    );
+    assert_eq!(
+        times(&graph, source),
+        [3, 4, 5, 6, 7, 8, 9, 10],
+        "its reset starts there"
+    );
+}
+
+#[test]
 fn a_request_is_seen_once() {
     let (mut graph, source, _, asked) = backfill_and_scale();
     graph.load_older(source, Timestamp(3));
@@ -172,7 +196,7 @@ fn a_request_to_a_missing_node_is_refused_and_not_journaled() {
     assert_eq!(
         times(&graph, source),
         [6, 7, 8, 9, 10],
-        "the source wasn't asked"
+        "the source's rows are as before"
     );
 }
 
@@ -187,7 +211,7 @@ fn requests_are_journaled_and_replayed() {
         from: Timestamp(4),
     };
     assert_eq!(last.edits, core::slice::from_ref(&edit));
-    assert_eq!(edit.to_string(), "ask node 0 for its rows from 4");
+    assert_eq!(edit.to_string(), "ask node 0 for rows from time 4");
 
     let mut replayed = Graph::new();
     let mut nodes = factory(Asked::default());

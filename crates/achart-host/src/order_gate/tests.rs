@@ -200,7 +200,7 @@ fn older_orders_added_before_the_first_never_pass() {
         with: orders(&[1, 2]),
     };
     let passed = gate.pass(&[older], &arming).unwrap();
-    assert_eq!(passed, [], "history loaded for the chart (#123) isn't new");
+    assert_eq!(passed, [], "history loaded for the chart isn't new");
     let passed = gate.pass(&[Change::Append(orders(&[7]))], &arming).unwrap();
     assert_eq!(
         passed,

@@ -118,7 +118,7 @@ impl fmt::Display for HostEdit {
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
             Self::LoadOlder { node, from } => {
-                write!(f, "ask {node} for its rows from {}", from.0)
+                write!(f, "ask {node} for rows from time {}", from.0)
             }
         }
     }

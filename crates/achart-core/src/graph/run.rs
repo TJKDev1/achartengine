@@ -54,17 +54,26 @@ impl Inbox {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
     }
 
-    /// Empties the inbox for an update: the queued changes, whether the node starts over, and
-    /// the time [`Graph::load_older`](super::Graph::load_older) asked for.
+    /// Empties the inbox for an update.
     ///
     /// The changes are drained even when resets replace them, so stale changes can't reach a
     /// later update.
-    pub(super) fn take(&mut self) -> (Vec<Vec<Change>>, bool, Option<Timestamp>) {
-        let queued = self.changes.iter_mut().map(mem::take).collect();
-        let starting_over = self.needs_reset;
+    pub(super) fn take(&mut self) -> Taken {
+        let taken = Taken {
+            queued: self.changes.iter_mut().map(mem::take).collect(),
+            starting_over: self.needs_reset,
+            load_older: self.load_older.take(),
+        };
         self.woken = false;
         self.needs_reset = false;
-        (queued, starting_over, self.load_older.take())
+        taken
+    }
+
+    /// Wakes the node and asks it for rows back to `from`, or to an earlier time asked for
+    /// since it last updated.
+    pub(super) fn ask_older(&mut self, from: Timestamp) {
+        self.woken = true;
+        self.load_older = Some(self.load_older.map_or(from, |asked| asked.min(from)));
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -82,6 +91,16 @@ impl Inbox {
         self.woken = false;
         self.needs_reset = true;
     }
+}
+
+/// What [`Inbox::take`] empties out of an inbox for one update.
+pub(super) struct Taken {
+    /// The changes queued on each input port.
+    pub(super) queued: Vec<Vec<Change>>,
+    /// The node gets a reset on every input instead of `queued`.
+    pub(super) starting_over: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 /// How [`Graph::run_step`](super::Graph::run_step) gets a node's result.

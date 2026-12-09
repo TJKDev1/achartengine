@@ -195,7 +195,7 @@ fn a_revise_resends_every_bar_from_its_bucket_on() {
             }],
         ),
         (
-            "older bars added before the first (#123)",
+            "older bars added before the first",
             vec![Change::Revise {
                 rows: 0..0,
                 with: bars(&[

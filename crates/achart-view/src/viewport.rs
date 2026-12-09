@@ -186,16 +186,24 @@ impl Viewport {
     }
 
     /// The time to ask the source of `times` for older rows from, with
-    /// [`Graph::load_older`](achart_core::Graph::load_older), when the range starts before the
-    /// first row: the range's start. `None` when it doesn't, or when `times` is empty, since a
-    /// source with no rows hasn't sent its first ones yet.
+    /// [`Graph::load_older`](achart_core::Graph::load_older).
+    ///
+    /// It is the range's start, if that is before the first row, and `None` otherwise. It is
+    /// also `None` when `times` is empty, since a source with no rows hasn't sent its first ones
+    /// yet. `asked_at` is the time of the first row when the app last asked, or `None` if it
+    /// hasn't: while the first row is still that one, the source has either not answered yet or
+    /// has nothing older, so asking again on every frame would only add journaled requests.
     ///
     /// The range is in keys, so it stays where it is when the older rows arrive: the rows it
     /// shows keep their times, and only their numbers move up by the rows added before them.
     #[must_use]
-    pub fn older_rows_wanted(&self, times: &[Timestamp]) -> Option<Timestamp> {
+    pub fn older_rows_wanted(
+        &self,
+        times: &[Timestamp],
+        asked_at: Option<Timestamp>,
+    ) -> Option<Timestamp> {
         let &first = times.first()?;
-        (self.start < first).then_some(self.start)
+        (self.start < first && asked_at != Some(first)).then_some(self.start)
     }
 
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
@@ -528,16 +536,37 @@ mod tests {
             (
                 (5, 25),
                 &times[..],
+                None,
                 Some(Timestamp(5)),
                 "starts before the first row",
             ),
-            ((10, 25), &times[..], None, "starts on the first row"),
-            ((15, 25), &times[..], None, "starts after the first row"),
-            ((5, 25), &[][..], None, "no rows yet"),
+            ((10, 25), &times[..], None, None, "starts on the first row"),
+            (
+                (15, 25),
+                &times[..],
+                None,
+                None,
+                "starts after the first row",
+            ),
+            ((5, 25), &[][..], None, None, "no rows yet"),
+            (
+                (5, 25),
+                &times[..],
+                Some(Timestamp(10)),
+                None,
+                "already asked at this first row",
+            ),
+            (
+                (5, 25),
+                &times[..],
+                Some(Timestamp(20)),
+                Some(Timestamp(5)),
+                "asked at a later first row, and older rows came",
+            ),
         ];
-        for ((start, end), times, expected, case) in cases {
+        for ((start, end), times, asked_at, expected, case) in cases {
             assert_eq!(
-                viewport(start, end).older_rows_wanted(times),
+                viewport(start, end).older_rows_wanted(times, asked_at),
                 expected,
                 "{case}"
             );
@@ -545,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn older_rows_leave_the_view_where_it_was() {
+    fn older_rows_keep_the_view_on_the_same_times() {
         let view = viewport(5, 25);
         let before = [10, 20, 30].map(Timestamp);
         let after = [-10, 0, 10, 20, 30].map(Timestamp);
@@ -559,7 +588,7 @@ mod tests {
             "the same times show"
         );
         assert_eq!(
-            view.older_rows_wanted(&after),
+            view.older_rows_wanted(&after, Some(Timestamp(10))),
             None,
             "nothing more to ask for"
         );

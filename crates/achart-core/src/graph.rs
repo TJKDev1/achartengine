@@ -161,12 +161,14 @@ impl Context<'_> {
         self.read_licence
     }
 
-    /// The time the host wants rows back to, if it asked this node for rows before its first
-    /// one with [`Graph::load_older`] since the node last updated.
+    /// The time the host asked this node to load rows back to, if [`Graph::load_older`] was
+    /// called since the node last updated.
     ///
     /// A source that can load them sends the rows it has between this time and its first row as
     /// a [`Change::Revise`] of rows `0..0`, so the rows it sent before keep their place after
-    /// them. One that can't, or has nothing older, ignores it. `None` for a context built with
+    /// them. When the node is [starting over](Self::starting_over), it puts them at the start of
+    /// its reset instead, since this is the only time it sees the request. One that can't load
+    /// older rows, or has none, ignores the request. `None` for a context built with
     /// [`Context::new`].
     #[must_use]
     pub fn load_older(&self) -> Option<Timestamp> {
@@ -463,22 +465,20 @@ impl Graph {
         true
     }
 
-    /// Asks source `node` for its rows from `from` up to its first row, as when the user
-    /// scrolls a chart to the start of its data, and wakes it for the next
-    /// [`step`](Self::step). The node reads `from` from [`Context::load_older`] there.
+    /// Asks source `node` for its rows from `from` up to its current first row, and wakes it
+    /// for the next [`step`](Self::step). The host calls this when the user scrolls to the start
+    /// of a chart's data, and the node reads `from` from [`Context::load_older`].
     ///
     /// Two requests before the node updates count as one, for the earlier time. Returns `false`
     /// if there is no such node. Like a wake, the request is journaled, so a replay asks again,
-    /// and leaves nothing to undo.
+    /// and it leaves nothing to undo.
     pub fn load_older(&mut self, node: NodeId, from: Timestamp) -> bool {
         if !self.exists(node) {
             return false;
         }
-        let Some(inbox) = self.inboxes.get_mut(node.0) else {
-            return false;
-        };
-        inbox.woken = true;
-        inbox.load_older = Some(inbox.load_older.map_or(from, |asked| asked.min(from)));
+        if let Some(inbox) = self.inboxes.get_mut(node.0) {
+            inbox.ask_older(from);
+        }
         self.edits.push(HostEdit::LoadOlder { node, from });
         true
     }
@@ -1021,14 +1021,15 @@ impl Graph {
         ) else {
             return Update::Waiting;
         };
-        let (queued, starting_over, load_older) = inbox.take();
+        let taken = inbox.take();
+        let starting_over = taken.starting_over;
         let sent = if starting_over {
             datasets
                 .iter()
                 .map(|&dataset| vec![Change::Reset(dataset.clone())])
                 .collect()
         } else {
-            queued
+            taken.queued
         };
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
@@ -1051,7 +1052,7 @@ impl Graph {
             rng,
             starting_over,
             read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
-            load_older,
+            load_older: taken.load_older,
         };
         Update::Ran {
             result: node.update(&mut context, &inputs),

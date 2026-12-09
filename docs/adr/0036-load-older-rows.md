@@ -1,6 +1,6 @@
 # 0036: The host asks a source for older rows with a journaled edit
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: #123
 
@@ -31,14 +31,20 @@ keeps its place without being told: the rows it shows keep their times.
 
 ## Decision
 
-Option 1. It is one edit beside `wake`, works for native and plugin sources alike, and a replay
-repeats it like any other edit, so a source that isn't journaled loads the same rows again. A
-request leaves nothing to undo, like a wake.
+Option 1. It is one edit beside `wake`, and it works for native and plugin sources alike. A
+replay repeats it like any other edit, so a source that isn't journaled loads the same rows
+again. A request leaves nothing to undo, like a wake.
 
 The request is a time, because the viewport is a range of times: `Viewport::older_rows_wanted`
 gives its start when that is before the first row. The source decides how much to load from
 there. A request for more than the feed has is answered with what it has; a source that can't
-load older rows ignores it.
+load older rows ignores it. A source sees a request once, in its next update; if it is starting
+over then, it puts the older rows at the start of its reset.
+
+The app asks once per first row: `older_rows_wanted` takes the time of the first row when the
+app last asked, and gives `None` while the first row is still that one. Without this, a view
+left of a source with nothing older would add a journaled request every frame. The graph can't
+filter these itself, since it doesn't know whether a source answered.
 
 When sources run as plugins, the Update request gains an optional `load_older` time and the SDK
 passes it to the node's `Context`. Plugins export only `compute` and `sink` so far (§6.1), so
@@ -49,9 +55,6 @@ loaded rows in the plugin's storage (#191).
 
 The journal format gains a variant, so a journal with it can't be read by an engine older than
 this change.
-
-The app decides when to ask. It asks once the view reaches the first row, and should not ask
-again until the source's first row changes, or each frame adds a journaled request.
 
 Every node must handle a revise at row 0. The bundled ones do, with tests, but a node whose
 output is empty when the older rows arrive sends them on as an append, so an alert sink or an

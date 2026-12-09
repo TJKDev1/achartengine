@@ -353,7 +353,7 @@ fn only_appended_rows_fire_and_a_failed_post_is_logged() {
             rows: 0..3,
             with: rows(&[1], &[4.0]),
         }],
-        // Older rows loaded for the chart (#123).
+        // Older rows loaded for the chart.
         vec![Change::Revise {
             rows: 0..0,
             with: rows(&[0], &[5.0]),

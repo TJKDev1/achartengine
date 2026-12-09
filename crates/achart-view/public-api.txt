@@ -826,7 +826,7 @@ pub achart_view::Viewport::y: achart_view::YRange
 impl achart_view::Viewport
 pub const fn achart_view::Viewport::end(&self) -> achart_core::column::Timestamp
 pub const fn achart_view::Viewport::new(achart_core::column::Timestamp, achart_core::column::Timestamp) -> core::result::Result<Self, achart_view::ViewportError>
-pub fn achart_view::Viewport::older_rows_wanted(&self, &[achart_core::column::Timestamp]) -> core::option::Option<achart_core::column::Timestamp>
+pub fn achart_view::Viewport::older_rows_wanted(&self, &[achart_core::column::Timestamp], core::option::Option<achart_core::column::Timestamp>) -> core::option::Option<achart_core::column::Timestamp>
 pub fn achart_view::Viewport::pan(&mut self, i64)
 pub fn achart_view::Viewport::pan_sessions(&mut self, i64, &achart_view::Sessions)
 pub fn achart_view::Viewport::session_scale<'a>(&self, &'a achart_view::Sessions, achart_view::Span) -> core::result::Result<achart_view::SessionScale<'a>, achart_view::ScaleError>
