@@ -24,9 +24,9 @@ pub(super) struct Inbox {
     /// The node gets a reset on every input instead of `changes`.
     /// [`Node::update`](super::Node::update) lists when.
     pub(super) needs_reset: bool,
-    /// A change in `changes` may carry history, so the node's appends go on as revises
-    /// ([`Graph::publish`](super::Graph::publish)).
-    pub(super) history: bool,
+    /// A change in `changes` carries history, so the node's appends go on as revises
+    /// ([`Graph::publish_change`](super::Graph::publish_change)).
+    pub(super) inputs_carry_history: bool,
     /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
     /// node last updated.
     pub(super) load_older: Option<Timestamp>,
@@ -38,7 +38,7 @@ impl Inbox {
             changes: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
-            history: false,
+            inputs_carry_history: false,
             load_older: None,
         }
     }
@@ -49,7 +49,7 @@ impl Inbox {
             changes: Vec::new(),
             woken: false,
             needs_reset: false,
-            history: false,
+            inputs_carry_history: false,
             load_older: None,
         }
     }
@@ -67,12 +67,12 @@ impl Inbox {
         let taken = Taken {
             queued: self.changes.iter_mut().map(mem::take).collect(),
             starting_over: self.needs_reset,
-            from_history: self.needs_reset || self.history,
+            from_history: self.needs_reset || self.inputs_carry_history,
             load_older: self.load_older.take(),
         };
         self.woken = false;
         self.needs_reset = false;
-        self.history = false;
+        self.inputs_carry_history = false;
         taken
     }
 
@@ -97,7 +97,7 @@ impl Inbox {
         }
         self.woken = false;
         self.needs_reset = true;
-        self.history = false;
+        self.inputs_carry_history = false;
     }
 }
 
@@ -107,7 +107,7 @@ pub(super) struct Taken {
     pub(super) queued: Vec<Vec<Change>>,
     /// The node gets a reset on every input instead of `queued`.
     pub(super) starting_over: bool,
-    /// The queued changes may carry history, or the node is starting over.
+    /// A queued change carries history, or the node is starting over.
     pub(super) from_history: bool,
     /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for.
     pub(super) load_older: Option<Timestamp>,
@@ -136,7 +136,7 @@ pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes, and `from_history` whether they may carry history.
+    /// of its queued changes, and `from_history` whether one of them carries history.
     Ran {
         result: Result<Vec<Vec<Change>>, NodeError>,
         starting_over: bool,
@@ -177,16 +177,15 @@ pub(super) fn input_datasets<'a>(
         .collect()
 }
 
-/// Whether `change`, which has been applied to make `output`, keeps the run of live rows at the
-/// end of the output, the rows from `first_live` on (ADR 0044). `first_live_key` is the key of
-/// row `first_live` before the change, or `None` if there was no such row.
+/// Whether `change`, which has been applied to make `output`, keeps the output's live rows,
+/// those from `first_live` on (ADR 0044). `first_live_key` is the key row `first_live` had
+/// before the change, or `None` if there was no such row.
 ///
-/// An append or an update of the last row keeps it, a reset doesn't, and a revise keeps it only
-/// if it rewrites no row before `first_live` and leaves no row there dated earlier than the one
-/// that was: history loaded in front of the live rows is dated earlier, and a revise that
-/// inserts rows at the end of an output with no live rows, as bar replay does, has no key to
-/// compare with. The caller treats every change of a step whose inputs carried history as
-/// history, whatever this says.
+/// An append or an update of the last row keeps them, and a reset doesn't. A revise keeps them
+/// if it rewrites no row before `first_live` and the row now at `first_live` isn't dated
+/// earlier than the one that was there. Older rows loaded in front of the live rows fail the
+/// date check. An output with no live rows, or no key, has no key to compare, so its revises
+/// never keep them; bar replay relies on this.
 pub(super) fn keeps_live_rows(
     change: &Change,
     output: &Dataset,
@@ -199,7 +198,7 @@ pub(super) fn keeps_live_rows(
         Change::Revise { rows, .. } => {
             first_live <= rows.start
                 && first_live_key.is_some_and(|before| {
-                    key_at(output, first_live).is_some_and(|after| after.not_before(before))
+                    key_at(output, first_live).is_some_and(|after| after.is_at_or_after(before))
                 })
         }
     }
@@ -215,7 +214,7 @@ pub(super) enum Key {
 
 impl Key {
     /// Whether `self` sorts at or after `other`. Keys of different types never do.
-    pub(super) fn not_before(self, other: Self) -> bool {
+    pub(super) fn is_at_or_after(self, other: Self) -> bool {
         match (self, other) {
             (Self::F64(a), Self::F64(b)) => a >= b,
             (Self::I64(a), Self::I64(b)) => a >= b,
