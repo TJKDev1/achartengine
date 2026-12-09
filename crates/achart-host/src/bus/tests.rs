@@ -184,3 +184,23 @@ fn a_mailbox_drops_only_as_many_old_messages_as_it_must() {
     assert_eq!(mailbox.bytes, MAX_QUEUED_BUS_BYTES);
     assert_eq!(mailbox.dropped, 1);
 }
+
+#[test]
+fn a_new_server_clears_out_those_that_stopped_serving() {
+    let bus = Bus::new();
+    let link = crate::NodeLink::default();
+    let inbox = link.inbox();
+    let servers = || bus.0.borrow().servers.len();
+    // A plugin that serves and forgets in a loop, within one step.
+    for id in 0..3 {
+        inbox.open_stream(id);
+        bus.add_server("p", "s", inbox, id);
+        inbox.end_serve(id);
+    }
+    assert_eq!(servers(), 1, "only the last, which also stopped");
+    inbox.open_stream(3);
+    bus.add_server("p", "s", inbox, 3);
+    assert_eq!(servers(), 1, "the one serving now");
+    bus.deliver();
+    assert_eq!(servers(), 1, "a delivery keeps it");
+}

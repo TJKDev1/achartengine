@@ -1,16 +1,18 @@
 //! What a plugin's [`HostServices`](crate::HostServices) and its node share.
 
 use achart_abi::manifest::Orders;
-use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
+use achart_abi::{CallResult, CallValue, ErrorKind, HostError, ServiceRequest, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
+use alloc::format;
 use alloc::rc::{Rc, Weak};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+use core::mem;
 
-use crate::Meter;
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
+use crate::{MAX_UNANSWERED_REQUESTS, Meter};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -132,6 +134,12 @@ impl NodeLink {
     pub(crate) fn journaled(&self) -> bool {
         self.journaled
     }
+
+    /// Makes the node journaled. Only for the services, before they hand out the link: a
+    /// clone keeps what this link said when it was made.
+    pub(crate) fn make_journaled(&mut self) {
+        self.journaled = true;
+    }
 }
 
 /// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::arm_state`].
@@ -206,8 +214,62 @@ struct Results {
     /// read them there.
     hidden: BTreeMap<u64, Vec<String>>,
     /// The licence of the messages the bus delivered to the node, which the graph's record of
-    /// what it has read can't see (ADR 0029).
+    /// what it has read can't see (ADR 0029), and of the requests and answers it got from
+    /// services (ADR 0046).
     received: Licence,
+    /// The requests to the node's services that it hasn't answered, by the id it got each with.
+    unanswered: BTreeMap<u64, Unanswered>,
+    /// The id of the next request to the node's services.
+    next_request: u64,
+}
+
+/// A request to a service the node serves, which it hasn't answered.
+#[derive(Debug)]
+struct Unanswered {
+    /// Who sent it.
+    caller: Caller,
+    /// The id of the serve call it came through.
+    serve: u64,
+}
+
+/// A plugin's call to a service, which the answer goes back to (ADR 0046).
+#[derive(Clone, Debug)]
+pub(crate) struct Caller {
+    /// The calling node's inbox, which is gone once the node is.
+    pub(crate) inbox: WeakInbox,
+    /// The id of its call.
+    pub(crate) id: u64,
+}
+
+impl Caller {
+    /// Gives the caller `answer`, which carries `licence`, or why there is none. Does nothing if
+    /// the caller is gone or forgot the call.
+    pub(crate) fn answer(&self, answer: Result<&[u8], HostError>, licence: Licence) {
+        if let Some(inbox) = self.inbox.upgrade() {
+            inbox.push_answer(self.id, answer, licence);
+        }
+    }
+
+    /// Tells the caller its call failed with `kind` and `message`.
+    pub(crate) fn fail(&self, kind: ErrorKind, message: &str) {
+        let error = HostError {
+            kind,
+            message: message.into(),
+        };
+        self.answer(Err(error), Licence::default());
+    }
+}
+
+impl Drop for Results {
+    /// Fails the requests the node never answered, so their callers don't wait for ever.
+    fn drop(&mut self) {
+        for Unanswered { caller, .. } in mem::take(&mut self.unanswered).into_values() {
+            caller.fail(
+                ErrorKind::Failed,
+                "the plugin providing the service was removed before it answered",
+            );
+        }
+    }
 }
 
 /// A connection's stream of events.
@@ -375,7 +437,119 @@ impl Inbox {
         if failed { Err(StreamEnded) } else { Ok(()) }
     }
 
-    /// The licence of every message the node has received on the bus. It only gets stricter,
+    /// Queues `request`, from `caller` to the service the node serves with serve call `serve`,
+    /// and adds its `licence` to what the node has received. Requests count against the same
+    /// limits as a subscription's messages, and a request past them fails the serve call.
+    ///
+    /// # Errors
+    ///
+    /// Why the request can't reach the node, which the caller's call then fails with: the serve
+    /// call has ended or failed now (Failed or Too large), or the node already holds
+    /// [`MAX_UNANSWERED_REQUESTS`] requests it hasn't answered (Too large).
+    pub(crate) fn push_request(
+        &self,
+        serve: u64,
+        request: &[u8],
+        licence: Licence,
+        caller: Caller,
+    ) -> Result<(), HostError> {
+        let mut results = self.0.borrow_mut();
+        if results.unanswered.len() >= MAX_UNANSWERED_REQUESTS {
+            return Err(HostError {
+                kind: ErrorKind::TooLarge,
+                message: format!(
+                    "the provider holds {MAX_UNANSWERED_REQUESTS} requests it hasn't answered"
+                ),
+            });
+        }
+        let id = results.next_request;
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&serve)
+            .filter(|stream| !stream.ended)
+            .ok_or_else(|| HostError {
+                kind: ErrorKind::Failed,
+                message: "the provider stopped serving the service".into(),
+            })?;
+        let outcome = count_unread(stream, budget, request.len()).and_then(|()| {
+            let value = ServiceRequest {
+                id,
+                request: request.to_vec(),
+            };
+            value.encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the request is longer than 4 GiB".into(),
+            })
+        });
+        let refusal = outcome.as_ref().err().cloned();
+        // The failure is the last result the serve call gets.
+        stream.ended = refusal.is_some();
+        results.arrived.push_back(CallResult { id: serve, outcome });
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
+        results.received = results.received.and(licence);
+        results.next_request += 1;
+        results.unanswered.insert(id, Unanswered { caller, serve });
+        Ok(())
+    }
+
+    /// The caller of request `id`, if the node hasn't answered it.
+    pub(crate) fn caller(&self, id: u64) -> Option<Caller> {
+        let results = self.0.borrow();
+        results
+            .unanswered
+            .get(&id)
+            .map(|unanswered| unanswered.caller.clone())
+    }
+
+    /// Notes that the node answered request `id`.
+    pub(crate) fn answered(&self, id: u64) {
+        self.0.borrow_mut().unanswered.remove(&id);
+    }
+
+    /// Ends serve call `serve`'s stream, and fails the requests that came through it that the
+    /// node hasn't answered, read or not.
+    pub(crate) fn end_serve(&self, serve: u64) {
+        self.end_stream(serve);
+        let mut results = self.0.borrow_mut();
+        let (ended, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = mem::take(&mut results.unanswered)
+            .into_iter()
+            .partition(|(_, unanswered)| unanswered.serve == serve);
+        results.unanswered = kept;
+        // Not while the inbox is borrowed: a caller can't be this node, but the answer goes
+        // through another inbox all the same.
+        drop(results);
+        for Unanswered { caller, .. } in ended.into_values() {
+            caller.fail(
+                ErrorKind::Failed,
+                "the provider stopped serving the service before it answered",
+            );
+        }
+    }
+
+    /// Queues `answer` for call `id` unless the plugin forgot it, and adds `licence` to what
+    /// the node has received if it gets the answer.
+    fn push_answer(&self, id: u64, answer: Result<&[u8], HostError>, licence: Licence) {
+        let mut results = self.0.borrow_mut();
+        if results.unfinished.remove(&id) == Some(false) {
+            return;
+        }
+        let outcome = answer.and_then(|bytes| {
+            bytes.to_vec().encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the answer is longer than 4 GiB".into(),
+            })
+        });
+        if outcome.is_ok() {
+            results.received = results.received.and(licence);
+        }
+        results.arrived.push_back(CallResult { id, outcome });
+    }
+
+    /// The licence of every message the node has received on the bus, and of every request and
+    /// answer it got from services. It only gets stricter,
     /// so only a new plugin instance, from replacing or restarting the node, clears it.
     pub(crate) fn received_licence(&self) -> Licence {
         self.0.borrow().received
@@ -399,6 +573,15 @@ impl Inbox {
                 ..
             }) => StreamState::Open,
         }
+    }
+
+    /// Whether serve call `id` takes requests: its stream is there and hasn't ended.
+    pub(crate) fn is_serving(&self, id: u64) -> bool {
+        self.0
+            .borrow()
+            .streams
+            .get(&id)
+            .is_some_and(|stream| !stream.ended)
     }
 
     /// Whether the inbox still holds anything of connection `id`: an open stream, or events

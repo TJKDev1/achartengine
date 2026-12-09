@@ -8,7 +8,8 @@
 //! |-------|---------|
 //! | [`ALERT`] | [`Alert`]: `[time, text: str]` |
 //!
-//! Versioned contracts for topics, and topics that plugins define, come with #98.
+//! Topics have no versions: a plugin that needs a message in a layout it can rely on calls a
+//! service, whose contract has one (ADR 0046).
 
 use alloc::string::String;
 use alloc::vec::Vec;

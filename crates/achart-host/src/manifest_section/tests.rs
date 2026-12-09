@@ -1,11 +1,12 @@
 use achart_abi::manifest::{Role, StaticManifest};
+use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
 use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
-use achart_abi::{Manifest, SettingsSchema};
+use achart_abi::{Manifest, Services, SettingsSchema};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{HEADER, read_manifest, read_settings_schema, read_u32};
+use super::{HEADER, read_manifest, read_services, read_settings_schema, read_u32};
 use crate::PluginError;
 
 const SMA: StaticManifest = StaticManifest {
@@ -183,8 +184,16 @@ fn a_module_has_at_most_one_schema() {
         schema.clone(),
         schema,
     ]);
-    assert!(invalid_schema(&wasm).contains("two achart.settings"));
+    assert_eq!(
+        invalid_schema(&wasm),
+        "the module has two achart.settings sections"
+    );
     assert!(read_manifest(&wasm).is_ok(), "the manifest reads as before");
+    assert_eq!(
+        read_services(&wasm),
+        Ok(Services::default()),
+        "and so do the services"
+    );
 }
 
 #[test]
@@ -201,5 +210,90 @@ fn a_schema_that_doesnt_decode_says_why() {
         SettingsSchema::decode(&[0x90]),
         Ok(SettingsSchema::default()),
         "while an empty one is fine"
+    );
+}
+
+const GREETER: StaticServices = StaticServices {
+    provides: &[StaticProvided {
+        name: "greeting",
+        version: "1.2.0",
+    }],
+    needs: &[StaticNeeded {
+        name: "names",
+        range: "^0.3",
+    }],
+};
+
+fn greeter_bytes() -> Vec<u8> {
+    GREETER
+        .encode::<{ GREETER.encoded_len() }>()
+        .unwrap()
+        .to_vec()
+}
+
+fn invalid_services(wasm: &[u8]) -> String {
+    match read_services(wasm) {
+        Err(PluginError::InvalidModule(message)) => message,
+        other => panic!("expected an invalid module, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_services_are_read_beside_the_manifest_and_schema() {
+    let wasm = module(&[
+        custom("achart.services", &greeter_bytes()),
+        custom("achart.settings", &period_bytes()),
+        custom("achart.manifest", &sma_bytes()),
+    ]);
+    assert_eq!(read_services(&wasm), Ok(GREETER.to_services().unwrap()));
+    assert_eq!(read_settings_schema(&wasm), Ok(Some(PERIOD.to_schema())));
+    assert!(read_manifest(&wasm).is_ok());
+}
+
+#[test]
+fn a_plugin_without_services_provides_and_needs_nothing() {
+    let wasm = module(&[custom("achart.manifest", &sma_bytes())]);
+    assert_eq!(read_services(&wasm), Ok(Services::default()));
+}
+
+#[test]
+fn services_need_a_manifest_the_host_reads() {
+    let services = custom("achart.services", &greeter_bytes());
+    let message = invalid_services(&module(core::slice::from_ref(&services)));
+    assert!(message.contains("no achart.manifest"), "{message}");
+    let old = custom("achart.manifest", &[0x95, 2]);
+    let message = invalid_services(&module(&[old, services]));
+    assert!(message.contains("ABI version 2"), "{message}");
+}
+
+#[test]
+fn a_module_has_at_most_one_services_section() {
+    let services = custom("achart.services", &greeter_bytes());
+    let wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        services.clone(),
+        services,
+    ]);
+    assert_eq!(
+        invalid_services(&wasm),
+        "the module has two achart.services sections"
+    );
+    assert!(read_manifest(&wasm).is_ok(), "the manifest reads as before");
+    assert_eq!(
+        read_settings_schema(&wasm),
+        Ok(None),
+        "and so does the schema"
+    );
+}
+
+#[test]
+fn services_that_dont_decode_say_why() {
+    let wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.services", &[0x91, 0x90]),
+    ]);
+    assert_eq!(
+        invalid_services(&wasm),
+        "invalid services: expected services: an array of 2 at byte 0"
     );
 }

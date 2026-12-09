@@ -145,6 +145,7 @@ and the plugin tests call it after each step.
 ## Open questions
 
 - **Request and response.** Options: a request call whose reply arrives as its result; or a
-  pair of topics per service. Proposed: the first, with #98.
+  pair of topics per service. Proposed: the first, with #98. Settled so by
+  [ADR 0046](0046-service-contracts.md).
 - **Topics the engine defines.** `alert` is the only one. Commands, keybindings, selection and
   crosshair sync come with the frontend's input (#113) and #98.

@@ -84,6 +84,28 @@ pub fn achart_sdk::host::net::event_stream_with_secrets(&str, &[(&str, &str)], &
 pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request_with_secrets(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::service
+pub use achart_sdk::host::service::ServiceRequest
+pub struct achart_sdk::host::service::Serving
+impl achart_sdk::host::service::Serving
+pub fn achart_sdk::host::service::Serving::has_ended(&self) -> bool
+pub fn achart_sdk::host::service::Serving::next_request(&mut self) -> core::option::Option<core::result::Result<achart_abi::host_call::service::ServiceRequest, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::service::Serving
+pub fn achart_sdk::host::service::Serving::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::service::Serving
+pub fn achart_sdk::host::service::Serving::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::service::Serving
+impl core::marker::Freeze for achart_sdk::host::service::Serving
+impl core::marker::Move for achart_sdk::host::service::Serving
+impl core::marker::Send for achart_sdk::host::service::Serving
+impl core::marker::Sync for achart_sdk::host::service::Serving
+impl core::marker::Unpin for achart_sdk::host::service::Serving
+impl core::marker::UnsafeUnpin for achart_sdk::host::service::Serving
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::service::Serving
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::service::Serving
+pub fn achart_sdk::host::service::call(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<u8>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::service::respond(u64, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::service::serve(&str) -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
 pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>
@@ -107,6 +129,10 @@ impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Token<T> w
 impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::UnwindSafe
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub fn achart_sdk::host::orders() -> core::option::Option<achart_abi::manifest::Orders>
+pub mod achart_sdk::services
+pub use achart_sdk::services::Needed
+pub use achart_sdk::services::Provided
+pub use achart_sdk::services::Services
 pub mod achart_sdk::settings_schema
 pub use achart_sdk::settings_schema::Choice
 pub use achart_sdk::settings_schema::Field
