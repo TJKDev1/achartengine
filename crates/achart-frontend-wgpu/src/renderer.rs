@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt as _;
 
 use crate::RendererError;
 use crate::mesh;
-use crate::text::{ATLAS_SIZE, Text};
+use crate::text::{Text, largest_size};
 
 /// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
 const LABEL: &str = "achart-frontend-wgpu";
@@ -58,8 +58,10 @@ pub struct WindowRenderer {
     pipeline: wgpu::RenderPipeline,
     /// Lays out text, and holds the glyph atlas the GPU's copy is made from.
     text: Text,
-    /// The GPU's copy of the glyph atlas.
+    /// The GPU's copy of the glyph atlas, made again when the atlas grows.
     atlas_texture: wgpu::Texture,
+    /// The layout of `bind_group`, for binding a new atlas texture.
+    bind_group_layout: wgpu::BindGroupLayout,
     /// Binds the atlas and its sampler for the pipeline.
     bind_group: wgpu::BindGroup,
 }
@@ -105,11 +107,12 @@ impl WindowRenderer {
             .get_default_config(&adapter, width, height)
             .ok_or(RendererError::UnsupportedSurface)?;
         let view_format = plain_format(&mut config, &surface.get_capabilities(&adapter).formats);
-        let text = Text::new().ok_or(RendererError::FontUnreadable)?;
-        let atlas_texture = create_atlas(&device);
-        let layout = create_bind_group_layout(&device);
-        let bind_group = create_bind_group(&device, &layout, &atlas_texture);
-        let pipeline = create_pipeline(&device, &layout, view_format);
+        let max_atlas_size = largest_size(device.limits().max_texture_dimension_2d);
+        let text = Text::new(max_atlas_size).ok_or(RendererError::FontUnreadable)?;
+        let atlas_texture = create_atlas(&device, text.atlas().size());
+        let bind_group_layout = create_bind_group_layout(&device);
+        let bind_group = create_bind_group(&device, &bind_group_layout, &atlas_texture);
+        let pipeline = create_pipeline(&device, &bind_group_layout, view_format);
         let renderer = Self {
             surface,
             device,
@@ -119,6 +122,7 @@ impl WindowRenderer {
             pipeline,
             text,
             atlas_texture,
+            bind_group_layout,
             bind_group,
         };
         renderer.configure();
@@ -166,30 +170,35 @@ impl WindowRenderer {
 
     /// The triangles for `commands` on the window, in `theme`.
     ///
-    /// When the atlas fills up during the frame, it's emptied and the frame laid out again, so
-    /// the glyphs this frame uses get the space and the ones from earlier frames go. A frame
-    /// whose own glyphs don't fit still draws, without the glyphs left over.
+    /// When the atlas fills up during the frame, it grows and the frame is laid out again. Once
+    /// the atlas can't grow, it's emptied first ([`Text::lay_out_frame`]). A frame whose own glyphs don't fit
+    /// still draws, without the glyphs left over.
     fn triangles(&mut self, commands: &[Command], theme: &Theme) -> Vec<mesh::Vertex> {
         let (width, height) = (pixels(self.config.width), pixels(self.config.height));
-        let vertices = mesh::triangles(commands, theme, width, height, &mut self.text);
-        if !self.text.take_overflowed() {
-            return vertices;
+        self.text
+            .lay_out_frame(|text| mesh::triangles(commands, theme, width, height, text))
+    }
+
+    /// Makes a new atlas texture and bind group when the atlas has grown to `size`. The grown
+    /// atlas marks all its rows changed, so the copy after this fills the new texture.
+    fn resize_atlas_texture(&mut self, size: u32) {
+        if size == self.atlas_texture.width() {
+            return;
         }
-        self.text.clear();
-        let vertices = mesh::triangles(commands, theme, width, height, &mut self.text);
-        // Glyphs that don't fit even now are left out of this frame. Taking the flag here keeps
-        // the next frame from emptying the atlas because of this one.
-        self.text.take_overflowed();
-        vertices
+        self.atlas_texture = create_atlas(&self.device, size);
+        self.bind_group =
+            create_bind_group(&self.device, &self.bind_group_layout, &self.atlas_texture);
     }
 
     /// Copies the rows of the atlas that changed since the last frame to the GPU.
     fn copy_atlas(&mut self) {
+        let size = self.text.atlas().size();
+        self.resize_atlas_texture(size);
         let atlas = self.text.atlas_mut();
         let Some(rows) = atlas.take_changed_rows() else {
             return;
         };
-        let row_bytes = ATLAS_SIZE as usize;
+        let row_bytes = size as usize;
         let bytes = (rows.start as usize * row_bytes)..(rows.end as usize * row_bytes);
         let Some(coverage) = atlas.coverage().get(bytes) else {
             return;
@@ -208,11 +217,11 @@ impl WindowRenderer {
             coverage,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(ATLAS_SIZE),
+                bytes_per_row: Some(size),
                 rows_per_image: None,
             },
             wgpu::Extent3d {
-                width: ATLAS_SIZE,
+                width: size,
                 height: rows.end - rows.start,
                 depth_or_array_layers: 1,
             },
@@ -324,13 +333,14 @@ fn plain_format(
     view_format
 }
 
-/// The texture the glyph atlas is copied into, one byte of coverage per texel.
-fn create_atlas(device: &wgpu::Device) -> wgpu::Texture {
+/// The texture the glyph atlas is copied into, `size` texels a side and one byte of coverage
+/// per texel.
+fn create_atlas(device: &wgpu::Device, size: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(LABEL),
         size: wgpu::Extent3d {
-            width: ATLAS_SIZE,
-            height: ATLAS_SIZE,
+            width: size,
+            height: size,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,

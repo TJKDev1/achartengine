@@ -12,7 +12,7 @@
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, Point, Rect, Stroke};
 
-use crate::text::{ATLAS_SIZE, AtlasRect, SOLID_TEXEL, Text};
+use crate::text::{AtlasRect, SOLID_TEXEL, Text};
 
 /// One corner of a triangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,14 +167,15 @@ impl Mesh<'_> {
 
     /// Adds the triangles whose corners are `corners`, three at a time, in one solid colour.
     fn push_solid(&mut self, corners: &[Point], color: Color) {
-        let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
+        let atlas_size = texels(self.text.atlas().size());
+        let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / atlas_size);
         let solid = Point::new(x, y);
         self.push_vertices(corners.iter().map(|&corner| (corner, solid)), color);
     }
 
     /// Adds two triangles filling `rect` with the glyph whose `mask` is in the atlas.
     fn push_glyph(&mut self, rect: Rect, mask: AtlasRect, color: Color) {
-        let atlas_size = texels(ATLAS_SIZE);
+        let atlas_size = texels(self.text.atlas().size());
         let in_atlas = Rect {
             x: texels(mask.x) / atlas_size,
             y: texels(mask.y) / atlas_size,
@@ -236,7 +237,7 @@ fn corners(rect: Rect) -> [Point; 4] {
 /// A position or size in the atlas, in texels, as an `f32`.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "the atlas is ATLAS_SIZE texels a side, far below 2^24, where f32 starts to round"
+    reason = "the atlas is at most MAX_ATLAS_SIZE texels a side, far below 2^24, where f32 starts to round"
 )]
 const fn texels(count: u32) -> f32 {
     count as f32
@@ -245,7 +246,7 @@ const fn texels(count: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
-    use crate::text::{ATLAS_SIZE, SOLID_TEXEL, Text};
+    use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
     use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
     use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 
@@ -261,7 +262,13 @@ mod tests {
     /// atlas.
     fn draw(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
         let theme = Theme::default();
-        triangles(commands, &theme, width, height, &mut Text::new().unwrap())
+        triangles(
+            commands,
+            &theme,
+            width,
+            height,
+            &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
+        )
     }
 
     fn text(content: &str, origin: Point) -> Command {
@@ -473,19 +480,32 @@ mod tests {
         reason = "texel positions are whole numbers over a power of two, exact in f32"
     )]
     fn solid_shapes_sample_the_solid_texel() {
-        let vertices = draw(
-            &[fill(Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 10.0,
-                height: 10.0,
-            })],
-            100.0,
-            100.0,
-        );
-        let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / texels(ATLAS_SIZE));
-        for vertex in vertices {
-            assert_eq!(vertex.uv, [x, y], "the centre of the solid texel");
+        let square = fill(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        let mut text_layout = Text::new(MAX_ATLAS_SIZE).unwrap();
+        // The second pass checks the UVs follow the atlas once it has grown.
+        for _ in 0..2 {
+            let size = texels(text_layout.atlas().size());
+            let vertices = triangles(
+                core::slice::from_ref(&square),
+                &Theme::default(),
+                100.0,
+                100.0,
+                &mut text_layout,
+            );
+            let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / size);
+            for vertex in vertices {
+                assert_eq!(
+                    vertex.uv,
+                    [x, y],
+                    "the centre of the solid texel in a {size} atlas"
+                );
+            }
+            assert!(text_layout.atlas_mut().grow());
         }
     }
 
@@ -495,12 +515,14 @@ mod tests {
         reason = "texel positions are whole numbers over a power of two, exact in f32"
     )]
     fn each_glyph_is_a_quad_showing_its_mask() {
-        let mut text_layout = Text::new().unwrap();
-        // A full row first, so the glyphs' masks start below the top of the atlas.
-        let wide = ATLAS_SIZE - 2;
-        text_layout
-            .atlas_mut()
-            .insert(wide, 3, &vec![0; (wide * 3) as usize]);
+        let mut text_layout = Text::new(MAX_ATLAS_SIZE).unwrap();
+        // The atlas has grown, so the UVs must be fractions of its new size. A full row comes
+        // first, so the glyphs' masks start below the top of the atlas.
+        let atlas = text_layout.atlas_mut();
+        atlas.grow();
+        let atlas_size = atlas.size();
+        let wide = atlas_size - 2;
+        atlas.insert(wide, 3, &vec![0; (wide * 3) as usize]);
         let origin = Point::new(8.0, 40.0);
         let glyphs = text_layout.layout(origin, "Hi", 12.0);
         let glyph = glyphs[1];
@@ -520,7 +542,7 @@ mod tests {
         );
         // The i, after the H at the start of the row.
         let top_left = vertices[6];
-        let size = texels(ATLAS_SIZE);
+        let size = texels(atlas_size);
         assert_eq!(
             top_left.uv,
             [texels(glyph.mask.x) / size, texels(glyph.mask.y) / size],
@@ -636,7 +658,13 @@ mod tests {
         ];
         let mut theme = Theme::new(Palette::Light);
         theme.overrides.lengths.insert(LengthToken::LineWidth, 8.0);
-        let vertices = triangles(&commands, &theme, 128.0, 128.0, &mut Text::new().unwrap());
+        let vertices = triangles(
+            &commands,
+            &theme,
+            128.0,
+            128.0,
+            &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
+        );
         let [up, down] = [ColorToken::Up, ColorToken::Down].map(|token| {
             let color = Palette::Light.color(token);
             [color.r, color.g, color.b, color.a]

@@ -206,6 +206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-workspace"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+ "achart-view",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

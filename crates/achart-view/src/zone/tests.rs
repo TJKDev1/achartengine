@@ -252,3 +252,43 @@ fn local_days_and_times() {
         );
     }
 }
+
+#[test]
+fn local_time_repeats_only_where_clocks_go_back() {
+    let back = zone(3600, &[(10_000, 0)]);
+    let forward = zone(0, &[(10_000, 3600)]);
+    // Clocks go back 160,000 s, from UTC+22:13:20 to UTC-22:13:20, so the two instants of a
+    // repeated time are as far apart as offsets under a day allow.
+    let far_back = zone(80_000, &[(200_000, -80_000)]);
+    let cases = [
+        // Local 10,000 to 13,600 s happen twice: from 6,400 to 10,000 s and from 10,000 to
+        // 13,600 s.
+        (&back, 6_399 * SECOND, false),
+        (&back, 6_400 * SECOND, true),
+        (&back, 10_000 * SECOND - 1, true),
+        (&back, 10_000 * SECOND, true),
+        (&back, 13_600 * SECOND - 1, true),
+        (&back, 13_600 * SECOND, false),
+        // Clocks skip local 10,000 to 13,600 s, so nothing repeats.
+        (&forward, 6_400 * SECOND, false),
+        (&forward, 10_000 * SECOND - 1, false),
+        (&forward, 10_000 * SECOND, false),
+        (&forward, 13_600 * SECOND, false),
+        // Local 120,000 to 280,000 s happen twice: from 40,000 to 200,000 s and from 200,000 to
+        // 360,000 s.
+        (&far_back, 40_000 * SECOND - 1, false),
+        (&far_back, 41_000 * SECOND, true),
+        (&far_back, 359_000 * SECOND, true),
+        (&far_back, 360_000 * SECOND, false),
+        (&ZoneOffsets::UTC, 0, false),
+        (&ZoneOffsets::UTC, i64::MIN, false),
+        (&ZoneOffsets::UTC, i64::MAX, false),
+    ];
+    for (zone, nanos, expected) in cases {
+        assert_eq!(
+            zone.local_time_repeats(Timestamp(nanos)),
+            expected,
+            "{nanos} ns in {zone:?}"
+        );
+    }
+}

@@ -137,6 +137,27 @@ impl ZoneOffsets {
             .map_or(self.initial_offset_seconds, |change| change.offset_seconds)
     }
 
+    /// Whether another instant has the same local time as `time` in this zone.
+    ///
+    /// That happens in the hour after clocks go back. The check is exact to the nanosecond:
+    /// when clocks go back an hour at 03:00, 02:00 and 02:59:59.999999999 repeat but 03:00
+    /// doesn't. A time in an hour that clocks skip repeats nothing.
+    #[must_use]
+    pub fn local_time_repeats(&self, time: Timestamp) -> bool {
+        let instant = i128::from(time.0);
+        let local = instant + offset_nanos(self.offset_seconds_at(time));
+        // Offsets are less than a day from zero, so an instant with the same local time is
+        // less than two days from `time`.
+        let two_days = 2 * NANOS_PER_DAY;
+        let min = Timestamp(time.0.saturating_sub(two_days));
+        let max = Timestamp(time.0.saturating_add(two_days));
+        self.stretches(min, max).iter().any(|stretch| {
+            let same_local = local - offset_nanos(stretch.offset_seconds);
+            let in_stretch = i128::from(stretch.first.0)..=i128::from(stretch.last.0);
+            same_local != instant && in_stretch.contains(&same_local)
+        })
+    }
+
     /// The parts of `min..=max` that each have one offset, in order. `min` must not be after
     /// `max`.
     pub(crate) fn stretches(&self, min: Timestamp, max: Timestamp) -> Vec<Stretch> {
