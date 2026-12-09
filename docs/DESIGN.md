@@ -59,7 +59,8 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 ### 4.1 Engine core (`achart-core`) and view (`achart-view`)
 - The core holds the column store, the dataflow graph, the scheduler, the logical clock and the calendar arithmetic that timestamps use.
-- The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales, the viewport, the panes, level of detail (§5) and the crosshair, which finds the visible row nearest the cursor (given as a pixel or a time) and reads a dataset's values there, so legends, tooltips and data windows show the same numbers. Another dataset on the same chart is read at its last row at or before that row's time, the as-of rule of `Align`, so it never shows a later value. Like the viewport, the crosshair is app state the journal doesn't record.
+- The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales, the viewport, the panes, level of detail (§5), hit-testing and the crosshair, which finds the visible row nearest the cursor (given as a pixel or a time) and reads a dataset's values there, so legends, tooltips and data windows show the same numbers. Another dataset on the same chart is read at its last row at or before that row's time, the as-of rule of `Align`, so it never shows a later value. Like the viewport, the crosshair is app state the journal doesn't record.
+- **Hit-testing** (`hit_test`) finds what is under a point: a series row, a drawing or one of its handles ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Series and drawings emit shapes (discs, segments and rectangles, in the pixels of their draw commands) tagged with what they stand for, and the hit-test returns one within a tolerance in pixels, counting a shape exactly at the tolerance as hit. Handles win over drawings and drawings over series rows, whatever their distances, since a trendline's line runs through its handles; among one kind the nearest wins, and on a tie the later shape, which is drawn on top. The search is linear over what is on screen.
 - **Locale formatting** writes the numbers and times that axis labels, the crosshair and tooltips show ([ADR 0019](adr/0019-locale.md), which lists the fields). The host fills a `Locale` of plain values from the OS, the engine bundles no locale data, and `Locale::default()` is US English. `Locale::number` writes a value with its column's precision and unit (§5), in standard or compact (`1.2M`) notation, and `Locale::time` writes a time as local time in the display zone. The scales' `ticks` take the locale, since a tick's label depends on its step.
 - The **viewport** is a visible range of keys plus a y range that is either fixed or fitted to the visible rows. It is plain state the app owns and saves with its workspace, and the journal doesn't record it: it changes no graph output, so replays still match. Whatever it makes the app do to the graph, such as waking a source to load older rows (#123), is a host edit and is journaled like any other.
 - A chart is a stack of **panes** (`PaneLayout`, [ADR 0018](adr/0018-panes-are-app-state.md)) that share the x-axis and the viewport's keys. Each pane has a height, its share of the chart's pixels, so the panes keep their proportions when the window resizes, and at least one y-axis. An axis has its own y range, fixed or fitted to the visible rows of the series on it, and puts its labels on the left, the right or nowhere, so volume can share the price's pane on a scale of its own. The viewport's own y range serves a chart with one plot. Panes and axes have ids that stay the same when others move or go, and a series keeps the id of its axis: the layout gives the pixels of the axis's pane, and the axis gives the range to map onto them. The crosshair's vertical line crosses every pane, and its value comes from the pane under the cursor (`pane_at`). Like the viewport, the layout is app state the journal doesn't record. The app saves its panes with the workspace and builds the layout again from them. An edit returns what it replaced or removed, so it can be taken back; a dragged divider is set back with the two old heights.
@@ -75,6 +76,8 @@ A small, stable set of retained primitives:
 - batched instanced marks for drawing 1M+ candles or points efficiently
 
 Charts, plugin canvases and the widget library all emit these. Every frontend implements exactly this set.
+
+The crate's `input` module holds the events going the other way, from a frontend to the host, in the same pixels (§4.5, [ADR 0033](adr/0033-input-events-and-hit-testing.md)).
 
 ### 4.3 Widget library (`achart-ui`)
 - A Rust crate (and later bindings for other plugin languages) that plugins link in.
@@ -97,7 +100,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 ### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
+- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
+- Input: an `InputTranslator` turns winit's window events into `achart_draw::input` events (pointer, wheel, key and touch), in the pixels draw commands use and with the modifier keys held, and the app passes them to whatever handles them, such as `hit_test` ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Text typing goes through the input-method events of ADR 0009. How a `tool` plugin receives events comes with T6 (#17).
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)).
 
 ### 4.6 Plugin SDK (`achart-sdk`)
@@ -314,7 +318,7 @@ Each one is the **smallest version** that proves its extension point works end t
 ```
 crates/
   achart-core/            data model, graph, scheduler, clock, calendar
-  achart-view/            scales, the viewport, panes and the crosshair, and later hit-testing (ADR 0013)
+  achart-view/            scales, the viewport, panes, the crosshair and hit-testing (ADR 0013)
   achart-draw/            draw-command types (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes

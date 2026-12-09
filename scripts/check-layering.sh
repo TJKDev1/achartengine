@@ -13,7 +13,7 @@ set -euo pipefail
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
   [achart-core]=""
-  # The view: scales now, and the viewport, layout and hit-testing later (ADR 0013).
+  # The view: scales, the viewport, layout and hit-testing (ADR 0013); hit shapes use draw points.
   [achart-view]="achart-core achart-draw"
   [achart-abi]="achart-core"
   [achart-host]="achart-core achart-abi"

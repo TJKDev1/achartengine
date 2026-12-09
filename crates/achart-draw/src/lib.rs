@@ -11,12 +11,16 @@
 //! under a hundredth of a pixel on any screen. The scales work in `f64`, and the series round
 //! to `f32` when they emit commands.
 //!
+//! Frontends send input back in the same pixels, as the events in [`input`].
+//!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002), so the core
 //! and plugins can build draw lists anywhere.
 
 #![no_std]
 
 extern crate alloc;
+
+pub mod input;
 
 use alloc::string::String;
 use alloc::vec::Vec;
