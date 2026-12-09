@@ -106,6 +106,12 @@ node is added ([§6.2](DESIGN.md#62-graph)).
 the graph's seed and the node's id, so adding a node doesn't change what the others draw
 ([§7](DESIGN.md#7-determinism-d8)).
 
+**Service contract**: a name and a semver version for the requests and answers one plugin sends
+another over the bus. A plugin's `achart.services` section lists the services it provides, with
+their versions, and those it needs, with ranges such as `^1.2`, and the bus sends each request
+to the installed plugin with the highest version the range takes
+([§6.4](DESIGN.md#64-bus), [ADR 0046](adr/0046-service-contracts.md)).
+
 **Settings schema**: the settings a plugin's node takes, each with a type, a default, limits and
 a label, in groups a form shows as sections. It is stored in the module's `achart.settings`
 section, and the host checks a node's settings against it before it builds the node

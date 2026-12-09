@@ -1,5 +1,6 @@
 //! Writes MessagePack in `const`, for the sections the SDK writes into a plugin's module at
-//! compile time: the manifest (ADR 0012) and the settings schema (ADR 0040).
+//! compile time: the manifest (ADR 0012), the settings schema (ADR 0040) and the services
+//! (ADR 0046).
 
 /// Writes MessagePack into an array of `N` bytes in `const`, where `rmp`'s writer can't run.
 ///
@@ -126,6 +127,21 @@ impl<const N: usize> ConstWriter<N> {
 const fn low_byte(value: u64) -> u8 {
     let [.., low] = value.to_be_bytes();
     low
+}
+
+/// `a == b`, which a `const fn` can't write for strs.
+pub(crate) const fn same_str(a: &str, b: &str) -> bool {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    loop {
+        match (a, b) {
+            ([], []) => return true,
+            ([x, a_tail @ ..], [y, b_tail @ ..]) if *x == *y => {
+                a = a_tail;
+                b = b_tail;
+            }
+            _ => return false,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -18,6 +18,11 @@
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
 //! describes a form for them that an app draws with its own widgets (ADR 0040).
 //!
+//! [`read_services`] reads the services a plugin provides to other plugins and needs from
+//! them. The app installs them on the [`Bus`], which reports the needs no plugin meets, lists
+//! the plugins that need one before it's removed, and sends each request to the provider it
+//! picked (ADR 0046).
+//!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
 //! backend.
@@ -41,6 +46,7 @@ mod order_gate;
 mod reload;
 mod runtime;
 mod secrets;
+mod service_registry;
 mod services;
 mod settings_form;
 mod socket;
@@ -52,6 +58,8 @@ mod test_runtime;
 pub use achart_abi::LogLevel;
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+/// The services a plugin provides and needs, which [`read_services`] returns (ADR 0046).
+pub use achart_abi::services::{Needed, Provided, Services, Version, VersionRange};
 /// The types of a plugin's settings schema, which [`read_settings_schema`] returns (ADR 0040).
 pub use achart_abi::settings_schema;
 /// The parts of an HTTP request and its response.
@@ -63,11 +71,14 @@ pub use achart_abi::{
 /// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
-pub use bus::{Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
+pub use bus::{
+    Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
+    MAX_UNANSWERED_REQUESTS,
+};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::{ArmState, NodeLink};
-pub use manifest_section::{read_manifest, read_settings_schema};
+pub use manifest_section::{read_manifest, read_services, read_settings_schema};
 pub use memory::{Region, copy_in, copy_out};
 pub use meter::{Clock, Meter, Metered, Usage};
 pub use net::{
@@ -78,6 +89,7 @@ pub use node::PluginNode;
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
+pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
     MAX_SUBSCRIPTIONS_PER_NODE,

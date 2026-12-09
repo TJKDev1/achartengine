@@ -34,6 +34,9 @@ pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
+/// Reads the services a plugin provides and needs, and what the bus reports about them
+/// (ADR 0046).
+pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services};
 use achart_host::{
     Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
 };
@@ -143,13 +146,15 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 ///
 /// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
 /// plugin every permission it asks for. If the plugin declares a settings schema, the harness
-/// checks `settings` against it before it starts the plugin (ADR 0040).
+/// checks `settings` against it before it starts the plugin (ADR 0040). It installs the
+/// plugin's services on the host's bus, as an app does when it loads a plugin, without
+/// refusing a plugin whose needs no plugin meets yet (ADR 0046).
 ///
 /// # Errors
 ///
 /// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
-/// settings schema is invalid or the settings don't fit it, if wasmtime can't load or start the
-/// module, or if the plugin's Init fails.
+/// settings schema or the services are invalid, if the settings don't fit the schema, if
+/// wasmtime can't load or start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
@@ -170,8 +175,9 @@ pub struct TestHost {
     /// The secrets the plugins may use, which a test sets before it runs them, as in
     /// `TestHost { secrets: Rc::new(secrets), ..TestHost::default() }`.
     pub secrets: Rc<CannedSecrets>,
-    /// The bus the plugins publish and subscribe on. A test that runs the nodes in a graph
-    /// calls [`Bus::deliver`] after each step, as an app does.
+    /// The bus the plugins publish and subscribe on, and call each other's services over. A
+    /// test that runs the nodes in a graph calls [`Bus::deliver`] after each step, as an app
+    /// does.
     pub bus: Bus,
     /// The permissions the user approved, or `None` to approve every one a plugin asks for.
     /// A plugin that asks for `user-hosts` gets the hosts of a `net` approval here.
@@ -215,6 +221,9 @@ pub fn plugin_node_in(
         .ok_or_else(|| NodeError {
             message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
         })?;
+    let services = read_services(wasm).map_err(|error| node_error(&error))?;
+    // A test asks the bus about unmet needs when it wants to know.
+    let _unmet = host.bus.install_services(&manifest.id, services.clone());
     let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
     let grants = Grants::new(&manifest, approved);
     let services = HostServices::new(host.logs.clone(), grants)
@@ -224,7 +233,8 @@ pub fn plugin_node_in(
         )
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
         .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
-        .with_bus(host.bus.clone());
+        .with_bus(host.bus.clone())
+        .with_services(&manifest.id, services);
     node_without_manifest(wasm, role, settings, fuel, services)
 }
 

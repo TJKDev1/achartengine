@@ -1,6 +1,6 @@
 # 0039: Draw commands name theme tokens, and the host resolves them
 
-- Status: accepted
+- Status: accepted, amended for drawings (#212)
 - Date: 2026-12-09
 - Issue: #100
 
@@ -91,3 +91,33 @@ data.
 - Once the plugin ABI carries draw lists, a token crosses it by name. What the host does with a
   name it doesn't know, from a plugin built against a newer engine, is decided with that ABI
   change (#200).
+
+## Amendment: tokens for drawings (#212)
+
+The first trendline (ADR 0038) drew a fixed orange line, because no token was meant for
+drawings, so a theme couldn't restyle it and the colour-blind palette couldn't choose its
+colour. Five tokens cover drawings: `color.drawing` for a drawing's line,
+`color.drawing-selected` for the selected drawing, `color.handle-fill` and
+`color.handle-outline` for its handles, and `width.drawing`, 2 pixels.
+
+A selected drawing is drawn in `color.drawing-selected` whatever its own colour, so the user
+can see which one the editor will drag or delete. Each palette uses its accent for the selected
+colour and the handle outline. The accent is also the colour of series lines in the light and
+dark palettes and of up candles in the colour-blind one, so the handles, not the colour alone,
+tell a selected drawing from the data. The handle fill is the background colour, so a handle is an
+outlined square with the chart showing through.
+
+| Palette | `color.drawing` | Why |
+|---------|-----------------|-----|
+| dark | `#ff9800`, orange | |
+| light | `#b26a00`, dark amber | `#ff9800` has a contrast of 2.2 on white, and redder oranges look like `color.down` |
+| colour-blind | `#009e73`, Okabe and Ito's bluish green | its data is blue and vermilion |
+
+The contrast test treats the drawing, selected and handle outline colours as marks, at least 3
+to 1 on the background and surface colours. The handle fill is drawn inside its outline, so it
+needs 3 to 1 against the outline instead of the background.
+
+A drawing may also store a colour the user picked, a fixed `Color` that overrides
+`color.drawing` and that no theme changes, as a style does for a series. The trendline keeps it
+in its state (ADR 0038). The handle's size and border stay numbers in the tool, because the
+fill's size is the handle's less twice the border, and a theme could leave no fill.

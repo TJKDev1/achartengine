@@ -207,6 +207,202 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManife
 pub const achart_abi::manifest::MAX_ID_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub mod achart_abi::services
+pub struct achart_abi::services::Needed
+pub achart_abi::services::Needed::name: alloc::string::String
+pub achart_abi::services::Needed::range: achart_abi::services::VersionRange
+impl core::clone::Clone for achart_abi::services::Needed
+pub fn achart_abi::services::Needed::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::Needed
+impl core::cmp::PartialEq for achart_abi::services::Needed
+pub fn achart_abi::services::Needed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::Needed
+pub fn achart_abi::services::Needed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::services::Needed
+impl core::marker::Forget for achart_abi::services::Needed
+impl core::marker::Freeze for achart_abi::services::Needed
+impl core::marker::Move for achart_abi::services::Needed
+impl core::marker::Send for achart_abi::services::Needed
+impl core::marker::Sync for achart_abi::services::Needed
+impl core::marker::Unpin for achart_abi::services::Needed
+impl core::marker::UnsafeUnpin for achart_abi::services::Needed
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::Needed
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::Needed
+pub struct achart_abi::services::Provided
+pub achart_abi::services::Provided::name: alloc::string::String
+pub achart_abi::services::Provided::version: achart_abi::services::Version
+impl core::clone::Clone for achart_abi::services::Provided
+pub fn achart_abi::services::Provided::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::Provided
+impl core::cmp::PartialEq for achart_abi::services::Provided
+pub fn achart_abi::services::Provided::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::Provided
+pub fn achart_abi::services::Provided::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::services::Provided
+impl core::marker::Forget for achart_abi::services::Provided
+impl core::marker::Freeze for achart_abi::services::Provided
+impl core::marker::Move for achart_abi::services::Provided
+impl core::marker::Send for achart_abi::services::Provided
+impl core::marker::Sync for achart_abi::services::Provided
+impl core::marker::Unpin for achart_abi::services::Provided
+impl core::marker::UnsafeUnpin for achart_abi::services::Provided
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::Provided
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::Provided
+pub struct achart_abi::services::Services
+pub achart_abi::services::Services::needs: alloc::vec::Vec<achart_abi::services::Needed>
+pub achart_abi::services::Services::provides: alloc::vec::Vec<achart_abi::services::Provided>
+impl achart_abi::services::Services
+pub fn achart_abi::services::Services::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::services::Services::is_empty(&self) -> bool
+pub fn achart_abi::services::Services::needed(&self, &str) -> core::option::Option<&achart_abi::services::VersionRange>
+pub fn achart_abi::services::Services::provided(&self, &str) -> core::option::Option<achart_abi::services::Version>
+impl core::clone::Clone for achart_abi::services::Services
+pub fn achart_abi::services::Services::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::Services
+impl core::cmp::PartialEq for achart_abi::services::Services
+pub fn achart_abi::services::Services::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::services::Services
+pub fn achart_abi::services::Services::default() -> Self
+impl core::fmt::Debug for achart_abi::services::Services
+pub fn achart_abi::services::Services::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::services::Services
+impl core::marker::Forget for achart_abi::services::Services
+impl core::marker::Freeze for achart_abi::services::Services
+impl core::marker::Move for achart_abi::services::Services
+impl core::marker::Send for achart_abi::services::Services
+impl core::marker::Sync for achart_abi::services::Services
+impl core::marker::Unpin for achart_abi::services::Services
+impl core::marker::UnsafeUnpin for achart_abi::services::Services
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::Services
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::Services
+pub struct achart_abi::services::StaticNeeded
+pub achart_abi::services::StaticNeeded::name: &'static str
+pub achart_abi::services::StaticNeeded::range: &'static str
+impl core::clone::Clone for achart_abi::services::StaticNeeded
+pub fn achart_abi::services::StaticNeeded::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::StaticNeeded
+impl core::cmp::PartialEq for achart_abi::services::StaticNeeded
+pub fn achart_abi::services::StaticNeeded::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::StaticNeeded
+pub fn achart_abi::services::StaticNeeded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::services::StaticNeeded
+impl core::marker::StructuralPartialEq for achart_abi::services::StaticNeeded
+impl core::marker::Forget for achart_abi::services::StaticNeeded
+impl core::marker::Freeze for achart_abi::services::StaticNeeded
+impl core::marker::Move for achart_abi::services::StaticNeeded
+impl core::marker::Send for achart_abi::services::StaticNeeded
+impl core::marker::Sync for achart_abi::services::StaticNeeded
+impl core::marker::Unpin for achart_abi::services::StaticNeeded
+impl core::marker::UnsafeUnpin for achart_abi::services::StaticNeeded
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::StaticNeeded
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::StaticNeeded
+pub struct achart_abi::services::StaticProvided
+pub achart_abi::services::StaticProvided::name: &'static str
+pub achart_abi::services::StaticProvided::version: &'static str
+impl core::clone::Clone for achart_abi::services::StaticProvided
+pub fn achart_abi::services::StaticProvided::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::StaticProvided
+impl core::cmp::PartialEq for achart_abi::services::StaticProvided
+pub fn achart_abi::services::StaticProvided::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::StaticProvided
+pub fn achart_abi::services::StaticProvided::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::services::StaticProvided
+impl core::marker::StructuralPartialEq for achart_abi::services::StaticProvided
+impl core::marker::Forget for achart_abi::services::StaticProvided
+impl core::marker::Freeze for achart_abi::services::StaticProvided
+impl core::marker::Move for achart_abi::services::StaticProvided
+impl core::marker::Send for achart_abi::services::StaticProvided
+impl core::marker::Sync for achart_abi::services::StaticProvided
+impl core::marker::Unpin for achart_abi::services::StaticProvided
+impl core::marker::UnsafeUnpin for achart_abi::services::StaticProvided
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::StaticProvided
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::StaticProvided
+pub struct achart_abi::services::StaticServices
+pub achart_abi::services::StaticServices::needs: &'static [achart_abi::services::StaticNeeded]
+pub achart_abi::services::StaticServices::provides: &'static [achart_abi::services::StaticProvided]
+impl achart_abi::services::StaticServices
+pub const fn achart_abi::services::StaticServices::check(&self) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::services::StaticServices::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
+pub const fn achart_abi::services::StaticServices::encoded_len(&self) -> usize
+pub fn achart_abi::services::StaticServices::to_services(self) -> core::option::Option<achart_abi::services::Services>
+impl core::clone::Clone for achart_abi::services::StaticServices
+pub fn achart_abi::services::StaticServices::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::StaticServices
+impl core::cmp::PartialEq for achart_abi::services::StaticServices
+pub fn achart_abi::services::StaticServices::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::StaticServices
+pub fn achart_abi::services::StaticServices::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::services::StaticServices
+impl core::marker::StructuralPartialEq for achart_abi::services::StaticServices
+impl core::marker::Forget for achart_abi::services::StaticServices
+impl core::marker::Freeze for achart_abi::services::StaticServices
+impl core::marker::Move for achart_abi::services::StaticServices
+impl core::marker::Send for achart_abi::services::StaticServices
+impl core::marker::Sync for achart_abi::services::StaticServices
+impl core::marker::Unpin for achart_abi::services::StaticServices
+impl core::marker::UnsafeUnpin for achart_abi::services::StaticServices
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::StaticServices
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::StaticServices
+pub struct achart_abi::services::Version
+pub achart_abi::services::Version::major: u64
+pub achart_abi::services::Version::minor: u64
+pub achart_abi::services::Version::patch: u64
+impl achart_abi::services::Version
+pub const fn achart_abi::services::Version::new(u64, u64, u64) -> Self
+pub const fn achart_abi::services::Version::parse(&str) -> core::option::Option<Self>
+impl core::clone::Clone for achart_abi::services::Version
+pub fn achart_abi::services::Version::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::Version
+impl core::cmp::Ord for achart_abi::services::Version
+pub fn achart_abi::services::Version::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_abi::services::Version
+pub fn achart_abi::services::Version::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_abi::services::Version
+pub fn achart_abi::services::Version::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_abi::services::Version
+pub fn achart_abi::services::Version::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::services::Version
+pub fn achart_abi::services::Version::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::services::Version
+pub fn achart_abi::services::Version::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::services::Version
+impl core::marker::StructuralPartialEq for achart_abi::services::Version
+impl core::marker::Forget for achart_abi::services::Version
+impl core::marker::Freeze for achart_abi::services::Version
+impl core::marker::Move for achart_abi::services::Version
+impl core::marker::Send for achart_abi::services::Version
+impl core::marker::Sync for achart_abi::services::Version
+impl core::marker::Unpin for achart_abi::services::Version
+impl core::marker::UnsafeUnpin for achart_abi::services::Version
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::Version
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::Version
+pub struct achart_abi::services::VersionRange
+impl achart_abi::services::VersionRange
+pub const fn achart_abi::services::VersionRange::any() -> Self
+pub fn achart_abi::services::VersionRange::contains(&self, achart_abi::services::Version) -> bool
+pub fn achart_abi::services::VersionRange::parse(&str) -> core::result::Result<Self, &'static str>
+impl core::clone::Clone for achart_abi::services::VersionRange
+pub fn achart_abi::services::VersionRange::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::VersionRange
+impl core::cmp::PartialEq for achart_abi::services::VersionRange
+pub fn achart_abi::services::VersionRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::services::VersionRange
+pub fn achart_abi::services::VersionRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::services::VersionRange
+pub fn achart_abi::services::VersionRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::services::VersionRange
+impl core::marker::Forget for achart_abi::services::VersionRange
+impl core::marker::Freeze for achart_abi::services::VersionRange
+impl core::marker::Move for achart_abi::services::VersionRange
+impl core::marker::Send for achart_abi::services::VersionRange
+impl core::marker::Sync for achart_abi::services::VersionRange
+impl core::marker::Unpin for achart_abi::services::VersionRange
+impl core::marker::UnsafeUnpin for achart_abi::services::VersionRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::VersionRange
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::VersionRange
+pub const achart_abi::services::MAX_SERVICES: usize
+pub const achart_abi::services::SECTION: &str
+pub const fn achart_abi::services::check_range(&str) -> core::result::Result<(), &'static str>
 pub mod achart_abi::settings_schema
 pub enum achart_abi::settings_schema::FieldKind
 pub achart_abi::settings_schema::FieldKind::Bool
@@ -638,6 +834,9 @@ impl core::marker::UnsafeUnpin for achart_abi::ErrorKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ErrorKind
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
+pub achart_abi::HostRequest::CallService
+pub achart_abi::HostRequest::CallService::request: &'a [u8]
+pub achart_abi::HostRequest::CallService::service: &'a str
 pub achart_abi::HostRequest::Connect
 pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
 pub achart_abi::HostRequest::Connect::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
@@ -660,10 +859,15 @@ pub achart_abi::HostRequest::Log::message: &'a str
 pub achart_abi::HostRequest::Publish
 pub achart_abi::HostRequest::Publish::message: &'a [u8]
 pub achart_abi::HostRequest::Publish::topic: &'a str
+pub achart_abi::HostRequest::Respond
+pub achart_abi::HostRequest::Respond::request: u64
+pub achart_abi::HostRequest::Respond::response: &'a [u8]
 pub achart_abi::HostRequest::Send
 pub achart_abi::HostRequest::Send::id: u64
 pub achart_abi::HostRequest::Send::message: achart_abi::SocketMessage<'a>
 pub achart_abi::HostRequest::Send::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
+pub achart_abi::HostRequest::Serve
+pub achart_abi::HostRequest::Serve::service: &'a str
 pub achart_abi::HostRequest::StorageDelete
 pub achart_abi::HostRequest::StorageDelete::key: &'a str
 pub achart_abi::HostRequest::StorageGet
@@ -1197,6 +1401,56 @@ impl core::marker::Unpin for achart_abi::manifest::Manifest
 impl core::marker::UnsafeUnpin for achart_abi::manifest::Manifest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Manifest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Manifest
+pub struct achart_abi::ServiceRequest
+pub achart_abi::ServiceRequest::id: u64
+pub achart_abi::ServiceRequest::request: alloc::vec::Vec<u8>
+impl achart_abi::CallValue for achart_abi::ServiceRequest
+pub fn achart_abi::ServiceRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::ServiceRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::ServiceRequest
+pub fn achart_abi::ServiceRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::ServiceRequest
+impl core::cmp::PartialEq for achart_abi::ServiceRequest
+pub fn achart_abi::ServiceRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::ServiceRequest
+pub fn achart_abi::ServiceRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::ServiceRequest
+impl core::marker::Forget for achart_abi::ServiceRequest
+impl core::marker::Freeze for achart_abi::ServiceRequest
+impl core::marker::Move for achart_abi::ServiceRequest
+impl core::marker::Send for achart_abi::ServiceRequest
+impl core::marker::Sync for achart_abi::ServiceRequest
+impl core::marker::Unpin for achart_abi::ServiceRequest
+impl core::marker::UnsafeUnpin for achart_abi::ServiceRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ServiceRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::ServiceRequest
+pub struct achart_abi::Services
+pub achart_abi::Services::needs: alloc::vec::Vec<achart_abi::services::Needed>
+pub achart_abi::Services::provides: alloc::vec::Vec<achart_abi::services::Provided>
+impl achart_abi::services::Services
+pub fn achart_abi::services::Services::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::services::Services::is_empty(&self) -> bool
+pub fn achart_abi::services::Services::needed(&self, &str) -> core::option::Option<&achart_abi::services::VersionRange>
+pub fn achart_abi::services::Services::provided(&self, &str) -> core::option::Option<achart_abi::services::Version>
+impl core::clone::Clone for achart_abi::services::Services
+pub fn achart_abi::services::Services::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::services::Services
+impl core::cmp::PartialEq for achart_abi::services::Services
+pub fn achart_abi::services::Services::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::services::Services
+pub fn achart_abi::services::Services::default() -> Self
+impl core::fmt::Debug for achart_abi::services::Services
+pub fn achart_abi::services::Services::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::services::Services
+impl core::marker::Forget for achart_abi::services::Services
+impl core::marker::Freeze for achart_abi::services::Services
+impl core::marker::Move for achart_abi::services::Services
+impl core::marker::Send for achart_abi::services::Services
+impl core::marker::Sync for achart_abi::services::Services
+impl core::marker::Unpin for achart_abi::services::Services
+impl core::marker::UnsafeUnpin for achart_abi::services::Services
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::Services
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::Services
 pub struct achart_abi::SettingError
 impl core::clone::Clone for achart_abi::SettingError
 pub fn achart_abi::SettingError::clone(&self) -> Self
@@ -1334,6 +1588,9 @@ pub fn ()::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi
 impl achart_abi::CallValue for achart_abi::HttpResponse
 pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::ServiceRequest
+pub fn achart_abi::ServiceRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::ServiceRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for achart_abi::SocketEvent
 pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

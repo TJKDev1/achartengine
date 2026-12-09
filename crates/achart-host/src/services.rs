@@ -2,7 +2,8 @@
 
 use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::{
-    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, SocketMessage,
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, Services,
+    SocketMessage,
 };
 use achart_core::{Licence, LicenceRule};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -16,15 +17,16 @@ use core::fmt;
 
 use crate::bus::UNKNOWN_LICENCE;
 use crate::event_stream::{check_event_stream, refuse_accept};
-use crate::link::{Inbox, StreamState};
+use crate::link::{Caller, Inbox, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::secrets::{Keyring, Target};
 use crate::socket::check_connect;
 use crate::{
-    Bus, Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
-    NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend, SentMessage, ServerEvents,
-    SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
+    Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
+    MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
+    SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall,
+    copy_in, copy_out,
 };
 
 /// The largest host call the host reads, in bytes. A longer one would only fill the host's
@@ -140,6 +142,21 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// [`MAX_SUBSCRIPTIONS_PER_NODE`] subscriptions. Forgetting a subscribe call ends its
 /// subscription.
 ///
+/// # Services
+///
+/// The services a plugin may call and serve are those [`with_services`](Self::with_services)
+/// gives (ADR 0046). A service call ([`HostRequest::CallService`]) or a serve
+/// ([`HostRequest::Serve`]) is refused as Malformed if the service's name isn't 1 to 64 bytes
+/// of `a-z`, `0-9`, `.`, `-` and `_`, Denied if the plugin's services don't say it needs, or
+/// provides, the service, and Failed if the app gave plugins no [`Bus`]. A call is also
+/// refused as Failed if no plugin the app installed on the bus meets the need, and as Too large
+/// if the bus is full. A second serve of a service the node already serves is Malformed.
+///
+/// An answer ([`HostRequest::Respond`]) is refused as Malformed if no request with its id
+/// waits for one, and as Too large if the bus is full, in which case the plugin may answer
+/// again. Forgetting a serve call stops the node getting requests, and fails each request
+/// that came through it that the node hasn't answered. So does removing the node.
+///
 /// A message carries the licence of what the node had read when it published, and the licence
 /// of each message the node receives joins its read record, so the checks above refuse the
 /// node's network calls while a message it got forbids redistribution (ADR 0029).
@@ -159,6 +176,12 @@ pub struct HostServices {
     /// The ids of the plugin's subscribe calls whose subscription hasn't ended, or whose last
     /// result the node hasn't taken.
     subscriptions: BTreeSet<u64>,
+    /// The plugin's id and the services it provides and needs (ADR 0046).
+    plugin: String,
+    services: Services,
+    /// The plugin's serve calls whose stream hasn't ended, or whose last result the node
+    /// hasn't taken, with the service each serves.
+    serves: BTreeMap<u64, String>,
     /// The connections and event streams the plugin opened and hasn't closed, by the id of
     /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
     /// One whose stream has ended stays until the node has taken its last events, so a send
@@ -249,6 +272,9 @@ impl HostServices {
             secrets: None,
             bus: None,
             subscriptions: BTreeSet::new(),
+            plugin: String::new(),
+            services: Services::default(),
+            serves: BTreeMap::new(),
             sockets: BTreeMap::new(),
             next_id: 0,
         }
@@ -289,6 +315,20 @@ impl HostServices {
     #[must_use]
     pub fn with_bus(mut self, bus: Bus) -> Self {
         self.bus = Some(bus);
+        self
+    }
+
+    /// The same services, letting the plugin `plugin` call the services it needs and serve
+    /// those it provides over the bus, as `services` says (ADR 0046). A plugin that provides or
+    /// needs any service is journaled, since requests and answers come from outside the graph.
+    /// Call it before [`link`](Self::link).
+    #[must_use]
+    pub fn with_services(mut self, plugin: &str, services: Services) -> Self {
+        if !services.is_empty() {
+            self.link.make_journaled();
+        }
+        self.plugin = plugin.into();
+        self.services = services;
         self
     }
 
@@ -395,10 +435,41 @@ impl HostServices {
                     self.start_event_stream(request)
                 }),
             HostRequest::Send { id, message, .. } => done_or_refused(self.send(id, message, uses)),
+            HostRequest::Publish { .. }
+            | HostRequest::Subscribe { .. }
+            | HostRequest::CallService { .. }
+            | HostRequest::Serve { .. }
+            | HostRequest::Respond { .. } => self.answer_bus_call(call),
+        }
+    }
+
+    /// The answer to `call`, which goes over the bus. `answer_call` sends only those here.
+    fn answer_bus_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
+        match *call {
             HostRequest::Publish { topic, message } => {
                 done_or_refused(self.publish(topic, message))
             }
             HostRequest::Subscribe { topic } => pending_or_refused(self.subscribe(topic)),
+            HostRequest::CallService { service, request } => {
+                pending_or_refused(self.call_service(service, request))
+            }
+            HostRequest::Serve { service } => pending_or_refused(self.serve(service)),
+            HostRequest::Respond { request, response } => {
+                done_or_refused(self.respond(request, response))
+            }
+            HostRequest::Log { .. }
+            | HostRequest::StorageGet { .. }
+            | HostRequest::StorageSet { .. }
+            | HostRequest::StorageDelete { .. }
+            | HostRequest::StorageKeys
+            | HostRequest::Forget { .. }
+            | HostRequest::Http { .. }
+            | HostRequest::Connect { .. }
+            | HostRequest::Send { .. }
+            | HostRequest::EventStream { .. } => refuse(
+                ErrorKind::UnknownCall,
+                "the host took the call for one over the bus".into(),
+            ),
         }
     }
 
@@ -407,6 +478,7 @@ impl HostServices {
     fn forget(&mut self, id: u64) -> HostResponse {
         self.forget_finished_sockets();
         self.forget_finished_subscriptions();
+        self.forget_finished_serves();
         if self.sockets.contains_key(&id) {
             self.close(id);
             HostResponse::Done
@@ -414,6 +486,10 @@ impl HostServices {
             // The bus drops the subscriber at its next delivery, when the inbox doesn't know
             // the stream.
             self.link.inbox().end_stream(id);
+            HostResponse::Done
+        } else if self.serves.remove(&id).is_some() {
+            // The bus drops the server at its next delivery, as it does a subscriber.
+            self.link.inbox().end_serve(id);
             HostResponse::Done
         } else if self.link.inbox().forget(id) {
             HostResponse::Done
@@ -800,6 +876,88 @@ impl HostServices {
         Ok(id)
     }
 
+    /// Sends `request` to the provider of `service` and returns the call's id, or says why the
+    /// host refuses to.
+    fn call_service(&mut self, service: &str, request: &[u8]) -> Result<u64, HostError> {
+        check_service_name(service)?;
+        let need = self
+            .services
+            .needs
+            .iter()
+            .find(|need| need.name == service)
+            .ok_or_else(|| HostError {
+                kind: ErrorKind::Denied,
+                message: format!("the plugin's services don't say it needs `{service}`"),
+            })?;
+        let bus = self.bus.as_ref().ok_or_else(no_bus)?;
+        let request = Delivered {
+            message: request.to_vec(),
+            licence: self.held_licence().unwrap_or(UNKNOWN_LICENCE),
+        };
+        let id = self.next_id;
+        let inbox = self.link.inbox();
+        let caller = Caller {
+            inbox: inbox.downgrade(),
+            id,
+        };
+        bus.call_service(&self.plugin, need, request, caller)?;
+        inbox.expect(id);
+        self.next_id += 1;
+        Ok(id)
+    }
+
+    /// Starts serving `service` and returns the call's id, or says why the host refuses to.
+    fn serve(&mut self, service: &str) -> Result<u64, HostError> {
+        check_service_name(service)?;
+        if self.services.provided(service).is_none() {
+            return Err(HostError {
+                kind: ErrorKind::Denied,
+                message: format!("the plugin's services don't say it provides `{service}`"),
+            });
+        }
+        let bus = self.bus.clone().ok_or_else(no_bus)?;
+        self.forget_finished_serves();
+        if self.serves.values().any(|served| served == service) {
+            return Err(HostError {
+                kind: ErrorKind::Malformed,
+                message: format!("the node already serves `{service}`"),
+            });
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let inbox = self.link.inbox();
+        inbox.open_stream(id);
+        bus.add_server(&self.plugin, service, inbox, id);
+        self.serves.insert(id, service.into());
+        Ok(id)
+    }
+
+    /// Sends `response` to the caller of request `request`, or says why the host refuses to.
+    fn respond(&self, request: u64, response: &[u8]) -> Result<(), HostError> {
+        let inbox = self.link.inbox();
+        let caller = inbox.caller(request).ok_or_else(|| HostError {
+            kind: ErrorKind::Malformed,
+            message: format!("no request {request} waits for an answer"),
+        })?;
+        let bus = self.bus.as_ref().ok_or_else(no_bus)?;
+        let answer = Delivered {
+            message: response.to_vec(),
+            licence: self.held_licence().unwrap_or(UNKNOWN_LICENCE),
+        };
+        bus.answer(caller, answer).map_err(|full| HostError {
+            kind: ErrorKind::TooLarge,
+            message: full.to_string(),
+        })?;
+        inbox.answered(request);
+        Ok(())
+    }
+
+    /// Drops the serve calls whose last result the node has taken: one that failed.
+    fn forget_finished_serves(&mut self) {
+        let inbox = self.link.inbox();
+        self.serves.retain(|&id, _| inbox.knows_stream(id));
+    }
+
     /// The bus, if the plugin may `verb` `topic`, which takes the `needed` grant, or why the
     /// host refuses.
     fn check_bus(&self, topic: &str, needed: &Permission, verb: &str) -> Result<&Bus, HostError> {
@@ -816,9 +974,7 @@ impl HostServices {
                 format!("the plugin wasn't granted the bus permission to {verb} `{topic}`"),
             ));
         }
-        self.bus
-            .as_ref()
-            .ok_or_else(|| refusal(ErrorKind::Failed, "the app gives plugins no bus".into()))
+        self.bus.as_ref().ok_or_else(no_bus)
     }
 
     /// The licence of what the node holds: the rows it has read and the bus messages it has
@@ -937,6 +1093,25 @@ fn refuse_key(key: &str) -> Option<HostResponse> {
     } else {
         None
     }
+}
+
+/// The refusal of a bus call when the app gave plugins no bus.
+fn no_bus() -> HostError {
+    HostError {
+        kind: ErrorKind::Failed,
+        message: "the app gives plugins no bus".into(),
+    }
+}
+
+/// Checks that `service` is a service's name.
+fn check_service_name(service: &str) -> Result<(), HostError> {
+    if valid_id(service) {
+        return Ok(());
+    }
+    Err(HostError {
+        kind: ErrorKind::Malformed,
+        message: "a service's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'".into(),
+    })
 }
 
 /// Pending with the call's id, or the refusal.
@@ -1070,3 +1245,6 @@ mod secrets_tests;
 
 #[cfg(test)]
 mod bus_tests;
+
+#[cfg(test)]
+mod service_tests;

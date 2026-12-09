@@ -8,7 +8,7 @@ use super::{
     BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, INT, LINE_STYLE, LineStyle,
     SettingsSchema, TEXT, colour_rgba, f64_fits, int_fits,
 };
-use crate::const_write::ConstWriter;
+use crate::const_write::{ConstWriter, same_str};
 use crate::data::type_tag;
 use crate::manifest::valid_id;
 
@@ -475,21 +475,6 @@ const fn name_in_groups(name: &str, groups: &[StaticGroup]) -> bool {
         rest = tail;
     }
     false
-}
-
-/// `a == b`, which a `const fn` can't write for strs.
-const fn same_str(a: &str, b: &str) -> bool {
-    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
-    loop {
-        match (a, b) {
-            ([], []) => return true,
-            ([x, a_tail @ ..], [y, b_tail @ ..]) if *x == *y => {
-                a = a_tail;
-                b = b_tail;
-            }
-            _ => return false,
-        }
-    }
 }
 
 const fn write_kind<const N: usize>(writer: &mut ConstWriter<N>, kind: &StaticFieldKind) {
