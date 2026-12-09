@@ -182,11 +182,12 @@ fn live_broker(fills: Vec<Change>) -> (Rc<RefCell<Broker>>, NodeLink) {
 fn orders_passed(broker: &Broker) -> Vec<i64> {
     broker
         .plugin
+        .borrow()
         .requests
         .iter()
         .filter_map(|request| match Request::decode(request).unwrap() {
             Request::Update { inputs, .. } => Some(inputs),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .flatten()
         .flatten()
