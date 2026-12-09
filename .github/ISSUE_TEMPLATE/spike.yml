@@ -14,6 +14,7 @@ body:
     attributes:
       label: Done when
       description: Acceptance criteria, such as a number to measure or a case to get working.
+      placeholder: Appending 10,000 bars takes under 2 ms
     validations:
       required: true
   - type: input
