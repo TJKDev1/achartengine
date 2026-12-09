@@ -2,7 +2,8 @@
 //! from 0 or a MACD histogram around 0.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Rect};
+use achart_draw::theme::ColorToken;
+use achart_draw::{Command, Paint, Rect};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -24,29 +25,30 @@ pub struct HistogramStyle {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HistogramColors {
     /// Every bar in one colour.
-    One(Color),
+    One(Paint),
     /// `above` for values at or above the base, `below` for values under it.
     BySign {
         /// The colour of bars at or above the base.
-        above: Color,
+        above: Paint,
         /// The colour of bars under the base.
-        below: Color,
+        below: Paint,
     },
     /// `up` for rows that close at or above their open, `down` for the others, as candles are
     /// coloured. The dataset needs `f64` columns `open` and `close`.
     ByBar {
         /// The colour of rows that close at or above their open.
-        up: Color,
+        up: Paint,
         /// The colour of rows that close below their open.
-        down: Color,
+        down: Paint,
     },
 }
 
 impl Default for HistogramStyle {
-    /// Grey-blue bars from 0 that fill 70% of the space between bars.
+    /// Bars in the theme's [`ColorToken::Neutral`] from 0 that fill 70% of the space between
+    /// bars.
     fn default() -> Self {
         Self {
-            colors: HistogramColors::One(Color::rgb(120, 144, 156)),
+            colors: HistogramColors::One(ColorToken::Neutral.into()),
             bar_fraction: 0.7,
             base: 0.0,
         }
@@ -178,8 +180,8 @@ enum Group {
 
 /// The colour of each [`Group`].
 struct GroupColors {
-    above_or_up: Color,
-    below_or_down: Color,
+    above_or_up: Paint,
+    below_or_down: Paint,
 }
 
 /// How [`histogram`] sorts bars into [`Group`]s, with the columns it reads.
@@ -246,15 +248,15 @@ mod tests {
     use crate::SeriesError;
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::{Column, ColumnValues, Dataset, Timestamp};
-    use achart_draw::{Color, Command, Rect};
+    use achart_draw::{Color, Command, Paint, Rect};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
-    const GREY: Color = Color::rgb(128, 128, 128);
-    const GREEN: Color = Color::rgb(0, 255, 0);
-    const RED: Color = Color::rgb(255, 0, 0);
+    const GREY: Paint = Paint::Color(Color::rgb(128, 128, 128));
+    const GREEN: Paint = Paint::Color(Color::rgb(0, 255, 0));
+    const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
 
     const STYLE: HistogramStyle = HistogramStyle {
         colors: HistogramColors::One(GREY),
@@ -286,7 +288,7 @@ mod tests {
         )
     }
 
-    fn fill(color: Color, rects: &[[f32; 4]]) -> Command {
+    fn fill(color: Paint, rects: &[[f32; 4]]) -> Command {
         Command::FillRects {
             color,
             rects: rects

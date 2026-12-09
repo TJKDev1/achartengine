@@ -1,9 +1,9 @@
 pub mod achart_market_series
 pub struct achart_market_series::CandleStyle
 pub achart_market_series::CandleStyle::body_fraction: f32
-pub achart_market_series::CandleStyle::down: achart_draw::Color
-pub achart_market_series::CandleStyle::up: achart_draw::Color
-pub achart_market_series::CandleStyle::wick_width: f32
+pub achart_market_series::CandleStyle::down: achart_draw::Paint
+pub achart_market_series::CandleStyle::up: achart_draw::Paint
+pub achart_market_series::CandleStyle::wick_width: achart_draw::Length
 impl core::clone::Clone for achart_market_series::CandleStyle
 pub fn achart_market_series::CandleStyle::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_market_series::CandleStyle
@@ -24,8 +24,8 @@ impl core::marker::UnsafeUnpin for achart_market_series::CandleStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::CandleStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::CandleStyle
 pub struct achart_market_series::MarkerStyle
-pub achart_market_series::MarkerStyle::above: achart_draw::Color
-pub achart_market_series::MarkerStyle::below: achart_draw::Color
+pub achart_market_series::MarkerStyle::above: achart_draw::Paint
+pub achart_market_series::MarkerStyle::below: achart_draw::Paint
 pub achart_market_series::MarkerStyle::gap: f32
 pub achart_market_series::MarkerStyle::size: f32
 pub achart_market_series::MarkerStyle::text_size: f32
@@ -49,10 +49,10 @@ impl core::marker::UnsafeUnpin for achart_market_series::MarkerStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::MarkerStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::MarkerStyle
 pub struct achart_market_series::OhlcStyle
-pub achart_market_series::OhlcStyle::down: achart_draw::Color
-pub achart_market_series::OhlcStyle::line_width: f32
+pub achart_market_series::OhlcStyle::down: achart_draw::Paint
+pub achart_market_series::OhlcStyle::line_width: achart_draw::Length
 pub achart_market_series::OhlcStyle::tick_fraction: f32
-pub achart_market_series::OhlcStyle::up: achart_draw::Color
+pub achart_market_series::OhlcStyle::up: achart_draw::Paint
 impl core::clone::Clone for achart_market_series::OhlcStyle
 pub fn achart_market_series::OhlcStyle::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_market_series::OhlcStyle
@@ -73,7 +73,7 @@ impl core::marker::UnsafeUnpin for achart_market_series::OhlcStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::OhlcStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::OhlcStyle
 pub struct achart_market_series::ProfileStyle
-pub achart_market_series::ProfileStyle::color: achart_draw::Color
+pub achart_market_series::ProfileStyle::color: achart_draw::Paint
 pub achart_market_series::ProfileStyle::row_fraction: f32
 impl core::clone::Clone for achart_market_series::ProfileStyle
 pub fn achart_market_series::ProfileStyle::clone(&self) -> Self
