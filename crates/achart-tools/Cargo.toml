@@ -1,0 +1,27 @@
+[package]
+name = "achart-tools"
+description = "Drawing tools of AChartEngine: the trendline, and the editor that creates, selects, drags and deletes drawings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }
+# A drawing's state is MessagePack, as a node's settings are (ADR 0038).
+rmp = { version = "0.8.15", default-features = false }
+
+[dev-dependencies]
+# Saves a trendline through workspace.json in a test (ADR 0038). Dev-dependencies may reach up
+# the layers (scripts/check-layering.sh).
+achart-workspace = { path = "../achart-workspace" }

@@ -36,6 +36,7 @@ achart-indicators = { path = "../../plugins/indicators" }
 achart-market-series = { path = "../../plugins/market-series" }
 achart-series = { path = "../achart-series" }
 achart-sources = { path = "../../plugins/sources" }
+achart-tools = { path = "../achart-tools" }
 achart-transforms = { path = "../../plugins/transforms" }
 achart-view = { path = "../achart-view" }
 # The example's window: handles for wgpu, and Wayland title bars. winit's default title bars draw

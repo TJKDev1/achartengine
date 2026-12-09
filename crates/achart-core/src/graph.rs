@@ -12,7 +12,7 @@
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -22,6 +22,7 @@ use crate::change::Change;
 use crate::column::Timestamp;
 use crate::dataset::Dataset;
 use crate::description::{NodeDescription, NodeFactory};
+use crate::drawing::{Drawing, DrawingId};
 use crate::hash::StableHasher;
 use crate::journal::{HostEdit, Journal, JournalEntry, JournalStep};
 use crate::meta::Licence;
@@ -29,6 +30,7 @@ use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
 
 mod derive;
+mod drawings;
 mod error;
 mod history;
 mod run;
@@ -313,6 +315,10 @@ pub struct Graph {
     inboxes: Vec<Inbox>,
     /// Each node's random number generator.
     rngs: Vec<Rng>,
+    /// The drawings on the chart, in the order they are drawn (ADR 0038).
+    drawings: BTreeMap<DrawingId, Drawing>,
+    /// The id the next drawing gets: one above every id handed out so far.
+    next_drawing: u64,
 }
 
 impl Graph {
@@ -898,19 +904,19 @@ impl Graph {
             HostEdit::Disconnect { input } => {
                 self.disconnect(*input).map(drop).ok_or_else(diverged)
             }
-            HostEdit::Restart { node } => {
-                let set = self.restart_set(*node).ok_or_else(diverged)?;
-                let rebuilt = build_restart(&set, build).map_err(|error| match error {
-                    RestartError::NoSuchNode { .. } => diverged(),
-                    RestartError::Build { error, .. } => ReplayError::Build { error },
-                    RestartError::OtherPorts { .. } => {
-                        ReplayError::OtherPorts { edit: edit.clone() }
-                    }
-                })?;
-                self.restart_with(*node, set, rebuilt);
-                Ok(())
-            }
+            HostEdit::Restart { node } => self.apply_restart(edit, *node, build),
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::AddDrawing { id, drawing } => self
+                .put_drawing(*id, drawing.clone())
+                .then_some(())
+                .ok_or_else(diverged),
+            HostEdit::SetDrawing { id, state } => self
+                .set_drawing_state(*id, state.clone())
+                .then_some(())
+                .ok_or_else(diverged),
+            HostEdit::RemoveDrawing { id } => {
+                self.remove_drawing(*id).map(drop).ok_or_else(diverged)
+            }
             HostEdit::LoadOlder { node, from } => self
                 .load_older(*node, *from)
                 .then_some(())
@@ -923,6 +929,24 @@ impl Graph {
                 Ok(())
             }
         }
+    }
+
+    /// Replays `edit`, a restart of `node`, for [`apply`](Self::apply).
+    fn apply_restart(
+        &mut self,
+        edit: &HostEdit,
+        node: NodeId,
+        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+    ) -> Result<(), ReplayError> {
+        let diverged = || ReplayError::Diverged { edit: edit.clone() };
+        let set = self.restart_set(node).ok_or_else(diverged)?;
+        let rebuilt = build_restart(&set, build).map_err(|error| match error {
+            RestartError::NoSuchNode { .. } => diverged(),
+            RestartError::Build { error, .. } => ReplayError::Build { error },
+            RestartError::OtherPorts { .. } => ReplayError::OtherPorts { edit: edit.clone() },
+        })?;
+        self.restart_with(node, set, rebuilt);
+        Ok(())
     }
 
     /// The steps run so far, with what the journaled nodes returned in each.
@@ -1416,6 +1440,9 @@ mod licence_tests;
 
 #[cfg(test)]
 mod restart_tests;
+
+#[cfg(test)]
+mod drawing_tests;
 
 #[cfg(test)]
 mod older_tests;
