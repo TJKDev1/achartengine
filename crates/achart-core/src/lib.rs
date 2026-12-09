@@ -32,7 +32,8 @@
 //! )?;
 //! assert_eq!(closes.row_count(), 3);
 //!
-//! // A source: it has no inputs, and resets its output to the dataset whenever it starts over.
+//! // A source: no inputs. It resets its output to the dataset when it starts over, which it
+//! // does on its first step and after a restart or a replace.
 //! #[derive(Debug)]
 //! struct FixedCloses(Dataset);
 //!

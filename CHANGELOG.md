@@ -10,77 +10,80 @@ Nothing has been released yet, so this section covers everything up to the first
 
 ### Breaking changes
 
-These change a public API or the plugin ABI. With no release out, they matter only to code
-written against `main`.
+These change a public API or the plugin ABI. Only code written against `main` is affected.
 
-- **Crate names:** the crates are `achart-*`, renamed from `ace-*` (#92, ADR 0011).
-- **Market crates:** `achart-indicators`, `achart-sources`, `achart-transforms`,
-  `achart-trading` and `achart-market-series` moved into `plugins/` (#181, ADR 0030).
-- **core:** columns can have missing values (#145, ADR 0015), and carry metadata for display
-  format and export rules (#153).
-- **core:** host edits can be undone and redone (#154), and a node can be restarted along with
-  everything downstream (#157).
-- **core:** history never reaches a node as an append. After an input's reset or revise, an
-  append the node returns becomes a revise at the end of its output, so sinks and an armed
-  broker don't act on old rows (#197, ADR 0037).
-- **view:** numbers and dates are formatted per locale (#159).
-- **host:** host calls are checked against the user's grants and refused with typed errors
-  (#167). Storage (#168), HTTP (#170), WebSocket (#173), server-sent events (#174) and secrets
-  (#175) went through the same change.
-- **host:** output ports carry tags such as `orders`, and a live broker must be armed before
-  orders reach it (#183, ADR 0031).
-- **workspace:** a graph saves into `workspace.json` and is rebuilt from it (#196, ADR 0035).
+- **Crate names:** the crates are `achart-*` instead of `ace-*` (#92, ADR 0011).
+- **Market crates:** `achart-indicators`, `achart-sources`, `achart-transforms` and
+  `achart-trading` moved into `plugins/` under the same names. Candles, OHLC bars, markers and
+  the volume profile moved from `achart-series` into the new `achart-market-series` (#181,
+  ADR 0030).
+- **ABI:** columns carry a validity bitmap for missing values (#145, ADR 0015) and metadata
+  for display and export (#153). Schemas carry tags, and `Init` carries the plugin's order
+  grant. `ABI_VERSION` is now 9, so plugins built against an older SDK must be rebuilt.
+- **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
+  `HostEdit` has `Restart` and `Reserve` variants (#157, #196), so exhaustive matches on it
+  need new arms.
+- **core:** after an input's reset or revise, an append a node returns reaches its consumers
+  as a revise at the end of the output. Sinks and an armed live broker no longer act on old
+  rows as if they were new (#197, ADR 0037).
+- **view:** scale ticks and crosshair values are formatted with a `Locale` the host passes in,
+  and `TimeParts` replaces `TimeLabel` (#159, ADR 0019).
+- **host:** `HostServices` takes the user's `Grants`, and a refused call returns a typed kind
+  beside its message (#167, ADR 0020). `HostRequest` is no longer `Copy` (#170), and
+  `NetBackend` gained methods for WebSockets and server-sent events (#173, #174).
+- **host:** a broker's orders input needs the `orders` tag, a live broker's also needs
+  `orders-live`, and orders reach a live broker only after the user arms it (#183, ADR 0031).
 
 ### Added
 
-- **core:** typed columns and datasets (#41), a `no_std` + `alloc` build, the dataflow graph with
-  typed ports (#71), and the update protocol with a step scheduler (#72). Nodes get a logical
-  clock and seeded random numbers, and steps and host edits are journaled so a replay repeats
-  them (#76, #93). Answers to resets are checked (#80), and output schemas can be derived from
-  the inputs (#188).
-- **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013): linear, log,
-  time, band and session-time scales with ticks (#79, #150), time labels in a display time zone
-  with the UTC offset shown for repeated clock times (#141, #202), a viewport with pan, zoom
-  and an auto-scaled y range (#137), panes sharing the x-axis with several y-axes (#158), a
-  crosshair that reads every dataset under the cursor (#139, #151), level of detail for large
-  datasets (#149), and hit-testing of input events from the frontend (#195).
-- **draw and series:** draw commands, and candle, line, OHLC bar, histogram, area, baseline,
-  marker and volume profile series (#83, #101, #143, #146).
-- **frontend-wgpu:** renders draw lists with wgpu (#85), and text with harfrust, skrifa and a
+- **core:** typed columns and datasets (#41), built `no_std` + `alloc`.
+- **core:** the dataflow graph with typed ports (#71), and the update protocol with a step
+  scheduler (#72).
+- **core:** a logical clock and seeded random numbers for nodes, and a journal of steps and host
+  edits so a replay repeats a run (#76, #93).
+- **core:** undo and redo of host edits (#154), and restarting a node with everything
+  downstream (#157).
+- **core:** output schemas derived from the inputs (#188).
+- **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
+  time, band and session-time scales have ticks (#79, #150).
+- **view:** time labels in a display time zone, with the UTC offset for clock times that occur
+  twice (#141, #202).
+- **view:** a viewport with pan, zoom and an auto-scaled y range (#137), and panes that share
+  the x-axis with several y-axes (#158).
+- **view:** a crosshair that reads every dataset under the cursor (#139, #151), and hit-testing
+  of input events from the frontend (#195).
+- **view:** level of detail for large datasets (#149).
+- **series:** draw commands, and candle, line, OHLC bar, histogram, area, baseline, marker and
+  volume profile series (#83, #101, #143, #146).
+- **frontend-wgpu:** draw lists rendered with wgpu (#85), and text with harfrust, skrifa and a
   glyph atlas that grows to 4096 texels (#86, #189).
-- **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), plugins running as graph nodes
-  on wasmtime (#104), `achart-sdk` for writing them in Rust (#106), a test harness for a
-  plugin's wasm build (#111), MessagePack settings (#115), the manifest in a custom section of
-  the module (#133, ADR 0012), host calls as plain Rust functions starting with `log` (#142),
-  per-node fuel and time metering with hot reload (#194), and settings schemas that the host
-  checks and describes as forms (#205).
-- **Data plugins:** CSV and seeded random-walk sources (#81), a recomputed SMA and an
-  incremental EMA, also built as plugins (#82, #115), resampling (#94), volume profiles (#101),
-  aligning one dataset onto another's times (#148), and bar replay (#178). Indicators and
-  transforms skip missing values (#147).
+- **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
+  nodes on wasmtime (#104).
+- **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a
+  plugin's wasm build (#111).
+- **Plugins:** MessagePack settings (#115), settings schemas the host checks and describes as
+  forms (#205), and the manifest in a custom section of the module (#133, ADR 0012).
+- **Plugins:** host calls as plain Rust functions (#142) for logging, storage (#168), HTTP
+  (#170), WebSocket (#173), server-sent events (#174) and secrets (#175, ADR 0026).
+- **Plugins:** each node's fuel and time metered, and plugins reloaded while running (#194).
+- **Data plugins:** CSV and seeded random-walk sources (#81), and a recomputed SMA and an
+  incremental EMA, also built as plugins (#82, #115).
+- **Data plugins:** resampling (#94), volume profiles (#101), aligning a dataset onto another's
+  times (#148) and bar replay (#178). Indicators and transforms skip missing values (#147).
 - **Trading:** an MA-cross strategy and a backtest broker (#176).
 - **Bus and sinks:** the bus, sink plugins and an alert sink (#182, ADR 0029).
+- **Workspaces:** `achart-workspace` saves a graph into `workspace.json`, and the graph is
+  rebuilt from it (#196, ADR 0035).
 
 ### Fixed
 
-- **core:** consumers aren't woken for changes that alter nothing, and dictionary entries that
-  no row uses are reused (#90).
+- **core:** consumers are no longer woken for changes that alter nothing.
+- **core:** a string column reuses dictionary entries that no row uses. A feed with a new label
+  on every tick used to fill the dictionary until edits failed (#90).
 - **deps:** wasmtime 51.0.1 for its security advisories, and serde 1.0.230 because 1.0.229 was
   yanked.
 
-### Tests
-
-- The vertical slice's output hashes are pinned on every platform, the plugin ABI's decode path
-  is fuzzed (#140), and the alert sink checks a licence read upstream before it posts (#187).
-
 ### Build
 
-- The workspace, strict lints, determinism bans, hooks and CI, with crate layering, `typos`,
-  `taplo`, `actionlint`, `zizmor`, actions pinned to SHAs, `achart-core` tests on
-  `wasm32-wasip1`, public API snapshots and mutation tests.
-
-### Documentation
-
-- The design and its ADRs, starting with the plugin ABI spikes on wasmtime and Extism (#42,
-  #66, ADR 0001), a style guide with readability checks (#39), and a glossary with templates for
-  decisions and spikes (#190).
+- The workspace, strict lints and CI. CI also checks the crates build for `wasm32`, snapshots
+  each crate's public API and runs mutation tests.
