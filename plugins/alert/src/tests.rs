@@ -12,7 +12,8 @@ use achart_indicators::Sma;
 use achart_sdk::Settings;
 use achart_sdk::core::{
     Change, Column, ColumnMeta, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
-    LicenceRule, Node, NodeDescription, NodeError, NodeId, Recomputed, Schema, Timestamp,
+    LicenceRule, Node, NodeDescription, NodeError, NodeId, Recompute, Recomputed, Schema,
+    Timestamp,
 };
 use achart_sdk::host::bus::{ALERT, Alert};
 use achart_sdk::host::{HttpMethod, LogLevel};
@@ -320,12 +321,31 @@ fn rows(times: &[i64], quantities: &[f64]) -> Dataset {
 /// The script feeding the alert plugin with `settings` in `host`, run one step per batch.
 /// Returns the step errors.
 fn run_script(host: &TestHost, settings: &Settings, batches: Vec<Vec<Change>>) -> Vec<String> {
+    run_script_through(host, settings, batches, None)
+}
+
+/// [`run_script`], with `between` taking the script's rows and passing them on to the alert
+/// plugin if it's given.
+fn run_script_through(
+    host: &TestHost,
+    settings: &Settings,
+    batches: Vec<Vec<Change>>,
+    between: Option<Box<dyn Node>>,
+) -> Vec<String> {
     let steps = batches.len() + 1;
     let mut graph = Graph::with_seed(1);
     let source = graph.add_node(Box::new(Script { batches }), describe("script"));
+    let feed = match between {
+        Some(node) => {
+            let between = graph.add_node(node, describe("between"));
+            graph.connect(source.output(0), between.input(0)).unwrap();
+            between
+        }
+        None => source,
+    };
     let (node, link) = alert_node(host, settings);
     let alert = graph.add_node(node, describe("achart.alert"));
-    graph.connect(source.output(0), alert.input(0)).unwrap();
+    graph.connect(feed.output(0), alert.input(0)).unwrap();
     let mut errors = Vec::new();
     for step in (0..).take(steps) {
         graph.wake(source);
@@ -426,10 +446,10 @@ fn bad_settings_are_refused() {
     }
 }
 
-/// `rows` whose quantities' licence forbids sending them outside the app.
-fn licensed_rows(times: &[i64], quantities: &[f64]) -> Dataset {
+/// `rows` whose quantities have `licence`.
+fn licensed_rows(times: &[i64], quantities: &[f64], licence: Licence) -> Dataset {
     let meta = ColumnMeta {
-        licence: NO_REDISTRIBUTION,
+        licence,
         ..ColumnMeta::default()
     };
     Dataset::new(
@@ -450,13 +470,22 @@ const NO_REDISTRIBUTION: Licence = Licence {
     redistribute: LicenceRule::Forbidden,
 };
 
+const NO_EXPORT: Licence = Licence {
+    export: LicenceRule::Forbidden,
+    redistribute: LicenceRule::Allowed,
+};
+
 #[test]
 fn alerts_from_licensed_rows_stay_in_the_app() {
     let host = host(approved_with_host());
     let alerts = host.bus.listen(ALERT);
     let batches = vec![
-        vec![Change::Reset(licensed_rows(&[], &[]))],
-        vec![Change::Append(licensed_rows(&[1], &[1.0]))],
+        vec![Change::Reset(licensed_rows(&[], &[], NO_REDISTRIBUTION))],
+        vec![Change::Append(licensed_rows(
+            &[1],
+            &[1.0],
+            NO_REDISTRIBUTION,
+        ))],
     ];
     let errors = run_script(&host, &settings(WEBHOOK), batches);
     assert_eq!(errors, Vec::<String>::new());
@@ -478,4 +507,68 @@ fn alerts_from_licensed_rows_stay_in_the_app() {
           outside the app"
         ]
     );
+}
+
+/// Copies its input with the metadata dropped, as a node that computes new columns from
+/// licensed ones does.
+#[derive(Debug)]
+struct Strip;
+
+impl Recompute for Strip {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn recompute(
+        &mut self,
+        _context: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        let columns = |dataset: &Dataset| {
+            dataset
+                .columns()
+                .iter()
+                .map(|column| Column::new(column.name.clone(), column.values.clone()))
+                .collect()
+        };
+        Ok(inputs
+            .iter()
+            .map(|&input| Dataset::new(columns(input), Some("time")).unwrap())
+            .collect())
+    }
+}
+
+#[test]
+fn a_licence_read_upstream_is_checked_and_only_its_redistribute_rule() {
+    // The alert plugin's input carries no licence: Strip dropped it, so only the graph's
+    // record of what Strip read tells the host.
+    for (licence, posts) in [(NO_REDISTRIBUTION, 0), (NO_EXPORT, 1)] {
+        let host = host(approved_with_host());
+        let batches = vec![
+            vec![Change::Reset(licensed_rows(&[], &[], licence))],
+            vec![Change::Append(licensed_rows(&[1], &[1.0], licence))],
+        ];
+        let errors = run_script_through(
+            &host,
+            &settings(WEBHOOK),
+            batches,
+            Some(Box::new(Recomputed::new(Strip))),
+        );
+        assert_eq!(errors, Vec::<String>::new(), "{licence:?}");
+        assert_eq!(host.net.borrow().sent().len(), posts, "{licence:?}");
+        let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
+        let refused: &[&str] = if posts == 0 {
+            &[
+                "couldn't post the alert: the node has read rows whose licence forbids sending \
+               them outside the app",
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(warnings, refused, "{licence:?}");
+    }
 }
