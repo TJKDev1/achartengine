@@ -1,0 +1,215 @@
+//! Input events a frontend sends the host: pointer, wheel, key and touch (ADR 0033).
+//!
+//! Positions are in the same pixels as draw commands, from the top left of the surface with y
+//! growing downward, so a host can hit-test an event against the shapes it drew without
+//! converting it. A frontend turns its platform's events into these, and the host decides what
+//! they mean: pan, zoom, move the crosshair or drag a drawing's handle.
+//!
+//! Text entry goes through the input method, whose events ADR 0009 describes; a [`KeyEvent`]
+//! is for shortcuts and edit keys.
+
+use alloc::string::String;
+
+use crate::Point;
+
+/// One input event from a frontend.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    /// The mouse or a pen moved, was pressed or released, or left the surface.
+    Pointer(PointerEvent),
+    /// A wheel or touchpad scrolled.
+    Wheel(WheelEvent),
+    /// A key went down, repeated or came up.
+    Key(KeyEvent),
+    /// A finger touched, moved on or left the surface.
+    Touch(TouchEvent),
+}
+
+/// A mouse or pen event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEvent {
+    /// What happened.
+    pub action: PointerAction,
+    /// Where the pointer is. When it has left the surface, the last place it was on it.
+    pub point: Point,
+    /// The modifier keys held at the time.
+    pub modifiers: Modifiers,
+}
+
+/// What a pointer did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerAction {
+    /// It moved to [`PointerEvent::point`].
+    Moved,
+    /// A button went down.
+    Pressed(Button),
+    /// A button came up.
+    Released(Button),
+    /// It left the surface.
+    Left,
+}
+
+/// A mouse button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    /// The main button, usually the left one.
+    Primary,
+    /// The button that opens context menus, usually the right one.
+    Secondary,
+    /// The middle button or wheel click.
+    Middle,
+    /// The side button that goes back.
+    Back,
+    /// The side button that goes forward.
+    Forward,
+    /// Any other button, by the platform's number for it.
+    Other(u16),
+}
+
+/// A scroll from a mouse wheel or a touchpad.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelEvent {
+    /// Where the pointer was, which a zoom keeps still.
+    pub point: Point,
+    /// How far it scrolled.
+    pub delta: WheelDelta,
+    /// The modifier keys held at the time.
+    pub modifiers: Modifiers,
+}
+
+/// How far a scroll went, with winit's signs: positive `y` when the wheel turns away from the
+/// user, which moves the content down, and positive `x` when it moves the content right. A
+/// browser frontend negates the DOM's `deltaX` and `deltaY`, which have the opposite signs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WheelDelta {
+    /// Lines or notches, as a mouse wheel reports them.
+    Lines {
+        /// Notches to the right.
+        x: f32,
+        /// Notches up.
+        y: f32,
+    },
+    /// Pixels, as a touchpad reports them.
+    Pixels {
+        /// Pixels to the right.
+        x: f32,
+        /// Pixels up.
+        y: f32,
+    },
+}
+
+/// A key event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    /// The key, after the keyboard layout has been applied.
+    pub key: Key,
+    /// Whether it went down, repeated or came up.
+    pub state: KeyState,
+    /// The modifier keys held at the time.
+    pub modifiers: Modifiers,
+}
+
+/// A key, as the keyboard layout names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    /// A key with a name, such as Escape or an arrow.
+    Named(NamedKey),
+    /// A key that types text, with that text: `"a"`, `"A"` with Shift, `"+"`.
+    Character(String),
+    /// A key this list has no name for.
+    Other,
+}
+
+/// The keys a chart's shortcuts and text fields need by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedKey {
+    /// Enter or Return.
+    Enter,
+    /// Escape.
+    Escape,
+    /// Tab.
+    Tab,
+    /// Space.
+    Space,
+    /// Backspace.
+    Backspace,
+    /// Delete.
+    Delete,
+    /// The left arrow.
+    ArrowLeft,
+    /// The right arrow.
+    ArrowRight,
+    /// The up arrow.
+    ArrowUp,
+    /// The down arrow.
+    ArrowDown,
+    /// Home.
+    Home,
+    /// End.
+    End,
+    /// Page Up.
+    PageUp,
+    /// Page Down.
+    PageDown,
+    /// Either Shift key.
+    Shift,
+    /// Either Control key.
+    Control,
+    /// Either Alt or Option key.
+    Alt,
+    /// Either Windows, Command or Super key.
+    Meta,
+}
+
+/// Whether a key went down, repeated while held, or came up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyState {
+    /// The key went down.
+    Pressed,
+    /// The key is held and the platform repeated it.
+    Repeated,
+    /// The key came up.
+    Released,
+}
+
+/// The modifier keys held during an event.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each modifier is held or not, independently of the others"
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    /// Shift.
+    pub shift: bool,
+    /// Control.
+    pub control: bool,
+    /// Alt, or Option on macOS.
+    pub alt: bool,
+    /// The Windows, Command or Super key.
+    pub meta: bool,
+}
+
+/// A touch event for one finger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TouchEvent {
+    /// What the finger did.
+    pub phase: TouchPhase,
+    /// Which finger, the same from [`TouchPhase::Started`] until it ends. Two fingers at once,
+    /// as in a pinch, have different ids.
+    pub finger: u64,
+    /// Where the finger is.
+    pub point: Point,
+}
+
+/// What a finger did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// It touched the surface.
+    Started,
+    /// It moved.
+    Moved,
+    /// It left the surface.
+    Ended,
+    /// The platform took the touch away, as when a system gesture starts.
+    Cancelled,
+}

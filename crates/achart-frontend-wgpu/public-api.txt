@@ -23,6 +23,26 @@ impl core::marker::Unpin for achart_frontend_wgpu::RendererError
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::RendererError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::RendererError
 impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::RendererError
+pub struct achart_frontend_wgpu::InputTranslator
+impl achart_frontend_wgpu::InputTranslator
+pub const fn achart_frontend_wgpu::InputTranslator::new() -> Self
+pub fn achart_frontend_wgpu::InputTranslator::translate(&mut self, &winit::event::WindowEvent) -> core::option::Option<achart_draw::input::Input>
+impl core::clone::Clone for achart_frontend_wgpu::InputTranslator
+pub fn achart_frontend_wgpu::InputTranslator::clone(&self) -> Self
+impl core::default::Default for achart_frontend_wgpu::InputTranslator
+pub fn achart_frontend_wgpu::InputTranslator::default() -> Self
+impl core::fmt::Debug for achart_frontend_wgpu::InputTranslator
+pub fn achart_frontend_wgpu::InputTranslator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_frontend_wgpu::InputTranslator
+impl core::marker::Forget for achart_frontend_wgpu::InputTranslator
+impl core::marker::Freeze for achart_frontend_wgpu::InputTranslator
+impl core::marker::Move for achart_frontend_wgpu::InputTranslator
+impl core::marker::Send for achart_frontend_wgpu::InputTranslator
+impl core::marker::Sync for achart_frontend_wgpu::InputTranslator
+impl core::marker::Unpin for achart_frontend_wgpu::InputTranslator
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::InputTranslator
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::InputTranslator
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTranslator
 pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, achart_draw::Color, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>

@@ -26,6 +26,11 @@ exclude_re = [
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
   'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
   'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
+  # Most of winit's window events hold a `DeviceId`, which a test can only make with the unsafe
+  # `DeviceId::dummy`, so the arms of `InputTranslator::translate` that read one can't be
+  # tested. Each arm calls a helper that the tests in `input/tests.rs` check.
+  'achart-frontend-wgpu/src/input\.rs:.* delete match arm WindowEvent::(CursorMoved|CursorLeft|MouseInput|MouseWheel|KeyboardInput|Touch)',
+  'achart-frontend-wgpu/src/input\.rs:.* replace match guard|replace InputTranslator::translate -> Option<Input> with Some',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
