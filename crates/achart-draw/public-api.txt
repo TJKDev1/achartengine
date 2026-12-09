@@ -314,7 +314,11 @@ pub achart_draw::theme::ColorToken::Border
 pub achart_draw::theme::ColorToken::Crosshair
 pub achart_draw::theme::ColorToken::Down
 pub achart_draw::theme::ColorToken::DownFill
+pub achart_draw::theme::ColorToken::Drawing
+pub achart_draw::theme::ColorToken::DrawingSelected
 pub achart_draw::theme::ColorToken::Grid
+pub achart_draw::theme::ColorToken::HandleFill
+pub achart_draw::theme::ColorToken::HandleOutline
 pub achart_draw::theme::ColorToken::Line
 pub achart_draw::theme::ColorToken::Neutral
 pub achart_draw::theme::ColorToken::NeutralFill
@@ -325,7 +329,7 @@ pub achart_draw::theme::ColorToken::TextMuted
 pub achart_draw::theme::ColorToken::Up
 pub achart_draw::theme::ColorToken::UpFill
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 17]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 21]
 pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::ColorToken
@@ -355,6 +359,7 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::ColorToken
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::ColorToken
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::ColorToken
 pub enum achart_draw::theme::LengthToken
+pub achart_draw::theme::LengthToken::DrawingWidth
 pub achart_draw::theme::LengthToken::FocusWidth
 pub achart_draw::theme::LengthToken::LargeSpace
 pub achart_draw::theme::LengthToken::LargeTextSize
@@ -367,7 +372,7 @@ pub achart_draw::theme::LengthToken::SmallTextSize
 pub achart_draw::theme::LengthToken::TextSize
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
-pub const achart_draw::theme::LengthToken::ALL: [Self; 11]
+pub const achart_draw::theme::LengthToken::ALL: [Self; 12]
 pub const fn achart_draw::theme::LengthToken::default_pixels(self) -> f32
 pub fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str

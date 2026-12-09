@@ -64,7 +64,7 @@ impl Chart {
         Self {
             editor: Editor::new(5.0),
             graph: Graph::new(),
-            trendline: Trendline::default(),
+            trendline: Trendline,
         }
     }
 
@@ -116,7 +116,12 @@ impl Chart {
 fn line(start: crate::ChartPoint, end: crate::ChartPoint) -> Drawing {
     Drawing {
         tool: Trendline::KIND.to_owned(),
-        state: TrendlineState { start, end }.encode(),
+        state: TrendlineState {
+            start,
+            end,
+            color: None,
+        }
+        .encode(),
     }
 }
 
@@ -143,7 +148,8 @@ fn dragging_with_the_tool_armed_creates_a_line() {
             .draw(
                 &TrendlineState {
                     start: at(100, 200.0),
-                    end: at(200, 300.0)
+                    end: at(200, 300.0),
+                    color: None,
                 }
                 .encode(),
                 &frame(),
@@ -163,7 +169,8 @@ fn dragging_with_the_tool_armed_creates_a_line() {
         chart.lines(),
         vec![TrendlineState {
             start: at(100, 200.0),
-            end: at(300, 400.0)
+            end: at(300, 400.0),
+            color: None,
         }],
         "the line ends where the drag did"
     );
@@ -191,7 +198,8 @@ fn two_clicks_create_a_line() {
         chart.lines(),
         vec![TrendlineState {
             start: at(100, 200.0),
-            end: at(300, 400.0)
+            end: at(300, 400.0),
+            color: None,
         }],
         "the second click places the end"
     );
@@ -238,7 +246,8 @@ fn grabbing_a_handle_moves_that_end_in_one_step() {
         chart.lines(),
         vec![TrendlineState {
             start: at(100, 200.0),
-            end: at(310, 420.0)
+            end: at(310, 420.0),
+            color: None,
         }],
         "the end moved as the pointer did, from where it pressed"
     );
@@ -248,7 +257,8 @@ fn grabbing_a_handle_moves_that_end_in_one_step() {
         chart.lines(),
         vec![TrendlineState {
             start: at(100, 200.0),
-            end: at(300, 400.0)
+            end: at(300, 400.0),
+            color: None,
         }],
         "back where it was"
     );
@@ -266,7 +276,8 @@ fn grabbing_the_line_moves_all_of_it() {
         chart.lines(),
         vec![TrendlineState {
             start: at(110, 210.0),
-            end: at(310, 410.0)
+            end: at(310, 410.0),
+            color: None,
         }],
         "both ends moved"
     );
@@ -285,8 +296,8 @@ fn a_click_on_a_line_selects_it_without_an_edit() {
     let layer = chart.draw();
     assert_eq!(
         layer.commands.len(),
-        2,
-        "a selected line draws its handles too"
+        3,
+        "a selected line draws its handles too, outlines and fills"
     );
 }
 
@@ -549,6 +560,7 @@ fn the_draft_is_drawn_in_place_of_the_line() {
             &TrendlineState {
                 start: at(120, 200.0),
                 end: at(320, 400.0),
+                color: None,
             }
             .encode(),
             &frame(),
@@ -556,7 +568,7 @@ fn the_draft_is_drawn_in_place_of_the_line() {
         )
         .unwrap();
     assert_eq!(
-        layer.commands.get(..2),
+        layer.commands.get(..moved.commands.len()),
         Some(moved.commands.as_slice()),
         "the dragged line first, moved and selected"
     );
@@ -566,6 +578,7 @@ fn the_draft_is_drawn_in_place_of_the_line() {
             &TrendlineState {
                 start: at(0, 0.0),
                 end: at(10, 10.0),
+                color: None,
             }
             .encode(),
             &frame(),
@@ -573,7 +586,7 @@ fn the_draft_is_drawn_in_place_of_the_line() {
         )
         .unwrap();
     assert_eq!(
-        layer.commands.get(2..),
+        layer.commands.get(moved.commands.len()..),
         Some(other.commands.as_slice()),
         "then the other line, plain and where it was"
     );

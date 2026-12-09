@@ -33,6 +33,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `NetBackend` gained methods for WebSockets and server-sent events (#173, #174).
 - **host:** a broker's orders input needs the `orders` tag, a live broker's also needs
   `orders-live`, and orders reach a live broker only after the user arms it (#183, ADR 0031).
+- **draw, tools:** `ColorToken` and `LengthToken` have tokens for drawings, so exhaustive
+  matches on them need new arms. `Trendline` has no `stroke` field and draws with those tokens,
+  and `TrendlineState` has a `color` field for a colour the user picked (#212, ADR 0038, 0039).
 
 ### Added
 
