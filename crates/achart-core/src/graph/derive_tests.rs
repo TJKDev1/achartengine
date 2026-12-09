@@ -2,7 +2,10 @@
 
 use super::replay_tests::describe;
 use super::tests::{bars_output, needs_close};
-use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId, RunError};
+use super::{
+    ConnectError, Connection, Context, Graph, Input, Node, NodeError, NodeId, RunError, SavedGraph,
+    SavedNode, Unconnected,
+};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -614,4 +617,114 @@ fn a_reset_is_checked_against_the_derived_schema() {
 fn a_node_derives_its_declared_schemas_unless_it_says_otherwise() {
     let source = Source(volume_bars());
     assert_eq!(source.outputs_for(&[]), source.outputs());
+}
+
+/// A saved graph with `kinds` as nodes 0, 1, … and a connection from output 0 to input 0 for
+/// each `(from, to)` in `wires`, in that order.
+fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
+    SavedGraph {
+        seed: 0,
+        nodes: kinds
+            .iter()
+            .enumerate()
+            .map(|(id, kind)| SavedNode {
+                id: NodeId::from_index(id),
+                description: describe(kind),
+            })
+            .collect(),
+        connections: wires
+            .iter()
+            .map(|&(from, to)| Connection {
+                from: NodeId::from_index(from).output(0),
+                to: NodeId::from_index(to).input(0),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_load_connects_a_source_before_what_relies_on_its_derived_schema() {
+    // The reader's connection is saved first, since the reader has the lowest id, but it fits
+    // only once the pass is fed the volume.
+    let file = saved(&["reader", "volume", "pass"], &[(2, 0), (1, 2)]);
+    let loaded = Graph::load(&file, &mut build).unwrap();
+    assert_eq!(loaded.unconnected, Vec::new(), "every connection fits");
+    let mut graph = loaded.graph;
+    assert_eq!(
+        source_of(&graph, NodeId::from_index(0).input(0)),
+        Some(NodeId::from_index(2).output(0)),
+        "the reader reads the pass"
+    );
+    assert_eq!(graph.take_dropped(), Vec::new(), "nothing was dropped");
+    graph.step(Timestamp(1)).unwrap();
+}
+
+#[test]
+fn a_load_reports_a_connection_the_rebuilt_source_no_longer_derives_for() {
+    // The source's plugin changed: it no longer gives a volume, so the pass doesn't pass one on.
+    let mut without_volume = |description: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        match description.kind.as_str() {
+            "volume" => Ok(Box::new(Source(close_bars()))),
+            _ => build(description),
+        }
+    };
+    let file = saved(&["volume", "pass", "reader"], &[(0, 1), (1, 2)]);
+    let loaded = Graph::load(&file, &mut without_volume).unwrap();
+    let pass = NodeId::from_index(1);
+    let reader = NodeId::from_index(2);
+    assert_eq!(
+        loaded.unconnected,
+        vec![Unconnected {
+            connection: Connection {
+                from: pass.output(0),
+                to: reader.input(0),
+            },
+            error: ConnectError::Mismatch {
+                from: pass.output(0),
+                to: reader.input(0),
+                mismatch: SchemaMismatch::MissingColumn {
+                    column: "volume".to_owned()
+                },
+            },
+        }],
+        "the reader's connection is reported"
+    );
+    let mut graph = loaded.graph;
+    assert_eq!(
+        source_of(&graph, pass.input(0)),
+        Some(NodeId::from_index(0).output(0)),
+        "the pass is still fed"
+    );
+    assert_eq!(graph.take_dropped(), Vec::new(), "the list starts empty");
+    graph.step(Timestamp(1)).unwrap();
+    assert!(
+        graph.output(pass.output(0)).is_some(),
+        "the pass runs without the reader"
+    );
+}
+
+#[test]
+fn a_load_tries_connections_around_a_cycle_in_the_order_saved() {
+    let file = saved(&["pass", "pass"], &[(0, 1), (1, 0)]);
+    let loaded = Graph::load(&file, &mut build).unwrap();
+    let (first, second) = (NodeId::from_index(0), NodeId::from_index(1));
+    assert_eq!(
+        source_of(&loaded.graph, second.input(0)),
+        Some(first.output(0)),
+        "the first connection is made"
+    );
+    assert_eq!(
+        loaded.unconnected,
+        vec![Unconnected {
+            connection: Connection {
+                from: second.output(0),
+                to: first.input(0),
+            },
+            error: ConnectError::Cycle {
+                from: second.output(0),
+                to: first.input(0),
+            },
+        }],
+        "the second would close the cycle"
+    );
 }
