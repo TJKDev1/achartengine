@@ -392,3 +392,6 @@ fn node_error(error: &impl ToString) -> NodeError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod feedback_tests;

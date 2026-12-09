@@ -1,0 +1,66 @@
+{
+  "version": 2,
+  "seed": 18446744073709551615,
+  "nodes": [
+    {
+      "id": 0,
+      "kind": "source",
+      "settings": {
+        "big": -9223372036854775808,
+        "live": true,
+        "missing": {"f64": "NaN"},
+        "start": 100.0,
+        "symbol": "BTC-USD"
+      }
+    },
+    {
+      "id": 2,
+      "kind": "sma",
+      "settings": {
+        "column": "close",
+        "period": 20
+      }
+    },
+    {
+      "id": 3,
+      "kind": "sma",
+      "settings_msgpack": ""
+    }
+  ],
+  "connections": [
+    {
+      "from": {"node": 0, "port": 0},
+      "to": {"node": 2, "port": 0}
+    },
+    {
+      "from": {"node": 2, "port": 0},
+      "to": {"node": 0, "port": 0},
+      "edge": "feedback"
+    }
+  ],
+  "viewport": {
+    "start": -5,
+    "end": 86400000000000,
+    "y": {"fixed": {"start": 0.5, "end": "inf"}}
+  },
+  "panes": [
+    {
+      "id": 4,
+      "height": 2.0,
+      "axes": [
+        {"id": 7, "side": "right", "y": "auto"},
+        {"id": 8, "side": "hidden", "y": {"fixed": {"start": 0.0, "end": 1e3}}}
+      ]
+    },
+    {
+      "id": 5,
+      "height": 1.0,
+      "axes": [
+        {"id": 9, "side": "left", "y": "auto"}
+      ]
+    }
+  ],
+  "drawings": [
+    {"tool": "trendline", "state": "92cd03e8cd07D0"}
+  ]
+}

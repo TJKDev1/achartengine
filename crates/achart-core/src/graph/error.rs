@@ -36,12 +36,22 @@ pub enum ConnectError {
         /// What is missing or has the wrong type.
         mismatch: SchemaMismatch,
     },
-    /// The input's node already feeds the output's node, directly or through others.
+    /// The connection would make the order the nodes run in a loop: over a forward edge, the
+    /// input's node already runs before the output's, directly or through others; over a
+    /// feedback edge, the output's node already runs before the input's, or they are the same
+    /// node.
     Cycle {
         /// The output port.
         from: OutputPort,
         /// The input port.
         to: InputPort,
+    },
+    /// A feedback edge needs an empty dataset of the output's declared schema to hand on before
+    /// the output's first reset, and the schema can't describe one: it has no column of its
+    /// key's type, or two columns share a name (ADR 0042).
+    NoEmptyDataset {
+        /// The output port.
+        from: OutputPort,
     },
 }
 
@@ -57,6 +67,11 @@ impl fmt::Display for ConnectError {
             Self::Cycle { from, to } => {
                 write!(f, "feeding {from} into {to} would make a cycle")
             }
+            Self::NoEmptyDataset { from } => write!(
+                f,
+                "{from} can't feed a feedback edge: its schema can't describe an empty dataset \
+                 to read before its first reset"
+            ),
         }
     }
 }

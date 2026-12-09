@@ -36,10 +36,10 @@ fn node(id: usize, kind: &str) -> SavedNode {
 }
 
 fn wire(from: usize, to: usize) -> Connection {
-    Connection {
-        from: NodeId::from_index(from).output(0),
-        to: NodeId::from_index(to).input(0),
-    }
+    Connection::forward(
+        NodeId::from_index(from).output(0),
+        NodeId::from_index(to).input(0),
+    )
 }
 
 #[test]

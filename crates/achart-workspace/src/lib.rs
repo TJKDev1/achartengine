@@ -13,11 +13,11 @@
 //!
 //! # Format
 //!
-//! Version 1, the first, looks like this:
+//! Version 2 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 1,
+//!   "version": 2,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -83,6 +83,9 @@
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
 //! - `viewport` and `panes` are `null` in a workspace without a chart, such as a headless run.
+//! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
+//!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
+//!   connections are all forward edges.
 //! - `drawings` are the graph's drawings in the order they are drawn (ADR 0038). A drawing's
 //!   state is its tool's MessagePack bytes, in hex, which the engine keeps without reading, as
 //!   it does a node's settings. A drawing's id isn't written: a load numbers the drawings again.
@@ -108,7 +111,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]

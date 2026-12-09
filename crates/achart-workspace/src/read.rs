@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, Drawing, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph, SavedNode,
-    Timestamp,
+    Connection, Drawing, Edge, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph,
+    SavedNode, Timestamp,
 };
 use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
 
@@ -22,12 +22,20 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
-        1 => version_1(&root),
+        1 => read(&root, connection_1),
+        2 => read(&root, connection_2),
         version => Err(ReadError::UnknownVersion { version }),
     }
 }
 
-fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
+/// A workspace of version 1 or 2, which differ only in how they read a connection.
+///
+/// Version 2 adds the kind of each connection's edge (ADR 0042). A version 1 reader would
+/// ignore that member and load a feedback edge as a forward one, so the version went up.
+fn read(
+    root: &Object<'_>,
+    connection: fn(&Json, String) -> Result<Connection, ReadError>,
+) -> Result<Workspace, ReadError> {
     let graph = SavedGraph {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: root.items("nodes", node)?,
@@ -94,8 +102,24 @@ fn setting(json: &Json) -> Option<Setting> {
     }
 }
 
-fn connection(json: &Json, path: String) -> Result<Connection, ReadError> {
-    let connection = Object::new(json, path)?;
+/// A connection of version 1, which are all forward edges.
+fn connection_1(json: &Json, path: String) -> Result<Connection, ReadError> {
+    connection(&Object::new(json, path)?, Edge::Forward)
+}
+
+/// A connection of version 2: version 1's, with an `edge` of `"feedback"` for a feedback edge.
+/// A missing `edge` is a forward one.
+fn connection_2(json: &Json, path: String) -> Result<Connection, ReadError> {
+    let object = Object::new(json, path)?;
+    let edge = match object.get("edge") {
+        None => Edge::Forward,
+        Some(_) => object.field("edge", r#""forward" or "feedback""#, edge)?,
+    };
+    connection(&object, edge)
+}
+
+/// The ports of `connection`, joined by an edge of kind `edge`.
+fn connection(connection: &Object<'_>, edge: Edge) -> Result<Connection, ReadError> {
     let (from_node, from_port) = connection.field("from", "a port", port)?;
     let (to_node, to_port) = connection.field("to", "a port", port)?;
     Ok(Connection {
@@ -107,7 +131,16 @@ fn connection(json: &Json, path: String) -> Result<Connection, ReadError> {
             node: NodeId::from_index(to_node),
             port: to_port,
         },
+        edge,
     })
+}
+
+fn edge(json: &Json) -> Option<Edge> {
+    match as_str(json)? {
+        "forward" => Some(Edge::Forward),
+        "feedback" => Some(Edge::Feedback),
+        _ => None,
+    }
 }
 
 /// A port's node and number.
