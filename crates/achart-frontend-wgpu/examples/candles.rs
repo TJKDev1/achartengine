@@ -46,8 +46,8 @@ const AVERAGE_STROKE: Stroke = Stroke {
 };
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
-/// The title above the chart.
-const TITLE_SIZE: Length = Length::Token(LengthToken::LargeTextSize);
+/// The title above the chart, sized to fit the margin rather than by the theme.
+const TITLE_SIZE: Length = Length::Pixels(14.0);
 const TITLE_COLOR: Paint = Paint::Token(ColorToken::Text);
 /// The window's title when the pointer isn't over a bar.
 const TITLE: &str = "AChartEngine candles";

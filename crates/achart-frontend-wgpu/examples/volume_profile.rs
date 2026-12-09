@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
-use achart_draw::theme::{ColorToken, LengthToken, Theme};
+use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Command, Length, Paint, Point};
 use achart_frontend_wgpu::WindowRenderer;
 use achart_market_series::{CandleStyle, ProfileStyle, candles, volume_profile};
@@ -43,8 +43,8 @@ const MARGIN: f64 = 24.0;
 /// Where the title starts, in the top margin and in line with the chart's left edge.
 const TITLE_LEFT: f32 = 24.0;
 const TITLE_BASELINE: f32 = 17.0;
-/// The title above the chart.
-const TITLE_SIZE: Length = Length::Token(LengthToken::LargeTextSize);
+/// The title above the chart, sized to fit the margin rather than by the theme.
+const TITLE_SIZE: Length = Length::Pixels(14.0);
 const TITLE_COLOR: Paint = Paint::Token(ColorToken::Text);
 
 type Failure = Box<dyn Error>;

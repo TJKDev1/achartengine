@@ -37,11 +37,11 @@ fn describe(kind: &str) -> NodeDescription {
 }
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
-const LINEAR_DRAW_HASH: u64 = 0x4969_5236_489f_fdc5;
-const LOG_DRAW_HASH: u64 = 0xd58c_0caf_ce5d_bb08;
+const LINEAR_DRAW_HASH: u64 = 0xf8fc_c840_67c5_3a7f;
+const LOG_DRAW_HASH: u64 = 0x9d54_7938_09b5_02d4;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0x48ea_0782_dfca_ae1a;
-const MARKS_DRAW_HASH: u64 = 0xe354_a389_c82f_0ba3;
+const MARKS_DRAW_HASH: u64 = 0x13ce_c39e_d83c_67f5;
 const MARKERS_DRAW_HASH: u64 = 0xbbfb_6890_5b3f_59e1;
 
 struct Slice {
@@ -358,8 +358,9 @@ impl Fnv {
         self.bytes(&[color.r, color.g, color.b, color.a]);
     }
 
-    /// A colour hashes as its four bytes, so the hashes from before tokens still hold, and a
-    /// token as 255 and its name.
+    /// A colour hashes as its four bytes, as before tokens. A token hashes as 255 and then its
+    /// name, which matches a colour whose red is 255 and whose other bytes spell the name's
+    /// start; no test draws such a colour.
     fn paint(&mut self, paint: Paint) {
         match paint {
             Paint::Color(color) => self.color(color),
@@ -370,11 +371,15 @@ impl Fnv {
         }
     }
 
-    /// Pixels hash as their bits, and a token as its name.
+    /// Pixels hash as their bits, as before tokens, and a token as 255 and then its name, as in
+    /// [`Self::paint`].
     fn length(&mut self, length: Length) {
         match length {
             Length::Pixels(pixels) => self.f32(pixels),
-            Length::Token(token) => self.bytes(token.name().as_bytes()),
+            Length::Token(token) => {
+                self.bytes(&[u8::MAX]);
+                self.bytes(token.name().as_bytes());
+            }
         }
     }
 

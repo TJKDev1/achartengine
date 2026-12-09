@@ -68,6 +68,14 @@ pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
     bytes
 }
 
+/// A stroke with its tokens resolved.
+#[derive(Clone, Copy)]
+struct Line {
+    color: Color,
+    /// In pixels.
+    width: f32,
+}
+
 /// Triangles being built for a surface of a given size.
 struct Mesh<'t> {
     width: f32,
@@ -78,28 +86,33 @@ struct Mesh<'t> {
 }
 
 impl Mesh<'_> {
-    /// Adds the triangles for `command`.
+    /// Adds the triangles for `command`. Its tokens are resolved once, however many shapes it
+    /// has.
     fn push_command(&mut self, command: &Command) {
         match command {
             Command::FillRects { color, rects } => {
+                let fill = self.theme.paint(*color);
                 for rect in rects {
-                    self.push_quad(corners(*rect), self.theme.paint(*color));
+                    self.push_quad(corners(*rect), fill);
                 }
             }
             Command::FillTriangles { color, triangles } => {
+                let fill = self.theme.paint(*color);
                 for &[a, b, c] in triangles {
-                    self.push_solid(&[a, b, c], self.theme.paint(*color));
+                    self.push_solid(&[a, b, c], fill);
                 }
             }
             Command::Segments { stroke, segments } => {
+                let line = self.line(*stroke);
                 for [from, to] in segments {
-                    self.push_segment(*from, *to, *stroke);
+                    self.push_segment(*from, *to, line);
                 }
             }
             Command::Polyline { stroke, points } => {
+                let line = self.line(*stroke);
                 for pair in points.windows(2) {
                     if let [from, to] = pair {
-                        self.push_segment(*from, *to, *stroke);
+                        self.push_segment(*from, *to, line);
                     }
                 }
             }
@@ -109,23 +122,31 @@ impl Mesh<'_> {
                 size,
                 color,
             } => {
-                let (size, color) = (self.theme.pixels(*size), self.theme.paint(*color));
-                for glyph in self.text.layout(*origin, content, size) {
-                    self.push_glyph(glyph.rect, glyph.mask, color);
+                let (pixels, fill) = (self.theme.pixels(*size), self.theme.paint(*color));
+                for glyph in self.text.layout(*origin, content, pixels) {
+                    self.push_glyph(glyph.rect, glyph.mask, fill);
                 }
             }
         }
     }
 
-    /// Adds a quad as wide as the stroke, centred on the line from `from` to `to`.
+    /// The colour and width of `stroke` in the theme.
+    fn line(&self, stroke: Stroke) -> Line {
+        Line {
+            color: self.theme.paint(stroke.color),
+            width: self.theme.pixels(stroke.width),
+        }
+    }
+
+    /// Adds a quad as wide as `line`, centred on the line from `from` to `to`.
     ///
     /// A segment with no length, or with an end that isn't finite, has no direction to widen it
     /// in. Dividing by its length then gives NaN corners, which [`Self::push_vertices`] drops,
     /// so it draws nothing.
-    fn push_segment(&mut self, from: Point, to: Point, stroke: Stroke) {
+    fn push_segment(&mut self, from: Point, to: Point, line: Line) {
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let length = (dx * dx + dy * dy).sqrt();
-        let half = self.theme.pixels(stroke.width) / 2.0;
+        let half = line.width / 2.0;
         let (nx, ny) = (-dy / length * half, dx / length * half);
         self.push_quad(
             [
@@ -134,7 +155,7 @@ impl Mesh<'_> {
                 Point::new(to.x - nx, to.y - ny),
                 Point::new(from.x - nx, from.y - ny),
             ],
-            self.theme.paint(stroke.color),
+            line.color,
         );
     }
 
@@ -629,7 +650,7 @@ mod tests {
             vertices[6..].iter().all(|vertex| vertex.color == down),
             "the segment has its down colour"
         );
-        // From y 60 to 68 in pixels: the segment is 8 pixels wide, as the theme says.
+        // From y 60 to 68 in pixels.
         let ys: Vec<f32> = vertices[6..]
             .iter()
             .map(|vertex| vertex.position[1])
@@ -637,7 +658,7 @@ mod tests {
         assert_eq!(
             ys,
             [-0.0625, -0.0625, 0.0625, -0.0625, 0.0625, 0.0625],
-            "width"
+            "the segment is 8 pixels wide, as the theme says"
         );
     }
 

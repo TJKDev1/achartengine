@@ -4,10 +4,6 @@
 //! Draw commands name tokens through [`Paint::Token`] and [`Length::Token`], and the host
 //! resolves them with [`Theme::paint`] and [`Theme::pixels`] when it draws. Code that lays
 //! things out reads lengths and durations from a [`Theme`] directly.
-//!
-//! A [`Theme`] is one of the built-in [`Palette`]s with [`Overrides`] on top, and gives every
-//! token a value. A theme file holds the palette and the overrides (see [`Theme::parse`]); the
-//! host applies further overrides for one chart or panel with [`Theme::with`].
 
 use alloc::collections::BTreeMap;
 use core::fmt;

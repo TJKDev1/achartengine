@@ -72,8 +72,9 @@ The built-in series default to tokens: candles and OHLC bars to `color.up` and `
 still takes a fixed `Color` where the user picked one.
 
 Code that lays things out reads lengths and durations from a `Theme` directly. For a plugin in
-WASM, the host will pass the theme's values when the panel role arrives (T7), and send them again
-when the theme changes, which lays the panel out again without touching its data (#200).
+WASM, the host will pass the theme's values when the panel role arrives (T7, #200), and send
+them again when the theme changes. The panel then lays itself out again without touching its
+data.
 
 ## Consequences
 

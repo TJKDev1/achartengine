@@ -4,6 +4,7 @@ use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 use super::{ColorToken, LengthToken, MotionToken, Overrides, Palette, Theme};
@@ -24,8 +25,10 @@ impl Theme {
     ///
     /// `base` names the [`Palette`] and may come before or after the tokens; without it the theme
     /// starts from the default palette. Colours are `"#rrggbb"` or `"#rrggbbaa"` in quotes,
-    /// lengths a number of pixels, at least 0, and durations a whole number of milliseconds.
-    /// Blank lines and lines starting with `#` are skipped. Each name may appear once.
+    /// lengths a number of pixels, at least 0, and durations a whole number of milliseconds. A
+    /// length of 0 hides what it sizes, such as text or a line. Blank lines and lines starting
+    /// with `#` are skipped; a `#` after a value is part of the value, unlike in TOML. Each name
+    /// may appear once.
     ///
     /// # Errors
     ///
@@ -37,12 +40,13 @@ impl Theme {
         for (line, entry) in entries(text) {
             let at_line = |problem| FileError { line, problem };
             let (name, value) = entry.map_err(at_line)?;
-            if name != "base" {
-                read_token(&mut overrides, name, value).map_err(at_line)?;
-            } else if palette.is_none() {
+            if name == "base" {
+                if palette.is_some() {
+                    return Err(at_line(Problem::Repeated(name.to_owned())));
+                }
                 palette = Some(read_palette(value).map_err(at_line)?);
             } else {
-                return Err(at_line(Problem::Repeated(name.to_owned())));
+                read_token(&mut overrides, name, value).map_err(at_line)?;
             }
         }
         Ok(Self {
@@ -173,36 +177,38 @@ fn entries(text: &str) -> impl Iterator<Item = (usize, Result<(&str, &str), Prob
 
 /// Sets the token `name` in `overrides` to `value`.
 fn read_token(overrides: &mut Overrides, name: &str, value: &str) -> Result<(), Problem> {
-    let repeated = || Problem::Repeated(name.to_owned());
     if name == "base" {
         return Err(Problem::BaseInOverrides);
     }
     if let Some(token) = ColorToken::from_name(name) {
         let color = read_color(value).ok_or_else(|| Problem::BadColor(value.to_owned()))?;
-        return insert_new(&mut overrides.colors, token, color).ok_or_else(repeated);
+        return insert_new(&mut overrides.colors, token, color, name);
     }
     if let Some(token) = LengthToken::from_name(name) {
         let pixels = read_length(value).ok_or_else(|| Problem::BadLength(value.to_owned()))?;
-        return insert_new(&mut overrides.lengths, token, pixels).ok_or_else(repeated);
+        return insert_new(&mut overrides.lengths, token, pixels, name);
     }
     if let Some(token) = MotionToken::from_name(name) {
-        let millis = value
-            .parse()
-            .ok()
-            .ok_or_else(|| Problem::BadMotion(value.to_owned()))?;
-        return insert_new(&mut overrides.motions, token, millis).ok_or_else(repeated);
+        let millis = read_motion(value).ok_or_else(|| Problem::BadMotion(value.to_owned()))?;
+        return insert_new(&mut overrides.motions, token, millis, name);
     }
     Err(Problem::UnknownName(name.to_owned()))
 }
 
-/// Inserts `value` under `key`, or gives `None` if `map` already has `key`.
-fn insert_new<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, value: V) -> Option<()> {
+/// Inserts `value` under `key`, unless `map` already has `key`, which the file set on an earlier
+/// line as `name`.
+fn insert_new<K: Ord, V>(
+    map: &mut BTreeMap<K, V>,
+    key: K,
+    value: V,
+    name: &str,
+) -> Result<(), Problem> {
     match map.entry(key) {
         Entry::Vacant(slot) => {
             slot.insert(value);
-            Some(())
+            Ok(())
         }
-        Entry::Occupied(_) => None,
+        Entry::Occupied(_) => Err(Problem::Repeated(name.to_owned())),
     }
 }
 
@@ -216,15 +222,10 @@ fn read_palette(value: &str) -> Result<Palette, Problem> {
 /// The colour written as `"#rrggbb"` or `"#rrggbbaa"`, in either case.
 fn read_color(value: &str) -> Option<Color> {
     let digits = unquote(value)?.strip_prefix('#')?.as_bytes();
-    let mut parts = digits.chunks(2).map(hex_byte);
-    match digits.len() {
-        6 => Some(Color::rgb(parts.next()??, parts.next()??, parts.next()??)),
-        8 => Some(Color {
-            r: parts.next()??,
-            g: parts.next()??,
-            b: parts.next()??,
-            a: parts.next()??,
-        }),
+    let bytes: Vec<u8> = digits.chunks(2).map(hex_byte).collect::<Option<_>>()?;
+    match *bytes.as_slice() {
+        [r, g, b] => Some(Color::rgb(r, g, b)),
+        [r, g, b, a] => Some(Color { r, g, b, a }),
         _ => None,
     }
 }
@@ -240,6 +241,11 @@ fn hex_byte(pair: &[u8]) -> Option<u8> {
 fn read_length(value: &str) -> Option<f32> {
     let pixels: f32 = value.parse().ok()?;
     (pixels.is_finite() && pixels >= 0.0).then_some(pixels)
+}
+
+/// A whole number of milliseconds.
+fn read_motion(value: &str) -> Option<u32> {
+    value.parse().ok()
 }
 
 /// The text between the double quotes `value` starts and ends with.

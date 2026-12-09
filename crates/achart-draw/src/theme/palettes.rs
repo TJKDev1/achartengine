@@ -78,6 +78,7 @@ pub(super) const fn color_blind(token: ColorToken) -> Color {
         ColorToken::AreaFill => with_alpha(LINE, FILL_ALPHA),
         ColorToken::Neutral => NEUTRAL,
         ColorToken::NeutralFill => with_alpha(NEUTRAL, NEUTRAL_FILL_ALPHA),
+        // Only the colours of data and the accent differ from the light palette.
         ColorToken::Background
         | ColorToken::Surface
         | ColorToken::Text

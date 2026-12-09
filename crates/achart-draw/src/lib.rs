@@ -160,6 +160,8 @@ impl From<ColorToken> for Paint {
 
 /// A length in pixels, such as a line width or a font size, given as a value or as a token the
 /// theme resolves when the host draws.
+///
+/// As with [`Paint`], series and plugins should use tokens unless the user picked the length.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
     /// This many pixels, whatever the theme.
