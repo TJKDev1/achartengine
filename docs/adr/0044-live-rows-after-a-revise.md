@@ -15,12 +15,13 @@ alert, but neither does anything after a node that revises rows on every live st
 every output row that took that bar, so a strategy fed by it never sends a live order.
 
 A narrower rule has to tell a rewrite of live rows from history arriving. History comes as a
-reset, as older rows a source loads in front of what it has (#193), as the bars a replay's
-clock reaches ([ADR 0028](0028-bar-replay-is-a-node.md)), and as everything a node sends after
-it starts over: when it's new, replaced, restarted, rebuilt on load or rewired. A live update
-can also rewrite rows that came as history. At startup the forming hour's first minutes come
-with the source's reset, and `Align::new` revises them each minute until the hour ends. A
-strategy with no orders yet would then append orders dated in that history.
+reset, as older rows a source loads in front of what it has ([ADR
+0036](0036-load-older-rows.md)), as the bars a replay's clock reaches ([ADR
+0028](0028-bar-replay-is-a-node.md)), and as everything a node sends after it starts over: when
+it's new, replaced, restarted, rebuilt on load or rewired. A live update can also rewrite rows
+that came as history. At startup the forming hour's first minutes come with the source's reset,
+and `Align::new` revises them each minute until the hour ends. A strategy with no orders yet
+would then append orders dated in that history.
 
 ## Options
 
@@ -68,13 +69,13 @@ The gate and the alert sink don't change: only an append's rows can pass or fire
 
 ## Consequences
 
-A strategy fed by `Align::new` sends live orders from the first bar of input 1 that starts
-after the session does. The orders in the bar that was forming at the start stay back, since
-that bar's first rows came with the reset, and so do the orders in the bar during which older
-rows were loaded. `achart-trading`'s forming-bar test shows both, with the live orders on the
-other bars arriving as appends. The graph tests cover each case of the rule, and a test in
-`achart-host` shows an armed gate passing an order after a revise of live rows and none after
-one that reaches history.
+A strategy fed by `Align::new` sends live orders from the first bar of input 1 that starts after
+the session does. The orders in the bar that was forming at the start stay back, since that
+bar's first rows came with the reset, and so do the orders in the bar during which older rows
+were loaded. `achart-trading`'s forming-bar test shows both, loading the older rows with
+`Graph::load_older`, with the live orders on the other bars arriving as appends. The graph tests
+cover each case of the rule, and a test in `achart-host` shows an armed gate passing an order
+after a revise of live rows and none after one that reaches history.
 
 Bar replay never appends, so its output never has live rows, and everything it sends carries
 history as before.

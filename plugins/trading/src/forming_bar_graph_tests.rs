@@ -10,7 +10,6 @@ use achart_core::{
 };
 use achart_transforms::{Align, Resample};
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -25,8 +24,8 @@ const LIVE: i64 = 150;
 const LOAD_OLDER: i64 = 200;
 const END: i64 = 300;
 
-/// Minute bars `minutes`, whose closes zigzag between 80 and 120 every 20 minutes, so they
-/// cross each hour's open several times.
+/// Minute bars `minutes`, whose closes zigzag between 80 and 120 every 20 minutes. Every value
+/// of a bar is its close, so each hour opens at 100 and the closes cross it several times.
 fn minutes(minutes: core::ops::Range<i64>) -> Dataset {
     let times: Vec<Timestamp> = minutes.clone().map(|n| Timestamp(n * MINUTE)).collect();
     let closes: Vec<f64> = minutes
@@ -46,9 +45,15 @@ fn minutes(minutes: core::ops::Range<i64>) -> Dataset {
     Dataset::new(columns, Some("time")).unwrap()
 }
 
-/// A source that sends its next batch each time it updates.
+/// A source of minute bars: its reset has the bars from [`HISTORY`] up to [`LIVE`], and each
+/// update after it appends the next bar. It loads older bars when the graph asks it to.
 #[derive(Debug)]
-struct Feed(VecDeque<Vec<Change>>);
+struct Feed {
+    /// The minute of its first bar.
+    first: i64,
+    /// The minute of the next bar it appends.
+    next: i64,
+}
 
 impl Node for Feed {
     fn inputs(&self) -> Vec<Schema> {
@@ -67,10 +72,24 @@ impl Node for Feed {
     }
     fn update(
         &mut self,
-        _: &mut Context<'_>,
+        context: &mut Context<'_>,
         _: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        Ok(vec![self.0.pop_front().unwrap_or_default()])
+        if context.starting_over() {
+            return Ok(vec![vec![Change::Reset(minutes(self.first..self.next))]]);
+        }
+        let mut changes = Vec::new();
+        if let Some(from) = context.load_older() {
+            let from = from.0 / MINUTE;
+            changes.push(Change::Revise {
+                rows: 0..0,
+                with: minutes(from..self.first),
+            });
+            self.first = from;
+        }
+        changes.push(Change::Append(minutes(self.next..self.next + 1)));
+        self.next += 1;
+        Ok(vec![changes])
     }
 }
 
@@ -101,24 +120,15 @@ impl Node for Recorder {
     }
 }
 
-/// What the strategy and the alignment sent, change by change, for a source that sends history
-/// from [`HISTORY`], appends a bar a step from [`LIVE`], and loads the hour before its history
-/// at [`LOAD_OLDER`].
+/// What the strategy and the alignment sent, change by change, for a [`Feed`] asked at
+/// [`LOAD_OLDER`] for the hour before its history.
 fn run() -> (Vec<Change>, Vec<Change>) {
-    let mut batches = VecDeque::from([vec![Change::Reset(minutes(HISTORY..LIVE))]]);
-    for n in LIVE..END {
-        let mut batch = vec![Change::Append(minutes(n..n + 1))];
-        if n == LOAD_OLDER {
-            batch.push(Change::Revise {
-                rows: 0..0,
-                with: minutes(0..HISTORY),
-            });
-        }
-        batches.push_back(batch);
-    }
-    let steps = batches.len();
     let mut graph = Graph::with_seed(1);
-    let feed = graph.add_node(Box::new(Feed(batches)), describe("feed"));
+    let feed = Feed {
+        first: HISTORY,
+        next: LIVE,
+    };
+    let feed = graph.add_node(Box::new(feed), describe("feed"));
     let hours = graph.add_node(
         Box::new(Resample::new(60 * MINUTE).unwrap()),
         describe("1h"),
@@ -143,7 +153,11 @@ fn run() -> (Vec<Change>, Vec<Change>) {
     ] {
         graph.connect(from, to).unwrap();
     }
-    for n in (0..).take(steps) {
+    // The first step is the reset.
+    for n in LIVE - 1..END {
+        if n == LOAD_OLDER {
+            graph.load_older(feed, Timestamp(0));
+        }
         graph.wake(feed);
         graph.step(Timestamp(n)).unwrap();
     }
