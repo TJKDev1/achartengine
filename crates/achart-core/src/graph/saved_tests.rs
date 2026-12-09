@@ -1,9 +1,10 @@
 //! Tests of saving a graph and loading it back (#128).
 
 use super::replay_tests::{RandomWalk, describe, factory, run};
+use super::saved::check_ids;
 use super::{
-    ConnectError, Connection, Graph, LoadError, NodeError, NodeId, SavedGraph, SavedNode, Unbuilt,
-    Unconnected,
+    ConnectError, Connection, Graph, LoadError, MAX_LOADED_ID, NodeError, NodeId, SavedGraph,
+    SavedNode, Unbuilt, Unconnected,
 };
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -175,7 +176,7 @@ fn keep_unbuilt_ignores_failed_connections_between_built_nodes() {
 fn keep_unbuilt_drops_a_connection_to_a_node_removed_since() {
     let saved = SavedGraph {
         seed: 1,
-        nodes: vec![node(0, "walk"), node(1, "plugin")],
+        nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "walk")],
         connections: vec![wire(0, 1)],
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -183,8 +184,12 @@ fn keep_unbuilt_drops_a_connection_to_a_node_removed_since() {
     graph.remove(NodeId::from_index(0));
     let mut again = graph.save();
     again.keep_unbuilt(&loaded.unbuilt, &loaded.unconnected);
-    assert_eq!(again.nodes, vec![node(1, "plugin")], "only the plugin node");
-    assert!(again.connections.is_empty(), "the walk is gone");
+    assert_eq!(
+        again.nodes,
+        vec![node(1, "plugin"), node(2, "walk")],
+        "the plugin node and the other walk"
+    );
+    assert!(again.connections.is_empty(), "the first walk is gone");
 }
 
 #[test]
@@ -231,6 +236,32 @@ fn ids_must_ascend() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn ids_have_a_limit() {
+    // Loading node 2^20 would fill a million slots, so only the check runs at the limit.
+    let ids = |id| [node(0, "walk"), node(id, "walk")];
+    assert_eq!(check_ids(&ids(MAX_LOADED_ID)), Ok(()), "the limit itself");
+    let saved = SavedGraph {
+        seed: 0,
+        nodes: ids(MAX_LOADED_ID + 1).to_vec(),
+        connections: Vec::new(),
+    };
+    assert_eq!(
+        Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err(),
+        Some(LoadError::IdTooHigh {
+            node: NodeId::from_index(MAX_LOADED_ID + 1)
+        }),
+        "one above"
+    );
+    let error = LoadError::IdTooHigh {
+        node: NodeId::from_index(5),
+    };
+    assert_eq!(
+        alloc::format!("{error}"),
+        "node 5 is above the highest id a load takes, 1048576"
+    );
 }
 
 #[test]

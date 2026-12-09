@@ -418,6 +418,7 @@ fn settings_keep_their_types_and_bits() {
         .with("negative_zero", -0.0)
         .with("max", i64::MAX)
         .with("inf", f64::INFINITY)
+        .with("negative_inf", f64::NEG_INFINITY)
         .with("nan", f64::NAN)
         .with("number_text", "1.5")
         .with("nan_text", "NaN");

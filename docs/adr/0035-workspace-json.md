@@ -83,6 +83,8 @@ The viewport and the panes are `null` when there is no chart, as in a headless r
   is the reserved one.
 - `NodeId::from_index` and `NodeId::index` are public, so ids can be read from and written to a
   file.
+- A load takes node ids up to 2^20 (`MAX_LOADED_ID`), since it fills the ids below each node's
+  with empty slots and a file could otherwise name node 10^12.
 - JSON parsing is engine code to keep correct. It is limited to RFC 8259, nests at most 64 deep,
   and keeps numbers as text so a `u64` seed or an `i64` timestamp reads back exactly.
 - The undo history isn't saved, and a loaded graph's outputs start empty: its sources bring their

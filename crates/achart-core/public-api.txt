@@ -292,6 +292,8 @@ impl core::marker::UnsafeUnpin for achart_core::LicenceRule
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LicenceRule
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LicenceRule
 pub enum achart_core::LoadError
+pub achart_core::LoadError::IdTooHigh
+pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
 pub achart_core::LoadError::IdsOutOfOrder
 pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
 impl core::clone::Clone for achart_core::LoadError
@@ -1223,6 +1225,7 @@ impl core::marker::Unpin for achart_core::Validity
 impl core::marker::UnsafeUnpin for achart_core::Validity
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Validity
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Validity
+pub const achart_core::MAX_LOADED_ID: usize
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>

@@ -24,7 +24,10 @@ fn parses_each_kind_of_value() {
         ("1E+2", number("1E+2")),
         ("18446744073709551615", number("18446744073709551615")),
         (r#""a\"\\\/\b\f\n\r\t""#, text("a\"\\/\u{8}\u{c}\n\r\t")),
-        (r#""é😀""#, text("é😀")),
+        (
+            r#""\u00e9\ud83d\ude00 \u0041\uFFFF""#,
+            text("é😀 A\u{ffff}"),
+        ),
         ("\"é\"", text("é")),
         (
             " [1, [], {}] ",
@@ -101,6 +104,23 @@ fn refuses_nesting_past_the_limit() {
 }
 
 #[test]
+fn objects_count_toward_the_nesting_limit() {
+    let deep = |levels: usize| format!("{}1{}", "{\"a\":".repeat(levels), "}".repeat(levels));
+    assert!(
+        parse(&deep(64)).is_ok(),
+        "64 objects around a number at depth 64"
+    );
+    assert_eq!(
+        parse(&deep(65)),
+        Err(SyntaxError {
+            at: 65 * 5,
+            expected: "arrays and objects nested at most 64 deep"
+        }),
+        "one more"
+    );
+}
+
+#[test]
 fn writes_indented_text_that_parses_back() {
     let value = Json::Object(vec![
         (
@@ -111,7 +131,7 @@ fn writes_indented_text_that_parses_back() {
             String::from("nested"),
             Json::Array(vec![Json::Object(vec![(
                 String::from("s"),
-                text("q\"\\\n\r\t\u{1}é"),
+                text("q\"\\\n\r\t\u{1}\u{1f} \u{7f}é"),
             )])]),
         ),
         (String::from("empty"), Json::Object(Vec::new())),
@@ -119,7 +139,7 @@ fn writes_indented_text_that_parses_back() {
         (String::from("yes"), Json::Bool(true)),
     ]);
     let written = write(&value);
-    let expected = "{\n  \"flat\": [1, false, null],\n  \"nested\": [\n    {\n      \"s\": \"q\\\"\\\\\\n\\r\\t\\u0001é\"\n    }\n  ],\n  \"empty\": {},\n  \"none\": [],\n  \"yes\": true\n}\n";
+    let expected = "{\n  \"flat\": [1, false, null],\n  \"nested\": [\n    {\n      \"s\": \"q\\\"\\\\\\n\\r\\t\\u0001\\u001f \u{7f}é\"\n    }\n  ],\n  \"empty\": {},\n  \"none\": [],\n  \"yes\": true\n}\n";
     assert_eq!(written, expected);
     assert_eq!(parse(&written), Ok(value), "it reads back");
 }

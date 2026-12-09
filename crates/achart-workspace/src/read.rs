@@ -18,7 +18,7 @@ use crate::json::Json;
 use crate::{Drawing, ReadError, Workspace};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
-    let root = Object::new(json, String::from("the workspace"))?;
+    let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
         1 => version_1(&root),
@@ -187,7 +187,7 @@ fn drawing(json: &Json, path: String) -> Result<Drawing, ReadError> {
     })
 }
 
-/// A JSON object being read, with its path for errors.
+/// A JSON object being read, with its path for errors, such as `nodes[1].settings`.
 struct Object<'a> {
     members: &'a [(String, Json)],
     path: String,
@@ -198,6 +198,11 @@ impl<'a> Object<'a> {
         match json {
             Json::Object(members) => Ok(Self { members, path }),
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Array(_) => {
+                let path = if path.is_empty() {
+                    String::from("the workspace")
+                } else {
+                    path
+                };
                 Err(ReadError::Field {
                     path,
                     expected: "an object",
@@ -248,8 +253,9 @@ impl<'a> Object<'a> {
             .collect()
     }
 
+    /// The path of member `name`. The workspace itself has an empty path.
     fn path(&self, name: &str) -> String {
-        if self.path == "the workspace" {
+        if self.path.is_empty() {
             String::from(name)
         } else {
             format!("{}.{name}", self.path)

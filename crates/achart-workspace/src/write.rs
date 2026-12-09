@@ -158,7 +158,7 @@ fn float(value: f64) -> Json {
 fn non_finite(value: f64) -> Json {
     let text = if value.is_nan() {
         "NaN"
-    } else if value > 0.0 {
+    } else if value.is_sign_positive() {
         "inf"
     } else {
         "-inf"

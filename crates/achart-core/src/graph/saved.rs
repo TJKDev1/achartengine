@@ -81,7 +81,17 @@ pub enum LoadError {
         /// The node's id.
         node: NodeId,
     },
+    /// A node's id is above [`MAX_LOADED_ID`].
+    IdTooHigh {
+        /// The node's id.
+        node: NodeId,
+    },
 }
+
+/// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
+/// slots, so without a limit a file naming node 10^12 would take all the memory there is. Ids
+/// count every node a graph has ever had, and a million is far more than a session adds.
+pub const MAX_LOADED_ID: usize = 1 << 20;
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -90,6 +100,12 @@ impl fmt::Display for LoadError {
                 f,
                 "{node} comes after a node with the same or a higher id; ids must ascend"
             ),
+            Self::IdTooHigh { node } => {
+                write!(
+                    f,
+                    "{node} is above the highest id a load takes, {MAX_LOADED_ID}"
+                )
+            }
         }
     }
 }
@@ -150,7 +166,8 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`LoadError::IdsOutOfOrder`] if the nodes' ids don't ascend.
+    /// [`LoadError::IdsOutOfOrder`] if the nodes' ids don't ascend, and
+    /// [`LoadError::IdTooHigh`] if one is above [`MAX_LOADED_ID`].
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         let mut graph = Self::with_seed(saved.seed);
@@ -264,8 +281,11 @@ impl NodeId {
     }
 }
 
-/// Checks that `nodes`' ids ascend.
-fn check_ids(nodes: &[SavedNode]) -> Result<(), LoadError> {
+/// Checks that `nodes`' ids ascend and stay within [`MAX_LOADED_ID`].
+pub(super) fn check_ids(nodes: &[SavedNode]) -> Result<(), LoadError> {
+    if let Some(node) = nodes.iter().find(|node| node.id.0 > MAX_LOADED_ID) {
+        return Err(LoadError::IdTooHigh { node: node.id });
+    }
     for pair in nodes.windows(2) {
         if let [before, after] = pair
             && after.id <= before.id

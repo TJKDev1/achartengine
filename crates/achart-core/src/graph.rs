@@ -37,7 +37,9 @@ mod wiring;
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
-pub use saved::{Connection, LoadError, Loaded, SavedGraph, SavedNode, Unbuilt, Unconnected};
+pub use saved::{
+    Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
+};
 use wiring::{Built, Ports, Signature};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
