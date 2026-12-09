@@ -388,6 +388,22 @@ fn a_dropped_connection_made_again_is_no_longer_reported() {
         .graph
         .connect(chain.source.output(0), chain.first.input(0))
         .unwrap();
+    let other_source = add(&mut chain.graph, "volume");
+    let other_reader = add(&mut chain.graph, "reader");
+    chain
+        .graph
+        .connect(other_source.output(0), other_reader.input(0))
+        .unwrap();
+    assert_eq!(
+        chain.graph.take_dropped(),
+        vec![chain.read_wire()],
+        "another connection leaves the dropped wire listed"
+    );
+    chain.graph.disconnect(chain.first.input(0)).unwrap();
+    chain
+        .graph
+        .connect(chain.source.output(0), chain.first.input(0))
+        .unwrap();
     let (from, to) = chain.read_wire();
     chain.graph.connect(from, to).unwrap();
     assert_eq!(

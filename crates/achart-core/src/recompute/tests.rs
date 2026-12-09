@@ -521,7 +521,17 @@ fn a_recomputed_node_derives_its_outputs_with_its_computation() {
     let node = Recomputed::new(PassThrough);
     assert_eq!(
         node.outputs_for(core::slice::from_ref(&with_volume)),
-        vec![with_volume],
+        vec![with_volume.clone()],
         "the adapter asks the computation"
+    );
+    let doubled = Doubled {
+        fail: Rc::new(Cell::new(false)),
+    };
+    let declared = doubled.outputs();
+    let node = Recomputed::new(doubled);
+    assert_eq!(
+        node.outputs_for(core::slice::from_ref(&with_volume)),
+        declared,
+        "a computation that doesn't derive keeps its declared outputs"
     );
 }
