@@ -6,25 +6,25 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-/// Builds every node of kind `from` again as a node of kind `to`, with the same settings, and
-/// puts each in its node's place, as a settings change does (ADR 0008). Returns the nodes it
-/// built again, in the order of their ids.
+/// Builds every node of kind `from` again as kind `to`, with the same settings, and puts each
+/// in its node's place, as a settings change does (ADR 0008). Returns the rebuilt nodes in id
+/// order.
 ///
-/// A plugin node's kind names the module it runs, so the app reloads a plugin by giving its
-/// factory the new module under a new kind and calling this. The journal records each node's
-/// new description, and a replay or an undo builds the module each step ran, as long as the
-/// factory still builds both kinds (ADR 0034). With `to` the same as `from`, the nodes are
-/// built again from their own descriptions, which a replay can't tell apart from the module
-/// they ran before.
+/// A plugin node's kind names its module, so give the factory the new module under a new kind
+/// and pass both kinds here. The journal records the new descriptions, so a replay or an undo
+/// builds the module each step ran, as long as the factory still builds both kinds
+/// (ADR 0034). If `to` is `from`, a replay can't tell the old module from the new one.
 ///
-/// Each node keeps its id and the connections whose ports the new node still has and whose
-/// schemas still fit, and starts over, as after [`Graph::replace`]: the nodes it feeds update
-/// with resets. The replaces are one group, so one [undo](Graph::undo) puts every node back.
+/// Each node keeps its id and the connections that still fit, and starts over, as after
+/// [`Graph::replace`]. The replaces are one group, so one [undo](Graph::undo) puts every node
+/// back. Each rebuilt node has a new link and so a new [`Meter`](crate::Meter): the app gets
+/// it from the factory's new link and gives it the clock again.
 ///
 /// # Errors
 ///
-/// The factory fails to build one of the nodes. Every node is built before any is put in
-/// place, so the graph is then left unchanged.
+/// Returns [`ReloadError`] if the factory can't build one of the nodes. Every node is built
+/// before any is put in place, and replacing a node the graph holds can't fail, so the graph
+/// is then left unchanged.
 pub fn reload(
     graph: &mut Graph,
     from: &str,

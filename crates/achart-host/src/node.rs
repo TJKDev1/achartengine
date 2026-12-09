@@ -86,7 +86,7 @@ impl<P: Plugin> PluginNode<P> {
         let read_licence = link.read_licence();
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
-        let response = exchange(&mut plugin, fuel, &request);
+        let (response, _spent) = exchange(&mut plugin, fuel, &request);
         read_licence.set(None);
         match response? {
             Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
@@ -138,7 +138,7 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let meter = self.link.meter();
-        let started = meter.start();
+        let started_at_tick = meter.read_clock();
         let passed = self.pass_orders(inputs)?;
         let changes: Vec<&[Change]> = inputs
             .iter()
@@ -156,9 +156,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         .map_err(|error| node_error(&error))?;
         let read_licence = self.link.read_licence();
         read_licence.set(context.read_licence());
-        let response = exchange(&mut self.plugin, self.fuel, &request);
+        let (response, spent) = exchange(&mut self.plugin, self.fuel, &request);
         read_licence.set(None);
-        meter.record(context.now(), started, spent_fuel(&self.plugin, self.fuel));
+        // Before `response?`, so a failed update is recorded too.
+        meter.record(context.now(), started_at_tick, spent);
         match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
@@ -272,11 +273,25 @@ fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
 }
 
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
-fn exchange(plugin: &mut dyn Plugin, fuel: u64, request: &[u8]) -> Result<Response, NodeError> {
-    plugin.set_fuel(fuel).map_err(|error| node_error(&error))?;
-    let response = call_export(plugin, request).map_err(|error| node_error(&error))?;
-    Response::decode(&response)
-        .map_err(|error| node_error(&format!("couldn't decode the plugin's response: {error}")))
+///
+/// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
+/// the plugin's gauge then still shows what the previous request left.
+fn exchange(
+    plugin: &mut dyn Plugin,
+    fuel: u64,
+    request: &[u8],
+) -> (Result<Response, NodeError>, Option<u64>) {
+    if let Err(error) = plugin.set_fuel(fuel) {
+        return (Err(node_error(&error)), None);
+    }
+    let response = call_export(plugin, request)
+        .map_err(|error| node_error(&error))
+        .and_then(|response| {
+            Response::decode(&response).map_err(|error| {
+                node_error(&format!("couldn't decode the plugin's response: {error}"))
+            })
+        });
+    (response, spent_fuel(plugin, fuel))
 }
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.

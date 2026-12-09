@@ -24,8 +24,13 @@ pub struct Usage {
     pub ticks: Option<u64>,
 }
 
-/// What one node used in its latest update. The app keeps a clone and [`take`](Self::take)s
-/// the usage after each step: a step in which the node didn't update leaves nothing to take.
+/// Holds a node's [`Usage`] in its latest update. The app keeps a clone and
+/// [`take`](Self::take)s the usage after each step: a step in which the node didn't update
+/// leaves nothing to take.
+///
+/// Each node has its own meter, so a node that the factory builds again, in a
+/// [`reload`](crate::reload), an undo, a replay or a settings change, has a new one without a
+/// clock. The app gets the new node's meter and gives it the clock again.
 ///
 /// A [`PluginNode`](crate::PluginNode) records into the meter of its
 /// [`NodeLink`](crate::NodeLink), and [`Metered`] records for any other node.
@@ -56,26 +61,25 @@ impl Meter {
         self.state.borrow_mut().clock = Some(clock);
     }
 
-    /// Removes and returns the usage of the latest update since the last `take`.
+    /// Returns the latest update's usage and clears it, so a second call returns `None` until
+    /// the node updates again.
     #[must_use]
     pub fn take(&self) -> Option<Usage> {
         self.state.borrow_mut().latest.take()
     }
 
-    /// Reads the clock at the start of an update, for [`record`](Self::record).
-    pub(crate) fn start(&self) -> Option<u64> {
-        self.read_clock()
-    }
-
-    /// Records an update at `now` that started when the clock read `started` and spent `fuel`.
-    pub(crate) fn record(&self, now: Timestamp, started: Option<u64>, fuel: Option<u64>) {
-        let ticks = started
+    /// Records an update at `now` that started when the clock read `started_at_tick` and spent
+    /// `fuel`.
+    pub(crate) fn record(&self, now: Timestamp, started_at_tick: Option<u64>, fuel: Option<u64>) {
+        let ticks = started_at_tick
             .zip(self.read_clock())
             .map(|(started, ended)| ended.saturating_sub(started));
         self.state.borrow_mut().latest = Some(Usage { now, fuel, ticks });
     }
 
-    fn read_clock(&self) -> Option<u64> {
+    /// The clock's ticks now, or `None` without a clock. An update reads it as it starts and
+    /// passes it to [`record`](Self::record).
+    pub(crate) fn read_clock(&self) -> Option<u64> {
         // Cloned out, so a clock that looks at the meter finds it unborrowed.
         let clock = self.state.borrow().clock.clone()?;
         Some(clock())
@@ -92,9 +96,9 @@ impl fmt::Debug for Meter {
     }
 }
 
-/// A node that records the time each of its updates takes in a [`Meter`], for nodes other than
-/// a [`PluginNode`](crate::PluginNode), which records into its link's meter itself. A host's
-/// factory wraps the nodes it builds in it.
+/// Wraps a native node and records the time of each of its updates in a [`Meter`]. A
+/// [`PluginNode`](crate::PluginNode) records into its link's meter itself, so wrap only other
+/// nodes. A host's factory does this for the native nodes it builds.
 ///
 /// It passes everything else through to the node it wraps, so the graph sees that node.
 #[derive(Debug)]
@@ -125,9 +129,9 @@ impl Node for Metered {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let started = self.meter.start();
+        let started_at_tick = self.meter.read_clock();
         let changes = self.node.update(context, inputs);
-        self.meter.record(context.now(), started, None);
+        self.meter.record(context.now(), started_at_tick, None);
         changes
     }
 

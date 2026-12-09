@@ -80,7 +80,7 @@ impl NodeLink {
         self.arming.disarm();
     }
 
-    /// The meter the node records the fuel and time of each update in. The app takes the usage
+    /// The meter this node records each update's fuel and time in. The app takes the usage
     /// from it after each step, and gives it a [`Clock`](crate::Clock) to measure time.
     #[must_use]
     pub fn meter(&self) -> Meter {

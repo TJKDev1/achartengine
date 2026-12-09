@@ -1,6 +1,6 @@
 # 0034: What each node used, and hot reload of a plugin
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: #129
 
@@ -48,7 +48,8 @@ What a reload does to descriptions:
 
 ## Decision
 
-Option 1 for both.
+Measure wall time in the host with a clock the app gives, and make a plugin's kind name its
+module version (option 1 for both).
 
 `Meter` in `achart-host` holds what a node used in its latest update, as a `Usage` of the step's
 time, the fuel spent and the clock ticks it took; the app takes it after each step. One usage per
@@ -65,13 +66,19 @@ undo group. It builds every node before it replaces any, so a module that fails 
 the graph as it was. `Graph::descriptions`, which lists the nodes with their descriptions, is how
 it finds them, and a graph inspector can list nodes with it too. With `to` equal to `from` it
 rebuilds from the same descriptions, which an app that doesn't version its kinds can use, with
-the replay caveat above.
+the replay problem of option 2.
 
 ## Consequences
 
 - A profiler or graph inspector reads per-node fuel and time without any change to the ABI, the
-  journal or the core's determinism rules. Ticks count the host calls a plugin makes during the
-  update, and the time the host spends encoding its request and decoding its answer.
+  journal or the core's determinism rules.
+- Ticks count the host calls a plugin makes during the update, and the time the host spends
+  encoding its request and decoding its answer.
+- A node's meter lives in its link, so a node the factory builds again (a reload, an undo, a
+  replay or a settings change) has a new meter without a clock. The app gets the new node's
+  meter and gives it the clock again.
+- An update whose fuel the host couldn't set records no fuel, since the plugin's gauge still
+  shows what the previous request left.
 - A node that a reload builds again starts over, as after a settings change: its plugin's
   memory is gone, and the nodes it feeds get resets. State a plugin keeps in its store survives.
 - The factory must keep building every kind the journal and the undo history name, so an app
@@ -80,8 +87,9 @@ the replay caveat above.
 - Watching a plugin's files and rebuilding it is the app's work; the engine only replaces the
   nodes.
 
-## Open questions
+## Deferred
 
 - **Logs and steps.** A log line doesn't say which step wrote it, so a log view can't line up
-  with the profiler. `LogLine` could carry the step's time, which is deterministic. Proposed:
-  add it when the app's log view needs it.
+  with the profiler. `LogLine` could carry the step's time, which is deterministic. It changes
+  the log host call's record and every log consumer for a view the app doesn't have yet, so it
+  waits until the app's log view needs it.

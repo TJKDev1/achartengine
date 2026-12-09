@@ -887,8 +887,8 @@ impl Graph {
     /// Every node in the graph with the description it was built from, in the order of their
     /// ids. A removed node isn't listed.
     ///
-    /// A host finds the nodes a plugin runs here, to build them again from a new module, and a
-    /// graph inspector lists the nodes from it.
+    /// A host uses it to find the nodes that run a plugin and rebuild them from a new module,
+    /// and a graph inspector can list the nodes with it.
     pub fn descriptions(&self) -> impl Iterator<Item = (NodeId, &NodeDescription)> {
         self.ports
             .iter()

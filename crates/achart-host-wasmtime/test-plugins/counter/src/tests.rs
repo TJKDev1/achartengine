@@ -104,8 +104,9 @@ fn a_write_whose_token_was_dropped_doesnt_wake_the_node() {
     );
 }
 
-/// Builds `test.counter#1` and `test.counter#2`, two versions of the counter's module, which
-/// here are the same build. It keeps the link of the node it built last.
+/// A factory for `test.counter#1` and `test.counter#2`, two versions of the counter's module.
+/// Both kinds load the same build here, so only the kind tells them apart. It keeps the link
+/// of the node it built last.
 struct Modules {
     host: TestHost,
     wasm: Vec<u8>,
@@ -157,14 +158,19 @@ fn a_reloaded_counter_counts_on_from_its_store() {
         "test.counter#2",
         &mut modules,
     );
-    assert_eq!(reloaded, Ok(vec![node]), "the counter is built again");
-    assert_eq!(modules.built, 2, "from the new module");
-    assert_eq!(run.count(), None, "and starts over");
+    assert_eq!(reloaded, Ok(vec![node]), "the reload rebuilt the counter");
+    assert_eq!(modules.built, 2, "the factory built a second instance");
+    assert_eq!(
+        run.count(),
+        None,
+        "the new node has no output until it runs"
+    );
     run.link = modules.link.clone().unwrap();
+    // A new node updates in the next step without a wake.
     assert_eq!(
         run.step(),
         Some(4),
-        "the new instance reads the stored count, and updates without a wake as a new node"
+        "the new instance reads the stored count 3 and adds one"
     );
 }
 
@@ -175,23 +181,24 @@ fn each_update_records_the_fuel_it_spent() {
     let meter = run.link.meter();
     let mut spent = Vec::new();
     for _ in 0..2 {
+        let step = Timestamp(run.now);
         run.tick();
         let usage = meter.take().unwrap();
-        assert_eq!(usage.now, Timestamp(run.now - 1), "the step's time");
+        assert_eq!(usage.now, step, "the step's time");
         assert_eq!(usage.ticks, None, "the meter has no clock");
-        spent.push(usage.fuel.unwrap());
-    }
-    for fuel in &spent {
+        let fuel = usage.fuel.unwrap();
         assert!(
-            (1..FUEL).contains(fuel),
+            (1..FUEL).contains(&fuel),
             "an update spends some of its fuel, not {fuel}"
         );
+        spent.push(fuel);
     }
     let mut again = Run::new(&TestHost::default());
     again.tick();
+    let again_fuel = again.link.meter().take().and_then(|usage| usage.fuel);
     assert_eq!(
-        again.link.meter().take().map(|usage| usage.fuel),
-        Some(spent.first().copied()),
+        again_fuel,
+        spent.first().copied(),
         "the same update spends the same fuel on another run"
     );
 }
