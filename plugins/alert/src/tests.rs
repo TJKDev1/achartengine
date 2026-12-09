@@ -324,22 +324,21 @@ fn run_script(host: &TestHost, settings: &Settings, batches: Vec<Vec<Change>>) -
     run_script_through(host, settings, batches, None)
 }
 
-/// [`run_script`], with `between` taking the script's rows and passing them on to the alert
-/// plugin if it's given.
+/// [`run_script`], with an optional `middle` node between the script and the alert plugin.
 fn run_script_through(
     host: &TestHost,
     settings: &Settings,
     batches: Vec<Vec<Change>>,
-    between: Option<Box<dyn Node>>,
+    middle: Option<Box<dyn Node>>,
 ) -> Vec<String> {
     let steps = batches.len() + 1;
     let mut graph = Graph::with_seed(1);
     let source = graph.add_node(Box::new(Script { batches }), describe("script"));
-    let feed = match between {
+    let feed = match middle {
         Some(node) => {
-            let between = graph.add_node(node, describe("between"));
-            graph.connect(source.output(0), between.input(0)).unwrap();
-            between
+            let middle_id = graph.add_node(node, describe("middle"));
+            graph.connect(source.output(0), middle_id.input(0)).unwrap();
+            middle_id
         }
         None => source,
     };
@@ -475,6 +474,10 @@ const NO_EXPORT: Licence = Licence {
     redistribute: LicenceRule::Allowed,
 };
 
+/// The warning the plugin logs when the host refuses its post for the licence.
+const LICENCE_REFUSAL: &str = "couldn't post the alert: the node has read rows whose licence \
+    forbids sending them outside the app";
+
 #[test]
 fn alerts_from_licensed_rows_stay_in_the_app() {
     let host = host(approved_with_host());
@@ -500,17 +503,11 @@ fn alerts_from_licensed_rows_stay_in_the_app() {
     );
     assert!(host.net.borrow().sent().is_empty(), "nothing left the app");
     let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
-    assert_eq!(
-        warnings,
-        [
-            "couldn't post the alert: the node has read rows whose licence forbids sending them \
-          outside the app"
-        ]
-    );
+    assert_eq!(warnings, [LICENCE_REFUSAL]);
 }
 
 /// Copies its input with the metadata dropped, as a node that computes new columns from
-/// licensed ones does.
+/// licensed ones does. Its ports take and give the schema of [`rows`].
 #[derive(Debug)]
 struct Strip;
 
@@ -528,47 +525,76 @@ impl Recompute for Strip {
         _context: &mut Context<'_>,
         inputs: &[&Dataset],
     ) -> Result<Vec<Dataset>, NodeError> {
-        let columns = |dataset: &Dataset| {
-            dataset
-                .columns()
-                .iter()
-                .map(|column| Column::new(column.name.clone(), column.values.clone()))
-                .collect()
-        };
         Ok(inputs
             .iter()
-            .map(|&input| Dataset::new(columns(input), Some("time")).unwrap())
+            .map(|&input| {
+                let columns = input
+                    .columns()
+                    .iter()
+                    .map(|column| Column::new(column.name.clone(), column.values.clone()))
+                    .collect();
+                Dataset::new(columns, Some("time")).unwrap()
+            })
             .collect())
     }
 }
 
+/// Runs the script through [`Strip`] into the alert plugin, with rows that have `licence`.
+/// The alert plugin's input carries no licence because Strip dropped it, so only the graph's
+/// record of what Strip read tells the host. Returns the step errors.
+fn run_licensed_through_strip(host: &TestHost, licence: Licence) -> Vec<String> {
+    let batches = vec![
+        vec![Change::Reset(licensed_rows(&[], &[], licence))],
+        vec![Change::Append(licensed_rows(&[1], &[1.0], licence))],
+    ];
+    run_script_through(
+        host,
+        &settings(WEBHOOK),
+        batches,
+        Some(Box::new(Recomputed::new(Strip))),
+    )
+}
+
 #[test]
-fn a_licence_read_upstream_is_checked_and_only_its_redistribute_rule() {
-    // The alert plugin's input carries no licence: Strip dropped it, so only the graph's
-    // record of what Strip read tells the host.
-    for (licence, posts) in [(NO_REDISTRIBUTION, 0), (NO_EXPORT, 1)] {
-        let host = host(approved_with_host());
-        let batches = vec![
-            vec![Change::Reset(licensed_rows(&[], &[], licence))],
-            vec![Change::Append(licensed_rows(&[1], &[1.0], licence))],
-        ];
-        let errors = run_script_through(
-            &host,
-            &settings(WEBHOOK),
-            batches,
-            Some(Box::new(Recomputed::new(Strip))),
-        );
-        assert_eq!(errors, Vec::<String>::new(), "{licence:?}");
-        assert_eq!(host.net.borrow().sent().len(), posts, "{licence:?}");
-        let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
-        let refused: &[&str] = if posts == 0 {
-            &[
-                "couldn't post the alert: the node has read rows whose licence forbids sending \
-               them outside the app",
-            ]
-        } else {
-            &[]
-        };
-        assert_eq!(warnings, refused, "{licence:?}");
-    }
+fn a_redistribute_ban_read_upstream_blocks_the_post() {
+    let host = host(approved_with_host());
+    let errors = run_licensed_through_strip(&host, NO_REDISTRIBUTION);
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(host.net.borrow().sent().is_empty(), "nothing left the app");
+    let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
+    assert_eq!(warnings, [LICENCE_REFUSAL]);
+}
+
+#[test]
+fn an_export_ban_read_upstream_lets_the_post_through() {
+    let host = host(approved_with_host());
+    let alerts = host.bus.listen(ALERT);
+    let errors = run_licensed_through_strip(&host, NO_EXPORT);
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        host.net.borrow().sent().len(),
+        1,
+        "the webhook got the alert"
+    );
+    let delivered = alerts.take();
+    assert_eq!(
+        delivered
+            .iter()
+            .map(|delivered| (
+                Alert::decode(&delivered.message).unwrap(),
+                delivered.licence
+            ))
+            .collect::<Vec<_>>(),
+        [(
+            Alert {
+                time: Timestamp(1),
+                text: "order 1".into()
+            },
+            NO_EXPORT
+        )],
+        "the bus got the alert, carrying the licence read upstream"
+    );
+    let lines = host.logs.take();
+    assert_eq!(lines_at(&lines, LogLevel::Info), ["order 1"]);
+    assert_eq!(lines_at(&lines, LogLevel::Warn), Vec::<String>::new());
 }

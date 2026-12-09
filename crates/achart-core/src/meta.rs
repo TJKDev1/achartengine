@@ -73,10 +73,10 @@ pub enum Unit {
 /// Which uses a data licence allows for a column's values, one rule per use (DESIGN §9).
 ///
 /// Market data licences often allow showing a feed but not saving it or passing it on, and some
-/// allow one of those and not the other. Exports are to check the rule for their use with
-/// [`Graph::licence`] before they write (#152). A plugin host checks `redistribute` against the
-/// node's [`Context::read_licence`] before each call that sends data outside the app. Both count
-/// what the node has read as well as a dataset's own columns.
+/// allow one of those and not the other. Nothing in the engine exports data yet; an
+/// export will check [`Graph::licence`] for its use before it writes (#152). The host checks
+/// `redistribute` against the node's [`Context::read_licence`] before each call that sends data
+/// outside the app. Both checks count what the node has read as well as a dataset's own columns.
 ///
 /// [`Graph::licence`]: crate::Graph::licence
 /// [`Context::read_licence`]: crate::Context::read_licence
