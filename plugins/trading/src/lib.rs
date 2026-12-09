@@ -32,4 +32,6 @@ mod backtest_graph_tests;
 #[cfg(test)]
 mod bar_replay_graph_tests;
 #[cfg(test)]
+mod forming_bar_graph_tests;
+#[cfg(test)]
 mod test_support;

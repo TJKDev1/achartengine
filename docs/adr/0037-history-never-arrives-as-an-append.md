@@ -1,6 +1,6 @@
 # 0037: History never arrives as an append
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0044](0044-live-rows-after-a-revise.md)
 - Date: 2026-12-09
 - Issue: #192
 - Amends: [ADR 0031](0031-order-ports-and-arming.md), [ADR 0028](0028-bar-replay-is-a-node.md)
@@ -103,6 +103,10 @@ repainting indicator in `Recomputed` does the same. The graph can't tell such a 
 that carries history: a live update can rewrite rows that came from a load of older bars, and
 a strategy with no orders yet would then append orders dated in that history. Missing an alert
 or an order is safer than sending a historical one to a live exchange.
+
+ADR 0044 narrows the rule: a revise that rewrites only rows that arrived live, and dates none
+before the first of them, carries no history, so `Align::new` mutes only the bar that was
+forming when the session started.
 
 Indicators recompute from the first changed row, so a revise at the end costs them no more
 than an append.

@@ -690,36 +690,25 @@ impl Recompute for Whole {
     }
 }
 
-#[test]
-fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
+/// What an armed live broker gets on its orders input, one list per update, behind a strategy
+/// that passes on whole what a source sends in `batches`, one per step. Also checks that the
+/// broker is still armed at the end.
+fn sent_to_an_armed_broker(batches: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
     let link = NodeLink::default();
     let declared = Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
         outputs: Vec::new(),
     };
-    let changed = || Response::Changes {
+    let changed = Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
     };
+    let mut responses = vec![declared];
+    responses.extend(batches.iter().map(|_| changed.clone()));
     let broker = Rc::new(RefCell::new(
-        node_linked(
-            &[declared, changed(), changed(), changed()],
-            FUEL,
-            link.clone(),
-        )
-        .unwrap(),
+        node_linked(&responses, FUEL, link.clone()).unwrap(),
     ));
     assert!(link.arm());
-    let batches = vec![
-        vec![Change::Reset(orders(&[]))],
-        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
-        // an append, since what it had sent is empty, and the graph makes that a revise.
-        vec![Change::Revise {
-            rows: 0..0,
-            with: orders(&[1, 2]),
-        }],
-        vec![Change::Append(orders(&[5]))],
-    ];
     let steps = batches.len();
     let mut graph = Graph::with_seed(1);
     let describe = |kind: &str| NodeDescription {
@@ -735,15 +724,30 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
         graph.wake(source);
         graph.step(Timestamp(step)).unwrap();
     }
-    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
+    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
+    requests(&broker.borrow())
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
             Request::Init { .. } => None,
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
+    let batches = vec![
+        vec![Change::Reset(orders(&[]))],
+        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
+        // an append, since what it had sent is empty, and the graph makes that a revise.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: orders(&[1, 2]),
+        }],
+        vec![Change::Append(orders(&[5]))],
+    ];
     assert_eq!(
-        sent,
+        sent_to_an_armed_broker(batches),
         [
             vec![Change::Reset(orders(&[]))],
             Vec::new(),
@@ -751,7 +755,42 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
         ],
         "the historical orders stay back, and the live one after them passes"
     );
-    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
+}
+
+#[test]
+fn an_armed_gate_passes_orders_after_a_revise_of_live_rows() {
+    let batches = vec![
+        vec![Change::Reset(orders(&[1]))],
+        vec![Change::Append(orders(&[5]))],
+        // Rewrites row 0, which came with the reset, so the order the strategy adds on 6 is
+        // held back, and every row is history until the next append.
+        vec![Change::Revise {
+            rows: 0..2,
+            with: orders(&[1, 5, 6]),
+        }],
+        vec![Change::Revise {
+            rows: 2..3,
+            with: orders(&[6, 7]),
+        }],
+        vec![Change::Append(orders(&[8]))],
+        // Rewrites only the live row 8 and adds 9, as `Align::new` does while a bar forms.
+        vec![Change::Revise {
+            rows: 4..5,
+            with: orders(&[8, 9]),
+        }],
+    ];
+    assert_eq!(
+        sent_to_an_armed_broker(batches),
+        [
+            vec![Change::Reset(orders(&[]))],
+            vec![Change::Append(orders(&[5]))],
+            Vec::new(),
+            Vec::new(),
+            vec![Change::Append(orders(&[8]))],
+            vec![Change::Append(orders(&[9]))],
+        ],
+        "orders on live rows pass, and orders after a revise that reaches history don't"
+    );
 }
 
 /// A clock that moves on by 4 ticks each time it's read.

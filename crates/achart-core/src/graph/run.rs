@@ -3,9 +3,11 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem;
 
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
+use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::journal::JournalStep;
 
@@ -22,6 +24,9 @@ pub(super) struct Inbox {
     /// The node gets a reset on every input instead of `changes`.
     /// [`Node::update`](super::Node::update) lists when.
     pub(super) needs_reset: bool,
+    /// A change in `changes` may carry history, so the node's appends go on as revises
+    /// ([`Graph::publish`](super::Graph::publish)).
+    pub(super) history: bool,
 }
 
 impl Inbox {
@@ -30,6 +35,7 @@ impl Inbox {
             changes: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
+            history: false,
         }
     }
 
@@ -39,12 +45,27 @@ impl Inbox {
             changes: Vec::new(),
             woken: false,
             needs_reset: false,
+            history: false,
         }
     }
 
     /// Whether the node should update in this step.
     pub(super) fn is_due(&self) -> bool {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
+    }
+
+    /// Empties the inbox for the node's update. The changes are drained even when resets
+    /// replace them, so stale changes can't reach a later update.
+    pub(super) fn deliver(&mut self) -> Delivery {
+        let delivery = Delivery {
+            changes: self.changes.iter_mut().map(mem::take).collect(),
+            starting_over: self.needs_reset,
+            from_history: self.needs_reset || self.history,
+        };
+        self.woken = false;
+        self.needs_reset = false;
+        self.history = false;
+        delivery
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -61,7 +82,18 @@ impl Inbox {
         }
         self.woken = false;
         self.needs_reset = true;
+        self.history = false;
     }
+}
+
+/// What a node's inbox held for its update.
+pub(super) struct Delivery {
+    /// The changes on each input since the node last updated.
+    pub(super) changes: Vec<Vec<Change>>,
+    /// The node gets resets in place of `changes`.
+    pub(super) starting_over: bool,
+    /// The changes may carry history, or the node is starting over.
+    pub(super) from_history: bool,
 }
 
 /// How [`Graph::run_step`](super::Graph::run_step) gets a node's result.
@@ -87,7 +119,7 @@ pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes, and `from_history` whether any input got a reset or a revise.
+    /// of its queued changes, and `from_history` whether they may carry history.
     Ran {
         result: Result<Vec<Vec<Change>>, NodeError>,
         starting_over: bool,
@@ -128,13 +160,63 @@ pub(super) fn input_datasets<'a>(
         .collect()
 }
 
-/// Whether `sent`, a node's changes on each input, holds a reset or a revise, so the rows the
-/// node returns may come from older data ([`Graph::publish`](super::Graph::publish)).
-pub(super) fn holds_history(sent: &[Vec<Change>]) -> bool {
-    sent.iter().flatten().any(|change| match change {
-        Change::Reset(_) | Change::Revise { .. } => true,
-        Change::Append(_) | Change::UpdateLast(_) => false,
-    })
+/// Whether `change`, which has been applied to make `output`, keeps the run of live rows at the
+/// end of the output, the rows from `first_live` on (ADR 0044). `first_live_key` is the key of
+/// row `first_live` before the change, or `None` if there was no such row.
+///
+/// An append or an update of the last row keeps it, a reset doesn't, and a revise keeps it only
+/// if it rewrites no row before `first_live` and leaves no row there dated earlier than the one
+/// that was: history loaded in front of the live rows is dated earlier, and a revise that
+/// inserts rows at the end of an output with no live rows, as bar replay does, has no key to
+/// compare with. The caller treats every change of a step whose inputs carried history as
+/// history, whatever this says.
+pub(super) fn keeps_live_rows(
+    change: &Change,
+    output: &Dataset,
+    first_live: usize,
+    first_live_key: Option<Key>,
+) -> bool {
+    match change {
+        Change::Append(_) | Change::UpdateLast(_) => true,
+        Change::Reset(_) => false,
+        Change::Revise { rows, .. } => {
+            first_live <= rows.start
+                && first_live_key.is_some_and(|before| {
+                    key_at(output, first_live).is_some_and(|after| after.not_before(before))
+                })
+        }
+    }
+}
+
+/// A key value, of the key column's type.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Key {
+    F64(f64),
+    I64(i64),
+    Timestamp(Timestamp),
+}
+
+impl Key {
+    /// Whether `self` sorts at or after `other`. Keys of different types never do.
+    fn not_before(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::F64(a), Self::F64(b)) => a >= b,
+            (Self::I64(a), Self::I64(b)) => a >= b,
+            (Self::Timestamp(a), Self::Timestamp(b)) => a >= b,
+            (Self::F64(_) | Self::I64(_) | Self::Timestamp(_), _) => false,
+        }
+    }
+}
+
+/// The key of row `row` of `dataset`, or `None` if it has no key or no such row.
+pub(super) fn key_at(dataset: &Dataset, row: usize) -> Option<Key> {
+    match &dataset.key()?.values {
+        ColumnValues::F64(values) => values.get(row).copied().map(Key::F64),
+        ColumnValues::I64(values) => values.get(row).copied().map(Key::I64),
+        ColumnValues::Timestamp(values) => values.get(row).copied().map(Key::Timestamp),
+        // Keys are never of these types.
+        ColumnValues::Str(_) | ColumnValues::Bool(_) => None,
+    }
 }
 
 /// A reset of each of `datasets`, for a node starting over.

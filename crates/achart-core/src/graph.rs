@@ -37,7 +37,9 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
+use run::{
+    Delivery, Failure, Inbox, Plan, Update, input_datasets, keeps_live_rows, key_at, plan, resets,
+};
 pub use saved::{
     Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
 };
@@ -82,9 +84,12 @@ pub trait Node: fmt::Debug {
     /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
     /// drops them.
     ///
-    /// An append means new rows at the live end. After an input's reset or revise the graph
-    /// passes each append the node returns on as a revise at the end of the output, since its
-    /// rows may come from older data (ADR 0037).
+    /// An append means new rows at the live end. After a change on an input that may carry
+    /// history, the graph passes each append the node returns on as a revise at the end of the
+    /// output, since its rows may come from older data (ADR 0037). Every reset may carry
+    /// history, and so may every change from a node whose inputs did. A revise does too, unless
+    /// it rewrites only rows that arrived live and dates none of its rows before the first of
+    /// them (ADR 0044).
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -281,7 +286,7 @@ pub struct Graph {
     /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
     /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<(OutputPort, InputPort)>,
-    // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These seven run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -290,6 +295,9 @@ pub struct Graph {
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
+    /// One entry per output port: the first of the rows at the end of its dataset that arrived
+    /// live, or the row count if none did (ADR 0044). Set by the port's first reset.
+    live_from: Vec<Vec<usize>>,
     /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
     /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
     read: Vec<Licence>,
@@ -657,6 +665,7 @@ impl Graph {
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
+        self.live_from.push(Vec::new());
         self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
@@ -671,14 +680,24 @@ impl Graph {
     /// The slot's connections must already be removed, from both ends. Every list has the
     /// slot, since `insert` pushes to all of them.
     fn reset_slot(&mut self, id: NodeId, node: Option<Built>) {
-        let (Some(slot), Some(ports), Some(outputs), Some(read), Some(inbox), Some(rng)) = (
+        let (
+            Some(slot),
+            Some(ports),
+            Some(outputs),
+            Some(live_from),
+            Some(read),
+            Some(inbox),
+            Some(rng),
+        ) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
+            self.live_from.get_mut(id.0),
             self.read.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
-        ) else {
+        )
+        else {
             return;
         };
         let (node, new_ports) = match node {
@@ -690,6 +709,7 @@ impl Graph {
         };
         *ports = new_ports;
         *outputs = vec![None; ports.outputs.len()];
+        *live_from = vec![0; ports.outputs.len()];
         *read = Licence::default();
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
@@ -1067,17 +1087,16 @@ impl Graph {
         ) else {
             return Update::Waiting;
         };
-        // Drained even when resets replace them, so stale changes can't reach a later update.
-        let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
-        let starting_over = inbox.needs_reset;
+        let Delivery {
+            changes,
+            starting_over,
+            from_history,
+        } = inbox.deliver();
         let sent = if starting_over {
             resets(&datasets)
         } else {
-            queued
+            changes
         };
-        inbox.woken = false;
-        inbox.needs_reset = false;
-        let from_history = holds_history(&sent);
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
@@ -1111,7 +1130,8 @@ impl Graph {
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
     /// `starting_over` says whether the node got resets, and so must answer with them.
     ///
-    /// `from_history` says whether an input got a reset or a revise. Each append the node
+    /// `from_history` says whether the changes on the inputs may carry history: a reset, or a
+    /// change [`publish_change`](Self::publish_change) found to carry it. Each append the node
     /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
     ///
     /// The answer to resets is checked on every port before any is published, so a node that
@@ -1150,7 +1170,7 @@ impl Graph {
                 } else {
                     change.clone()
                 };
-                self.publish_change(output, &change)
+                self.publish_change(output, &change, from_history)
                     .map_err(|error| Failure {
                         error,
                         published_some,
@@ -1166,7 +1186,17 @@ impl Graph {
     ///
     /// A change that alters nothing, such as an append of no rows, is still checked but not
     /// queued, so it doesn't wake the consumers (#74).
-    fn publish_change(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
+    ///
+    /// A change carries history when `from_history` is set, the node's inputs having carried
+    /// some, or when it doesn't keep the run of live rows at the end of the output
+    /// ([`keeps_live_rows`]). The consumers then send their appends on as revises, and the
+    /// output has no live rows until its next append (ADR 0044).
+    fn publish_change(
+        &mut self,
+        output: OutputPort,
+        change: &Change,
+        from_history: bool,
+    ) -> Result<(), RunError> {
         if let (Change::Reset(dataset), Some(declared)) =
             (change, wiring::output_schema(&self.ports, output))
         {
@@ -1180,11 +1210,39 @@ impl Graph {
                 .satisfies(declared)
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
+        let first_live = self.first_live(output);
+        let first_live_key = self
+            .output(output)
+            .and_then(|dataset| key_at(dataset, first_live));
         self.apply_to_output(output, change)?;
-        if !change.changes_nothing() {
-            self.queue_for_consumers(output, change);
+        if change.changes_nothing() {
+            return Ok(());
         }
+        let history = from_history
+            || !self.output(output).is_some_and(|dataset| {
+                keeps_live_rows(change, dataset, first_live, first_live_key)
+            });
+        if history {
+            let rows = self.output(output).map_or(0, Dataset::row_count);
+            if let Some(first) = self
+                .live_from
+                .get_mut(output.node.0)
+                .and_then(|ports| ports.get_mut(output.port))
+            {
+                *first = rows;
+            }
+        }
+        self.queue_for_consumers(output, change, history);
         Ok(())
+    }
+
+    /// The first of `output`'s live rows (ADR 0044), or 0 if there's no such port.
+    fn first_live(&self, output: OutputPort) -> usize {
+        self.live_from
+            .get(output.node.0)
+            .and_then(|ports| ports.get(output.port))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// `change`, with an append turned into a revise of no rows at the end of `output`, which
@@ -1236,18 +1294,19 @@ impl Graph {
         }
     }
 
-    fn queue_for_consumers(&mut self, output: OutputPort, change: &Change) {
+    /// Queues `change` on `output` for its consumers, and notes in their inboxes when it
+    /// carries `history`.
+    fn queue_for_consumers(&mut self, output: OutputPort, change: &Change, history: bool) {
         let consumers = self
             .ports
             .get(output.node.0)
             .and_then(|ports| ports.consumers.get(output.port));
         for consumer in consumers.into_iter().flatten() {
-            if let Some(queued) = self
-                .inboxes
-                .get_mut(consumer.node.0)
-                .and_then(|inbox| inbox.changes.get_mut(consumer.port))
+            if let Some(inbox) = self.inboxes.get_mut(consumer.node.0)
+                && let Some(queued) = inbox.changes.get_mut(consumer.port)
             {
                 queued.push(change.clone());
+                inbox.history |= history;
             }
         }
     }
@@ -1386,3 +1445,6 @@ mod saved_tests;
 
 #[cfg(test)]
 mod derive_tests;
+
+#[cfg(test)]
+mod live_tests;
