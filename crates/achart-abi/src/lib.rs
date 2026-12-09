@@ -2,7 +2,7 @@
 //!
 //! The host and a plugin exchange MessagePack messages through plugin memory. This crate
 //! encodes and decodes them, so the host (`achart-host`) and plugins agree on every byte without
-//! a plugin linking the host. A compute plugin answers two [`Request`]s:
+//! a plugin linking the host. A compute plugin answers three [`Request`]s:
 //!
 //! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
@@ -11,6 +11,10 @@
 //!   calls that finished since then. The plugin answers with its changes per output port and
 //!   the generator after it drew from it, [`Response::Changes`], or [`Response::Error`]. The
 //!   host keeps the generator (DESIGN §7).
+//! - **`OutputsFor`**, with the schemas feeding the node's inputs, whenever the graph derives the
+//!   node's output schemas (ADR 0032). The plugin answers with its output schemas,
+//!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
+//!   and the host keeps its declared schemas (ADR 0043).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
@@ -19,31 +23,40 @@
 //! through its `achart::host_call` import, and the host answers with a [`HostResponse`]
 //! (ADR 0014).
 //!
+//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029), and the
+//! [`tags`] module the port tags the host knows (ADR 0031).
+//!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
-//! module (ADR 0012), which the [`manifest`] module describes.
+//! module (ADR 0012), which the [`manifest`] module describes. A plugin may also declare the
+//! settings its node takes, in another section that the [`settings_schema`] module describes
+//! (ADR 0040), so the host can check a node's settings and an app can show a form for them.
 //!
 //! # Layout
 //!
 //! Every message is an array whose first element is a tag. Requests, responses, host calls
 //! and the host's answers to them each number their tags separately. Lengths, counts and times
-//! (milliseconds, [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
+//! (nanoseconds, [`Timestamp`](achart_core::Timestamp)) are MessagePack integers.
 //!
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
-//! | Init request | `[0, abi_version, settings: bin]` |
+//! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
+//! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
+//! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
-//! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, message: str]` if the call failed |
+//! | `OutputsFor` request | `[2, inputs: [schema, ...]]` |
+//! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
+//! | Outputs response | `[3, outputs: [schema, ...]]` |
 //! | Changes | `[change, ...]` |
 //! | Reset | `[0, dataset]` |
 //! | Append | `[1, dataset]` |
 //! | Update last | `[2, dataset]` |
 //! | Revise | `[3, start, end, dataset]` |
-//! | Schema | `[columns: [[name, type], ...], key: type or nil]` |
+//! | Schema | `[columns: [[name, type], ...], key: type or nil, tags: [str, ...]]` |
 //! | Dataset | `[columns: [[name, type, values, validity, meta], ...], key: name or nil]` |
 //! | Type | `0` f64, `1` i64, `2` timestamp, `3` str, `4` bool |
 //! | Column metadata | nil for the default, or `[precision, unit, licence]` |
@@ -52,9 +65,26 @@
 //! | Licence | `[export, redistribute]`, each `0` allowed or `1` forbidden |
 //! | Rng | `[s0, s1, s2, s3]`, xoshiro256\*\*'s state as integers, not all 0 |
 //! | Log host call | `[0, level, message: str]`; level `0` error, `1` warn, `2` info, `3` debug, `4` trace |
+//! | Storage get host call | `[1, key: str]` |
+//! | Storage set host call | `[2, key: str, value: bin]` |
+//! | Storage delete host call | `[3, key: str]` |
+//! | Storage keys host call | `[4]` |
+//! | Forget host call | `[5, id]` |
+//! | HTTP host call | `[6, method, url: str, headers: [[name: str, value: str], ...], body: bin, secrets]`; method `0` GET, `1` HEAD, `2` POST, `3` PUT, `4` PATCH, `5` DELETE |
+//! | Connect host call | `[7, url: str, protocols: [str, ...], secrets]` |
+//! | Send host call | `[8, id, message, secrets]`; message `[0, text: str]` or `[1, bytes: bin]` |
+//! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...], secrets]` |
+//! | Publish host call | `[10, topic: str, message: bin]` |
+//! | Subscribe host call | `[11, topic: str]` |
+//! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
+//! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
+//! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
+//! | Key form, algorithm, encoding | key form `0` UTF-8, `1` base64; algorithm `0` HMAC-SHA256, `1` HMAC-SHA512; encoding `0` lower-case hex, `1` upper-case hex, `2` base64 |
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
-//! | Error answer to a host call | `[2, message: str]` |
+//! | Error answer to a host call | `[2, kind, message: str]` |
+//! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
+//! | Call values, in a call result's `bin` | see [`CallValue`] |
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -83,18 +113,27 @@
 
 extern crate alloc;
 
+pub mod bus;
+mod const_write;
 mod data;
 mod host_call;
 pub mod manifest;
 mod message;
 mod read;
 mod settings;
+pub mod settings_schema;
+pub mod tags;
 mod write;
 
-pub use host_call::{CallResult, HostRequest, HostResponse, LogLevel};
+pub use host_call::{
+    CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
+    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature,
+    SignatureEncoding, SocketEvent, SocketMessage,
+};
 pub use manifest::{Manifest, ManifestError};
-pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
+pub use message::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
 pub use settings::{Setting, SettingError, Settings};
+pub use settings_schema::{InvalidSettings, SettingsSchema};
 
 use achart_core::DatasetError;
 use core::fmt;

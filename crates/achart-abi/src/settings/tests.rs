@@ -172,3 +172,17 @@ fn encoding_writes_every_nan_the_same() {
         "a NaN's payload doesn't reach the bytes"
     );
 }
+
+#[test]
+fn iter_gives_every_setting_by_name() {
+    let settings = sma();
+    let names: Vec<(&str, &Setting)> = settings.iter().collect();
+    assert_eq!(
+        names,
+        vec![
+            ("column", &Setting::Str(String::from("close"))),
+            ("period", &Setting::Int(20)),
+        ],
+        "every setting, in byte order of the names"
+    );
+}

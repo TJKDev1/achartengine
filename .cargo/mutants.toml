@@ -7,7 +7,13 @@ cap_lints = true
 exclude_re = [
   # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
   # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-  "<impl Node for (CsvBars|Logger|RandomWalk|Script)>::inputs",
+  "<impl Node for (Counter|CsvBars|Fetcher|Listener|Logger|RandomWalk|Script)>::inputs",
+  # Sinks have no outputs, so replacing `outputs` with `vec![]` is the same. Add a sink here only
+  # when its `outputs` is `Vec::new()`.
+  "<impl Node for (AlertSink)>::outputs",
+  # `Graph::current_outputs` only lets `rederive` skip the topological sort when no schema
+  # changed. Returning an empty list makes it sort anyway, which gives the same graph.
+  'achart-core/src/graph/derive\.rs:.* Graph::current_outputs( |$)',
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
@@ -16,12 +22,19 @@ exclude_re = [
   'replace ignore_infallible(_value)? with \(\)',
   # The SDK's host-call path builds only for wasm32, and cargo-mutants runs the mutated crate's
   # tests natively, where it doesn't exist. The logger test plugin
-  # (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build. `log` drops the host's
-  # answer, so no test can see the answer's bytes until an I/O call reads them (#127).
+  # (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build, and the counter test
+  # plugin (`test-plugins/counter`) reads the answers to its storage calls through it, and checks
+  # that a dropped token makes the host forget its call. Natively `send` only fails, which
+  # `natively_storage_calls_fail` checks, so `forget` does too.
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
-  'achart-sdk/src/host\.rs:.* (log|send)( |$)',
-  # Compute is the only role so far, and its tag is 0. Remove this when a second role exists.
-  "replace Role::tag -> u64 with 0",
+  'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
+  'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
+  # Most of winit's window events hold a `DeviceId`, which a test can only make with the unsafe
+  # `DeviceId::dummy`, so the arms of `InputTranslator::translate` that read one can't be
+  # tested. Each arm calls a helper that the tests in `input/tests.rs` check. For the same reason
+  # no test can tell `translate` returning `Some` for every event from the real one.
+  'achart-frontend-wgpu/src/input\.rs:.* delete match arm WindowEvent::(CursorMoved|CursorLeft|MouseInput|MouseWheel|KeyboardInput|Touch)',
+  'achart-frontend-wgpu/src/input\.rs:.* (replace match guard|replace InputTranslator::translate -> Option<Input> with Some)',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run

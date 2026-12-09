@@ -119,7 +119,11 @@ regression test in the crate's own tests.
   style revert`. Keep the first line ≤ 72 characters and the scope lowercase (for example
   `feat(core): add column store`).
 - Reference issues in commit bodies (`Closes #12`).
-- `CHANGELOG.md` is generated from commits with `git cliff -o CHANGELOG.md`.
+- `CHANGELOG.md` is written at release time, so PRs don't edit it and CI doesn't check it.
+  Before tagging, run `git cliff --unreleased` (configured in `cliff.toml`) and edit its output
+  into the `[Unreleased]` section: group entries by area, merge small ones, and list breaking
+  changes first. The commit subjects are its source, so write them for a reader of the
+  changelog.
 
 ## Planning
 

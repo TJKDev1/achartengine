@@ -1,6 +1,6 @@
 [package]
 name = "achart-view"
-description = "View layer of AChartEngine: scales and ticks, the viewport, panes and the crosshair, and later hit-testing."
+description = "View layer of AChartEngine: scales and ticks, the viewport, panes, the crosshair and hit-testing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,5 +16,6 @@ workspace = true
 
 [dependencies]
 achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
 # Float maths that gives the same bits on every platform (DESIGN §7), for scales and ticks.
 libm = { version = "0.2.16", default-features = false }

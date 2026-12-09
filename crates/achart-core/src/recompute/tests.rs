@@ -30,6 +30,7 @@ fn bars_schema() -> Schema {
             ColumnSpec::new("close", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -125,6 +126,15 @@ fn changes_between_revises_from_the_first_row_that_differs() {
             vec![Change::Revise {
                 rows: 1..3,
                 with: bars(&[(2, 9.0), (3, 3.0)]),
+            }],
+        ),
+        (
+            "an older row added before the first",
+            Some(one_two.clone()),
+            bars(&[(0, 5.0), (1, 1.0), (2, 2.0)]),
+            vec![Change::Revise {
+                rows: 0..2,
+                with: bars(&[(0, 5.0), (1, 1.0), (2, 2.0)]),
             }],
         ),
         (
@@ -487,5 +497,50 @@ fn a_recomputed_node_compares_each_port_with_what_that_port_sent() {
         negated,
         Some(vec![Change::Append(bars(&[(2, -2.0)]))]),
         "port 1"
+    );
+}
+
+#[test]
+fn a_recomputed_node_derives_its_outputs_with_its_computation() {
+    /// Passes its input through, and says so with `outputs_for`.
+    #[derive(Debug)]
+    struct PassThrough;
+    impl Recompute for PassThrough {
+        fn inputs(&self) -> Vec<Schema> {
+            vec![bars_schema()]
+        }
+        fn outputs(&self) -> Vec<Schema> {
+            vec![bars_schema()]
+        }
+        fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+            inputs.to_vec()
+        }
+        fn recompute(
+            &mut self,
+            _: &mut Context<'_>,
+            inputs: &[&Dataset],
+        ) -> Result<Vec<Dataset>, NodeError> {
+            Ok(inputs.iter().map(|&input| input.clone()).collect())
+        }
+    }
+    let mut with_volume = bars_schema();
+    with_volume
+        .columns
+        .push(ColumnSpec::new("volume", ColumnType::F64));
+    let node = Recomputed::new(PassThrough);
+    assert_eq!(
+        node.outputs_for(core::slice::from_ref(&with_volume)),
+        vec![with_volume.clone()],
+        "the adapter asks the computation"
+    );
+    let doubled = Doubled {
+        fail: Rc::new(Cell::new(false)),
+    };
+    let declared = doubled.outputs();
+    let node = Recomputed::new(doubled);
+    assert_eq!(
+        node.outputs_for(core::slice::from_ref(&with_volume)),
+        declared,
+        "a computation that doesn't derive keeps its declared outputs"
     );
 }

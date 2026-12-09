@@ -1,0 +1,109 @@
+pub mod achart_transforms
+pub enum achart_transforms::AlignError
+pub achart_transforms::AlignError::DuplicateColumn
+pub achart_transforms::AlignError::DuplicateColumn::column: alloc::string::String
+pub achart_transforms::AlignError::KeyName
+pub achart_transforms::AlignError::Period
+pub achart_transforms::AlignError::Period::period: i64
+impl core::clone::Clone for achart_transforms::AlignError
+pub fn achart_transforms::AlignError::clone(&self) -> Self
+impl core::cmp::Eq for achart_transforms::AlignError
+impl core::cmp::PartialEq for achart_transforms::AlignError
+pub fn achart_transforms::AlignError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_transforms::AlignError
+impl core::fmt::Debug for achart_transforms::AlignError
+pub fn achart_transforms::AlignError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_transforms::AlignError
+pub fn achart_transforms::AlignError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_transforms::AlignError
+impl core::marker::Forget for achart_transforms::AlignError
+impl core::marker::Freeze for achart_transforms::AlignError
+impl core::marker::Move for achart_transforms::AlignError
+impl core::marker::Send for achart_transforms::AlignError
+impl core::marker::Sync for achart_transforms::AlignError
+impl core::marker::Unpin for achart_transforms::AlignError
+impl core::marker::UnsafeUnpin for achart_transforms::AlignError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::AlignError
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::AlignError
+pub struct achart_transforms::Align
+impl achart_transforms::Align
+pub fn achart_transforms::Align::completed(alloc::vec::Vec<achart_core::schema::ColumnSpec>, i64) -> core::result::Result<Self, achart_transforms::AlignError>
+pub fn achart_transforms::Align::new(alloc::vec::Vec<achart_core::schema::ColumnSpec>) -> core::result::Result<Self, achart_transforms::AlignError>
+impl achart_core::graph::Node for achart_transforms::Align
+pub fn achart_transforms::Align::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Align::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Align::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::Align
+pub fn achart_transforms::Align::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::Align
+pub fn achart_transforms::Align::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::Align
+impl core::marker::Freeze for achart_transforms::Align
+impl core::marker::Move for achart_transforms::Align
+impl core::marker::Send for achart_transforms::Align
+impl core::marker::Sync for achart_transforms::Align
+impl core::marker::Unpin for achart_transforms::Align
+impl core::marker::UnsafeUnpin for achart_transforms::Align
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::Align
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::Align
+pub struct achart_transforms::BarReplay
+impl achart_transforms::BarReplay
+pub fn achart_transforms::BarReplay::new(alloc::vec::Vec<achart_core::schema::ColumnSpec>) -> Self
+impl achart_core::graph::Node for achart_transforms::BarReplay
+pub fn achart_transforms::BarReplay::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::BarReplay::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::BarReplay::outputs_for(&self, &[achart_core::schema::Schema]) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::BarReplay::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::BarReplay
+pub fn achart_transforms::BarReplay::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::BarReplay
+pub fn achart_transforms::BarReplay::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::BarReplay
+impl core::marker::Freeze for achart_transforms::BarReplay
+impl core::marker::Move for achart_transforms::BarReplay
+impl core::marker::Send for achart_transforms::BarReplay
+impl core::marker::Sync for achart_transforms::BarReplay
+impl core::marker::Unpin for achart_transforms::BarReplay
+impl core::marker::UnsafeUnpin for achart_transforms::BarReplay
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::BarReplay
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::BarReplay
+pub struct achart_transforms::Resample
+impl achart_transforms::Resample
+pub fn achart_transforms::Resample::new(i64) -> core::option::Option<Self>
+impl achart_core::graph::Node for achart_transforms::Resample
+pub fn achart_transforms::Resample::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Resample::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::Resample::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::Resample
+pub fn achart_transforms::Resample::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::Resample
+pub fn achart_transforms::Resample::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::Resample
+impl core::marker::Freeze for achart_transforms::Resample
+impl core::marker::Move for achart_transforms::Resample
+impl core::marker::Send for achart_transforms::Resample
+impl core::marker::Sync for achart_transforms::Resample
+impl core::marker::Unpin for achart_transforms::Resample
+impl core::marker::UnsafeUnpin for achart_transforms::Resample
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::Resample
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::Resample
+pub struct achart_transforms::VolumeProfile
+impl achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::new(f64) -> core::option::Option<Self>
+impl achart_core::recompute::Recompute for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::VolumeProfile::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_transforms::VolumeProfile::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+impl core::clone::Clone for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::clone(&self) -> Self
+impl core::fmt::Debug for achart_transforms::VolumeProfile
+pub fn achart_transforms::VolumeProfile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_transforms::VolumeProfile
+impl core::marker::Freeze for achart_transforms::VolumeProfile
+impl core::marker::Move for achart_transforms::VolumeProfile
+impl core::marker::Send for achart_transforms::VolumeProfile
+impl core::marker::Sync for achart_transforms::VolumeProfile
+impl core::marker::Unpin for achart_transforms::VolumeProfile
+impl core::marker::UnsafeUnpin for achart_transforms::VolumeProfile
+impl core::panic::unwind_safe::RefUnwindSafe for achart_transforms::VolumeProfile
+impl core::panic::unwind_safe::UnwindSafe for achart_transforms::VolumeProfile

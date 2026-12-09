@@ -1,7 +1,8 @@
-//! A compute plugin: a node behind the ABI's Init and Update messages.
+//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages.
 
 use core::fmt;
 
+use achart_abi::manifest::Orders;
 use achart_abi::{ABI_VERSION, Request, Response, Settings};
 use achart_core::{Change, Context, Dataset, Input, Node, Rng, Timestamp};
 
@@ -55,7 +56,8 @@ impl ComputePlugin {
             Request::Init {
                 abi_version,
                 settings,
-            } => self.init(abi_version, &settings),
+                orders,
+            } => self.init(abi_version, &settings, orders),
             Request::Update {
                 now,
                 starting_over,
@@ -63,23 +65,31 @@ impl ComputePlugin {
                 inputs,
                 results,
             } => {
-                // No host call returns Pending yet, so no result can be for this plugin. Remove
-                // with the first I/O call, #127.
-                if let Some(result) = results.first() {
-                    return Err(format!("no host call is waiting for result {}", result.id));
-                }
+                // Before the node updates, so its tokens can take the results that just came.
+                crate::host::results::arrive(results)?;
                 self.update(now, starting_over, rng, &inputs)
+            }
+            Request::OutputsFor { inputs } => {
+                let node = self.node.as_ref().ok_or("OutputsFor came before Init")?;
+                Ok(Response::Outputs(node.outputs_for(&inputs)))
             }
         }
     }
 
-    /// Handles Init: builds the node and answers with its ports.
-    fn init(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
+    /// Handles Init: builds the node and answers with its ports. The node's constructor can
+    /// read `orders`, the plugin's grant, from [`host::orders`](crate::host::orders).
+    fn init(
+        &mut self,
+        abi_version: u32,
+        settings: &[u8],
+        orders: Option<Orders>,
+    ) -> Result<Response, String> {
         if abi_version != ABI_VERSION {
             return Err(format!(
                 "built for ABI version {ABI_VERSION}, but the host speaks {abi_version}"
             ));
         }
+        crate::host::set_granted_orders(orders);
         let settings = Settings::decode(settings)
             .map_err(|error| format!("couldn't decode the settings: {error}"))?;
         let node = (self.make)(&settings)?;

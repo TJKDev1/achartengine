@@ -6,22 +6,28 @@ use alloc::vec::Vec;
 
 use crate::data::{read_port_changes, read_schema, write_port_changes, write_schema};
 use crate::host_call::{CallResult, read_results, write_results};
+use crate::manifest::Orders;
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
-pub const ABI_VERSION: u32 = 6;
+///
+/// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
+/// for [`Request::OutputsFor`] (ADR 0043). Changing a message a plugin already answers does.
+pub const ABI_VERSION: u32 = 9;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
 const UPDATE: u64 = 1;
+const OUTPUTS_FOR: u64 = 2;
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
 const CHANGES: u64 = 1;
 const ERROR: u64 = 2;
+const OUTPUTS: u64 = 3;
 
 /// A message from the host to a plugin.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +38,9 @@ pub enum Request {
         abi_version: u32,
         /// The node's settings, in the encoding the plugin chose (ADR 0008).
         settings: Vec<u8>,
+        /// The orders the plugin was granted, or `None` without the `orders` permission, so a
+        /// plugin built only for live trading can refuse paper (ADR 0031).
+        orders: Option<Orders>,
     },
     /// Asks the node to update, as [`Node::update`](achart_core::Node::update) does.
     Update {
@@ -49,6 +58,12 @@ pub enum Request {
         /// order the host received them (ADR 0014).
         results: Vec<CallResult>,
     },
+    /// Asks for the node's output schemas given the schemas feeding its inputs, as
+    /// [`Node::outputs_for`](achart_core::Node::outputs_for) does (ADR 0032).
+    OutputsFor {
+        /// The schema of the output feeding each input port, in port order.
+        inputs: Vec<Schema>,
+    },
 }
 
 impl Request {
@@ -62,7 +77,8 @@ impl Request {
             Self::Init {
                 abi_version,
                 settings,
-            } => encode_init_with(*abi_version, settings),
+                orders,
+            } => encode_init_with(*abi_version, settings, *orders),
             Self::Update {
                 now,
                 starting_over,
@@ -70,6 +86,7 @@ impl Request {
                 inputs,
                 results,
             } => encode_update_of(*now, *starting_over, rng, inputs, results),
+            Self::OutputsFor { inputs } => encode_outputs_for(inputs),
         }
     }
 
@@ -81,11 +98,12 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 or 1")?;
+        let tag = reader.uint("a request's tag: 0 to 2")?;
         let request = match (tag, fields) {
-            (INIT, 3) => Self::Init {
+            (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
                 settings: reader.bin("settings: a bin")?.to_vec(),
+                orders: read_granted_orders(&mut reader)?,
             },
             (UPDATE, 6) => Self::Update {
                 now: Timestamp(reader.int("a time: an integer")?),
@@ -94,9 +112,12 @@ impl Request {
                 inputs: read_port_changes(&mut reader)?,
                 results: read_results(&mut reader)?,
             },
+            (OUTPUTS_FOR, 2) => Self::OutputsFor {
+                inputs: read_schemas(&mut reader)?,
+            },
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 or 1, with its fields",
+                    expected: "a request: tag 0 to 2, with its fields",
                     at: 0,
                 });
             }
@@ -107,23 +128,41 @@ impl Request {
 }
 
 /// Encodes an Init request with the current [`ABI_VERSION`], without copying the settings into a
-/// [`Request`] first.
+/// [`Request`] first. `orders` is what the plugin was granted, if anything.
 ///
 /// # Errors
 ///
 /// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
-pub fn encode_init(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
-    encode_init_with(ABI_VERSION, settings)
+pub fn encode_init(settings: &[u8], orders: Option<Orders>) -> Result<Vec<u8>, TooLarge> {
+    encode_init_with(ABI_VERSION, settings, orders)
 }
 
-fn encode_init_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+fn encode_init_with(
+    abi_version: u32,
+    settings: &[u8],
+    orders: Option<Orders>,
+) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
-    writer.array(3);
+    writer.array(4);
     writer.uint(INIT);
     writer.uint(abi_version.into());
     writer.bin_len(settings.len());
     writer.raw(settings);
+    match orders {
+        Some(orders) => writer.bool(matches!(orders, Orders::Live)),
+        None => writer.nil(),
+    }
     writer.finish()
+}
+
+/// Init's granted orders: nil without the permission, or whether they're live, the bool the
+/// manifest writes for `orders` too.
+fn read_granted_orders(reader: &mut Reader<'_>) -> Result<Option<Orders>, DecodeError> {
+    if reader.nil() {
+        return Ok(None);
+    }
+    let live = reader.bool("the granted orders: nil or a bool")?;
+    Ok(Some(if live { Orders::Live } else { Orders::Paper }))
 }
 
 /// Encodes an Update request from the changes the graph holds, without copying them into a
@@ -158,6 +197,20 @@ fn encode_update_of<C: AsRef<[Change]>>(
     write_rng(&mut writer, rng);
     write_port_changes(&mut writer, inputs);
     write_results(&mut writer, results);
+    writer.finish()
+}
+
+/// Encodes an `OutputsFor` request for the schemas feeding a node's inputs, without copying them
+/// into a [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if a length doesn't fit in a `u32`.
+pub fn encode_outputs_for(inputs: &[Schema]) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(2);
+    writer.uint(OUTPUTS_FOR);
+    write_schemas(&mut writer, inputs);
     writer.finish()
 }
 
@@ -214,6 +267,8 @@ pub enum Response {
     },
     /// Why the plugin couldn't do what the request asked.
     Error(String),
+    /// The answer to [`Request::OutputsFor`]: one schema per output port.
+    Outputs(Vec<Schema>),
 }
 
 impl Response {
@@ -228,12 +283,8 @@ impl Response {
             Self::Ports { inputs, outputs } => {
                 writer.array(3);
                 writer.uint(PORTS);
-                for schemas in [inputs, outputs] {
-                    writer.array(schemas.len());
-                    for schema in schemas {
-                        write_schema(&mut writer, schema);
-                    }
-                }
+                write_schemas(&mut writer, inputs);
+                write_schemas(&mut writer, outputs);
             }
             Self::Changes { outputs, rng } => {
                 writer.array(3);
@@ -245,6 +296,11 @@ impl Response {
                 writer.array(2);
                 writer.uint(ERROR);
                 writer.str(message);
+            }
+            Self::Outputs(outputs) => {
+                writer.array(2);
+                writer.uint(OUTPUTS);
+                write_schemas(&mut writer, outputs);
             }
         }
         writer.finish()
@@ -258,7 +314,7 @@ impl Response {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a response: an array")?;
-        let tag = reader.uint("a response's tag: 0 to 2")?;
+        let tag = reader.uint("a response's tag: 0 to 3")?;
         let response = match (tag, fields) {
             (PORTS, 3) => Self::Ports {
                 inputs: read_schemas(&mut reader)?,
@@ -269,15 +325,23 @@ impl Response {
                 rng: read_rng(&mut reader)?,
             },
             (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
+            (OUTPUTS, 2) => Self::Outputs(read_schemas(&mut reader)?),
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a response: tag 0 to 2, with its fields",
+                    expected: "a response: tag 0 to 3, with its fields",
                     at: 0,
                 });
             }
         };
         reader.end()?;
         Ok(response)
+    }
+}
+
+fn write_schemas(writer: &mut Writer, schemas: &[Schema]) {
+    writer.array(schemas.len());
+    for schema in schemas {
+        write_schema(writer, schema);
     }
 }
 

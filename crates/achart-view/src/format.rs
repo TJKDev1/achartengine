@@ -157,6 +157,47 @@ impl Locale {
         let (days, time_of_day) = local_day_and_time(time, zone.offset_seconds_at(time));
         time::write(self, days, time_of_day, parts)
     }
+
+    /// Like [`time`](Self::time), plus the UTC offset when `zone` shows this time of day twice.
+    ///
+    /// The offset tells apart two instants that the crosshair and tooltips would otherwise
+    /// label the same, as when clocks go back. It is written `+02:00`, with the locale's
+    /// [`minus_sign`](Self::minus_sign) and its seconds when it has any. Labels without a time of
+    /// day never get one. The check is exact to the nanosecond, so a zone that changes partway
+    /// through a minute, as some did before 1970, can give one minute's label with the offset
+    /// and the same minute's label without it.
+    ///
+    /// ```
+    /// use achart_core::Timestamp;
+    /// use achart_view::{ClockPrecision, Locale, OffsetChange, TimeParts, ZoneOffsets};
+    ///
+    /// // Berlin goes from UTC+2 to UTC+1 at 2026-10-25 01:00 UTC, so 02:30 happens twice.
+    /// let berlin = ZoneOffsets::new(
+    ///     2 * 3600,
+    ///     vec![OffsetChange { at: Timestamp(1_792_890_000_000_000_000), offset_seconds: 3600 }],
+    /// )?;
+    /// let parts = TimeParts::Clock(ClockPrecision::Minute);
+    /// let first = Timestamp(1_792_888_200_000_000_000); // 00:30 UTC
+    /// let second = Timestamp(1_792_891_800_000_000_000); // 01:30 UTC
+    /// let locale = Locale::default();
+    /// assert_eq!(locale.unambiguous_time(first, &berlin, parts), "2:30 AM +02:00");
+    /// assert_eq!(locale.unambiguous_time(second, &berlin, parts), "2:30 AM +01:00");
+    /// # Ok::<(), achart_view::ZoneError>(())
+    /// ```
+    #[must_use]
+    pub fn unambiguous_time(
+        &self,
+        time: Timestamp,
+        zone: &ZoneOffsets,
+        parts: TimeParts,
+    ) -> String {
+        let mut text = self.time(time, zone, parts);
+        if parts.shows_clock() && zone.local_time_repeats(time) {
+            text.push(' ');
+            text.push_str(&time::offset_text(self, zone.offset_seconds_at(time)));
+        }
+        text
+    }
 }
 
 /// Locales for the view's tests.

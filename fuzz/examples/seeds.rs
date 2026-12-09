@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
-use achart_abi::{CallResult, Request, Response, Settings};
+use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
@@ -38,6 +38,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     let init = Request::Init {
         abi_version: achart_abi::ABI_VERSION,
         settings: sma_settings().encode()?,
+        orders: Some(Orders::Live),
     };
     let update = Request::Update {
         now: Timestamp(-60_000),
@@ -64,23 +65,27 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             },
             CallResult {
                 id: 2,
-                outcome: Err("refused".into()),
+                outcome: Err(HostError {
+                    kind: ErrorKind::Denied,
+                    message: "refused".into(),
+                }),
             },
         ],
+    };
+    let outputs_for = Request::OutputsFor {
+        inputs: vec![every_type()?.schema(), orders_schema()],
     };
     Ok(vec![
         ("init", init.encode()?),
         ("update", update.encode()?),
         ("revise", revise.encode()?),
+        ("outputs_for", outputs_for.encode()?),
     ])
 }
 
 fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
     let ports = Response::Ports {
-        inputs: vec![Schema {
-            columns: vec![ColumnSpec::new("close", ColumnType::F64)],
-            key: Some(ColumnType::Timestamp),
-        }],
+        inputs: vec![orders_schema()],
         outputs: vec![every_type()?.schema()],
     };
     let changes = Response::Changes {
@@ -94,11 +99,22 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         rng: Rng::new(5),
     };
     let error = Response::Error("the period must be positive".into());
+    let outputs = Response::Outputs(vec![every_type()?.schema(), orders_schema()]);
     Ok(vec![
         ("ports", ports.encode()?),
         ("changes", changes.encode()?),
         ("error", error.encode()?),
+        ("outputs", outputs.encode()?),
     ])
+}
+
+/// A schema keyed by time, with both order tags.
+fn orders_schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+        key: Some(ColumnType::Timestamp),
+        tags: vec!["orders".into(), "orders-live".into()],
+    }
 }
 
 fn settings() -> Result<Seeds, Box<dyn std::error::Error>> {
@@ -131,7 +147,13 @@ fn manifests() -> Seeds {
             StaticPermission::Notify,
             StaticPermission::Clipboard,
             StaticPermission::FilesPick,
+            StaticPermission::Bus {
+                publish: &["alert"],
+                subscribe: &["selection"],
+            },
+            StaticPermission::UserHosts,
         ],
+        roles: &[Role::Compute, Role::Sink],
         ..SMA
     };
     const SMA_BYTES: [u8; SMA.encoded_len()] = match SMA.encode() {

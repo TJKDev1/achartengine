@@ -3,6 +3,8 @@ use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId, RunErr
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::{Dataset, EditError};
+use crate::description::NodeDescription;
+use crate::recompute::{Recompute, Recomputed};
 use crate::schema::{ColumnSpec, Schema, SchemaMismatch};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -24,6 +26,7 @@ pub(super) fn bars_output() -> Schema {
             ColumnSpec::new("close", ColumnType::F64),
         ],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -32,6 +35,7 @@ pub(super) fn needs_close() -> Schema {
     Schema {
         columns: vec![ColumnSpec::new("close", ColumnType::F64)],
         key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
     }
 }
 
@@ -360,6 +364,7 @@ impl Node for TimesOnly {
         vec![Schema {
             columns: vec![ColumnSpec::new("t", ColumnType::Timestamp)],
             key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
         }]
     }
     fn update(
@@ -1379,4 +1384,185 @@ fn run_error_messages() {
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
+}
+
+/// `Scale(1.0)` with tags on its input or its output.
+#[derive(Debug)]
+struct Tagged {
+    input: &'static [&'static str],
+    output: &'static [&'static str],
+}
+
+fn with_tags(mut schema: Schema, tags: &[&str]) -> Schema {
+    schema.tags = tags.iter().map(|&tag| tag.to_owned()).collect();
+    schema
+}
+
+impl Node for Tagged {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![with_tags(needs_close(), self.input)]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![with_tags(bars_output(), self.output)]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Scale(1.0).update(context, inputs)
+    }
+}
+
+#[test]
+fn an_input_takes_only_an_output_with_its_tags() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&[1.0]))]]),
+        describe("source"),
+    );
+    let strategy = graph.add_node(
+        Box::new(Tagged {
+            input: &[],
+            output: &["orders"],
+        }),
+        describe("strategy"),
+    );
+    let broker = graph.add_node(
+        Box::new(Tagged {
+            input: &["orders"],
+            output: &[],
+        }),
+        describe("broker"),
+    );
+    assert_eq!(
+        graph.connect(source.output(0), broker.input(0)),
+        Err(ConnectError::Mismatch {
+            from: source.output(0),
+            to: broker.input(0),
+            mismatch: SchemaMismatch::MissingTag {
+                tag: "orders".to_owned(),
+            },
+        }),
+        "an output with the columns but not the tag"
+    );
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), broker.input(0)).unwrap();
+    graph.step(NOW).unwrap();
+    assert_eq!(
+        graph.output(broker.output(0)),
+        Some(&bars(&[1.0])),
+        "a tagged output publishes its datasets, which have no tags"
+    );
+}
+
+/// Passes its input on whole, as a [`Recomputed`] node does with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+/// A source's batches, one per step, with history from a revise and from resets and a live
+/// row between them, and what a node passing its input on whole then sends.
+fn history_then_live() -> (Vec<Vec<Change>>, Vec<Vec<Change>>) {
+    let older = bars_at(&[Timestamp(1), Timestamp(2)], &[1.0, 2.0]);
+    let batches = vec![
+        vec![Change::Reset(bars(&[]))],
+        // Older rows reach an empty output, so `Recomputed` sends them as an append.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: older.clone(),
+        }],
+        vec![Change::Append(bar(5, 5.0))],
+        // A reset that adds rows to an empty output is history too.
+        vec![Change::Reset(bars(&[]))],
+        vec![Change::Reset(bar(3, 3.0))],
+    ];
+    let expected = vec![
+        vec![Change::Reset(bars(&[]))],
+        vec![Change::Revise {
+            rows: 0..0,
+            with: older,
+        }],
+        vec![Change::Append(bar(5, 5.0))],
+        vec![Change::Revise {
+            rows: 0..3,
+            with: bars(&[]),
+        }],
+        vec![Change::Revise {
+            rows: 0..0,
+            with: bar(3, 3.0),
+        }],
+    ];
+    (batches, expected)
+}
+
+#[test]
+fn an_append_after_an_inputs_revise_or_reset_goes_on_as_a_revise() {
+    let (batches, expected) = history_then_live();
+    let steps = batches.len();
+    let mut graph = Graph::with_seed(1);
+    let source = graph.add_node(script(batches), describe("node"));
+    let whole = graph.add_node(Box::new(Recomputed::new(Whole)), describe("node"));
+    let (probe, seen) = add_probe(&mut graph);
+    graph.connect(source.output(0), whole.input(0)).unwrap();
+    graph.connect(whole.output(0), probe.input(0)).unwrap();
+    for _ in 0..steps {
+        graph.wake(source);
+        graph.step(NOW).unwrap();
+    }
+    assert_eq!(
+        seen.seen(),
+        expected,
+        "history arrives as a revise, and a live row as an append"
+    );
+}
+
+#[test]
+fn a_loaded_graph_passes_history_on_as_a_revise() {
+    let (batches, expected) = history_then_live();
+    let steps = batches.len();
+    let mut saved = Graph::with_seed(1);
+    let source = saved.add_node(script(Vec::new()), describe("script"));
+    let whole = saved.add_node(Box::new(Recomputed::new(Whole)), describe("whole"));
+    let probe = saved.add_node(Box::<Probe>::default(), describe("probe"));
+    saved.connect(source.output(0), whole.input(0)).unwrap();
+    saved.connect(whole.output(0), probe.input(0)).unwrap();
+
+    let seen = Probe::default();
+    let mut batches = Some(batches);
+    let mut factory = |description: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        match description.kind.as_str() {
+            "script" => Ok(script(batches.take().unwrap_or_default())),
+            "whole" => Ok(Box::new(Recomputed::new(Whole))),
+            _ => Ok(Box::new(Probe {
+                seen: Rc::clone(&seen.seen),
+                fail: Rc::clone(&seen.fail),
+            })),
+        }
+    };
+    let mut graph = Graph::load(&saved.save(), &mut factory).unwrap().graph;
+    for _ in 0..steps {
+        graph.wake(source);
+        graph.step(NOW).unwrap();
+    }
+    assert_eq!(
+        seen.seen(),
+        expected,
+        "after a load, history still arrives as a revise"
+    );
 }

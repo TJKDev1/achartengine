@@ -1,4 +1,29 @@
 pub mod achart_abi
+pub mod achart_abi::bus
+pub struct achart_abi::bus::Alert
+pub achart_abi::bus::Alert::text: alloc::string::String
+pub achart_abi::bus::Alert::time: achart_core::column::Timestamp
+impl achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Alert::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::bus::Alert
+impl core::cmp::PartialEq for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::Alert
+pub fn achart_abi::bus::Alert::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::Alert
+impl core::marker::Forget for achart_abi::bus::Alert
+impl core::marker::Freeze for achart_abi::bus::Alert
+impl core::marker::Move for achart_abi::bus::Alert
+impl core::marker::Send for achart_abi::bus::Alert
+impl core::marker::Sync for achart_abi::bus::Alert
+impl core::marker::Unpin for achart_abi::bus::Alert
+impl core::marker::UnsafeUnpin for achart_abi::bus::Alert
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Alert
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Alert
+pub const achart_abi::bus::ALERT: &str
 pub mod achart_abi::manifest
 pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)
@@ -47,6 +72,9 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::Orders
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Orders
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Orders
 pub enum achart_abi::manifest::Permission
+pub achart_abi::manifest::Permission::Bus
+pub achart_abi::manifest::Permission::Bus::publish: alloc::vec::Vec<alloc::string::String>
+pub achart_abi::manifest::Permission::Bus::subscribe: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::manifest::Permission::Clipboard
 pub achart_abi::manifest::Permission::FilesPick
 pub achart_abi::manifest::Permission::Net(alloc::vec::Vec<alloc::string::String>)
@@ -55,6 +83,7 @@ pub achart_abi::manifest::Permission::Orders(achart_abi::manifest::Orders)
 pub achart_abi::manifest::Permission::ReadGraph
 pub achart_abi::manifest::Permission::Secrets(alloc::vec::Vec<alloc::string::String>)
 pub achart_abi::manifest::Permission::Storage
+pub achart_abi::manifest::Permission::UserHosts
 impl core::clone::Clone for achart_abi::manifest::Permission
 pub fn achart_abi::manifest::Permission::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Permission
@@ -74,6 +103,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Permissio
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Permission
 pub enum achart_abi::manifest::Role
 pub achart_abi::manifest::Role::Compute
+pub achart_abi::manifest::Role::Sink
 impl core::clone::Clone for achart_abi::manifest::Role
 pub fn achart_abi::manifest::Role::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Role
@@ -93,6 +123,9 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::Role
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Role
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Role
 pub enum achart_abi::manifest::StaticPermission
+pub achart_abi::manifest::StaticPermission::Bus
+pub achart_abi::manifest::StaticPermission::Bus::publish: &'static [&'static str]
+pub achart_abi::manifest::StaticPermission::Bus::subscribe: &'static [&'static str]
 pub achart_abi::manifest::StaticPermission::Clipboard
 pub achart_abi::manifest::StaticPermission::FilesPick
 pub achart_abi::manifest::StaticPermission::Net(&'static [&'static str])
@@ -101,6 +134,7 @@ pub achart_abi::manifest::StaticPermission::Orders(achart_abi::manifest::Orders)
 pub achart_abi::manifest::StaticPermission::ReadGraph
 pub achart_abi::manifest::StaticPermission::Secrets(&'static [&'static str])
 pub achart_abi::manifest::StaticPermission::Storage
+pub achart_abi::manifest::StaticPermission::UserHosts
 impl core::clone::Clone for achart_abi::manifest::StaticPermission
 pub fn achart_abi::manifest::StaticPermission::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::StaticPermission
@@ -173,6 +207,381 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManife
 pub const achart_abi::manifest::MAX_ID_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub mod achart_abi::settings_schema
+pub enum achart_abi::settings_schema::FieldKind
+pub achart_abi::settings_schema::FieldKind::Bool
+pub achart_abi::settings_schema::FieldKind::Bool::default: bool
+pub achart_abi::settings_schema::FieldKind::Choice
+pub achart_abi::settings_schema::FieldKind::Choice::default: alloc::string::String
+pub achart_abi::settings_schema::FieldKind::Choice::options: alloc::vec::Vec<achart_abi::settings_schema::Choice>
+pub achart_abi::settings_schema::FieldKind::Colour
+pub achart_abi::settings_schema::FieldKind::Colour::default: alloc::string::String
+pub achart_abi::settings_schema::FieldKind::Column
+pub achart_abi::settings_schema::FieldKind::Column::default: alloc::string::String
+pub achart_abi::settings_schema::FieldKind::Column::types: alloc::vec::Vec<achart_core::column::ColumnType>
+pub achart_abi::settings_schema::FieldKind::F64
+pub achart_abi::settings_schema::FieldKind::F64::default: f64
+pub achart_abi::settings_schema::FieldKind::F64::max: f64
+pub achart_abi::settings_schema::FieldKind::F64::min: f64
+pub achart_abi::settings_schema::FieldKind::F64::step: f64
+pub achart_abi::settings_schema::FieldKind::Int
+pub achart_abi::settings_schema::FieldKind::Int::default: i64
+pub achart_abi::settings_schema::FieldKind::Int::max: i64
+pub achart_abi::settings_schema::FieldKind::Int::min: i64
+pub achart_abi::settings_schema::FieldKind::Int::step: u64
+pub achart_abi::settings_schema::FieldKind::LineStyle
+pub achart_abi::settings_schema::FieldKind::LineStyle::default: achart_abi::settings_schema::LineStyle
+pub achart_abi::settings_schema::FieldKind::Text
+pub achart_abi::settings_schema::FieldKind::Text::default: alloc::string::String
+impl core::clone::Clone for achart_abi::settings_schema::FieldKind
+pub fn achart_abi::settings_schema::FieldKind::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::FieldKind
+pub fn achart_abi::settings_schema::FieldKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::FieldKind
+pub fn achart_abi::settings_schema::FieldKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::FieldKind
+impl core::marker::Forget for achart_abi::settings_schema::FieldKind
+impl core::marker::Freeze for achart_abi::settings_schema::FieldKind
+impl core::marker::Move for achart_abi::settings_schema::FieldKind
+impl core::marker::Send for achart_abi::settings_schema::FieldKind
+impl core::marker::Sync for achart_abi::settings_schema::FieldKind
+impl core::marker::Unpin for achart_abi::settings_schema::FieldKind
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::FieldKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::FieldKind
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::FieldKind
+pub enum achart_abi::settings_schema::LineStyle
+pub achart_abi::settings_schema::LineStyle::Dashed
+pub achart_abi::settings_schema::LineStyle::Dotted
+pub achart_abi::settings_schema::LineStyle::Solid
+impl achart_abi::settings_schema::LineStyle
+pub const achart_abi::settings_schema::LineStyle::ALL: [Self; 3]
+pub fn achart_abi::settings_schema::LineStyle::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_abi::settings_schema::LineStyle::name(self) -> &'static str
+impl core::clone::Clone for achart_abi::settings_schema::LineStyle
+pub fn achart_abi::settings_schema::LineStyle::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::settings_schema::LineStyle
+impl core::cmp::PartialEq for achart_abi::settings_schema::LineStyle
+pub fn achart_abi::settings_schema::LineStyle::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::LineStyle
+pub fn achart_abi::settings_schema::LineStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::LineStyle
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::LineStyle
+impl core::marker::Forget for achart_abi::settings_schema::LineStyle
+impl core::marker::Freeze for achart_abi::settings_schema::LineStyle
+impl core::marker::Move for achart_abi::settings_schema::LineStyle
+impl core::marker::Send for achart_abi::settings_schema::LineStyle
+impl core::marker::Sync for achart_abi::settings_schema::LineStyle
+impl core::marker::Unpin for achart_abi::settings_schema::LineStyle
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::LineStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::LineStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::LineStyle
+pub enum achart_abi::settings_schema::Problem
+pub achart_abi::settings_schema::Problem::F64OutOfRange
+pub achart_abi::settings_schema::Problem::F64OutOfRange::max: f64
+pub achart_abi::settings_schema::Problem::F64OutOfRange::min: f64
+pub achart_abi::settings_schema::Problem::IntOutOfRange
+pub achart_abi::settings_schema::Problem::IntOutOfRange::max: i64
+pub achart_abi::settings_schema::Problem::IntOutOfRange::min: i64
+pub achart_abi::settings_schema::Problem::Missing
+pub achart_abi::settings_schema::Problem::NoColumn
+pub achart_abi::settings_schema::Problem::NotAColour
+pub achart_abi::settings_schema::Problem::NotALineStyle
+pub achart_abi::settings_schema::Problem::NotAnOption
+pub achart_abi::settings_schema::Problem::Unknown
+pub achart_abi::settings_schema::Problem::WrongType
+pub achart_abi::settings_schema::Problem::WrongType::expected: &'static str
+impl core::clone::Clone for achart_abi::settings_schema::Problem
+pub fn achart_abi::settings_schema::Problem::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::Problem
+pub fn achart_abi::settings_schema::Problem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::Problem
+pub fn achart_abi::settings_schema::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::settings_schema::Problem
+pub fn achart_abi::settings_schema::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::Problem
+impl core::marker::Forget for achart_abi::settings_schema::Problem
+impl core::marker::Freeze for achart_abi::settings_schema::Problem
+impl core::marker::Move for achart_abi::settings_schema::Problem
+impl core::marker::Send for achart_abi::settings_schema::Problem
+impl core::marker::Sync for achart_abi::settings_schema::Problem
+impl core::marker::Unpin for achart_abi::settings_schema::Problem
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Problem
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Problem
+pub enum achart_abi::settings_schema::StaticFieldKind
+pub achart_abi::settings_schema::StaticFieldKind::Bool
+pub achart_abi::settings_schema::StaticFieldKind::Bool::default: bool
+pub achart_abi::settings_schema::StaticFieldKind::Choice
+pub achart_abi::settings_schema::StaticFieldKind::Choice::default: &'static str
+pub achart_abi::settings_schema::StaticFieldKind::Choice::options: &'static [achart_abi::settings_schema::StaticChoice]
+pub achart_abi::settings_schema::StaticFieldKind::Colour
+pub achart_abi::settings_schema::StaticFieldKind::Colour::default: &'static str
+pub achart_abi::settings_schema::StaticFieldKind::Column
+pub achart_abi::settings_schema::StaticFieldKind::Column::default: &'static str
+pub achart_abi::settings_schema::StaticFieldKind::Column::types: &'static [achart_core::column::ColumnType]
+pub achart_abi::settings_schema::StaticFieldKind::F64
+pub achart_abi::settings_schema::StaticFieldKind::F64::default: f64
+pub achart_abi::settings_schema::StaticFieldKind::F64::max: f64
+pub achart_abi::settings_schema::StaticFieldKind::F64::min: f64
+pub achart_abi::settings_schema::StaticFieldKind::F64::step: f64
+pub achart_abi::settings_schema::StaticFieldKind::Int
+pub achart_abi::settings_schema::StaticFieldKind::Int::default: i64
+pub achart_abi::settings_schema::StaticFieldKind::Int::max: i64
+pub achart_abi::settings_schema::StaticFieldKind::Int::min: i64
+pub achart_abi::settings_schema::StaticFieldKind::Int::step: u64
+pub achart_abi::settings_schema::StaticFieldKind::LineStyle
+pub achart_abi::settings_schema::StaticFieldKind::LineStyle::default: achart_abi::settings_schema::LineStyle
+pub achart_abi::settings_schema::StaticFieldKind::Text
+pub achart_abi::settings_schema::StaticFieldKind::Text::default: &'static str
+impl core::clone::Clone for achart_abi::settings_schema::StaticFieldKind
+pub fn achart_abi::settings_schema::StaticFieldKind::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::StaticFieldKind
+pub fn achart_abi::settings_schema::StaticFieldKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::StaticFieldKind
+pub fn achart_abi::settings_schema::StaticFieldKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Forget for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Freeze for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Move for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Send for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Sync for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::Unpin for achart_abi::settings_schema::StaticFieldKind
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::StaticFieldKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::StaticFieldKind
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::StaticFieldKind
+pub struct achart_abi::settings_schema::Choice
+pub achart_abi::settings_schema::Choice::label: alloc::string::String
+pub achart_abi::settings_schema::Choice::value: alloc::string::String
+impl core::clone::Clone for achart_abi::settings_schema::Choice
+pub fn achart_abi::settings_schema::Choice::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::settings_schema::Choice
+impl core::cmp::PartialEq for achart_abi::settings_schema::Choice
+pub fn achart_abi::settings_schema::Choice::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::Choice
+pub fn achart_abi::settings_schema::Choice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::Choice
+impl core::marker::Forget for achart_abi::settings_schema::Choice
+impl core::marker::Freeze for achart_abi::settings_schema::Choice
+impl core::marker::Move for achart_abi::settings_schema::Choice
+impl core::marker::Send for achart_abi::settings_schema::Choice
+impl core::marker::Sync for achart_abi::settings_schema::Choice
+impl core::marker::Unpin for achart_abi::settings_schema::Choice
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Choice
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Choice
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Choice
+pub struct achart_abi::settings_schema::Field
+pub achart_abi::settings_schema::Field::kind: achart_abi::settings_schema::FieldKind
+pub achart_abi::settings_schema::Field::label: alloc::string::String
+pub achart_abi::settings_schema::Field::name: alloc::string::String
+impl achart_abi::settings_schema::Field
+pub fn achart_abi::settings_schema::Field::check(&self, core::option::Option<&achart_abi::Setting>) -> core::result::Result<(), achart_abi::settings_schema::Problem>
+pub fn achart_abi::settings_schema::Field::default_value(&self) -> achart_abi::Setting
+impl core::clone::Clone for achart_abi::settings_schema::Field
+pub fn achart_abi::settings_schema::Field::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::Field
+pub fn achart_abi::settings_schema::Field::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::Field
+pub fn achart_abi::settings_schema::Field::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::Field
+impl core::marker::Forget for achart_abi::settings_schema::Field
+impl core::marker::Freeze for achart_abi::settings_schema::Field
+impl core::marker::Move for achart_abi::settings_schema::Field
+impl core::marker::Send for achart_abi::settings_schema::Field
+impl core::marker::Sync for achart_abi::settings_schema::Field
+impl core::marker::Unpin for achart_abi::settings_schema::Field
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Field
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Field
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Field
+pub struct achart_abi::settings_schema::Group
+pub achart_abi::settings_schema::Group::fields: alloc::vec::Vec<achart_abi::settings_schema::Field>
+pub achart_abi::settings_schema::Group::label: alloc::string::String
+impl core::clone::Clone for achart_abi::settings_schema::Group
+pub fn achart_abi::settings_schema::Group::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::Group
+pub fn achart_abi::settings_schema::Group::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::Group
+pub fn achart_abi::settings_schema::Group::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::Group
+impl core::marker::Forget for achart_abi::settings_schema::Group
+impl core::marker::Freeze for achart_abi::settings_schema::Group
+impl core::marker::Move for achart_abi::settings_schema::Group
+impl core::marker::Send for achart_abi::settings_schema::Group
+impl core::marker::Sync for achart_abi::settings_schema::Group
+impl core::marker::Unpin for achart_abi::settings_schema::Group
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Group
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Group
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Group
+pub struct achart_abi::settings_schema::InvalidSetting
+pub achart_abi::settings_schema::InvalidSetting::name: alloc::string::String
+pub achart_abi::settings_schema::InvalidSetting::problem: achart_abi::settings_schema::Problem
+impl core::clone::Clone for achart_abi::settings_schema::InvalidSetting
+pub fn achart_abi::settings_schema::InvalidSetting::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::InvalidSetting
+pub fn achart_abi::settings_schema::InvalidSetting::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::InvalidSetting
+pub fn achart_abi::settings_schema::InvalidSetting::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::settings_schema::InvalidSetting
+pub fn achart_abi::settings_schema::InvalidSetting::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Forget for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Freeze for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Move for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Send for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Sync for achart_abi::settings_schema::InvalidSetting
+impl core::marker::Unpin for achart_abi::settings_schema::InvalidSetting
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::InvalidSetting
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::InvalidSetting
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::InvalidSetting
+pub struct achart_abi::settings_schema::InvalidSettings
+pub achart_abi::settings_schema::InvalidSettings::invalid: alloc::vec::Vec<achart_abi::settings_schema::InvalidSetting>
+impl core::clone::Clone for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::settings_schema::InvalidSettings
+impl core::fmt::Debug for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Forget for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Freeze for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Move for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Send for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Sync for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Unpin for achart_abi::settings_schema::InvalidSettings
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::InvalidSettings
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::InvalidSettings
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::InvalidSettings
+pub struct achart_abi::settings_schema::SettingsSchema
+pub achart_abi::settings_schema::SettingsSchema::groups: alloc::vec::Vec<achart_abi::settings_schema::Group>
+impl achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_abi::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
+pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
+impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::default() -> Self
+impl core::fmt::Debug for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Forget for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Freeze for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Move for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Send for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Sync for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Unpin for achart_abi::settings_schema::SettingsSchema
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::SettingsSchema
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::SettingsSchema
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::SettingsSchema
+pub struct achart_abi::settings_schema::StaticChoice
+pub achart_abi::settings_schema::StaticChoice::label: &'static str
+pub achart_abi::settings_schema::StaticChoice::value: &'static str
+impl core::clone::Clone for achart_abi::settings_schema::StaticChoice
+pub fn achart_abi::settings_schema::StaticChoice::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::settings_schema::StaticChoice
+impl core::cmp::PartialEq for achart_abi::settings_schema::StaticChoice
+pub fn achart_abi::settings_schema::StaticChoice::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::StaticChoice
+pub fn achart_abi::settings_schema::StaticChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::StaticChoice
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::StaticChoice
+impl core::marker::Forget for achart_abi::settings_schema::StaticChoice
+impl core::marker::Freeze for achart_abi::settings_schema::StaticChoice
+impl core::marker::Move for achart_abi::settings_schema::StaticChoice
+impl core::marker::Send for achart_abi::settings_schema::StaticChoice
+impl core::marker::Sync for achart_abi::settings_schema::StaticChoice
+impl core::marker::Unpin for achart_abi::settings_schema::StaticChoice
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::StaticChoice
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::StaticChoice
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::StaticChoice
+pub struct achart_abi::settings_schema::StaticField
+pub achart_abi::settings_schema::StaticField::kind: achart_abi::settings_schema::StaticFieldKind
+pub achart_abi::settings_schema::StaticField::label: &'static str
+pub achart_abi::settings_schema::StaticField::name: &'static str
+impl achart_abi::settings_schema::StaticField
+pub const fn achart_abi::settings_schema::StaticField::bool(&'static str, &'static str, bool) -> Self
+pub const fn achart_abi::settings_schema::StaticField::choice(&'static str, &'static str, &'static str, &'static [achart_abi::settings_schema::StaticChoice]) -> Self
+pub const fn achart_abi::settings_schema::StaticField::colour(&'static str, &'static str, &'static str) -> Self
+pub const fn achart_abi::settings_schema::StaticField::column(&'static str, &'static str, &'static str, &'static [achart_core::column::ColumnType]) -> Self
+pub const fn achart_abi::settings_schema::StaticField::f64(&'static str, &'static str, f64, core::ops::range::RangeInclusive<f64>, f64) -> Self
+pub const fn achart_abi::settings_schema::StaticField::int(&'static str, &'static str, i64, core::ops::range::RangeInclusive<i64>, u64) -> Self
+pub const fn achart_abi::settings_schema::StaticField::line_style(&'static str, &'static str, achart_abi::settings_schema::LineStyle) -> Self
+pub const fn achart_abi::settings_schema::StaticField::text(&'static str, &'static str, &'static str) -> Self
+impl core::clone::Clone for achart_abi::settings_schema::StaticField
+pub fn achart_abi::settings_schema::StaticField::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::StaticField
+pub fn achart_abi::settings_schema::StaticField::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::StaticField
+pub fn achart_abi::settings_schema::StaticField::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::StaticField
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::StaticField
+impl core::marker::Forget for achart_abi::settings_schema::StaticField
+impl core::marker::Freeze for achart_abi::settings_schema::StaticField
+impl core::marker::Move for achart_abi::settings_schema::StaticField
+impl core::marker::Send for achart_abi::settings_schema::StaticField
+impl core::marker::Sync for achart_abi::settings_schema::StaticField
+impl core::marker::Unpin for achart_abi::settings_schema::StaticField
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::StaticField
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::StaticField
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::StaticField
+pub struct achart_abi::settings_schema::StaticGroup
+pub achart_abi::settings_schema::StaticGroup::fields: &'static [achart_abi::settings_schema::StaticField]
+pub achart_abi::settings_schema::StaticGroup::label: &'static str
+impl core::clone::Clone for achart_abi::settings_schema::StaticGroup
+pub fn achart_abi::settings_schema::StaticGroup::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::StaticGroup
+pub fn achart_abi::settings_schema::StaticGroup::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::StaticGroup
+pub fn achart_abi::settings_schema::StaticGroup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::StaticGroup
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::StaticGroup
+impl core::marker::Forget for achart_abi::settings_schema::StaticGroup
+impl core::marker::Freeze for achart_abi::settings_schema::StaticGroup
+impl core::marker::Move for achart_abi::settings_schema::StaticGroup
+impl core::marker::Send for achart_abi::settings_schema::StaticGroup
+impl core::marker::Sync for achart_abi::settings_schema::StaticGroup
+impl core::marker::Unpin for achart_abi::settings_schema::StaticGroup
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::StaticGroup
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::StaticGroup
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::StaticGroup
+pub struct achart_abi::settings_schema::StaticSettingsSchema
+pub achart_abi::settings_schema::StaticSettingsSchema::groups: &'static [achart_abi::settings_schema::StaticGroup]
+impl achart_abi::settings_schema::StaticSettingsSchema
+pub const fn achart_abi::settings_schema::StaticSettingsSchema::check(&self) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::settings_schema::StaticSettingsSchema::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
+pub const fn achart_abi::settings_schema::StaticSettingsSchema::encoded_len(&self) -> usize
+pub fn achart_abi::settings_schema::StaticSettingsSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
+impl core::clone::Clone for achart_abi::settings_schema::StaticSettingsSchema
+pub fn achart_abi::settings_schema::StaticSettingsSchema::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::StaticSettingsSchema
+pub fn achart_abi::settings_schema::StaticSettingsSchema::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::settings_schema::StaticSettingsSchema
+pub fn achart_abi::settings_schema::StaticSettingsSchema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Forget for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Freeze for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Move for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Send for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Sync for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::Unpin for achart_abi::settings_schema::StaticSettingsSchema
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::StaticSettingsSchema
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::StaticSettingsSchema
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::StaticSettingsSchema
+pub const achart_abi::settings_schema::SECTION: &str
+pub const fn achart_abi::settings_schema::colour_rgba(&str) -> core::option::Option<[u8; 4]>
+pub mod achart_abi::tags
+pub const achart_abi::tags::LIVE_ORDERS: &str
+pub const achart_abi::tags::ORDERS: &str
 pub enum achart_abi::DecodeError
 pub achart_abi::DecodeError::InvalidDataset(achart_core::dataset::DatasetError)
 pub achart_abi::DecodeError::Malformed
@@ -202,13 +611,73 @@ impl core::marker::Unpin for achart_abi::DecodeError
 impl core::marker::UnsafeUnpin for achart_abi::DecodeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::DecodeError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::DecodeError
+pub enum achart_abi::ErrorKind
+pub achart_abi::ErrorKind::Denied
+pub achart_abi::ErrorKind::Failed
+pub achart_abi::ErrorKind::Malformed
+pub achart_abi::ErrorKind::TooLarge
+pub achart_abi::ErrorKind::UnknownCall
+impl core::clone::Clone for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::ErrorKind
+impl core::cmp::PartialEq for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::ErrorKind
+pub fn achart_abi::ErrorKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::ErrorKind
+impl core::marker::StructuralPartialEq for achart_abi::ErrorKind
+impl core::marker::Forget for achart_abi::ErrorKind
+impl core::marker::Freeze for achart_abi::ErrorKind
+impl core::marker::Move for achart_abi::ErrorKind
+impl core::marker::Send for achart_abi::ErrorKind
+impl core::marker::Sync for achart_abi::ErrorKind
+impl core::marker::Unpin for achart_abi::ErrorKind
+impl core::marker::UnsafeUnpin for achart_abi::ErrorKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ErrorKind
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::ErrorKind
 pub enum achart_abi::HostRequest<'a>
+pub achart_abi::HostRequest::Connect
+pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
+pub achart_abi::HostRequest::Connect::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
+pub achart_abi::HostRequest::Connect::url: &'a str
+pub achart_abi::HostRequest::EventStream
+pub achart_abi::HostRequest::EventStream::headers: alloc::vec::Vec<(&'a str, &'a str)>
+pub achart_abi::HostRequest::EventStream::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
+pub achart_abi::HostRequest::EventStream::url: &'a str
+pub achart_abi::HostRequest::Forget
+pub achart_abi::HostRequest::Forget::id: u64
+pub achart_abi::HostRequest::Http
+pub achart_abi::HostRequest::Http::body: &'a [u8]
+pub achart_abi::HostRequest::Http::headers: alloc::vec::Vec<(&'a str, &'a str)>
+pub achart_abi::HostRequest::Http::method: achart_abi::HttpMethod
+pub achart_abi::HostRequest::Http::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
+pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
+pub achart_abi::HostRequest::Publish
+pub achart_abi::HostRequest::Publish::message: &'a [u8]
+pub achart_abi::HostRequest::Publish::topic: &'a str
+pub achart_abi::HostRequest::Send
+pub achart_abi::HostRequest::Send::id: u64
+pub achart_abi::HostRequest::Send::message: achart_abi::SocketMessage<'a>
+pub achart_abi::HostRequest::Send::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
+pub achart_abi::HostRequest::StorageDelete
+pub achart_abi::HostRequest::StorageDelete::key: &'a str
+pub achart_abi::HostRequest::StorageGet
+pub achart_abi::HostRequest::StorageGet::key: &'a str
+pub achart_abi::HostRequest::StorageKeys
+pub achart_abi::HostRequest::StorageSet
+pub achart_abi::HostRequest::StorageSet::key: &'a str
+pub achart_abi::HostRequest::StorageSet::value: &'a [u8]
+pub achart_abi::HostRequest::Subscribe
+pub achart_abi::HostRequest::Subscribe::topic: &'a str
 impl<'a> achart_abi::HostRequest<'a>
-pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::HostRequest<'a>::secrets(&self) -> core::option::Option<&[achart_abi::SecretUse<'a>]>
 impl<'a> core::clone::Clone for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::clone(&self) -> Self
 impl<'a> core::cmp::Eq for achart_abi::HostRequest<'a>
@@ -216,7 +685,6 @@ impl<'a> core::cmp::PartialEq for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::eq(&self, &Self) -> bool
 impl<'a> core::fmt::Debug for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for achart_abi::HostRequest<'a>
 impl<'a> core::marker::StructuralPartialEq for achart_abi::HostRequest<'a>
 impl<'a> core::marker::Forget for achart_abi::HostRequest<'a>
 impl<'a> core::marker::Freeze for achart_abi::HostRequest<'a>
@@ -229,7 +697,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostRequest<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::HostRequest<'a>
 pub enum achart_abi::HostResponse
 pub achart_abi::HostResponse::Done
-pub achart_abi::HostResponse::Error(alloc::string::String)
+pub achart_abi::HostResponse::Error(achart_abi::HostError)
 pub achart_abi::HostResponse::Pending
 pub achart_abi::HostResponse::Pending::id: u64
 impl achart_abi::HostResponse
@@ -252,6 +720,59 @@ impl core::marker::Unpin for achart_abi::HostResponse
 impl core::marker::UnsafeUnpin for achart_abi::HostResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::HostResponse
+pub enum achart_abi::HttpMethod
+pub achart_abi::HttpMethod::Delete
+pub achart_abi::HttpMethod::Get
+pub achart_abi::HttpMethod::Head
+pub achart_abi::HttpMethod::Patch
+pub achart_abi::HttpMethod::Post
+pub achart_abi::HttpMethod::Put
+impl achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::name(self) -> &'static str
+pub fn achart_abi::HttpMethod::takes_body(self) -> bool
+impl core::clone::Clone for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HttpMethod
+impl core::cmp::PartialEq for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::HttpMethod
+pub fn achart_abi::HttpMethod::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::HttpMethod
+impl core::marker::StructuralPartialEq for achart_abi::HttpMethod
+impl core::marker::Forget for achart_abi::HttpMethod
+impl core::marker::Freeze for achart_abi::HttpMethod
+impl core::marker::Move for achart_abi::HttpMethod
+impl core::marker::Send for achart_abi::HttpMethod
+impl core::marker::Sync for achart_abi::HttpMethod
+impl core::marker::Unpin for achart_abi::HttpMethod
+impl core::marker::UnsafeUnpin for achart_abi::HttpMethod
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HttpMethod
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HttpMethod
+pub enum achart_abi::KeyForm
+pub achart_abi::KeyForm::Base64
+pub achart_abi::KeyForm::Utf8
+impl core::clone::Clone for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::KeyForm
+impl core::cmp::PartialEq for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::KeyForm
+pub fn achart_abi::KeyForm::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::KeyForm
+impl core::marker::StructuralPartialEq for achart_abi::KeyForm
+impl core::marker::Forget for achart_abi::KeyForm
+impl core::marker::Freeze for achart_abi::KeyForm
+impl core::marker::Move for achart_abi::KeyForm
+impl core::marker::Send for achart_abi::KeyForm
+impl core::marker::Sync for achart_abi::KeyForm
+impl core::marker::Unpin for achart_abi::KeyForm
+impl core::marker::UnsafeUnpin for achart_abi::KeyForm
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::KeyForm
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::KeyForm
 pub enum achart_abi::LogLevel
 pub achart_abi::LogLevel::Debug
 pub achart_abi::LogLevel::Error
@@ -278,6 +799,29 @@ impl core::marker::Unpin for achart_abi::LogLevel
 impl core::marker::UnsafeUnpin for achart_abi::LogLevel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::LogLevel
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::LogLevel
+pub enum achart_abi::MacAlgorithm
+pub achart_abi::MacAlgorithm::HmacSha256
+pub achart_abi::MacAlgorithm::HmacSha512
+impl core::clone::Clone for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::MacAlgorithm
+impl core::cmp::PartialEq for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::MacAlgorithm
+pub fn achart_abi::MacAlgorithm::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::MacAlgorithm
+impl core::marker::StructuralPartialEq for achart_abi::MacAlgorithm
+impl core::marker::Forget for achart_abi::MacAlgorithm
+impl core::marker::Freeze for achart_abi::MacAlgorithm
+impl core::marker::Move for achart_abi::MacAlgorithm
+impl core::marker::Send for achart_abi::MacAlgorithm
+impl core::marker::Sync for achart_abi::MacAlgorithm
+impl core::marker::Unpin for achart_abi::MacAlgorithm
+impl core::marker::UnsafeUnpin for achart_abi::MacAlgorithm
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::MacAlgorithm
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::MacAlgorithm
 pub enum achart_abi::ManifestError
 pub achart_abi::ManifestError::AbiVersion(u32)
 pub achart_abi::ManifestError::Decode(achart_abi::DecodeError)
@@ -303,10 +847,34 @@ impl core::marker::Unpin for achart_abi::manifest::ManifestError
 impl core::marker::UnsafeUnpin for achart_abi::manifest::ManifestError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::ManifestError
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::ManifestError
+pub enum achart_abi::MessagePart<'a>
+pub achart_abi::MessagePart::Bytes(&'a [u8])
+pub achart_abi::MessagePart::Token(&'a str)
+impl<'a> core::clone::Clone for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::MessagePart<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::MessagePart<'a>
+pub fn achart_abi::MessagePart<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::MessagePart<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Forget for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Freeze for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Move for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Send for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Sync for achart_abi::MessagePart<'a>
+impl<'a> core::marker::Unpin for achart_abi::MessagePart<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::MessagePart<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::MessagePart<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::MessagePart<'a>
 pub enum achart_abi::Request
 pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
+pub achart_abi::Request::Init::orders: core::option::Option<achart_abi::manifest::Orders>
 pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::OutputsFor
+pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
 pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Request::Update::now: achart_core::column::Timestamp
@@ -337,6 +905,7 @@ pub achart_abi::Response::Changes
 pub achart_abi::Response::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Response::Changes::rng: achart_core::rng::Rng
 pub achart_abi::Response::Error(alloc::string::String)
+pub achart_abi::Response::Outputs(alloc::vec::Vec<achart_core::schema::Schema>)
 pub achart_abi::Response::Ports
 pub achart_abi::Response::Ports::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Response::Ports::outputs: alloc::vec::Vec<achart_core::schema::Schema>
@@ -359,6 +928,50 @@ impl core::marker::Unpin for achart_abi::Response
 impl core::marker::UnsafeUnpin for achart_abi::Response
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Response
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Response
+pub enum achart_abi::SecretPlace<'a>
+pub achart_abi::SecretPlace::Header(&'a str)
+pub achart_abi::SecretPlace::Marker(&'a str)
+pub achart_abi::SecretPlace::Query(&'a str)
+impl<'a> core::clone::Clone for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SecretPlace<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SecretPlace<'a>
+pub fn achart_abi::SecretPlace<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Forget for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Freeze for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Move for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Send for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Sync for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::Unpin for achart_abi::SecretPlace<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SecretPlace<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SecretPlace<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SecretPlace<'a>
+pub enum achart_abi::SecretUse<'a>
+pub achart_abi::SecretUse::Insert
+pub achart_abi::SecretUse::Insert::place: achart_abi::SecretPlace<'a>
+pub achart_abi::SecretUse::Insert::secret: &'a str
+pub achart_abi::SecretUse::Sign(achart_abi::Signature<'a>)
+impl<'a> core::clone::Clone for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SecretUse<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SecretUse<'a>
+pub fn achart_abi::SecretUse<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Forget for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Freeze for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Move for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Send for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Sync for achart_abi::SecretUse<'a>
+impl<'a> core::marker::Unpin for achart_abi::SecretUse<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SecretUse<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SecretUse<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SecretUse<'a>
 pub enum achart_abi::Setting
 pub achart_abi::Setting::Bool(bool)
 pub achart_abi::Setting::F64(f64)
@@ -390,9 +1003,89 @@ impl core::marker::Unpin for achart_abi::Setting
 impl core::marker::UnsafeUnpin for achart_abi::Setting
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Setting
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Setting
+pub enum achart_abi::SignatureEncoding
+pub achart_abi::SignatureEncoding::Base64
+pub achart_abi::SignatureEncoding::LowerHex
+pub achart_abi::SignatureEncoding::UpperHex
+impl core::clone::Clone for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::SignatureEncoding
+impl core::cmp::PartialEq for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::SignatureEncoding
+pub fn achart_abi::SignatureEncoding::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::SignatureEncoding
+impl core::marker::StructuralPartialEq for achart_abi::SignatureEncoding
+impl core::marker::Forget for achart_abi::SignatureEncoding
+impl core::marker::Freeze for achart_abi::SignatureEncoding
+impl core::marker::Move for achart_abi::SignatureEncoding
+impl core::marker::Send for achart_abi::SignatureEncoding
+impl core::marker::Sync for achart_abi::SignatureEncoding
+impl core::marker::Unpin for achart_abi::SignatureEncoding
+impl core::marker::UnsafeUnpin for achart_abi::SignatureEncoding
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::SignatureEncoding
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::SignatureEncoding
+pub enum achart_abi::SocketEvent
+pub achart_abi::SocketEvent::Binary(alloc::vec::Vec<u8>)
+pub achart_abi::SocketEvent::Closed
+pub achart_abi::SocketEvent::Closed::code: u16
+pub achart_abi::SocketEvent::Closed::reason: alloc::string::String
+pub achart_abi::SocketEvent::Opened
+pub achart_abi::SocketEvent::Opened::protocol: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent
+pub achart_abi::SocketEvent::ServerEvent::data: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent::event: alloc::string::String
+pub achart_abi::SocketEvent::ServerEvent::id: alloc::string::String
+pub achart_abi::SocketEvent::Text(alloc::string::String)
+impl achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::ends_stream(&self) -> bool
+pub fn achart_abi::SocketEvent::message_bytes(&self) -> usize
+impl achart_abi::CallValue for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::SocketEvent
+impl core::cmp::PartialEq for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::SocketEvent
+impl core::marker::Forget for achart_abi::SocketEvent
+impl core::marker::Freeze for achart_abi::SocketEvent
+impl core::marker::Move for achart_abi::SocketEvent
+impl core::marker::Send for achart_abi::SocketEvent
+impl core::marker::Sync for achart_abi::SocketEvent
+impl core::marker::Unpin for achart_abi::SocketEvent
+impl core::marker::UnsafeUnpin for achart_abi::SocketEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::SocketEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::SocketEvent
+pub enum achart_abi::SocketMessage<'a>
+pub achart_abi::SocketMessage::Binary(&'a [u8])
+pub achart_abi::SocketMessage::Text(&'a str)
+impl<'a> core::clone::Clone for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::SocketMessage<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::SocketMessage<'a>
+pub fn achart_abi::SocketMessage<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Forget for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Freeze for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Move for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Send for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Sync for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::Unpin for achart_abi::SocketMessage<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::SocketMessage<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::SocketMessage<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::SocketMessage<'a>
 pub struct achart_abi::CallResult
 pub achart_abi::CallResult::id: u64
-pub achart_abi::CallResult::outcome: core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub achart_abi::CallResult::outcome: core::result::Result<alloc::vec::Vec<u8>, achart_abi::HostError>
 impl core::clone::Clone for achart_abi::CallResult
 pub fn achart_abi::CallResult::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::CallResult
@@ -410,6 +1103,76 @@ impl core::marker::Unpin for achart_abi::CallResult
 impl core::marker::UnsafeUnpin for achart_abi::CallResult
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::CallResult
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::CallResult
+pub struct achart_abi::HostError
+pub achart_abi::HostError::kind: achart_abi::ErrorKind
+pub achart_abi::HostError::message: alloc::string::String
+impl core::clone::Clone for achart_abi::HostError
+pub fn achart_abi::HostError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HostError
+impl core::cmp::PartialEq for achart_abi::HostError
+pub fn achart_abi::HostError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::HostError
+impl core::fmt::Debug for achart_abi::HostError
+pub fn achart_abi::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::HostError
+pub fn achart_abi::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::HostError
+impl core::marker::Forget for achart_abi::HostError
+impl core::marker::Freeze for achart_abi::HostError
+impl core::marker::Move for achart_abi::HostError
+impl core::marker::Send for achart_abi::HostError
+impl core::marker::Sync for achart_abi::HostError
+impl core::marker::Unpin for achart_abi::HostError
+impl core::marker::UnsafeUnpin for achart_abi::HostError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HostError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HostError
+pub struct achart_abi::HttpResponse
+pub achart_abi::HttpResponse::body: alloc::vec::Vec<u8>
+pub achart_abi::HttpResponse::headers: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub achart_abi::HttpResponse::status: u16
+impl achart_abi::CallValue for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::HttpResponse
+impl core::cmp::PartialEq for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::default() -> Self
+impl core::fmt::Debug for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::HttpResponse
+impl core::marker::Forget for achart_abi::HttpResponse
+impl core::marker::Freeze for achart_abi::HttpResponse
+impl core::marker::Move for achart_abi::HttpResponse
+impl core::marker::Send for achart_abi::HttpResponse
+impl core::marker::Sync for achart_abi::HttpResponse
+impl core::marker::Unpin for achart_abi::HttpResponse
+impl core::marker::UnsafeUnpin for achart_abi::HttpResponse
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::HttpResponse
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::HttpResponse
+pub struct achart_abi::InvalidSettings
+pub achart_abi::InvalidSettings::invalid: alloc::vec::Vec<achart_abi::settings_schema::InvalidSetting>
+impl core::clone::Clone for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::settings_schema::InvalidSettings
+impl core::fmt::Debug for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::settings_schema::InvalidSettings
+pub fn achart_abi::settings_schema::InvalidSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Forget for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Freeze for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Move for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Send for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Sync for achart_abi::settings_schema::InvalidSettings
+impl core::marker::Unpin for achart_abi::settings_schema::InvalidSettings
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::InvalidSettings
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::InvalidSettings
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::InvalidSettings
 pub struct achart_abi::Manifest
 pub achart_abi::Manifest::id: alloc::string::String
 pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
@@ -465,6 +1228,7 @@ pub fn achart_abi::Settings::encode(&self) -> core::result::Result<alloc::vec::V
 pub fn achart_abi::Settings::f64(&self, &str) -> core::result::Result<f64, achart_abi::SettingError>
 pub fn achart_abi::Settings::get(&self, &str) -> core::option::Option<&achart_abi::Setting>
 pub fn achart_abi::Settings::int(&self, &str) -> core::result::Result<i64, achart_abi::SettingError>
+pub fn achart_abi::Settings::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::Setting)>
 pub fn achart_abi::Settings::new() -> Self
 pub fn achart_abi::Settings::str(&self, &str) -> core::result::Result<&str, achart_abi::SettingError>
 pub fn achart_abi::Settings::with(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<achart_abi::Setting>) -> Self
@@ -486,6 +1250,58 @@ impl core::marker::Unpin for achart_abi::Settings
 impl core::marker::UnsafeUnpin for achart_abi::Settings
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::Settings
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::Settings
+pub struct achart_abi::SettingsSchema
+pub achart_abi::SettingsSchema::groups: alloc::vec::Vec<achart_abi::settings_schema::Group>
+impl achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_abi::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
+pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
+impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::default() -> Self
+impl core::fmt::Debug for achart_abi::settings_schema::SettingsSchema
+pub fn achart_abi::settings_schema::SettingsSchema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Forget for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Freeze for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Move for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Send for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Sync for achart_abi::settings_schema::SettingsSchema
+impl core::marker::Unpin for achart_abi::settings_schema::SettingsSchema
+impl core::marker::UnsafeUnpin for achart_abi::settings_schema::SettingsSchema
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::SettingsSchema
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::SettingsSchema
+pub struct achart_abi::Signature<'a>
+pub achart_abi::Signature::algorithm: achart_abi::MacAlgorithm
+pub achart_abi::Signature::encoding: achart_abi::SignatureEncoding
+pub achart_abi::Signature::key: &'a str
+pub achart_abi::Signature::key_form: achart_abi::KeyForm
+pub achart_abi::Signature::message: alloc::vec::Vec<achart_abi::MessagePart<'a>>
+pub achart_abi::Signature::place: achart_abi::SecretPlace<'a>
+impl<'a> core::clone::Clone for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_abi::Signature<'a>
+impl<'a> core::cmp::PartialEq for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_abi::Signature<'a>
+pub fn achart_abi::Signature<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_abi::Signature<'a>
+impl<'a> core::marker::Forget for achart_abi::Signature<'a>
+impl<'a> core::marker::Freeze for achart_abi::Signature<'a>
+impl<'a> core::marker::Move for achart_abi::Signature<'a>
+impl<'a> core::marker::Send for achart_abi::Signature<'a>
+impl<'a> core::marker::Sync for achart_abi::Signature<'a>
+impl<'a> core::marker::Unpin for achart_abi::Signature<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_abi::Signature<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::Signature<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::Signature<'a>
 pub struct achart_abi::TooLarge
 impl core::clone::Clone for achart_abi::TooLarge
 pub fn achart_abi::TooLarge::clone(&self) -> Self
@@ -509,5 +1325,27 @@ impl core::marker::UnsafeUnpin for achart_abi::TooLarge
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::TooLarge
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::TooLarge
 pub const achart_abi::ABI_VERSION: u32
-pub fn achart_abi::encode_init(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub trait achart_abi::CallValue: core::marker::Sized
+pub fn achart_abi::CallValue::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::CallValue::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for ()
+pub fn ()::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn ()::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::HttpResponse
+pub fn achart_abi::HttpResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::HttpResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::SocketEvent
+pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
+pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for alloc::vec::Vec<u8>
+pub fn alloc::vec::Vec<u8>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn alloc::vec::Vec<u8>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
+pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

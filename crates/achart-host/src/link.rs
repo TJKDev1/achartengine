@@ -1,0 +1,520 @@
+//! What a plugin's [`HostServices`](crate::HostServices) and its node share.
+
+use achart_abi::manifest::Orders;
+use achart_abi::{CallResult, CallValue, ErrorKind, HostError, SocketEvent};
+use achart_core::Licence;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::{Rc, Weak};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+
+use crate::Meter;
+use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
+
+/// The connection between a plugin's [`HostServices`](crate::HostServices) and its
+/// [`PluginNode`](crate::PluginNode). Get it with
+/// [`HostServices::link`](crate::HostServices::link) and give it to
+/// [`PluginNode::new`](crate::PluginNode::new). One link serves one node: a node built on it
+/// takes over its arming, so build a node again with fresh services. Clones share one
+/// connection. It holds an `Rc`,
+/// so a node and its services stay on one thread.
+///
+/// The results of the plugin's pending host calls reach the node through it. A result arrives
+/// when one of the app's backends finishes a call or reports an event on a connection, which
+/// may be during a step or between steps. After each step, and each time the backend finishes calls,
+/// the app wakes every node whose link [`has_results`](Self::has_results), and the node passes
+/// them on in its next Update (ADR 0021).
+///
+/// The app arms a live broker through it too: a node whose input needs
+/// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS) passes the orders on only while the link is
+/// armed (ADR 0031), and reads what each of the node's updates used from its
+/// [`meter`](Self::meter) (ADR 0034).
+///
+/// A default link connects to no services: its node gets no results, has no grant of orders
+/// and isn't journaled.
+#[derive(Clone, Debug, Default)]
+pub struct NodeLink {
+    /// What the node lends the services while it updates (ADR 0016).
+    read_licence: ReadLicence,
+    results: Inbox,
+    /// Whether the plugin has a permission that reaches outside the graph, which makes its
+    /// node journaled.
+    journaled: bool,
+    /// The orders the plugin was granted, which Init tells it (ADR 0031).
+    orders: Option<Orders>,
+    /// Whether the plugin was granted network access, which makes an orders input live.
+    networked: bool,
+    arming: Arming,
+    /// What the node used in its latest update (ADR 0034).
+    meter: Meter,
+}
+
+impl NodeLink {
+    pub(crate) fn new(journaled: bool, orders: Option<Orders>, networked: bool) -> Self {
+        Self {
+            journaled,
+            orders,
+            networked,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the node's live orders pass on, or `None` if it has no input that needs
+    /// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS). A new node starts disarmed.
+    #[must_use]
+    pub fn arm_state(&self) -> Option<ArmState> {
+        self.arming.state()
+    }
+
+    /// Lets the node's live orders pass on, from the next order its gate sees. Call it once the
+    /// user has confirmed. Returns `false`, and arms nothing, if the node has no gate.
+    #[must_use = "arming fails on a node without a gate"]
+    pub fn arm(&self) -> bool {
+        self.arming.arm()
+    }
+
+    /// Stops the node's live orders until [`arm`](Self::arm). Does nothing to a node without a
+    /// gate.
+    pub fn disarm(&self) {
+        self.arming.disarm();
+    }
+
+    /// The meter this node records each update's fuel and time in. The app takes the usage
+    /// from it after each step, and gives it a [`Clock`](crate::Clock) to measure time.
+    #[must_use]
+    pub fn meter(&self) -> Meter {
+        self.meter.clone()
+    }
+
+    pub(crate) fn granted_orders(&self) -> Option<Orders> {
+        self.orders
+    }
+
+    pub(crate) fn networked(&self) -> bool {
+        self.networked
+    }
+
+    pub(crate) fn arming(&self) -> &Arming {
+        &self.arming
+    }
+
+    /// Whether results wait for the node's next update, so the app should wake it.
+    #[must_use]
+    pub fn has_results(&self) -> bool {
+        !self.results.0.borrow().arrived.is_empty()
+    }
+
+    pub(crate) fn read_licence(&self) -> &ReadLicence {
+        &self.read_licence
+    }
+
+    pub(crate) fn inbox(&self) -> &Inbox {
+        &self.results
+    }
+
+    /// Removes and returns the results that arrived since the last call, oldest first.
+    ///
+    /// The node reads them all in its update, so each stream starts counting unread events
+    /// again, a stream that had ended is gone, and a stream whose Opened the node now has may
+    /// take sends.
+    pub(crate) fn take_results(&self) -> Vec<CallResult> {
+        let mut results = self.results.0.borrow_mut();
+        results.streams.retain(|_, stream| !stream.ended);
+        for stream in results.streams.values_mut() {
+            stream.unread_events = 0;
+            stream.unread_bytes = 0;
+            stream.node_saw_opened = stream.opened;
+        }
+        results.arrived.drain(..).collect()
+    }
+
+    pub(crate) fn journaled(&self) -> bool {
+        self.journaled
+    }
+}
+
+/// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::arm_state`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmState {
+    /// Orders that arrive are dropped. A new node starts here.
+    Disarmed,
+    /// Orders that arrive pass on, once each.
+    Armed,
+}
+
+/// The gate's state that a node and the app share, or `None` while the node has no gate.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Arming(Rc<Cell<Option<ArmState>>>);
+
+impl Arming {
+    /// Gives the node a gate, disarmed, or takes it away.
+    pub(crate) fn install(&self, gated: bool) {
+        self.0.set(gated.then_some(ArmState::Disarmed));
+    }
+
+    pub(crate) fn state(&self) -> Option<ArmState> {
+        self.0.get()
+    }
+
+    /// Arms the gate, and returns whether there is one.
+    pub(crate) fn arm(&self) -> bool {
+        let gated = self.0.get().is_some();
+        if gated {
+            self.0.set(Some(ArmState::Armed));
+        }
+        gated
+    }
+
+    pub(crate) fn armed(&self) -> bool {
+        self.0.get() == Some(ArmState::Armed)
+    }
+
+    pub(crate) fn disarm(&self) {
+        if self.0.get().is_some() {
+            self.0.set(Some(ArmState::Disarmed));
+        }
+    }
+}
+
+/// Where the results of a node's pending host calls wait for the node.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Inbox(Rc<RefCell<Results>>);
+
+/// An [`Inbox`] that's gone once its node and services are.
+#[derive(Clone, Debug)]
+pub(crate) struct WeakInbox(Weak<RefCell<Results>>);
+
+impl WeakInbox {
+    /// The inbox, if its node or services are still there.
+    pub(crate) fn upgrade(&self) -> Option<Inbox> {
+        self.0.upgrade().map(Inbox)
+    }
+}
+
+#[derive(Debug, Default)]
+struct Results {
+    /// The results the node hasn't taken, in the order they arrived.
+    arrived: VecDeque<CallResult>,
+    /// The calls that haven't finished, and whether the plugin still wants each one's result.
+    unfinished: BTreeMap<u64, bool>,
+    /// The connections and event streams whose stream of events hasn't ended, and those whose
+    /// last events wait for the node (ADR 0024, ADR 0025).
+    streams: BTreeMap<u64, Stream>,
+    /// The secret values the host put into each call, which it hides in the call's failures
+    /// (ADR 0026). A backend's error may quote the URL or the request, and the plugin must not
+    /// read them there.
+    hidden: BTreeMap<u64, Vec<String>>,
+    /// The licence of the messages the bus delivered to the node, which the graph's record of
+    /// what it has read can't see (ADR 0029).
+    received: Licence,
+}
+
+/// A connection's stream of events.
+#[derive(Debug, Default)]
+struct Stream {
+    /// Whether the backend has reported Opened.
+    opened: bool,
+    /// Whether the node has taken the Opened event, so it may send. Sends follow what the node
+    /// has seen rather than when the backend reported, so a plugin's sends don't depend on
+    /// timing it can't observe.
+    node_saw_opened: bool,
+    /// Whether the stream has ended. It stays until the node takes its last events, so they
+    /// still count against the node's limits.
+    ended: bool,
+    /// The events waiting in `arrived`, and the bytes of their messages.
+    unread_events: usize,
+    unread_bytes: usize,
+}
+
+/// Whether a connection may take a send (see [`Inbox::stream_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamState {
+    /// Its stream has ended, or it never opened one.
+    Ended,
+    /// The node hasn't taken its Opened event yet.
+    Opening,
+    /// The node has taken its Opened event.
+    Open,
+}
+
+impl Inbox {
+    /// Expects the result of call `id`.
+    pub(crate) fn expect(&self, id: u64) {
+        self.0.borrow_mut().unfinished.insert(id, true);
+    }
+
+    /// Queues `result` for the node, unless the plugin forgot its call.
+    pub(crate) fn push(&self, mut result: CallResult) {
+        let mut results = self.0.borrow_mut();
+        let hidden = results.hidden.remove(&result.id).unwrap_or_default();
+        hide_in(&mut result.outcome, &hidden);
+        if results.unfinished.remove(&result.id) != Some(false) {
+            results.arrived.push_back(result);
+        }
+    }
+
+    /// Adds `values`, which the host put into call `id`, to those it hides in the call's
+    /// failures. Add them before the backend can report, which may be before it returns.
+    pub(crate) fn hide_in_failures(&self, id: u64, values: Vec<String>) {
+        let values: Vec<String> = values
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect();
+        if values.is_empty() {
+            return;
+        }
+        let mut results = self.0.borrow_mut();
+        results.hidden.entry(id).or_default().extend(values);
+    }
+
+    /// Forgets the values hidden in call `id`'s failures, for a call the backend never got.
+    pub(crate) fn stop_hiding(&self, id: u64) {
+        self.0.borrow_mut().hidden.remove(&id);
+    }
+
+    /// Throws away the result of call `id`, now if it has arrived or else when it does.
+    /// Returns whether call `id` was waiting for the node.
+    pub(crate) fn forget(&self, id: u64) -> bool {
+        let mut results = self.0.borrow_mut();
+        if let Some(wanted) = results.unfinished.get_mut(&id) {
+            *wanted = false;
+            return true;
+        }
+        let before = results.arrived.len();
+        results.arrived.retain(|result| result.id != id);
+        results.arrived.len() < before
+    }
+
+    /// Expects a stream of events for connect call `id`.
+    pub(crate) fn open_stream(&self, id: u64) {
+        self.0.borrow_mut().streams.insert(id, Stream::default());
+    }
+
+    /// Queues an event of connection `id` for the node, or a failure, which ends the stream.
+    ///
+    /// The stream fails instead if the event is a message before Opened or a second Opened,
+    /// or if it takes the node's unread events past [`MAX_UNREAD_SOCKET_EVENTS`] or their
+    /// bytes past [`MAX_UNREAD_SOCKET_BYTES`], counted over all its connections.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the stream has ended, before this event or because it failed now.
+    /// Closed ends it too, as it should, and returns `Ok`.
+    pub(crate) fn push_event(
+        &self,
+        id: u64,
+        event: Result<SocketEvent, HostError>,
+    ) -> Result<(), StreamEnded> {
+        let mut results = self.0.borrow_mut();
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&id)
+            .filter(|stream| !stream.ended)
+            .ok_or(StreamEnded)?;
+        let admitted = event.and_then(|event| {
+            check_order(stream, &event)?;
+            // Closed is exempt, since it frees what the stream held.
+            if !event.ends_stream() {
+                count_unread(stream, budget, event.message_bytes())?;
+            }
+            Ok(event)
+        });
+        let closes = admitted.as_ref().is_ok_and(SocketEvent::ends_stream);
+        let mut outcome = admitted.and_then(|event| encode_event(&event));
+        let failed = outcome.is_err();
+        let ended = failed || closes;
+        stream.ended = ended;
+        hide_in(
+            &mut outcome,
+            results.hidden.get(&id).map_or(&[], Vec::as_slice),
+        );
+        if ended {
+            results.hidden.remove(&id);
+        }
+        results.arrived.push_back(CallResult { id, outcome });
+        if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// Queues a message for subscribe call `id`, whose stream [`open_stream`](Self::open_stream)
+    /// opened, and adds its `licence` to what the node has received (ADR 0029). Messages count
+    /// against the same limits as connections' events, and a message past them fails the
+    /// subscription.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the subscription has ended, before this message or because it
+    /// failed now.
+    pub(crate) fn push_message(
+        &self,
+        id: u64,
+        message: &[u8],
+        licence: Licence,
+    ) -> Result<(), StreamEnded> {
+        let mut results = self.0.borrow_mut();
+        let budget = unread_budget(&results.streams);
+        let stream = results
+            .streams
+            .get_mut(&id)
+            .filter(|stream| !stream.ended)
+            .ok_or(StreamEnded)?;
+        let outcome = count_unread(stream, budget, message.len()).and_then(|()| {
+            message.to_vec().encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the message is longer than 4 GiB".into(),
+            })
+        });
+        let failed = outcome.is_err();
+        // The failure is the last result the subscription gets.
+        stream.ended = failed;
+        if !failed {
+            results.received = results.received.and(licence);
+        }
+        results.arrived.push_back(CallResult { id, outcome });
+        if failed { Err(StreamEnded) } else { Ok(()) }
+    }
+
+    /// The licence of every message the node has received on the bus. It only gets stricter,
+    /// so only a new plugin instance, from replacing or restarting the node, clears it.
+    pub(crate) fn received_licence(&self) -> Licence {
+        self.0.borrow().received
+    }
+
+    /// A handle that doesn't keep the inbox alive, for the bus, which outlives nodes.
+    pub(crate) fn downgrade(&self) -> WeakInbox {
+        WeakInbox(Rc::downgrade(&self.0))
+    }
+
+    /// Whether connection `id` may take a send now.
+    pub(crate) fn stream_state(&self, id: u64) -> StreamState {
+        match self.0.borrow().streams.get(&id) {
+            None | Some(Stream { ended: true, .. }) => StreamState::Ended,
+            Some(Stream {
+                node_saw_opened: false,
+                ..
+            }) => StreamState::Opening,
+            Some(Stream {
+                node_saw_opened: true,
+                ..
+            }) => StreamState::Open,
+        }
+    }
+
+    /// Whether the inbox still holds anything of connection `id`: an open stream, or events
+    /// the node hasn't taken.
+    pub(crate) fn knows_stream(&self, id: u64) -> bool {
+        self.0.borrow().streams.contains_key(&id)
+    }
+
+    /// Ends connection `id`'s stream and throws away the events that wait for the node.
+    /// Returns whether the stream was still open, so its socket needs closing.
+    pub(crate) fn end_stream(&self, id: u64) -> bool {
+        let mut results = self.0.borrow_mut();
+        results.arrived.retain(|result| result.id != id);
+        results.hidden.remove(&id);
+        results
+            .streams
+            .remove(&id)
+            .is_some_and(|stream| !stream.ended)
+    }
+}
+
+/// Replaces each of `hidden` in a failure's message with `<secret>`.
+fn hide_in<T>(outcome: &mut Result<T, HostError>, hidden: &[String]) {
+    if let Err(error) = outcome {
+        for value in hidden {
+            error.message = error.message.replace(value.as_str(), "<secret>");
+        }
+    }
+}
+
+/// How many more unread events, and bytes of messages, the node may hold over all its
+/// connections.
+fn unread_budget(streams: &BTreeMap<u64, Stream>) -> (usize, usize) {
+    let (events, bytes) = streams.values().fold((0, 0), |(events, bytes), stream| {
+        (events + stream.unread_events, bytes + stream.unread_bytes)
+    });
+    (
+        MAX_UNREAD_SOCKET_EVENTS.saturating_sub(events),
+        MAX_UNREAD_SOCKET_BYTES.saturating_sub(bytes),
+    )
+}
+
+/// Checks that `event` comes in order: Opened once and first, then messages. Marks the
+/// stream opened.
+fn check_order(stream: &mut Stream, event: &SocketEvent) -> Result<(), HostError> {
+    let out_of_order = |message: &str| {
+        Err(HostError {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+        })
+    };
+    match event {
+        SocketEvent::Opened { .. } if stream.opened => {
+            out_of_order("the app opened the connection twice")
+        }
+        SocketEvent::Opened { .. } => {
+            stream.opened = true;
+            Ok(())
+        }
+        SocketEvent::Text(_) | SocketEvent::Binary(_) | SocketEvent::ServerEvent { .. }
+            if !stream.opened =>
+        {
+            out_of_order("the app reported a message before the connection opened")
+        }
+        SocketEvent::Text(_)
+        | SocketEvent::Binary(_)
+        | SocketEvent::ServerEvent { .. }
+        | SocketEvent::Closed { .. } => Ok(()),
+    }
+}
+
+/// Counts an event or message of `bytes` as unread, or says why the stream fails: the node,
+/// with `budget` events and bytes left, has fallen behind.
+fn count_unread(
+    stream: &mut Stream,
+    (events_left, bytes_left): (usize, usize),
+    bytes: usize,
+) -> Result<(), HostError> {
+    if events_left == 0 || bytes > bytes_left {
+        return Err(HostError {
+            kind: ErrorKind::TooLarge,
+            message: "the plugin fell behind: its unread messages passed the host's limit".into(),
+        });
+    }
+    stream.unread_events += 1;
+    stream.unread_bytes += bytes;
+    Ok(())
+}
+
+fn encode_event(event: &SocketEvent) -> Result<Vec<u8>, HostError> {
+    event.encode().map_err(|_too_large| HostError {
+        kind: ErrorKind::TooLarge,
+        message: "the message is longer than 4 GiB".into(),
+    })
+}
+
+/// The licence rules of what a node has read, while its plugin updates (ADR 0016).
+///
+/// A [`PluginNode`](crate::PluginNode) sets it to the update's
+/// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
+/// handles the Update request, and clears it after. It stays empty during an update whose
+/// context doesn't know the rules. During Init it allows everything, since the plugin has read
+/// nothing yet. The graph is busy during the update, so this is how a host call made then,
+/// such as an HTTP request (ADR 0022) or a sink's write (#152), learns what the plugin may do
+/// with the rows it holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReadLicence(Rc<Cell<Option<Licence>>>);
+
+impl ReadLicence {
+    /// The rules for the Init or Update running now. `None` outside them, or during an update
+    /// whose context doesn't know them, so a check should refuse on `None`.
+    pub(crate) fn get(&self) -> Option<Licence> {
+        self.0.get()
+    }
+
+    pub(crate) fn set(&self, licence: Option<Licence>) {
+        self.0.set(licence);
+    }
+}

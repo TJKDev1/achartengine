@@ -7,9 +7,35 @@ use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Times
 use achart_indicators::Sma;
 
 use achart_host::manifest::{Manifest, Role};
-use achart_host::read_manifest;
+use achart_host::{Grants, HostServices, read_manifest};
 
-use crate::testing::{Logs, compare, node_without_manifest, plugin_node, workspace_dir};
+use crate::testing::{
+    Logs, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
+    plugin_node_in, workspace_dir,
+};
+
+#[test]
+fn a_test_store_holds_1_mib() {
+    // The counter test plugin, in another package, is what stores into it, so cargo-mutants
+    // wouldn't run a test that notices a wrong quota.
+    assert_eq!(TEST_STORAGE_QUOTA, 1_048_576, "as its docs say");
+}
+
+#[test]
+fn a_node_in_a_test_host_is_the_plugin() {
+    // The test plugins in other packages call `plugin_node_in`, so cargo-mutants wouldn't run a
+    // test that notices it returning some other node.
+    let (node, link) = plugin_node_in(
+        &TestHost::default(),
+        &sma_wasm(),
+        &settings(3, "close"),
+        FUEL,
+    )
+    .unwrap();
+    assert_eq!(node.inputs(), native_sma(3, "close").inputs());
+    assert_eq!(node.outputs(), native_sma(3, "close").outputs());
+    assert!(!link.has_results());
+}
 
 /// Fuel for each request, far more than an SMA over a few bars needs.
 const FUEL: u64 = 10_000_000;
@@ -164,9 +190,14 @@ fn a_module_without_a_manifest_isnt_run() {
 #[test]
 fn a_host_call_that_doesnt_decode_gets_an_error_answer() {
     // A plugin whose `call` export passes the request on to `host_call` and returns the
-    // host's answer. The request is an Init, which isn't a host call, so the host answers with
-    // an error. The host's error answer is laid out as a plugin's error response, so the node
-    // fails with the host's message.
+    // host's answer as its response. The request is an Init, `[0, abi_version, settings]`,
+    // which reads as a log call with level 7, so the host answers with a malformed error.
+    //
+    // `alloc` always returns 8, so the answer `[2, kind, message]` is at byte 8: 0x93, 2, the
+    // kind, then the message. The module traps unless the kind is 3, malformed, then writes
+    // 0x92, 2 over bytes 9 and 10 to make the error response `[2, message]` and returns it:
+    // one byte later and one shorter, which in the packed region is `+ 2^32 - 1`. The node
+    // then fails with the host's message.
     let wat = r#"
         (module
           (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
@@ -174,9 +205,16 @@ fn a_host_call_that_doesnt_decode_gets_an_error_answer() {
           (func (export "alloc") (param i32) (result i32) (i32.const 8))
           (func (export "free") (param i32 i32))
           (func (export "call") (param i32 i32) (result i64)
-            (call $host_call (local.get 0) (local.get 1))))
+            (local $answer i64)
+            (local.set $answer (call $host_call (local.get 0) (local.get 1)))
+            (if (i32.ne (i32.load8_u (i32.const 10)) (i32.const 3)) (then unreachable))
+            (i32.store8 (i32.const 9) (i32.const 0x92))
+            (i32.store8 (i32.const 10) (i32.const 2))
+            (i64.add (local.get $answer) (i64.const 0xffffffff))))
     "#;
-    let error = node_without_manifest(wat.as_bytes(), b"", FUEL, Logs::new()).unwrap_err();
+    let services = HostServices::new(Logs::new(), Grants::default());
+    let error =
+        node_without_manifest(wat.as_bytes(), Role::Compute, b"", FUEL, services).unwrap_err();
     assert!(
         error.message.starts_with("couldn't decode the host call"),
         "the host's answer reaches the node's error: {}",

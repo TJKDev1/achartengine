@@ -1,0 +1,99 @@
+pub mod achart_workspace
+pub enum achart_workspace::ReadError
+pub achart_workspace::ReadError::Field
+pub achart_workspace::ReadError::Field::expected: &'static str
+pub achart_workspace::ReadError::Field::path: alloc::string::String
+pub achart_workspace::ReadError::Panes(achart_view::panes::LayoutError)
+pub achart_workspace::ReadError::Syntax(achart_workspace::SyntaxError)
+pub achart_workspace::ReadError::UnknownVersion
+pub achart_workspace::ReadError::UnknownVersion::version: u64
+pub achart_workspace::ReadError::Viewport(achart_view::viewport::ViewportError)
+impl core::clone::Clone for achart_workspace::ReadError
+pub fn achart_workspace::ReadError::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::ReadError
+pub fn achart_workspace::ReadError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_workspace::ReadError
+impl core::fmt::Debug for achart_workspace::ReadError
+pub fn achart_workspace::ReadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::ReadError
+pub fn achart_workspace::ReadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::ReadError
+impl core::marker::Forget for achart_workspace::ReadError
+impl core::marker::Freeze for achart_workspace::ReadError
+impl core::marker::Move for achart_workspace::ReadError
+impl core::marker::Send for achart_workspace::ReadError
+impl core::marker::Sync for achart_workspace::ReadError
+impl core::marker::Unpin for achart_workspace::ReadError
+impl core::marker::UnsafeUnpin for achart_workspace::ReadError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
+pub struct achart_workspace::Drawing
+pub achart_workspace::Drawing::state: alloc::vec::Vec<u8>
+pub achart_workspace::Drawing::tool: alloc::string::String
+impl core::clone::Clone for achart_workspace::Drawing
+pub fn achart_workspace::Drawing::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::Drawing
+impl core::cmp::PartialEq for achart_workspace::Drawing
+pub fn achart_workspace::Drawing::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::Drawing
+pub fn achart_workspace::Drawing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::Drawing
+impl core::marker::Forget for achart_workspace::Drawing
+impl core::marker::Freeze for achart_workspace::Drawing
+impl core::marker::Move for achart_workspace::Drawing
+impl core::marker::Send for achart_workspace::Drawing
+impl core::marker::Sync for achart_workspace::Drawing
+impl core::marker::Unpin for achart_workspace::Drawing
+impl core::marker::UnsafeUnpin for achart_workspace::Drawing
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Drawing
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Drawing
+pub struct achart_workspace::SyntaxError
+pub achart_workspace::SyntaxError::at: usize
+pub achart_workspace::SyntaxError::expected: &'static str
+impl core::clone::Clone for achart_workspace::SyntaxError
+pub fn achart_workspace::SyntaxError::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::SyntaxError
+impl core::cmp::PartialEq for achart_workspace::SyntaxError
+pub fn achart_workspace::SyntaxError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_workspace::SyntaxError
+impl core::fmt::Debug for achart_workspace::SyntaxError
+pub fn achart_workspace::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::SyntaxError
+pub fn achart_workspace::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::SyntaxError
+impl core::marker::StructuralPartialEq for achart_workspace::SyntaxError
+impl core::marker::Forget for achart_workspace::SyntaxError
+impl core::marker::Freeze for achart_workspace::SyntaxError
+impl core::marker::Move for achart_workspace::SyntaxError
+impl core::marker::Send for achart_workspace::SyntaxError
+impl core::marker::Sync for achart_workspace::SyntaxError
+impl core::marker::Unpin for achart_workspace::SyntaxError
+impl core::marker::UnsafeUnpin for achart_workspace::SyntaxError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SyntaxError
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SyntaxError
+pub struct achart_workspace::Workspace
+pub achart_workspace::Workspace::drawings: alloc::vec::Vec<achart_workspace::Drawing>
+pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
+pub achart_workspace::Workspace::panes: core::option::Option<achart_view::panes::PaneLayout>
+pub achart_workspace::Workspace::viewport: core::option::Option<achart_view::viewport::Viewport>
+impl achart_workspace::Workspace
+pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<Self, achart_workspace::ReadError>
+pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String
+impl core::clone::Clone for achart_workspace::Workspace
+pub fn achart_workspace::Workspace::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::Workspace
+pub fn achart_workspace::Workspace::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::Workspace
+pub fn achart_workspace::Workspace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::Workspace
+impl core::marker::Forget for achart_workspace::Workspace
+impl core::marker::Freeze for achart_workspace::Workspace
+impl core::marker::Move for achart_workspace::Workspace
+impl core::marker::Send for achart_workspace::Workspace
+impl core::marker::Sync for achart_workspace::Workspace
+impl core::marker::Unpin for achart_workspace::Workspace
+impl core::marker::UnsafeUnpin for achart_workspace::Workspace
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Workspace
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Workspace
+pub const achart_workspace::FORMAT_VERSION: u64
+pub const achart_workspace::VERSION: &str

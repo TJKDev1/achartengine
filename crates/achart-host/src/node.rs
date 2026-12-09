@@ -1,13 +1,17 @@
-//! Runs a compute plugin as a node of the graph.
+//! Runs a compute or sink plugin as a node of the graph.
 
-use achart_abi::{Response, encode_init, encode_update};
-use achart_core::{Change, Context, Input, Node, NodeError, Schema};
+use achart_abi::manifest::{Orders, Role};
+use achart_abi::tags::{LIVE_ORDERS, ORDERS};
+use achart_abi::{Response, encode_init, encode_outputs_for, encode_update};
+use achart_core::{Change, ColumnType, Context, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::fmt;
 
-use crate::{Plugin, PluginError, ReadLicence, Region, copy_in, copy_out};
+use crate::order_gate::OrderGate;
+use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
@@ -23,57 +27,165 @@ use crate::{Plugin, PluginError, ReadLicence, Region, copy_in, copy_out};
 /// (DESIGN §7). Each Update carries the node's random number generator, and the plugin sends it
 /// back after drawing from it. A failed update leaves the generator as it was.
 ///
-/// While the plugin handles an Update, the node puts the update's
-/// [`Context::read_licence`] in its [`ReadLicence`], so the host calls the plugin makes then
-/// can check it (ADR 0016). Give it the one from the plugin's [`HostServices`](crate::HostServices)
-/// with [`with_read_licence`](Self::with_read_licence).
+/// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices).
+/// While the plugin handles an Update, the node lends
+/// the services the update's [`Context::read_licence`] through it, so the host calls the plugin
+/// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
+/// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
+/// if the link says so.
 ///
-/// A failed request can leave the plugin's state, and buffers in its memory, behind. An
-/// error from the node means the plugin can't be trusted, so drop it rather than update it
-/// again.
+/// While the plugin handles Init, the node lends a licence that allows everything, since the
+/// plugin hasn't read any rows yet, so a source can send a request when it's built (ADR 0022).
+///
+/// Init tells the plugin the orders it was granted, and the node keeps only the port tags its
+/// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
+/// drops orders until the app arms the node through its link, and makes the node journaled.
+///
+/// The node derives its output schemas by asking the plugin (ADR 0043). If the plugin fails
+/// that request, the node fails its next update with why.
+///
+/// Each update that reaches the plugin records the fuel it spent and the time it took in the
+/// link's [`Meter`](crate::Meter), whether it succeeds or not (ADR 0034).
+///
+/// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
+/// results a failed Update carried are gone. An error from the node means the plugin can't be
+/// trusted, so drop it rather than update it again.
 #[derive(Debug)]
 pub struct PluginNode<P> {
-    plugin: P,
+    /// In a cell, because [`Node::outputs_for`] asks the plugin through `&self`.
+    plugin: RefCell<P>,
     /// Fuel for each request.
     fuel: u64,
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
-    read_licence: ReadLicence,
+    /// A gate for each input that needs [`LIVE_ORDERS`].
+    gates: Vec<Option<OrderGate>>,
+    /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
+    /// the node stops asking it for schemas and fails each update with this.
+    broken: RefCell<Option<NodeError>>,
+    link: NodeLink,
 }
 
 impl<P: Plugin> PluginNode<P> {
-    /// Starts `plugin` with `settings`, encoded however the plugin chose (ADR 0008), and asks
-    /// it for its ports. Every request, this one included, gets `fuel`.
+    /// Starts `plugin` as a node of `role` with `settings`, encoded however the plugin chose
+    /// (ADR 0008), and asks it for its ports. Every request, this one included, gets `fuel`.
+    /// The node shares `link` with the plugin's [`HostServices`](crate::HostServices), from
+    /// [`HostServices::link`](crate::HostServices::link).
+    ///
+    /// Both roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029).
+    ///
+    /// The node drops an output tag the plugin's grants don't allow, so a strategy without the
+    /// `orders` grant runs but can't feed a broker. Its link starts disarmed (ADR 0031).
     ///
     /// # Errors
     ///
-    /// The plugin's own error if it refuses the settings, or why the request failed: a trap, a
-    /// limit, or a response that breaks the ABI.
-    pub fn new(mut plugin: P, settings: &[u8], fuel: u64) -> Result<Self, NodeError> {
-        let request = encode_init(settings).map_err(|error| node_error(&error))?;
-        match exchange(&mut plugin, fuel, &request)? {
-            Response::Ports { inputs, outputs } => Ok(Self {
-                plugin,
-                fuel,
-                inputs,
+    /// The plugin's own error if it refuses the settings, why the request failed (a trap, a
+    /// limit, or a response that breaks the ABI), that a sink declared outputs, that a port has
+    /// a tag the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no time key.
+    pub fn new(
+        mut plugin: P,
+        role: Role,
+        settings: &[u8],
+        fuel: u64,
+        link: NodeLink,
+    ) -> Result<Self, NodeError> {
+        let request =
+            encode_init(settings, link.granted_orders()).map_err(|error| node_error(&error))?;
+        let read_licence = link.read_licence();
+        // The default licence allows everything, and the plugin has read nothing yet.
+        read_licence.set(Some(Licence::default()));
+        let (response, _spent) = exchange(&mut plugin, fuel, &request);
+        read_licence.set(None);
+        match response? {
+            Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
+                Err(NodeError {
+                    message: format!(
+                        "a sink has no outputs, but the plugin declared {}",
+                        outputs.len()
+                    ),
+                })
+            }
+            Response::Ports {
+                mut inputs,
                 outputs,
-                read_licence: ReadLicence::default(),
-            }),
+            } => {
+                let gates = gates_for(&mut inputs, link.networked())?;
+                let outputs = granted_outputs(outputs, link.granted_orders())?;
+                // Only once the ports are valid, so a failed node leaves the link as it was.
+                // A new node starts disarmed.
+                link.arming().install(gates.iter().any(Option::is_some));
+                Ok(Self {
+                    plugin: RefCell::new(plugin),
+                    fuel,
+                    inputs,
+                    outputs,
+                    gates,
+                    link,
+                    broken: RefCell::new(None),
+                })
+            }
             Response::Error(message) => Err(NodeError { message }),
             Response::Changes { .. } => Err(NodeError {
                 message: "the plugin answered Init with changes instead of its ports".into(),
             }),
+            Response::Outputs(_) => Err(NodeError {
+                message: "the plugin answered Init with output schemas instead of its ports".into(),
+            }),
         }
     }
 
-    /// The same node, setting `read_licence` during each update. Pass the handle from the same
-    /// plugin's [`HostServices`](crate::HostServices).
-    #[must_use]
-    pub fn with_read_licence(self, read_licence: ReadLicence) -> Self {
-        Self {
-            read_licence,
-            ..self
+    /// The plugin's output schemas for `inputs`, or `None` when the plugin can't answer: it
+    /// refuses the request, as a plugin built before `OutputsFor` does, answers with the wrong
+    /// number of schemas, or the call fails. The node then keeps its declared schemas. A failed
+    /// call, such as a trap or running out of fuel, also marks the node broken.
+    ///
+    /// Each schema gets its port's declared tags, which [`PluginNode::new`] limited to the
+    /// plugin's grants, so a plugin that passes its input through can't pick up a tag such as
+    /// [`ORDERS`] from it (ADR 0031).
+    ///
+    /// The request runs on the node's fuel and lends the plugin no licence, as nothing has
+    /// been read for it. Its fuel isn't metered, since the meter records updates (ADR 0034).
+    fn derived_outputs(&self, inputs: &[Schema]) -> Option<Vec<Schema>> {
+        if self.broken.try_borrow().ok()?.is_some() {
+            return None;
         }
+        let request = encode_outputs_for(inputs).ok()?;
+        // The graph never asks while the plugin runs, so the cell is never borrowed here.
+        let mut plugin = self.plugin.try_borrow_mut().ok()?;
+        let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                *self.broken.try_borrow_mut().ok()? = Some(NodeError {
+                    message: format!(
+                        "the plugin failed while deriving its output schemas: {}",
+                        error.message
+                    ),
+                });
+                return None;
+            }
+        };
+        // A wrong answer counts as a refusal, which leaves the plugin as it was.
+        let derived = match response {
+            Response::Outputs(derived) => derived,
+            Response::Ports { .. } | Response::Changes { .. } | Response::Error(_) => {
+                return None;
+            }
+        };
+        if derived.len() != self.outputs.len() {
+            return None;
+        }
+        // The graph gives a derived schema its declared tags too. This keeps them for a caller
+        // that asks the node directly.
+        let tagged = derived
+            .into_iter()
+            .zip(&self.outputs)
+            .map(|(schema, declared)| Schema {
+                tags: declared.tags.clone(),
+                ..schema
+            })
+            .collect();
+        Some(tagged)
     }
 }
 
@@ -86,24 +198,42 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         self.outputs.clone()
     }
 
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        self.derived_outputs(inputs)
+            .unwrap_or_else(|| self.outputs.clone())
+    }
+
     fn update(
         &mut self,
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
+        if let Some(error) = self.broken.get_mut() {
+            return Err(error.clone());
+        }
+        let meter = self.link.meter();
+        let started_at_tick = meter.read_clock();
+        let passed = self.pass_orders(inputs)?;
+        let changes: Vec<&[Change]> = inputs
+            .iter()
+            .zip(&passed)
+            .map(|(input, passed)| passed.as_deref().unwrap_or(input.changes))
+            .collect();
+        let results = self.link.take_results();
         let request = encode_update(
             context.now(),
             context.starting_over(),
             context.rng(),
             &changes,
-            // No host call needs I/O yet, so no results wait (ADR 0014).
-            &[],
+            &results,
         )
         .map_err(|error| node_error(&error))?;
-        self.read_licence.set(context.read_licence());
-        let response = exchange(&mut self.plugin, self.fuel, &request);
-        self.read_licence.set(None);
+        let read_licence = self.link.read_licence();
+        read_licence.set(context.read_licence());
+        let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, &request);
+        read_licence.set(None);
+        // Before `response?`, so a failed update is recorded too.
+        meter.record(context.now(), started_at_tick, spent);
         match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
@@ -113,16 +243,132 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             Response::Ports { .. } => Err(NodeError {
                 message: "the plugin answered Update with its ports instead of changes".into(),
             }),
+            Response::Outputs(_) => Err(NodeError {
+                message: "the plugin answered Update with output schemas instead of changes".into(),
+            }),
         }
+    }
+
+    fn journaled(&self) -> bool {
+        // What passes a gate depends on when the user armed it, which a replay can't know.
+        self.link.journaled() || self.gates.iter().any(Option::is_some)
     }
 }
 
+impl<P> PluginNode<P> {
+    /// The changes each gate lets through, or `None` for an input without one.
+    fn pass_orders(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Option<Vec<Change>>>, NodeError> {
+        let arming = self.link.arming();
+        self.gates
+            .iter_mut()
+            .zip(inputs)
+            .map(|(gate, input)| {
+                gate.as_mut()
+                    .map(|gate| gate.pass(input.changes, arming))
+                    .transpose()
+            })
+            .collect()
+    }
+}
+
+/// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`].
+///
+/// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever
+/// it declares: a broker that can reach the network may trade for real, so it takes only live
+/// orders and passes them only while armed (ADR 0031).
+///
+/// # Errors
+///
+/// If an input has a tag the host doesn't know, or needs [`LIVE_ORDERS`] without a time key,
+/// which the gate needs to tell new orders from those it has seen.
+fn gates_for(inputs: &mut [Schema], networked: bool) -> Result<Vec<Option<OrderGate>>, NodeError> {
+    inputs
+        .iter_mut()
+        .enumerate()
+        .map(|(port, input)| {
+            let mut takes_orders = false;
+            let mut gated = false;
+            for tag in &input.tags {
+                match tag.as_str() {
+                    ORDERS => takes_orders = true,
+                    LIVE_ORDERS => gated = true,
+                    unknown => return Err(unknown_tag("input", port, unknown)),
+                }
+            }
+            if takes_orders && networked && !gated {
+                input.tags.push(LIVE_ORDERS.into());
+                gated = true;
+            }
+            if gated && input.key != Some(ColumnType::Timestamp) {
+                return Err(NodeError {
+                    message: format!(
+                        "input {port} takes live orders, so it needs a time key, but it doesn't"
+                    ),
+                });
+            }
+            Ok(gated.then(OrderGate::default))
+        })
+        .collect()
+}
+
+/// `outputs` with only the tags that `orders`, the plugin's grant, allows.
+///
+/// # Errors
+///
+/// If an output has a tag the host doesn't know.
+fn granted_outputs(
+    mut outputs: Vec<Schema>,
+    orders: Option<Orders>,
+) -> Result<Vec<Schema>, NodeError> {
+    for (port, output) in outputs.iter_mut().enumerate() {
+        let mut kept = Vec::new();
+        for tag in output.tags.drain(..) {
+            let granted = match tag.as_str() {
+                ORDERS => orders.is_some(),
+                LIVE_ORDERS => orders == Some(Orders::Live),
+                unknown => return Err(unknown_tag("output", port, unknown)),
+            };
+            if granted {
+                kept.push(tag);
+            }
+        }
+        output.tags = kept;
+    }
+    Ok(outputs)
+}
+
+fn unknown_tag(side: &str, port: usize, tag: &str) -> NodeError {
+    NodeError {
+        message: format!("{side} {port} has the tag `{tag}`, which the host doesn't know"),
+    }
+}
+
+/// The fuel `plugin` spent since it was given `fuel`, or `None` if its backend can't say.
+fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
+    let left = plugin.fuel().ok()?;
+    Some(fuel.saturating_sub(left))
+}
+
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
-fn exchange(plugin: &mut dyn Plugin, fuel: u64, request: &[u8]) -> Result<Response, NodeError> {
-    plugin.set_fuel(fuel).map_err(|error| node_error(&error))?;
-    let response = call_export(plugin, request).map_err(|error| node_error(&error))?;
-    Response::decode(&response)
-        .map_err(|error| node_error(&format!("couldn't decode the plugin's response: {error}")))
+///
+/// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
+/// the plugin's gauge then still shows what the previous request left.
+fn exchange(
+    plugin: &mut dyn Plugin,
+    fuel: u64,
+    request: &[u8],
+) -> (Result<Response, NodeError>, Option<u64>) {
+    if let Err(error) = plugin.set_fuel(fuel) {
+        return (Err(node_error(&error)), None);
+    }
+    let response = call_export(plugin, request)
+        .map_err(|error| node_error(&error))
+        .and_then(|response| {
+            Response::decode(&response).map_err(|error| {
+                node_error(&format!("couldn't decode the plugin's response: {error}"))
+            })
+        });
+    (response, spent_fuel(plugin, fuel))
 }
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.

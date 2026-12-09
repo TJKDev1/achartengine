@@ -11,7 +11,7 @@ use crate::read::Reader;
 use crate::write::Writer;
 
 pub(crate) fn write_schema(writer: &mut Writer, schema: &Schema) {
-    writer.array(2);
+    writer.array(3);
     writer.array(schema.columns.len());
     for column in &schema.columns {
         writer.array(2);
@@ -22,10 +22,14 @@ pub(crate) fn write_schema(writer: &mut Writer, schema: &Schema) {
         Some(key) => writer.uint(type_tag(key).into()),
         None => writer.nil(),
     }
+    writer.array(schema.tags.len());
+    for tag in &schema.tags {
+        writer.str(tag);
+    }
 }
 
 pub(crate) fn read_schema(reader: &mut Reader<'_>) -> Result<Schema, DecodeError> {
-    reader.fields(2, "a schema: an array of 2 fields")?;
+    reader.fields(3, "a schema: an array of 3 fields")?;
     let len = reader.array("a schema's columns: an array")?;
     let mut columns = reader.vec_for(len);
     for _ in 0..len {
@@ -38,7 +42,12 @@ pub(crate) fn read_schema(reader: &mut Reader<'_>) -> Result<Schema, DecodeError
     } else {
         Some(read_type(reader)?)
     };
-    Ok(Schema { columns, key })
+    let len = reader.array("a schema's tags: an array")?;
+    let mut tags = reader.vec_for(len);
+    for _ in 0..len {
+        tags.push(reader.str("a tag: a str")?.into());
+    }
+    Ok(Schema { columns, key, tags })
 }
 
 pub(crate) fn write_dataset(writer: &mut Writer, dataset: &Dataset) {
@@ -189,7 +198,7 @@ fn read_row(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
 }
 
 /// The layout table's type tags. [`read_type`] reads them back, so change both together.
-fn type_tag(column_type: ColumnType) -> u8 {
+pub(crate) const fn type_tag(column_type: ColumnType) -> u8 {
     match column_type {
         ColumnType::F64 => 0,
         ColumnType::I64 => 1,
@@ -199,7 +208,7 @@ fn type_tag(column_type: ColumnType) -> u8 {
     }
 }
 
-fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
+pub(crate) fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
     const EXPECTED: &str = "a column type: 0 to 4";
     let at = reader.at();
     match reader.uint(EXPECTED)? {

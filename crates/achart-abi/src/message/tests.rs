@@ -1,8 +1,10 @@
-use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
-use crate::{CallResult, DecodeError};
+use super::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
+use crate::manifest::Orders;
+use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
 };
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -20,11 +22,22 @@ fn closes(values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn requests() -> [Request; 3] {
+fn requests() -> [Request; 7] {
     [
         Request::Init {
             abi_version: ABI_VERSION,
             settings: vec![0x92, 0xa5, b'c', b'l', b'o', b's', b'e', 20],
+            orders: None,
+        },
+        Request::Init {
+            abi_version: ABI_VERSION,
+            settings: Vec::new(),
+            orders: Some(Orders::Paper),
+        },
+        Request::Init {
+            abi_version: ABI_VERSION,
+            settings: Vec::new(),
+            orders: Some(Orders::Live),
         },
         Request::Update {
             now: Timestamp(-60_000),
@@ -38,7 +51,10 @@ fn requests() -> [Request; 3] {
                 },
                 CallResult {
                     id: u64::MAX,
-                    outcome: Err("the host is offline".into()),
+                    outcome: Err(HostError {
+                        kind: ErrorKind::Failed,
+                        message: "the host is offline".into(),
+                    }),
                 },
             ],
         },
@@ -49,15 +65,29 @@ fn requests() -> [Request; 3] {
             inputs: Vec::new(),
             results: Vec::new(),
         },
+        Request::OutputsFor {
+            inputs: vec![closes(&[]).schema(), tagged_schema()],
+        },
+        Request::OutputsFor { inputs: Vec::new() },
     ]
 }
 
-fn responses() -> [Response; 4] {
+/// A schema with a tag and no key.
+fn tagged_schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("quantity", ColumnType::F64)],
+        key: None,
+        tags: vec!["orders".into()],
+    }
+}
+
+fn responses() -> [Response; 6] {
     [
         Response::Ports {
             inputs: vec![Schema {
                 columns: vec![ColumnSpec::new("close", ColumnType::F64)],
                 key: Some(ColumnType::Timestamp),
+                tags: Vec::new(),
             }],
             outputs: vec![closes(&[]).schema(), closes(&[]).schema()],
         },
@@ -76,6 +106,8 @@ fn responses() -> [Response; 4] {
             rng: Rng::new(5),
         },
         Response::Error("the period must be positive".into()),
+        Response::Outputs(vec![closes(&[]).schema(), tagged_schema()]),
+        Response::Outputs(Vec::new()),
     ]
 }
 
@@ -98,11 +130,14 @@ fn requests_and_responses_round_trip() {
 #[test]
 fn the_borrowing_encoders_match_the_requests() {
     let settings = [1, 2, 3];
-    let init = Request::Init {
-        abi_version: ABI_VERSION,
-        settings: settings.to_vec(),
-    };
-    assert_eq!(encode_init(&settings), init.encode());
+    for orders in [None, Some(Orders::Paper), Some(Orders::Live)] {
+        let init = Request::Init {
+            abi_version: ABI_VERSION,
+            settings: settings.to_vec(),
+            orders,
+        };
+        assert_eq!(encode_init(&settings, orders), init.encode(), "{orders:?}");
+    }
 
     let changes = [Change::Append(closes(&[5.0]))];
     let update = Request::Update {
@@ -129,15 +164,54 @@ fn the_borrowing_encoders_match_the_requests() {
         ),
         update.encode()
     );
+
+    let inputs = [closes(&[]).schema(), tagged_schema()];
+    let outputs_for = Request::OutputsFor {
+        inputs: inputs.to_vec(),
+    };
+    assert_eq!(encode_outputs_for(&inputs), outputs_for.encode());
+}
+
+#[test]
+fn the_init_layout_is_fixed() {
+    for (orders, encoded) in [
+        (None, 0xc0),
+        (Some(Orders::Paper), 0xc2),
+        (Some(Orders::Live), 0xc3),
+    ] {
+        let init = Request::Init {
+            abi_version: 7,
+            settings: vec![0xab],
+            orders,
+        };
+        assert_eq!(
+            init.encode().unwrap(),
+            [0x94, 0, 7, 0xc4, 1, 0xab, encoded],
+            "{orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_schemas_tags_follow_its_key() {
+    let tagged = Response::Ports {
+        inputs: Vec::new(),
+        outputs: vec![Schema {
+            columns: Vec::new(),
+            key: None,
+            tags: vec!["ab".into()],
+        }],
+    };
+    assert_eq!(
+        tagged.encode().unwrap(),
+        [
+            0x93, 0, 0x90, 0x91, 0x93, 0x90, 0xc0, 0x91, 0xa2, b'a', b'b'
+        ]
+    );
 }
 
 #[test]
 fn the_layout_is_fixed() {
-    let init = Request::Init {
-        abi_version: 7,
-        settings: vec![0xab],
-    };
-    assert_eq!(init.encode().unwrap(), [0x93, 0, 7, 0xc4, 1, 0xab]);
     let rng = Rng::from_state([1, 2, 3, 0x80]).unwrap();
     let update = Request::Update {
         now: Timestamp(-1),
@@ -151,7 +225,10 @@ fn the_layout_is_fixed() {
             },
             CallResult {
                 id: 6,
-                outcome: Err("no".into()),
+                outcome: Err(HostError {
+                    kind: ErrorKind::TooLarge,
+                    message: "no".into(),
+                }),
             },
         ],
     };
@@ -160,7 +237,7 @@ fn the_layout_is_fixed() {
         [
             0x96, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90, // as before results
             0x92, 0x93, 5, 0, 0xc4, 1, 0xab, // a value
-            0x93, 6, 1, 0xa2, b'n', b'o', // a failure
+            0x94, 6, 1, 2, 0xa2, b'n', b'o', // a failure, too large
         ]
     );
     let error = Response::Error("no".into());
@@ -178,16 +255,35 @@ fn the_layout_is_fixed() {
         changes.encode().unwrap(),
         [0x93, 1, 0x91, 0x90, 0x94, 1, 2, 3, 0xcc, 0x80]
     );
+    let keyless = Schema {
+        columns: Vec::new(),
+        key: None,
+        tags: Vec::new(),
+    };
+    let outputs_for = Request::OutputsFor {
+        inputs: vec![keyless.clone()],
+    };
+    assert_eq!(
+        outputs_for.encode().unwrap(),
+        [0x92, 2, 0x91, 0x93, 0x90, 0xc0, 0x90]
+    );
+    let outputs = Response::Outputs(vec![keyless]);
+    assert_eq!(
+        outputs.encode().unwrap(),
+        [0x92, 3, 0x91, 0x93, 0x90, 0xc0, 0x90]
+    );
 }
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 or 1, with its fields";
-    let expected_response = "a response: tag 0 to 2, with its fields";
+    let expected_request = "a request: tag 0 to 2, with its fields";
+    let expected_response = "a response: tag 0 to 3, with its fields";
     for bytes in [
-        &[0x92, 2, 0][..],      // tag 2
+        &[0x92, 3, 0x90][..],   // tag 3
+        &[0x93, 2, 0x90, 0x90], // outputs for of 3 fields
         &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],          // an init of 2 fields
+        &[0x93, 0, 9, 0xc4, 0], // an init of 3 fields, as before ABI version 9
     ] {
         assert!(
             matches!(
@@ -198,10 +294,11 @@ fn unknown_messages_are_refused() {
         );
     }
     for bytes in [
-        &[0x92, 3, 0][..], // tag 3
-        &[0x93, 2, 0, 0],  // an error of 3 fields
-        &[0x92, 0, 0x90],  // ports of 2 fields
-        &[0x92, 1, 0x90],  // changes of 2 fields
+        &[0x92, 4, 0x90][..],   // tag 4
+        &[0x93, 3, 0x90, 0x90], // outputs of 3 fields
+        &[0x93, 2, 0, 0],       // an error of 3 fields
+        &[0x92, 0, 0x90],       // ports of 2 fields
+        &[0x92, 1, 0x90],       // changes of 2 fields
     ] {
         assert!(
             matches!(
@@ -254,7 +351,7 @@ fn every_truncated_message_is_an_error() {
 
 #[test]
 fn versions_past_u32_are_refused() {
-    let bytes = [0x93, 0, 0xcf, 0, 0, 0, 1, 0, 0, 0, 0, 0xc4, 0];
+    let bytes = [0x94, 0, 0xcf, 0, 0, 0, 1, 0, 0, 0, 0, 0xc4, 0, 0xc0];
     assert_eq!(
         Request::decode(&bytes),
         Err(DecodeError::Malformed {
@@ -307,6 +404,67 @@ fn a_call_result_with_an_unknown_outcome_is_refused() {
         Err(DecodeError::Malformed {
             expected: "a call result's outcome: 0 or 1",
             at: outcome,
+        })
+    );
+}
+
+#[test]
+fn a_call_result_with_the_other_outcomes_fields_is_refused() {
+    let update = |outcome| Request::Update {
+        now: Timestamp(0),
+        starting_over: false,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: vec![CallResult { id: 3, outcome }],
+    };
+    let value = update(Ok(Vec::new())).encode().unwrap();
+    let failure = update(Err(HostError {
+        kind: ErrorKind::Denied,
+        message: String::new(),
+    }))
+    .encode()
+    .unwrap();
+    // A value is `[3, 0, bin]` and a failure `[3, 1, kind, str]`, each the end of the bytes.
+    let value_at = value.len() - 5;
+    let failure_at = failure.len() - 5;
+    assert_eq!(value[value_at..], [0x93, 3, 0, 0xc4, 0], "a value");
+    assert_eq!(failure[failure_at..], [0x94, 3, 1, 0, 0xa0], "a failure");
+    let mut cases = [(value, value_at), (failure, failure_at)];
+    for (bytes, at) in &mut cases {
+        // Swap the outcomes, keeping each one's field count.
+        bytes[*at + 2] ^= 1;
+        assert_eq!(
+            Request::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: "a call result: [id, 0, value] or [id, 1, kind, message]",
+                at: *at,
+            }),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
+    let mut bytes = Request::Update {
+        now: Timestamp(0),
+        starting_over: false,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: Vec::new(),
+    }
+    .encode()
+    .unwrap();
+    // Swap the empty results for `[[3], 7]`. Read as a whole result, `[3]` would take 7 as its
+    // outcome, and the error would point at the 7 instead of at `[3]`.
+    assert_eq!(bytes.pop(), Some(0x90), "the empty results");
+    let at = bytes.len() + 1;
+    bytes.extend([0x92, 0x91, 3, 7]);
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a call result: [id, 0, value] or [id, 1, kind, message]",
+            at,
         })
     );
 }

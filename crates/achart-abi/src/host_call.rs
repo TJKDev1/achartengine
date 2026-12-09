@@ -5,32 +5,76 @@
 //! [`HostResponse`] in a buffer it gets from the plugin's `alloc`, which the plugin frees.
 //!
 //! A call the host can answer from its own state, such as [`HostRequest::Log`], gets its answer
-//! at once. A call that needs I/O will get [`HostResponse::Pending`] with an id, and its result
-//! arrives as a [`CallResult`] in a later Update. No call does I/O yet: storage and secrets come
-//! with the permissions that guard them (#127).
+//! at once. A call that needs I/O, such as [`HostRequest::StorageGet`], gets
+//! [`HostResponse::Pending`] with an id, and its result arrives as a [`CallResult`] in a later
+//! Update, its value encoded as the call's [`CallValue`] (ADR 0021). A plugin that no longer
+//! wants a result sends [`HostRequest::Forget`], and the host throws it away.
+//!
+//! [`HostRequest::Http`] sends an HTTP request through the host, and its result is an
+//! [`HttpResponse`] (ADR 0022).
+//!
+//! [`HostRequest::Connect`] opens a WebSocket connection, whose call gets a result for each
+//! [`SocketEvent`] until the connection ends, and [`HostRequest::Send`] sends a message on it
+//! (ADR 0024). [`HostRequest::EventStream`] follows a stream of server-sent events, whose call
+//! gets the same events (ADR 0025).
+//!
+//! [`HostRequest::Publish`] publishes a message on the bus, and [`HostRequest::Subscribe`]
+//! subscribes to a topic, whose call gets a result for each message published on it
+//! (ADR 0029).
+//!
+//! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
+//! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
+//!
+//! A refusal and a failed result carry a [`HostError`], whose [`ErrorKind`] a plugin can act on
+//! without parsing the message.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
-/// The tags of [`HostRequest`]'s variants.
-const LOG: u64 = 0;
+mod http;
+mod secret;
+mod socket;
+mod value;
 
-/// The tags of [`HostResponse`]'s variants.
+pub use http::{HttpMethod, HttpResponse};
+pub use secret::{
+    KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature, SignatureEncoding,
+};
+pub use socket::{SocketEvent, SocketMessage};
+pub use value::CallValue;
+
+// The tags of `HostRequest`'s variants.
+const LOG: u64 = 0;
+const STORAGE_GET: u64 = 1;
+const STORAGE_SET: u64 = 2;
+const STORAGE_DELETE: u64 = 3;
+const STORAGE_KEYS: u64 = 4;
+const FORGET: u64 = 5;
+const HTTP: u64 = 6;
+const CONNECT: u64 = 7;
+const SEND: u64 = 8;
+const EVENT_STREAM: u64 = 9;
+const PUBLISH: u64 = 10;
+const SUBSCRIBE: u64 = 11;
+
+// The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
 const PENDING: u64 = 1;
 const ERROR: u64 = 2;
 
-/// The tags of a [`CallResult`]'s outcome.
+// The tags of a `CallResult`'s outcome.
 const OK: u64 = 0;
 const FAILED: u64 = 1;
 
 /// A call from a plugin to the host. It borrows its strings from the bytes it was decoded from,
 /// so the host reads a log line without copying it twice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostRequest<'a> {
     /// Adds a line to the node's log. It needs no permission, and the host answers
     /// [`HostResponse::Done`].
@@ -39,6 +83,106 @@ pub enum HostRequest<'a> {
         level: LogLevel,
         /// The line.
         message: &'a str,
+    },
+    /// Reads the value stored under `key` in the plugin's store. It needs the `storage`
+    /// permission. The host answers [`HostResponse::Pending`], and the result's value is an
+    /// `Option<Vec<u8>>`, `None` if the key holds nothing.
+    StorageGet {
+        /// The key to read.
+        key: &'a str,
+    },
+    /// Stores `value` under `key` in the plugin's store, in place of what the key held. It
+    /// needs the `storage` permission. The host answers [`HostResponse::Pending`], and the
+    /// result's value is `()`.
+    StorageSet {
+        /// The key to write.
+        key: &'a str,
+        /// What to store.
+        value: &'a [u8],
+    },
+    /// Removes `key` and its value from the plugin's store. Removing a key that holds nothing
+    /// succeeds. It needs the `storage` permission. The host answers
+    /// [`HostResponse::Pending`], and the result's value is `()`.
+    StorageDelete {
+        /// The key to remove.
+        key: &'a str,
+    },
+    /// Lists the keys in the plugin's store, in byte order. It needs the `storage` permission.
+    /// The host answers [`HostResponse::Pending`], and the result's value is a `Vec<String>`.
+    StorageKeys,
+    /// Says the plugin no longer wants the result of the pending call `id`. The host throws
+    /// the result away, whether it has arrived or not, so it doesn't wake the node. Forgetting
+    /// a [`HostRequest::Connect`] closes its connection, and its events stop. It needs no
+    /// permission. The host answers [`HostResponse::Done`], or an error of kind
+    /// [`ErrorKind::Malformed`] if no call `id` waits for its result.
+    Forget {
+        /// The id from [`HostResponse::Pending`].
+        id: u64,
+    },
+    /// Sends an HTTP request. It needs the `net` permission for the URL's host. The host
+    /// answers [`HostResponse::Pending`], and the result's value is an [`HttpResponse`]
+    /// (ADR 0022).
+    Http {
+        /// The method.
+        method: HttpMethod,
+        /// An absolute URL. It must be `https://`, except that `http://` may reach localhost.
+        url: &'a str,
+        /// The headers, as name and value, in the order to send them.
+        headers: Vec<(&'a str, &'a str)>,
+        /// The body, empty for none.
+        body: &'a [u8],
+        /// The secrets to put into the request, in a header, a query parameter or the body.
+        secrets: Vec<SecretUse<'a>>,
+    },
+    /// Opens a WebSocket connection. It needs the `net` permission for the URL's host. The
+    /// host answers [`HostResponse::Pending`], and the call gets a result for each
+    /// [`SocketEvent`] until [`SocketEvent::Closed`] or a failed result ends it (ADR 0024).
+    Connect {
+        /// An absolute URL. It must be `wss://`, except that `ws://` may reach localhost.
+        url: &'a str,
+        /// The subprotocols to offer the server, in order of preference, none twice.
+        protocols: Vec<&'a str>,
+        /// The secrets to put into the URL's query.
+        secrets: Vec<SecretUse<'a>>,
+    },
+    /// Sends a message on the connection that call `id` opened, once its
+    /// [`SocketEvent::Opened`] has arrived. The host answers [`HostResponse::Done`].
+    Send {
+        /// The connect call's id, from [`HostResponse::Pending`].
+        id: u64,
+        /// What to send.
+        message: SocketMessage<'a>,
+        /// The secrets to put into the message, in place of markers.
+        secrets: Vec<SecretUse<'a>>,
+    },
+    /// Follows a stream of server-sent events with a `GET`. It needs the `net` permission for
+    /// the URL's host. The host answers [`HostResponse::Pending`], and the call gets a result
+    /// for each [`SocketEvent`] as a [`HostRequest::Connect`] does, with a
+    /// [`SocketEvent::ServerEvent`] for each event the server sends (ADR 0025).
+    EventStream {
+        /// An absolute URL. It must be `https://`, except that `http://` may reach localhost.
+        url: &'a str,
+        /// The headers, as name and value, in the order to send them.
+        headers: Vec<(&'a str, &'a str)>,
+        /// The secrets to put into the request, in a header or a query parameter.
+        secrets: Vec<SecretUse<'a>>,
+    },
+    /// Publishes `message` on the bus under `topic`. It needs the `bus` permission to publish
+    /// on the topic. The host answers [`HostResponse::Done`], and the message reaches the
+    /// topic's subscribers after the step (ADR 0029).
+    Publish {
+        /// The topic, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`.
+        topic: &'a str,
+        /// The message, MessagePack in the layout the topic defines.
+        message: &'a [u8],
+    },
+    /// Subscribes to `topic` on the bus. It needs the `bus` permission to subscribe to the
+    /// topic. The host answers [`HostResponse::Pending`], and the call gets a result for each
+    /// message published on the topic, whose value is the message as a `Vec<u8>`, until the
+    /// plugin forgets the call or a failed result ends it (ADR 0029).
+    Subscribe {
+        /// The topic.
+        topic: &'a str,
     },
 }
 
@@ -98,34 +242,324 @@ impl<'a> HostRequest<'a> {
                 writer.uint(level.tag());
                 writer.str(message);
             }
+            Self::StorageGet { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_GET);
+                writer.str(key);
+            }
+            Self::StorageSet { key, value } => {
+                writer.array(3);
+                writer.uint(STORAGE_SET);
+                writer.str(key);
+                writer.bin_len(value.len());
+                writer.raw(value);
+            }
+            Self::StorageDelete { key } => {
+                writer.array(2);
+                writer.uint(STORAGE_DELETE);
+                writer.str(key);
+            }
+            Self::StorageKeys => {
+                writer.array(1);
+                writer.uint(STORAGE_KEYS);
+            }
+            Self::Forget { id } => {
+                writer.array(2);
+                writer.uint(FORGET);
+                writer.uint(*id);
+            }
+            Self::Http {
+                method,
+                url,
+                headers,
+                body,
+                ..
+            } => write_http(&mut writer, *method, url, headers, body),
+            Self::Connect { url, protocols, .. } => {
+                socket::write_connect(&mut writer, CONNECT, url, protocols);
+            }
+            Self::Send { id, message, .. } => socket::write_send(&mut writer, SEND, *id, *message),
+            Self::EventStream { url, headers, .. } => write_event_stream(&mut writer, url, headers),
+            Self::Publish { topic, message } => write_publish(&mut writer, topic, message),
+            Self::Subscribe { topic } => write_subscribe(&mut writer, topic),
+        }
+        // The network calls each end with their secret uses.
+        if let Some(secrets) = self.secrets() {
+            secret::write_uses(&mut writer, secrets);
         }
         writer.finish()
     }
 
-    /// Decodes a request. The host gets these bytes from a plugin, so an unknown call or a
-    /// malformed one is an error here, which the host answers with [`HostResponse::Error`].
+    /// The secret uses of a network call, which ends with them, or `None` for another call.
+    #[must_use]
+    pub fn secrets(&self) -> Option<&[SecretUse<'a>]> {
+        match self {
+            Self::Http { secrets, .. }
+            | Self::Connect { secrets, .. }
+            | Self::Send { secrets, .. }
+            | Self::EventStream { secrets, .. } => Some(secrets),
+            Self::Log { .. }
+            | Self::StorageGet { .. }
+            | Self::StorageSet { .. }
+            | Self::StorageDelete { .. }
+            | Self::StorageKeys
+            | Self::Forget { .. }
+            | Self::Publish { .. }
+            | Self::Subscribe { .. } => None,
+        }
+    }
+
+    /// Decodes a request. The host gets these bytes from a plugin, so it answers the error
+    /// this returns with [`HostResponse::Error`].
     ///
     /// # Errors
     ///
-    /// A [`DecodeError`] if `bytes` isn't exactly one request.
-    pub fn decode(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+    /// A [`HostError`] of kind [`ErrorKind::UnknownCall`] if the call's tag is one this ABI
+    /// doesn't have, or of kind [`ErrorKind::Malformed`] if `bytes` isn't exactly one request.
+    pub fn decode(bytes: &'a [u8]) -> Result<Self, HostError> {
         let mut reader = Reader::new(bytes);
-        let fields = reader.array("a host call: an array")?;
-        let tag = reader.uint("a host call's tag: 0")?;
-        let request = match (tag, fields) {
-            (LOG, 3) => Self::Log {
-                level: read_level(&mut reader)?,
-                message: reader.str("a log message: a str")?,
+        let request = Self::read(&mut reader).map_err(|unread| match unread {
+            Unread::Unknown(tag) => HostError {
+                kind: ErrorKind::UnknownCall,
+                message: format!("there's no host call with tag {tag}"),
             },
-            _ => {
-                return Err(DecodeError::Malformed {
-                    expected: "a host call: tag 0, with its fields",
-                    at: 0,
-                });
-            }
-        };
-        reader.end()?;
+            Unread::Malformed(error) => malformed(&error),
+        })?;
+        reader.end().map_err(|error| malformed(&error))?;
         Ok(request)
+    }
+
+    fn read(reader: &mut Reader<'a>) -> Result<Self, Unread> {
+        let fields = reader.array("a host call: an array")?;
+        let tag = reader.uint("a host call's tag: an integer")?;
+        // Each known tag checks its own field count, so a known call with the wrong fields is
+        // malformed and only a tag this ABI doesn't have is unknown.
+        Ok(match tag {
+            LOG => {
+                check_fields(fields, 3, "a log host call: an array of 3")?;
+                Self::Log {
+                    level: read_level(reader)?,
+                    message: reader.str("a log message: a str")?,
+                }
+            }
+            STORAGE_GET => {
+                check_fields(fields, 2, "a storage get: an array of 2")?;
+                Self::StorageGet {
+                    key: read_key(reader)?,
+                }
+            }
+            STORAGE_SET => {
+                check_fields(fields, 3, "a storage set: an array of 3")?;
+                Self::StorageSet {
+                    key: read_key(reader)?,
+                    value: reader.bin("a stored value: a bin")?,
+                }
+            }
+            STORAGE_DELETE => {
+                check_fields(fields, 2, "a storage delete: an array of 2")?;
+                Self::StorageDelete {
+                    key: read_key(reader)?,
+                }
+            }
+            STORAGE_KEYS => {
+                check_fields(fields, 1, "a storage keys call: an array of 1")?;
+                Self::StorageKeys
+            }
+            FORGET => {
+                check_fields(fields, 2, "a forget call: an array of 2")?;
+                Self::Forget {
+                    id: reader.uint("a call id: an integer")?,
+                }
+            }
+            HTTP => {
+                check_fields(fields, 6, "an HTTP request: an array of 6")?;
+                read_http(reader)?
+            }
+            CONNECT => {
+                check_fields(fields, 4, "a connect call: an array of 4")?;
+                read_connect(reader)?
+            }
+            SEND => {
+                check_fields(fields, 4, "a send call: an array of 4")?;
+                read_send(reader)?
+            }
+            EVENT_STREAM => {
+                check_fields(fields, 4, "an event stream call: an array of 4")?;
+                read_event_stream(reader)?
+            }
+            PUBLISH => read_publish(reader, fields)?,
+            SUBSCRIBE => read_subscribe(reader, fields)?,
+            tag => return Err(Unread::Unknown(tag)),
+        })
+    }
+}
+
+/// Why a request didn't read: its tag is one this ABI doesn't have, or it doesn't decode.
+enum Unread {
+    Unknown(u64),
+    Malformed(DecodeError),
+}
+
+impl From<DecodeError> for Unread {
+    fn from(error: DecodeError) -> Self {
+        Self::Malformed(error)
+    }
+}
+
+/// Checks that a call whose tag is known has the fields its layout gives it.
+fn check_fields(
+    fields: usize,
+    expected_fields: usize,
+    expected: &'static str,
+) -> Result<(), DecodeError> {
+    if fields == expected_fields {
+        Ok(())
+    } else {
+        Err(DecodeError::Malformed { expected, at: 0 })
+    }
+}
+
+fn read_http<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let method = http::read_method(reader)?;
+    let url = reader.str("a URL: a str")?;
+    let headers = read_headers(reader)?;
+    let body = reader.bin("an HTTP body: a bin")?;
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::Http {
+        method,
+        url,
+        headers,
+        body,
+        secrets,
+    })
+}
+
+/// Writes the start of an HTTP request, up to its secret uses.
+fn write_http(
+    writer: &mut Writer,
+    method: HttpMethod,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) {
+    writer.array(6);
+    writer.uint(HTTP);
+    writer.uint(method.tag());
+    writer.str(url);
+    write_headers(writer, headers);
+    writer.bin_len(body.len());
+    writer.raw(body);
+}
+
+/// Writes the start of an event stream call, up to its secret uses.
+fn write_event_stream(writer: &mut Writer, url: &str, headers: &[(&str, &str)]) {
+    writer.array(4);
+    writer.uint(EVENT_STREAM);
+    writer.str(url);
+    write_headers(writer, headers);
+}
+
+/// Writes headers as `[[name: str, value: str], ...]`.
+fn write_headers(writer: &mut Writer, headers: &[(&str, &str)]) {
+    writer.array(headers.len());
+    for (name, value) in headers {
+        http::write_header(writer, name, value);
+    }
+}
+
+/// Reads the headers [`write_headers`] wrote.
+fn read_headers<'a>(reader: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a str)>, DecodeError> {
+    let len = reader.array("HTTP headers: an array")?;
+    let mut headers = reader.vec_for(len);
+    for _ in 0..len {
+        headers.push(http::read_header(reader)?);
+    }
+    Ok(headers)
+}
+
+fn read_send<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let id = reader.uint("a call id: an integer")?;
+    let message = socket::read_message(reader)?;
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::Send {
+        id,
+        message,
+        secrets,
+    })
+}
+
+fn read_event_stream<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let url = reader.str("a URL: a str")?;
+    let headers = read_headers(reader)?;
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::EventStream {
+        url,
+        headers,
+        secrets,
+    })
+}
+
+fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeError> {
+    let url = reader.str("a URL: a str")?;
+    let len = reader.array("subprotocols: an array")?;
+    let mut protocols = reader.vec_for(len);
+    for _ in 0..len {
+        protocols.push(reader.str("a subprotocol: a str")?);
+    }
+    let secrets = secret::read_uses(reader)?;
+    Ok(HostRequest::Connect {
+        url,
+        protocols,
+        secrets,
+    })
+}
+
+fn write_publish(writer: &mut Writer, topic: &str, message: &[u8]) {
+    writer.array(3);
+    writer.uint(PUBLISH);
+    writer.str(topic);
+    writer.bin_len(message.len());
+    writer.raw(message);
+}
+
+fn write_subscribe(writer: &mut Writer, topic: &str) {
+    writer.array(2);
+    writer.uint(SUBSCRIBE);
+    writer.str(topic);
+}
+
+/// Reads a publish call of `fields` fields, after its tag.
+fn read_publish<'a>(
+    reader: &mut Reader<'a>,
+    fields: usize,
+) -> Result<HostRequest<'a>, DecodeError> {
+    check_fields(fields, 3, "a publish call: an array of 3")?;
+    Ok(HostRequest::Publish {
+        topic: reader.str("a topic: a str")?,
+        message: reader.bin("a message: a bin")?,
+    })
+}
+
+/// Reads a subscribe call of `fields` fields, after its tag.
+fn read_subscribe<'a>(
+    reader: &mut Reader<'a>,
+    fields: usize,
+) -> Result<HostRequest<'a>, DecodeError> {
+    check_fields(fields, 2, "a subscribe call: an array of 2")?;
+    Ok(HostRequest::Subscribe {
+        topic: reader.str("a topic: a str")?,
+    })
+}
+
+fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {
+    reader.str("a storage key: a str")
+}
+
+/// The refusal of a host call that doesn't decode.
+fn malformed(error: &DecodeError) -> HostError {
+    HostError {
+        kind: ErrorKind::Malformed,
+        message: format!("couldn't decode the host call: {error}"),
     }
 }
 
@@ -151,7 +585,85 @@ pub enum HostResponse {
     },
     /// Why the host refused the call: it couldn't decode it, doesn't know it, or the plugin
     /// lacks the permission it needs.
-    Error(String),
+    Error(HostError),
+}
+
+/// Why the host refused a call, or why a pending call failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostError {
+    /// What went wrong, for the plugin to act on.
+    pub kind: ErrorKind,
+    /// What went wrong, for a person to read.
+    pub message: String,
+}
+
+impl fmt::Display for HostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl core::error::Error for HostError {}
+
+/// What kind of error a [`HostError`] is. [`ABI_VERSION`](crate::ABI_VERSION) fixes the list,
+/// so a new kind needs a new version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ErrorKind {
+    /// The call needs a permission the plugin doesn't have: its manifest doesn't ask for it,
+    /// or the user didn't approve it (DESIGN §8).
+    Denied,
+    /// The host doesn't know the call, which may come from a newer SDK.
+    UnknownCall,
+    /// The call, or what it asks for, is past one of the host's limits.
+    TooLarge,
+    /// The host can't read the call: it's empty, outside plugin memory, or doesn't decode.
+    Malformed,
+    /// The host tried, and the I/O behind the call failed.
+    Failed,
+}
+
+impl ErrorKind {
+    /// Every kind, so a number read off the wire can be matched back to one.
+    const ALL: [Self; 5] = [
+        Self::Denied,
+        Self::UnknownCall,
+        Self::TooLarge,
+        Self::Malformed,
+        Self::Failed,
+    ];
+
+    /// The kind's number on the wire (ADR 0020).
+    fn tag(self) -> u64 {
+        match self {
+            Self::Denied => 0,
+            Self::UnknownCall => 1,
+            Self::TooLarge => 2,
+            Self::Malformed => 3,
+            Self::Failed => 4,
+        }
+    }
+
+    fn from_tag(tag: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.tag() == tag)
+    }
+}
+
+/// Writes the error's two fields, `kind, message: str`, into the array around them.
+fn write_error(writer: &mut Writer, error: &HostError) {
+    writer.uint(error.kind.tag());
+    writer.str(&error.message);
+}
+
+fn read_error(reader: &mut Reader<'_>) -> Result<HostError, DecodeError> {
+    const EXPECTED: &str = "an error kind: 0 to 4";
+    // Taken before reading, so an unknown kind's error points at the kind, not past it.
+    let at = reader.at();
+    let kind = ErrorKind::from_tag(reader.uint(EXPECTED)?).ok_or(DecodeError::Malformed {
+        expected: EXPECTED,
+        at,
+    })?;
+    let message = reader.str("an error message: a str")?.into();
+    Ok(HostError { kind, message })
 }
 
 impl HostResponse {
@@ -172,10 +684,10 @@ impl HostResponse {
                 writer.uint(PENDING);
                 writer.uint(*id);
             }
-            Self::Error(message) => {
-                writer.array(2);
+            Self::Error(error) => {
+                writer.array(3);
                 writer.uint(ERROR);
-                writer.str(message);
+                write_error(&mut writer, error);
             }
         }
         writer.finish()
@@ -195,7 +707,7 @@ impl HostResponse {
             (PENDING, 2) => Self::Pending {
                 id: reader.uint("a call id: an integer")?,
             },
-            (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
+            (ERROR, 3) => Self::Error(read_error(&mut reader)?),
             _ => {
                 return Err(DecodeError::Malformed {
                     expected: "a host call's answer: tag 0 to 2, with its fields",
@@ -214,50 +726,70 @@ impl HostResponse {
 pub struct CallResult {
     /// The id from [`HostResponse::Pending`].
     pub id: u64,
-    /// The call's value, encoded as its kind of call says, or why the I/O failed.
-    pub outcome: Result<Vec<u8>, String>,
+    /// The call's value, encoded as its kind of call says, or why it failed.
+    pub outcome: Result<Vec<u8>, HostError>,
 }
 
-/// Writes the results as `[[id, 0, value: bin] or [id, 1, message: str], ...]`.
+/// Writes the results as `[[id, 0, value: bin] or [id, 1, kind, message: str], ...]`.
 pub(crate) fn write_results(writer: &mut Writer, results: &[CallResult]) {
     writer.array(results.len());
     for result in results {
-        writer.array(3);
-        writer.uint(result.id);
         match &result.outcome {
             Ok(value) => {
+                writer.array(3);
+                writer.uint(result.id);
                 writer.uint(OK);
                 writer.bin_len(value.len());
                 writer.raw(value);
             }
-            Err(message) => {
+            Err(error) => {
+                writer.array(4);
+                writer.uint(result.id);
                 writer.uint(FAILED);
-                writer.str(message);
+                write_error(writer, error);
             }
         }
     }
 }
 
+/// Reads the results [`write_results`] wrote.
 pub(crate) fn read_results(reader: &mut Reader<'_>) -> Result<Vec<CallResult>, DecodeError> {
     let len = reader.array("a list of call results: an array")?;
     let mut results = reader.vec_for(len);
     for _ in 0..len {
-        reader.fields(3, "a call result: an array of 3 fields")?;
-        let id = reader.uint("a call id: an integer")?;
-        let at = reader.at();
-        let outcome = match reader.uint("a call result's outcome: 0 or 1")? {
-            OK => Ok(reader.bin("a call's value: a bin")?.to_vec()),
-            FAILED => Err(reader.str("why a call failed: a str")?.into()),
-            _ => {
-                return Err(DecodeError::Malformed {
-                    expected: "a call result's outcome: 0 or 1",
-                    at,
-                });
-            }
-        };
-        results.push(CallResult { id, outcome });
+        results.push(read_result(reader)?);
     }
     Ok(results)
+}
+
+fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
+    const EXPECTED: &str = "a call result: [id, 0, value] or [id, 1, kind, message]";
+    const EXPECTED_OUTCOME: &str = "a call result's outcome: 0 or 1";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    // A wrong field count is the whole result's fault, so its error points at the result.
+    let wrong_fields = DecodeError::Malformed {
+        expected: EXPECTED,
+        at,
+    };
+    // A result of fewer fields would read the next value as its id or outcome.
+    if !(3..=4).contains(&fields) {
+        return Err(wrong_fields);
+    }
+    let id = reader.uint("a call id: an integer")?;
+    let outcome_at = reader.at();
+    let outcome = match reader.uint(EXPECTED_OUTCOME)? {
+        OK if fields == 3 => Ok(reader.bin("a call's value: a bin")?.to_vec()),
+        FAILED if fields == 4 => Err(read_error(reader)?),
+        OK | FAILED => return Err(wrong_fields),
+        _ => {
+            return Err(DecodeError::Malformed {
+                expected: EXPECTED_OUTCOME,
+                at: outcome_at,
+            });
+        }
+    };
+    Ok(CallResult { id, outcome })
 }
 
 #[cfg(test)]

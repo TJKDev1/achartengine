@@ -1,5 +1,9 @@
-use super::{HostRequest, HostResponse, LogLevel};
+use super::{
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretPlace, SecretUse,
+    SocketMessage,
+};
 use crate::DecodeError;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 fn requests() -> Vec<HostRequest<'static>> {
@@ -9,27 +13,138 @@ fn requests() -> Vec<HostRequest<'static>> {
             level,
             message: "warming up",
         })
-        .chain([HostRequest::Log {
-            level: LogLevel::Info,
-            message: "",
-        }])
+        .chain([
+            HostRequest::Log {
+                level: LogLevel::Info,
+                message: "",
+            },
+            HostRequest::StorageGet { key: "cache" },
+            HostRequest::StorageSet {
+                key: "cache",
+                value: &[1, 2, 3],
+            },
+            HostRequest::StorageSet {
+                key: "",
+                value: &[],
+            },
+            HostRequest::StorageDelete { key: "cache" },
+            HostRequest::StorageKeys,
+            HostRequest::Forget { id: 0 },
+            HostRequest::Forget { id: u64::MAX },
+            HostRequest::Http {
+                method: HttpMethod::Post,
+                url: "https://api.example.com/orders?limit=5",
+                headers: alloc::vec![("accept", "application/json"), ("x-empty", "")],
+                body: b"{}",
+                secrets: alloc::vec![SecretUse::Insert {
+                    secret: "api-key",
+                    place: SecretPlace::Header("x-api-key"),
+                }],
+            },
+        ])
+        .chain(stream_requests())
+        .chain([
+            HostRequest::Publish {
+                topic: "alert",
+                message: &[0x92, 1, 0xa0],
+            },
+            HostRequest::Publish {
+                topic: "",
+                message: &[],
+            },
+            HostRequest::Subscribe { topic: "alert" },
+        ])
+        .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
+            method,
+            url: "",
+            headers: Vec::new(),
+            body: &[],
+            secrets: Vec::new(),
+        }))
         .collect()
 }
 
-fn responses() -> [HostResponse; 4] {
+/// The calls that open and use connections and event streams.
+fn stream_requests() -> [HostRequest<'static>; 7] {
+    [
+        HostRequest::Connect {
+            url: "wss://stream.example.com/trades",
+            protocols: alloc::vec!["v2", "v1"],
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "listen-key",
+                place: SecretPlace::Query("key"),
+            }],
+        },
+        HostRequest::Connect {
+            url: "",
+            protocols: Vec::new(),
+            secrets: Vec::new(),
+        },
+        HostRequest::Send {
+            id: 3,
+            message: SocketMessage::Text("subscribe $KEY"),
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "api-key",
+                place: SecretPlace::Marker("$KEY"),
+            }],
+        },
+        HostRequest::Send {
+            id: u64::MAX,
+            message: SocketMessage::Binary(&[0, 255]),
+            secrets: Vec::new(),
+        },
+        HostRequest::Send {
+            id: 0,
+            message: SocketMessage::Text(""),
+            secrets: Vec::new(),
+        },
+        HostRequest::EventStream {
+            url: "https://stream.example.com/events",
+            headers: alloc::vec![("authorization", "Bearer t"), ("last-event-id", "41")],
+            secrets: alloc::vec![SecretUse::Insert {
+                secret: "api-key",
+                place: SecretPlace::Header("x-api-key"),
+            }],
+        },
+        HostRequest::EventStream {
+            url: "",
+            headers: Vec::new(),
+            secrets: Vec::new(),
+        },
+    ]
+}
+
+fn error(kind: ErrorKind, message: &str) -> HostError {
+    HostError {
+        kind,
+        message: message.into(),
+    }
+}
+
+fn responses() -> Vec<HostResponse> {
     [
         HostResponse::Done,
         HostResponse::Pending { id: 0 },
         HostResponse::Pending { id: u64::MAX },
-        HostResponse::Error("unknown host call".into()),
     ]
+    .into_iter()
+    .chain(
+        ErrorKind::ALL
+            .into_iter()
+            .map(|kind| HostResponse::Error(error(kind, "unknown host call"))),
+    )
+    .collect()
 }
 
 #[test]
 fn requests_and_responses_round_trip() {
     for request in requests() {
         let bytes = request.encode().unwrap();
-        assert_eq!(HostRequest::decode(&bytes), Ok(request), "{request:?}");
+        assert_eq!(
+            HostRequest::decode(&bytes),
+            Ok(request.clone()),
+            "{request:?}"
+        );
     }
     for response in responses() {
         let bytes = response.encode().unwrap();
@@ -48,6 +163,15 @@ fn the_layout_is_fixed() {
         bytes[2]
     });
     assert_eq!(levels, [0, 1, 2, 3, 4], "levels count up from error");
+    let kinds = ErrorKind::ALL.map(|kind| {
+        let bytes = HostResponse::Error(error(kind, "")).encode().unwrap();
+        bytes[2]
+    });
+    assert_eq!(
+        kinds,
+        [0, 1, 2, 3, 4],
+        "denied, unknown call, too large, malformed, failed"
+    );
     let log = HostRequest::Log {
         level: LogLevel::Warn,
         message: "hi",
@@ -57,12 +181,34 @@ fn the_layout_is_fixed() {
         [0x93, 0, 1, 0xa2, b'h', b'i'],
         "a log line"
     );
+    let storage = [
+        (
+            HostRequest::StorageGet { key: "k" },
+            &[0x92, 1, 0xa1, b'k'][..],
+        ),
+        (
+            HostRequest::StorageSet {
+                key: "k",
+                value: &[7],
+            },
+            &[0x93, 2, 0xa1, b'k', 0xc4, 1, 7],
+        ),
+        (
+            HostRequest::StorageDelete { key: "k" },
+            &[0x92, 3, 0xa1, b'k'],
+        ),
+        (HostRequest::StorageKeys, &[0x91, 4]),
+        (HostRequest::Forget { id: 9 }, &[0x92, 5, 9]),
+    ];
+    for (call, bytes) in storage {
+        assert_eq!(call.encode().unwrap(), bytes, "{call:?}");
+    }
     let answers = [
         (HostResponse::Done, &[0x91, 0][..]),
         (HostResponse::Pending { id: 9 }, &[0x92, 1, 9]),
         (
-            HostResponse::Error("no".into()),
-            &[0x92, 2, 0xa2, b'n', b'o'],
+            HostResponse::Error(error(ErrorKind::Denied, "no")),
+            &[0x93, 2, 0, 0xa2, b'n', b'o'],
         ),
     ];
     for (answer, bytes) in answers {
@@ -71,46 +217,322 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
-fn unknown_calls_and_answers_are_refused() {
-    let expected_request = "a host call: tag 0, with its fields";
-    for bytes in [
-        &[0x93, 1, 0, 0xa0][..], // tag 1
-        &[0x92, 0, 0],           // a log of 2 fields
-        &[0x94, 0, 0, 0xa0, 0],  // a log of 4 fields
+fn the_http_layout_is_fixed() {
+    let request = HostRequest::Http {
+        method: HttpMethod::Put,
+        url: "u",
+        headers: alloc::vec![("n", "v")],
+        body: &[7],
+        secrets: Vec::new(),
+    };
+    assert_eq!(
+        request.encode().unwrap(),
+        [
+            0x96, 6, 3, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0xc4, 1, 7, 0x90
+        ],
+        "tag, method, URL, headers, body, secrets"
+    );
+}
+
+#[test]
+fn the_socket_layouts_are_fixed() {
+    let connect = HostRequest::Connect {
+        url: "u",
+        protocols: alloc::vec!["p"],
+        secrets: Vec::new(),
+    };
+    assert_eq!(
+        connect.encode().unwrap(),
+        [0x94, 7, 0xa1, b'u', 0x91, 0xa1, b'p', 0x90],
+        "tag, URL, subprotocols, secrets"
+    );
+    for (message, bytes) in [
+        (
+            SocketMessage::Text("t"),
+            &[0x94, 8, 5, 0x92, 0, 0xa1, b't', 0x90][..],
+        ),
+        (
+            SocketMessage::Binary(&[7]),
+            &[0x94, 8, 5, 0x92, 1, 0xc4, 1, 7, 0x90],
+        ),
     ] {
-        assert!(
-            matches!(
-                HostRequest::decode(bytes),
-                Err(DecodeError::Malformed { expected, at: 0 }) if expected == expected_request
-            ),
-            "{bytes:x?}"
+        let send = HostRequest::Send {
+            id: 5,
+            message,
+            secrets: Vec::new(),
+        };
+        assert_eq!(
+            send.encode().unwrap(),
+            bytes,
+            "tag, id, message, secrets: {message:?}"
         );
     }
-    let expected_response = "a host call's answer: tag 0 to 2, with its fields";
-    for bytes in [
-        &[0x91, 3][..], // tag 3
-        &[0x92, 0, 0],  // done with a field
-        &[0x91, 1],     // pending without an id
-        &[0x91, 2],     // an error without a message
-    ] {
-        assert!(
-            matches!(
-                HostResponse::decode(bytes),
-                Err(DecodeError::Malformed { expected, at: 0 }) if expected == expected_response
-            ),
+    let event_stream = HostRequest::EventStream {
+        url: "u",
+        headers: alloc::vec![("n", "v")],
+        secrets: Vec::new(),
+    };
+    assert_eq!(
+        event_stream.encode().unwrap(),
+        [
+            0x94, 9, 0xa1, b'u', 0x91, 0x92, 0xa1, b'n', 0xa1, b'v', 0x90
+        ],
+        "tag, URL, headers, secrets"
+    );
+}
+
+/// Checks that each call in `cases` is refused as malformed, with what the decoder expected.
+fn assert_malformed(cases: &[(&[u8], &str)]) {
+    for (bytes, expected) in cases {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
             "{bytes:x?}"
         );
     }
 }
 
 #[test]
+fn a_connect_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (&[0x92, 7, 0xa0], "a connect call: an array of 4 at byte 0"),
+        (
+            &[0x94, 7, 0xa0, 0xa0, 0x90],
+            "subprotocols: an array at byte 3",
+        ),
+        (
+            &[0x94, 7, 0xa0, 0x91, 0, 0x90],
+            "a subprotocol: a str at byte 4",
+        ),
+        (
+            &[0x94, 7, 0xa0, 0x90, 0xa0],
+            "secret uses: an array at byte 4",
+        ),
+    ]);
+}
+
+#[test]
+fn a_send_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (
+            &[0x95, 8, 0, 0x92, 0, 0xa0, 0x90, 0],
+            "a send call: an array of 4 at byte 0",
+        ),
+        (
+            &[0x94, 8, 0, 0x93, 0, 0xa0, 0, 0x90],
+            "a socket message: [0, str] or [1, bin] at byte 3",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 2, 0xa0, 0x90],
+            "a socket message: [0, str] or [1, bin] at byte 4",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 0, 0xc4, 0, 0x90],
+            "a text message: a str at byte 5",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 1, 0xa0, 0x90],
+            "a binary message: a bin at byte 5",
+        ),
+        (
+            &[0x94, 8, 0, 0x92, 0, 0xa0, 0xa0],
+            "secret uses: an array at byte 6",
+        ),
+    ]);
+}
+
+#[test]
+fn an_event_stream_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (
+            &[0x95, 9, 0xa0, 0x90, 0x90, 0],
+            "an event stream call: an array of 4 at byte 0",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0xa0, 0x90],
+            "HTTP headers: an array at byte 3",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0x91, 0x91, 0xa0, 0x90],
+            "an HTTP header: an array of 2 at byte 4",
+        ),
+        (
+            &[0x94, 9, 0xa0, 0x90, 0xa0],
+            "secret uses: an array at byte 4",
+        ),
+    ]);
+}
+
+#[test]
+fn the_bus_layouts_are_fixed() {
+    let publish = HostRequest::Publish {
+        topic: "t",
+        message: &[7],
+    };
+    assert_eq!(
+        publish.encode().unwrap(),
+        [0x93, 10, 0xa1, b't', 0xc4, 1, 7]
+    );
+    let subscribe = HostRequest::Subscribe { topic: "t" };
+    assert_eq!(subscribe.encode().unwrap(), [0x92, 11, 0xa1, b't']);
+}
+
+#[test]
+fn a_bus_call_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (&[0x92, 10, 0xa0], "a publish call: an array of 3 at byte 0"),
+        (&[0x93, 10, 0, 0xc4, 0], "a topic: a str at byte 2"),
+        (&[0x93, 10, 0xa0, 0xa0], "a message: a bin at byte 3"),
+        (
+            &[0x93, 11, 0xa0, 0],
+            "a subscribe call: an array of 2 at byte 0",
+        ),
+        (&[0x92, 11, 0xc4, 0], "a topic: a str at byte 2"),
+    ]);
+}
+
+#[test]
+fn an_unknown_call_is_refused_as_unknown() {
+    for (bytes, tag) in [
+        (&[0x93, 12, 0, 0xa0][..], 12), // tag 12, with a log's fields
+        (&[0x91, 0x7f], 127),           // tag 127, alone
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::UnknownCall,
+                &alloc::format!("there's no host call with tag {tag}")
+            )),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_known_call_with_the_wrong_fields_is_malformed() {
+    let expected =
+        "couldn't decode the host call: expected a log host call: an array of 3 at byte 0";
+    for bytes in [
+        &[0x92, 0, 0][..],      // a log of 2 fields
+        &[0x94, 0, 0, 0xa0, 0], // a log of 4 fields
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(ErrorKind::Malformed, expected)),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_storage_call_with_the_wrong_fields_is_malformed() {
+    for (bytes, expected) in [
+        (&[0x91, 1][..], "a storage get: an array of 2"),
+        (&[0x92, 2, 0xa0], "a storage set: an array of 3"),
+        (&[0x93, 3, 0xa0, 0], "a storage delete: an array of 2"),
+        (&[0x92, 4, 0], "a storage keys call: an array of 1"),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected} at byte 0")
+            )),
+            "{bytes:x?}"
+        );
+    }
+    for (bytes, expected) in [
+        (&[0x92, 1, 0][..], "a storage key: a str at byte 2"),
+        (&[0x93, 2, 0xa0, 0xa0], "a stored value: a bin at byte 3"),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn an_http_request_with_the_wrong_fields_is_malformed() {
+    for (bytes, expected) in [
+        (
+            &[0x95, 6, 0, 0xa0, 0x90, 0xc4, 0][..],
+            "an HTTP request: an array of 6 at byte 0",
+        ),
+        (
+            &[0x96, 6, 6, 0xa0, 0x90, 0xc4, 0, 0x90],
+            "an HTTP method: 0 to 5 at byte 2",
+        ),
+        (
+            &[0x96, 6, 0, 0xa0, 0x91, 0x91, 0xa0, 0xc4, 0, 0x90],
+            "an HTTP header: an array of 2 at byte 5",
+        ),
+        (
+            &[0x96, 6, 0, 0xa0, 0x90, 0xa0, 0x90],
+            "an HTTP body: a bin at byte 5",
+        ),
+        (
+            &[0x96, 6, 0, 0xa0, 0x90, 0xc4, 0, 0xa0],
+            "secret uses: an array at byte 7",
+        ),
+    ] {
+        assert_eq!(
+            HostRequest::decode(bytes),
+            Err(error(
+                ErrorKind::Malformed,
+                &alloc::format!("couldn't decode the host call: expected {expected}")
+            )),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_malformed_answer_is_refused() {
+    for bytes in [
+        &[0x91, 3][..],         // tag 3
+        &[0x92, 0, 0],          // done with a field
+        &[0x91, 1],             // pending without an id
+        &[0x92, 2, 0xa0],       // an error without a kind, as ABI version 6 wrote it
+        &[0x94, 2, 0, 0xa0, 0], // an error with a field too many
+    ] {
+        assert_eq!(
+            HostResponse::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: "a host call's answer: tag 0 to 2, with its fields",
+                at: 0,
+            }),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_error_kind_is_refused_where_it_is() {
+    assert_eq!(
+        HostResponse::decode(&[0x93, 2, 5, 0xa0]),
+        Err(DecodeError::Malformed {
+            expected: "an error kind: 0 to 4",
+            at: 2,
+        })
+    );
+}
+
+#[test]
 fn an_unknown_level_is_refused_where_it_is() {
     assert_eq!(
         HostRequest::decode(&[0x93, 0, 5, 0xa0]),
-        Err(DecodeError::Malformed {
-            expected: "a log level: 0 to 4",
-            at: 2,
-        })
+        Err(error(
+            ErrorKind::Malformed,
+            "couldn't decode the host call: expected a log level: 0 to 4 at byte 2"
+        ))
     );
 }
 
@@ -118,7 +540,10 @@ fn an_unknown_level_is_refused_where_it_is() {
 fn bytes_after_a_call_or_an_answer_are_refused() {
     assert_eq!(
         HostRequest::decode(&[0x93, 0, 0, 0xa0, 0]),
-        Err(DecodeError::TrailingBytes { at: 4 }),
+        Err(error(
+            ErrorKind::Malformed,
+            "couldn't decode the host call: the message is complete at byte 4, but more bytes follow"
+        )),
         "a log line"
     );
     assert_eq!(
@@ -148,4 +573,10 @@ fn every_truncated_call_or_answer_is_an_error() {
             );
         }
     }
+}
+
+#[test]
+fn an_error_shows_its_message() {
+    let shown: String = alloc::format!("{}", error(ErrorKind::Failed, "the disk is full"));
+    assert_eq!(shown, "the disk is full");
 }

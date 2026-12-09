@@ -4,26 +4,42 @@
 //! It needs the `testing` feature, so a plugin adds this crate as a dev-dependency with
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
-//! checks what the plugin logs makes the node with [`plugin_node_with_logs`] instead. The test
-//! plugins under `plugins/` and `crates/achart-host-wasmtime/test-plugins` do this.
+//! checks what the plugin logs, stores or fetches makes the node with [`plugin_node_in`]
+//! instead, which runs it in a [`TestHost`]. The test plugins under `plugins/` and
+//! `crates/achart-host-wasmtime/test-plugins` do this.
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
 use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
     Timestamp,
 };
+/// The permissions a [`TestHost`]'s user approves.
+pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
-use achart_host::{HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
-/// The log [`plugin_node_with_logs`] writes to, and its lines.
-pub use achart_host::{LogLine, Logs};
+/// Reads the settings schema in a plugin's module, so a test can check what the plugin declares
+/// (ADR 0040).
+pub use achart_host::read_settings_schema;
+/// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
+pub use achart_host::{
+    Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
+    MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
+};
+use achart_host::{
+    Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
+};
+/// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
+/// [`ReloadError`] says which node it couldn't build.
+pub use achart_host::{ReloadError, reload};
 
 use crate::WasmtimeRuntime;
 
@@ -44,6 +60,9 @@ const START_FUEL: u64 = 1_000_000;
 
 /// The seed of both graphs in [`compare`].
 const SEED: u64 = 7;
+
+/// The quota of each plugin's store in a [`TestHost`]: 1 MiB.
+pub const TEST_STORAGE_QUOTA: usize = 1 << 20;
 
 /// Builds the calling crate for wasm32 and returns its module.
 ///
@@ -119,47 +138,105 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 
 /// The plugin `wasm` as a graph node, set up with `settings`. Each request gets `fuel`, and
 /// the plugin may use up to 64 MiB of memory. The host answers its host calls as an app's
-/// would, and drops its log lines.
+/// would, in a [`TestHost`] of its own, so its log lines and what it stores are dropped with it,
+/// and its HTTP requests fail.
 ///
-/// The harness reads the plugin's manifest first, as a host does (ADR 0012).
+/// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
+/// plugin every permission it asks for. If the plugin declares a settings schema, the harness
+/// checks `settings` against it before it starts the plugin (ADR 0040).
 ///
 /// # Errors
 ///
-/// If the manifest is missing, invalid or lacks the compute role, if wasmtime can't load or
-/// start the module, or if the plugin's Init fails.
+/// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
+/// settings schema is invalid or the settings don't fit it, if wasmtime can't load or start the
+/// module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
-    plugin_node_with_logs(wasm, settings, fuel, Logs::new())
+    plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
 
-/// [`plugin_node`], with the plugin's log lines written to `logs`. Keep a clone of `logs` to
-/// read them.
+/// What the host keeps for the plugins a test runs: their log, their stores, the responses to
+/// their HTTP requests, and the user's secrets. Clones share them all, so a test keeps one clone
+/// to look at them and can run several nodes in one host.
+#[derive(Clone, Debug)]
+pub struct TestHost {
+    /// The log lines of every node run in this host.
+    pub logs: Logs,
+    /// Each plugin's store, at most [`TEST_STORAGE_QUOTA`] bytes.
+    pub storage: Rc<RefCell<MemoryStorage>>,
+    /// The responses to HTTP requests, which the test sets, and the requests the plugins sent.
+    /// A request to a URL without a response fails. It also keeps the connections the plugins
+    /// open, whose events the test reports.
+    pub net: Rc<RefCell<CannedNet>>,
+    /// The secrets the plugins may use, which a test sets before it runs them, as in
+    /// `TestHost { secrets: Rc::new(secrets), ..TestHost::default() }`.
+    pub secrets: Rc<CannedSecrets>,
+    /// The bus the plugins publish and subscribe on. A test that runs the nodes in a graph
+    /// calls [`Bus::deliver`] after each step, as an app does.
+    pub bus: Bus,
+    /// The permissions the user approved, or `None` to approve every one a plugin asks for.
+    /// A plugin that asks for `user-hosts` gets the hosts of a `net` approval here.
+    pub approved: Option<Vec<Permission>>,
+}
+
+impl Default for TestHost {
+    fn default() -> Self {
+        Self {
+            logs: Logs::new(),
+            storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
+            net: Rc::new(RefCell::new(CannedNet::new())),
+            secrets: Rc::new(CannedSecrets::new()),
+            bus: Bus::new(),
+            approved: None,
+        }
+    }
+}
+
+/// [`plugin_node`], run in `host`, and the node's link, which says when the results of its
+/// storage and HTTP calls wait for it. The host's store and network finish each call at once, so
+/// a test that runs the node in a graph wakes it after each step where
+/// [`link.has_results()`](NodeLink::has_results), as an app does.
 ///
 /// # Errors
 ///
 /// As [`plugin_node`].
-pub fn plugin_node_with_logs(
+pub fn plugin_node_in(
+    host: &TestHost,
     wasm: &[u8],
     settings: &[u8],
     fuel: u64,
-    logs: Logs,
-) -> Result<Box<dyn Node>, NodeError> {
+) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
-    if !manifest.roles.contains(&Role::Compute) {
-        return Err(NodeError {
-            message: format!("`{}` isn't a compute plugin", manifest.id),
-        });
+    if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
+        check_settings(&schema, settings)?;
     }
-    node_without_manifest(wasm, settings, fuel, logs)
+    let role = [Role::Compute, Role::Sink]
+        .into_iter()
+        .find(|role| manifest.roles.contains(role))
+        .ok_or_else(|| NodeError {
+            message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
+        })?;
+    let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
+    let grants = Grants::new(&manifest, approved);
+    let services = HostServices::new(host.logs.clone(), grants)
+        .with_storage(
+            &manifest.id,
+            Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
+        )
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
+        .with_bus(host.bus.clone());
+    node_without_manifest(wasm, role, settings, fuel, services)
 }
 
-/// [`plugin_node`] without reading the manifest, for tests whose modules are written in the
-/// text format and so have none.
+/// [`plugin_node`] without reading the manifest, answering host calls with `services`. Tests
+/// whose modules are written in the text format, and so have no manifest, call it directly.
 fn node_without_manifest(
     wasm: &[u8],
+    role: Role,
     settings: &[u8],
     fuel: u64,
-    logs: Logs,
-) -> Result<Box<dyn Node>, NodeError> {
+    services: HostServices,
+) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let limits = Limits {
@@ -167,14 +244,12 @@ fn node_without_manifest(
         memory_bytes: 64 << 20,
         deadline_ticks: None,
     };
-    let services = HostServices::new(logs);
-    let read_licence = services.read_licence();
+    let link = services.link();
     let plugin = runtime
         .instantiate(&module, limits, services)
         .map_err(|error| node_error(&error))?;
-    Ok(Box::new(
-        PluginNode::new(plugin, settings, fuel)?.with_read_licence(read_licence),
-    ))
+    let node = PluginNode::new(plugin, role, settings, fuel, link.clone())?;
+    Ok((Box::new(node), link))
 }
 
 fn node_error(error: &PluginError) -> NodeError {

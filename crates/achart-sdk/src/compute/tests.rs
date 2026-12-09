@@ -1,5 +1,7 @@
+use achart_abi::manifest::Orders;
 use achart_abi::{
-    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_update,
+    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_outputs_for,
+    encode_update,
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -9,7 +11,8 @@ use achart_core::{
 use super::ComputePlugin;
 
 /// A node with two inputs that reports what it was given: the row count of each input, the
-/// time, whether it starts over, and one number drawn from its generator.
+/// time, whether it starts over, and one number drawn from its generator. Its output schemas,
+/// given its inputs', are those inputs' in reverse order, which only `outputs_for` can say.
 #[derive(Debug)]
 struct Probe;
 
@@ -20,6 +23,10 @@ impl Node for Probe {
 
     fn outputs(&self) -> Vec<Schema> {
         vec![report(&[]).schema()]
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        inputs.iter().rev().cloned().collect()
     }
 
     fn update(
@@ -42,6 +49,7 @@ fn schema(column: &str) -> Schema {
     Schema {
         columns: vec![ColumnSpec::new(column, ColumnType::F64)],
         key: None,
+        tags: Vec::new(),
     }
 }
 
@@ -72,7 +80,7 @@ fn make(settings: &Settings) -> Result<Probe, String> {
 
 /// An Init request with `settings`.
 fn init(settings: &Settings) -> Vec<u8> {
-    encode_init(&settings.encode().unwrap()).unwrap()
+    encode_init(&settings.encode().unwrap(), None).unwrap()
 }
 
 fn answer(plugin: &mut ComputePlugin, request: &[u8]) -> Response {
@@ -113,6 +121,7 @@ fn init_refuses_what_make_refuses_and_other_abi_versions() {
     let other_version = Request::Init {
         abi_version: ABI_VERSION + 1,
         settings: Settings::new().encode().unwrap(),
+        orders: None,
     };
     let cases = [
         (
@@ -127,7 +136,7 @@ fn init_refuses_what_make_refuses_and_other_abi_versions() {
         ),
         (
             "settings that don't decode",
-            encode_init(b"").unwrap(),
+            encode_init(b"", None).unwrap(),
             "couldn't decode the settings: expected settings: a map at byte 0".into(),
         ),
         (
@@ -219,6 +228,25 @@ fn updates_fail_without_init_a_first_reset_or_the_right_inputs() {
 }
 
 #[test]
+fn outputs_for_answers_with_the_nodes_outputs_for() {
+    let mut plugin = initialized();
+    let inputs = [schema("a"), schema("b")];
+    assert_eq!(
+        answer(&mut plugin, &encode_outputs_for(&inputs).unwrap()),
+        Response::Outputs(vec![schema("b"), schema("a")])
+    );
+}
+
+#[test]
+fn outputs_for_fails_before_init() {
+    let mut plugin = ComputePlugin::new(make);
+    assert_eq!(
+        answer(&mut plugin, &encode_outputs_for(&[]).unwrap()),
+        error("OutputsFor came before Init")
+    );
+}
+
+#[test]
 fn debug_output_shows_the_node_and_inputs() {
     assert_eq!(
         format!("{:?}", initialized()),
@@ -295,4 +323,44 @@ fn a_result_no_call_waits_for_is_refused() {
         error("no host call is waiting for result 4"),
         "no call is pending, so no result is expected"
     );
+}
+
+/// Builds a [`Probe`] only for a plugin granted live orders.
+fn live_only(_: &Settings) -> Result<Probe, String> {
+    match crate::host::orders() {
+        Some(Orders::Live) => Ok(Probe),
+        granted => Err(format!("granted {granted:?}")),
+    }
+}
+
+#[test]
+fn the_node_can_read_its_granted_orders_when_it_is_built() {
+    let settings = Settings::new().encode().unwrap();
+    let cases = [
+        (None, error("granted None")),
+        (Some(Orders::Paper), error("granted Some(Paper)")),
+        (
+            Some(Orders::Live),
+            Response::Ports {
+                inputs: vec![schema("x"), schema("y")],
+                outputs: vec![report(&[]).schema()],
+            },
+        ),
+    ];
+    for (orders, expected) in cases {
+        let mut plugin = ComputePlugin::new(live_only);
+        let request = encode_init(&settings, orders).unwrap();
+        assert_eq!(answer(&mut plugin, &request), expected, "{orders:?}");
+    }
+}
+
+#[test]
+fn an_init_for_another_abi_version_grants_nothing() {
+    let refused = Request::Init {
+        abi_version: ABI_VERSION + 1,
+        settings: Settings::new().encode().unwrap(),
+        orders: Some(Orders::Live),
+    };
+    answer(&mut ComputePlugin::new(make), &refused.encode().unwrap());
+    assert_eq!(crate::host::orders(), None);
 }

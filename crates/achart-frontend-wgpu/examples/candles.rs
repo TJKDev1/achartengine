@@ -2,18 +2,23 @@
 //!
 //! Run it with `cargo run -p achart-frontend-wgpu --example candles`. The graph runs once at the
 //! start. Each frame builds the draw list for the window's size and hands it to the renderer.
+//! Moving the pointer over a bar hit-tests it and shows its close in the window's title.
 
 use std::error::Error;
 use std::sync::Arc;
 
 use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
-use achart_draw::{Color, Command, Point, Stroke};
-use achart_frontend_wgpu::WindowRenderer;
+use achart_draw::input::{Input, PointerAction, PointerEvent};
+use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_frontend_wgpu::{InputTranslator, WindowRenderer};
 use achart_indicators::Sma;
-use achart_series::{CandleStyle, candles, line};
+use achart_market_series::{CandleStyle, candles};
+use achart_series::line;
 use achart_sources::RandomWalk;
-use achart_view::{LinearScale, Span, Viewport};
+use achart_view::{
+    HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, hit_test,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -44,6 +49,10 @@ const MARGIN: f64 = 24.0;
 /// The title above the chart, in pixels per em.
 const TITLE_SIZE: f32 = 14.0;
 const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
+/// The window's title when the pointer isn't over a bar.
+const TITLE: &str = "AChartEngine candles";
+/// How many pixels from a bar the pointer may be and still pick it.
+const HIT_TOLERANCE: f64 = 3.0;
 
 type Failure = Box<dyn Error>;
 
@@ -88,18 +97,61 @@ impl Chart {
         })
     }
 
-    /// The draw list for a window of `size`: a viewport that shows every bar, with the prices
-    /// fitted from top to bottom. A window too small for the margins gets an empty list.
+    /// The draw list for a window of `size`. A window too small for the margins gets an empty
+    /// list.
     fn draw_list(&self, size: PhysicalSize<u32>) -> Result<Vec<Command>, Failure> {
+        let Some((x, y)) = self.scales(size)? else {
+            return Ok(Vec::new());
+        };
+        let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
+        commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
+        commands.push(self.title()?);
+        Ok(commands)
+    }
+
+    /// The close of the bar whose range from low to high is within [`HIT_TOLERANCE`] pixels of
+    /// `point`, in a window of `size`.
+    fn close_at(&self, size: PhysicalSize<u32>, point: Point) -> Result<Option<f64>, Failure> {
+        let Some((x, y)) = self.scales(size)? else {
+            return Ok(None);
+        };
+        let (times, highs, lows) = (self.times()?, self.column("high")?, self.column("low")?);
+        // Bars are a minute apart, so each gets a minute's width.
+        let half_bar = (x.pixel_of(Timestamp(MINUTE)) - x.pixel_of(Timestamp(0))) / 2.0;
+        let shapes: Vec<HitShape> = times
+            .iter()
+            .zip(highs.iter().zip(lows))
+            .enumerate()
+            .map(|(row, (&time, (&high, &low)))| HitShape {
+                target: Target::Series {
+                    series: SeriesId(0),
+                    row,
+                },
+                shape: Shape::Rect(pixel_rect(
+                    x.pixel_of(time) - half_bar,
+                    y.pixel_of(high),
+                    2.0 * half_bar,
+                    y.pixel_of(low) - y.pixel_of(high),
+                )),
+            })
+            .collect();
+        let row = match hit_test(&shapes, point, HIT_TOLERANCE).map(|hit| hit.target) {
+            Some(Target::Series { row, .. }) => row,
+            Some(Target::Drawing(_) | Target::Handle { .. }) | None => return Ok(None),
+        };
+        Ok(self.column("close")?.get(row).copied())
+    }
+
+    /// The scales for a window of `size`: a viewport that shows every bar, with the prices
+    /// fitted from top to bottom. `None` when the window is too small for the margins.
+    fn scales(&self, size: PhysicalSize<u32>) -> Result<Option<(TimeScale, LinearScale)>, Failure> {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let Some(ColumnValues::Timestamp(times)) = self.bars.key().map(|key| &key.values) else {
-            return Err("the bars aren't keyed by time".into());
-        };
+        let times = self.times()?;
         let (Some(first), Some(last)) = (times.first(), times.last()) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         // Half a bar of room at each end, so the outer candles aren't cut in half.
         let viewport = Viewport::new(
@@ -111,10 +163,15 @@ impl Chart {
             .y_span(times, &[self.column("high")?, self.column("low")?])
             .ok_or("no prices in view")?;
         let y = LinearScale::new(prices, Span::new(height - MARGIN, MARGIN))?;
-        let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
-        commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
-        commands.push(self.title()?);
-        Ok(commands)
+        Ok(Some((x, y)))
+    }
+
+    /// The bars' times.
+    fn times(&self) -> Result<&[Timestamp], Failure> {
+        let Some(ColumnValues::Timestamp(times)) = self.bars.key().map(|key| &key.values) else {
+            return Err("the bars aren't keyed by time".into());
+        };
+        Ok(times)
     }
 
     /// The name of the chart and the last close, in the top margin above the first bar.
@@ -138,10 +195,25 @@ impl Chart {
     }
 }
 
+/// A rectangle from `f64` pixels, which draw commands hold as `f32`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn pixel_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect {
+        x: x as f32,
+        y: y as f32,
+        width: width as f32,
+        height: height as f32,
+    }
+}
+
 /// A window and the renderer drawing into it.
 struct Shown {
     window: Arc<Window>,
     renderer: WindowRenderer,
+    input: InputTranslator,
 }
 
 struct App {
@@ -155,11 +227,15 @@ struct App {
 
 impl App {
     fn open_window(event_loop: &ActiveEventLoop) -> Result<Shown, Failure> {
-        let attributes = Window::default_attributes().with_title("AChartEngine candles");
+        let attributes = Window::default_attributes().with_title(TITLE);
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
         let renderer = WindowRenderer::new(Arc::clone(&window), size.width, size.height)?;
-        Ok(Shown { window, renderer })
+        Ok(Shown {
+            window,
+            renderer,
+            input: InputTranslator::new(),
+        })
     }
 
     fn redraw(&mut self) -> Result<(), Failure> {
@@ -167,6 +243,24 @@ impl App {
             let commands = self.chart.draw_list(shown.window.inner_size())?;
             shown.renderer.draw(BACKGROUND, &commands)?;
         }
+        Ok(())
+    }
+
+    /// Shows the close of the bar under the pointer in the window's title, or the plain title
+    /// once the pointer has left the window (`point` is `None`).
+    fn pointer_moved(&mut self, point: Option<Point>) -> Result<(), Failure> {
+        let Some(shown) = &self.shown else {
+            return Ok(());
+        };
+        let close = match point {
+            Some(point) => self.chart.close_at(shown.window.inner_size(), point)?,
+            None => None,
+        };
+        let title = match close {
+            Some(close) => format!("{TITLE}: close {close:.2}"),
+            None => TITLE.to_owned(),
+        };
+        shown.window.set_title(&title);
         Ok(())
     }
 
@@ -189,9 +283,30 @@ impl ApplicationHandler for App {
 
     #[expect(
         clippy::wildcard_enum_match_arm,
-        reason = "the example handles three of winit's events and ignores the rest"
+        reason = "the example handles three of winit's window events and ignores the rest; input goes through the translator"
     )]
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let input = self
+            .shown
+            .as_mut()
+            .and_then(|shown| shown.input.translate(&event));
+        let pointer = match input {
+            Some(Input::Pointer(PointerEvent {
+                action: PointerAction::Moved,
+                point,
+                ..
+            })) => Some(Some(point)),
+            Some(Input::Pointer(PointerEvent {
+                action: PointerAction::Left,
+                ..
+            })) => Some(None),
+            _ => None,
+        };
+        if let Some(point) = pointer
+            && let Err(failure) = self.pointer_moved(point)
+        {
+            self.fail(event_loop, failure);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {

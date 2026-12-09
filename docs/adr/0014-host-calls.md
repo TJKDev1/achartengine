@@ -84,8 +84,9 @@ Host calls number their tags apart from requests and responses, and so do the an
   arrives in a later Update's `results`. No call does this yet, so the host sends no results
   and the SDK refuses an Update that carries one.
 
-How the SDK routes a result to the plugin's handler by its token is left to #127, where the first
-I/O call arrives. The plan: each I/O function returns a typed token, such as
+How the SDK routes a result to the plugin by its token was left to #127, where the first I/O call
+arrived, and [ADR 0021](0021-storage-host-calls.md) settled it with a token the node polls. The
+plan here had been a handler: each I/O function returns a typed token, such as
 `Token<StorageValue>`, wrapping the id, and the plugin's node gets each result with its token in
 a handler the SDK calls before `update`. There's no async and no executor in the plugin. Writing
 that before a call exists would mean guessing its value types.
@@ -107,10 +108,8 @@ new call must say so in its manifest or ABI version.
 
 ## Open questions
 
-- **Typed errors.** Should the Error answer and a failed result carry a kind, such as denied or
-  too large, beside the message? Options: a string only (today); `[2, kind, message]` with a
-  fixed list of kinds; or kinds per call. Proposed: a fixed list, decided in #127 with the
-  permission checks, since "denied" is the kind a plugin would act on.
+- ~~**Typed errors.**~~ **Resolved** ([ADR 0020](0020-grants-and-typed-refusals.md)): the
+  Error answer and a failed result carry a kind from a fixed list beside the message.
 - **Logs in native tests.** `log` does nothing natively, so a plugin's native tests can't check
   what it logs. Options: leave it; print to stderr under `std`; or let `ComputePlugin` collect
   the lines. Proposed: let `ComputePlugin` collect them, once a plugin's tests need it.

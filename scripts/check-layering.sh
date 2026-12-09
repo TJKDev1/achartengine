@@ -13,24 +13,38 @@ set -euo pipefail
 # crate -> space-separated workspace crates it may depend on.
 declare -A allowed=(
   [achart-core]=""
-  # The view: scales now, and the viewport, layout and hit-testing later (ADR 0013).
+  # The view: scales, the viewport, layout and hit-testing (ADR 0013); hit shapes use draw points.
   [achart-view]="achart-core achart-draw"
   [achart-abi]="achart-core"
   [achart-host]="achart-core achart-abi"
   [achart-host-wasmtime]="achart-host achart-core"
-  [achart-sources]="achart-core"
-  [achart-indicators]="achart-core"
-  [achart-transforms]="achart-core"
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
+  # workspace.json: the saved graph from core, settings from the ABI, viewport and panes from
+  # the view (ADR 0035).
+  [achart-workspace]="achart-core achart-abi achart-view"
   # The plugin side of the ABI: plugins link it instead of the host.
   [achart-sdk]="achart-core achart-abi"
+  # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
+  # as dev-dependencies; the test plugins below may build them as plugins.
+  [achart-sources]="achart-core"
+  [achart-indicators]="achart-core"
+  [achart-transforms]="achart-core"
+  # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
+  [achart-trading]="achart-core"
+  [achart-market-series]="achart-core achart-draw achart-view achart-series"
   # First-party plugins: a native crate's node, built as a plugin with the SDK.
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
-  # Test fixtures: achart-sources' random walk as a plugin, built with the SDK, and one that
-  # logs as it walks.
+  [achart-plugin-alert]="achart-sdk"
+  # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
+  # as it walks, one that counts in its store, one that fetches a URL, one that holds a
+  # WebSocket open, and achart-transforms' bar replay, which passes its input's columns on.
+  [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
+  [achart-test-plugin-counter]="achart-sdk"
+  [achart-test-plugin-fetcher]="achart-sdk"
+  [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
 )
@@ -46,12 +60,19 @@ declare -A forbidden=(
   [achart-sources]="$engine_forbidden"
   [achart-indicators]="$engine_forbidden"
   [achart-transforms]="$engine_forbidden"
+  [achart-trading]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
+  [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-market-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
+  [achart-test-plugin-bar-replay]="$engine_forbidden"
+  [achart-test-plugin-counter]="$engine_forbidden"
+  [achart-test-plugin-fetcher]="$engine_forbidden"
+  [achart-test-plugin-listener]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin

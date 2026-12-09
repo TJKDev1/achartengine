@@ -1,0 +1,401 @@
+use core::marker::PhantomData;
+
+use achart_abi::{CallResult, CallValue};
+
+use super::{
+    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, net,
+    results, storage,
+};
+
+/// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
+/// its own thread, so each has its own results.
+fn token<T>(id: u64) -> Token<T> {
+    results::wait_for(id, results::Kind::Once);
+    Token {
+        id,
+        value: PhantomData,
+    }
+}
+
+fn ok<T: CallValue>(id: u64, value: &T) -> CallResult {
+    CallResult {
+        id,
+        outcome: Ok(value.encode().unwrap()),
+    }
+}
+
+fn failed(message: &str) -> HostError {
+    HostError {
+        kind: ErrorKind::Failed,
+        message: message.into(),
+    }
+}
+
+#[test]
+fn a_token_takes_its_result_once_it_arrives_and_only_once() {
+    let mut get = token::<Option<Vec<u8>>>(3);
+    let mut keys = token::<Vec<String>>(4);
+    assert_eq!(get.take(), None, "nothing arrived yet");
+    let arrived = [
+        ok(4, &vec![String::from("a")]),
+        CallResult {
+            id: 3,
+            outcome: Err(failed("the disk is full")),
+        },
+    ];
+    assert_eq!(results::arrive(arrived.to_vec()), Ok(()));
+    assert_eq!(
+        get.take(),
+        Some(Err(failed("the disk is full"))),
+        "a failed call"
+    );
+    assert_eq!(get.take(), None, "taken already");
+    assert_eq!(keys.take(), Some(Ok(vec![String::from("a")])), "the value");
+}
+
+#[test]
+fn a_value_that_doesnt_decode_is_malformed() {
+    let mut get = token::<Option<Vec<u8>>>(0);
+    results::arrive(vec![ok(0, &vec![String::from("a")])]).unwrap();
+    assert_eq!(
+        get.take(),
+        Some(Err(HostError {
+            kind: ErrorKind::Malformed,
+            message: "couldn't decode the call's value: \
+                      expected a stored value: a bin or nil at byte 0"
+                .into(),
+        }))
+    );
+}
+
+#[test]
+fn a_result_for_no_waiting_call_is_refused() {
+    assert_eq!(
+        results::arrive(vec![ok(4, &())]),
+        Err("no host call is waiting for result 4".into()),
+        "never pending"
+    );
+    let _token = token::<()>(5);
+    results::arrive(vec![ok(5, &())]).unwrap();
+    assert_eq!(
+        results::arrive(vec![ok(5, &())]),
+        Err("result 5 came twice".into()),
+        "arrived already"
+    );
+}
+
+#[test]
+fn a_dropped_token_throws_its_result_away() {
+    // Natively the host can't be told to forget the call, so its result still comes.
+    drop(token::<()>(1));
+    assert_eq!(
+        results::arrive(vec![ok(1, &())]),
+        Ok(()),
+        "the result of a dropped token is expected"
+    );
+    assert_eq!(results::take(1), None, "and thrown away");
+    assert_eq!(
+        results::arrive(vec![ok(1, &())]),
+        Err("no host call is waiting for result 1".into()),
+        "once"
+    );
+    let dropped_late = token::<()>(2);
+    results::arrive(vec![ok(2, &())]).unwrap();
+    drop(dropped_late);
+    assert_eq!(
+        results::take(2),
+        None,
+        "an arrived result goes with its token"
+    );
+}
+
+#[test]
+fn natively_storage_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(storage::get("a").unwrap_err(), no_host);
+    assert_eq!(storage::set("a", &[1]).unwrap_err(), no_host);
+    assert_eq!(storage::delete("a").unwrap_err(), no_host);
+    assert_eq!(storage::keys().unwrap_err(), no_host);
+}
+
+#[test]
+fn natively_net_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(net::get("https://example.com/").unwrap_err(), no_host);
+    assert_eq!(
+        net::request(
+            HttpMethod::Post,
+            "https://example.com/",
+            &[("a", "b")],
+            b"x"
+        )
+        .unwrap_err(),
+        no_host
+    );
+}
+
+/// A connection for connect call `id`, as `connect` makes when the host answers Pending.
+fn connection(id: u64) -> net::Connection {
+    results::wait_for(id, results::Kind::Stream);
+    net::Connection::waiting_for(id)
+}
+
+fn text(id: u64, text: &str) -> CallResult {
+    ok(id, &SocketEvent::Text(text.into()))
+}
+
+fn closed(id: u64) -> CallResult {
+    ok(
+        id,
+        &SocketEvent::Closed {
+            code: 1000,
+            reason: String::new(),
+        },
+    )
+}
+
+#[test]
+fn a_connection_reads_its_events_in_order_until_the_last() {
+    let mut feed = connection(0);
+    assert_eq!(feed.next_event(), None, "nothing arrived yet");
+    let opened = SocketEvent::Opened {
+        protocol: String::from("v1"),
+    };
+    results::arrive(vec![ok(0, &opened), text(0, "a")]).unwrap();
+    results::arrive(vec![text(0, "b"), closed(0)]).unwrap();
+    assert_eq!(feed.next_event(), Some(Ok(opened)));
+    assert_eq!(feed.next_event(), Some(Ok(SocketEvent::Text("a".into()))));
+    assert_eq!(feed.next_event(), Some(Ok(SocketEvent::Text("b".into()))));
+    assert!(!feed.has_ended());
+    assert!(matches!(
+        feed.next_event(),
+        Some(Ok(SocketEvent::Closed { .. }))
+    ));
+    assert!(feed.has_ended());
+    assert_eq!(feed.next_event(), None, "nothing after the last");
+}
+
+#[test]
+fn a_failure_ends_a_connection() {
+    let mut feed = connection(1);
+    results::arrive(vec![CallResult {
+        id: 1,
+        outcome: Err(failed("refused")),
+    }])
+    .unwrap();
+    assert_eq!(feed.next_event(), Some(Err(failed("refused"))));
+    assert!(feed.has_ended());
+}
+
+#[test]
+fn an_event_that_doesnt_decode_is_malformed_and_ends_the_connection() {
+    let mut feed = connection(2);
+    results::arrive(vec![ok(2, &())]).unwrap();
+    assert_eq!(
+        feed.next_event()
+            .map(|event| event.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed))
+    );
+    assert!(feed.has_ended());
+}
+
+#[test]
+fn a_result_after_a_connections_last_is_refused() {
+    let _feed = connection(3);
+    results::arrive(vec![closed(3)]).unwrap();
+    assert_eq!(
+        results::arrive(vec![text(3, "late")]),
+        Err("no host call is waiting for result 3".into())
+    );
+}
+
+#[test]
+fn a_dropped_connection_throws_its_events_away_until_the_last() {
+    // Natively the host can't be told to forget the call, so its events still come.
+    drop(connection(4));
+    results::arrive(vec![text(4, "a"), text(4, "b")]).unwrap();
+    assert_eq!(results::take_event(4), None, "thrown away as they arrive");
+    results::arrive(vec![closed(4)]).unwrap();
+    assert_eq!(
+        results::arrive(vec![text(4, "c")]),
+        Err("no host call is waiting for result 4".into()),
+        "nothing is expected after the last"
+    );
+    let mut ended = connection(5);
+    results::arrive(vec![closed(5)]).unwrap();
+    assert!(ended.next_event().is_some());
+    drop(ended);
+    assert_eq!(
+        results::arrive(vec![text(5, "late")]),
+        Err("no host call is waiting for result 5".into()),
+        "a connection that had ended isn't thrown away"
+    );
+}
+
+#[test]
+fn natively_connections_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(
+        net::connect("wss://example.com/", &["v1"]).unwrap_err(),
+        no_host
+    );
+    let feed = connection(6);
+    assert_eq!(feed.send_text("a"), Err(no_host.clone()));
+    assert_eq!(feed.send_binary(&[1]), Err(no_host));
+}
+
+#[test]
+fn a_connection_shows_its_call() {
+    let feed = connection(7);
+    assert_eq!(format!("{feed:?}"), "Connection { id: 7, ended: false }");
+}
+
+/// An event stream for event stream call `id`, as `event_stream` makes when the host answers
+/// Pending.
+fn event_stream(id: u64) -> net::EventStream {
+    results::wait_for(id, results::Kind::Stream);
+    net::EventStream::waiting_for(id)
+}
+
+#[test]
+fn an_event_stream_reads_its_events_until_the_last() {
+    let mut feed = event_stream(10);
+    assert_eq!(feed.next_event(), None, "nothing arrived yet");
+    let quote = SocketEvent::ServerEvent {
+        event: "quote".into(),
+        data: "1".into(),
+        id: "7".into(),
+    };
+    results::arrive(vec![ok(10, &quote), closed(10)]).unwrap();
+    assert_eq!(feed.next_event(), Some(Ok(quote)));
+    assert!(!feed.has_ended());
+    assert!(matches!(
+        feed.next_event(),
+        Some(Ok(SocketEvent::Closed { .. }))
+    ));
+    assert!(feed.has_ended());
+    assert_eq!(feed.next_event(), None, "nothing after the last");
+}
+
+#[test]
+fn a_dropped_event_stream_throws_its_events_away() {
+    drop(event_stream(11));
+    results::arrive(vec![text(11, "a")]).unwrap();
+    assert_eq!(results::take_event(11), None, "thrown away as it arrives");
+}
+
+#[test]
+fn natively_event_streams_fail() {
+    assert_eq!(
+        net::event_stream("https://example.com/", &[("a", "b")]).unwrap_err(),
+        failed("there's no host when a plugin runs natively")
+    );
+}
+
+#[test]
+fn natively_calls_with_secrets_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    let secrets = [SecretUse::Insert {
+        secret: "api-key",
+        place: SecretPlace::Header("x-api-key"),
+    }];
+    let url = "https://example.com/";
+    assert_eq!(
+        net::request_with_secrets(HttpMethod::Get, url, &[], &[], &secrets).unwrap_err(),
+        no_host
+    );
+    assert_eq!(
+        net::event_stream_with_secrets(url, &[], &secrets).unwrap_err(),
+        no_host
+    );
+    assert_eq!(
+        net::connect_with_secrets("wss://example.com/", &[], &secrets).unwrap_err(),
+        no_host
+    );
+    let feed = connection(7);
+    assert_eq!(
+        feed.send_text_with_secrets("$K", &secrets),
+        Err(no_host.clone())
+    );
+    assert_eq!(feed.send_binary_with_secrets(b"$K", &secrets), Err(no_host));
+}
+
+#[test]
+fn an_event_stream_shows_its_call() {
+    let feed = event_stream(12);
+    assert_eq!(format!("{feed:?}"), "EventStream { id: 12, ended: false }");
+}
+
+#[test]
+fn a_token_shows_its_call() {
+    let get = token::<()>(9);
+    assert_eq!(format!("{get:?}"), "Token { id: 9, .. }");
+}
+
+/// A subscription for subscribe call `id`, as `subscribe` makes when the host answers Pending.
+fn subscription(id: u64) -> bus::Subscription {
+    results::wait_for(id, results::Kind::Subscription);
+    bus::Subscription::waiting_for(id)
+}
+
+#[test]
+fn a_subscription_reads_its_messages_until_a_failure() {
+    let mut alerts = subscription(20);
+    assert_eq!(alerts.next_message(), None, "nothing arrived yet");
+    // A message that happens to read as a Closed event doesn't end a subscription.
+    let looks_closed = closed(20).outcome.unwrap();
+    results::arrive(vec![ok(20, &vec![1_u8]), ok(20, &looks_closed)]).unwrap();
+    assert_eq!(alerts.next_message(), Some(Ok(vec![1])));
+    assert_eq!(alerts.next_message(), Some(Ok(looks_closed)));
+    assert!(!alerts.has_ended());
+    results::arrive(vec![CallResult {
+        id: 20,
+        outcome: Err(failed("fell behind")),
+    }])
+    .unwrap();
+    assert_eq!(alerts.next_message(), Some(Err(failed("fell behind"))));
+    assert!(alerts.has_ended());
+    assert_eq!(alerts.next_message(), None, "nothing after the failure");
+    assert_eq!(
+        results::arrive(vec![ok(20, &vec![2_u8])]),
+        Err("no host call is waiting for result 20".into())
+    );
+}
+
+#[test]
+fn a_message_that_doesnt_decode_is_malformed_and_ends_the_subscription() {
+    let mut alerts = subscription(21);
+    results::arrive(vec![ok(21, &())]).unwrap();
+    assert_eq!(
+        alerts
+            .next_message()
+            .map(|message| message.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed))
+    );
+    assert!(alerts.has_ended());
+    // Natively the host can't be told to forget the call, so its later messages are thrown
+    // away as they arrive instead of piling up.
+    results::arrive(vec![ok(21, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(21), None);
+}
+
+#[test]
+fn a_dropped_subscription_throws_its_messages_away() {
+    // Natively the host can't be told to forget the call, so its messages still come.
+    drop(subscription(22));
+    results::arrive(vec![ok(22, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(22), None, "thrown away as they arrive");
+    results::arrive(vec![ok(22, &vec![2_u8])]).unwrap();
+}
+
+#[test]
+fn natively_bus_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(bus::publish("alert", &[]), Err(no_host.clone()));
+    let alert = bus::Alert {
+        time: achart_core::Timestamp(0),
+        text: String::new(),
+    };
+    assert_eq!(bus::publish_alert(&alert), Err(no_host.clone()));
+    assert_eq!(bus::subscribe("alert").unwrap_err(), no_host);
+}

@@ -1,20 +1,39 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
-use achart_abi::{HostRequest, HostResponse, LogLevel};
-use achart_core::Licence;
-use alloc::collections::VecDeque;
+use achart_abi::manifest::{Permission, valid_id};
+use achart_abi::{
+    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, SocketMessage,
+};
+use achart_core::{Licence, LicenceRule};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
+use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
+use core::fmt;
 
+use crate::bus::UNKNOWN_LICENCE;
+use crate::event_stream::{check_event_stream, refuse_accept};
+use crate::link::{Inbox, StreamState};
 use crate::memory::check_inside_memory;
-use crate::{HostCall, Plugin, PluginError, Region, copy_in, copy_out};
+use crate::net::check_request;
+use crate::secrets::{Keyring, Target};
+use crate::socket::check_connect;
+use crate::{
+    Bus, Completion, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE, MAX_STORAGE_KEY_BYTES,
+    NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend, SentMessage, ServerEvents,
+    SocketEvents, SocketId, SocketRequest, StorageBackend, StorageCall, copy_in, copy_out,
+};
 
-/// The largest host call the host reads, in bytes. A log line is the only call, and a
-/// longer one would only fill the host's memory.
+/// The largest host call the host reads, in bytes. A longer one would only fill the host's
+/// memory.
 pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
+
+/// How many subscriptions one node may hold. A sink or panel usually needs one or two, and each
+/// one is checked against every message on the bus.
+pub const MAX_SUBSCRIPTIONS_PER_NODE: usize = 16;
 
 /// How many lines a [`Logs`] keeps. A plugin that logs more loses its oldest lines.
 pub const MAX_LOG_LINES: usize = 1000;
@@ -28,32 +47,261 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// Answers a plugin's host calls. Give each plugin instance its own, which makes it one per
 /// node, since a [`PluginNode`](crate::PluginNode) runs one instance.
 ///
-/// A host call is untrusted input: one the host can't read or decode, or doesn't know, gets
-/// [`HostResponse::Error`], and the plugin decides what to do about it. Only a failure to place
-/// the answer in plugin memory, or a trap or limit while the host calls the plugin's `alloc` or
-/// `free`, stops the plugin's call.
+/// A host call is untrusted input: one the host can't read or decode, or doesn't know, or that
+/// needs a permission outside the plugin's [`Grants`], gets [`HostResponse::Error`] with the
+/// [`ErrorKind`] that says why, and the plugin decides what to do about it. Only a failure to
+/// place the answer in plugin memory, or a trap or limit while the host calls the plugin's
+/// `alloc` or `free`, stops the plugin's call.
+///
+/// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
+/// these services number from 0, and its result reaches the node through the [`NodeLink`],
+/// unless the plugin forgets the call first.
+///
+/// # HTTP requests
+///
+/// The services refuse an HTTP request ([`HostRequest::Http`]) before it reaches the
+/// [`NetBackend`] if:
+///
+/// - the plugin's `net` grant doesn't name the URL's host, as `api.example.com` for the
+///   scheme's default port or `api.example.com:8443` for another (Denied). Names are compared
+///   in lower case, so a manifest should list them so.
+/// - the URL is `http`, to anywhere but `localhost`, `127.0.0.1` or `[::1]` (Denied).
+/// - the URL isn't `https://` or `http://`, a host and an optional port, path and query, in
+///   the characters RFC 3986 allows. It may not hold a user name, a fragment (`#`), a `%` that
+///   doesn't start an escape, or a host other than letters, digits, `-` and `.` or an IPv6
+///   address in brackets (Malformed). URL parsers read such URLs in different ways, which
+///   would let a backend reach a host the check didn't see.
+/// - a header's name isn't an HTTP token, its value holds a control character other than tab,
+///   or it's one the backend sets itself, such as `host` ([`RESERVED_HEADERS`]) (Malformed).
+/// - a `GET` or `HEAD` has a body (Malformed).
+/// - the node has read rows whose licence forbids redistributing them, or the services can't
+///   tell what it has read because the call came outside Init and Update (Denied). Any part of
+///   a request, the URL included, can carry the rows out of the app (ADR 0016, ADR 0022).
+///
+/// # WebSocket connections
+///
+/// The services refuse a connect ([`HostRequest::Connect`]) for the same reasons as an HTTP
+/// request, with `wss` in place of `https` and `ws` in place of `http`, and if a subprotocol
+/// isn't an HTTP token or is offered twice (Malformed). They refuse a send
+/// ([`HostRequest::Send`]) if:
+///
+/// - no connection with the id is open: the plugin never opened it, closed it, or has read
+///   its end (Malformed).
+/// - the id is an event stream's, which takes no messages (Malformed).
+/// - the node's read licence forbids redistribution, as for a request (Denied).
+/// - the node hasn't taken the connection's Opened event in an update yet (Malformed). Sends
+///   follow what the node has seen, so they don't depend on when the backend reported.
+/// - its stream has ended, which can happen before the plugin reads the end (Failed).
+///
+/// # Event streams
+///
+/// The services refuse an event stream ([`HostRequest::EventStream`]) for the same reasons as a
+/// `GET` request, and if it sets the `accept` header, which the backend sets to
+/// `text/event-stream` (Malformed). See ADR 0025.
+///
+/// A node may hold [`MAX_SOCKETS_PER_NODE`] connections and event streams open, counted
+/// together, and a connect or event stream past that is refused (Too large).
+///
+/// Forgetting a connect or event stream call closes its connection, and the services close
+/// each one still open when they're dropped, so a node that's removed or restarted leaves none
+/// open (ADR 0024). The app must not hold the [`NetBackend`] while it removes nodes: a close that
+/// finds it borrowed reaches the backend only when it next reports on that socket.
+///
+/// # Secrets
+///
+/// Each of those calls carries a list of [`SecretUse`]s, which put the user's tokens and
+/// signatures from the [`SecretBackend`] into it (ADR 0026). A request takes them in a header,
+/// a query parameter or its body, an event stream in a header or a query parameter, a connect in
+/// a query parameter, and a send in its message. After the call's own checks, the services
+/// refuse it if:
+///
+/// - the plugin's `secrets` grant doesn't name a secret it uses (Denied).
+/// - a secret's hosts don't include the call's host, named as a `net` grant names it. A send
+///   goes to its connection's host (Denied).
+/// - a use inserts a signing key, puts one in a message, or signs with a token (Denied).
+/// - a use's place is one the call doesn't have, a header's name fails the checks above, a
+///   query parameter's name isn't letters, digits, `-`, `.`, `_` and `~`, or a marker is empty,
+///   doesn't occur in the body or message exactly once, or overlaps another (Malformed).
+/// - the app gives plugins no secrets or has none by a name, a key in base64 doesn't decode, or
+///   a header's value would hold a control character (Failed).
+///
+/// A header a use sets must not be set already, by the plugin or another use (Malformed). A
+/// token replaces its marker as it is, without escaping, so a plugin puts it where any
+/// characters may go, such as a JSON string of a token the user entered for that API. The
+/// services replace each value they put into a call with `<secret>` in the call's failures,
+/// since a backend's error may quote the URL or the message.
+///
+/// # The bus
+///
+/// A publish ([`HostRequest::Publish`]) or subscribe ([`HostRequest::Subscribe`]) is refused as
+/// Malformed if its topic isn't 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, Denied if the
+/// plugin's `bus` grant doesn't name the topic for that call, Failed if the app gave plugins no
+/// [`Bus`], and Too large if the bus is full or the node already holds
+/// [`MAX_SUBSCRIPTIONS_PER_NODE`] subscriptions. Forgetting a subscribe call ends its
+/// subscription.
+///
+/// A message carries the licence of what the node had read when it published, and the licence
+/// of each message the node receives joins its read record, so the checks above refuse the
+/// node's network calls while a message it got forbids redistribution (ADR 0029).
+///
+/// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
+///
+/// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
 #[derive(Debug)]
 pub struct HostServices {
     logs: Logs,
-    read_licence: ReadLicence,
+    grants: Grants,
+    link: NodeLink,
+    storage: Option<Backend<dyn StorageBackend>>,
+    net: Option<Backend<dyn NetBackend>>,
+    secrets: Option<Secrets>,
+    bus: Option<Bus>,
+    /// The ids of the plugin's subscribe calls whose subscription hasn't ended, or whose last
+    /// result the node hasn't taken.
+    subscriptions: BTreeSet<u64>,
+    /// The connections and event streams the plugin opened and hasn't closed, by the id of
+    /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
+    /// One whose stream has ended stays until the node has taken its last events, so a send
+    /// before then is refused as Failed, and after it as Malformed.
+    sockets: BTreeMap<u64, Opened>,
+    /// The id of the next pending call.
+    next_id: u64,
+}
+
+/// A connection or event stream the plugin opened.
+#[derive(Clone, Debug)]
+struct Opened {
+    /// The number the backend gave it.
+    socket: SocketId,
+    kind: SocketKind,
+    /// The host it reached, as a `net` grant names it, which a send's secrets must be set for.
+    host: String,
+}
+
+/// What a plugin opened, which decides whether it takes sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SocketKind {
+    /// A WebSocket connection, which takes sends.
+    WebSocket,
+    /// A stream of server-sent events, which takes none.
+    EventStream,
+}
+
+/// A call with the user's secrets in it, and the values the host put there, which it hides in
+/// the call's failures.
+struct Placed<T> {
+    call: T,
+    hidden: Vec<String>,
+}
+
+/// The app's secret backend, wrapped so that `HostServices` can derive `Debug`, which shows
+/// none of the secrets.
+struct Secrets(Rc<dyn SecretBackend>);
+
+impl fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secrets")
+    }
+}
+
+/// A backend the app gave the services, and the plugin's id in it.
+struct Backend<B: ?Sized> {
+    backend: Rc<RefCell<B>>,
+    plugin: String,
+}
+
+impl<B: ?Sized> fmt::Debug for Backend<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Backend")
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HostServices {
-    /// Services that write the plugin's log lines to `logs`. Keep a clone of `logs` to read
-    /// them.
+    /// Services that write the plugin's log lines to `logs` and allow the calls `grants`
+    /// allows. Keep a clone of `logs` to read them.
+    ///
+    /// They have no storage until [`with_storage`](Self::with_storage) gives them some, and no
+    /// network until [`with_net`](Self::with_net) does, and fail those calls with
+    /// [`ErrorKind::Failed`] until then.
     #[must_use]
-    pub fn new(logs: Logs) -> Self {
+    pub fn new(logs: Logs, grants: Grants) -> Self {
+        // Every permission but `orders` reaches outside the graph, so a replay can't run a
+        // plugin that has one and expect the same answers. A strategy's orders follow from its
+        // inputs, so a replay runs it again (ADR 0031).
+        let journaled = grants
+            .permissions()
+            .iter()
+            .any(|permission| !matches!(permission, Permission::Orders(_)));
+        let orders = grants.orders();
+        // `user-hosts` is granted as `net`, so this covers it too.
+        let networked = grants
+            .permissions()
+            .iter()
+            .any(|permission| matches!(permission, Permission::Net(_)));
         Self {
             logs,
-            read_licence: ReadLicence::default(),
+            grants,
+            link: NodeLink::new(journaled, orders, networked),
+            storage: None,
+            net: None,
+            secrets: None,
+            bus: None,
+            subscriptions: BTreeSet::new(),
+            sockets: BTreeMap::new(),
+            next_id: 0,
         }
     }
 
-    /// The handle these services read the node's licence rules from during an update. Give it
-    /// to the node with [`PluginNode::with_read_licence`](crate::PluginNode::with_read_licence).
+    /// The same services, keeping the plugin's store in `backend` under the plugin's id,
+    /// `plugin`. Nodes of one plugin share its store, and one backend can hold every plugin's.
     #[must_use]
-    pub fn read_licence(&self) -> ReadLicence {
-        self.read_licence.clone()
+    pub fn with_storage(mut self, plugin: &str, backend: Rc<RefCell<dyn StorageBackend>>) -> Self {
+        self.storage = Some(Backend {
+            backend,
+            plugin: plugin.into(),
+        });
+        self
+    }
+
+    /// The same services, sending the plugin's HTTP requests and opening its connections
+    /// through `backend` under the plugin's id, `plugin`. One backend can serve every plugin.
+    #[must_use]
+    pub fn with_net(mut self, plugin: &str, backend: Rc<RefCell<dyn NetBackend>>) -> Self {
+        self.net = Some(Backend {
+            backend,
+            plugin: plugin.into(),
+        });
+        self
+    }
+
+    /// The same services, taking the user's secrets from `backend`. One backend serves every
+    /// plugin, and each may use the secrets its grant names.
+    #[must_use]
+    pub fn with_secrets(mut self, backend: Rc<dyn SecretBackend>) -> Self {
+        self.secrets = Some(Secrets(backend));
+        self
+    }
+
+    /// The same services, publishing and subscribing on `bus`, which every plugin shares
+    /// (ADR 0029).
+    #[must_use]
+    pub fn with_bus(mut self, bus: Bus) -> Self {
+        self.bus = Some(bus);
+        self
+    }
+
+    /// The permissions these services allow.
+    #[must_use]
+    pub fn grants(&self) -> &Grants {
+        &self.grants
+    }
+
+    /// The link to give the plugin's node, in [`PluginNode::new`](crate::PluginNode::new).
+    #[must_use]
+    pub fn link(&self) -> NodeLink {
+        self.link.clone()
     }
 }
 
@@ -75,66 +323,634 @@ impl HostCall for HostServices {
 
 impl HostServices {
     /// The answer to the call in `request`.
-    ///
-    /// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
-    /// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it
-    /// to `free` could trap the plugin, so it gets an Error answer and isn't freed. Nor is an
-    /// empty request, which holds no buffer wherever it points.
     fn answer(
         &mut self,
         plugin: &mut dyn Plugin,
         request: Region,
     ) -> Result<HostResponse, PluginError> {
-        if request.len == 0 {
-            return Ok(HostResponse::Error("the host call is empty".into()));
-        }
-        if let Err(error) = check_inside_memory(plugin, request) {
-            return Ok(HostResponse::Error(error.to_string()));
-        }
-        if request.len > MAX_HOST_CALL_BYTES {
-            plugin.call("free", &[request.ptr.into(), request.len.into()])?;
-            return Ok(HostResponse::Error(format!(
-                "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
-                request.len
-            )));
-        }
-        let bytes = copy_out(plugin, request)?;
+        let bytes = match read_request(plugin, request)? {
+            Ok(bytes) => bytes,
+            Err(refusal) => return Ok(HostResponse::Error(refusal)),
+        };
         Ok(match HostRequest::decode(&bytes) {
-            Ok(HostRequest::Log { level, message }) => {
+            Ok(call) => self.answer_call(&call),
+            Err(error) => HostResponse::Error(error),
+        })
+    }
+
+    /// The answer to `call`, which decoded.
+    fn answer_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
+        let uses = call.secrets().unwrap_or_default();
+        match *call {
+            // Logging and forgetting need no permission.
+            HostRequest::Log { level, message } => {
                 self.logs.push(level, message);
                 HostResponse::Done
             }
-            Err(error) => HostResponse::Error(format!("couldn't decode the host call: {error}")),
+            HostRequest::Forget { id } => self.forget(id),
+            HostRequest::StorageGet { key } => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Get {
+                    key: key.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            HostRequest::StorageSet { key, value } => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Set {
+                    key: key.into(),
+                    value: value.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            HostRequest::StorageDelete { key } => {
+                self.start_storage(Some(key), |id, inbox| StorageCall::Delete {
+                    key: key.into(),
+                    done: Completion::new(id, inbox),
+                })
+            }
+            HostRequest::StorageKeys => self.start_storage(None, |id, inbox| StorageCall::Keys {
+                done: Completion::new(id, inbox),
+            }),
+            HostRequest::Http {
+                method,
+                url,
+                ref headers,
+                body,
+                ..
+            } => self
+                .check_http(method, url, headers, body)
+                .and_then(|request| self.add_secrets_to_request(request, uses))
+                .map_or_else(HostResponse::Error, |request| self.start_http(request)),
+            HostRequest::Connect {
+                url, ref protocols, ..
+            } => self
+                .check_connect(url, protocols)
+                .and_then(|request| self.add_secrets_to_connect(request, uses))
+                .map_or_else(HostResponse::Error, |request| self.start_connect(request)),
+            HostRequest::EventStream {
+                url, ref headers, ..
+            } => self
+                .check_event_stream(url, headers)
+                .and_then(|request| self.add_secrets_to_event_stream(request, uses))
+                .map_or_else(HostResponse::Error, |request| {
+                    self.start_event_stream(request)
+                }),
+            HostRequest::Send { id, message, .. } => done_or_refused(self.send(id, message, uses)),
+            HostRequest::Publish { topic, message } => {
+                done_or_refused(self.publish(topic, message))
+            }
+            HostRequest::Subscribe { topic } => pending_or_refused(self.subscribe(topic)),
+        }
+    }
+
+    /// Throws away call `id`'s results, closing its connection if it opened one and ending its
+    /// subscription if it subscribed.
+    fn forget(&mut self, id: u64) -> HostResponse {
+        self.forget_finished_sockets();
+        self.forget_finished_subscriptions();
+        if self.sockets.contains_key(&id) {
+            self.close(id);
+            HostResponse::Done
+        } else if self.subscriptions.remove(&id) {
+            // The bus drops the subscriber at its next delivery, when the inbox doesn't know
+            // the stream.
+            self.link.inbox().end_stream(id);
+            HostResponse::Done
+        } else if self.link.inbox().forget(id) {
+            HostResponse::Done
+        } else {
+            refuse(
+                ErrorKind::Malformed,
+                format!("no host call {id} is waiting for its result"),
+            )
+        }
+    }
+
+    /// Checks a storage call's permission and key, then hands the backend the call that
+    /// `build_call` makes from the call's id and the inbox its result goes to, and answers
+    /// Pending.
+    fn start_storage(
+        &mut self,
+        key: Option<&str>,
+        build_call: impl FnOnce(u64, Inbox) -> StorageCall,
+    ) -> HostResponse {
+        if !self.grants.allows(&Permission::Storage) {
+            return refuse(
+                ErrorKind::Denied,
+                "the plugin wasn't granted the storage permission".into(),
+            );
+        }
+        if let Some(refusal) = key.and_then(refuse_key) {
+            return refusal;
+        }
+        let Some(storage) = &self.storage else {
+            return refuse(ErrorKind::Failed, "the app gives plugins no storage".into());
+        };
+        // Only an app that holds the backend while a plugin runs leaves it borrowed.
+        let Ok(mut backend) = storage.backend.try_borrow_mut() else {
+            return refuse(
+                ErrorKind::Failed,
+                "the app is using the storage backend".into(),
+            );
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        backend.start(&storage.plugin, build_call(id, self.link.inbox().clone()));
+        HostResponse::Pending { id }
+    }
+
+    /// The request an HTTP call asks for, if it passes the checks [`HostServices`] lists, or
+    /// why the host refuses it.
+    fn check_http(
+        &self,
+        method: HttpMethod,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<HttpRequest, HostError> {
+        let request = check_request(&self.grants, method, url, headers, body)?;
+        self.check_redistribution()?;
+        Ok(request)
+    }
+
+    /// Checks that the node may send what it has read outside the app.
+    fn check_redistribution(&self) -> Result<(), HostError> {
+        let denied = |message: &str| HostError {
+            kind: ErrorKind::Denied,
+            message: message.into(),
+        };
+        let Some(licence) = self.held_licence() else {
+            return Err(denied(
+                "the host can't tell what the node has read outside Init and Update",
+            ));
+        };
+        match licence.redistribute {
+            LicenceRule::Allowed => Ok(()),
+            LicenceRule::Forbidden => Err(denied(
+                "the node has read rows whose licence forbids sending them outside the app",
+            )),
+        }
+    }
+
+    /// The secrets a plugin may use in its calls.
+    fn keyring(&self) -> Keyring<'_> {
+        Keyring {
+            grants: &self.grants,
+            backend: self.secrets.as_ref().map(|secrets| &*secrets.0),
+        }
+    }
+
+    /// `request` with the secrets `uses` name in its headers, query and body, or why the host
+    /// refuses it.
+    fn add_secrets_to_request(
+        &self,
+        mut request: HttpRequest,
+        uses: &[SecretUse<'_>],
+    ) -> Result<Placed<HttpRequest>, HostError> {
+        let host = request.url.grant_name();
+        let takes_body = request.method.takes_body();
+        let HttpRequest {
+            url, headers, body, ..
+        } = &mut request;
+        let target = Target {
+            call: "an HTTP request",
+            url: Some(url),
+            headers: Some(headers),
+            body: takes_body.then_some(body),
+        };
+        let hidden = self.keyring().fill(uses, &host, target)?;
+        Ok(Placed {
+            call: request,
+            hidden,
         })
     }
-}
 
-/// The licence rules of what a node has read, while its plugin updates (ADR 0016).
-///
-/// A [`PluginNode`](crate::PluginNode) sets it to the update's
-/// [`Context::read_licence`](achart_core::Context::read_licence) for as long as the plugin
-/// handles the Update request, and clears it after. It stays empty during an update whose
-/// context doesn't know the rules. The graph is busy during the update, so
-/// this is how a host call made then, such as a sink's write (#152), learns what the plugin
-/// may do with the rows it holds.
-///
-/// Clones share one value, like [`Logs`]: [`HostServices`] keeps one and the node gets another.
-#[derive(Clone, Debug, Default)]
-pub struct ReadLicence {
-    current: Rc<Cell<Option<Licence>>>,
-}
-
-impl ReadLicence {
-    /// The rules of the update running now. `None` outside an update, such as during Init, or
-    /// when no node was given this handle, so a check should refuse on `None`.
-    #[must_use]
-    pub fn get(&self) -> Option<Licence> {
-        self.current.get()
+    /// `request` with the secrets `uses` name in its URL's query, or why the host refuses
+    /// it.
+    fn add_secrets_to_connect(
+        &self,
+        mut request: SocketRequest,
+        uses: &[SecretUse<'_>],
+    ) -> Result<Placed<SocketRequest>, HostError> {
+        let host = request.url.grant_name();
+        let target = Target {
+            call: "a connect",
+            url: Some(&mut request.url),
+            headers: None,
+            body: None,
+        };
+        let hidden = self.keyring().fill(uses, &host, target)?;
+        Ok(Placed {
+            call: request,
+            hidden,
+        })
     }
 
-    pub(crate) fn set(&self, licence: Option<Licence>) {
-        self.current.set(licence);
+    /// `request` with the secrets `uses` name in its headers and query, or why the host
+    /// refuses it.
+    fn add_secrets_to_event_stream(
+        &self,
+        mut request: HttpRequest,
+        uses: &[SecretUse<'_>],
+    ) -> Result<Placed<HttpRequest>, HostError> {
+        let host = request.url.grant_name();
+        let target = Target {
+            call: "an event stream",
+            url: Some(&mut request.url),
+            headers: Some(&mut request.headers),
+            body: None,
+        };
+        let hidden = self.keyring().fill(uses, &host, target)?;
+        refuse_accept(request.headers.iter().map(|(name, _)| name.as_str()))?;
+        Ok(Placed {
+            call: request,
+            hidden,
+        })
     }
+
+    /// `message` with the secrets `uses` name in place of its markers, for a connection to
+    /// `host`, or why the host refuses it.
+    fn add_secrets_to_message(
+        &self,
+        message: SocketMessage<'_>,
+        uses: &[SecretUse<'_>],
+        host: &str,
+    ) -> Result<Placed<SentMessage>, HostError> {
+        let mut body = match message {
+            SocketMessage::Text(text) => text.as_bytes().to_vec(),
+            SocketMessage::Binary(bytes) => bytes.to_vec(),
+        };
+        let target = Target {
+            call: "a send",
+            url: None,
+            headers: None,
+            body: Some(&mut body),
+        };
+        let hidden = self.keyring().fill(uses, host, target)?;
+        let sent = match message {
+            // A marker and a value are both UTF-8, so text stays UTF-8 when one replaces the
+            // other.
+            SocketMessage::Text(_) => {
+                SentMessage::Text(String::from_utf8(body).map_err(|_not_utf8| HostError {
+                    kind: ErrorKind::Failed,
+                    message: "the message with its secrets isn't UTF-8".into(),
+                })?)
+            }
+            SocketMessage::Binary(_) => SentMessage::Binary(body),
+        };
+        Ok(Placed { call: sent, hidden })
+    }
+
+    /// Hands the backend a request [`check_http`](Self::check_http) allowed, and answers
+    /// Pending.
+    fn start_http(&mut self, request: Placed<HttpRequest>) -> HostResponse {
+        let id = self.next_id;
+        let inbox = self.link.inbox().clone();
+        // Before the backend gets the request, since it may fail it before it returns.
+        inbox.hide_in_failures(id, request.hidden);
+        match self.net_backend(|backend, plugin| {
+            backend.request(plugin, request.call, Completion::new(id, inbox));
+        }) {
+            Ok(()) => {
+                self.next_id += 1;
+                HostResponse::Pending { id }
+            }
+            Err(refusal) => {
+                self.link.inbox().stop_hiding(id);
+                HostResponse::Error(refusal)
+            }
+        }
+    }
+
+    /// The connection a connect call asks for, if it passes the checks [`HostServices`] lists,
+    /// or why the host refuses it.
+    fn check_connect(&self, url: &str, protocols: &[&str]) -> Result<SocketRequest, HostError> {
+        let request = check_connect(&self.grants, url, protocols)?;
+        self.check_redistribution()?;
+        Ok(request)
+    }
+
+    /// Hands the backend a connection [`check_connect`](Self::check_connect) allowed, and
+    /// answers Pending.
+    fn start_connect(&mut self, request: Placed<SocketRequest>) -> HostResponse {
+        let Placed {
+            call: request,
+            hidden,
+        } = request;
+        let offered = request.protocols.clone();
+        let host = request.url.grant_name();
+        self.open(
+            SocketKind::WebSocket,
+            host,
+            hidden,
+            |backend, plugin, id, inbox| {
+                backend.connect(plugin, request, SocketEvents::new(id, inbox, offered))
+            },
+        )
+    }
+
+    /// The request an event stream call asks for, if it passes the checks [`HostServices`]
+    /// lists, or why the host refuses it.
+    fn check_event_stream(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<HttpRequest, HostError> {
+        let request = check_event_stream(&self.grants, url, headers)?;
+        self.check_redistribution()?;
+        Ok(request)
+    }
+
+    /// Hands the backend an event stream
+    /// [`check_event_stream`](Self::check_event_stream) allowed, and answers Pending.
+    fn start_event_stream(&mut self, request: Placed<HttpRequest>) -> HostResponse {
+        let Placed {
+            call: request,
+            hidden,
+        } = request;
+        let host = request.url.grant_name();
+        self.open(
+            SocketKind::EventStream,
+            host,
+            hidden,
+            |backend, plugin, id, inbox| {
+                let events = ServerEvents::new(id, inbox, &request);
+                backend.open_event_stream(plugin, request, events)
+            },
+        )
+    }
+
+    /// Opens a connection or event stream of `kind` to `host` with `open`, unless the node holds
+    /// as many as it may, and answers Pending. `open` gets the backend, the plugin's id, the
+    /// call's id and the inbox its events go to, and returns the backend's number for it. The
+    /// host hides `hidden` in its failures.
+    fn open(
+        &mut self,
+        kind: SocketKind,
+        host: String,
+        hidden: Vec<String>,
+        open: impl FnOnce(&mut dyn NetBackend, &str, u64, Inbox) -> SocketId,
+    ) -> HostResponse {
+        self.forget_finished_sockets();
+        if self.sockets.len() >= MAX_SOCKETS_PER_NODE {
+            return refuse(
+                ErrorKind::TooLarge,
+                format!(
+                    "the node already holds {MAX_SOCKETS_PER_NODE} connections and event \
+                     streams, the most it may"
+                ),
+            );
+        }
+        let id = self.next_id;
+        let inbox = self.link.inbox().clone();
+        inbox.hide_in_failures(id, hidden);
+        match self.net_backend(|backend, plugin| open(backend, plugin, id, inbox)) {
+            Ok(socket) => {
+                self.next_id += 1;
+                self.sockets.insert(id, Opened { socket, kind, host });
+                HostResponse::Pending { id }
+            }
+            Err(refusal) => {
+                self.link.inbox().stop_hiding(id);
+                HostResponse::Error(refusal)
+            }
+        }
+    }
+
+    /// Sends `message` on connection `id`, with the secrets `uses` name in place of its
+    /// markers, or says why the host refuses to.
+    fn send(
+        &mut self,
+        id: u64,
+        message: SocketMessage<'_>,
+        uses: &[SecretUse<'_>],
+    ) -> Result<(), HostError> {
+        self.forget_finished_sockets();
+        let refusal = |kind, text| {
+            Err(HostError {
+                kind,
+                message: text,
+            })
+        };
+        let Some(opened) = self.sockets.get(&id) else {
+            return refusal(ErrorKind::Malformed, format!("no connection {id} is open"));
+        };
+        if opened.kind == SocketKind::EventStream {
+            return refusal(
+                ErrorKind::Malformed,
+                format!("{id} is an event stream, which takes no messages"),
+            );
+        }
+        // Before the connection's state, so a node that may not send learns nothing more.
+        self.check_redistribution()?;
+        match self.link.inbox().stream_state(id) {
+            StreamState::Open => {
+                let message = self.add_secrets_to_message(message, uses, &opened.host)?;
+                // The connection may fail later with a message that quotes what it sent.
+                self.link.inbox().hide_in_failures(id, message.hidden);
+                self.net_backend(|backend, _plugin| {
+                    backend.send(opened.socket, message.call.as_socket_message());
+                })
+            }
+            StreamState::Opening => refusal(
+                ErrorKind::Malformed,
+                format!("connection {id} hasn't opened yet"),
+            ),
+            StreamState::Ended => refusal(ErrorKind::Failed, format!("connection {id} has ended")),
+        }
+    }
+
+    /// Publishes `message` on `topic`, or says why the host refuses to.
+    fn publish(&self, topic: &str, message: &[u8]) -> Result<(), HostError> {
+        let needed = Permission::Bus {
+            publish: vec![topic.into()],
+            subscribe: Vec::new(),
+        };
+        let bus = self.check_bus(topic, &needed, "publish on")?;
+        let licence = self.held_licence().unwrap_or(UNKNOWN_LICENCE);
+        bus.publish_under(topic, message.to_vec(), licence)
+            .map_err(|full| HostError {
+                kind: ErrorKind::TooLarge,
+                message: full.to_string(),
+            })
+    }
+
+    /// Subscribes to `topic` and returns the call's id, or says why the host refuses to.
+    fn subscribe(&mut self, topic: &str) -> Result<u64, HostError> {
+        let needed = Permission::Bus {
+            publish: Vec::new(),
+            subscribe: vec![topic.into()],
+        };
+        let bus = self.check_bus(topic, &needed, "subscribe to")?.clone();
+        self.forget_finished_subscriptions();
+        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS_PER_NODE {
+            return Err(HostError {
+                kind: ErrorKind::TooLarge,
+                message: format!(
+                    "the node already holds {MAX_SUBSCRIPTIONS_PER_NODE} subscriptions, the most \
+                     it may"
+                ),
+            });
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let inbox = self.link.inbox();
+        inbox.open_stream(id);
+        bus.subscribe(topic, inbox, id);
+        self.subscriptions.insert(id);
+        Ok(id)
+    }
+
+    /// The bus, if the plugin may `verb` `topic`, which takes the `needed` grant, or why the
+    /// host refuses.
+    fn check_bus(&self, topic: &str, needed: &Permission, verb: &str) -> Result<&Bus, HostError> {
+        let refusal = |kind, message| HostError { kind, message };
+        if !valid_id(topic) {
+            return Err(refusal(
+                ErrorKind::Malformed,
+                "a topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'".into(),
+            ));
+        }
+        if !self.grants.allows(needed) {
+            return Err(refusal(
+                ErrorKind::Denied,
+                format!("the plugin wasn't granted the bus permission to {verb} `{topic}`"),
+            ));
+        }
+        self.bus
+            .as_ref()
+            .ok_or_else(|| refusal(ErrorKind::Failed, "the app gives plugins no bus".into()))
+    }
+
+    /// The licence of what the node holds: the rows it has read and the bus messages it has
+    /// received. `None` outside Init and Update, where the host can't tell what it has read.
+    fn held_licence(&self) -> Option<Licence> {
+        let read = self.link.read_licence().get()?;
+        Some(read.and(self.link.inbox().received_licence()))
+    }
+
+    /// Drops the subscriptions whose last result the node has taken: one that failed, so it no
+    /// longer counts against [`MAX_SUBSCRIPTIONS_PER_NODE`].
+    fn forget_finished_subscriptions(&mut self) {
+        let inbox = self.link.inbox();
+        self.subscriptions.retain(|&id| inbox.knows_stream(id));
+    }
+
+    /// Drops the connections whose last events the node has taken. The plugin has read their
+    /// end, so they no longer count against [`MAX_SOCKETS_PER_NODE`], and a send or forget on
+    /// one is refused as on an id that never connected.
+    fn forget_finished_sockets(&mut self) {
+        let inbox = self.link.inbox();
+        self.sockets.retain(|&id, _| inbox.knows_stream(id));
+    }
+
+    /// Stops connection or event stream `id`'s events, and closes it if its stream hadn't
+    /// ended.
+    fn close(&mut self, id: u64) {
+        let Some(Opened { socket, .. }) = self.sockets.remove(&id) else {
+            return;
+        };
+        if self.link.inbox().end_stream(id) {
+            // A backend the app is borrowing learns that the stream ended the next time it
+            // reports an event, and closes the socket then.
+            let _busy = self.net_backend(|backend, _plugin| backend.close(socket));
+        }
+    }
+
+    /// Runs `call` with the network backend and the plugin's id in it, or says why the host
+    /// can't.
+    fn net_backend<T>(
+        &self,
+        call: impl FnOnce(&mut dyn NetBackend, &str) -> T,
+    ) -> Result<T, HostError> {
+        let failed = |message: &str| HostError {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+        };
+        let net = self
+            .net
+            .as_ref()
+            .ok_or_else(|| failed("the app gives plugins no network"))?;
+        // Only an app that holds the backend while a plugin runs leaves it borrowed.
+        let mut backend = net
+            .backend
+            .try_borrow_mut()
+            .map_err(|_borrowed| failed("the app is using the network backend"))?;
+        Ok(call(&mut *backend, &net.plugin))
+    }
+}
+
+impl Drop for HostServices {
+    fn drop(&mut self) {
+        let ids: Vec<u64> = self.sockets.keys().copied().collect();
+        for id in ids {
+            self.close(id);
+        }
+    }
+}
+
+/// Copies the request in `request` out of plugin memory, or says why the host refuses it.
+///
+/// A request inside plugin memory is the plugin's buffer, so this frees it, read or not. A
+/// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it to
+/// `free` could trap the plugin, so it's refused and isn't freed. Nor is an empty request,
+/// which holds no buffer wherever it points.
+fn read_request(
+    plugin: &mut dyn Plugin,
+    request: Region,
+) -> Result<Result<Vec<u8>, HostError>, PluginError> {
+    let refusal = |kind, message| Ok(Err(HostError { kind, message }));
+    if request.len == 0 {
+        return refusal(ErrorKind::Malformed, "the host call is empty".into());
+    }
+    if let Err(error) = check_inside_memory(plugin, request) {
+        return refusal(ErrorKind::Malformed, error.to_string());
+    }
+    if request.len > MAX_HOST_CALL_BYTES {
+        plugin.call("free", &[request.ptr.into(), request.len.into()])?;
+        return refusal(
+            ErrorKind::TooLarge,
+            format!(
+                "the host call is {} bytes, past the limit of {MAX_HOST_CALL_BYTES}",
+                request.len
+            ),
+        );
+    }
+    Ok(Ok(copy_out(plugin, request)?))
+}
+
+/// The refusal of a storage key that's empty or longer than [`MAX_STORAGE_KEY_BYTES`], or
+/// `None` for a key the backend can take.
+fn refuse_key(key: &str) -> Option<HostResponse> {
+    if key.is_empty() {
+        Some(refuse(
+            ErrorKind::Malformed,
+            "a storage key can't be empty".into(),
+        ))
+    } else if key.len() > MAX_STORAGE_KEY_BYTES {
+        Some(refuse(
+            ErrorKind::TooLarge,
+            format!(
+                "the storage key is {} bytes, past the limit of {MAX_STORAGE_KEY_BYTES}",
+                key.len()
+            ),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Pending with the call's id, or the refusal.
+fn pending_or_refused(outcome: Result<u64, HostError>) -> HostResponse {
+    outcome.map_or_else(HostResponse::Error, |id| HostResponse::Pending { id })
+}
+
+/// Done, or the refusal.
+fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
+    outcome.map_or_else(HostResponse::Error, |()| HostResponse::Done)
+}
+
+fn refuse(kind: ErrorKind, message: String) -> HostResponse {
+    HostResponse::Error(HostError { kind, message })
 }
 
 /// A node's log: the lines its plugin wrote with the log host call, oldest first.
@@ -236,3 +1052,21 @@ fn is_unsafe_to_show(c: char) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod storage_tests;
+
+#[cfg(test)]
+mod net_tests;
+
+#[cfg(test)]
+mod socket_tests;
+
+#[cfg(test)]
+mod event_stream_tests;
+
+#[cfg(test)]
+mod secrets_tests;
+
+#[cfg(test)]
+mod bus_tests;

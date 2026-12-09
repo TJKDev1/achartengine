@@ -6,9 +6,116 @@ pub use achart_sdk::SettingError
 pub use achart_sdk::Settings
 pub use achart_sdk::core
 pub mod achart_sdk::host
+pub use achart_sdk::host::ErrorKind
+pub use achart_sdk::host::HostError
+pub use achart_sdk::host::HttpMethod
+pub use achart_sdk::host::HttpResponse
+pub use achart_sdk::host::KeyForm
 pub use achart_sdk::host::LogLevel
+pub use achart_sdk::host::MacAlgorithm
+pub use achart_sdk::host::MessagePart
+pub use achart_sdk::host::SecretPlace
+pub use achart_sdk::host::SecretUse
+pub use achart_sdk::host::Signature
+pub use achart_sdk::host::SignatureEncoding
+pub use achart_sdk::host::SocketEvent
+pub mod achart_sdk::host::bus
+pub use achart_sdk::host::bus::ALERT
+pub use achart_sdk::host::bus::Alert
+pub struct achart_sdk::host::bus::Subscription
+impl achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::has_ended(&self) -> bool
+pub fn achart_sdk::host::bus::Subscription::next_message(&mut self) -> core::option::Option<core::result::Result<alloc::vec::Vec<u8>, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::Subscription::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::bus::Subscription
+impl core::marker::Freeze for achart_sdk::host::bus::Subscription
+impl core::marker::Move for achart_sdk::host::bus::Subscription
+impl core::marker::Send for achart_sdk::host::bus::Subscription
+impl core::marker::Sync for achart_sdk::host::bus::Subscription
+impl core::marker::Unpin for achart_sdk::host::bus::Subscription
+impl core::marker::UnsafeUnpin for achart_sdk::host::bus::Subscription
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::bus::Subscription
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::bus::Subscription
+pub fn achart_sdk::host::bus::publish(&str, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::publish_alert(&achart_abi::bus::Alert) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::subscribe(&str) -> core::result::Result<achart_sdk::host::bus::Subscription, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::net
+pub struct achart_sdk::host::net::Connection
+impl achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::Connection::has_ended(&self) -> bool
+pub fn achart_sdk::host::net::Connection::next_event(&mut self) -> core::option::Option<core::result::Result<achart_abi::host_call::socket::SocketEvent, achart_abi::host_call::HostError>>
+pub fn achart_sdk::host::net::Connection::send_binary(&self, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_binary_with_secrets(&self, &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_text(&self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::Connection::send_text_with_secrets(&self, &str, &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<(), achart_abi::host_call::HostError>
+impl core::fmt::Debug for achart_sdk::host::net::Connection
+pub fn achart_sdk::host::net::Connection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::host::net::Connection
+impl core::marker::Freeze for achart_sdk::host::net::Connection
+impl core::marker::Move for achart_sdk::host::net::Connection
+impl core::marker::Send for achart_sdk::host::net::Connection
+impl core::marker::Sync for achart_sdk::host::net::Connection
+impl core::marker::Unpin for achart_sdk::host::net::Connection
+impl core::marker::UnsafeUnpin for achart_sdk::host::net::Connection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::net::Connection
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::net::Connection
+pub struct achart_sdk::host::net::EventStream
+impl achart_sdk::host::net::EventStream
+pub fn achart_sdk::host::net::EventStream::has_ended(&self) -> bool
+pub fn achart_sdk::host::net::EventStream::next_event(&mut self) -> core::option::Option<core::result::Result<achart_abi::host_call::socket::SocketEvent, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::net::EventStream
+pub fn achart_sdk::host::net::EventStream::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::host::net::EventStream
+impl core::marker::Freeze for achart_sdk::host::net::EventStream
+impl core::marker::Move for achart_sdk::host::net::EventStream
+impl core::marker::Send for achart_sdk::host::net::EventStream
+impl core::marker::Sync for achart_sdk::host::net::EventStream
+impl core::marker::Unpin for achart_sdk::host::net::EventStream
+impl core::marker::UnsafeUnpin for achart_sdk::host::net::EventStream
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::net::EventStream
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::net::EventStream
+pub fn achart_sdk::host::net::connect(&str, &[&str]) -> core::result::Result<achart_sdk::host::net::Connection, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::connect_with_secrets(&str, &[&str], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::net::Connection, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::event_stream(&str, &[(&str, &str)]) -> core::result::Result<achart_sdk::host::net::EventStream, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::event_stream_with_secrets(&str, &[(&str, &str)], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::net::EventStream, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::net::request_with_secrets(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::storage
+pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::keys() -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<alloc::string::String>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::set(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
+pub struct achart_sdk::host::Token<T>
+impl<T: achart_abi::host_call::value::CallValue> achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::take(&mut self) -> core::option::Option<core::result::Result<T, achart_abi::host_call::HostError>>
+impl<T> core::fmt::Debug for achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T> core::ops::drop::Drop for achart_sdk::host::Token<T>
+pub fn achart_sdk::host::Token<T>::drop(&mut self)
+impl<T> core::marker::Forget for achart_sdk::host::Token<T>
+impl<T> core::marker::Freeze for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Freeze
+impl<T> core::marker::Move for achart_sdk::host::Token<T>
+impl<T> core::marker::Send for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Send
+impl<T> core::marker::Sync for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Sync
+impl<T> core::marker::Unpin for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::marker::UnsafeUnpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::UnwindSafe
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
+pub fn achart_sdk::host::orders() -> core::option::Option<achart_abi::manifest::Orders>
+pub mod achart_sdk::settings_schema
+pub use achart_sdk::settings_schema::Choice
+pub use achart_sdk::settings_schema::Field
+pub use achart_sdk::settings_schema::FieldKind
+pub use achart_sdk::settings_schema::Group
+pub use achart_sdk::settings_schema::LineStyle
+pub use achart_sdk::settings_schema::SettingsSchema
 pub macro achart_sdk::compute_plugin!
+pub macro achart_sdk::sink_plugin!
 pub struct achart_sdk::ComputePlugin
 impl achart_sdk::ComputePlugin
 pub fn achart_sdk::ComputePlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>

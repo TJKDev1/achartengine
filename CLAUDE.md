@@ -1,6 +1,6 @@
 # AChartEngine: notes for Claude
 
-A Rust charting engine with a headless core, sandboxed WASM plugins and a native reference app.
+A Rust charting engine with a headless core, sandboxed WASM plugins and a native desktop host.
 **[docs/DESIGN.md](docs/DESIGN.md) is the source of truth.** Read the relevant section before
 changing architecture, and update it (or add an ADR in `docs/adr/`) when a decision changes.
 
@@ -12,7 +12,7 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Docs: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
 - Dependencies: `cargo deny check` and `cargo shear`
 - Hygiene: `typos`, `taplo fmt --check`, `zizmor .github/workflows` (actions are pinned to SHAs)
-- Public API: `bash scripts/public-api.sh` rewrites `crates/*/public-api.txt`; commit the diff
+- Public API: `bash scripts/public-api.sh` rewrites each library's `public-api.txt` in `crates/` and `plugins/`; commit the diff
 - Prose: `bash scripts/check-prose.sh` (padding words in docs, comments and commit messages)
 - Mutation tests: `cargo mutants --in-diff <(git diff HEAD)`
 

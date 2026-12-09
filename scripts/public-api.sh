@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes each workspace crate's public API to crates/<crate>/public-api.txt (DESIGN §6.5).
+# Writes each workspace library's public API to public-api.txt in its folder (DESIGN §6.5).
 # The files are committed, so any public API change shows up as a diff in review. CI reruns
 # this and fails if a file changed; rerun it locally and commit the result when that happens.
 #

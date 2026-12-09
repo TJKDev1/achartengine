@@ -4,7 +4,19 @@
 //! [`copy_in`] and [`copy_out`], which move buffers through plugin memory, [`read_manifest`],
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
-//! its [`Logs`] (ADR 0014). Permissions will live here too (DESIGN §8).
+//! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
+//! each plugin's private store in a [`StorageBackend`] (ADR 0021), sends its HTTP requests and
+//! holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022, ADR 0024,
+//! ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
+//! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a
+//! plugin's services to its node, and lets the app arm a live broker, whose node passes its
+//! orders on only while armed (ADR 0031). Each link's [`Meter`] records the fuel and time of
+//! the node's latest update, and [`reload`] builds a plugin's nodes again from a new module
+//! (ADR 0034).
+//!
+//! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
+//! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
+//! describes a form for them that an app draws with its own widgets (ADR 0040).
 //!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
@@ -16,11 +28,23 @@
 
 extern crate alloc;
 
+mod bus;
+mod event_stream;
+mod grants;
+mod link;
 mod manifest_section;
 mod memory;
+mod meter;
+mod net;
 mod node;
+mod order_gate;
+mod reload;
 mod runtime;
+mod secrets;
 mod services;
+mod settings_form;
+mod socket;
+mod storage;
 #[cfg(test)]
 mod test_runtime;
 
@@ -28,10 +52,39 @@ mod test_runtime;
 pub use achart_abi::LogLevel;
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
-pub use manifest_section::read_manifest;
-pub use memory::{Region, copy_in, copy_out};
-pub use node::PluginNode;
-pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
-pub use services::{
-    HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES, ReadLicence,
+/// The types of a plugin's settings schema, which [`read_settings_schema`] returns (ADR 0040).
+pub use achart_abi::settings_schema;
+/// The parts of an HTTP request and its response.
+pub use achart_abi::{HttpMethod, HttpResponse};
+/// The uses of secrets a plugin attaches to its network calls (ADR 0026).
+pub use achart_abi::{
+    KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature, SignatureEncoding,
 };
+/// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
+/// event stream.
+pub use achart_abi::{SocketEvent, SocketMessage};
+pub use bus::{Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
+pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
+pub use grants::Grants;
+pub use link::{ArmState, NodeLink};
+pub use manifest_section::{read_manifest, read_settings_schema};
+pub use memory::{Region, copy_in, copy_out};
+pub use meter::{Clock, Meter, Metered, Usage};
+pub use net::{
+    CannedEventStream, CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend,
+    RESERVED_HEADERS, Scheme, SentMessage, Url,
+};
+pub use node::PluginNode;
+pub use reload::{ReloadError, reload};
+pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
+pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
+pub use services::{
+    HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
+    MAX_SUBSCRIPTIONS_PER_NODE,
+};
+pub use settings_form::{FormEntry, FormSection, SettingsForm, check_settings};
+pub use socket::{
+    MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
+    SocketId, SocketRequest, StreamEnded,
+};
+pub use storage::{Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, StorageBackend, StorageCall};

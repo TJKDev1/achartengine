@@ -1,10 +1,11 @@
-use achart_abi::Manifest;
 use achart_abi::manifest::{Role, StaticManifest};
+use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
+use achart_abi::{Manifest, SettingsSchema};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{HEADER, read_manifest, read_u32};
+use super::{HEADER, read_manifest, read_settings_schema, read_u32};
 use crate::PluginError;
 
 const SMA: StaticManifest = StaticManifest {
@@ -39,6 +40,20 @@ fn module(sections: &[Vec<u8>]) -> Vec<u8> {
         bytes.extend_from_slice(section);
     }
     bytes
+}
+
+const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Inputs",
+        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+    }],
+};
+
+fn period_bytes() -> Vec<u8> {
+    PERIOD
+        .encode::<{ PERIOD.encoded_len() }>()
+        .unwrap()
+        .to_vec()
 }
 
 fn invalid(wasm: &[u8]) -> String {
@@ -120,4 +135,71 @@ fn leb128_reads_up_to_five_bytes() {
     );
     assert_eq!(read_u32(&[0x80]), None, "cut off");
     assert_eq!(read_u32(&[]), None, "empty");
+}
+
+fn invalid_schema(wasm: &[u8]) -> String {
+    match read_settings_schema(wasm) {
+        Err(PluginError::InvalidModule(message)) => message,
+        other => panic!("expected an invalid module, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_settings_schema_is_read_beside_the_manifest() {
+    let wasm = module(&[
+        custom("achart.settings", &period_bytes()),
+        custom("name", b"anything"),
+        custom("achart.manifest", &sma_bytes()),
+    ]);
+    assert_eq!(read_settings_schema(&wasm), Ok(Some(PERIOD.to_schema())));
+    assert_eq!(
+        read_manifest(&wasm).map(|manifest| manifest.id),
+        Ok("achart.sma".into()),
+        "the manifest reads as before"
+    );
+}
+
+#[test]
+fn a_plugin_without_a_schema_has_none() {
+    let wasm = module(&[custom("achart.manifest", &sma_bytes())]);
+    assert_eq!(read_settings_schema(&wasm), Ok(None));
+}
+
+#[test]
+fn a_schema_needs_a_manifest_the_host_reads() {
+    let schema = custom("achart.settings", &period_bytes());
+    let message = invalid_schema(&module(core::slice::from_ref(&schema)));
+    assert!(message.contains("no achart.manifest"), "{message}");
+    let old = custom("achart.manifest", &[0x95, 2]);
+    let message = invalid_schema(&module(&[old, schema]));
+    assert!(message.contains("ABI version 2"), "{message}");
+}
+
+#[test]
+fn a_module_has_at_most_one_schema() {
+    let schema = custom("achart.settings", &period_bytes());
+    let wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        schema.clone(),
+        schema,
+    ]);
+    assert!(invalid_schema(&wasm).contains("two achart.settings"));
+    assert!(read_manifest(&wasm).is_ok(), "the manifest reads as before");
+}
+
+#[test]
+fn a_schema_that_doesnt_decode_says_why() {
+    let wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &[0x91, 0x92, 0xa0]),
+    ]);
+    assert_eq!(
+        invalid_schema(&wasm),
+        "invalid settings schema: expected a group's label: a str that isn't empty at byte 2"
+    );
+    assert_eq!(
+        SettingsSchema::decode(&[0x90]),
+        Ok(SettingsSchema::default()),
+        "while an empty one is fine"
+    );
 }
