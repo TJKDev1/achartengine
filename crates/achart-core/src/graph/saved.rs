@@ -17,7 +17,9 @@ use crate::journal::HostEdit;
 pub struct SavedGraph {
     /// The graph's seed, which seeds each node's random numbers.
     pub seed: u64,
-    /// The nodes, in ascending order of id. The ids of removed nodes are missing.
+    /// The nodes, in ascending order of id. The ids of removed nodes are missing, and a load
+    /// hands out the ids after the highest one saved again, so a node added after a load can
+    /// get the id of a node removed before the save.
     pub nodes: Vec<SavedNode>,
     /// The connections, in the order to make them.
     pub connections: Vec<Connection>,
@@ -50,7 +52,8 @@ pub struct Loaded {
     /// ids stay empty in the graph, so no other node gets them.
     pub unbuilt: Vec<Unbuilt>,
     /// The connections that couldn't be made, in the order they were saved. A connection to or
-    /// from an unbuilt node is among them.
+    /// from an unbuilt node is among them, and so is one the graph refuses between two built
+    /// nodes, such as one whose types no longer fit after a plugin changed.
     pub unconnected: Vec<Unconnected>,
 }
 
@@ -89,9 +92,10 @@ pub enum LoadError {
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
-/// slots, so without a limit a file naming node 10^12 would take all the memory there is. Ids
-/// count every node a graph has ever had, and a million is far more than a session adds.
-pub const MAX_LOADED_ID: usize = 1 << 20;
+/// slots of a few hundred bytes each, and journals each one, so a file naming node 10^12 would
+/// need terabytes. At 2^16 the slots take some tens of megabytes at most. Ids count every node
+/// a graph has ever had, and a session adds hundreds, so 65,536 leaves plenty of room.
+pub const MAX_LOADED_ID: usize = 1 << 16;
 
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -156,9 +160,9 @@ impl Graph {
     ///
     /// Each node gets its saved id. A node the factory fails to build, such as one whose
     /// plugin isn't installed, leaves its id empty, and the rest of the graph loads without
-    /// it. So does a connection the graph refuses, such as one to an unbuilt node.
-    /// [`SavedGraph::keep_unbuilt`] puts them back when the graph is saved again, so loading
-    /// without a plugin and saving doesn't lose its nodes.
+    /// it. A connection the graph refuses, such as one to an unbuilt node, is reported too.
+    /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
+    /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
     ///
     /// The graph starts with an empty [undo history](Self::undo), and its journal's first step
     /// holds the edits that built it, so a replay from an empty graph with the same seed
@@ -230,20 +234,25 @@ impl SavedGraph {
     /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
     ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
-    /// feeds its input by now. The connections end up in order of their input ports, as
+    /// feeds its input by now. One the graph refused between two built nodes stays out: the
+    /// installed plugins say it can't be made, and the app learns of it from
+    /// [`Loaded::unconnected`]. The connections end up in order of their input ports, as
     /// [`save`](Graph::save) gives them.
     pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
-        for node in unbuilt {
-            let at = self.nodes.partition_point(|saved| saved.id < node.node.id);
+        for Unbuilt {
+            node: saved_node, ..
+        } in unbuilt
+        {
+            let at = self.nodes.partition_point(|saved| saved.id < saved_node.id);
             if self
                 .nodes
                 .get(at)
-                .is_none_or(|saved| saved.id != node.node.id)
+                .is_none_or(|saved| saved.id != saved_node.id)
             {
-                self.nodes.insert(at, node.node.clone());
+                self.nodes.insert(at, saved_node.clone());
             }
         }
-        let is_unbuilt = |id: NodeId| unbuilt.iter().any(|node| node.node.id == id);
+        let is_unbuilt = |id: NodeId| unbuilt.iter().any(|u| u.node.id == id);
         for &Unconnected { connection, .. } in unconnected {
             let touches_unbuilt =
                 is_unbuilt(connection.from.node) || is_unbuilt(connection.to.node);
@@ -251,7 +260,7 @@ impl SavedGraph {
                 .connections
                 .iter()
                 .any(|saved| saved.to == connection.to);
-            if touches_unbuilt && !input_taken && self.has(connection) {
+            if touches_unbuilt && !input_taken && self.both_nodes_saved(connection) {
                 self.connections.push(connection);
             }
         }
@@ -260,7 +269,7 @@ impl SavedGraph {
     }
 
     /// Whether both of `connection`'s nodes are saved.
-    fn has(&self, connection: Connection) -> bool {
+    fn both_nodes_saved(&self, connection: Connection) -> bool {
         let saved = |id: NodeId| self.nodes.iter().any(|node| node.id == id);
         saved(connection.from.node) && saved(connection.to.node)
     }
@@ -282,7 +291,7 @@ impl NodeId {
 }
 
 /// Checks that `nodes`' ids ascend and stay within [`MAX_LOADED_ID`].
-pub(super) fn check_ids(nodes: &[SavedNode]) -> Result<(), LoadError> {
+fn check_ids(nodes: &[SavedNode]) -> Result<(), LoadError> {
     if let Some(node) = nodes.iter().find(|node| node.id.0 > MAX_LOADED_ID) {
         return Err(LoadError::IdTooHigh { node: node.id });
     }

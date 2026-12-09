@@ -1,7 +1,6 @@
 //! Tests of saving a graph and loading it back (#128).
 
 use super::replay_tests::{RandomWalk, describe, factory, run};
-use super::saved::check_ids;
 use super::{
     ConnectError, Connection, Graph, LoadError, MAX_LOADED_ID, NodeError, NodeId, SavedGraph,
     SavedNode, Unbuilt, Unconnected,
@@ -240,9 +239,17 @@ fn ids_must_ascend() {
 
 #[test]
 fn ids_have_a_limit() {
-    // Loading node 2^20 would fill a million slots, so only the check runs at the limit.
     let ids = |id| [node(0, "walk"), node(id, "walk")];
-    assert_eq!(check_ids(&ids(MAX_LOADED_ID)), Ok(()), "the limit itself");
+    let at_limit = SavedGraph {
+        seed: 0,
+        nodes: ids(MAX_LOADED_ID).to_vec(),
+        connections: Vec::new(),
+    };
+    let loaded = Graph::load(&at_limit, &mut factory(RandomWalk::new(100.0)));
+    assert!(
+        loaded.is_ok_and(|loaded| loaded.unbuilt.is_empty()),
+        "the limit itself"
+    );
     let saved = SavedGraph {
         seed: 0,
         nodes: ids(MAX_LOADED_ID + 1).to_vec(),
@@ -260,7 +267,7 @@ fn ids_have_a_limit() {
     };
     assert_eq!(
         alloc::format!("{error}"),
-        "node 5 is above the highest id a load takes, 1048576"
+        "node 5 is above the highest id a load takes, 65536"
     );
 }
 

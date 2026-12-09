@@ -4,6 +4,7 @@
 //! (RFC 8259), so this is the whole of it. Numbers keep the text they were written as, so an
 //! `i64` or a `u64` reads back exactly, beyond the 2^53 an `f64` holds.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
@@ -42,12 +43,16 @@ impl core::error::Error for SyntaxError {}
 /// hostile file from overflowing the stack.
 const MAX_DEPTH: usize = 64;
 
-/// Parses `text`, which must hold one value and nothing after it but whitespace.
+/// Parses `text`, which must hold one value and nothing after it but whitespace. A leading
+/// byte-order mark is skipped, since some Windows editors add one when they save a file.
 pub(crate) fn parse(text: &str) -> Result<Json, SyntaxError> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         at: 0,
     };
+    if text.starts_with('\u{feff}') {
+        parser.at = '\u{feff}'.len_utf8();
+    }
     let value = parser.value(0)?;
     parser.skip_whitespace();
     if parser.at < parser.bytes.len() {
@@ -72,7 +77,6 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn value(&mut self, depth: usize) -> Result<Json, SyntaxError> {
-        const EXPECTED: &str = "a value";
         if depth > MAX_DEPTH {
             return Err(self.error("arrays and objects nested at most 64 deep"));
         }
@@ -85,13 +89,15 @@ impl Parser<'_> {
             Some(b'f') => self.word("false", Json::Bool(false)),
             Some(b'n') => self.word("null", Json::Null),
             Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => Err(self.error(EXPECTED)),
+            _ => Err(self.error("a value")),
         }
     }
 
     fn object(&mut self, depth: usize) -> Result<Json, SyntaxError> {
         self.at += 1;
         let mut members: Vec<(String, Json)> = Vec::new();
+        // A set, so an object with many members doesn't take quadratic time to check.
+        let mut names = BTreeSet::new();
         self.skip_whitespace();
         if self.eat(b'}') {
             return Ok(Json::Object(members));
@@ -103,7 +109,7 @@ impl Parser<'_> {
                 return Err(self.error("a member's name"));
             }
             let name = self.string()?;
-            if members.iter().any(|(seen, _)| *seen == name) {
+            if !names.insert(name.clone()) {
                 return Err(SyntaxError {
                     at,
                     expected: "a name not used before in the object",
@@ -148,15 +154,11 @@ impl Parser<'_> {
     fn string(&mut self) -> Result<String, SyntaxError> {
         self.at += 1;
         let mut out = String::new();
-        loop {
+        // Each round takes at least one byte, so this bound is never reached; it keeps a bug in
+        // the cursor from looping forever.
+        for _ in 0..=self.bytes.len() {
             let start = self.at;
-            while let Some(byte) = self.peek()
-                && byte != b'"'
-                && byte != b'\\'
-                && byte >= 0x20
-            {
-                self.at += 1;
-            }
+            self.skip(|byte| byte != b'"' && byte != b'\\' && byte >= 0x20);
             // The text is a `str`, and the run stops only at ASCII bytes, so it is whole UTF-8.
             if let Some(run) = self
                 .bytes
@@ -177,29 +179,28 @@ impl Parser<'_> {
                 _ => return Err(self.error("'\"' to end the string")),
             }
         }
+        Err(self.error("'\"' to end the string"))
     }
 
     /// Reads an escape, after its backslash.
     fn escape(&mut self) -> Result<char, SyntaxError> {
-        let Some(byte) = self.peek() else {
-            return Err(self.error("an escape"));
+        let escaped = match self.peek() {
+            Some(b'"') => '"',
+            Some(b'\\') => '\\',
+            Some(b'/') => '/',
+            Some(b'b') => '\u{8}',
+            Some(b'f') => '\u{c}',
+            Some(b'n') => '\n',
+            Some(b'r') => '\r',
+            Some(b't') => '\t',
+            Some(b'u') => {
+                self.at += 1;
+                return self.unicode_escape();
+            }
+            _ => return Err(self.error("an escape")),
         };
         self.at += 1;
-        Ok(match byte {
-            b'"' => '"',
-            b'\\' => '\\',
-            b'/' => '/',
-            b'b' => '\u{8}',
-            b'f' => '\u{c}',
-            b'n' => '\n',
-            b'r' => '\r',
-            b't' => '\t',
-            b'u' => return self.unicode_escape(),
-            _ => {
-                self.at -= 1;
-                return Err(self.error("an escape"));
-            }
-        })
+        Ok(escaped)
     }
 
     /// Reads the digits of a `\u` escape, and of the low surrogate's escape after a high one.
@@ -269,11 +270,20 @@ impl Parser<'_> {
 
     /// Skips a run of digits and returns its length.
     fn digits(&mut self) -> usize {
-        let start = self.at;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.at += 1;
-        }
-        self.at - start
+        self.skip(|byte| byte.is_ascii_digit())
+    }
+
+    /// Skips the bytes from here on that `keep` holds for, and returns how many there were.
+    fn skip(&mut self, keep: impl Fn(u8) -> bool) -> usize {
+        let count = self
+            .bytes
+            .get(self.at..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&byte| keep(byte))
+            .count();
+        self.at += count;
+        count
     }
 
     fn word(&mut self, word: &'static str, value: Json) -> Result<Json, SyntaxError> {
@@ -290,9 +300,7 @@ impl Parser<'_> {
     }
 
     fn skip_whitespace(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.at += 1;
-        }
+        self.skip(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
     }
 
     fn eat(&mut self, byte: u8) -> bool {

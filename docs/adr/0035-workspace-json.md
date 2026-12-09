@@ -1,6 +1,6 @@
 # 0035: What workspace.json holds, and the crate that writes it
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: #128
 
@@ -12,7 +12,7 @@ It leaves open how the file is written, which crate writes it, and how a graph c
 node's plugin isn't installed. #128 asks for the nodes as their descriptions (DESIGN §6.2), the
 wires, the viewport, the panes, the drawings and the seed.
 
-The parts live in three crates that don't depend on one another upward: the graph in
+The parts live in three crates below the one that will write the file: the graph in
 `achart-core`, node settings as `achart-abi`'s `Settings`, and the viewport and panes in
 `achart-view`. The engine has no serialization library (ADR 0018), and drawings don't exist yet
 (T6).
@@ -58,8 +58,10 @@ is the host's job, as are where workspaces live and how they open.
 connections. `Graph::load` builds it through the host's factory. A node the factory can't build
 is reported as `Unbuilt`, its id stays empty, and the rest loads; a connection the graph refuses,
 such as one to an unbuilt node, is reported as `Unconnected`. `SavedGraph::keep_unbuilt` puts
-both back into the next save, so opening a workspace without a plugin and saving it doesn't lose
-that plugin's nodes. A load leaves the undo history empty: it isn't an edit the user made, and
+the unbuilt nodes and their connections back into the next save, so opening a workspace without
+a plugin and saving it doesn't lose that plugin's nodes. A connection the graph refuses between
+two built nodes stays out, because the installed plugins say it can't be made; the app sees it in
+`Loaded::unconnected` and can tell the user. A load leaves the undo history empty: it isn't an edit the user made, and
 keeping undo across a reload is #155.
 
 The format is versioned by a `version` member. Each version gets its own reader, and readers stay
@@ -83,10 +85,15 @@ The viewport and the panes are `null` when there is no chart, as in a headless r
   is the reserved one.
 - `NodeId::from_index` and `NodeId::index` are public, so ids can be read from and written to a
   file.
-- A load takes node ids up to 2^20 (`MAX_LOADED_ID`), since it fills the ids below each node's
+- A load takes node ids up to 2^16 (`MAX_LOADED_ID`), because it fills the ids below each node's
   with empty slots and a file could otherwise name node 10^12.
+- The saved graph doesn't record the next id, so after a load the ids above the highest saved one
+  are handed out again, including those of nodes removed before the save. Nothing refers to a
+  removed node, so no reference breaks.
 - JSON parsing is engine code to keep correct. It is limited to RFC 8259, nests at most 64 deep,
-  and keeps numbers as text so a `u64` seed or an `i64` timestamp reads back exactly.
+  and keeps numbers as text so a `u64` seed or an `i64` timestamp reads back exactly. A number
+  too large for its type is refused rather than rounded to infinity. It skips a leading
+  byte-order mark, which some Windows editors write.
 - The undo history isn't saved, and a loaded graph's outputs start empty: its sources bring their
   data in again.
 - When output schemas derive from inputs (#70), building a node can drop connections that no

@@ -137,8 +137,7 @@ pub struct Drawing {
 pub enum ReadError {
     /// The text isn't JSON.
     Syntax(SyntaxError),
-    /// The format version is 0 or newer than this engine reads, so the workspace was written
-    /// by a newer engine.
+    /// The format version is 0 or above [`FORMAT_VERSION`], so this engine can't read it.
     UnknownVersion {
         /// The version the file has.
         version: u64,
@@ -162,8 +161,8 @@ impl fmt::Display for ReadError {
             Self::Syntax(error) => write!(f, "workspace.json isn't JSON: {error}"),
             Self::UnknownVersion { version } => write!(
                 f,
-                "workspace.json has format version {version}, and this engine reads 1 to \
-                 {FORMAT_VERSION}"
+                "workspace.json has format version {version}, and this engine reads format \
+                 versions 1 up to {FORMAT_VERSION}"
             ),
             Self::Field { path, expected } => write!(f, "{path} must be {expected}"),
             Self::Viewport(error) => write!(f, "viewport: {error}"),

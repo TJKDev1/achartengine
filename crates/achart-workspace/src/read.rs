@@ -52,18 +52,21 @@ fn node(json: &Json, path: String) -> Result<SavedNode, ReadError> {
     let node = Object::new(json, path)?;
     let id = node.field("id", "an unsigned integer", as_usize)?;
     let kind = node.field("kind", "a string", as_string)?;
-    let settings = match node.get("settings_msgpack") {
+    let bytes = match node.get("settings_msgpack") {
         Some(_) => node.field("settings_msgpack", "a string of hex digits", as_hex)?,
-        None => node.field("settings", "an object of settings", settings)?,
+        None => node.field("settings", "an object of settings", settings_bytes)?,
     };
     Ok(SavedNode {
         id: NodeId::from_index(id),
-        description: NodeDescription { kind, settings },
+        description: NodeDescription {
+            kind,
+            settings: bytes,
+        },
     })
 }
 
 /// A JSON object of settings as the MessagePack `Settings` encode it to.
-fn settings(json: &Json) -> Option<Vec<u8>> {
+fn settings_bytes(json: &Json) -> Option<Vec<u8>> {
     let Json::Object(members) = json else {
         return None;
     };
@@ -75,15 +78,15 @@ fn settings(json: &Json) -> Option<Vec<u8>> {
 }
 
 /// A setting's value. A number with a decimal point or an exponent is an `f64`, and one
-/// without is an integer.
+/// without is an integer. A non-finite `f64` is tagged, since a bare string is a `Str`.
 fn setting(json: &Json) -> Option<Setting> {
     match json {
         Json::Bool(value) => Some(Setting::Bool(*value)),
-        Json::Number(text) if text.contains(['.', 'e', 'E']) => text.parse().ok().map(Setting::F64),
+        Json::Number(text) if text.contains(['.', 'e', 'E']) => finite(text).map(Setting::F64),
         Json::Number(text) => text.parse().ok().map(Setting::Int),
         Json::Str(text) => Some(Setting::Str(text.clone())),
         Json::Object(members) => match members.as_slice() {
-            [(tag, Json::Str(text))] if tag == "f64" => non_finite(text).map(Setting::F64),
+            [(tag, Json::Str(text))] if tag == "f64" => parse_non_finite(text).map(Setting::F64),
             _ => None,
         },
         Json::Null | Json::Array(_) => None,
@@ -120,11 +123,14 @@ fn port(json: &Json) -> Option<(usize, usize)> {
     Some((member("node")?, member("port")?))
 }
 
+pub(crate) const Y_RANGE: &str =
+    "\"auto\" or {\"fixed\": {\"start\": a number, \"end\": a number}}";
+
 fn viewport(json: &Json, path: String) -> Result<Viewport, ReadError> {
-    let viewport = Object::new(json, path)?;
-    let start = viewport.field("start", "an integer of nanoseconds", as_i64)?;
-    let end = viewport.field("end", "an integer of nanoseconds", as_i64)?;
-    let y = viewport.field("y", Y_RANGE, y_range)?;
+    let fields = Object::new(json, path)?;
+    let start = fields.field("start", "an integer of nanoseconds", as_i64)?;
+    let end = fields.field("end", "an integer of nanoseconds", as_i64)?;
+    let y = fields.field("y", Y_RANGE, y_range)?;
     let mut viewport =
         Viewport::new(Timestamp(start), Timestamp(end)).map_err(ReadError::Viewport)?;
     viewport.y = y;
@@ -157,9 +163,6 @@ fn side(json: &Json) -> Option<AxisSide> {
         _ => None,
     }
 }
-
-pub(crate) const Y_RANGE: &str =
-    "\"auto\" or {\"fixed\": {\"start\": a number, \"end\": a number}}";
 
 fn y_range(json: &Json) -> Option<YRange> {
     match json {
@@ -296,13 +299,19 @@ fn as_i64(json: &Json) -> Option<i64> {
 /// A number, or one of the strings an `f64` JSON can't hold is written as.
 fn as_f64(json: &Json) -> Option<f64> {
     match json {
-        Json::Number(text) => text.parse().ok(),
-        Json::Str(text) => non_finite(text),
+        Json::Number(text) => finite(text),
+        Json::Str(text) => parse_non_finite(text),
         Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => None,
     }
 }
 
-fn non_finite(text: &str) -> Option<f64> {
+/// A number's text as an `f64`. One too large for an `f64`, such as `1e999`, is refused
+/// rather than read as infinity, since infinity is written as a string.
+fn finite(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|value: &f64| value.is_finite())
+}
+
+fn parse_non_finite(text: &str) -> Option<f64> {
     match text {
         "NaN" => Some(f64::NAN),
         "inf" => Some(f64::INFINITY),

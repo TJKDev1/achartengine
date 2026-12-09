@@ -152,3 +152,56 @@ fn a_syntax_error_says_where() {
     };
     assert_eq!(alloc::format!("{error}"), "expected a value at byte 3");
 }
+
+#[test]
+fn a_hostile_depth_is_refused_without_overflowing_the_stack() {
+    let deep = "[".repeat(1_000_000);
+    assert_eq!(
+        parse(&deep).map_err(|error| error.expected),
+        Err("arrays and objects nested at most 64 deep")
+    );
+}
+
+#[test]
+fn skips_a_leading_byte_order_mark() {
+    assert_eq!(parse("\u{feff}[1]"), Ok(Json::Array(vec![number("1")])));
+    assert_eq!(
+        parse("[1]\u{feff}"),
+        Err(SyntaxError {
+            at: 3,
+            expected: "the end of the text"
+        }),
+        "only at the start"
+    );
+    assert_eq!(
+        parse("\u{feff}"),
+        Err(SyntaxError {
+            at: 3,
+            expected: "a value"
+        }),
+        "a mark alone holds no value"
+    );
+}
+
+#[test]
+fn an_object_with_many_members_parses_quickly() {
+    // Checking each name against every earlier one would take minutes here.
+    let members = 200_000;
+    let text = format!(
+        "{{{}}}",
+        (0..members)
+            .map(|i| format!("\"{i}\":{i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let parsed = parse(&text);
+    assert!(
+        matches!(&parsed, Ok(Json::Object(found)) if found.len() == members),
+        "{parsed:?}"
+    );
+    let duplicate = format!("{},\"7\":0}}", text.trim_end_matches('}'));
+    assert_eq!(
+        parse(&duplicate).map_err(|error| error.expected),
+        Err("a name not used before in the object")
+    );
+}

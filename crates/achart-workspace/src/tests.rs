@@ -491,266 +491,294 @@ fn with(part: &str, by: &str) -> String {
     BASE.replacen(part, by, 1)
 }
 
-/// Changes to [`BASE`] that make a value wrong: the part, what replaces it, and the error's
-/// path and expectation.
-const BAD_VALUES: &[(&str, &str, &str, &str)] = &[
-    (
-        r#""version": 1"#,
-        r#""version": "1""#,
-        "version",
-        "an unsigned integer",
-    ),
-    (
-        r#""seed": 0"#,
-        r#""seed": -1"#,
-        "seed",
-        "an unsigned integer",
-    ),
-    (
-        r#""nodes": [{"id": 0, "kind": "k", "settings": {}}]"#,
-        r#""nodes": {}"#,
-        "nodes",
-        "an array",
-    ),
-    (
-        r#""nodes": [{"id": 0,"#,
-        r#""nodes": [{"id": 1.0,"#,
-        "nodes[0].id",
-        "an unsigned integer",
-    ),
-    (
-        r#""kind": "k""#,
-        r#""kind": 3"#,
-        "nodes[0].kind",
-        "a string",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": []"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": null}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": [1]}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": 9223372036854775808}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": {"f64": "nan"}}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": {"f32": "NaN"}}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": {"f64": 1.0}}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings": {"a": {"f64": "inf", "b": 1}}"#,
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#", "settings": {}"#,
-        "",
-        "nodes[0].settings",
-        "an object of settings",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings_msgpack": "abc""#,
-        "nodes[0].settings_msgpack",
-        "a string of hex digits",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings_msgpack": "zz""#,
-        "nodes[0].settings_msgpack",
-        "a string of hex digits",
-    ),
-    (
-        r#""settings": {}"#,
-        r#""settings_msgpack": 12"#,
-        "nodes[0].settings_msgpack",
-        "a string of hex digits",
-    ),
-    (
-        r#""nodes": [{"id": 0, "kind": "k", "settings": {}}]"#,
-        r#""nodes": [3]"#,
-        "nodes[0]",
-        "an object",
-    ),
-    (
-        r#""from": {"node": 0, "port": 0}"#,
-        r#""from": {"node": 0}"#,
-        "connections[0].from",
-        "a port",
-    ),
-    (
-        r#""to": {"node": 0, "port": 1}"#,
-        r#""to": {"port": 1}"#,
-        "connections[0].to",
-        "a port",
-    ),
-    (
-        r#""to": {"node": 0, "port": 1}"#,
-        r#""to": [0, 1]"#,
-        "connections[0].to",
-        "a port",
-    ),
-    (
-        r#""viewport": {"start": 0, "end": 1, "y": "auto"}"#,
-        r#""viewport": []"#,
-        "viewport",
-        "an object",
-    ),
-    (
-        r#""start": 0,"#,
-        r#""start": 0.5,"#,
-        "viewport.start",
-        "an integer of nanoseconds",
-    ),
-    (
-        r#""end": 1,"#,
-        r#""end": "1","#,
-        "viewport.end",
-        "an integer of nanoseconds",
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": "fixed""#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": {"fixed": {"start": 1.0}}"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": {"fixed": {"end": 1.0}}"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": {"fixed": [1.0, 2.0]}"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": {"fixed": {"start": 0.0, "end": 1.0}, "x": 1}"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": {"range": {"start": 0.0, "end": 1.0}}"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""end": 1, "y": "auto""#,
-        r#""end": 1, "y": null"#,
-        "viewport.y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""panes": [{"id": 0,"#,
-        r#""panes": [{"id": "0","#,
-        "panes[0].id",
-        "an unsigned integer",
-    ),
-    (
-        r#""height": 1.0"#,
-        r#""height": "tall""#,
-        "panes[0].height",
-        "a number",
-    ),
-    (
-        r#""height": 1.0"#,
-        r#""height": true"#,
-        "panes[0].height",
-        "a number",
-    ),
-    (
-        r#""axes": [{"id": 0, "side": "left", "y": "auto"}]"#,
-        r#""axes": {}"#,
-        "panes[0].axes",
-        "an array",
-    ),
-    (
-        r#""axes": [{"id": 0,"#,
-        r#""axes": [{"id": -1,"#,
-        "panes[0].axes[0].id",
-        "an unsigned integer",
-    ),
-    (
-        r#""side": "left""#,
-        r#""side": "top""#,
-        "panes[0].axes[0].side",
-        "\"left\", \"right\" or \"hidden\"",
-    ),
-    (
-        r#""side": "left""#,
-        r#""side": 0"#,
-        "panes[0].axes[0].side",
-        "\"left\", \"right\" or \"hidden\"",
-    ),
-    (
-        r#""side": "left", "y": "auto""#,
-        r#""side": "left", "y": 1"#,
-        "panes[0].axes[0].y",
-        super::read::Y_RANGE,
-    ),
-    (
-        r#""tool": "t""#,
-        r#""tool": null"#,
-        "drawings[0].tool",
-        "a string",
-    ),
-    (
-        r#""state": """#,
-        r#""state": "0g""#,
-        "drawings[0].state",
-        "a string of hex digits",
-    ),
-    (
-        r#""drawings": [{"tool": "t", "state": ""}]"#,
-        r#""drawings": null"#,
-        "drawings",
-        "an array",
-    ),
+/// A change to [`BASE`] that makes a value wrong, and the error it gives.
+struct BadValue {
+    /// The part of [`BASE`] to replace.
+    part: &'static str,
+    /// What replaces it.
+    by: &'static str,
+    /// The error's path.
+    path: &'static str,
+    /// What the error says was expected.
+    expected: &'static str,
+}
+
+const BAD_VALUES: &[BadValue] = &[
+    BadValue {
+        part: r#""version": 1"#,
+        by: r#""version": "1""#,
+        path: "version",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""seed": 0"#,
+        by: r#""seed": -1"#,
+        path: "seed",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""nodes": [{"id": 0, "kind": "k", "settings": {}}]"#,
+        by: r#""nodes": {}"#,
+        path: "nodes",
+        expected: "an array",
+    },
+    BadValue {
+        part: r#""nodes": [{"id": 0,"#,
+        by: r#""nodes": [{"id": 1.0,"#,
+        path: "nodes[0].id",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""kind": "k""#,
+        by: r#""kind": 3"#,
+        path: "nodes[0].kind",
+        expected: "a string",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": []"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": null}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": [1]}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": 9223372036854775808}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": 1e999}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""height": 1.0"#,
+        by: r#""height": -1e999"#,
+        path: "panes[0].height",
+        expected: "a number",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": {"f64": "nan"}}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": {"f32": "NaN"}}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": {"f64": 1.0}}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings": {"a": {"f64": "inf", "b": 1}}"#,
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#", "settings": {}"#,
+        by: "",
+        path: "nodes[0].settings",
+        expected: "an object of settings",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings_msgpack": "abc""#,
+        path: "nodes[0].settings_msgpack",
+        expected: "a string of hex digits",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings_msgpack": "zz""#,
+        path: "nodes[0].settings_msgpack",
+        expected: "a string of hex digits",
+    },
+    BadValue {
+        part: r#""settings": {}"#,
+        by: r#""settings_msgpack": 12"#,
+        path: "nodes[0].settings_msgpack",
+        expected: "a string of hex digits",
+    },
+    BadValue {
+        part: r#""nodes": [{"id": 0, "kind": "k", "settings": {}}]"#,
+        by: r#""nodes": [3]"#,
+        path: "nodes[0]",
+        expected: "an object",
+    },
+    BadValue {
+        part: r#""from": {"node": 0, "port": 0}"#,
+        by: r#""from": {"node": 0}"#,
+        path: "connections[0].from",
+        expected: "a port",
+    },
+    BadValue {
+        part: r#""to": {"node": 0, "port": 1}"#,
+        by: r#""to": {"port": 1}"#,
+        path: "connections[0].to",
+        expected: "a port",
+    },
+    BadValue {
+        part: r#""to": {"node": 0, "port": 1}"#,
+        by: r#""to": [0, 1]"#,
+        path: "connections[0].to",
+        expected: "a port",
+    },
+    BadValue {
+        part: r#""viewport": {"start": 0, "end": 1, "y": "auto"}"#,
+        by: r#""viewport": []"#,
+        path: "viewport",
+        expected: "an object",
+    },
+    BadValue {
+        part: r#""start": 0,"#,
+        by: r#""start": 0.5,"#,
+        path: "viewport.start",
+        expected: "an integer of nanoseconds",
+    },
+    BadValue {
+        part: r#""end": 1,"#,
+        by: r#""end": "1","#,
+        path: "viewport.end",
+        expected: "an integer of nanoseconds",
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": "fixed""#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": {"fixed": {"start": 1.0}}"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": {"fixed": {"end": 1.0}}"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": {"fixed": [1.0, 2.0]}"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": {"fixed": {"start": 0.0, "end": 1.0}, "x": 1}"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": {"range": {"start": 0.0, "end": 1.0}}"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""end": 1, "y": "auto""#,
+        by: r#""end": 1, "y": null"#,
+        path: "viewport.y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""panes": [{"id": 0,"#,
+        by: r#""panes": [{"id": "0","#,
+        path: "panes[0].id",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""height": 1.0"#,
+        by: r#""height": "tall""#,
+        path: "panes[0].height",
+        expected: "a number",
+    },
+    BadValue {
+        part: r#""height": 1.0"#,
+        by: r#""height": true"#,
+        path: "panes[0].height",
+        expected: "a number",
+    },
+    BadValue {
+        part: r#""axes": [{"id": 0, "side": "left", "y": "auto"}]"#,
+        by: r#""axes": {}"#,
+        path: "panes[0].axes",
+        expected: "an array",
+    },
+    BadValue {
+        part: r#""axes": [{"id": 0,"#,
+        by: r#""axes": [{"id": -1,"#,
+        path: "panes[0].axes[0].id",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""side": "left""#,
+        by: r#""side": "top""#,
+        path: "panes[0].axes[0].side",
+        expected: "\"left\", \"right\" or \"hidden\"",
+    },
+    BadValue {
+        part: r#""side": "left""#,
+        by: r#""side": 0"#,
+        path: "panes[0].axes[0].side",
+        expected: "\"left\", \"right\" or \"hidden\"",
+    },
+    BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": 1"#,
+        path: "panes[0].axes[0].y",
+        expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""tool": "t""#,
+        by: r#""tool": null"#,
+        path: "drawings[0].tool",
+        expected: "a string",
+    },
+    BadValue {
+        part: r#""state": """#,
+        by: r#""state": "0g""#,
+        path: "drawings[0].state",
+        expected: "a string of hex digits",
+    },
+    BadValue {
+        part: r#""drawings": [{"tool": "t", "state": ""}]"#,
+        by: r#""drawings": null"#,
+        path: "drawings",
+        expected: "an array",
+    },
 ];
 
 #[test]
 fn a_bad_value_is_reported_with_its_path() {
-    for &(part, by, path, expected) in BAD_VALUES {
+    for &BadValue {
+        part,
+        by,
+        path,
+        expected,
+    } in BAD_VALUES
+    {
         let text = with(part, by);
         assert_eq!(
             Workspace::from_json(&text),
@@ -764,7 +792,7 @@ fn a_bad_value_is_reported_with_its_path() {
 }
 
 #[test]
-fn the_fixture_text_reads() {
+fn base_text_is_valid() {
     assert!(
         Workspace::from_json(BASE).is_ok(),
         "the base of the cases above"
@@ -846,7 +874,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads 1 to 1",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 1",
         ),
         (
             ReadError::Field {
