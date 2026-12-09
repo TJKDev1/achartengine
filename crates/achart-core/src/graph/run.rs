@@ -87,10 +87,11 @@ pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes.
+    /// of its queued changes, and `from_history` whether any input got a reset or a revise.
     Ran {
         result: Result<Vec<Vec<Change>>, NodeError>,
         starting_over: bool,
+        from_history: bool,
     },
 }
 
@@ -124,5 +125,22 @@ pub(super) fn input_datasets<'a>(
             let from = (*source)?;
             outputs.get(from.node.0)?.get(from.port)?.as_ref()
         })
+        .collect()
+}
+
+/// Whether `sent`, a node's changes on each input, holds a reset or a revise, so the rows the
+/// node returns may come from older data ([`Graph::publish`](super::Graph::publish)).
+pub(super) fn holds_history(sent: &[Vec<Change>]) -> bool {
+    sent.iter().flatten().any(|change| match change {
+        Change::Reset(_) | Change::Revise { .. } => true,
+        Change::Append(_) | Change::UpdateLast(_) => false,
+    })
+}
+
+/// A reset of each of `datasets`, for a node starting over.
+pub(super) fn resets(datasets: &[&Dataset]) -> Vec<Vec<Change>> {
+    datasets
+        .iter()
+        .map(|&dataset| vec![Change::Reset(dataset.clone())])
         .collect()
 }

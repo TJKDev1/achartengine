@@ -6,8 +6,8 @@
 //! the Unix epoch.
 //!
 //! The input is any dataset keyed by time, such as a strategy's orders. Resets and revisions
-//! fire nothing, so connecting the sink to a chart's history, or seeking a bar replay back,
-//! doesn't fire old alerts.
+//! fire nothing, and history always comes as one of them (ADR 0037), so connecting the sink to
+//! a chart's history, loading older bars or playing a bar replay doesn't fire old alerts.
 //!
 //! Settings:
 //!
