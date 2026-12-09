@@ -32,6 +32,9 @@ pub use achart_host::{
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
 use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
+/// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
+/// [`ReloadError`] says which node it couldn't build.
+pub use achart_host::{ReloadError, reload};
 
 use crate::WasmtimeRuntime;
 
