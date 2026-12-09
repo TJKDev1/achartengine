@@ -1,0 +1,29 @@
+name: Spike
+description: Throwaway code that answers a question before a decision or a design
+labels: ["kind:spike"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What the spike should find out.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Acceptance criteria, such as a number to measure or a case to get working.
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Where the code lives
+      placeholder: spikes/<name>/
+  - type: input
+    id: writeback
+    attributes:
+      label: What gets written back
+      description: The spike's code is thrown away; its answer goes into an ADR or DESIGN.
+      placeholder: ADR on ..., or DESIGN §...
