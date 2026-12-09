@@ -7,6 +7,7 @@ use core::fmt;
 use crate::change::Change;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
+use crate::drawing::{Drawing, DrawingId};
 use crate::graph::{InputPort, NodeError, NodeId, OutputPort};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
@@ -90,6 +91,27 @@ pub enum HostEdit {
         /// The node woken.
         node: NodeId,
     },
+    /// [`Graph::add_drawing`](crate::Graph::add_drawing) added a drawing, or an undo or a redo
+    /// put a removed one back.
+    AddDrawing {
+        /// The drawing's id.
+        id: DrawingId,
+        /// The drawing.
+        drawing: Drawing,
+    },
+    /// [`Graph::set_drawing_state`](crate::Graph::set_drawing_state) gave drawing `id` a new
+    /// state.
+    SetDrawing {
+        /// The drawing.
+        id: DrawingId,
+        /// Its new state.
+        state: Vec<u8>,
+    },
+    /// [`Graph::remove_drawing`](crate::Graph::remove_drawing) took drawing `id` off the chart.
+    RemoveDrawing {
+        /// The drawing removed.
+        id: DrawingId,
+    },
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
     LoadOlder {
@@ -123,6 +145,11 @@ impl fmt::Display for HostEdit {
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
+            Self::AddDrawing { id, drawing } => {
+                write!(f, "add {id}, made with the tool {}", drawing.tool)
+            }
+            Self::SetDrawing { id, .. } => write!(f, "change the state of {id}"),
+            Self::RemoveDrawing { id } => write!(f, "remove {id}"),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }
