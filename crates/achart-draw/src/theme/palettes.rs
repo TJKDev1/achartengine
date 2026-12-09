@@ -80,7 +80,7 @@ pub(super) const fn color_blind(token: ColorToken) -> Color {
     const DOWN: Color = hex(0xd5_5e_00);
     const LINE: Color = hex(0x00_00_00);
     const NEUTRAL: Color = hex(0x6f_6f_6f);
-    // Okabe and Ito's bluish green, which differs from the blue and vermilion of the data.
+    // Okabe and Ito's bluish green, so drawings don't look like the blue and vermilion data.
     const DRAWING: Color = hex(0x00_9e_73);
     match token {
         ColorToken::Accent

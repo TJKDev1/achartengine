@@ -104,21 +104,26 @@ fn every_palette_meets_wcag_aa() {
 }
 
 #[test]
-fn drawings_differ_from_the_data_and_from_their_selection() {
-    let data = [ColorToken::Up, ColorToken::Down, ColorToken::Line];
+fn drawings_differ_from_the_data() {
     for palette in Palette::ALL {
         let drawing = palette.color(ColorToken::Drawing);
-        for token in data {
+        for token in [ColorToken::Up, ColorToken::Down, ColorToken::Line] {
             assert_ne!(
                 drawing,
                 palette.color(token),
                 "{palette}: drawings and {token:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_selected_drawing_changes_colour() {
+    for palette in Palette::ALL {
         assert_ne!(
-            drawing,
+            palette.color(ColorToken::Drawing),
             palette.color(ColorToken::DrawingSelected),
-            "{palette}: a selected drawing changes colour"
+            "{palette}"
         );
     }
 }

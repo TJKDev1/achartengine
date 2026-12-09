@@ -102,11 +102,14 @@ colour. Five tokens cover drawings: `color.drawing` for a drawing's line,
 
 A selected drawing is drawn in `color.drawing-selected` whatever its own colour, so the user
 can see which one the editor will drag or delete. Each palette uses its accent for the selected
-colour and the handle outline, and its background for the handle fill, so a handle reads as a
-hollow square on the line. The drawing colour is an orange in the dark palette (`#ff9800`), a
-deep orange in the light one (`#e65100`, since `#ff9800` has a contrast of 2.2 on white), and
-Okabe and Ito's bluish green (`#009e73`) in the colour-blind one, which its blue and vermilion
-data don't use.
+colour and the handle outline. The handle fill is the background colour, so a handle is an
+outlined square with the chart showing through.
+
+| Palette | `color.drawing` | Why |
+|---------|-----------------|-----|
+| dark | `#ff9800`, orange | |
+| light | `#e65100`, deep orange | `#ff9800` has a contrast of 2.2 on white |
+| colour-blind | `#009e73`, Okabe and Ito's bluish green | its data is blue and vermilion |
 
 The contrast test treats the drawing, selected and handle outline colours as marks, at least 3
 to 1 on the background and surface colours. The handle fill is drawn inside its outline, so it
@@ -114,5 +117,5 @@ needs 3 to 1 against the outline instead of the background.
 
 A drawing may also store a colour the user picked, a fixed `Color` that overrides
 `color.drawing` and that no theme changes, as a style does for a series. The trendline keeps it
-in its state (ADR 0038). The handle sizes stay numbers in the tool, as the lengths that decide
-where things go do.
+in its state (ADR 0038). The handle's size and border stay numbers in the tool, because the
+fill's size is the handle's less twice the border, and a theme could leave no fill.

@@ -14,13 +14,15 @@ use crate::{ChartPoint, Created, Drag, Drawn, Frame, Look, Part, PartShape, Tool
 
 /// The trendline tool. Its drawings are [`TrendlineState`]s.
 ///
-/// A line is drawn [`ColorToken::Drawing`] unless its state has a colour of its own, and
-/// [`ColorToken::DrawingSelected`] while it is selected, either way
-/// [`LengthToken::DrawingWidth`] wide. Handle 0 is the end the user pressed first, handle 1 the
-/// other. A selected line shows its handles as squares [`HANDLE_SIZE`](Self::HANDLE_SIZE)
-/// pixels wide, filled [`ColorToken::HandleFill`] inside a
-/// [`HANDLE_OUTLINE`](Self::HANDLE_OUTLINE) border of [`ColorToken::HandleOutline`]. The
-/// handles can be grabbed whether or not the line is selected.
+/// A line is drawn in [`ColorToken::Drawing`], or in the colour its state holds, and in
+/// [`ColorToken::DrawingSelected`] while it is selected. Its width is
+/// [`LengthToken::DrawingWidth`].
+///
+/// Handle 0 is the end the user pressed first, handle 1 the other. A selected line shows its
+/// handles as squares [`HANDLE_SIZE`](Self::HANDLE_SIZE) pixels wide, filled
+/// [`ColorToken::HandleFill`] inside a [`HANDLE_OUTLINE`](Self::HANDLE_OUTLINE) border of
+/// [`ColorToken::HandleOutline`]. The handles can be grabbed whether or not the line is
+/// selected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Trendline;
 
@@ -32,8 +34,9 @@ impl Trendline {
     /// half this size plus the editor's tolerance.
     pub const HANDLE_SIZE: f32 = 8.0;
 
-    /// The width of the border around a handle's fill, in pixels. It is a number, not a
-    /// [`LengthToken`], because it decides how big the fill is.
+    /// The width of the border around a handle's fill, in pixels. The fill is
+    /// [`HANDLE_SIZE`](Self::HANDLE_SIZE) less twice this, so a theme can't set it: a border of 4
+    /// pixels would leave no fill.
     pub const HANDLE_OUTLINE: f32 = 1.0;
 }
 
@@ -76,7 +79,7 @@ impl Tool for Trendline {
         let line = TrendlineState::decode(state)?;
         let ends = [frame.pixel_of(line.start), frame.pixel_of(line.end)];
         let color = match look {
-            Look::Plain => line.paint(),
+            Look::Plain => line.plain_paint(),
             Look::Selected => ColorToken::DrawingSelected.into(),
         };
         let mut commands = vec![Command::Segments {
@@ -101,11 +104,12 @@ impl Tool for Trendline {
 ///
 /// The encoding is an array of the start's time (an integer of nanoseconds) and value (an
 /// `f64`), then the end's, then the colour if there is one, as the unsigned integer
-/// `0xRRGGBBAA`. A line without a colour is four items, as before lines had colours, so states
-/// saved then read the same. A reader ignores anything after the fifth item, so a later version
-/// can add fields, such as a line style, at the end and still be read by this one; it writes nil
-/// as the fifth item for a line without a colour. A reader from before colours ignores the
-/// colour and draws the line in the theme's colour.
+/// `0xRRGGBBAA`. A line without a colour is four items, so states saved before lines had colours
+/// still read.
+///
+/// A reader ignores items after the fifth, so a later version can add fields at the end. Such a
+/// version writes nil as the fifth item for a line without a colour. A reader from before
+/// colours ignores the fifth item and draws the line in the theme's colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrendlineState {
     /// The end the user pressed first, handle 0.
@@ -167,7 +171,7 @@ impl TrendlineState {
     }
 
     /// The colour to draw the line in when it isn't selected.
-    fn paint(&self) -> Paint {
+    fn plain_paint(&self) -> Paint {
         self.color.map_or(ColorToken::Drawing.into(), Paint::Color)
     }
 }
@@ -199,7 +203,7 @@ fn hit_parts(ends: [Point; 2]) -> Vec<PartShape> {
 /// over the middle.
 fn handles(ends: [Point; 2]) -> [Command; 2] {
     let squares = |size: f32| ends.iter().map(|&end| square(end, size)).collect();
-    let fill_size = Trendline::HANDLE_SIZE - 2.0 * Trendline::HANDLE_OUTLINE;
+    let fill_size = Trendline::HANDLE_SIZE - Trendline::HANDLE_OUTLINE - Trendline::HANDLE_OUTLINE;
     [
         Command::FillRects {
             color: ColorToken::HandleOutline.into(),
@@ -248,6 +252,7 @@ impl<'a> Reader<'a> {
 
     /// A colour as the integer `0xRRGGBBAA`, or nil for none.
     fn color(&mut self) -> Result<Option<Color>, ToolError> {
+        // A failed read leaves the reader where it was, so the colour is read from the same item.
         if self.read("nil", decode::read_nil).is_ok() {
             return Ok(None);
         }
