@@ -8,7 +8,9 @@ use super::{
 };
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
+use crate::drawing::{Drawing, DrawingId};
 use crate::journal::{HostEdit, JournalStep};
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec;
@@ -362,10 +364,10 @@ fn misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
     let one = |edit: SavedEdit| vec![vec![edit]];
     let missing = NodeId(9);
     let connect = |from: usize, to: usize| {
-        SavedEdit::Connect(Connection {
-            from: NodeId(from).output(0),
-            to: NodeId(to).input(0),
-        })
+        SavedEdit::Connect(Connection::forward(
+            NodeId(from).output(0),
+            NodeId(to).input(0),
+        ))
     };
     vec![
         (
@@ -494,10 +496,7 @@ fn a_history_that_fits_is_kept() {
                 SavedEdit::Disconnect {
                     input: NodeId(1).input(0),
                 },
-                SavedEdit::Connect(Connection {
-                    from: NodeId(0).output(0),
-                    to: NodeId(3).input(0),
-                }),
+                SavedEdit::Connect(Connection::forward(NodeId(0).output(0), NodeId(3).input(0))),
             ]],
         ),
     ];
@@ -521,10 +520,9 @@ fn a_load_that_isnt_whole_drops_the_history() {
     let mut unbuilt = chain_with(history.clone());
     unbuilt.nodes[3].description = describe("plugin");
     let mut unconnected = chain_with(history);
-    unconnected.connections.push(Connection {
-        from: NodeId(0).output(0),
-        to: NodeId(9).input(0),
-    });
+    unconnected
+        .connections
+        .push(Connection::forward(NodeId(0).output(0), NodeId(9).input(0)));
     for (case, saved) in [("unbuilt", unbuilt), ("unconnected", unconnected)] {
         let loaded = Graph::load(&saved, &mut nodes()).unwrap();
         assert!(loaded.history_dropped, "{case}: dropped");
@@ -557,7 +555,11 @@ fn a_loaded_step_that_cant_build_its_node_changes_nothing() {
 fn a_diverged_undo_journals_the_cleared_history() {
     let (mut graph, [_, jitter, last, spare]) = chain();
     graph.remove(jitter);
-    super::wiring::connect(&mut graph.ports, spare.output(0), last.input(0)).unwrap();
+    super::wiring::connect(
+        &mut graph.ports,
+        Connection::forward(spare.output(0), last.input(0)),
+    )
+    .unwrap();
     assert!(graph.undo(&mut nodes()).is_err(), "diverged");
     assert_eq!(
         graph.edits.last(),
@@ -594,4 +596,143 @@ fn history_marks_display_as_sentences() {
     for (edit, expected) in messages {
         assert_eq!(edit.to_string(), expected);
     }
+}
+
+/// A drawing made with the tool `line`, holding `state`.
+fn line(state: &[u8]) -> Drawing {
+    Drawing {
+        tool: "line".to_owned(),
+        state: state.to_vec(),
+    }
+}
+
+/// Each drawing's id and state, in drawing order.
+fn drawn(graph: &Graph) -> Vec<(u64, Vec<u8>)> {
+    graph
+        .drawings()
+        .map(|(id, drawing)| (id.0, drawing.state.clone()))
+        .collect()
+}
+
+#[test]
+fn an_undo_after_a_reload_takes_back_a_drawing_move() {
+    let (mut graph, _) = chain();
+    let id = graph.add_drawing(line(&[1]));
+    graph.begin_group();
+    graph.set_drawing_state(id, vec![2]);
+    graph.set_drawing_state(id, vec![3]);
+    graph.end_group();
+    let mut reloaded = reload(&graph);
+    let mut built = nodes();
+    assert_eq!(reloaded.undo(&mut built), Ok(true), "the move");
+    assert_eq!(drawn(&reloaded), [(0, vec![1])], "back where it was drawn");
+    assert_eq!(reloaded.redo(&mut built), Ok(true), "the move again");
+    assert_eq!(drawn(&reloaded), [(0, vec![3])], "where it was dragged to");
+    assert_eq!(reloaded.undo(&mut built), Ok(true), "the move");
+    assert_eq!(reloaded.undo(&mut built), Ok(true), "the add");
+    assert_eq!(drawn(&reloaded), [], "no drawing left");
+}
+
+#[test]
+fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
+    let (mut graph, _) = chain();
+    graph.add_drawing(line(&[1]));
+    let removed = graph.add_drawing(line(&[2]));
+    graph.add_drawing(line(&[3]));
+    graph.remove_drawing(removed);
+    let saved = graph.save();
+    assert_eq!(
+        saved.history.undo.last(),
+        Some(&vec![SavedEdit::AddDrawing {
+            id: DrawingId(2),
+            drawing: line(&[2]),
+        }]),
+        "the removed drawing comes after the two saved"
+    );
+    let mut reloaded = reload(&graph);
+    assert_eq!(reloaded.save(), saved, "a reload saves the same");
+    assert_eq!(
+        reloaded.add_drawing(line(&[4])),
+        DrawingId(3),
+        "a new drawing gets no id the history names"
+    );
+    let mut built = nodes();
+    assert_eq!(reloaded.undo(&mut built), Ok(true), "the new drawing");
+    assert_eq!(reloaded.undo(&mut built), Ok(true), "the remove");
+    assert_eq!(
+        drawn(&reloaded),
+        [(0, vec![1]), (1, vec![3]), (2, vec![2])],
+        "the removed drawing is back, drawn last"
+    );
+}
+
+#[test]
+fn a_replay_of_a_reloaded_graph_repeats_its_drawing_undos() {
+    let (mut graph, _) = chain();
+    let id = graph.add_drawing(line(&[1]));
+    graph.set_drawing_state(id, vec![2]);
+    graph.remove_drawing(id);
+    let mut reloaded = reload(&graph);
+    let mut built = nodes();
+    reloaded.undo(&mut built).unwrap();
+    reloaded.undo(&mut built).unwrap();
+    reloaded.step(Timestamp(10)).unwrap();
+    let (replayed, results) = replay_all(&reloaded, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "every step replays");
+    assert_eq!(drawn(&replayed), [(0, vec![1])], "the drawing as undone");
+    assert_eq!(
+        replayed.save(),
+        reloaded.save(),
+        "the same graph and history"
+    );
+}
+
+#[test]
+fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
+    let one = |edit: SavedEdit| SavedHistory {
+        undo: vec![vec![edit]],
+        redo: Vec::new(),
+    };
+    let mut drawn_once = chain_with(SavedHistory::default());
+    drawn_once.drawings = vec![line(&[1])];
+    let cases = [
+        (
+            "a set of a missing drawing",
+            one(SavedEdit::SetDrawing {
+                id: DrawingId(1),
+                state: vec![2],
+            }),
+        ),
+        (
+            "a remove of a missing drawing",
+            one(SavedEdit::RemoveDrawing { id: DrawingId(1) }),
+        ),
+        (
+            "an add of a drawing the graph has",
+            one(SavedEdit::AddDrawing {
+                id: DrawingId(0),
+                drawing: line(&[2]),
+            }),
+        ),
+    ];
+    for (case, history) in cases {
+        let saved = SavedGraph {
+            history,
+            ..drawn_once.clone()
+        };
+        let loaded = Graph::load(&saved, &mut nodes()).unwrap();
+        assert!(loaded.history_dropped, "{case}: dropped");
+    }
+    let fits = one(SavedEdit::SetDrawing {
+        id: DrawingId(0),
+        state: vec![2],
+    });
+    let saved = SavedGraph {
+        history: fits,
+        ..drawn_once
+    };
+    assert!(
+        !Graph::load(&saved, &mut nodes()).unwrap().history_dropped,
+        "a set of a drawing the graph has fits"
+    );
 }

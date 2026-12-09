@@ -63,19 +63,32 @@ limit would have. A loaded history is trimmed to the graph's limit too, and sett
 after the load trims it further.
 
 **The workspace.** `SavedGraph` gets `history: SavedHistory`, the steps to undo and to redo as
-lists of `SavedEdit`: remove, restore, replace, restart, connect and disconnect, the kinds of
-edit an undo makes. An open group's edits so far are saved as the latest step. The live history
+lists of `SavedEdit`: remove, restore, replace, restart, connect (with the kind of edge, ADR 0042),
+disconnect, and the add, set and remove of a drawing (ADR 0038), the kinds of edit an undo makes. An open group's edits so far are saved as the latest step. The live history
 also keeps the ports each node it puts back declared, so an undo can check them before it makes
 any edit; a saved history doesn't, because writing schemas into `workspace.json` would add a
 format for them that nothing else needs. An undo of a loaded step relies on the factory building
 the same node from a description, which a replay already relies on, and it still builds every
 node before any edit, so a factory that fails changes nothing. `workspace.json` goes to format
-version 2, which adds a `history` member. Version 1 still opens, with an empty history.
+version 3, which adds a `history` member to version 2's feedback edges. Versions 1 and 2 still
+open, with an empty history.
+
+**Drawing ids.** A workspace doesn't save drawing ids: a load numbers the drawings from 0 in
+drawing order (ADR 0038). The saved history names drawings by those numbers. A drawing only the
+history names, one removed before the save or added and then undone, has no number among them,
+so `Graph::save` numbers those after the graph's drawings, in the order of their ids. Setting a
+history also moves the graph's next drawing id past every id the history names, so a drawing
+added after a load never takes one. The cost is the drawing order: a drawing an undo puts back
+after a reload is drawn above the drawings saved with the graph, where in the live graph it
+returns to its old place. Saving drawing ids instead would keep the order, but it would change
+the format of `drawings` and the numbering ADR 0038 chose, for a difference the user sees only
+where drawings overlap.
 
 **The check on load.** `Graph::load` puts the history back only if the graph loaded whole, with
 no unbuilt node and no connection refused, and the history fits it: going back through the
-steps to undo, and forward through the steps to redo, each edit finds the nodes it names there,
-or removed for a restore, and no id is above `MAX_LOADED_ID`. Otherwise the graph starts with an
+steps to undo, and forward through the steps to redo, each edit finds the nodes and drawings it
+names there, or absent for a restore or an add of a drawing, and no node id is above
+`MAX_LOADED_ID`. Otherwise the graph starts with an
 empty history and `Loaded::history_dropped` says so. The check covers which nodes are there, not
 the wiring; a hand-edited history that passes it and still fails when undone clears the history
 then, as `UndoError::Diverged` already does. The ids the history puts nodes back in that are
@@ -94,7 +107,7 @@ above the highest saved node are reserved, as the ids of removed nodes are.
 - A load journals its whole saved history once, in `SetHistory`, so a replay of a session that
   started from a workspace undoes the same steps. That makes the first step's journal entry
   larger, by at most the limit's worth of steps.
-- Drawing edits (#203) join the history as host edits with inverses. They join `SavedEdit` and the
-  history check on load when they do, and the marks need no change.
+- Drawing edits (#203) and feedback connections (#206) go through the same marks: an `Undo` or a
+  `Redo` may wrap them, and nothing else about them changes.
 - The first undo of a loaded step can't detect a factory that builds a node with other ports
   than before the save. The redo it leaves has the ports again, from the live graph.

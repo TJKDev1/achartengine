@@ -1,14 +1,11 @@
 //! Hit-testing: the series row, drawing or handle under a point (DESIGN §4.1).
 
+use achart_core::DrawingId;
 use achart_draw::{Point, Rect};
 
 /// A series on a chart, by an id the app gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SeriesId(pub u64);
-
-/// A drawing on a chart, such as a trendline, by an id the app gives it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DrawingId(pub u64);
 
 /// What a [`HitShape`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

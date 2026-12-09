@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "seed": 3,
+  "nodes": [
+    {"id": 0, "kind": "noise", "settings": {"scale": 2.5}},
+    {"id": 2, "kind": "pass", "settings_msgpack": ""}
+  ],
+  "connections": [
+    {"from": {"node": 0, "port": 0}, "to": {"node": 2, "port": 0}}
+  ],
+  "history": {
+    "undo": [
+      [
+        {"edit": "remove", "node": 2}
+      ],
+      [
+        {"edit": "restore", "id": 1, "kind": "noise", "settings": {}},
+        {"edit": "connect", "from": {"node": 1, "port": 0}, "to": {"node": 2, "port": 0}},
+        {"edit": "connect", "from": {"node": 2, "port": 0}, "to": {"node": 1, "port": 0}, "edge": "feedback"}
+      ],
+      [
+        {"edit": "restart", "node": 0, "nodes": [
+          {"id": 0, "kind": "noise", "settings": {"scale": 2.5}},
+          {"id": 2, "kind": "pass", "settings_msgpack": ""}
+        ]},
+        {"edit": "replace", "id": 2, "kind": "pass", "settings": {"label": "x"}},
+        {"edit": "disconnect", "input": {"node": 2, "port": 0}}
+      ],
+      [
+        {"edit": "add-drawing", "id": 1, "tool": "trendline", "state": "92cd03e8"},
+        {"edit": "set-drawing", "id": 0, "state": "92cd07d0"}
+      ]
+    ],
+    "redo": [
+      [
+        {"edit": "remove", "node": 1},
+        {"edit": "remove-drawing", "id": 1}
+      ]
+    ]
+  },
+  "viewport": null,
+  "panes": null,
+  "drawings": [
+    {"tool": "trendline", "state": "92cd03e8cd07D0"}
+  ]
+}

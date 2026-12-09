@@ -10,27 +10,28 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, InputPort, NodeDescription, NodeId, OutputPort, SavedEdit, SavedGraph,
-    SavedHistory, SavedNode, Timestamp,
+    Connection, Drawing, DrawingId, Edge, InputPort, NodeDescription, NodeId, OutputPort,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, Timestamp,
 };
 use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
-use crate::{Drawing, ReadError, Workspace};
+use crate::{ReadError, Workspace};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
-        1 => version_1(&root),
-        2 => version_2(&root),
+        1 => read(&root, connection_1),
+        2 => read(&root, connection_2),
+        3 => version_3(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
 }
 
-/// Version 2 is version 1 with the undo history.
-fn version_2(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let mut workspace = version_1(root)?;
+/// Version 3 is version 2 with the undo history (ADR 0045).
+fn version_3(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let mut workspace = read(root, connection_2)?;
     let path = root.path("history");
     let Some(json) = root.get("history") else {
         return Err(ReadError::Field {
@@ -42,11 +43,19 @@ fn version_2(root: &Object<'_>) -> Result<Workspace, ReadError> {
     Ok(workspace)
 }
 
-fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
+/// A workspace of version 1 or 2, which differ only in how they read a connection.
+///
+/// Version 2 adds the kind of each connection's edge (ADR 0042). A version 1 reader would
+/// ignore that member and load a feedback edge as a forward one, so the version went up.
+fn read(
+    root: &Object<'_>,
+    connection: fn(&Json, String) -> Result<Connection, ReadError>,
+) -> Result<Workspace, ReadError> {
     let graph = SavedGraph {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: root.items("nodes", node)?,
         connections: root.items("connections", connection)?,
+        drawings: root.items("drawings", drawing)?,
         history: SavedHistory::default(),
     };
     let viewport = match root.get("viewport") {
@@ -61,7 +70,6 @@ fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
         graph,
         viewport,
         panes,
-        drawings: root.items("drawings", drawing)?,
     })
 }
 
@@ -110,8 +118,24 @@ fn setting(json: &Json) -> Option<Setting> {
     }
 }
 
-fn connection(json: &Json, path: String) -> Result<Connection, ReadError> {
-    let connection = Object::new(json, path)?;
+/// A connection of version 1, which are all forward edges.
+fn connection_1(json: &Json, path: String) -> Result<Connection, ReadError> {
+    connection(&Object::new(json, path)?, Edge::Forward)
+}
+
+/// A connection of version 2: version 1's, with an `edge` of `"feedback"` for a feedback edge.
+/// A missing `edge` is a forward one.
+fn connection_2(json: &Json, path: String) -> Result<Connection, ReadError> {
+    let object = Object::new(json, path)?;
+    let edge = match object.get("edge") {
+        None => Edge::Forward,
+        Some(_) => object.field("edge", r#""forward" or "feedback""#, edge)?,
+    };
+    connection(&object, edge)
+}
+
+/// The ports of `connection`, joined by an edge of kind `edge`.
+fn connection(connection: &Object<'_>, edge: Edge) -> Result<Connection, ReadError> {
     let (from_node, from_port) = connection.field("from", "a port", port)?;
     let (to_node, to_port) = connection.field("to", "a port", port)?;
     Ok(Connection {
@@ -123,7 +147,16 @@ fn connection(json: &Json, path: String) -> Result<Connection, ReadError> {
             node: NodeId::from_index(to_node),
             port: to_port,
         },
+        edge,
     })
+}
+
+fn edge(json: &Json) -> Option<Edge> {
+    match as_str(json)? {
+        "forward" => Some(Edge::Forward),
+        "feedback" => Some(Edge::Feedback),
+        _ => None,
+    }
 }
 
 /// A port's node and number.
@@ -222,16 +255,23 @@ fn step(json: &Json, path: String) -> Result<Vec<SavedEdit>, ReadError> {
         .collect()
 }
 
+/// The kinds of edit a step of the undo history holds, as an error names them.
+const EDIT_KINDS: &str = "one of remove, restore, replace, restart, connect, disconnect, \
+    add-drawing, set-drawing and remove-drawing";
+
 /// An edit of the undo history: an object whose `edit` member names the kind of edit, with
 /// that kind's members beside it.
 fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
     let edit = Object::new(json, path.clone())?;
-    let kinds = "one of remove, restore, replace, restart, connect and disconnect";
     let node_id = |name: &str| {
         edit.field(name, "an unsigned integer", as_usize)
             .map(NodeId::from_index)
     };
-    let kind = edit.field("edit", kinds, |json| as_str(json).map(String::from))?;
+    let drawing_id = || {
+        edit.field("id", "an unsigned integer", as_u64)
+            .map(DrawingId)
+    };
+    let kind = edit.field("edit", EDIT_KINDS, as_string)?;
     match kind.as_str() {
         "remove" => Ok(SavedEdit::Remove {
             node: node_id("node")?,
@@ -246,16 +286,25 @@ fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
             node: node_id("node")?,
             nodes: edit.items("nodes", node)?,
         }),
-        "connect" => Ok(SavedEdit::Connect(connection(json, path)?)),
+        "connect" => Ok(SavedEdit::Connect(connection_2(json, path)?)),
         "disconnect" => {
             let (input_node, input_port) = edit.field("input", "a port", port)?;
             Ok(SavedEdit::Disconnect {
                 input: NodeId::from_index(input_node).input(input_port),
             })
         }
+        "add-drawing" => Ok(SavedEdit::AddDrawing {
+            id: drawing_id()?,
+            drawing: drawing(json, path)?,
+        }),
+        "set-drawing" => Ok(SavedEdit::SetDrawing {
+            id: drawing_id()?,
+            state: edit.field("state", "a string of hex digits", as_hex)?,
+        }),
+        "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
         _ => Err(ReadError::Field {
             path: edit.path("edit"),
-            expected: kinds,
+            expected: EDIT_KINDS,
         }),
     }
 }

@@ -29,6 +29,16 @@ to show the values and the host what may be done with them ([§5](DESIGN.md#5-da
 **Dataset**: a set of columns of equal length, optionally with a key column. Bars, ticks, orders
 and events are all datasets ([§5](DESIGN.md#5-data-model)).
 
+**Drawing**: something the user draws on a chart, such as a trendline: the kind of the tool that
+made it and the tool's state as MessagePack bytes. The graph keeps drawings, so their edits are
+host edits that undo takes back
+([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0038](adr/0038-drawings-and-tools.md)).
+
+**Feedback edge**: a connection that hands the changes its source makes in one step to its
+target at the start of the next, so a strategy can read its broker's fills. The wires then form
+a loop, but the order the nodes run in doesn't: the target runs before the source in every step
+([§6.2](DESIGN.md#62-graph), [ADR 0042](adr/0042-feedback-edges.md)).
+
 **Fuel**: the instruction budget the runtime backend gives a plugin for each call. Every request
 gets the same fuel, so a plugin stops at the same point on every run of the same backend
 ([§4.4](DESIGN.md#44-plugin-host-achart-host)).
@@ -38,8 +48,8 @@ The host refuses a call that needs anything else with a denied error
 ([§8](DESIGN.md#8-permissions-d9)).
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
-putting a node back), restart, connect, disconnect or wake. The journal records them, and undo
-takes them back
+putting a node back), restart, connect (over a forward or a feedback edge), disconnect or wake,
+or an add, change or remove of a drawing. The journal records them, and undo takes them back
 ([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each
@@ -125,6 +135,10 @@ an output that has it, which is how a broker's orders input refuses anything but
 `width.line`. Draw commands name tokens instead of fixed values, and the host resolves them with
 the current theme when it draws, so changing the theme restyles every plugin without running it
 ([§4.3](DESIGN.md#43-widget-library-achart-ui), [ADR 0039](adr/0039-theme-tokens.md)).
+
+**Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps
+no state: the host's editor runs the gestures and asks the tool to create, drag and draw a
+drawing's state ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md)).
 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record

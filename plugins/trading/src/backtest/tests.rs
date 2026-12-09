@@ -1,5 +1,8 @@
 use super::BacktestBroker;
-use crate::test_support::{bars_from, orders_from, recompute, times, values};
+use crate::test_support::{
+    Bar, bars_from, bars_with_range, limit_orders_from, orders_from, recompute, times, timestamps,
+    values,
+};
 use crate::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 use achart_core::{
     Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Precision, Recompute, Schema,
@@ -129,6 +132,7 @@ fn an_order_without_a_quantity_is_no_order() {
     let bars = rising_bars(&[100.0, 102.0, 104.0]);
     for (quantity, case) in [
         (None, "missing"),
+        (Some(0.0), "zero"),
         (Some(f64::NAN), "NaN"),
         (Some(f64::NEG_INFINITY), "infinite"),
     ] {
@@ -285,4 +289,190 @@ fn only_an_output_tagged_orders_feeds_the_orders_input() {
         }),
         "a `quantity` column without the tag"
     );
+}
+
+/// Every answer as `(time, order, quantity, price)`.
+fn answers(fills: &Dataset) -> Vec<(i64, i64, f64, Option<f64>)> {
+    let quantities = values(fills, "quantity");
+    let prices = values(fills, "price");
+    times(fills)
+        .into_iter()
+        .zip(timestamps(fills, "order"))
+        .zip(quantities.into_iter().zip(prices))
+        .map(|((time, order), (quantity, price))| (time, order, quantity.unwrap(), price))
+        .collect()
+}
+
+#[test]
+fn each_answer_names_the_order_it_answers() {
+    let bars = rising_bars(&[100.0, 102.0, 105.0]);
+    let orders = orders_from(&[(5, Some(1.0)), (15, Some(-1.0))]);
+    let (fills, _) = run(&bars, &orders);
+    assert_eq!(
+        answers(&fills),
+        [(10, 5, 1.0, Some(100.0)), (20, 15, -1.0, Some(102.0))]
+    );
+}
+
+/// A bar at 10, then one at 20 that opens at 102 and trades from `low` to `high`.
+fn bar_after_an_order(low: Option<f64>, high: Option<f64>) -> Dataset {
+    bars_with_range(&[
+        Bar {
+            time: 10,
+            open: Some(100.0),
+            high: Some(101.0),
+            low: Some(100.0),
+            close: Some(101.0),
+        },
+        Bar {
+            time: 20,
+            open: Some(102.0),
+            high,
+            low,
+            close: Some(103.0),
+        },
+    ])
+}
+
+#[test]
+fn a_limit_order_fills_at_the_open_or_its_limit_if_the_bar_reaches_it() {
+    let bars = bar_after_an_order(Some(99.0), Some(105.0));
+    for (quantity, limit, price, case) in [
+        (
+            1.0,
+            103.0,
+            Some(102.0),
+            "a buy limited above the open fills at the open",
+        ),
+        (1.0, 102.0, Some(102.0), "a buy limited at the open"),
+        (
+            1.0,
+            100.0,
+            Some(100.0),
+            "a buy limited above the low fills at its limit",
+        ),
+        (1.0, 99.0, Some(99.0), "a buy limited at the low"),
+        (1.0, 98.0, None, "a buy limited below the low"),
+        (
+            -1.0,
+            101.0,
+            Some(102.0),
+            "a sell limited below the open fills at the open",
+        ),
+        (-1.0, 102.0, Some(102.0), "a sell limited at the open"),
+        (
+            -1.0,
+            104.0,
+            Some(104.0),
+            "a sell limited below the high fills at its limit",
+        ),
+        (-1.0, 105.0, Some(105.0), "a sell limited at the high"),
+        (-1.0, 106.0, None, "a sell limited above the high"),
+        (1.0, f64::NAN, None, "a NaN limit"),
+        (-1.0, f64::INFINITY, None, "an infinite limit"),
+    ] {
+        let orders = limit_orders_from(&[(10, Some(quantity), Some(limit))]);
+        let (fills, positions) = run(&bars, &orders);
+        let filled = if price.is_some() { quantity } else { 0.0 };
+        assert_eq!(answers(&fills), [(20, 10, filled, price)], "{case}");
+        assert_eq!(
+            values(&positions, "position"),
+            [Some(0.0), Some(filled)],
+            "{case}: a refusal holds nothing"
+        );
+    }
+}
+
+#[test]
+fn a_bar_with_only_an_open_fills_market_orders() {
+    let rows = [
+        Bar {
+            time: 10,
+            open: Some(100.0),
+            high: Some(101.0),
+            low: Some(100.0),
+            close: Some(101.0),
+        },
+        Bar {
+            time: 20,
+            open: Some(102.0),
+            high: None,
+            low: None,
+            close: Some(103.0),
+        },
+        Bar {
+            time: 30,
+            open: None,
+            high: Some(106.0),
+            low: Some(98.0),
+            close: Some(105.0),
+        },
+        Bar {
+            time: 40,
+            open: Some(104.0),
+            high: Some(106.0),
+            low: Some(98.0),
+            close: Some(105.0),
+        },
+    ];
+    let orders = limit_orders_from(&[(10, Some(1.0), None), (20, Some(1.0), None)]);
+    let (fills, _) = run(&bars_with_range(&rows), &orders);
+    assert_eq!(
+        answers(&fills),
+        [(20, 10, 1.0, Some(102.0)), (40, 20, 1.0, Some(104.0))],
+        "the bar at 20 has an open, and the one at 30 has none"
+    );
+}
+
+#[test]
+fn a_bar_without_a_range_answers_no_limit_order() {
+    for (low, high, case) in [
+        (None, Some(105.0), "no low"),
+        (Some(99.0), None, "no high"),
+        (Some(f64::NAN), Some(105.0), "a NaN low"),
+    ] {
+        let rows = [
+            Bar {
+                time: 10,
+                open: Some(100.0),
+                high: Some(101.0),
+                low: Some(100.0),
+                close: Some(101.0),
+            },
+            Bar {
+                time: 20,
+                open: Some(102.0),
+                high,
+                low,
+                close: Some(103.0),
+            },
+            Bar {
+                time: 30,
+                open: Some(104.0),
+                high: Some(106.0),
+                low: Some(98.0),
+                close: Some(105.0),
+            },
+        ];
+        let orders = limit_orders_from(&[(10, Some(1.0), Some(100.0)), (10, Some(1.0), None)]);
+        let (fills, _) = run(&bars_with_range(&rows), &orders);
+        assert_eq!(
+            answers(&fills),
+            [(30, 10, 1.0, Some(100.0)), (30, 10, 1.0, Some(104.0))],
+            "{case}: the market order waits with the limit order before it"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_leaves_the_pnl_alone() {
+    let bars = rising_bars(&[100.0, 102.0, 104.0]);
+    let orders = limit_orders_from(&[(10, Some(1.0), Some(90.0)), (20, Some(1.0), None)]);
+    let (fills, positions) = run(&bars, &orders);
+    assert_eq!(
+        answers(&fills),
+        [(20, 10, 0.0, None), (30, 20, 1.0, Some(104.0))],
+        "the limit order is refused and the market order fills"
+    );
+    assert_eq!(values(&positions, "pnl"), [Some(0.0), Some(0.0), Some(1.0)]);
 }

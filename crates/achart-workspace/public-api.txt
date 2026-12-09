@@ -27,26 +27,6 @@ impl core::marker::Unpin for achart_workspace::ReadError
 impl core::marker::UnsafeUnpin for achart_workspace::ReadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
-pub struct achart_workspace::Drawing
-pub achart_workspace::Drawing::state: alloc::vec::Vec<u8>
-pub achart_workspace::Drawing::tool: alloc::string::String
-impl core::clone::Clone for achart_workspace::Drawing
-pub fn achart_workspace::Drawing::clone(&self) -> Self
-impl core::cmp::Eq for achart_workspace::Drawing
-impl core::cmp::PartialEq for achart_workspace::Drawing
-pub fn achart_workspace::Drawing::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_workspace::Drawing
-pub fn achart_workspace::Drawing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_workspace::Drawing
-impl core::marker::Forget for achart_workspace::Drawing
-impl core::marker::Freeze for achart_workspace::Drawing
-impl core::marker::Move for achart_workspace::Drawing
-impl core::marker::Send for achart_workspace::Drawing
-impl core::marker::Sync for achart_workspace::Drawing
-impl core::marker::Unpin for achart_workspace::Drawing
-impl core::marker::UnsafeUnpin for achart_workspace::Drawing
-impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Drawing
-impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Drawing
 pub struct achart_workspace::SyntaxError
 pub achart_workspace::SyntaxError::at: usize
 pub achart_workspace::SyntaxError::expected: &'static str
@@ -72,7 +52,6 @@ impl core::marker::UnsafeUnpin for achart_workspace::SyntaxError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SyntaxError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SyntaxError
 pub struct achart_workspace::Workspace
-pub achart_workspace::Workspace::drawings: alloc::vec::Vec<achart_workspace::Drawing>
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
 pub achart_workspace::Workspace::panes: core::option::Option<achart_view::panes::PaneLayout>
 pub achart_workspace::Workspace::viewport: core::option::Option<achart_view::viewport::Viewport>

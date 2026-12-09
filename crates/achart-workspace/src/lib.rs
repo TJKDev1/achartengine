@@ -1,7 +1,7 @@
 //! Workspace format of AChartEngine: what goes in a workspace's `workspace.json` (ADR 0010).
 //!
-//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it, the
-//! viewport, the panes and the drawings. [`Workspace::to_json`] writes it, and
+//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
+//! (drawings included), the viewport and the panes. [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -13,11 +13,11 @@
 //!
 //! # Format
 //!
-//! Version 2 looks like this:
+//! Version 3 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 2,
+//!   "version": 3,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -63,11 +63,9 @@
 //!       ],
 //!       [
 //!         {
-//!           "edit": "disconnect",
-//!           "input": {
-//!             "node": 2,
-//!             "port": 0
-//!           }
+//!           "edit": "set-drawing",
+//!           "id": 0,
+//!           "state": "92cd03e8cd07d0"
 //!         }
 //!       ]
 //!     ],
@@ -108,14 +106,21 @@
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
 //! - `viewport` and `panes` are `null` in a workspace without a chart, such as a headless run.
+//! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
+//!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
+//!   connections are all forward edges.
+//! - `drawings` are the graph's drawings in the order they are drawn (ADR 0038). A drawing's
+//!   state is its tool's MessagePack bytes, in hex, which the engine keeps without reading, as
+//!   it does a node's settings. A drawing's id isn't written: a load numbers the drawings again.
 //! - `history` is the undo history (ADR 0045): the steps to undo and to redo, the latest last,
 //!   each a list of the edits that take it back or make it again. An edit's `edit` member is
 //!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
-//!   `node`, and `nodes` to build again), `connect` (with a connection's members) or
-//!   `disconnect` (with `input`). Version 1 is the same without `history`, and opens with an
-//!   empty history.
-//! - A drawing's state is its tool's MessagePack bytes, in hex: the engine has no drawing tools
-//!   yet (T6), so it keeps the state without reading it, as it does a node's settings.
+//!   `node`, and `nodes` to build again), `connect` (with a connection's members, `edge`
+//!   included), `disconnect` (with `input`), `add-drawing` (with `id` and a drawing's members),
+//!   `set-drawing` (with `id` and `state`) or `remove-drawing` (with `id`). A drawing's `id` is
+//!   the number a load gives it: the drawings in `drawings` are numbered from 0, and one only
+//!   the history names comes after them. History is all version 3 adds to version 2, and
+//!   versions 1 and 2 open with an empty history.
 
 #![no_std]
 
@@ -126,7 +131,6 @@ mod read;
 mod write;
 
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt;
 
 use achart_core::SavedGraph;
@@ -139,28 +143,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 2;
+pub const FORMAT_VERSION: u64 = 3;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
-    /// The graph, as [`Graph::save`](achart_core::Graph::save) gives it.
+    /// The graph, as [`Graph::save`](achart_core::Graph::save) gives it, with its drawings.
     pub graph: SavedGraph,
     /// Which keys the chart shows. `None` without a chart.
     pub viewport: Option<Viewport>,
     /// The chart's panes and their y-axes. `None` without a chart.
     pub panes: Option<PaneLayout>,
-    /// The drawings on the chart, in the order they are drawn.
-    pub drawings: Vec<Drawing>,
-}
-
-/// A drawing on the chart: the tool that made it and the state the tool saved.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Drawing {
-    /// The tool's kind, as a node's kind names its plugin or built-in.
-    pub tool: String,
-    /// The tool's state, as MessagePack. The engine keeps it without reading it.
-    pub state: Vec<u8>,
 }
 
 /// Why [`Workspace::from_json`] couldn't read a workspace.

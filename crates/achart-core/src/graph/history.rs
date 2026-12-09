@@ -28,12 +28,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::saved::{Connection, SavedEdit, SavedHistory, SavedNode};
-use super::wiring::{Built, Signature};
-use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError};
+use super::saved::{SavedEdit, SavedHistory, SavedNode};
+use super::wiring::{Built, Connection, Signature};
+use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
+use crate::InputPort;
 use crate::description::{NodeDescription, NodeFactory};
+use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
-use crate::{InputPort, OutputPort};
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
@@ -220,8 +221,12 @@ impl Graph {
         Ok(())
     }
 
-    /// Sets the history to `history`, and journals it.
+    /// Sets the history to `history`, and journals it. The drawing ids it names are no longer
+    /// handed out, as if their drawings had been added.
     pub(super) fn set_history(&mut self, history: SavedHistory) {
+        if let Some(top) = history.drawing_ids().max() {
+            self.next_drawing = self.next_drawing.max(top.0.saturating_add(1));
+        }
         self.history.set(&history);
         self.edits.push(HostEdit::SetHistory { history });
     }
@@ -277,10 +282,16 @@ pub(super) enum InverseEdit {
         node: NodeId,
         rebuilds: Vec<Rebuild>,
     },
-    /// [`HostEdit::Connect`].
-    Connect { from: OutputPort, to: InputPort },
+    /// [`HostEdit::Connect`] or [`HostEdit::ConnectFeedback`], by the wire's edge.
+    Connect(Connection),
     /// [`HostEdit::Disconnect`].
     Disconnect { input: InputPort },
+    /// [`HostEdit::AddDrawing`], putting a removed drawing back.
+    AddDrawing { id: DrawingId, drawing: Drawing },
+    /// [`HostEdit::SetDrawing`].
+    SetDrawing { id: DrawingId, state: Vec<u8> },
+    /// [`HostEdit::RemoveDrawing`].
+    RemoveDrawing { id: DrawingId },
 }
 
 impl InverseEdit {
@@ -302,7 +313,12 @@ impl InverseEdit {
                 .iter()
                 .map(|rebuild| (&rebuild.description, rebuild.signature.as_ref()))
                 .collect(),
-            Self::Remove { .. } | Self::Connect { .. } | Self::Disconnect { .. } => Vec::new(),
+            Self::Remove { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. } => Vec::new(),
         }
     }
 
@@ -323,11 +339,17 @@ impl InverseEdit {
                 description: description.clone(),
             },
             Self::Restart { node, .. } => HostEdit::Restart { node: *node },
-            Self::Connect { from, to } => HostEdit::Connect {
-                from: *from,
-                to: *to,
-            },
+            Self::Connect(wire) => connect_edit(*wire),
             Self::Disconnect { input } => HostEdit::Disconnect { input: *input },
+            Self::AddDrawing { id, drawing } => HostEdit::AddDrawing {
+                id: *id,
+                drawing: drawing.clone(),
+            },
+            Self::SetDrawing { id, state } => HostEdit::SetDrawing {
+                id: *id,
+                state: state.clone(),
+            },
+            Self::RemoveDrawing { id } => HostEdit::RemoveDrawing { id: *id },
         }
     }
 
@@ -356,11 +378,17 @@ impl InverseEdit {
                     .map(|rebuild| saved_node(&rebuild.node, &rebuild.description))
                     .collect(),
             },
-            Self::Connect { from, to } => SavedEdit::Connect(Connection {
-                from: *from,
-                to: *to,
-            }),
+            Self::Connect(wire) => SavedEdit::Connect(*wire),
             Self::Disconnect { input } => SavedEdit::Disconnect { input: *input },
+            Self::AddDrawing { id, drawing } => SavedEdit::AddDrawing {
+                id: *id,
+                drawing: drawing.clone(),
+            },
+            Self::SetDrawing { id, state } => SavedEdit::SetDrawing {
+                id: *id,
+                state: state.clone(),
+            },
+            Self::RemoveDrawing { id } => SavedEdit::RemoveDrawing { id: *id },
         }
     }
 
@@ -389,11 +417,17 @@ impl InverseEdit {
                     })
                     .collect(),
             },
-            SavedEdit::Connect(connection) => Self::Connect {
-                from: connection.from,
-                to: connection.to,
-            },
+            SavedEdit::Connect(connection) => Self::Connect(*connection),
             SavedEdit::Disconnect { input } => Self::Disconnect { input: *input },
+            SavedEdit::AddDrawing { id, drawing } => Self::AddDrawing {
+                id: *id,
+                drawing: drawing.clone(),
+            },
+            SavedEdit::SetDrawing { id, state } => Self::SetDrawing {
+                id: *id,
+                state: state.clone(),
+            },
+            SavedEdit::RemoveDrawing { id } => Self::RemoveDrawing { id: *id },
         }
     }
 }
@@ -580,8 +614,11 @@ impl Inverse {
                 InverseEdit::Remove { .. }
                 | InverseEdit::Restore { .. }
                 | InverseEdit::Restart { .. }
-                | InverseEdit::Connect { .. }
-                | InverseEdit::Disconnect { .. },
+                | InverseEdit::Connect(_)
+                | InverseEdit::Disconnect { .. }
+                | InverseEdit::AddDrawing { .. }
+                | InverseEdit::SetDrawing { .. }
+                | InverseEdit::RemoveDrawing { .. },
             )
             | None => None,
         };

@@ -1,11 +1,11 @@
 //! Tests of undo and redo of the host's edits (#119).
 
 use super::replay_tests::{Orders, RandomWalk, closes, describe, factory, replay_all, run};
-use super::{Graph, Node, NodeError, NodeId, ReplayError, UndoError, wiring};
+use super::{Connection, Graph, Node, NodeError, NodeId, ReplayError, UndoError, wiring};
+use crate::InputPort;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::journal::{HostEdit, JournalStep};
-use crate::{InputPort, OutputPort};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::ToString;
@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 pub(super) type NodeShape = (
     NodeId,
     Option<NodeDescription>,
-    Vec<Option<OutputPort>>,
+    Vec<Option<wiring::Source>>,
     Vec<Vec<InputPort>>,
 );
 
@@ -466,7 +466,8 @@ fn an_undo_that_diverges_clears_the_history() {
     let (mut graph, [_, jitter, last, spare]) = chain();
     let mut built = factory(RandomWalk::new(100.0));
     graph.remove(jitter);
-    wiring::connect(&mut graph.ports, spare.output(0), last.input(0)).unwrap();
+    let wire = Connection::forward(spare.output(0), last.input(0));
+    wiring::connect(&mut graph.ports, wire).unwrap();
     assert_eq!(
         graph.undo(&mut built),
         Err(UndoError::Diverged {

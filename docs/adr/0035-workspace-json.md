@@ -61,8 +61,9 @@ such as one to an unbuilt node, is reported as `Unconnected`. `SavedGraph::keep_
 the unbuilt nodes and their connections back into the next save, so opening a workspace without
 a plugin and saving it doesn't lose that plugin's nodes. A connection the graph refuses between
 two built nodes stays out, because the installed plugins say it can't be made; the app sees it in
-`Loaded::unconnected` and can tell the user. A load leaves the undo history empty: it isn't an edit the user made, and
-keeping undo across a reload is #155.
+`Loaded::unconnected` and can tell the user. A load leaves the undo history empty: it isn't an
+edit the user made, and keeping undo across a reload is #155. ADR 0045 later saved the history in
+format version 3, and a load puts it back.
 
 The format is versioned by a `version` member. Each version gets its own reader, and readers stay
 when a new version comes, so every older file opens. A test reads a frozen version 1 file in
@@ -74,7 +75,9 @@ bytes, so people can read and edit them. An integer has no decimal point and an 
 one or an exponent, so each reads back as its type; a NaN or infinite `f64` is
 `{"f64": "NaN"}`. Any other bytes are kept as hex in `settings_msgpack`, since the factory must
 get the bytes it was saved with. A drawing is its tool's kind and its MessagePack state in hex,
-which the engine keeps without reading, as it does node settings; T6 decides what goes in it.
+which the engine keeps without reading, as it does node settings. The drawings are part of the
+`SavedGraph`, since the graph keeps them (ADR 0038), and `drawings` lists them in drawing order
+without their ids.
 The viewport and the panes are `null` when there is no chart, as in a headless run.
 
 ## Consequences
@@ -94,8 +97,8 @@ The viewport and the panes are `null` when there is no chart, as in a headless r
   and keeps numbers as text so a `u64` seed or an `i64` timestamp reads back exactly. A number
   too large for its type is refused rather than rounded to infinity. It skips a leading
   byte-order mark, which some Windows editors write.
-- The undo history isn't saved, and a loaded graph's outputs start empty: its sources bring their
-  data in again.
+- The undo history isn't saved (format version 3 saves it, ADR 0045), and a loaded graph's
+  outputs start empty: its sources bring their data in again.
 - Output schemas derive from the inputs (ADR 0032), so `Graph::load` makes the connections into a
   node before those out of it, whatever their saved order: a connection that relies on a derived
   column fits only once its source is fed. A connection the rebuilt nodes' derived schemas no

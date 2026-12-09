@@ -7,24 +7,23 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
-use achart_core::{Connection, NodeId, SavedEdit, SavedHistory, SavedNode};
+use achart_core::{
+    Connection, Drawing, DrawingId, Edge, NodeId, SavedEdit, SavedHistory, SavedNode,
+};
 use achart_view::{AxisSide, Pane, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
-use crate::{Drawing, FORMAT_VERSION, Workspace};
+use crate::{FORMAT_VERSION, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
     object([
         ("version", number(FORMAT_VERSION)),
         ("seed", number(graph.seed)),
-        (
-            "nodes",
-            Json::Array(graph.nodes.iter().map(node_json).collect()),
-        ),
+        ("nodes", Json::Array(graph.nodes.iter().map(node).collect())),
         (
             "connections",
-            Json::Array(graph.connections.iter().map(connection_json).collect()),
+            Json::Array(graph.connections.iter().map(connection).collect()),
         ),
         ("history", history(&graph.history)),
         (
@@ -34,12 +33,12 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
         ("panes", workspace.panes.as_ref().map_or(Json::Null, panes)),
         (
             "drawings",
-            Json::Array(workspace.drawings.iter().map(drawing).collect()),
+            Json::Array(graph.drawings.iter().map(drawing).collect()),
         ),
     ])
 }
 
-fn node_json(node: &SavedNode) -> Json {
+fn node(node: &SavedNode) -> Json {
     let id = number(node.id.index());
     let kind = Json::Str(node.description.kind.clone());
     let bytes = &node.description.settings;
@@ -78,11 +77,14 @@ fn setting(value: &Setting) -> Json {
     }
 }
 
-fn connection_json(connection: &Connection) -> Json {
-    object([
-        ("from", port(connection.from.node, connection.from.port)),
-        ("to", port(connection.to.node, connection.to.port)),
-    ])
+/// A connection, with an `edge` member only for a feedback edge.
+fn connection(connection: &Connection) -> Json {
+    let from = ("from", port(connection.from.node, connection.from.port));
+    let to = ("to", port(connection.to.node, connection.to.port));
+    match connection.edge {
+        Edge::Forward => object([from, to]),
+        Edge::Feedback => object([from, to, ("edge", Json::Str(String::from("feedback")))]),
+    }
 }
 
 fn history(history: &SavedHistory) -> Json {
@@ -101,33 +103,52 @@ fn history(history: &SavedHistory) -> Json {
 }
 
 /// An edit of the undo history: an object with the kind of edit in `edit`, and the members
-/// that kind needs beside it, as a node or a connection has them elsewhere.
+/// that kind needs beside it, as a node, a connection or a drawing has them elsewhere.
 fn saved_edit(edit: &SavedEdit) -> Json {
-    let id = |node: NodeId| number(node.index());
+    let node_id = |id: NodeId| number(id.index());
+    let drawing_id = |id: DrawingId| ("id", number(id.0));
     match edit {
-        SavedEdit::Remove { node } => object([("edit", text("remove")), ("node", id(*node))]),
-        SavedEdit::Restore { node } => tagged("restore", node_json(node)),
-        SavedEdit::Replace { node } => tagged("replace", node_json(node)),
-        SavedEdit::Restart { node, nodes } => object([
+        SavedEdit::Remove { node: id } => {
+            object([("edit", text("remove")), ("node", node_id(*id))])
+        }
+        SavedEdit::Restore { node: saved } => tagged("restore", [], node(saved)),
+        SavedEdit::Replace { node: saved } => tagged("replace", [], node(saved)),
+        SavedEdit::Restart { node: id, nodes } => object([
             ("edit", text("restart")),
-            ("node", id(*node)),
-            ("nodes", Json::Array(nodes.iter().map(node_json).collect())),
+            ("node", node_id(*id)),
+            ("nodes", Json::Array(nodes.iter().map(node).collect())),
         ]),
-        SavedEdit::Connect(connection) => tagged("connect", connection_json(connection)),
+        SavedEdit::Connect(wire) => tagged("connect", [], connection(wire)),
         SavedEdit::Disconnect { input } => object([
             ("edit", text("disconnect")),
             ("input", port(input.node, input.port)),
         ]),
+        SavedEdit::AddDrawing { id, drawing: saved } => {
+            tagged("add-drawing", [drawing_id(*id)], drawing(saved))
+        }
+        SavedEdit::SetDrawing { id, state } => object([
+            ("edit", text("set-drawing")),
+            drawing_id(*id),
+            ("state", Json::Str(hex(state))),
+        ]),
+        SavedEdit::RemoveDrawing { id } => {
+            object([("edit", text("remove-drawing")), drawing_id(*id)])
+        }
     }
 }
 
-/// `json`, an object, with an `edit` member naming `kind` first.
-fn tagged(kind: &str, json: Json) -> Json {
-    let mut members = vec![(String::from("edit"), text(kind))];
+/// `json`, an object, with an `edit` member naming `kind` first and then `members`.
+fn tagged<const N: usize>(kind: &str, members: [(&str, Json); N], json: Json) -> Json {
+    let mut all = vec![(String::from("edit"), text(kind))];
+    all.extend(
+        members
+            .into_iter()
+            .map(|(name, value)| (String::from(name), value)),
+    );
     if let Json::Object(rest) = json {
-        members.extend(rest);
+        all.extend(rest);
     }
-    Json::Object(members)
+    Json::Object(all)
 }
 
 fn text(value: &str) -> Json {

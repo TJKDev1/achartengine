@@ -1,9 +1,10 @@
 //! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
 //!
 //! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
-//! and description, and the connections. It holds no outputs, so a loaded graph starts over and
-//! its sources bring their data in again. The ids stay as they were, because each node's
-//! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
+//! and description, the connections and the drawings. It holds no outputs, so a loaded graph
+//! starts over and its sources bring their data in again. The node ids stay as they were,
+//! because each node's random numbers are seeded from its id (DESIGN §7), and the app refers to
+//! nodes by id.
 //!
 //! It also holds the undo history, so the user can undo the edits made before the save
 //! (ADR 0045). A load puts the history back only if the graph loaded whole and the history
@@ -14,8 +15,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{ConnectError, Graph, InputPort, NodeError, NodeId, OutputPort};
+use super::wiring::{self, Connection, Edge};
+use super::{ConnectError, Graph, InputPort, NodeError, NodeId};
 use crate::description::{NodeDescription, NodeFactory};
+use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 
 /// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
@@ -29,6 +32,10 @@ pub struct SavedGraph {
     pub nodes: Vec<SavedNode>,
     /// The connections, in the order to make them.
     pub connections: Vec<Connection>,
+    /// The drawings, in the order they are drawn. Their ids aren't saved: a load numbers them
+    /// again from 0 in this order. The history names drawings by these numbers, and a drawing
+    /// it puts back that the graph doesn't have gets a number after them (ADR 0045).
+    pub drawings: Vec<Drawing>,
     /// The undo history.
     pub history: SavedHistory,
 }
@@ -80,6 +87,25 @@ pub enum SavedEdit {
         /// The input port.
         input: InputPort,
     },
+    /// Put a removed drawing back.
+    AddDrawing {
+        /// The drawing's id.
+        id: DrawingId,
+        /// The drawing.
+        drawing: Drawing,
+    },
+    /// Give drawing `id` the state `state`.
+    SetDrawing {
+        /// The drawing.
+        id: DrawingId,
+        /// Its state.
+        state: Vec<u8>,
+    },
+    /// Take drawing `id` off the chart.
+    RemoveDrawing {
+        /// The drawing.
+        id: DrawingId,
+    },
 }
 
 /// A node of a [`SavedGraph`].
@@ -89,15 +115,6 @@ pub struct SavedNode {
     pub id: NodeId,
     /// How the host's factory builds it.
     pub description: NodeDescription,
-}
-
-/// A connection from an output port to an input port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Connection {
-    /// The output port.
-    pub from: OutputPort,
-    /// The input port.
-    pub to: InputPort,
 }
 
 /// A graph [`Graph::load`] built, with the nodes and connections it couldn't put in it.
@@ -182,8 +199,8 @@ impl core::error::Error for LoadError {}
 
 impl Graph {
     /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
-    /// connections, by input port, and its undo history, where an open group's edits so far
-    /// are the latest step.
+    /// connections with their kinds of edge, by input port, its drawings, in drawing order, and
+    /// its undo history, where an open group's edits so far are the latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -202,24 +219,40 @@ impl Graph {
             .iter()
             .enumerate()
             .flat_map(|(id, ports)| {
-                ports
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(port, from)| {
-                        Some(Connection {
-                            from: (*from)?,
-                            to: NodeId(id).input(port),
-                        })
-                    })
+                (0..ports.sources.len()).filter_map(move |port| {
+                    wiring::connection_into(&self.ports, NodeId(id).input(port))
+                })
             })
             .collect();
+        let history = self.saved_history();
+        let numbers = self.saved_drawing_ids(&history);
         SavedGraph {
             seed: self.journal.seed,
             nodes,
             connections,
-            history: self.saved_history(),
+            drawings: self.drawings.values().cloned().collect(),
+            history: history.with_drawings_numbered(&numbers),
         }
+    }
+
+    /// The id each drawing the graph has or `history` names gets in a saved graph: the
+    /// drawings the graph has are numbered from 0 in drawing order, as a load numbers them,
+    /// and the ones only the history names follow in the same order.
+    ///
+    /// Numbering the history's drawings after the graph's keeps each id the history names apart
+    /// from the graph's. It moves a drawing an undo puts back after a reload above the drawings
+    /// saved with the graph, since a load has no ids between theirs to give it.
+    fn saved_drawing_ids(&self, history: &SavedHistory) -> BTreeMap<DrawingId, DrawingId> {
+        let only_in_history: BTreeSet<DrawingId> = history
+            .drawing_ids()
+            .filter(|id| !self.drawings.contains_key(id))
+            .collect();
+        self.drawings
+            .keys()
+            .copied()
+            .chain(only_in_history)
+            .zip((0..).map(DrawingId))
+            .collect()
     }
 
     /// Builds the graph `saved` describes, with `factory` building each node.
@@ -233,6 +266,10 @@ impl Graph {
     /// loaded graph has nothing for [`take_dropped`](Self::take_dropped).
     /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
+    ///
+    /// The drawings are added in their saved order and numbered from 0. The graph keeps a
+    /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
+    /// saved again with the graph.
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -252,6 +289,9 @@ impl Graph {
             .filter_map(|node| graph.load_node(node, factory))
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
+        for drawing in &saved.drawings {
+            graph.add_drawing(drawing.clone());
+        }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
         let history_dropped = graph.load_history(&saved.history, loaded_whole);
         Ok(Loaded {
@@ -289,7 +329,7 @@ impl Graph {
         let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
         for at in in_wiring_order(connections) {
             if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
-                *error = self.connect(connection.from, connection.to).err();
+                *error = self.connect_with(*connection).err();
             }
         }
         let mut unconnected: Vec<Unconnected> = connections
@@ -304,9 +344,8 @@ impl Graph {
             .collect();
         // The wiring order leaves derivation nothing to drop, except around a cycle a file
         // shouldn't hold. Trying a dropped connection again reports why it doesn't fit.
-        for (from, to) in self.take_dropped() {
-            if let Err(error) = self.connect(from, to) {
-                let connection = Connection { from, to };
+        for connection in self.take_dropped() {
+            if let Err(error) = self.connect_with(connection) {
                 unconnected.push(Unconnected { connection, error });
             }
         }
@@ -333,12 +372,12 @@ impl Graph {
         false
     }
 
-    /// Whether each edit in `history` finds the nodes it names. It walks the steps to undo
-    /// from the latest, and separately the steps to redo from the next to redo, keeping track
-    /// of the nodes the edits before have removed or put back. A restore needs its node
-    /// absent, and every other edit needs its nodes there. Ids at or above the next free id
-    /// count as absent, since the load reserves them, and ids above [`MAX_LOADED_ID`] don't
-    /// fit.
+    /// Whether each edit in `history` finds the nodes and drawings it names. It walks the
+    /// steps to undo from the latest, and separately the steps to redo from the next to redo,
+    /// keeping track of what the edits before have removed or put back. A restore and an add
+    /// of a drawing need what they put back absent, and every other edit needs what it names
+    /// there. Node ids at or above the next free id count as absent, since the load reserves
+    /// them, and ids above [`MAX_LOADED_ID`] don't fit.
     ///
     /// It doesn't check the wiring: an edit that fails when it is undone clears the history
     /// then ([`UndoError::Diverged`](super::UndoError::Diverged)).
@@ -348,21 +387,34 @@ impl Graph {
             && self.steps_fit(&history.redo)
     }
 
-    /// Whether `steps`, made latest first from the present graph, find their nodes as
+    /// Whether `steps`, made latest first from the present graph, find what they name as
     /// [`history_fits`](Self::history_fits) says.
     fn steps_fit(&self, steps: &[Vec<SavedEdit>]) -> bool {
-        // Whether each node the edits so far have removed or put back is there now.
-        let mut presence: BTreeMap<NodeId, bool> = BTreeMap::new();
+        // Whether each node or drawing the edits so far have removed or put back is there now.
+        let mut presence: BTreeMap<Named, bool> = BTreeMap::new();
         for edit in steps.iter().rev().flatten() {
-            let there = |id: NodeId| presence.get(&id).copied().unwrap_or(self.exists(id));
-            if !edit.finds_its_nodes(there) {
+            let there = |named: Named| {
+                presence
+                    .get(&named)
+                    .copied()
+                    .unwrap_or_else(|| self.has(named))
+            };
+            if !edit.finds_what_it_names(there) {
                 return false;
             }
-            if let Some((node, there)) = edit.presence_after() {
-                presence.insert(node, there);
+            if let Some((named, there)) = edit.presence_after() {
+                presence.insert(named, there);
             }
         }
         true
+    }
+
+    /// Whether the graph has `named`.
+    fn has(&self, named: Named) -> bool {
+        match named {
+            Named::Node(id) => self.exists(id),
+            Named::Drawing(id) => self.drawings.contains_key(&id),
+        }
     }
 
     /// Hands out the next id without a node in it, as if its node had been removed, and
@@ -421,39 +473,104 @@ impl SavedGraph {
     }
 }
 
+/// A node or a drawing that an edit of a saved history names.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    Node(NodeId),
+    Drawing(DrawingId),
+}
+
 impl SavedHistory {
     /// Every node id an edit names, with repeats.
     fn node_ids(&self) -> impl Iterator<Item = NodeId> {
-        self.undo
-            .iter()
-            .chain(&self.redo)
-            .flatten()
-            .flat_map(SavedEdit::node_ids)
+        self.edits().flat_map(SavedEdit::node_ids)
+    }
+
+    /// Every drawing id an edit names, with repeats.
+    pub(super) fn drawing_ids(&self) -> impl Iterator<Item = DrawingId> {
+        self.edits().filter_map(SavedEdit::drawing_id)
+    }
+
+    /// The history with each drawing id an edit names changed to its number in `numbers`.
+    fn with_drawings_numbered(mut self, numbers: &BTreeMap<DrawingId, DrawingId>) -> Self {
+        for edit in self.undo.iter_mut().chain(&mut self.redo).flatten() {
+            if let Some(id) = edit.drawing_id_mut()
+                && let Some(number) = numbers.get(id)
+            {
+                *id = *number;
+            }
+        }
+        self
+    }
+
+    /// Every edit, of the steps to undo and then of the steps to redo.
+    fn edits(&self) -> impl Iterator<Item = &SavedEdit> {
+        self.undo.iter().chain(&self.redo).flatten()
     }
 }
 
 impl SavedEdit {
-    /// Whether the nodes the edit names are where it needs them, given `there`, which says
-    /// whether a node is in the graph: absent for a restore, there for every other edit.
-    fn finds_its_nodes(&self, there: impl Fn(NodeId) -> bool) -> bool {
+    /// Whether what the edit names is where it needs it, given `there`, which says whether a
+    /// node or a drawing is in the graph: absent for a restore or an add of a drawing, there
+    /// for every other edit.
+    fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
+        let node_there = |id: NodeId| there(Named::Node(id));
         match self {
-            Self::Remove { node } => there(*node),
-            Self::Restore { node } => !there(node.id),
-            Self::Replace { node } => there(node.id),
+            Self::Remove { node } => node_there(*node),
+            Self::Restore { node } => !node_there(node.id),
+            Self::Replace { node } => node_there(node.id),
             Self::Restart { node, nodes } => {
-                there(*node) && nodes.iter().all(|saved| there(saved.id))
+                node_there(*node) && nodes.iter().all(|saved| node_there(saved.id))
             }
-            Self::Connect(connection) => there(connection.from.node) && there(connection.to.node),
-            Self::Disconnect { input } => there(input.node),
+            Self::Connect(connection) => {
+                node_there(connection.from.node) && node_there(connection.to.node)
+            }
+            Self::Disconnect { input } => node_there(input.node),
+            Self::AddDrawing { id, .. } => !there(Named::Drawing(*id)),
+            Self::SetDrawing { id, .. } | Self::RemoveDrawing { id } => there(Named::Drawing(*id)),
         }
     }
 
-    /// The node the edit removes or puts back, and whether it is there after the edit.
-    fn presence_after(&self) -> Option<(NodeId, bool)> {
+    /// The node or drawing the edit removes or puts back, and whether it is there after the
+    /// edit.
+    fn presence_after(&self) -> Option<(Named, bool)> {
         match self {
-            Self::Remove { node } => Some((*node, false)),
-            Self::Restore { node } => Some((node.id, true)),
+            Self::Remove { node } => Some((Named::Node(*node), false)),
+            Self::Restore { node } => Some((Named::Node(node.id), true)),
+            Self::AddDrawing { id, .. } => Some((Named::Drawing(*id), true)),
+            Self::RemoveDrawing { id } => Some((Named::Drawing(*id), false)),
             Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::SetDrawing { .. } => None,
+        }
+    }
+
+    /// The id of the drawing the edit names, if it names one.
+    fn drawing_id(&self) -> Option<DrawingId> {
+        match self {
+            Self::AddDrawing { id, .. }
+            | Self::SetDrawing { id, .. }
+            | Self::RemoveDrawing { id } => Some(*id),
+            Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. } => None,
+        }
+    }
+
+    /// The id of the drawing the edit names, to change it, if it names one.
+    fn drawing_id_mut(&mut self) -> Option<&mut DrawingId> {
+        match self {
+            Self::AddDrawing { id, .. }
+            | Self::SetDrawing { id, .. }
+            | Self::RemoveDrawing { id } => Some(id),
+            Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
             | Self::Disconnect { .. } => None,
@@ -470,6 +587,9 @@ impl SavedEdit {
                 .collect(),
             Self::Connect(connection) => vec![connection.from.node, connection.to.node],
             Self::Disconnect { input } => vec![input.node],
+            Self::AddDrawing { .. } | Self::SetDrawing { .. } | Self::RemoveDrawing { .. } => {
+                Vec::new()
+            }
         }
     }
 }
@@ -496,12 +616,19 @@ impl NodeId {
 /// A node derives its output schemas only once every input is connected (ADR 0032), so a
 /// connection relying on a derived column fits only after the connections upstream of it. The
 /// saved order, by input port, would put a consumer with a lower id than its source first.
+///
+/// A feedback edge hands on its source's declared schema, which needs nothing connected first
+/// (`wiring::fed_schema`), so a feedback connection is ready from the start. Its target still
+/// waits for it, as for any input.
 fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let mut waiting_inputs: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut out_of: BTreeMap<NodeId, Vec<usize>> = BTreeMap::new();
     for (at, connection) in connections.iter().enumerate() {
         *waiting_inputs.entry(connection.to.node).or_default() += 1;
-        out_of.entry(connection.from.node).or_default().push(at);
+        match connection.edge {
+            Edge::Forward => out_of.entry(connection.from.node).or_default().push(at),
+            Edge::Feedback => {}
+        }
     }
     let is_ready = |node: &NodeId, waiting: &BTreeMap<NodeId, usize>| {
         waiting.get(node).is_none_or(|&count| count == 0)
@@ -510,7 +637,10 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
         .filter(|&at| {
             connections
                 .get(at)
-                .is_some_and(|connection| is_ready(&connection.from.node, &waiting_inputs))
+                .is_some_and(|connection| match connection.edge {
+                    Edge::Forward => is_ready(&connection.from.node, &waiting_inputs),
+                    Edge::Feedback => true,
+                })
         })
         .collect();
     let mut ordered = Vec::with_capacity(connections.len());

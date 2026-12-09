@@ -3,12 +3,19 @@
 //!
 //! These are free functions over the list of [`Ports`], apart from the graph's other per-node
 //! lists, since they only read and change the connections.
+//!
+//! A connection is an edge of one of two kinds ([`Edge`]). A forward edge passes its source's
+//! changes on in the same step, so its source runs first. A feedback edge passes them on at the
+//! start of the next step, so its source runs after the node it feeds (ADR 0042). Both kinds
+//! constrain the order the nodes run in, and a connection that would make that order a loop is
+//! refused.
 
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{ConnectError, InputPort, Node, NodeId, OutputPort};
+use crate::dataset::Dataset;
 use crate::description::NodeDescription;
 use crate::schema::Schema;
 
@@ -27,10 +34,76 @@ pub(super) struct Ports {
     pub(super) journaled: bool,
     /// How to build the node again. `None` only for a removed node.
     pub(super) description: Option<NodeDescription>,
-    /// One entry per input port: the output port feeding it, if any.
-    pub(super) sources: Vec<Option<OutputPort>>,
-    /// One entry per output port: the input ports it feeds, in the order they were connected.
+    /// One entry per input port: what feeds it, if anything.
+    pub(super) sources: Vec<Option<Source>>,
+    /// One entry per output port: the input ports it feeds, over either kind of edge, in the
+    /// order they were connected.
     pub(super) consumers: Vec<Vec<InputPort>>,
+    /// One entry per output port: a dataset with its schema's columns and no rows, which a
+    /// feedback edge from it hands on until the port's first reset. `None` if the schema
+    /// can't describe a dataset.
+    pub(super) empty_outputs: Vec<Option<Dataset>>,
+}
+
+/// The kind of a connection: how its input gets the changes of the output feeding it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Edge {
+    /// In the same step: the output's node runs before the input's
+    /// ([`Graph::connect`](super::Graph::connect)).
+    #[default]
+    Forward,
+    /// At the start of the next step: the output's node runs after the input's
+    /// ([`Graph::connect_feedback`](super::Graph::connect_feedback), ADR 0042).
+    Feedback,
+}
+
+/// A connection from an output port to an input port, over an edge of some kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Connection {
+    /// The output port.
+    pub from: OutputPort,
+    /// The input port.
+    pub to: InputPort,
+    /// How `to` gets `from`'s changes.
+    pub edge: Edge,
+}
+
+/// What feeds an input port: an output port, over an edge of some kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) from: OutputPort,
+    pub(super) edge: Edge,
+}
+
+impl Connection {
+    /// A connection over a forward edge, as [`Graph::connect`](super::Graph::connect) makes.
+    #[must_use]
+    pub const fn forward(from: OutputPort, to: InputPort) -> Self {
+        Self {
+            from,
+            to,
+            edge: Edge::Forward,
+        }
+    }
+
+    /// A connection over a feedback edge, as
+    /// [`Graph::connect_feedback`](super::Graph::connect_feedback) makes.
+    #[must_use]
+    pub const fn feedback(from: OutputPort, to: InputPort) -> Self {
+        Self {
+            from,
+            to,
+            edge: Edge::Feedback,
+        }
+    }
+
+    /// What feeds `to` over this connection.
+    pub(super) fn source(self) -> Source {
+        Source {
+            from: self.from,
+            edge: self.edge,
+        }
+    }
 }
 
 impl Ports {
@@ -73,6 +146,7 @@ impl Built {
         let ports = Ports {
             sources: vec![None; inputs.len()],
             consumers: vec![Vec::new(); outputs.len()],
+            empty_outputs: outputs.iter().map(Dataset::empty).collect(),
             inputs,
             declared_outputs: outputs.clone(),
             outputs,
@@ -101,13 +175,11 @@ impl Built {
     }
 }
 
-/// Feeds `from` into `to`, after the checks [`Graph::connect`](super::Graph::connect) lists.
-pub(super) fn connect(
-    ports: &mut [Ports],
-    from: OutputPort,
-    to: InputPort,
-) -> Result<(), ConnectError> {
-    let produced = output_schema(ports, from).ok_or(ConnectError::NoSuchOutput { output: from })?;
+/// Makes `connection`, after the checks [`Graph::connect`](super::Graph::connect) lists.
+pub(super) fn connect(ports: &mut [Ports], connection: Connection) -> Result<(), ConnectError> {
+    let Connection { from, to, edge } = connection;
+    let produced = fed_schema(ports, connection.source())
+        .ok_or(ConnectError::NoSuchOutput { output: from })?;
     let (required, current) =
         input_slot(ports, to).ok_or(ConnectError::NoSuchInput { input: to })?;
     if current.is_some() {
@@ -116,15 +188,20 @@ pub(super) fn connect(
     produced
         .satisfies(required)
         .map_err(|mismatch| ConnectError::Mismatch { from, to, mismatch })?;
-    // If `to`'s node already feeds `from`'s node, this connection would close a loop.
-    if reaches(ports, to.node, from.node) {
+    // A loop in the run order: `later` already runs before `earlier`, directly or through
+    // others. A feedback edge from a node into itself is one too.
+    let (earlier, later) = run_order(edge, from.node, to.node);
+    if reaches(ports, later, earlier) {
         return Err(ConnectError::Cycle { from, to });
+    }
+    if edge == Edge::Feedback && empty_output(ports, from).is_none() {
+        return Err(ConnectError::NoEmptyDataset { from });
     }
     if let Some(slot) = ports
         .get_mut(to.node.0)
         .and_then(|ports| ports.sources.get_mut(to.port))
     {
-        *slot = Some(from);
+        *slot = Some(connection.source());
     }
     if let Some(consumers) = ports
         .get_mut(from.node.0)
@@ -135,10 +212,10 @@ pub(super) fn connect(
     Ok(())
 }
 
-/// Removes the connection into `port`, and returns the output port that fed it. `None` if
-/// the port doesn't exist or wasn't connected.
-pub(super) fn disconnect(ports: &mut [Ports], port: InputPort) -> Option<OutputPort> {
-    let from = ports
+/// Removes the connection into `port`, and returns it. `None` if the port doesn't exist or
+/// wasn't connected.
+pub(super) fn disconnect(ports: &mut [Ports], port: InputPort) -> Option<Connection> {
+    let Source { from, edge } = ports
         .get_mut(port.node.0)?
         .sources
         .get_mut(port.port)?
@@ -149,90 +226,131 @@ pub(super) fn disconnect(ports: &mut [Ports], port: InputPort) -> Option<OutputP
     {
         consumers.retain(|&consumer| consumer != port);
     }
-    Some(from)
+    Some(Connection {
+        from,
+        to: port,
+        edge,
+    })
 }
 
 /// Removes every connection into and out of `node`, and returns them: the ones into it by
 /// input port, then the ones out of it by output port, each in the order they were made.
-pub(super) fn disconnect_all(ports: &mut [Ports], node: NodeId) -> Vec<(OutputPort, InputPort)> {
-    let Some(own) = ports.get(node.0) else {
-        return Vec::new();
-    };
-    let into = own
-        .sources
-        .iter()
-        .enumerate()
-        .filter_map(|(port, from)| Some(((*from)?, node.input(port))));
-    let out_of = own
-        .consumers
-        .iter()
-        .enumerate()
-        .flat_map(|(port, inputs)| inputs.iter().map(move |&to| (node.output(port), to)));
-    let wires: Vec<(OutputPort, InputPort)> = into.chain(out_of).collect();
-    for &(_, to) in &wires {
-        disconnect(ports, to);
+pub(super) fn disconnect_all(ports: &mut [Ports], node: NodeId) -> Vec<Connection> {
+    let connections = connections_of(ports, node);
+    for connection in &connections {
+        disconnect(ports, connection.to);
     }
-    wires
+    connections
 }
 
-/// Whether `from` feeds `to`.
-pub(super) fn is_wired(ports: &[Ports], from: OutputPort, to: InputPort) -> bool {
-    input_slot(ports, to).is_some_and(|(_, source)| source == Some(from))
+/// The connections into and out of `node`, as [`disconnect_all`] lists them.
+fn connections_of(ports: &[Ports], node: NodeId) -> Vec<Connection> {
+    let into = (0..ports.get(node.0).map_or(0, |own| own.sources.len()))
+        .filter_map(|port| connection_into(ports, node.input(port)));
+    let out_of = consumer_connections(ports, node);
+    into.chain(out_of).collect()
+}
+
+/// The connection into `port`, or `None` if nothing feeds it.
+pub(super) fn connection_into(ports: &[Ports], port: InputPort) -> Option<Connection> {
+    let (_, source) = input_slot(ports, port)?;
+    let Source { from, edge } = source?;
+    Some(Connection {
+        from,
+        to: port,
+        edge,
+    })
+}
+
+/// Whether `connection` is made.
+pub(super) fn is_wired(ports: &[Ports], connection: Connection) -> bool {
+    connection_into(ports, connection.to) == Some(connection)
 }
 
 pub(super) fn output_schema(ports: &[Ports], port: OutputPort) -> Option<&Schema> {
     ports.get(port.node.0)?.outputs.get(port.port)
 }
 
-/// Every connection out of `node`, by output port, then in the order the consumers connected.
-pub(super) fn consumer_wires(ports: &[Ports], node: NodeId) -> Vec<(OutputPort, InputPort)> {
-    ports.get(node.0).map_or_else(Vec::new, |ports| {
-        ports
-            .consumers
-            .iter()
-            .enumerate()
-            .flat_map(|(port, inputs)| inputs.iter().map(move |&to| (node.output(port), to)))
-            .collect()
-    })
+/// The schema `source` hands its input: the output's derived schema over a forward edge, and
+/// its declared one over a feedback edge.
+///
+/// A feedback edge goes against the order schemas are derived in, so its target can't wait
+/// for its source's derived schema. Taking the declared one keeps derivation a single pass
+/// that never loops: what flows back over the edge never changes what the target derives.
+pub(super) fn fed_schema(ports: &[Ports], source: Source) -> Option<&Schema> {
+    let own = ports.get(source.from.node.0)?;
+    match source.edge {
+        Edge::Forward => own.outputs.get(source.from.port),
+        Edge::Feedback => own.declared_outputs.get(source.from.port),
+    }
 }
 
-/// The schema of the output feeding each of `node`'s inputs, in port order. `None` if there is
-/// no such node or an input is unconnected.
+/// The empty dataset a feedback edge from `port` hands on until the port's first reset, or
+/// `None` if its declared schema can't describe one.
+pub(super) fn empty_output(ports: &[Ports], port: OutputPort) -> Option<&Dataset> {
+    ports
+        .get(port.node.0)?
+        .empty_outputs
+        .get(port.port)?
+        .as_ref()
+}
+
+/// Every connection out of `node`, by output port, then in the order the consumers connected.
+pub(super) fn consumer_connections(ports: &[Ports], node: NodeId) -> Vec<Connection> {
+    let Some(own) = ports.get(node.0) else {
+        return Vec::new();
+    };
+    own.consumers
+        .iter()
+        .flatten()
+        .filter_map(|&to| connection_into(ports, to))
+        .collect()
+}
+
+/// The schema fed to each of `node`'s inputs, in port order, as [`fed_schema`] gives it.
+/// `None` if there is no such node or an input is unconnected.
 pub(super) fn input_schemas(ports: &[Ports], node: NodeId) -> Option<Vec<Schema>> {
     ports
         .get(node.0)?
         .sources
         .iter()
-        .map(|source| output_schema(ports, (*source)?).cloned())
+        .map(|source| fed_schema(ports, (*source)?).cloned())
         .collect()
 }
 
 /// The schema input `port` needs, and what feeds it now.
-pub(super) fn input_slot(
-    ports: &[Ports],
-    port: InputPort,
-) -> Option<(&Schema, Option<OutputPort>)> {
+pub(super) fn input_slot(ports: &[Ports], port: InputPort) -> Option<(&Schema, Option<Source>)> {
     let own = ports.get(port.node.0)?;
     Some((own.inputs.get(port.port)?, *own.sources.get(port.port)?))
 }
 
-/// For each node, the nodes its outputs feed, once per connection.
-pub(super) fn downstream(ports: &[Ports]) -> Vec<Vec<NodeId>> {
-    ports
-        .iter()
-        .map(|own| {
-            own.consumers
-                .iter()
-                .flatten()
-                .map(|input| input.node)
-                .collect()
-        })
-        .collect()
+/// For each node, the nodes that must run after it, once per connection: the nodes its forward
+/// edges feed, and the sources of the feedback edges into it.
+pub(super) fn must_run_after(ports: &[Ports]) -> Vec<Vec<NodeId>> {
+    let mut after = vec![Vec::new(); ports.len()];
+    for (node, own) in ports.iter().enumerate() {
+        for source in own.sources.iter().flatten() {
+            let (earlier, later) = run_order(source.edge, source.from.node, NodeId(node));
+            if let Some(list) = after.get_mut(earlier.0) {
+                list.push(later);
+            }
+        }
+    }
+    after
 }
 
-/// Whether `target` is `start` or downstream of it.
+/// The node an edge of kind `edge` from `from` into `to` runs first, and the one it runs
+/// after it.
+fn run_order(edge: Edge, from: NodeId, to: NodeId) -> (NodeId, NodeId) {
+    match edge {
+        Edge::Forward => (from, to),
+        Edge::Feedback => (to, from),
+    }
+}
+
+/// Whether `target` is `start` or must run after it.
 fn reaches(ports: &[Ports], start: NodeId, target: NodeId) -> bool {
-    let downstream = downstream(ports);
+    let after = must_run_after(ports);
     let mut visited = vec![false; ports.len()];
     let mut stack = vec![start];
     while let Some(node) = stack.pop() {
@@ -243,7 +361,7 @@ fn reaches(ports: &[Ports], start: NodeId, target: NodeId) -> bool {
             && !*seen
         {
             *seen = true;
-            stack.extend(downstream.get(node.0).into_iter().flatten());
+            stack.extend(after.get(node.0).into_iter().flatten());
         }
     }
     false
