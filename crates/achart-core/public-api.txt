@@ -116,6 +116,8 @@ pub achart_core::ConnectError::Mismatch
 pub achart_core::ConnectError::Mismatch::from: achart_core::OutputPort
 pub achart_core::ConnectError::Mismatch::mismatch: achart_core::SchemaMismatch
 pub achart_core::ConnectError::Mismatch::to: achart_core::InputPort
+pub achart_core::ConnectError::NoEmptyDataset
+pub achart_core::ConnectError::NoEmptyDataset::from: achart_core::OutputPort
 pub achart_core::ConnectError::NoSuchInput
 pub achart_core::ConnectError::NoSuchInput::input: achart_core::InputPort
 pub achart_core::ConnectError::NoSuchOutput
@@ -192,6 +194,35 @@ impl core::marker::Unpin for achart_core::DatasetError
 impl core::marker::UnsafeUnpin for achart_core::DatasetError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DatasetError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DatasetError
+pub enum achart_core::Edge
+pub achart_core::Edge::Feedback
+pub achart_core::Edge::Forward
+impl core::clone::Clone for achart_core::Edge
+pub fn achart_core::Edge::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Edge
+impl core::cmp::Ord for achart_core::Edge
+pub fn achart_core::Edge::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::Edge
+pub fn achart_core::Edge::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::Edge
+pub fn achart_core::Edge::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for achart_core::Edge
+pub fn achart_core::Edge::default() -> Self
+impl core::fmt::Debug for achart_core::Edge
+pub fn achart_core::Edge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::Edge
+pub fn achart_core::Edge::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::Edge
+impl core::marker::StructuralPartialEq for achart_core::Edge
+impl core::marker::Forget for achart_core::Edge
+impl core::marker::Freeze for achart_core::Edge
+impl core::marker::Move for achart_core::Edge
+impl core::marker::Send for achart_core::Edge
+impl core::marker::Sync for achart_core::Edge
+impl core::marker::Unpin for achart_core::Edge
+impl core::marker::UnsafeUnpin for achart_core::Edge
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Edge
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Edge
 pub enum achart_core::EditError
 pub achart_core::EditError::ColumnsDiffer
 pub achart_core::EditError::KeyNotSorted
@@ -622,8 +653,12 @@ impl core::marker::UnsafeUnpin for achart_core::ColumnSpec
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ColumnSpec
 impl core::panic::unwind_safe::UnwindSafe for achart_core::ColumnSpec
 pub struct achart_core::Connection
+pub achart_core::Connection::edge: achart_core::Edge
 pub achart_core::Connection::from: achart_core::OutputPort
 pub achart_core::Connection::to: achart_core::InputPort
+impl achart_core::Connection
+pub const fn achart_core::Connection::feedback(achart_core::OutputPort, achart_core::InputPort) -> Self
+pub const fn achart_core::Connection::forward(achart_core::OutputPort, achart_core::InputPort) -> Self
 impl core::clone::Clone for achart_core::Connection
 pub fn achart_core::Connection::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Connection
@@ -736,7 +771,7 @@ pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::
 pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
 impl achart_core::Graph
 pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
-pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<(achart_core::OutputPort, achart_core::InputPort)>
+pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<achart_core::Connection>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self
 impl core::fmt::Debug for achart_core::Graph

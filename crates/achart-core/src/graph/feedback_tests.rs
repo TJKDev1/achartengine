@@ -1,9 +1,7 @@
 //! Tests of feedback edges, which hand a node's changes to another one step later (ADR 0042).
 
 use super::replay_tests::{RandomWalk, bar, bars_schema, describe};
-use super::{
-    ConnectError, Connection, Context, Edge, Graph, Input, Node, NodeError, NodeId, SavedGraph,
-};
+use super::{ConnectError, Connection, Context, Edge, Graph, Input, Node, NodeError, NodeId};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -383,7 +381,7 @@ fn a_load_makes_a_feedback_edge_saved_before_what_feeds_its_source() {
     // The feedback edge comes first in the file, and its source has no input yet when it is
     // made, which a forward edge would wait for.
     let mut fed = Loop::new();
-    let mut saved: SavedGraph = fed.graph.save();
+    let mut saved = fed.graph.save();
     saved.connections.reverse();
     let mut nodes = factory(Rc::clone(&fed.seen));
     let loaded = Graph::load(&saved, &mut nodes).unwrap();
