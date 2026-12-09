@@ -289,7 +289,6 @@ fn only_the_source_is_journaled() {
     );
 }
 
-/// Guards the bars the other tests rely on.
 /// Keeps every change it gets on its orders input, where a live broker would be.
 #[derive(Debug)]
 struct OrdersProbe(Rc<RefCell<Vec<Change>>>);
@@ -341,6 +340,7 @@ fn a_replays_orders_never_arrive_as_an_append() {
     assert_eq!(appends, 0, "no order arrived as an append");
 }
 
+/// Guards the bars the other tests rely on.
 #[test]
 fn the_csv_parses_to_every_bar() {
     let bars = CsvBars::parse(&csv()).unwrap();
