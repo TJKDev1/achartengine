@@ -20,7 +20,7 @@ achart-draw = { path = "../achart-draw", version = "0.0.0" }
 harfrust = "0.16.2"
 pollster = "1.0.3"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
-wgpu = "30.0.2"
+wgpu = "31.0.1"
 zeno = "0.3.3"
 # The library reads window events only. On Linux winit needs a backend to build, so it gets X11
 # and Wayland; window handles and title bars are the app's choice.
