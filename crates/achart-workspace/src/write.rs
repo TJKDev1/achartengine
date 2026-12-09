@@ -18,10 +18,13 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
     object([
         ("version", number(FORMAT_VERSION)),
         ("seed", number(graph.seed)),
-        ("nodes", Json::Array(graph.nodes.iter().map(node).collect())),
+        (
+            "nodes",
+            Json::Array(graph.nodes.iter().map(node_json).collect()),
+        ),
         (
             "connections",
-            Json::Array(graph.connections.iter().map(connection).collect()),
+            Json::Array(graph.connections.iter().map(connection_json).collect()),
         ),
         ("history", history(&graph.history)),
         (
@@ -36,7 +39,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
     ])
 }
 
-fn node(node: &SavedNode) -> Json {
+fn node_json(node: &SavedNode) -> Json {
     let id = number(node.id.index());
     let kind = Json::Str(node.description.kind.clone());
     let bytes = &node.description.settings;
@@ -75,7 +78,7 @@ fn setting(value: &Setting) -> Json {
     }
 }
 
-fn connection(connection: &Connection) -> Json {
+fn connection_json(connection: &Connection) -> Json {
     object([
         ("from", port(connection.from.node, connection.from.port)),
         ("to", port(connection.to.node, connection.to.port)),
@@ -103,14 +106,14 @@ fn saved_edit(edit: &SavedEdit) -> Json {
     let id = |node: NodeId| number(node.index());
     match edit {
         SavedEdit::Remove { node } => object([("edit", text("remove")), ("node", id(*node))]),
-        SavedEdit::Restore { node: saved } => tagged("restore", node(saved)),
-        SavedEdit::Replace { node: saved } => tagged("replace", node(saved)),
-        SavedEdit::Restart { node: start, nodes } => object([
+        SavedEdit::Restore { node } => tagged("restore", node_json(node)),
+        SavedEdit::Replace { node } => tagged("replace", node_json(node)),
+        SavedEdit::Restart { node, nodes } => object([
             ("edit", text("restart")),
-            ("node", id(*start)),
-            ("nodes", Json::Array(nodes.iter().map(node).collect())),
+            ("node", id(*node)),
+            ("nodes", Json::Array(nodes.iter().map(node_json).collect())),
         ]),
-        SavedEdit::Connect(wire) => tagged("connect", connection(wire)),
+        SavedEdit::Connect(connection) => tagged("connect", connection_json(connection)),
         SavedEdit::Disconnect { input } => object([
             ("edit", text("disconnect")),
             ("input", port(input.node, input.port)),

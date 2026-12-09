@@ -5,8 +5,8 @@
 //! makes the inverse edits like any other, which records their own inverses, and those become
 //! the redo step. A new edit clears what could be redone.
 //!
-//! Every edit is in the history except [`wake`](Graph::wake), which has nothing to take back,
-//! and the empty ids a [load](Graph::load) reserves. Every edit can be taken back, since every
+//! The history holds every edit except [`wake`](Graph::wake), which has nothing to take back,
+//! and the empty ids a [load](Graph::load) reserves. Each of them can be taken back, since every
 //! node has a description to build it again from. The history keeps the latest 1000 steps
 //! unless the host sets another [limit](Graph::set_undo_limit).
 //!
@@ -15,12 +15,11 @@
 //! records the edits it makes as the live graph did and follows the marks, so it builds the
 //! same history. A [save](Graph::save) keeps the history, and a load puts it back.
 //!
-//! An undo or a redo is made whole or not at all. The history keeps the ports of each node an
-//! inverse puts back, and the undo builds every node it needs before it makes any edit. A
-//! factory that fails, or builds a node with other ports, stops it there. Otherwise every edit
-//! fits: the history matches the graph, and each node it puts back has the ports it had. A
-//! history loaded from a workspace hasn't kept the ports, so its steps rely on the factory
-//! building the same node from a description, as a replay does.
+//! An undo or a redo is made whole or not at all. It builds every node it needs before it makes
+//! any edit, so a factory that fails, or builds a node with other ports than before, leaves the
+//! graph as it was. Once the nodes are built no edit can fail, because the history matches the
+//! graph. A history loaded from a workspace hasn't kept the ports, so there the factory is
+//! trusted to build the same node from its description, as a replay does.
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -112,26 +111,25 @@ impl Graph {
     }
 
     /// Undoes or redoes the latest step, as `direction` says.
+    ///
+    /// It builds the step's nodes before it touches the history, so an undo that fails leaves
+    /// an open group's edits in the group, as a replay, which never sees the failed undo,
+    /// has them.
     fn take_step(
         &mut self,
         direction: Direction,
         factory: &mut dyn NodeFactory,
     ) -> Result<bool, UndoError> {
-        // While there is a step to redo the open group has no edits, since an edit clears the
-        // redo steps, so for a redo this closes nothing. It keeps the two alike.
-        self.history.close_group();
+        let Some(step) = self.history.next_step(direction) else {
+            return Ok(false);
+        };
+        let built = build_nodes(step, factory)?;
+        self.history.close_group_for(direction);
         let Some(step) = self.history.pop(direction) else {
             return Ok(false);
         };
-        let built = match build_nodes(&step, factory) {
-            Ok(built) => built,
-            Err(error) => {
-                self.history.put_back(direction, step);
-                return Err(error);
-            }
-        };
-        let opposite = self.apply_step(step, built, direction)?;
-        self.history.push_opposite(direction, opposite);
+        let inverse = self.apply_step(&step, built, direction)?;
+        self.history.push_inverse(direction, inverse);
         Ok(true)
     }
 
@@ -143,20 +141,20 @@ impl Graph {
     /// were.
     fn apply_step(
         &mut self,
-        step: Vec<InverseEdit>,
+        step: &[InverseEdit],
         built: Vec<Built>,
         direction: Direction,
     ) -> Result<Vec<InverseEdit>, UndoError> {
         let mut built = built.into_iter();
         let mut next_built = |_: &NodeDescription| {
             built.next().ok_or_else(|| NodeError {
-                message: String::from("the undo built fewer nodes than it puts in place"),
+                message: String::from("the step built fewer nodes than it puts in place"),
             })
         };
-        let edits: Vec<HostEdit> = step.into_iter().map(InverseEdit::into_edit).collect();
-        // Can't fail: the history matches the graph, and every node the step put in place has
-        // the ports the node it stands for had. A loaded history hasn't kept the ports, so
-        // there it can fail when the factory breaks its promise to build the same node.
+        let edits: Vec<HostEdit> = step.iter().map(InverseEdit::to_edit).collect();
+        // Fails only for a history loaded from a workspace, which doesn't keep ports: there a
+        // factory that builds a different node diverges here. For a live history `build_nodes`
+        // checked the ports.
         self.make_step(&edits, &mut next_built, direction)
             .map_err(|(edit, _)| UndoError::Diverged { edit: edit.clone() })
     }
@@ -188,25 +186,24 @@ impl Graph {
         Ok(applying.finish())
     }
 
-    /// Replays an undo or a redo the journal records as `edits`: makes them, and moves the
-    /// step between the stacks as the live graph did.
+    /// Replays an undo or a redo the journal recorded as `edits`.
     ///
-    /// The step it takes off has to be the one the edits took back. If it isn't, this history
-    /// isn't the recorded graph's, so it is cleared before the edits are made. Finding no step
-    /// is no mismatch: the replay started after the step was made, as when the journal was
-    /// handed over in parts, or keeps fewer steps.
+    /// If the step on top of this history isn't the one `edits` took back, the history isn't
+    /// the recorded graph's, so it is cleared before the edits are made. If there is no step on
+    /// top, nothing is cleared: the replay may have started after that step was made, or its
+    /// limit may be lower. Either way the edits are made and the step that takes them back goes
+    /// on the other stack. An edit an undo can't make, such as an add or another undo, is
+    /// refused as diverged.
     pub(super) fn replay_step(
         &mut self,
         edits: &[HostEdit],
         build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
         direction: Direction,
     ) -> Result<(), ReplayError> {
-        if let Some(marker) = edits.iter().find(|edit| edit.marks_history()) {
-            return Err(ReplayError::Diverged {
-                edit: marker.clone(),
-            });
+        if let Some(edit) = edits.iter().find(|edit| !edit.is_undoable()) {
+            return Err(ReplayError::Diverged { edit: edit.clone() });
         }
-        self.history.close_group();
+        self.history.close_group_for(direction);
         if let Some(step) = self.history.pop(direction)
             && !step
                 .iter()
@@ -215,10 +212,10 @@ impl Graph {
         {
             self.history.clear();
         }
-        let opposite = self
+        let inverse = self
             .make_step(edits, build, direction)
             .map_err(|(_, error)| error)?;
-        self.history.push_opposite(direction, opposite);
+        self.history.push_inverse(direction, inverse);
         Ok(())
     }
 
@@ -273,8 +270,8 @@ pub(super) enum InverseEdit {
         description: NodeDescription,
         signature: Option<Signature>,
     },
-    /// [`HostEdit::Restart`], of nodes that are built from `rebuilds` in order: `node` and
-    /// every node downstream of it, by id.
+    /// [`HostEdit::Restart`] of `node` and every node downstream of it. `rebuilds` lists those
+    /// nodes by id, each with what it is built from.
     Restart {
         node: NodeId,
         rebuilds: Vec<Rebuild>,
@@ -309,22 +306,6 @@ impl InverseEdit {
     }
 
     /// The edit as the journal records it.
-    fn into_edit(self) -> HostEdit {
-        match self {
-            Self::Remove { node } => HostEdit::Remove { node },
-            Self::Restore {
-                node, description, ..
-            } => HostEdit::Restore { node, description },
-            Self::Replace {
-                node, description, ..
-            } => HostEdit::Replace { node, description },
-            Self::Restart { node, .. } => HostEdit::Restart { node },
-            Self::Connect { from, to } => HostEdit::Connect { from, to },
-            Self::Disconnect { input } => HostEdit::Disconnect { input },
-        }
-    }
-
-    /// The same as [`into_edit`](Self::into_edit), for an error that names the edit.
     fn to_edit(&self) -> HostEdit {
         match self {
             Self::Remove { node } => HostEdit::Remove { node: *node },
@@ -488,6 +469,26 @@ impl History {
         }
     }
 
+    /// The edits of the step an undo or a redo takes next, without taking it: for an undo, an
+    /// open group's edits so far, or else the latest step.
+    fn next_step(&self, direction: Direction) -> Option<Vec<&InverseEdit>> {
+        match direction {
+            Direction::Undo if !self.group.is_empty() => Some(self.group.edits().collect()),
+            Direction::Undo => self.undo.back().map(|step| step.iter().collect()),
+            Direction::Redo => self.redo.last().map(|step| step.iter().collect()),
+        }
+    }
+
+    /// Before an undo, makes an open group's edits so far a step, which is the one the undo
+    /// takes back. A redo closes nothing: an edit clears the redo stack, so while there is a
+    /// step to redo an open group has no edits.
+    fn close_group_for(&mut self, direction: Direction) {
+        match direction {
+            Direction::Undo => self.close_group(),
+            Direction::Redo => {}
+        }
+    }
+
     /// Takes the latest step off the stack `direction` takes steps from.
     fn pop(&mut self, direction: Direction) -> Option<Vec<InverseEdit>> {
         match direction {
@@ -496,16 +497,8 @@ impl History {
         }
     }
 
-    /// Puts `step` back where [`pop`](Self::pop) took it from.
-    fn put_back(&mut self, direction: Direction, step: Vec<InverseEdit>) {
-        match direction {
-            Direction::Undo => self.undo.push_back(step),
-            Direction::Redo => self.redo.push(step),
-        }
-    }
-
     /// Puts `step`, which takes back an undo or a redo, on the other stack.
-    fn push_opposite(&mut self, direction: Direction, step: Vec<InverseEdit>) {
+    fn push_inverse(&mut self, direction: Direction, step: Vec<InverseEdit>) {
         match direction {
             Direction::Undo => self.push_redo(step),
             Direction::Redo => self.push_undo(step),
@@ -614,7 +607,7 @@ impl Inverse {
 /// Builds each node the edits in `step` put in place, in order, and checks that each declares
 /// the ports the node it stands for did.
 fn build_nodes(
-    step: &[InverseEdit],
+    step: Vec<&InverseEdit>,
     factory: &mut dyn NodeFactory,
 ) -> Result<Vec<Built>, UndoError> {
     let mut built = Vec::new();

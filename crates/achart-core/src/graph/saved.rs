@@ -116,7 +116,8 @@ pub struct Loaded {
     /// Whether the load dropped the saved undo history, leaving the graph's empty. It does
     /// when a node wasn't built or a connection wasn't made, since the history may undo an
     /// edit of them, and when the history names a node the graph doesn't have, or one it has
-    /// where the history puts back a removed node.
+    /// where the history puts back a removed node. A history longer than the graph's
+    /// [undo limit](Graph::set_undo_limit) loses its oldest steps without counting as dropped.
     pub history_dropped: bool,
 }
 
@@ -234,13 +235,9 @@ impl Graph {
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
-    /// can be undone. The load itself isn't an edit the user made, and can't be undone. The
-    /// history is dropped, and [`Loaded::history_dropped`] set, when the graph didn't load
-    /// whole or the history doesn't fit it. Ids the history puts nodes back in that are above
-    /// the highest saved node are left empty, as the ids of removed nodes are.
-    ///
-    /// The graph's journal's first step holds the edits that built it and the history it got,
-    /// so a replay from an empty graph with the same seed builds both again.
+    /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
+    /// can't be undone. A replay from an empty graph with the same seed builds the graph and
+    /// its history again.
     ///
     /// # Errors
     ///
@@ -256,19 +253,7 @@ impl Graph {
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
-        let history_dropped = if loaded_whole && graph.history_fits(&saved.history) {
-            let highest = saved.history.node_ids().max();
-            while highest.is_some_and(|highest| graph.nodes.len() <= highest.0) {
-                graph.reserve();
-            }
-            // Replacing the history also drops what the load's own edits put in it, since
-            // loading isn't an edit the user made.
-            graph.set_history(saved.history.clone());
-            false
-        } else {
-            graph.set_history(SavedHistory::default());
-            saved.history != SavedHistory::default()
-        };
+        let history_dropped = graph.load_history(&saved.history, loaded_whole);
         Ok(Loaded {
             graph,
             unbuilt,
@@ -328,14 +313,35 @@ impl Graph {
         unconnected
     }
 
-    /// Whether `history` fits the graph: each edit, going back through the steps to undo from
-    /// the present, and separately forward through the steps to redo, finds the nodes it
-    /// names there, or removed for an edit that puts one back. An id at or above the next one
-    /// counts as removed, since the load reserves it. Ids above [`MAX_LOADED_ID`] don't fit.
+    /// Puts `history` in place if the graph loaded whole and the history fits it, and
+    /// otherwise an empty one. Returns whether it dropped a history that wasn't empty.
     ///
-    /// It checks only which nodes are there, which is enough to catch a history that belongs
-    /// to another graph. An edit that doesn't fit in another way fails when it is undone, and
-    /// the undo clears the history then ([`UndoError::Diverged`](super::UndoError::Diverged)).
+    /// Either way, setting the history also drops what the load's own edits put in it, since
+    /// loading isn't an edit the user made. The ids the history puts nodes back in that are
+    /// above the highest saved node are reserved first, as the ids of removed nodes are. The
+    /// journal records the history, so a replay of the load gets it too.
+    fn load_history(&mut self, history: &SavedHistory, loaded_whole: bool) -> bool {
+        if !loaded_whole || !self.history_fits(history) {
+            self.set_history(SavedHistory::default());
+            return *history != SavedHistory::default();
+        }
+        let highest = history.node_ids().max();
+        while highest.is_some_and(|top| self.nodes.len() <= top.0) {
+            self.reserve();
+        }
+        self.set_history(history.clone());
+        false
+    }
+
+    /// Whether each edit in `history` finds the nodes it names. It walks the steps to undo
+    /// from the latest, and separately the steps to redo from the next to redo, keeping track
+    /// of the nodes the edits before have removed or put back. A restore needs its node
+    /// absent, and every other edit needs its nodes there. Ids at or above the next free id
+    /// count as absent, since the load reserves them, and ids above [`MAX_LOADED_ID`] don't
+    /// fit.
+    ///
+    /// It doesn't check the wiring: an edit that fails when it is undone clears the history
+    /// then ([`UndoError::Diverged`](super::UndoError::Diverged)).
     fn history_fits(&self, history: &SavedHistory) -> bool {
         history.node_ids().all(|id| id.0 <= MAX_LOADED_ID)
             && self.steps_fit(&history.undo)
@@ -345,36 +351,15 @@ impl Graph {
     /// Whether `steps`, made latest first from the present graph, find their nodes as
     /// [`history_fits`](Self::history_fits) says.
     fn steps_fit(&self, steps: &[Vec<SavedEdit>]) -> bool {
-        // Whether each node an edit has put back or removed so far is there.
-        let mut changed: BTreeMap<NodeId, bool> = BTreeMap::new();
+        // Whether each node the edits so far have removed or put back is there now.
+        let mut presence: BTreeMap<NodeId, bool> = BTreeMap::new();
         for edit in steps.iter().rev().flatten() {
-            let there = |id: NodeId| changed.get(&id).copied().unwrap_or(self.exists(id));
-            let fits = match edit {
-                SavedEdit::Remove { node } => there(*node),
-                SavedEdit::Restore { node } => !there(node.id),
-                SavedEdit::Replace { node } => there(node.id),
-                SavedEdit::Restart { node, nodes } => {
-                    there(*node) && nodes.iter().all(|saved| there(saved.id))
-                }
-                SavedEdit::Connect(connection) => {
-                    there(connection.from.node) && there(connection.to.node)
-                }
-                SavedEdit::Disconnect { input } => there(input.node),
-            };
-            if !fits {
+            let there = |id: NodeId| presence.get(&id).copied().unwrap_or(self.exists(id));
+            if !edit.finds_its_nodes(there) {
                 return false;
             }
-            match edit {
-                SavedEdit::Remove { node } => {
-                    changed.insert(*node, false);
-                }
-                SavedEdit::Restore { node } => {
-                    changed.insert(node.id, true);
-                }
-                SavedEdit::Replace { .. }
-                | SavedEdit::Restart { .. }
-                | SavedEdit::Connect(_)
-                | SavedEdit::Disconnect { .. } => {}
+            if let Some((node, there)) = edit.presence_after() {
+                presence.insert(node, there);
             }
         }
         true
@@ -448,6 +433,33 @@ impl SavedHistory {
 }
 
 impl SavedEdit {
+    /// Whether the nodes the edit names are where it needs them, given `there`, which says
+    /// whether a node is in the graph: absent for a restore, there for every other edit.
+    fn finds_its_nodes(&self, there: impl Fn(NodeId) -> bool) -> bool {
+        match self {
+            Self::Remove { node } => there(*node),
+            Self::Restore { node } => !there(node.id),
+            Self::Replace { node } => there(node.id),
+            Self::Restart { node, nodes } => {
+                there(*node) && nodes.iter().all(|saved| there(saved.id))
+            }
+            Self::Connect(connection) => there(connection.from.node) && there(connection.to.node),
+            Self::Disconnect { input } => there(input.node),
+        }
+    }
+
+    /// The node the edit removes or puts back, and whether it is there after the edit.
+    fn presence_after(&self) -> Option<(NodeId, bool)> {
+        match self {
+            Self::Remove { node } => Some((*node, false)),
+            Self::Restore { node } => Some((node.id, true)),
+            Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. } => None,
+        }
+    }
+
     /// The ids of the nodes the edit names.
     fn node_ids(&self) -> Vec<NodeId> {
         match self {

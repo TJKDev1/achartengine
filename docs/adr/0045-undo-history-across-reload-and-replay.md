@@ -41,23 +41,26 @@ Option 3.
 `begin_group` and `end_group`. `Undo { edits }` and `Redo { edits }` wrap the edits an undo or a
 redo made, which are still the ordinary edits it made, so a replay makes the same edits whatever
 its history holds. `SetHistory { history }` records a load putting a saved history in place, or
-the history being cleared when an undo finds it doesn't match the graph. A replay records its
-edits into the history as the live graph did and follows the marks: it opens and closes groups,
-and for an `Undo` it takes the top step off, makes the wrapped edits, and puts what takes them
-back on the redo stack.
+the history being cleared when an undo finds it doesn't match the graph. An undo that finds
+nothing to undo, or whose factory fails, changes neither the graph nor the history, an open
+group included, so it needs no mark; a redo never closes an open group, since while there is a
+step to redo the group has no edits.
 
-A replay checks the step it takes off against the edits the journal recorded. A different step
-means this history isn't the recorded graph's, and the replay clears it before making the edits,
-so a history that doesn't match the graph is dropped rather than used. Finding no step is not a
-mismatch: the replay started later, as when the journal was handed over in parts, or keeps fewer
-steps. Its edits are made, and they can be redone. An `Undo` or a `Redo` that wraps a mark is
-refused as a diverged edit, since applying it would start an undo inside an undo.
+**The replay.** A replay records its edits into the history as the live graph did and follows the
+marks: it opens and closes groups, and for an `Undo` it takes the top step off, makes the wrapped
+edits, and puts what takes them back on the redo stack. It checks the step it takes off against the
+edits the journal recorded. A different step means this history isn't the recorded graph's, and the
+replay clears it before making the edits, so a history that doesn't match the graph is dropped.
+Finding no step is not a mismatch: the replay started later, as when the journal was handed over in
+parts, or keeps fewer steps. Its edits are made, and they can be redone. An `Undo` or a `Redo` that
+wraps a mark is refused as a diverged edit, and so is one that wraps an edit an undo never makes,
+such as an add.
 
-**The undo limit** isn't journaled; it is a setting of the graph, as now. A replay trims the
-history to its own graph's limit as it pushes steps, so a replay with the same limit ends with
-the recorded graph's history, and one with a lower limit ends with the history a live graph
-with that limit would have. A loaded history is trimmed to the graph's limit too, and setting a
-lower limit after the load trims it further.
+**The undo limit** isn't journaled; it stays a setting of the graph, as before. A replay trims the
+history to its own graph's limit as it pushes steps, so a replay with the same limit ends with the
+recorded graph's history, and one with a lower limit ends with the history a live graph with that
+limit would have. A loaded history is trimmed to the graph's limit too, and setting a lower limit
+after the load trims it further.
 
 **The workspace.** `SavedGraph` gets `history: SavedHistory`, the steps to undo and to redo as
 lists of `SavedEdit`: remove, restore, replace, restart, connect and disconnect, the kinds of

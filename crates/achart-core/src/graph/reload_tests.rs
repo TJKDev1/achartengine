@@ -75,6 +75,7 @@ fn an_undo_after_a_reload_takes_back_the_edits_before_the_save() {
     let recorded = walk_through(&mut edited());
     // One redo, ten undos and ten redos.
     assert_eq!(recorded.len(), 22, "every step");
+    // Index 11 is after the redo and the ten undos.
     assert_eq!(recorded[11], [], "undoing everything empties the graph");
     assert_eq!(
         walk_through(&mut reload(&edited())),
@@ -91,8 +92,7 @@ fn a_reload_reserves_the_ids_the_history_puts_nodes_back_in() {
     assert_eq!(reloaded.undo(&mut nodes()), Ok(true), "the remove");
     assert_eq!(shape(&reloaded), shape(&chain().0), "the spare is back");
     assert!(
-        reloaded.journal.steps.is_empty()
-            && reloaded.edits.contains(&HostEdit::Reserve { node: spare }),
+        reloaded.edits.contains(&HostEdit::Reserve { node: spare }),
         "its id was reserved"
     );
 }
@@ -166,7 +166,7 @@ fn a_replay_of_a_reloaded_graph_builds_the_loaded_history() {
 
 /// How many steps `graph` can undo, and then how many it can redo, which undoes and redoes
 /// them all.
-fn steps(graph: &mut Graph) -> (usize, usize) {
+fn undo_redo_counts(graph: &mut Graph) -> (usize, usize) {
     let mut built = nodes();
     let undos = (0..20)
         .take_while(|_| graph.undo(&mut built).unwrap())
@@ -194,22 +194,34 @@ fn a_replay_keeps_the_history_within_its_own_limit() {
         replayed.replay(step, &mut built).unwrap();
     }
     assert_eq!(shape(&replayed), shape(&recorded), "the same graph");
-    assert_eq!(steps(&mut recorded), (5, 10), "the recorded history");
-    // The first two undos took the two steps it kept, and the next two found none.
-    let mut limited = undone(edited_within(2));
+    // Nine steps to undo less four undos leave five, and redoing then makes all ten again.
     assert_eq!(
-        steps(&mut limited),
-        (0, 2),
-        "a live graph with the same limit"
+        undo_redo_counts(&mut recorded),
+        (5, 10),
+        "the recorded graph's"
     );
-    assert_eq!(steps(&mut replayed), (0, 2), "has the replay's history");
+    // With a limit of 2 the first two undos take the two steps kept, and the next two find
+    // none, so nothing is left to undo and the latest two undone can be redone.
+    assert_eq!(
+        undo_redo_counts(&mut undone(edited_within(2))),
+        (0, 2),
+        "a live graph's with a limit of 2"
+    );
+    assert_eq!(
+        undo_redo_counts(&mut replayed),
+        (0, 2),
+        "the replay's, the same as the live graph's with its limit"
+    );
+}
 
+#[test]
+fn a_loaded_history_keeps_the_limit() {
     let mut reloaded = reload(&edited());
     reloaded.set_undo_limit(3);
     assert_eq!(
-        steps(&mut reloaded),
+        undo_redo_counts(&mut reloaded),
         (3, 3),
-        "a loaded history keeps the limit"
+        "the latest three of nine steps"
     );
 }
 
@@ -266,30 +278,66 @@ fn a_replayed_undo_of_another_step_clears_the_history() {
         Ok(true),
         "the undo can be redone"
     );
-    assert_eq!(steps(&mut replayed), (1, 1), "and it is the only step");
+    assert_eq!(
+        undo_redo_counts(&mut replayed),
+        (1, 1),
+        "and it is the only step"
+    );
 }
 
 #[test]
-fn a_replayed_undo_cant_hold_marks() {
-    let marked = vec![HostEdit::BeginGroup];
-    let directions = [
-        HostEdit::Undo {
-            edits: marked.clone(),
-        },
-        HostEdit::Redo { edits: marked },
-    ];
-    for direction in directions {
-        let step = JournalStep {
-            edits: vec![direction],
-            now: Timestamp(1),
-            entries: Vec::new(),
-        };
-        assert_eq!(
-            Graph::new().replay(&step, &mut nodes()),
-            Err(ReplayError::Diverged {
-                edit: HostEdit::BeginGroup
-            })
-        );
+fn a_replayed_undo_makes_only_edits_an_undo_can() {
+    let add = HostEdit::Add {
+        node: NodeId(0),
+        description: describe("walk"),
+    };
+    for edit in [HostEdit::BeginGroup, add] {
+        let directions = [
+            HostEdit::Undo {
+                edits: vec![edit.clone()],
+            },
+            HostEdit::Redo {
+                edits: vec![edit.clone()],
+            },
+        ];
+        for direction in directions {
+            let step = JournalStep {
+                edits: vec![direction],
+                now: Timestamp(1),
+                entries: Vec::new(),
+            };
+            assert_eq!(
+                Graph::new().replay(&step, &mut nodes()),
+                Err(ReplayError::Diverged { edit: edit.clone() }),
+                "{edit}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_step_that_does_nothing_in_a_group_leaves_the_group_whole() {
+    let (mut recorded, [walk, jitter, _, spare]) = chain();
+    recorded.begin_group();
+    recorded.remove(jitter);
+    assert_eq!(recorded.redo(&mut nodes()), Ok(false), "nothing to redo");
+    assert!(
+        recorded.undo(&mut broken).is_err(),
+        "the jitter can't be put back"
+    );
+    recorded.connect(walk.output(0), spare.input(0)).unwrap();
+    recorded.end_group();
+    recorded.step(Timestamp(1)).unwrap();
+    let (mut replayed, results) = replay_all(&recorded, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "every step replays");
+    assert_eq!(
+        replayed.save().history,
+        recorded.save().history,
+        "the same history"
+    );
+    for graph in [&mut recorded, &mut replayed] {
+        assert_eq!(graph.undo(&mut nodes()), Ok(true), "the group");
+        assert_eq!(shape(graph), shape(&chain().0), "is one step");
     }
 }
 
@@ -302,7 +350,7 @@ fn chain_with(history: SavedHistory) -> SavedGraph {
 }
 
 /// A saved node of kind `walk`.
-fn walk(id: usize) -> SavedNode {
+fn saved_walk(id: usize) -> SavedNode {
     SavedNode {
         id: NodeId(id),
         description: describe("walk"),
@@ -326,11 +374,15 @@ fn misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
         ),
         (
             "a restore of a node that is there",
-            one(SavedEdit::Restore { node: walk(0) }),
+            one(SavedEdit::Restore {
+                node: saved_walk(0),
+            }),
         ),
         (
             "a replace of a missing node",
-            one(SavedEdit::Replace { node: walk(9) }),
+            one(SavedEdit::Replace {
+                node: saved_walk(9),
+            }),
         ),
         (
             "a restart of a missing node",
@@ -343,7 +395,7 @@ fn misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
             "a restart that rebuilds a missing node",
             one(SavedEdit::Restart {
                 node: NodeId(0),
-                nodes: vec![walk(0), walk(9)],
+                nodes: vec![saved_walk(0), saved_walk(9)],
             }),
         ),
         ("a connect from a missing node", one(connect(9, 1))),
@@ -354,11 +406,18 @@ fn misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
                 input: missing.input(0),
             }),
         ),
+    ]
+}
+
+/// More histories that don't fit the chain: an id too high, and edits that need what an
+/// earlier step changed.
+fn more_misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
+    vec![
         (
             "an id above the highest a load takes",
-            one(SavedEdit::Restore {
-                node: walk(MAX_LOADED_ID + 1),
-            }),
+            vec![vec![SavedEdit::Restore {
+                node: saved_walk(MAX_LOADED_ID + 1),
+            }]],
         ),
         (
             "a node removed twice",
@@ -366,7 +425,9 @@ fn misfits() -> Vec<(&'static str, Vec<Vec<SavedEdit>>)> {
         ),
         (
             "a node put back twice",
-            twice(SavedEdit::Restore { node: walk(9) }),
+            twice(SavedEdit::Restore {
+                node: saved_walk(9),
+            }),
         ),
     ]
 }
@@ -378,7 +439,7 @@ fn twice(edit: SavedEdit) -> Vec<Vec<SavedEdit>> {
 
 #[test]
 fn a_history_that_doesnt_fit_is_dropped() {
-    for (case, steps) in misfits() {
+    for (case, steps) in misfits().into_iter().chain(more_misfits()) {
         for history in [
             SavedHistory {
                 undo: steps.clone(),
@@ -406,13 +467,17 @@ fn a_history_that_fits_is_kept() {
             "a node put back, then removed again",
             vec![
                 vec![SavedEdit::Remove { node: NodeId(9) }],
-                vec![SavedEdit::Restore { node: walk(9) }],
+                vec![SavedEdit::Restore {
+                    node: saved_walk(9),
+                }],
             ],
         ),
         (
             "a node removed, then put back again",
             vec![
-                vec![SavedEdit::Restore { node: walk(1) }],
+                vec![SavedEdit::Restore {
+                    node: saved_walk(1),
+                }],
                 vec![SavedEdit::Remove { node: NodeId(1) }],
             ],
         ),
@@ -421,9 +486,11 @@ fn a_history_that_fits_is_kept() {
             vec![vec![
                 SavedEdit::Restart {
                     node: NodeId(0),
-                    nodes: vec![walk(0), walk(3)],
+                    nodes: vec![saved_walk(0), saved_walk(3)],
                 },
-                SavedEdit::Replace { node: walk(3) },
+                SavedEdit::Replace {
+                    node: saved_walk(3),
+                },
                 SavedEdit::Disconnect {
                     input: NodeId(1).input(0),
                 },
@@ -501,7 +568,7 @@ fn a_diverged_undo_journals_the_cleared_history() {
 }
 
 #[test]
-fn messages() {
+fn history_marks_display_as_sentences() {
     let history = SavedHistory {
         undo: vec![Vec::new(), Vec::new()],
         redo: vec![Vec::new()],

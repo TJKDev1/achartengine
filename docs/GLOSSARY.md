@@ -39,14 +39,15 @@ The host refuses a call that needs anything else with a denied error
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
 putting a node back), restart, connect, disconnect or wake. The journal records them, and undo
-takes them back. The journal also records marks for the undo history: where groups start and
-end, the edits each undo and redo made, and the history a load set, so a replay rebuilds it
-([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view),
-[ADR 0045](adr/0045-undo-history-across-reload-and-replay.md)).
+takes them back
+([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each
 journaled node (a source, a broker, or a plugin with any permission) returned, so a replay feeds
-those results back and runs every other node again ([§7](DESIGN.md#7-determinism-d8)).
+those results back and runs every other node again. It also marks where groups of edits start and
+end, the edits each undo and redo made, and the undo history a load set, so a replay rebuilds the
+history ([§7](DESIGN.md#7-determinism-d8),
+[ADR 0045](adr/0045-undo-history-across-reload-and-replay.md)).
 
 **Key**: the column a dataset is ordered by, often time. It must be an `f64`, `i64` or timestamp
 column in ascending order, with no NaN or missing values ([§5](DESIGN.md#5-data-model)).

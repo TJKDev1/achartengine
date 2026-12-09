@@ -248,9 +248,9 @@ fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
         }),
         "connect" => Ok(SavedEdit::Connect(connection(json, path)?)),
         "disconnect" => {
-            let (node, port) = edit.field("input", "a port", port)?;
+            let (input_node, input_port) = edit.field("input", "a port", port)?;
             Ok(SavedEdit::Disconnect {
-                input: NodeId::from_index(node).input(port),
+                input: NodeId::from_index(input_node).input(input_port),
             })
         }
         _ => Err(ReadError::Field {

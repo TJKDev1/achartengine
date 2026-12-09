@@ -797,10 +797,8 @@ impl Graph {
     /// A replay builds the [undo history](Self::undo) as the recorded graph did: its edits go
     /// into the history, and it follows the journal's marks for groups, undos, redos and
     /// histories set by a load (ADR 0045). With the same [limit](Self::set_undo_limit), a
-    /// replay from an empty graph ends with the recorded graph's history. An undo whose step
-    /// this graph's history doesn't hold on top clears the history, since it isn't the
-    /// recorded graph's; one that finds no step at all, because the replay started later or
-    /// keeps fewer steps, makes its edits and leaves a step to redo.
+    /// replay from an empty graph ends with the recorded graph's history. If the step on top
+    /// of this history isn't the one a recorded undo took back, the history is cleared.
     ///
     /// # Errors
     ///
@@ -893,7 +891,8 @@ impl Graph {
         }
     }
 
-    /// [`apply`](Self::apply) for `edit`, a restart of `node`.
+    /// Makes a restart of `node`, for [`apply`](Self::apply). `edit` is that edit, which the
+    /// errors name.
     fn apply_restart(
         &mut self,
         edit: &HostEdit,

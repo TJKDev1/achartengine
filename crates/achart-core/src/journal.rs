@@ -116,12 +116,37 @@ pub enum HostEdit {
         /// The edits the redo made, in order, of the same kinds as an `Undo`'s.
         edits: Vec<HostEdit>,
     },
-    /// The undo history was set to `history`: by a [load](crate::Graph::load), to the history
-    /// it was saved with, or emptied because it no longer matched the graph.
+    /// The undo history was replaced by `history`. A [load](crate::Graph::load) sets the
+    /// history the graph was saved with, or an empty one if it dropped it, and an undo that
+    /// finds the history doesn't match the graph sets an empty one.
     SetHistory {
         /// The history, which is empty when it was cleared.
         history: SavedHistory,
     },
+}
+
+impl HostEdit {
+    /// Whether an undo or a redo can make this edit: whether it is one of the edits that take
+    /// another back. An undo never adds a node or reserves an id, a wake has nothing to take
+    /// back, and the marks of the undo history are no edits of the graph.
+    pub(crate) fn is_undoable(&self) -> bool {
+        match self {
+            Self::Replace { .. }
+            | Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Restart { .. }
+            | Self::Connect { .. }
+            | Self::Disconnect { .. } => true,
+            Self::Add { .. }
+            | Self::Wake { .. }
+            | Self::Reserve { .. }
+            | Self::BeginGroup
+            | Self::EndGroup
+            | Self::Undo { .. }
+            | Self::Redo { .. }
+            | Self::SetHistory { .. } => false,
+        }
+    }
 }
 
 impl fmt::Display for HostEdit {
@@ -163,29 +188,6 @@ pub struct JournalEntry {
     pub node: NodeId,
     /// Its changes per output port, or its error.
     pub result: Result<Vec<Vec<Change>>, NodeError>,
-}
-
-impl HostEdit {
-    /// Whether the edit only marks how the undo history is built (ADR 0045), and changes no
-    /// node or connection.
-    pub(crate) fn marks_history(&self) -> bool {
-        match self {
-            Self::BeginGroup
-            | Self::EndGroup
-            | Self::Undo { .. }
-            | Self::Redo { .. }
-            | Self::SetHistory { .. } => true,
-            Self::Add { .. }
-            | Self::Replace { .. }
-            | Self::Remove { .. }
-            | Self::Restore { .. }
-            | Self::Restart { .. }
-            | Self::Connect { .. }
-            | Self::Disconnect { .. }
-            | Self::Wake { .. }
-            | Self::Reserve { .. } => false,
-        }
-    }
 }
 
 impl Journal {

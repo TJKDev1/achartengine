@@ -112,8 +112,8 @@
 //!   each a list of the edits that take it back or make it again. An edit's `edit` member is
 //!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
 //!   `node`, and `nodes` to build again), `connect` (with a connection's members) or
-//!   `disconnect` (with `input`). Version 1, the first, is version 2 without `history`, and
-//!   opens with an empty history.
+//!   `disconnect` (with `input`). Version 1 is the same without `history`, and opens with an
+//!   empty history.
 //! - A drawing's state is its tool's MessagePack bytes, in hex: the engine has no drawing tools
 //!   yet (T6), so it keeps the state without reading it, as it does a node's settings.
 
