@@ -14,7 +14,7 @@
 //! - `text`, a str: what to say. `{column}` is replaced with the row's value in that column,
 //!   such as `"bought {quantity}"`, and `{{` and `}}` write `{` and `}`. A row without a value
 //!   there shows `-`.
-//! - `webhook`, a str, optional: the URL to post to, empty or left out for none. Its host
+//! - `webhook`, a str: the URL to post to, empty for none. Its host
 //!   must be one the user named when they approved the plugin.
 //!
 //! The plugin keeps going when a call fails: a refused publish, a refused request or a
@@ -31,6 +31,7 @@ use achart_sdk::core::{
 };
 use achart_sdk::host::bus::{self, Alert};
 use achart_sdk::host::{HttpMethod, HttpResponse, LogLevel, Token, log, net};
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 use template::Template;
 
@@ -163,9 +164,21 @@ fn alert_sink(settings: &Settings) -> Result<AlertSink, String> {
     })
 }
 
+/// The alert's settings, which the host checks and an app shows as a form (ADR 0040).
+const SETTINGS: SettingsSchema = SettingsSchema {
+    groups: &[Group {
+        label: "Alert",
+        fields: &[
+            Field::text("text", "Text", "Alert"),
+            Field::text("webhook", "Webhook URL", ""),
+        ],
+    }],
+};
+
 achart_sdk::sink_plugin!(
     alert_sink,
     id = "achart.alert",
+    settings = SETTINGS,
     permissions = [
         achart_sdk::Permission::UserHosts,
         achart_sdk::Permission::Bus {

@@ -1,0 +1,726 @@
+//! A plugin's settings schema (ADR 0040): the settings its node takes, with their types, limits,
+//! defaults and labels, in groups that a form shows as sections.
+//!
+//! The SDK writes a [`StaticSettingsSchema`] into the plugin's module at compile time, in the
+//! [`SECTION`] custom section, with [`StaticSettingsSchema::encode`]. The host reads it back with
+//! [`SettingsSchema::decode`] without running the plugin, and checks a node's [`Settings`]
+//! against it with [`SettingsSchema::check`] before it builds the node.
+//!
+//! Every value is one of the four types [`Settings`] holds, so a schema adds no encoding of its
+//! own: a choice, a colour, a line style and a column are each a `str`.
+//!
+//! # Layout
+//!
+//! The section holds one MessagePack value, the array of groups:
+//!
+//! | Value | Encoding |
+//! |-------|----------|
+//! | Schema | `[group, ...]` |
+//! | Group | `[label: str, fields: [field, ...]]` |
+//! | Field | `[name: str, label: str, kind]` |
+//! | Integer | `[0, default: int, min: int, max: int, step: int]` |
+//! | `f64` | `[1, default: f64, min: f64, max: f64, step: f64]` |
+//! | Bool | `[2, default: bool]` |
+//! | Text | `[3, default: str]` |
+//! | Choice | `[4, default: str, options: [[value: str, label: str], ...]]` |
+//! | Colour | `[5, default: str]` |
+//! | Line style | `[6, default: str]` |
+//! | Column | `[7, default: str, types: [type, ...]]`, with the type tags of the ABI's layout |
+//!
+//! [`SettingsSchema::decode`] lists the rules a schema must follow.
+
+mod declare;
+
+use achart_core::ColumnType;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+
+use crate::data::read_type;
+use crate::manifest::valid_id;
+use crate::read::Reader;
+use crate::{DecodeError, Setting, Settings};
+
+pub use declare::{StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema};
+
+/// The name of the custom section that holds the settings schema.
+pub const SECTION: &str = "achart.settings";
+
+/// The tags of [`FieldKind`]'s variants.
+const INT: u64 = 0;
+const F64: u64 = 1;
+const BOOL: u64 = 2;
+const TEXT: u64 = 3;
+const CHOICE: u64 = 4;
+const COLOUR: u64 = 5;
+const LINE_STYLE: u64 = 6;
+const COLUMN: u64 = 7;
+
+/// The settings a plugin's node takes, as the host reads them from the module.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SettingsSchema {
+    /// The groups, in the order a form shows them. No two fields have the same name.
+    pub groups: Vec<Group>,
+}
+
+/// Settings that a form shows together, such as the inputs or the style.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    /// The section's heading, such as `Inputs`. Not empty.
+    pub label: String,
+    /// The fields, in the order a form shows them. At least one.
+    pub fields: Vec<Field>,
+}
+
+/// One setting.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// The setting's name in [`Settings`], such as `period`. It follows
+    /// [`valid_id`]'s rule.
+    pub name: String,
+    /// What a form calls it, such as `Period`. Not empty.
+    pub label: String,
+    /// Its type, limits and default.
+    pub kind: FieldKind,
+}
+
+/// What a setting holds, with its default and any limits on it.
+///
+/// A step is how much a form's arrows or slider change the value. The host doesn't require a
+/// value to be on the step's grid, because an `f64` typed in can't always land on it exactly.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldKind {
+    /// A [`Setting::Int`] from `min` to `max`, both included.
+    Int {
+        /// The default, from `min` to `max`.
+        default: i64,
+        /// The smallest value.
+        min: i64,
+        /// The largest value.
+        max: i64,
+        /// The step, at least 1.
+        step: u64,
+    },
+    /// A [`Setting::F64`] from `min` to `max`, both included. Neither is NaN, but either may
+    /// be infinite to leave that side open. NaN is never in range.
+    F64 {
+        /// The default, from `min` to `max`.
+        default: f64,
+        /// The smallest value.
+        min: f64,
+        /// The largest value.
+        max: f64,
+        /// The step, finite and above 0.
+        step: f64,
+    },
+    /// A [`Setting::Bool`], which a form shows as a checkbox or a switch.
+    Bool {
+        /// The default.
+        default: bool,
+    },
+    /// A [`Setting::Str`] of any text.
+    Text {
+        /// The default.
+        default: String,
+    },
+    /// A [`Setting::Str`] that is one of the options' values.
+    Choice {
+        /// The default, one of the options' values.
+        default: String,
+        /// The options, in the order a form lists them. At least one, and no two with the same
+        /// value.
+        options: Vec<Choice>,
+    },
+    /// A [`Setting::Str`] that is a colour, `#rrggbb` or `#rrggbbaa` in hex digits of either
+    /// case, which [`colour_rgba`] reads.
+    Colour {
+        /// The default.
+        default: String,
+    },
+    /// A [`Setting::Str`] that is a [`LineStyle`]'s name.
+    LineStyle {
+        /// The default.
+        default: LineStyle,
+    },
+    /// A [`Setting::Str`] that names a column of the node's input, such as `close` for an SMA.
+    ///
+    /// The host can't check that the column exists, because a node's settings are checked
+    /// before it is wired: the input port the node declares asks for the column, and the graph
+    /// refuses an output that lacks it (DESIGN §6.2).
+    Column {
+        /// The default. Not empty.
+        default: String,
+        /// The column types a form offers, or every type if empty.
+        types: Vec<ColumnType>,
+    },
+}
+
+/// An option of a [`FieldKind::Choice`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// What the setting holds when this option is picked, such as `close`.
+    pub value: String,
+    /// What a form shows, such as `Close`. Not empty.
+    pub label: String,
+}
+
+/// How a line is drawn. A setting holds its [`name`](LineStyle::name), so a saved workspace
+/// stays readable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineStyle {
+    /// `solid`.
+    Solid,
+    /// `dashed`.
+    Dashed,
+    /// `dotted`.
+    Dotted,
+}
+
+impl SettingsSchema {
+    /// Decodes the contents of a plugin's [`SECTION`].
+    ///
+    /// A schema follows these rules, which [`StaticSettingsSchema::check`] applies at compile
+    /// time too: every group has a label and at least one field; every field has a label and a
+    /// name that follows [`valid_id`]'s rule, used by no other field; an integer's or `f64`'s
+    /// default is from its min to its max, none of them NaN, and its step is at least 1 or
+    /// finite and above 0; a choice's options have labels and values used once, and its default
+    /// is one of the values; a colour's default is a colour; a column's default isn't empty.
+    ///
+    /// # Errors
+    ///
+    /// A [`DecodeError`] if `bytes` isn't exactly one schema that follows the layout and the
+    /// rules.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let len = reader.array("a settings schema: an array of groups")?;
+        let mut schema = Self {
+            groups: reader.vec_for(len),
+        };
+        for _ in 0..len {
+            let group = read_group(&mut reader, &schema)?;
+            schema.groups.push(group);
+        }
+        reader.end()?;
+        Ok(schema)
+    }
+
+    /// Every field, group by group.
+    pub fn fields(&self) -> impl Iterator<Item = &Field> {
+        self.groups.iter().flat_map(|group| &group.fields)
+    }
+
+    /// The field called `name`, if there is one.
+    #[must_use]
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields().find(|field| field.name == name)
+    }
+
+    /// Every setting at its default, which is what "reset to defaults" gives.
+    #[must_use]
+    pub fn defaults(&self) -> Settings {
+        self.fields().fold(Settings::new(), |settings, field| {
+            settings.with(field.name.as_str(), field.default_value())
+        })
+    }
+
+    /// `settings` with each setting it lacks at its default, such as a setting added in a newer
+    /// version of the plugin than the one that saved them. Settings it has stay as they are.
+    #[must_use]
+    pub fn fill_defaults(&self, settings: Settings) -> Settings {
+        let missing: Vec<&Field> = self
+            .fields()
+            .filter(|field| settings.get(&field.name).is_none())
+            .collect();
+        missing.into_iter().fold(settings, |filled, field| {
+            filled.with(field.name.as_str(), field.default_value())
+        })
+    }
+
+    /// Checks `settings` against the schema: each field's setting must be there and fit it, and
+    /// there must be no setting the schema doesn't have.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSettings`], listing every setting that doesn't fit: first the fields' in the
+    /// schema's order, then the unknown ones by name.
+    pub fn check(&self, settings: &Settings) -> Result<(), InvalidSettings> {
+        let unknown = settings
+            .iter()
+            .filter(|(name, _)| self.field(name).is_none())
+            .map(|(name, _)| InvalidSetting {
+                name: name.into(),
+                problem: Problem::Unknown,
+            });
+        let invalid: Vec<InvalidSetting> = self
+            .fields()
+            .filter_map(|field| {
+                let problem = field.check(settings.get(&field.name)).err()?;
+                Some(InvalidSetting {
+                    name: field.name.clone(),
+                    problem,
+                })
+            })
+            .chain(unknown)
+            .collect();
+        if invalid.is_empty() {
+            Ok(())
+        } else {
+            Err(InvalidSettings { invalid })
+        }
+    }
+}
+
+impl Field {
+    /// The setting's default value.
+    #[must_use]
+    pub fn default_value(&self) -> Setting {
+        match &self.kind {
+            FieldKind::Int { default, .. } => Setting::Int(*default),
+            FieldKind::F64 { default, .. } => Setting::F64(*default),
+            FieldKind::Bool { default } => Setting::Bool(*default),
+            FieldKind::Text { default }
+            | FieldKind::Choice { default, .. }
+            | FieldKind::Colour { default }
+            | FieldKind::Column { default, .. } => Setting::Str(default.clone()),
+            FieldKind::LineStyle { default } => Setting::Str(default.name().into()),
+        }
+    }
+
+    /// Checks the setting's value, or `None` if it isn't set.
+    ///
+    /// # Errors
+    ///
+    /// The [`Problem`] with the value.
+    pub fn check(&self, value: Option<&Setting>) -> Result<(), Problem> {
+        let value = value.ok_or(Problem::Missing)?;
+        let wrong_type = Problem::WrongType {
+            expected: self.kind.expected_type(),
+        };
+        match &self.kind {
+            FieldKind::Int { min, max, .. } => {
+                let &Setting::Int(value) = value else {
+                    return Err(wrong_type);
+                };
+                check_that(
+                    (*min..=*max).contains(&value),
+                    Problem::IntOutOfRange {
+                        min: *min,
+                        max: *max,
+                    },
+                )
+            }
+            FieldKind::F64 { min, max, .. } => {
+                let &Setting::F64(value) = value else {
+                    return Err(wrong_type);
+                };
+                check_that(
+                    *min <= value && value <= *max,
+                    Problem::F64OutOfRange {
+                        min: *min,
+                        max: *max,
+                    },
+                )
+            }
+            FieldKind::Bool { .. } => match value {
+                Setting::Bool(_) => Ok(()),
+                Setting::Int(_) | Setting::F64(_) | Setting::Str(_) => Err(wrong_type),
+            },
+            FieldKind::Text { .. } => str_value(value).map(|_| ()).ok_or(wrong_type),
+            FieldKind::Choice { options, .. } => {
+                let value = str_value(value).ok_or(wrong_type)?;
+                let picked = options.iter().any(|option| option.value == value);
+                check_that(picked, Problem::NotAnOption)
+            }
+            FieldKind::Colour { .. } => {
+                let value = str_value(value).ok_or(wrong_type)?;
+                check_that(colour_rgba(value).is_some(), Problem::NotAColour)
+            }
+            FieldKind::LineStyle { .. } => {
+                let value = str_value(value).ok_or(wrong_type)?;
+                check_that(
+                    LineStyle::from_name(value).is_some(),
+                    Problem::NotALineStyle,
+                )
+            }
+            FieldKind::Column { .. } => {
+                let value = str_value(value).ok_or(wrong_type)?;
+                check_that(!value.is_empty(), Problem::NoColumn)
+            }
+        }
+    }
+}
+
+impl FieldKind {
+    /// The type of [`Setting`] the field holds, as an error says it.
+    fn expected_type(&self) -> &'static str {
+        match self {
+            Self::Int { .. } => "an integer",
+            Self::F64 { .. } => "an f64",
+            Self::Bool { .. } => "a bool",
+            Self::Text { .. }
+            | Self::Choice { .. }
+            | Self::Colour { .. }
+            | Self::LineStyle { .. }
+            | Self::Column { .. } => "a str",
+        }
+    }
+}
+
+impl LineStyle {
+    /// Every line style, in the order a form lists them.
+    pub const ALL: [Self; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
+
+    /// The name a setting holds: `solid`, `dashed` or `dotted`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Dashed => "dashed",
+            Self::Dotted => "dotted",
+        }
+    }
+
+    /// The line style called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.name() == name)
+    }
+}
+
+/// The red, green, blue and alpha bytes of a colour written `#rrggbb` or `#rrggbbaa`, in hex
+/// digits of either case, or `None` if `value` isn't one. Without the alpha digits the colour
+/// is opaque, alpha 255.
+#[must_use]
+pub const fn colour_rgba(value: &str) -> Option<[u8; 4]> {
+    let [b'#', digits @ ..] = value.as_bytes() else {
+        return None;
+    };
+    if digits.len() != 6 && digits.len() != 8 {
+        return None;
+    }
+    let mut rgba = [0, 0, 0, 0xff];
+    let mut channel = 0;
+    let mut rest = digits;
+    while let [high, low, tail @ ..] = rest {
+        let (Some(high), Some(low)) = (hex_digit(*high), hex_digit(*low)) else {
+            return None;
+        };
+        if let Some((_, [slot, ..])) = rgba.split_at_mut_checked(channel) {
+            *slot = high * 16 + low;
+        }
+        channel += 1;
+        rest = tail;
+    }
+    Some(rgba)
+}
+
+/// The value of a hex digit of either case.
+const fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Why settings don't fit their schema.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InvalidSettings {
+    /// Each setting that doesn't fit. At least one.
+    pub invalid: Vec<InvalidSetting>,
+}
+
+/// A setting that doesn't fit its schema.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InvalidSetting {
+    /// The setting's name.
+    pub name: String,
+    /// What is wrong with it.
+    pub problem: Problem,
+}
+
+/// What is wrong with a setting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// The schema has the setting, but the settings don't.
+    Missing,
+    /// The settings have it, but the schema doesn't.
+    Unknown,
+    /// It has another type than its field holds.
+    WrongType {
+        /// The type the field holds, such as "an integer".
+        expected: &'static str,
+    },
+    /// An integer outside its field's range.
+    IntOutOfRange {
+        /// The smallest value the field takes.
+        min: i64,
+        /// The largest value the field takes.
+        max: i64,
+    },
+    /// An `f64` outside its field's range, or NaN.
+    F64OutOfRange {
+        /// The smallest value the field takes.
+        min: f64,
+        /// The largest value the field takes.
+        max: f64,
+    },
+    /// A choice that isn't one of the options' values.
+    NotAnOption,
+    /// A colour that isn't `#rrggbb` or `#rrggbbaa`.
+    NotAColour,
+    /// A line style that isn't one of [`LineStyle`]'s names.
+    NotALineStyle,
+    /// An empty column name.
+    NoColumn,
+}
+
+impl fmt::Display for InvalidSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut separator = "";
+        for setting in &self.invalid {
+            write!(f, "{separator}{setting}")?;
+            separator = "; ";
+        }
+        Ok(())
+    }
+}
+
+impl core::error::Error for InvalidSettings {}
+
+impl fmt::Display for InvalidSetting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the setting `{}` {}", self.name, self.problem)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => f.write_str("is missing"),
+            Self::Unknown => f.write_str("isn't one the plugin takes"),
+            Self::WrongType { expected } => write!(f, "must be {expected}"),
+            Self::IntOutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
+            Self::F64OutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
+            Self::NotAnOption => f.write_str("must be one of its options"),
+            Self::NotAColour => f.write_str("must be a colour, `#rrggbb` or `#rrggbbaa`"),
+            Self::NotALineStyle => f.write_str("must be `solid`, `dashed` or `dotted`"),
+            Self::NoColumn => f.write_str("must name a column"),
+        }
+    }
+}
+
+/// `Ok` if `holds`, or else `problem`.
+fn check_that(holds: bool, problem: Problem) -> Result<(), Problem> {
+    if holds { Ok(()) } else { Err(problem) }
+}
+
+fn str_value(value: &Setting) -> Option<&str> {
+    match value {
+        Setting::Str(value) => Some(value),
+        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => None,
+    }
+}
+
+/// Whether an integer field's limits follow the rules: the default is from min to max, and the
+/// step is at least 1. [`SettingsSchema::decode`] and [`StaticSettingsSchema::check`] share it.
+const fn int_fits(default: i64, min: i64, max: i64, step: u64) -> bool {
+    min <= default && default <= max && step >= 1
+}
+
+/// Whether an `f64` field's limits follow the rules: the default is from min to max, so none of
+/// them is NaN, and the step is finite and above 0.
+const fn f64_fits(default: f64, min: f64, max: f64, step: f64) -> bool {
+    min <= default && default <= max && step > 0.0 && step.is_finite()
+}
+
+fn read_group(reader: &mut Reader<'_>, schema: &SettingsSchema) -> Result<Group, DecodeError> {
+    const EXPECTED_FIELDS: &str = "a group's fields: an array of at least one";
+    reader.fields(2, "a group: an array of 2")?;
+    let label = read_label(reader, "a group's label: a str that isn't empty")?;
+    let at = reader.at();
+    let len = reader.array(EXPECTED_FIELDS)?;
+    if len == 0 {
+        return Err(malformed(EXPECTED_FIELDS, at));
+    }
+    let mut group = Group {
+        label,
+        fields: reader.vec_for(len),
+    };
+    for _ in 0..len {
+        let at = reader.at();
+        let field = read_field(reader)?;
+        let taken = |other: &Field| other.name == field.name;
+        if schema.fields().any(taken) || group.fields.iter().any(taken) {
+            return Err(malformed("a field: one whose name no other field has", at));
+        }
+        group.fields.push(field);
+    }
+    Ok(group)
+}
+
+fn read_field(reader: &mut Reader<'_>) -> Result<Field, DecodeError> {
+    const EXPECTED_NAME: &str = "a setting's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+    reader.fields(3, "a field: an array of 3")?;
+    let at = reader.at();
+    let name = reader.str(EXPECTED_NAME)?;
+    if !valid_id(name) {
+        return Err(malformed(EXPECTED_NAME, at));
+    }
+    Ok(Field {
+        name: name.into(),
+        label: read_label(reader, "a field's label: a str that isn't empty")?,
+        kind: read_kind(reader)?,
+    })
+}
+
+fn read_kind(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let fields = reader.array("a field's kind: an array")?;
+    let tag = reader.uint("a field's kind: tag 0 to 7")?;
+    let kind = match (tag, fields) {
+        (INT, 5) => read_int(reader)?,
+        (F64, 5) => read_f64(reader)?,
+        (BOOL, 2) => FieldKind::Bool {
+            default: reader.bool("a bool's default: a bool")?,
+        },
+        (TEXT, 2) => FieldKind::Text {
+            default: reader.str("a text's default: a str")?.into(),
+        },
+        (CHOICE, 3) => read_choice(reader)?,
+        (COLOUR, 2) => read_colour(reader)?,
+        (LINE_STYLE, 2) => read_line_style(reader)?,
+        (COLUMN, 3) => read_column(reader)?,
+        _ => {
+            return Err(malformed("a field's kind: tag 0 to 7, with its fields", at));
+        }
+    };
+    Ok(kind)
+}
+
+fn read_int(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let default = reader.int("an integer's default: an integer")?;
+    let min = reader.int("an integer's min: an integer")?;
+    let max = reader.int("an integer's max: an integer")?;
+    let step = reader.uint("an integer's step: an integer above 0")?;
+    if !int_fits(default, min, max, step) {
+        return Err(malformed(
+            "an integer field: min <= default <= max, and a step of at least 1",
+            at,
+        ));
+    }
+    Ok(FieldKind::Int {
+        default,
+        min,
+        max,
+        step,
+    })
+}
+
+fn read_f64(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let default = reader.f64("an f64's default: an f64")?;
+    let min = reader.f64("an f64's min: an f64")?;
+    let max = reader.f64("an f64's max: an f64")?;
+    let step = reader.f64("an f64's step: an f64")?;
+    if !f64_fits(default, min, max, step) {
+        return Err(malformed(
+            "an f64 field: min <= default <= max, none NaN, and a finite step above 0",
+            at,
+        ));
+    }
+    Ok(FieldKind::F64 {
+        default,
+        min,
+        max,
+        step,
+    })
+}
+
+fn read_choice(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED_OPTION: &str = "an option: [value: str, label: str], with a value used once";
+    let default_at = reader.at();
+    let default = reader.str("a choice's default: a str")?;
+    let len = reader.array("a choice's options: an array")?;
+    let mut options: Vec<Choice> = reader.vec_for(len);
+    for _ in 0..len {
+        let at = reader.at();
+        reader.fields(2, EXPECTED_OPTION)?;
+        let value = reader.str(EXPECTED_OPTION)?;
+        let label = read_label(reader, "an option's label: a str that isn't empty")?;
+        if options.iter().any(|option| option.value == value) {
+            return Err(malformed(EXPECTED_OPTION, at));
+        }
+        options.push(Choice {
+            value: value.into(),
+            label,
+        });
+    }
+    if !options.iter().any(|option| option.value == default) {
+        return Err(malformed(
+            "a choice's default: one of its options' values",
+            default_at,
+        ));
+    }
+    Ok(FieldKind::Choice {
+        default: default.into(),
+        options,
+    })
+}
+
+fn read_colour(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a colour's default: `#rrggbb` or `#rrggbbaa`";
+    let at = reader.at();
+    let default = reader.str(EXPECTED)?;
+    if colour_rgba(default).is_none() {
+        return Err(malformed(EXPECTED, at));
+    }
+    Ok(FieldKind::Colour {
+        default: default.into(),
+    })
+}
+
+fn read_line_style(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a line style's default: `solid`, `dashed` or `dotted`";
+    let at = reader.at();
+    let default = LineStyle::from_name(reader.str(EXPECTED)?);
+    default
+        .map(|default| FieldKind::LineStyle { default })
+        .ok_or_else(|| malformed(EXPECTED, at))
+}
+
+fn read_column(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a column's default: a str that isn't empty";
+    let at = reader.at();
+    let default = reader.str(EXPECTED)?;
+    if default.is_empty() {
+        return Err(malformed(EXPECTED, at));
+    }
+    let len = reader.array("a column's types: an array")?;
+    let mut types = reader.vec_for(len);
+    for _ in 0..len {
+        types.push(read_type(reader)?);
+    }
+    Ok(FieldKind::Column {
+        default: default.into(),
+        types,
+    })
+}
+
+fn read_label(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
+    let at = reader.at();
+    let label = reader.str(expected)?;
+    if label.is_empty() {
+        return Err(malformed(expected, at));
+    }
+    Ok(label.into())
+}
+
+fn malformed(expected: &'static str, at: usize) -> DecodeError {
+    DecodeError::Malformed { expected, at }
+}
+
+#[cfg(test)]
+mod tests;

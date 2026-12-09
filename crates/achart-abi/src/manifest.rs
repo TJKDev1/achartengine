@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::{fmt, mem};
 
 use crate::DecodeError;
+use crate::const_write::ConstWriter;
 use crate::message::{ABI_VERSION, read_abi_version};
 use crate::read::Reader;
 
@@ -548,116 +549,6 @@ const fn write_strs<const N: usize>(writer: &mut ConstWriter<N>, strs: &[&str]) 
         writer.str(str);
         rest = tail;
     }
-}
-
-/// Writes MessagePack into an array of `N` bytes in `const`, where `rmp`'s writer can't run.
-///
-/// It counts every byte, and stores the ones that fit, so a writer with `N` = 0 measures how
-/// long the message is.
-///
-/// The hex bytes below are MessagePack's markers, from its spec. A marker such as `0xcd`
-/// ("uint 16") is followed by the value in that many big-endian bytes. The short forms keep a
-/// small value or length in the marker's own byte: `0x00..=0x7f` for a uint, `0xa0 + len` for a
-/// str and `0x90 + len` for an array.
-struct ConstWriter<const N: usize> {
-    bytes: [u8; N],
-    len: usize,
-    too_large: bool,
-}
-
-impl<const N: usize> ConstWriter<N> {
-    const fn new() -> Self {
-        Self {
-            bytes: [0; N],
-            len: 0,
-            too_large: false,
-        }
-    }
-
-    const fn byte(&mut self, byte: u8) {
-        if let Some((_, [slot, ..])) = self.bytes.split_at_mut_checked(self.len) {
-            *slot = byte;
-        }
-        self.len += 1;
-    }
-
-    const fn raw(&mut self, bytes: &[u8]) {
-        let mut rest = bytes;
-        while let [byte, tail @ ..] = rest {
-            self.byte(*byte);
-            rest = tail;
-        }
-    }
-
-    const fn uint(&mut self, value: u64) {
-        if value < 0x80 {
-            self.byte(low_byte(value));
-        } else if value <= 0xff {
-            self.byte(0xcc);
-            self.big_endian(value, 1);
-        } else if value <= 0xffff {
-            self.byte(0xcd);
-            self.big_endian(value, 2);
-        } else if value <= 0xffff_ffff {
-            self.byte(0xce);
-            self.big_endian(value, 4);
-        } else {
-            self.byte(0xcf);
-            self.big_endian(value, 8);
-        }
-    }
-
-    const fn bool(&mut self, value: bool) {
-        self.byte(if value { 0xc3 } else { 0xc2 });
-    }
-
-    const fn str(&mut self, value: &str) {
-        let len = value.len() as u64;
-        if len < 32 {
-            self.byte(0xa0 + low_byte(len));
-        } else if len <= 0xff {
-            self.byte(0xd9);
-            self.big_endian(len, 1);
-        } else if len <= 0xffff {
-            self.byte(0xda);
-            self.big_endian(len, 2);
-        } else if len <= 0xffff_ffff {
-            self.byte(0xdb);
-            self.big_endian(len, 4);
-        } else {
-            self.too_large = true;
-        }
-        self.raw(value.as_bytes());
-    }
-
-    const fn array(&mut self, len: usize) {
-        let len = len as u64;
-        if len < 16 {
-            self.byte(0x90 + low_byte(len));
-        } else if len <= 0xffff {
-            self.byte(0xdc);
-            self.big_endian(len, 2);
-        } else if len <= 0xffff_ffff {
-            self.byte(0xdd);
-            self.big_endian(len, 4);
-        } else {
-            self.too_large = true;
-        }
-    }
-
-    /// Writes `value` as `count` big-endian bytes, dropping the higher ones, which are zero.
-    const fn big_endian(&mut self, value: u64, count: usize) {
-        let bytes = value.to_be_bytes();
-        if let Some((_, last)) = bytes.split_at_checked(bytes.len().saturating_sub(count)) {
-            self.raw(last);
-        }
-    }
-}
-
-/// The lowest byte of `value`, for the short forms that keep a value in the marker's byte.
-const fn low_byte(value: u64) -> u8 {
-    let [.., low] = value.to_be_bytes();
-    low
 }
 
 #[cfg(test)]

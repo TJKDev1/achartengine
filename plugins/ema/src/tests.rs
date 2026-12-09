@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use achart_abi::{Response, encode_init, encode_update};
-use achart_host_wasmtime::testing::{compare, plugin_node};
+use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Ema;
-use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Rng, Timestamp};
+use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Node, Rng, Timestamp};
 use achart_sdk::{ComputePlugin, Settings};
 
-use crate::ema;
+use crate::{SETTINGS, ema};
 
 fn settings(period: i64, column: &str) -> Vec<u8> {
     Settings::new()
@@ -161,4 +161,25 @@ fn the_wasm_build_matches_the_native_one_to_the_bit() {
         15,
         "the last reset and append leave a value for each bar in 5..20"
     );
+}
+
+#[test]
+fn the_default_settings_build_the_ema() {
+    let defaults = SETTINGS.to_schema().defaults();
+    let ema = ema(&defaults).unwrap();
+    assert_eq!(
+        ema.inputs()[0].columns[0].name,
+        "close",
+        "the default column"
+    );
+}
+
+#[test]
+fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    assert_eq!(read_settings_schema(&wasm), Ok(Some(SETTINGS.to_schema())));
+    let Err(refusal) = plugin_node(&wasm, &settings(3, ""), 10_000_000) else {
+        panic!("an empty column was accepted");
+    };
+    assert_eq!(refusal.message, "the setting `column` must name a column");
 }

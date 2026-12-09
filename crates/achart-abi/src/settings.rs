@@ -59,6 +59,14 @@ impl Settings {
         self.values.get(name)
     }
 
+    /// Every setting, by name in byte order, which is the order [`encode`](Self::encode)
+    /// writes them in.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Setting)> {
+        self.values
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+    }
+
     /// The `bool` called `name`.
     ///
     /// # Errors
