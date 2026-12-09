@@ -1,6 +1,6 @@
 # 0032: Output schemas derived from the inputs
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: #70
 
@@ -37,30 +37,36 @@ same wiring.
 Option 1. It is a default method, so no existing node changes, and the node knows best what
 it passes on.
 
-- **The rules.** A derived schema must satisfy the declared one for its port, and the graph
-  replaces its tags with the declared port's. Tags are granted by the host (ADR 0031), so a
-  pass-through can't pick up `orders` from its input. A derivation with the wrong number of
-  schemas, or one that doesn't satisfy its port, is ignored, and the declared schemas stand.
-  The answer must depend only on the node's settings and its input schemas.
-- **When.** Output schemas are a function of the current wiring and nothing else. Every edit
-  that changes what feeds a node (connect, disconnect, add, replace, remove, restore) derives
-  that node's schemas again, then those of every node downstream of a schema that changed, in
-  topological order, so each node is derived once from its sources' final schemas. A restart
-  keeps the schemas, since its nodes come from the same descriptions and inputs. Each reset a
-  node sends is checked against its current schema, so a pass-through that drops a column it
-  promised fails like any other mismatch.
-- **What doesn't fit.** A connection out of a changed output that no longer fits is dropped,
-  and its input waits as after a disconnect. `Graph::take_dropped` hands the host the dropped
-  connections, so it can tell the user. A replace's dropped connections, which went unreported
-  before, are listed there too; a remove's own connections aren't, since the user removed them
-  with the node. Keeping a connection that doesn't fit, marked broken, would leave the graph
-  ill-typed until the user acted, and every check would have to skip it.
-- **Journal and undo.** Drops follow from the edits, so the journal records only the edits,
-  and a replay drops the same connections. An edit's inverse connects its drops again after
-  undoing the edit, in the order they were dropped, which is upstream first.
-- **Plugins.** The ABI doesn't change yet. A plugin node keeps its declared schemas, as it does
-  today. Plugins get a request (#186) that sends the input schemas and takes the
-  output schemas back, answered by the SDK from the same `Node::outputs_for`.
+**The rules.** A derived schema must satisfy the declared one for its port, and the graph
+replaces its tags with the declared port's. Tags are granted by the host (ADR 0031), so a
+pass-through can't pick up `orders` from its input. A derivation with the wrong number of
+schemas, or one that doesn't satisfy its port, is ignored, and the declared schemas stand.
+The answer must depend only on the node's settings and its input schemas.
+
+**When.** Output schemas are a function of the current wiring and nothing else. Every edit
+that changes what feeds a node (connect, disconnect, add, replace, remove, restore) derives
+that node's schemas again, then those of every node downstream of a schema that changed, in
+topological order, so each node is derived once from its sources' final schemas. A restart
+keeps the schemas, since its nodes come from the same descriptions and inputs. Each reset a
+node sends is checked against its current schema, so a pass-through that drops a column it
+promised fails like any other mismatch.
+
+**What doesn't fit.** A connection out of a changed output that no longer fits is dropped,
+and its input waits as after a disconnect. `Graph::take_dropped` hands the host the dropped
+connections, so it can tell the user. A replace's dropped connections, which went unreported
+before, are listed there too; a remove's own connections aren't, since the user removed them
+with the node. Keeping a connection that doesn't fit, marked broken, would leave the graph
+ill-typed until the user acted, and every check would have to skip it. A connection made
+again, by an undo or by the host, leaves the list.
+
+**Journal and undo.** Drops follow from the edits, so the journal records only the edits,
+and a replay drops the same connections. An edit's inverse connects its drops again after
+undoing the edit, in the order they were dropped, which is upstream first.
+
+**Plugins.** The ABI doesn't change yet. A plugin node keeps its declared schemas, as it does
+today. Plugins get a request (#186) that sends the input schemas and takes the output schemas
+back, answered by the SDK from the same `Node::outputs_for`. `Recompute` gets the same default
+`outputs_for`, which `Recomputed` forwards, so a Heikin-Ashi written with it can derive too.
 
 ## Consequences
 
@@ -71,5 +77,7 @@ it passes on.
   source has them too. Replacing the source with new settings (ADR 0008) keeps them, since the
   pass-through is never unfed. A host that wants to swap a source's wire in one edit needs a
   `reconnect` edit, which can come with the first user of it.
-- Each rewiring edit walks the graph in topological order once: O(nodes + connections).
+- An edit that changes an output schema walks the graph in topological order once:
+  O(nodes + connections). An edit that changes none, the usual case, checks only the nodes it
+  touched.
 - `Node::outputs` is now the minimum a node promises. Its docs and the plugin docs must say so.

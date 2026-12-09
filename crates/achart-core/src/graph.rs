@@ -52,8 +52,8 @@ pub trait Node: fmt::Debug {
     /// like [`inputs`](Self::inputs).
     fn outputs(&self) -> Vec<Schema>;
 
-    /// What each output port produces when `inputs` feed the input ports: the schemas of the
-    /// outputs connected to them, in port order.
+    /// The schemas of the output ports, in port order, given `inputs`: the schemas of the
+    /// outputs feeding each input port, in port order.
     ///
     /// A transform that passes its input's extra columns through, such as Heikin-Ashi keeping
     /// the volume, lists them here. The graph asks once every input is connected, and again
@@ -62,9 +62,9 @@ pub trait Node: fmt::Debug {
     /// the schemas from [`outputs`](Self::outputs).
     ///
     /// Each schema must satisfy the one `outputs` gives for its port, and its tags are always
-    /// that port's: the graph uses `outputs` in place of an answer that breaks this. The answer
-    /// must depend only on the node's settings and `inputs`, since a replay or an undo derives
-    /// it again. The default is `outputs`.
+    /// that port's. An answer that breaks these rules is ignored and `outputs` is used. The
+    /// answer must depend only on the node's settings and `inputs`, since a replay or an undo
+    /// derives it again. The default is `outputs`.
     fn outputs_for(&self, _inputs: &[Schema]) -> Vec<Schema> {
         self.outputs()
     }
@@ -270,7 +270,8 @@ pub struct Graph {
     edits: Vec<HostEdit>,
     /// What undoes and redoes the host's edits.
     history: History,
-    /// The connections dropped because they no longer fit, until [`Graph::take_dropped`].
+    /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
+    /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<(OutputPort, InputPort)>,
     // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
@@ -404,8 +405,9 @@ impl Graph {
     /// Takes `node` out of the graph, with its connections. Returns `false` if there is no
     /// such node.
     ///
-    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect). The other nodes keep
-    /// their ids.
+    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect), and connections
+    /// further downstream that relied on a schema it passed on are dropped
+    /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     pub fn remove(&mut self, node: NodeId) -> bool {
         let Some((description, signature)) = self.recipe(node) else {
             return false;
@@ -440,9 +442,8 @@ impl Graph {
     /// 3. the output's schema doesn't satisfy the input's,
     /// 4. the connection would close a cycle.
     ///
-    /// The output schemas of `to`'s node, and of the nodes downstream of it, can change with
-    /// what feeds it ([`Node::outputs_for`]). Connections out of them that no longer fit are
-    /// dropped, and [`take_dropped`](Self::take_dropped) lists them.
+    /// May drop connections downstream that no longer fit; see
+    /// [`take_dropped`](Self::take_dropped).
     pub fn connect(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
         self.wire(from, to)?;
         let dropped = self.rederive([to.node]);
@@ -456,11 +457,10 @@ impl Graph {
     /// Removes the connection into input port `port`, and returns the output port that fed it.
     ///
     /// The node waits from then on, until the port is connected again. Its outputs keep their
-    /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
-    /// doesn't exist or wasn't connected.
-    ///
-    /// The node's outputs go back to the schemas from [`Node::outputs`], which can drop
-    /// connections downstream, as for [`connect`](Self::connect).
+    /// last datasets meanwhile. They go back to the schemas from [`Node::outputs`], so the
+    /// consumers that still fit keep working from those datasets, and the connections that
+    /// relied on a derived column are dropped ([`take_dropped`](Self::take_dropped)). `None`
+    /// if the port doesn't exist or wasn't connected.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
         let from = wiring::disconnect(&mut self.ports, port)?;
         let dropped = self.rederive([port.node]);
@@ -519,13 +519,16 @@ impl Graph {
             let _refused = self.wire(from, to);
         }
         // Putting the old node back keeps the wires that are left, since they fit it, so only
-        // the dropped ones need connecting again: these, then the ones dropped downstream.
-        let mut dropped: Vec<_> = wires
+        // the dropped ones need connecting again: the ones the new node refused, then the ones
+        // dropped downstream. `rederive` lists its own drops for `take_dropped`; the refused
+        // ones are added here.
+        let refused: Vec<_> = wires
             .into_iter()
             .filter(|&(from, to)| !wiring::is_wired(&self.ports, from, to))
             .collect();
-        self.dropped.extend(dropped.iter().copied());
-        dropped.extend(self.rederive(out_of.iter().map(|(_, to)| to.node)));
+        self.dropped.extend(refused.iter().copied());
+        let dropped_downstream = self.rederive(out_of.iter().map(|(_, to)| to.node));
+        let dropped = refused.into_iter().chain(dropped_downstream);
         let (old, signature) = old;
         let put_back = InverseEdit::Replace {
             node,
@@ -623,6 +626,8 @@ impl Graph {
     /// [`connect`](Self::connect) without recording it.
     fn wire(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
         wiring::connect(&mut self.ports, from, to)?;
+        // A dropped connection made again, by an undo or by the host, is no longer dropped.
+        self.dropped.retain(|&wire| wire != (from, to));
         if let Some(inbox) = self.inboxes.get_mut(to.node.0) {
             inbox.rewired();
         }

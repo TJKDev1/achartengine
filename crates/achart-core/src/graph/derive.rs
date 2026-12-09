@@ -35,7 +35,9 @@ impl Graph {
     /// takes with the node aren't listed.
     ///
     /// The host calls this after its edits to tell the user which connections went. An
-    /// [undo](Self::undo) of the edit connects them again.
+    /// [undo](Self::undo) of the edit connects them again, and a connection made again by an
+    /// undo or by [`connect`](Self::connect) leaves the list. The list grows until this is
+    /// called, by one entry per dropped connection.
     ///
     /// [`Node::outputs_for`]: super::Node::outputs_for
     pub fn take_dropped(&mut self) -> Vec<(OutputPort, InputPort)> {
@@ -55,6 +57,15 @@ impl Graph {
         starts: impl IntoIterator<Item = NodeId>,
     ) -> Vec<(OutputPort, InputPort)> {
         let mut pending: BTreeSet<NodeId> = starts.into_iter().collect();
+        // Most edits change no schema, because most nodes keep `outputs_for`'s default. Checking
+        // the starts first skips sorting the whole graph for them, which would make loading a
+        // workspace of n nodes cost O(n²).
+        if pending
+            .iter()
+            .all(|&node| self.derived_outputs(node) == self.current_outputs(node))
+        {
+            return Vec::new();
+        }
         let mut dropped = Vec::new();
         for node in self.order() {
             if !pending.remove(&node) {
@@ -68,13 +79,7 @@ impl Graph {
                 continue;
             }
             ports.outputs = derived;
-            let wires: Vec<(OutputPort, InputPort)> = ports
-                .consumers
-                .iter()
-                .enumerate()
-                .flat_map(|(port, inputs)| inputs.iter().map(move |&to| (node.output(port), to)))
-                .collect();
-            for (from, to) in wires {
+            for (from, to) in wiring::consumer_wires(&self.ports, node) {
                 pending.insert(to.node);
                 if !self.fits(from, to) {
                     wiring::disconnect(&mut self.ports, to);
@@ -84,6 +89,13 @@ impl Graph {
         }
         self.dropped.extend(dropped.iter().copied());
         dropped
+    }
+
+    /// The output schemas `node` has now. Empty if there is no such node.
+    fn current_outputs(&self, node: NodeId) -> &[Schema] {
+        self.ports
+            .get(node.0)
+            .map_or(&[], |ports| ports.outputs.as_slice())
     }
 
     /// The output schemas `node` has with what feeds its inputs now. Its declared ones while an
@@ -97,7 +109,7 @@ impl Graph {
         };
         let declared = &ports.declared_outputs;
         wiring::input_schemas(&self.ports, node)
-            .and_then(|inputs| within(built.outputs_for(&inputs), declared))
+            .and_then(|inputs| with_declared_tags(built.outputs_for(&inputs), declared))
             .unwrap_or_else(|| declared.clone())
     }
 
@@ -112,12 +124,12 @@ impl Graph {
     }
 }
 
-/// `derived` with each port's tags taken from `declared`, if it has a schema for each declared
-/// port and each satisfies the declared one. `None` otherwise.
+/// Gives each derived schema its declared port's tags. `None` if `derived` doesn't have one
+/// schema per declared port, or a schema doesn't satisfy its declared one.
 ///
 /// The tags come from the declared ports because the host grants them (ADR 0031): a node that
 /// passes its input through mustn't pass on a tag such as `orders` it wasn't granted.
-fn within(derived: Vec<Schema>, declared: &[Schema]) -> Option<Vec<Schema>> {
+fn with_declared_tags(derived: Vec<Schema>, declared: &[Schema]) -> Option<Vec<Schema>> {
     if derived.len() != declared.len() {
         return None;
     }

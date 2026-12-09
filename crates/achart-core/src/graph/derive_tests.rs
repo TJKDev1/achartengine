@@ -373,6 +373,31 @@ fn an_undo_connects_the_dropped_connections_again() {
 }
 
 #[test]
+fn a_dropped_connection_made_again_is_no_longer_reported() {
+    let mut chain = Chain::new();
+    chain.graph.disconnect(chain.first.input(0)).unwrap();
+    assert!(chain.graph.undo(&mut build).unwrap());
+    assert_eq!(
+        chain.graph.take_dropped(),
+        Vec::new(),
+        "the undo connected the dropped wire again"
+    );
+
+    chain.graph.disconnect(chain.first.input(0)).unwrap();
+    chain
+        .graph
+        .connect(chain.source.output(0), chain.first.input(0))
+        .unwrap();
+    let (from, to) = chain.read_wire();
+    chain.graph.connect(from, to).unwrap();
+    assert_eq!(
+        chain.graph.take_dropped(),
+        Vec::new(),
+        "the host connected the dropped wire again"
+    );
+}
+
+#[test]
 fn an_undo_of_a_connect_puts_back_what_it_dropped() {
     let mut chain = Chain::new();
     chain.graph.disconnect(chain.first.input(0)).unwrap();

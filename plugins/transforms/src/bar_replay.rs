@@ -15,7 +15,7 @@ use crate::rows::{change_for, time_key};
 /// downstream see bars as they would arrive live (DESIGN §7, ADR 0028).
 ///
 /// The input needs a time key and the columns given to [`BarReplay::new`]. The output carries
-/// every input column with its metadata, and has the schema of the output feeding the input
+/// every input column with its metadata. Its output schema is its input's
 /// ([`Node::outputs_for`]), so a node downstream can read a column the replay wasn't told
 /// about, such as open interest. A bar shows whole once the clock reaches its time, so the host
 /// steps the clock to each bar's time in turn.

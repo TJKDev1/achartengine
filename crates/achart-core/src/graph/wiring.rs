@@ -17,10 +17,11 @@ use crate::schema::Schema;
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ports {
     pub(super) inputs: Vec<Schema>,
-    /// What each output produces now: [`Node::outputs_for`] the schemas feeding the inputs,
-    /// or `declared_outputs` while an input is unconnected.
+    /// What each output produces now: what [`Node::outputs_for`] gives for the schemas feeding
+    /// the inputs, or `declared_outputs` while an input is unconnected.
     pub(super) outputs: Vec<Schema>,
-    /// What each output produces whatever feeds the inputs, from [`Node::outputs`].
+    /// The least each output promises whatever feeds the inputs, from [`Node::outputs`].
+    /// `outputs` is derived within these.
     pub(super) declared_outputs: Vec<Schema>,
     /// See [`Node::journaled`].
     pub(super) journaled: bool,
@@ -181,6 +182,18 @@ pub(super) fn is_wired(ports: &[Ports], from: OutputPort, to: InputPort) -> bool
 
 pub(super) fn output_schema(ports: &[Ports], port: OutputPort) -> Option<&Schema> {
     ports.get(port.node.0)?.outputs.get(port.port)
+}
+
+/// Every connection out of `node`, by output port, then in the order the consumers connected.
+pub(super) fn consumer_wires(ports: &[Ports], node: NodeId) -> Vec<(OutputPort, InputPort)> {
+    ports.get(node.0).map_or_else(Vec::new, |ports| {
+        ports
+            .consumers
+            .iter()
+            .enumerate()
+            .flat_map(|(port, inputs)| inputs.iter().map(move |&to| (node.output(port), to)))
+            .collect()
+    })
 }
 
 /// The schema of the output feeding each of `node`'s inputs, in port order. `None` if there is
