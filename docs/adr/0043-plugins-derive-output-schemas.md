@@ -49,7 +49,12 @@ layout of a message a plugin already answers still raises the version.
 only if it is an Outputs with one schema per output port. Each schema then gets the tags of its
 declared port, which `PluginNode::new` already limited to the plugin's grants, so a plugin can't
 add a tag, and can't drop a granted one either. Anything else, an error, a trap, running out of
-fuel or the wrong number of schemas, keeps the declared schemas. The graph then checks that each
+fuel or the wrong number of schemas, keeps the declared schemas.
+
+A refusal is harmless, but a failed call, such as a trap or running out of fuel, can leave the
+plugin's state half changed, as a failed Update can. `outputs_for` can't return an error, so the
+node remembers the failure, stops asking the plugin, and fails every later update with it. The
+graph then reports the node as failed, and the app drops it, as after any failed update. The graph then checks that each
 derived schema satisfies its port, as it does for a native node (ADR 0032).
 
 The plugin is in a `RefCell`, since `outputs_for` takes `&self`. The request lends the plugin no
@@ -61,9 +66,10 @@ read licence, since it reads no rows, and its fuel isn't metered, since the mete
 - A plugin built with the SDK derives its schemas as its native node does, so the bar replay
   plugin passes on columns it wasn't told about. The test plugin `achart-test-plugin-bar-replay`
   checks this over wasmtime, and that its output never carries a tag it wasn't granted.
-- Every edit that derives a plugin's schemas runs one request in the plugin. Most edits derive
-  none (ADR 0032), and the request costs about as much as a `Noop`, 350 ns (ADR 0001), plus the
-  node's own `outputs_for`.
+- Every edit that derives a plugin's schemas runs a request in the plugin, two for a node the
+  edit touched, since the graph first checks whether any schema changed. Most edits derive none
+  (ADR 0032), and a request costs about as much as a `Noop`, 350 ns (ADR 0001), plus the node's
+  own `outputs_for`.
 
 The host can't check that an answer depends only on the settings and the input schemas, as
 ADR 0032 asks. A plugin whose answer changed would only make the graph drop or keep a

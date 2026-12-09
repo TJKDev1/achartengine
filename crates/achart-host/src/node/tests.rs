@@ -855,7 +855,6 @@ fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
                     .into(),
             )),
         ),
-        ("a trap", None),
         (
             "too many schemas",
             Some(Response::Outputs(vec![with_volume("sma"), schema("sma")])),
@@ -879,4 +878,53 @@ fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn a_failed_outputs_for_breaks_the_node() {
+    // The plugin has no response left for OutputsFor, so its call traps.
+    let mut node = node_answering(&[ports()]).unwrap();
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "the node keeps its declared outputs"
+    );
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "and asks no more"
+    );
+    assert_eq!(
+        requests(&node).len(),
+        2,
+        "Init and one OutputsFor reached the plugin"
+    );
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Err(error(
+            "the plugin failed while deriving its output schemas: plugin trapped: no \
+             response left"
+        )),
+        "the update fails with the cause, without calling the plugin"
+    );
+    assert_eq!(node.plugin.borrow().requests.len(), 2, "no Update was sent");
+}
+
+#[test]
+fn a_refused_outputs_for_leaves_the_node_working() {
+    let changes = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    let refusal = Response::Error("unknown request".into());
+    let mut node = node_answering(&[ports(), refusal, changes]).unwrap();
+    assert_eq!(node.outputs_for(&[schema("close")]), [schema("sma")]);
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Ok(vec![Vec::new()])
+    );
 }

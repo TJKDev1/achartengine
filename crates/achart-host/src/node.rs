@@ -41,7 +41,8 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
 /// drops orders until the app arms the node through its link, and makes the node journaled.
 ///
-/// The node derives its output schemas by asking the plugin (ADR 0043).
+/// The node derives its output schemas by asking the plugin (ADR 0043). If the plugin fails
+/// that request, the node fails its next update with why.
 ///
 /// Each update that reaches the plugin records the fuel it spent and the time it took in the
 /// link's [`Meter`](crate::Meter), whether it succeeds or not (ADR 0034).
@@ -59,6 +60,9 @@ pub struct PluginNode<P> {
     outputs: Vec<Schema>,
     /// A gate for each input that needs [`LIVE_ORDERS`].
     gates: Vec<Option<OrderGate>>,
+    /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
+    /// the node stops asking it for schemas and fails each update with this.
+    broken: RefCell<Option<NodeError>>,
     link: NodeLink,
 }
 
@@ -117,6 +121,7 @@ impl<P: Plugin> PluginNode<P> {
                     outputs,
                     gates,
                     link,
+                    broken: RefCell::new(None),
                 })
             }
             Response::Error(message) => Err(NodeError { message }),
@@ -130,8 +135,9 @@ impl<P: Plugin> PluginNode<P> {
     }
 
     /// The plugin's output schemas for `inputs`, or `None` when the plugin can't answer: it
-    /// refuses the request, as a plugin built before `OutputsFor` does, traps, runs out of fuel
-    /// or answers with the wrong number of schemas. The node then keeps its declared schemas.
+    /// refuses the request, as a plugin built before `OutputsFor` does, answers with the wrong
+    /// number of schemas, or the call fails. The node then keeps its declared schemas. A failed
+    /// call, such as a trap or running out of fuel, also marks the node broken.
     ///
     /// Each schema gets its port's declared tags, which [`PluginNode::new`] limited to the
     /// plugin's grants, so a plugin that passes its input through can't pick up a tag such as
@@ -140,13 +146,27 @@ impl<P: Plugin> PluginNode<P> {
     /// The request runs on the node's fuel and lends the plugin no licence, as nothing has
     /// been read for it. Its fuel isn't metered, since the meter records updates (ADR 0034).
     fn derived_outputs(&self, inputs: &[Schema]) -> Option<Vec<Schema>> {
-        // Every failure means "keep the declared schemas", so none needs reporting.
+        if self.broken.try_borrow().ok()?.is_some() {
+            return None;
+        }
         let request = encode_outputs_for(inputs).ok()?;
         // The graph never asks while the plugin runs, so the cell is never borrowed here.
         let mut plugin = self.plugin.try_borrow_mut().ok()?;
         let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
-        // A wrong answer counts as a refusal.
-        let derived = match response.ok()? {
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                *self.broken.try_borrow_mut().ok()? = Some(NodeError {
+                    message: format!(
+                        "the plugin failed while deriving its output schemas: {}",
+                        error.message
+                    ),
+                });
+                return None;
+            }
+        };
+        // A wrong answer counts as a refusal, which leaves the plugin as it was.
+        let derived = match response {
             Response::Outputs(derived) => derived,
             Response::Ports { .. } | Response::Changes { .. } | Response::Error(_) => {
                 return None;
@@ -155,6 +175,8 @@ impl<P: Plugin> PluginNode<P> {
         if derived.len() != self.outputs.len() {
             return None;
         }
+        // The graph gives a derived schema its declared tags too. This keeps them for a caller
+        // that asks the node directly.
         let tagged = derived
             .into_iter()
             .zip(&self.outputs)
@@ -186,6 +208,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if let Some(error) = self.broken.get_mut() {
+            return Err(error.clone());
+        }
         let meter = self.link.meter();
         let started_at_tick = meter.read_clock();
         let passed = self.pass_orders(inputs)?;
