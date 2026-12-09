@@ -159,7 +159,7 @@ Settings are fixed when a node is created. Changing them replaces the node: the 
 
 A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
 
-Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
+Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)). `Graph::save` gives the seed, each node's id and description, and the connections, and `achart-workspace` writes them with the viewport, the panes and the drawings as `workspace.json`, whose format has a version; it reads every older version ([ADR 0035](adr/0035-workspace-json.md)). `Graph::load` builds the graph through the host's factory and gives each node its saved id, so its random numbers are the ones it drew before. A node the factory can't build, such as one whose plugin isn't installed, is reported and leaves its id empty, and the rest of the graph loads; so does a connection the graph refuses. `SavedGraph::keep_unbuilt` puts both into the next save, so they aren't lost. A load leaves the undo history empty.
 
 ### 6.3 Update protocol (D7)
 A plugin node's Update also carries the results of its I/O host calls that finished since its last update ([ADR 0014](adr/0014-host-calls.md)), and the host wakes the node when one arrives. A WebSocket connection's call gets a result for each event until the connection ends ([ADR 0024](adr/0024-websocket-connections.md)), and so does a stream of server-sent events ([ADR 0025](adr/0025-server-sent-events.md)).
@@ -204,7 +204,7 @@ Publish and subscribe exist so far ([ADR 0029](adr/0029-bus-and-sinks.md)). The 
 - Node execution order is deterministic (stable topological order), and there is no plugin-visible concurrency.
 - Non-determinism only enters at **`source` and `broker` boundaries**. Their outputs are **journaled** (recorded), so any live session can be replayed exactly. Replays and backtests limit plugins by fuel only, and the journal records the runtime backend ([ADR 0005](adr/0005-split-host-from-runtime.md)). Bar replay and backtests use the same mechanism.
 
-A node says it is a source or broker with `Node::journaled`. For every step the journal records the host's edits since the step before (adds, replaces, removes, restores by an undo, restarts, connects, disconnects and wakes), the time, and what each journaled node returned: its changes per port, or its error. A replay starts from an empty graph with the same seed. It applies the edits, building nodes from their descriptions through the host's factory ([ADR 0008](adr/0008-settings-replace-the-node.md)), feeds the recorded results back without calling the journaled nodes, and runs every other node again. Every node has a description ([ADR 0017](adr/0017-every-node-has-a-description.md)), so every run can be replayed. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree.
+A node says it is a source or broker with `Node::journaled`. For every step the journal records the host's edits since the step before (adds, replaces, removes, restores by an undo, restarts, connects, disconnects, wakes, and the ids a workspace load leaves empty), the time, and what each journaled node returned: its changes per port, or its error. A replay starts from an empty graph with the same seed. It applies the edits, building nodes from their descriptions through the host's factory ([ADR 0008](adr/0008-settings-replace-the-node.md)), feeds the recorded results back without calling the journaled nodes, and runs every other node again. Every node has a description ([ADR 0017](adr/0017-every-node-has-a-description.md)), so every run can be replayed. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree.
 - **Bar replay** is the node `BarReplay` between a source and the rest of the graph, which passes on the rows the clock has reached and is woken each time the host moves the clock ([ADR 0028](adr/0028-bar-replay-is-a-node.md)).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
@@ -321,6 +321,8 @@ crates/
                           series use to read datasets (T4, ADR 0030)
   achart-desktop/         native host for desktop apps: windows, wasmtime, real I/O,
                           workspaces, plugin installs and the trust screens (ADR 0023)
+  achart-workspace/       workspace.json: a saved graph, the viewport, panes and drawings, as JSON
+                          text with a format version (ADR 0035)
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
   achart-py/              PyO3 bindings
   achart-sdk/             Rust plugin SDK: exports a node as a plugin

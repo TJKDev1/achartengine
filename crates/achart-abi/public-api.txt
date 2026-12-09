@@ -832,6 +832,7 @@ pub fn achart_abi::Settings::encode(&self) -> core::result::Result<alloc::vec::V
 pub fn achart_abi::Settings::f64(&self, &str) -> core::result::Result<f64, achart_abi::SettingError>
 pub fn achart_abi::Settings::get(&self, &str) -> core::option::Option<&achart_abi::Setting>
 pub fn achart_abi::Settings::int(&self, &str) -> core::result::Result<i64, achart_abi::SettingError>
+pub fn achart_abi::Settings::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::Setting)>
 pub fn achart_abi::Settings::new() -> Self
 pub fn achart_abi::Settings::str(&self, &str) -> core::result::Result<&str, achart_abi::SettingError>
 pub fn achart_abi::Settings::with(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<achart_abi::Setting>) -> Self

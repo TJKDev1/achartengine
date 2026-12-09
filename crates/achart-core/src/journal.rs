@@ -90,6 +90,12 @@ pub enum HostEdit {
         /// The node woken.
         node: NodeId,
     },
+    /// [`Graph::load`](crate::Graph::load) left id `node` empty: its node was removed before
+    /// the graph was saved, or the factory couldn't build it.
+    Reserve {
+        /// The id left empty.
+        node: NodeId,
+    },
 }
 
 impl fmt::Display for HostEdit {
@@ -109,6 +115,7 @@ impl fmt::Display for HostEdit {
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
+            Self::Reserve { node } => write!(f, "leave {node} empty"),
         }
     }
 }

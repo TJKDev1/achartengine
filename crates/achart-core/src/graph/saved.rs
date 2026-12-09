@@ -1,0 +1,277 @@
+//! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
+//!
+//! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
+//! and description, and the connections. It holds no outputs, so a loaded graph starts over and
+//! its sources bring their data in again. The ids stay as they were, because each node's
+//! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
+
+use alloc::vec::Vec;
+use core::fmt;
+
+use super::{ConnectError, Graph, InputPort, NodeError, NodeId, OutputPort};
+use crate::description::{NodeDescription, NodeFactory};
+use crate::journal::HostEdit;
+
+/// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedGraph {
+    /// The graph's seed, which seeds each node's random numbers.
+    pub seed: u64,
+    /// The nodes, in ascending order of id. The ids of removed nodes are missing.
+    pub nodes: Vec<SavedNode>,
+    /// The connections, in the order to make them.
+    pub connections: Vec<Connection>,
+}
+
+/// A node of a [`SavedGraph`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedNode {
+    /// The node's id, which it gets again when it is loaded.
+    pub id: NodeId,
+    /// How the host's factory builds it.
+    pub description: NodeDescription,
+}
+
+/// A connection from an output port to an input port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Connection {
+    /// The output port.
+    pub from: OutputPort,
+    /// The input port.
+    pub to: InputPort,
+}
+
+/// A graph [`Graph::load`] built, with the nodes and connections it couldn't put in it.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The graph, with every node the factory built and every connection that fits them.
+    pub graph: Graph,
+    /// The nodes the factory couldn't build, such as those whose plugin isn't installed. Their
+    /// ids stay empty in the graph, so no other node gets them.
+    pub unbuilt: Vec<Unbuilt>,
+    /// The connections that couldn't be made, in the order they were saved. A connection to or
+    /// from an unbuilt node is among them.
+    pub unconnected: Vec<Unconnected>,
+}
+
+/// A node [`Graph::load`] couldn't build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unbuilt {
+    /// The node as it was saved.
+    pub node: SavedNode,
+    /// What the factory reported.
+    pub error: NodeError,
+}
+
+/// A connection [`Graph::load`] couldn't make.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unconnected {
+    /// The connection as it was saved.
+    pub connection: Connection,
+    /// Why the graph refused it.
+    pub error: ConnectError,
+}
+
+/// Why [`Graph::load`] refused a saved graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// A node's id isn't above the id of the node before it, so two nodes share an id or the
+    /// nodes are out of order.
+    IdsOutOfOrder {
+        /// The node's id.
+        node: NodeId,
+    },
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::IdsOutOfOrder { node } => write!(
+                f,
+                "{node} comes after a node with the same or a higher id; ids must ascend"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for LoadError {}
+
+impl Graph {
+    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, and its
+    /// connections, by input port.
+    #[must_use]
+    pub fn save(&self) -> SavedGraph {
+        let nodes = self
+            .ports
+            .iter()
+            .enumerate()
+            .filter_map(|(id, ports)| {
+                Some(SavedNode {
+                    id: NodeId(id),
+                    description: ports.description.clone()?,
+                })
+            })
+            .collect();
+        let connections = self
+            .ports
+            .iter()
+            .enumerate()
+            .flat_map(|(id, ports)| {
+                ports
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(port, from)| {
+                        Some(Connection {
+                            from: (*from)?,
+                            to: NodeId(id).input(port),
+                        })
+                    })
+            })
+            .collect();
+        SavedGraph {
+            seed: self.journal.seed,
+            nodes,
+            connections,
+        }
+    }
+
+    /// Builds the graph `saved` describes, with `factory` building each node.
+    ///
+    /// Each node gets its saved id. A node the factory fails to build, such as one whose
+    /// plugin isn't installed, leaves its id empty, and the rest of the graph loads without
+    /// it. So does a connection the graph refuses, such as one to an unbuilt node.
+    /// [`SavedGraph::keep_unbuilt`] puts them back when the graph is saved again, so loading
+    /// without a plugin and saving doesn't lose its nodes.
+    ///
+    /// The graph starts with an empty [undo history](Self::undo), and its journal's first step
+    /// holds the edits that built it, so a replay from an empty graph with the same seed
+    /// builds it again.
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError::IdsOutOfOrder`] if the nodes' ids don't ascend.
+    pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
+        check_ids(&saved.nodes)?;
+        let mut graph = Self::with_seed(saved.seed);
+        // Loading isn't an edit the user made, so undo can't take it apart.
+        graph.history.start_replay();
+        let unbuilt = saved
+            .nodes
+            .iter()
+            .filter_map(|node| graph.load_node(node, factory))
+            .collect();
+        let unconnected = saved
+            .connections
+            .iter()
+            .filter_map(|&connection| {
+                let error = graph.connect(connection.from, connection.to).err()?;
+                Some(Unconnected { connection, error })
+            })
+            .collect();
+        graph.history.end_replay();
+        Ok(Loaded {
+            graph,
+            unbuilt,
+            unconnected,
+        })
+    }
+
+    /// Adds `saved` with its id, leaving the ids before it that are missing empty. Returns the
+    /// factory's error if it can't build the node, whose id then stays empty too.
+    fn load_node(&mut self, saved: &SavedNode, factory: &mut dyn NodeFactory) -> Option<Unbuilt> {
+        while self.nodes.len() < saved.id.0 {
+            self.reserve();
+        }
+        match factory.build(&saved.description) {
+            Ok(node) => {
+                self.add_node(node, saved.description.clone());
+                None
+            }
+            Err(error) => {
+                self.reserve();
+                Some(Unbuilt {
+                    node: saved.clone(),
+                    error,
+                })
+            }
+        }
+    }
+
+    /// Hands out the next id without a node in it, as if its node had been removed, and
+    /// journals it. An undo has nothing to take back.
+    pub(super) fn reserve(&mut self) -> NodeId {
+        let id = self.insert_slot(None);
+        self.edits.push(HostEdit::Reserve { node: id });
+        id
+    }
+}
+
+impl SavedGraph {
+    /// Adds back what a [`Graph::load`] couldn't build: the `unbuilt` nodes, and the
+    /// connections in `unconnected` to or from one of them. Call it on a loaded graph's
+    /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
+    ///
+    /// A connection comes back only if both its nodes are in the saved graph and nothing else
+    /// feeds its input by now. The connections end up in order of their input ports, as
+    /// [`save`](Graph::save) gives them.
+    pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
+        for node in unbuilt {
+            let at = self.nodes.partition_point(|saved| saved.id < node.node.id);
+            if self
+                .nodes
+                .get(at)
+                .is_none_or(|saved| saved.id != node.node.id)
+            {
+                self.nodes.insert(at, node.node.clone());
+            }
+        }
+        let is_unbuilt = |id: NodeId| unbuilt.iter().any(|node| node.node.id == id);
+        for &Unconnected { connection, .. } in unconnected {
+            let touches_unbuilt =
+                is_unbuilt(connection.from.node) || is_unbuilt(connection.to.node);
+            let input_taken = self
+                .connections
+                .iter()
+                .any(|saved| saved.to == connection.to);
+            if touches_unbuilt && !input_taken && self.has(connection) {
+                self.connections.push(connection);
+            }
+        }
+        // In the order `save` gives them, so a graph saved and loaded saves the same.
+        self.connections.sort_by_key(|connection| connection.to);
+    }
+
+    /// Whether both of `connection`'s nodes are saved.
+    fn has(&self, connection: Connection) -> bool {
+        let saved = |id: NodeId| self.nodes.iter().any(|node| node.id == id);
+        saved(connection.from.node) && saved(connection.to.node)
+    }
+}
+
+impl NodeId {
+    /// The id numbered `index`. Nodes are numbered from 0 in the order they were added, so
+    /// this is for ids read back from a saved graph.
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// The id's number.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// Checks that `nodes`' ids ascend.
+fn check_ids(nodes: &[SavedNode]) -> Result<(), LoadError> {
+    for pair in nodes.windows(2) {
+        if let [before, after] = pair
+            && after.id <= before.id
+        {
+            return Err(LoadError::IdsOutOfOrder { node: after.id });
+        }
+    }
+    Ok(())
+}

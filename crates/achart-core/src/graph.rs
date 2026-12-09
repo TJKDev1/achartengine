@@ -31,11 +31,13 @@ use crate::schema::Schema;
 mod error;
 mod history;
 mod run;
+mod saved;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
 use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
+pub use saved::{Connection, LoadError, Loaded, SavedGraph, SavedNode, Unbuilt, Unconnected};
 use wiring::{Built, Ports, Signature};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
@@ -452,7 +454,7 @@ impl Graph {
     /// [`add_node`](Self::add_node) with a node already built.
     fn add_built(&mut self, node: Built) -> NodeId {
         let description = node.description.clone();
-        let id = self.insert(node);
+        let id = self.insert_slot(Some(node));
         self.record(
             HostEdit::Add {
                 node: id,
@@ -586,8 +588,9 @@ impl Graph {
         Some((ports.description.clone()?, ports.signature()))
     }
 
-    /// Adds `node` with no connections and a fresh state, and returns its id.
-    fn insert(&mut self, node: Built) -> NodeId {
+    /// Adds `node` with no connections and a fresh state, and returns its id. With `None` the
+    /// id stays empty, as if its node had been removed.
+    fn insert_slot(&mut self, node: Option<Built>) -> NodeId {
         let id = NodeId(self.nodes.len());
         // Placeholders, which `reset_slot` replaces.
         self.nodes.push(None);
@@ -596,7 +599,7 @@ impl Graph {
         self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
-        self.reset_slot(id, Some(node));
+        self.reset_slot(id, node);
         id
     }
 
@@ -813,6 +816,13 @@ impl Graph {
                 Ok(())
             }
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::Reserve { node } => {
+                if *node != NodeId(self.nodes.len()) {
+                    return Err(diverged());
+                }
+                self.reserve();
+                Ok(())
+            }
         }
     }
 
@@ -1263,3 +1273,6 @@ mod licence_tests;
 
 #[cfg(test)]
 mod restart_tests;
+
+#[cfg(test)]
+mod saved_tests;
