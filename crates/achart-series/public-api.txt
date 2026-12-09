@@ -64,12 +64,12 @@ pub const fn achart_series::rows::to_f32(f64) -> f32
 pub fn achart_series::rows::visible(&[achart_core::column::Timestamp], &achart_view::scale::time::TimeScale) -> core::ops::range::Range<usize>
 pub enum achart_series::HistogramColors
 pub achart_series::HistogramColors::ByBar
-pub achart_series::HistogramColors::ByBar::down: achart_draw::Color
-pub achart_series::HistogramColors::ByBar::up: achart_draw::Color
+pub achart_series::HistogramColors::ByBar::down: achart_draw::Paint
+pub achart_series::HistogramColors::ByBar::up: achart_draw::Paint
 pub achart_series::HistogramColors::BySign
-pub achart_series::HistogramColors::BySign::above: achart_draw::Color
-pub achart_series::HistogramColors::BySign::below: achart_draw::Color
-pub achart_series::HistogramColors::One(achart_draw::Color)
+pub achart_series::HistogramColors::BySign::above: achart_draw::Paint
+pub achart_series::HistogramColors::BySign::below: achart_draw::Paint
+pub achart_series::HistogramColors::One(achart_draw::Paint)
 impl core::clone::Clone for achart_series::HistogramColors
 pub fn achart_series::HistogramColors::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_series::HistogramColors
@@ -113,7 +113,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_series::SeriesError
 impl core::panic::unwind_safe::UnwindSafe for achart_series::SeriesError
 pub struct achart_series::AreaStyle
 pub achart_series::AreaStyle::base: f64
-pub achart_series::AreaStyle::fill: achart_draw::Color
+pub achart_series::AreaStyle::fill: achart_draw::Paint
 pub achart_series::AreaStyle::line: achart_draw::Stroke
 impl core::clone::Clone for achart_series::AreaStyle
 pub fn achart_series::AreaStyle::clone(&self) -> Self
@@ -135,9 +135,9 @@ impl core::marker::UnsafeUnpin for achart_series::AreaStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::AreaStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::AreaStyle
 pub struct achart_series::BaselineStyle
-pub achart_series::BaselineStyle::above: achart_draw::Color
+pub achart_series::BaselineStyle::above: achart_draw::Paint
 pub achart_series::BaselineStyle::base: f64
-pub achart_series::BaselineStyle::below: achart_draw::Color
+pub achart_series::BaselineStyle::below: achart_draw::Paint
 pub achart_series::BaselineStyle::line: achart_draw::Stroke
 impl core::clone::Clone for achart_series::BaselineStyle
 pub fn achart_series::BaselineStyle::clone(&self) -> Self

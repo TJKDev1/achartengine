@@ -1,7 +1,8 @@
 //! The area series: a line with the space between it and a base value filled.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Point, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Paint, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -15,22 +16,22 @@ pub struct AreaStyle {
     /// The line along the values.
     pub line: Stroke,
     /// The colour between the line and the base.
-    pub fill: Color,
+    pub fill: Paint,
     /// The value the fill reaches to. To fill to the bottom of a chart, pass the value at its
     /// bottom edge.
     pub base: f64,
 }
 
 impl Default for AreaStyle {
-    /// A 2-pixel blue line over the same blue at a quarter opacity, filled to 0.
+    /// The theme's line, [`ColorToken::Line`] at [`LengthToken::LineWidth`], over its
+    /// [`ColorToken::AreaFill`], filled to 0.
     fn default() -> Self {
-        let blue = Color::rgb(41, 98, 255);
         Self {
             line: Stroke {
-                color: blue,
-                width: 2.0,
+                color: ColorToken::Line.into(),
+                width: LengthToken::LineWidth.into(),
             },
-            fill: Color { a: 64, ..blue },
+            fill: ColorToken::AreaFill.into(),
             base: 0.0,
         }
     }
@@ -152,17 +153,17 @@ mod tests {
     use super::{AreaStyle, area};
     use crate::SeriesError;
     use crate::test_support::{closes, price_scale, time_scale};
-    use achart_draw::{Color, Command, Point, Stroke};
+    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
     const LINE: Stroke = Stroke {
-        color: Color::rgb(0, 0, 255),
-        width: 2.0,
+        color: Paint::Color(Color::rgb(0, 0, 255)),
+        width: Length::Pixels(2.0),
     };
-    const FILL: Color = Color::rgb(0, 0, 128);
+    const FILL: Paint = Paint::Color(Color::rgb(0, 0, 128));
     const STYLE: AreaStyle = AreaStyle {
         line: LINE,
         fill: FILL,
@@ -176,7 +177,7 @@ mod tests {
         }
     }
 
-    fn triangles(color: Color, triangles: &[[(f32, f32); 3]]) -> Command {
+    fn triangles(color: Paint, triangles: &[[(f32, f32); 3]]) -> Command {
         Command::FillTriangles {
             color,
             triangles: triangles

@@ -77,11 +77,14 @@ A small, stable set of retained primitives:
 
 Charts, plugin canvases and the widget library all emit these. Every frontend implements exactly this set.
 
+A colour in a command is a `Paint`, a colour or a theme token such as `color.up`, and a line width or font size is a `Length`, pixels or a token such as `width.line`. The host resolves tokens against the theme when it draws, so a plugin's draw list doesn't depend on the theme and a theme change redraws without running a node ([ADR 0039](adr/0039-theme-tokens.md)). The built-in series default to tokens.
+
 The crate's `input` module holds the events going the other way, from a frontend to the host, in the same pixels (§4.5, [ADR 0033](adr/0033-input-events-and-hit-testing.md)).
 
 ### 4.3 Widget library (`achart-ui`)
 - A Rust crate (and later bindings for other plugin languages) that plugins link in.
-- Declarative widget tree → layout → draw commands. Includes theming tokens and keyboard focus.
+- Declarative widget tree → layout → draw commands. Includes keyboard focus.
+- **Theme tokens** live in `achart-draw`'s `theme` module, since draw commands carry them, and the widget library will use them from there ([ADR 0039](adr/0039-theme-tokens.md)). They are named colours, type sizes, spacing, radii, line widths and durations. A `Theme` is a built-in palette (light, dark or colour-blind) with overrides on top, read from a file of `name = value` lines; a host puts further overrides on top for one chart or panel. Each palette meets WCAG AA: text has a contrast ratio of at least 4.5 on the background and surface colours, and the colours of data and controls at least 3. Layout reads lengths from the theme, and a plugin in WASM will get them from the host with the panel role (#200).
 - Optional. A plugin can skip it and draw directly.
 - Accessibility: the library emits a semantic tree beside the draw list so frontends can expose it to screen readers.
 
@@ -101,7 +104,7 @@ The crate's `input` module holds the events going the other way, from a frontend
 
 ### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
+- Today it renders draw lists into a window the app opens and passes in, resolving their theme tokens with the `Theme` the app passes with each frame. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
 - Input: an `InputTranslator` turns winit's window events into `achart_draw::input` events (pointer, wheel, key and touch), in the pixels draw commands use and with the modifier keys held, and the app passes them to whatever handles them, such as `hit_test` ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Text typing goes through the input-method events of ADR 0009. How a `tool` plugin receives events comes with T6 (#17).
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)). The atlas starts at 1024 by 1024 texels. When a frame's glyphs don't fit, it doubles, up to 4096 or the device's largest texture if that's smaller, or, once it can't grow, it's emptied, which drops the glyphs only earlier frames used. Either way the frame is then laid out again.
 
@@ -277,7 +280,7 @@ Everything the architecture must make possible. → names the role or core featu
 **Rendering**
 - Candles, OHLC, line, area, histogram, baseline, heatmap
 - Charts without a time axis: volume/market profile, depth, footprint, point & figure, volatility surface
-- Custom marks from plugins; log, percent and custom scales; multiple y-axes; themes
+- Custom marks from plugins; log, percent and custom scales; multiple y-axes; themes → theme tokens in draw commands ([ADR 0039](adr/0039-theme-tokens.md))
 - Millions of points with smooth zoom (level of detail)
 
 **Interaction**
@@ -327,7 +330,7 @@ Each one is the **smallest version** that proves its extension point works end t
 crates/
   achart-core/            data model, graph, scheduler, clock, calendar
   achart-view/            scales, the viewport, panes, the crosshair and hit-testing (ADR 0013)
-  achart-draw/            draw-command types (shared by everyone)
+  achart-draw/            draw-command types and theme tokens (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
