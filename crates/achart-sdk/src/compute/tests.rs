@@ -1,6 +1,7 @@
 use achart_abi::manifest::Orders;
 use achart_abi::{
-    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_update,
+    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_outputs_for,
+    encode_update,
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -10,7 +11,8 @@ use achart_core::{
 use super::ComputePlugin;
 
 /// A node with two inputs that reports what it was given: the row count of each input, the
-/// time, whether it starts over, and one number drawn from its generator.
+/// time, whether it starts over, and one number drawn from its generator. Its output schemas,
+/// given its inputs', are those inputs' in reverse order, which only `outputs_for` can say.
 #[derive(Debug)]
 struct Probe;
 
@@ -21,6 +23,10 @@ impl Node for Probe {
 
     fn outputs(&self) -> Vec<Schema> {
         vec![report(&[]).schema()]
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        inputs.iter().rev().cloned().collect()
     }
 
     fn update(
@@ -219,6 +225,25 @@ fn updates_fail_without_init_a_first_reset_or_the_right_inputs() {
     for (case, mut plugin, inputs, message) in cases {
         assert_eq!(update(&mut plugin, &rng, inputs), error(message), "{case}");
     }
+}
+
+#[test]
+fn outputs_for_answers_with_the_nodes_outputs_for() {
+    let mut plugin = initialized();
+    let inputs = [schema("a"), schema("b")];
+    assert_eq!(
+        answer(&mut plugin, &encode_outputs_for(&inputs).unwrap()),
+        Response::Outputs(vec![schema("b"), schema("a")])
+    );
+}
+
+#[test]
+fn outputs_for_fails_before_init() {
+    let mut plugin = ComputePlugin::new(make);
+    assert_eq!(
+        answer(&mut plugin, &encode_outputs_for(&[]).unwrap()),
+        error("OutputsFor came before Init")
+    );
 }
 
 #[test]

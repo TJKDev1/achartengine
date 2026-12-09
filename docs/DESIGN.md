@@ -77,11 +77,14 @@ A small, stable set of retained primitives:
 
 Charts, plugin canvases and the widget library all emit these. Every frontend implements exactly this set.
 
+A colour in a command is a `Paint`, a colour or a theme token such as `color.up`, and a line width or font size is a `Length`, pixels or a token such as `width.line`. The host resolves tokens against the theme when it draws, so a plugin's draw list doesn't depend on the theme and a theme change redraws without running a node ([ADR 0039](adr/0039-theme-tokens.md)). The built-in series default to tokens.
+
 The crate's `input` module holds the events going the other way, from a frontend to the host, in the same pixels (§4.5, [ADR 0033](adr/0033-input-events-and-hit-testing.md)).
 
 ### 4.3 Widget library (`achart-ui`)
 - A Rust crate (and later bindings for other plugin languages) that plugins link in.
-- Declarative widget tree → layout → draw commands. Includes theming tokens and keyboard focus.
+- Declarative widget tree → layout → draw commands. Includes keyboard focus.
+- **Theme tokens** live in `achart-draw`'s `theme` module, since draw commands carry them, and the widget library will use them from there ([ADR 0039](adr/0039-theme-tokens.md)). They are named colours, type sizes, spacing, radii, line widths and durations. A `Theme` is a built-in palette (light, dark or colour-blind) with overrides on top, read from a file of `name = value` lines; a host puts further overrides on top for one chart or panel. Each palette meets WCAG AA: text has a contrast ratio of at least 4.5 on the background and surface colours, and the colours of data and controls at least 3. Layout reads lengths from the theme, and a plugin in WASM will get them from the host with the panel role (#200).
 - Optional. A plugin can skip it and draw directly.
 - Accessibility: the library emits a semantic tree beside the draw list so frontends can expose it to screen readers.
 
@@ -101,13 +104,13 @@ The crate's `input` module holds the events going the other way, from a frontend
 
 ### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
+- Today it renders draw lists into a window the app opens and passes in, resolving their theme tokens with the `Theme` the app passes with each frame. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
 - Input: an `InputTranslator` turns winit's window events into `achart_draw::input` events (pointer, wheel, key and touch), in the pixels draw commands use and with the modifier keys held, and the app passes them to whatever handles them, such as `hit_test` ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Text typing goes through the input-method events of ADR 0009. How a `tool` plugin receives events comes with T6 (#17).
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)). The atlas starts at 1024 by 1024 texels. When a frame's glyphs don't fit, it doubles, up to 4096 or the device's largest texture if that's smaller, or, once it can't grow, it's emptied, which drops the glyphs only earlier frames used. Either way the frame is then laid out again.
 
 ### 4.6 Plugin SDK (`achart-sdk`)
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.
-- A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports the plugin, and the SDK answers Init and Update, keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
+- A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports the plugin, and the SDK answers Init, Update and OutputsFor (from the node's `outputs_for`, [ADR 0043](adr/0043-plugins-derive-output-schemas.md)), keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
 - Settings are a MessagePack map from names to bools, integers, `f64`s and strs (ADR 0008). `achart-abi`'s `Settings` encodes it, and the SDK decodes it before the plugin sees it.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
@@ -165,7 +168,7 @@ Nodes have typed **ports** described by a dataset schema (column names and types
 
 An input port lists only the columns it reads and the type of key it needs. Any output that has those columns can feed it, so an SMA that reads `close` accepts full OHLCV bars. A port may also have tags, strings the core gives no meaning: an input that lists a tag takes only an output that has it, so a broker's orders input refuses an output that merely has a `quantity` column ([ADR 0031](adr/0031-order-ports-and-arming.md)). The column is a setting of the node: an SMA of `high` is created with `high`, and its input port asks for `high`.
 
-A node declares the least each output promises when it is added (`Node::outputs`), and once every input is connected it derives its output schemas from the schemas feeding them (`Node::outputs_for`), so a transform that passes extra columns through, such as Heikin-Ashi keeping the volume, lists them ([ADR 0032](adr/0032-output-schemas-derived-from-inputs.md)). A derived schema must satisfy the declared one and keeps the declared tags. Output schemas depend only on the current wiring: every edit that changes what feeds a node derives its schemas again, then those downstream of a change, in topological order. A connection that no longer fits is dropped, `Graph::take_dropped` reports it, and an undo of the edit connects it again. Plugins keep their declared schemas until the ABI carries the input schemas (#186).
+A node declares the least each output promises when it is added (`Node::outputs`), and once every input is connected it derives its output schemas from the schemas feeding them (`Node::outputs_for`), so a transform that passes extra columns through, such as Heikin-Ashi keeping the volume, lists them ([ADR 0032](adr/0032-output-schemas-derived-from-inputs.md)). A derived schema must satisfy the declared one and keeps the declared tags. Output schemas depend only on the current wiring: every edit that changes what feeds a node derives its schemas again, then those downstream of a change, in topological order. A connection that no longer fits is dropped, `Graph::take_dropped` reports it, and an undo of the edit connects it again. A plugin node gets its schemas by sending the plugin an OutputsFor request. Each schema it answers with takes its declared port's tags, so a plugin can't gain a tag it wasn't granted. A plugin built before the request answers with an error and keeps its declared schemas ([ADR 0043](adr/0043-plugins-derive-output-schemas.md)).
 
 A **feedback edge** (`Graph::connect_feedback`) hands the changes its source makes in one step to its target at the start of the next, which is how a strategy reads its broker's fills. The wires then form a loop, but the order the nodes run in never does. Its target runs before its source in every step, so the dataset the target reads is the source's as the last step left it, and matches the changes it gets. Until the source's first reset the target reads an empty dataset with the source's columns, so neither waits for the other. The edge hands on the source's declared schema, never a derived one, so deriving schemas never goes round the loop, and a save records each connection's kind of edge. The graph refuses a connection of either kind that would make that order a loop, and a feedback edge from an output whose declared schema can't describe an empty dataset ([ADR 0042](adr/0042-feedback-edges.md)).
 
@@ -279,7 +282,7 @@ Everything the architecture must make possible. → names the role or core featu
 **Rendering**
 - Candles, OHLC, line, area, histogram, baseline, heatmap
 - Charts without a time axis: volume/market profile, depth, footprint, point & figure, volatility surface
-- Custom marks from plugins; log, percent and custom scales; multiple y-axes; themes
+- Custom marks from plugins; log, percent and custom scales; multiple y-axes; themes → theme tokens in draw commands ([ADR 0039](adr/0039-theme-tokens.md))
 - Millions of points with smooth zoom (level of detail)
 
 **Interaction**
@@ -329,7 +332,7 @@ Each one is the **smallest version** that proves its extension point works end t
 crates/
   achart-core/            data model, graph, scheduler, clock, calendar
   achart-view/            scales, the viewport, panes, the crosshair and hit-testing (ADR 0013)
-  achart-draw/            draw-command types (shared by everyone)
+  achart-draw/            draw-command types and theme tokens (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)

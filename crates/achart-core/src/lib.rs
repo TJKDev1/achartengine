@@ -7,6 +7,75 @@
 //!
 //! The crate is `no_std` + `alloc` (ADR 0002), so I/O, threads and OS APIs are compile errors
 //! here rather than review comments.
+//!
+//! # Example
+//!
+//! A one-node graph that publishes three daily closes, keyed by time:
+//!
+//! ```
+//! use achart_core::{
+//!     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input,
+//!     Node, NodeDescription, NodeError, Schema, Timestamp,
+//! };
+//!
+//! let times = [(2026, 1, 5), (2026, 1, 6), (2026, 1, 7)]
+//!     .into_iter()
+//!     .map(|(year, month, day)| Timestamp::from_date(year, month, day))
+//!     .collect::<Option<Vec<_>>>()
+//!     .ok_or("no such date")?;
+//! let closes = Dataset::new(
+//!     vec![
+//!         Column::new("t", ColumnValues::Timestamp(times)),
+//!         Column::new("close", ColumnValues::F64(vec![101.5, 102.25, 100.75])),
+//!     ],
+//!     Some("t"),
+//! )?;
+//! assert_eq!(closes.row_count(), 3);
+//!
+//! // A source: no inputs. It resets its output to the dataset when it starts over, which it
+//! // does on its first step and after a restart or a replace.
+//! #[derive(Debug)]
+//! struct FixedCloses(Dataset);
+//!
+//! impl Node for FixedCloses {
+//!     fn inputs(&self) -> Vec<Schema> {
+//!         Vec::new()
+//!     }
+//!
+//!     fn outputs(&self) -> Vec<Schema> {
+//!         vec![Schema {
+//!             columns: vec![
+//!                 ColumnSpec::new("t", ColumnType::Timestamp),
+//!                 ColumnSpec::new("close", ColumnType::F64),
+//!             ],
+//!             key: Some(ColumnType::Timestamp),
+//!             tags: Vec::new(),
+//!         }]
+//!     }
+//!
+//!     fn update(
+//!         &mut self,
+//!         context: &mut Context<'_>,
+//!         _inputs: &[Input<'_>],
+//!     ) -> Result<Vec<Vec<Change>>, NodeError> {
+//!         if context.starting_over() {
+//!             Ok(vec![vec![Change::Reset(self.0.clone())]])
+//!         } else {
+//!             Ok(vec![Vec::new()])
+//!         }
+//!     }
+//! }
+//!
+//! let mut graph = Graph::new();
+//! let description = NodeDescription {
+//!     kind: "fixed-closes".into(),
+//!     settings: Vec::new(),
+//! };
+//! let source = graph.add_node(Box::new(FixedCloses(closes.clone())), description);
+//! assert!(graph.step(Timestamp(0)).is_ok());
+//! assert_eq!(graph.output(source.output(0)), Some(&closes));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 #![no_std]
 

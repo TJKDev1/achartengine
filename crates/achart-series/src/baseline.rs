@@ -2,7 +2,8 @@
 //! above the base and another under it, such as gains and losses against an entry price.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Paint, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -16,30 +17,24 @@ pub struct BaselineStyle {
     /// The value the fills meet at.
     pub base: f64,
     /// The colour between the line and the base where the values are at or above the base.
-    pub above: Color,
+    pub above: Paint,
     /// The colour between the line and the base where the values are under it.
-    pub below: Color,
+    pub below: Paint,
     /// The line along the values.
     pub line: Stroke,
 }
 
 impl Default for BaselineStyle {
-    /// The candle green above 0 and red under it at a quarter opacity, under a 2-pixel grey
-    /// line.
+    /// The theme's [`ColorToken::UpFill`] above 0 and [`ColorToken::DownFill`] under it, under
+    /// a [`ColorToken::Neutral`] line [`LengthToken::LineWidth`] wide.
     fn default() -> Self {
         Self {
             base: 0.0,
-            above: Color {
-                a: 64,
-                ..Color::rgb(38, 166, 154)
-            },
-            below: Color {
-                a: 64,
-                ..Color::rgb(239, 83, 80)
-            },
+            above: ColorToken::UpFill.into(),
+            below: ColorToken::DownFill.into(),
             line: Stroke {
-                color: Color::rgb(120, 144, 156),
-                width: 2.0,
+                color: ColorToken::Neutral.into(),
+                width: LengthToken::LineWidth.into(),
             },
         }
     }
@@ -80,25 +75,25 @@ mod tests {
     use super::{BaselineStyle, baseline};
     use crate::SeriesError;
     use crate::test_support::{closes, price_scale, time_scale};
-    use achart_draw::{Color, Command, Point, Stroke};
+    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
     use achart_view::{LinearScale, Span};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
-    const GREEN: Color = Color::rgb(0, 255, 0);
-    const RED: Color = Color::rgb(255, 0, 0);
+    const GREEN: Paint = Paint::Color(Color::rgb(0, 255, 0));
+    const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
     const STYLE: BaselineStyle = BaselineStyle {
         base: 50.0,
         above: GREEN,
         below: RED,
         line: Stroke {
-            color: Color::rgb(0, 0, 255),
-            width: 2.0,
+            color: Paint::Color(Color::rgb(0, 0, 255)),
+            width: Length::Pixels(2.0),
         },
     };
 
-    fn triangles(color: Color, triangles: &[[(f32, f32); 3]]) -> Command {
+    fn triangles(color: Paint, triangles: &[[(f32, f32); 3]]) -> Command {
         Command::FillTriangles {
             color,
             triangles: triangles
@@ -109,7 +104,7 @@ mod tests {
     }
 
     /// The colour of each fill command in `drawn`, in order.
-    fn fill_colors(drawn: &[Command]) -> Vec<Color> {
+    fn fill_colors(drawn: &[Command]) -> Vec<Paint> {
         drawn
             .iter()
             .filter_map(|command| match command {
@@ -178,7 +173,7 @@ mod tests {
 
     #[test]
     fn values_on_the_base_take_the_side_of_their_neighbour() {
-        let cases: [(&[f64], &[Color], &str); 5] = [
+        let cases: [(&[f64], &[Paint], &str); 5] = [
             (&[50.0, 60.0], &[GREEN], "leaving the base upward"),
             (&[40.0, 50.0], &[RED], "reaching the base from below"),
             (&[50.0, 50.0], &[], "along the base fills nothing"),

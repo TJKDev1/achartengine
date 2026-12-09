@@ -2,7 +2,8 @@
 //! open and a tick to the right at the close.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Point, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -14,25 +15,25 @@ use achart_series::{SeriesError, ValueScale};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OhlcStyle {
     /// The colour of bars that close at or above their open.
-    pub up: Color,
+    pub up: Paint,
     /// The colour of bars that close below their open.
-    pub down: Color,
+    pub down: Paint,
     /// How much of the space between neighbouring bars the open and close ticks span together,
     /// from 0 to 1.
     pub tick_fraction: f32,
-    /// The width of the lines, in pixels.
-    pub line_width: f32,
+    /// The width of the lines.
+    pub line_width: Length,
 }
 
 impl Default for OhlcStyle {
     /// The colours of [`CandleStyle::default`](crate::CandleStyle::default), with ticks that
-    /// span 70% of the space between bars and 1-pixel lines.
+    /// span 70% of the space between bars and lines [`LengthToken::ThinLineWidth`] wide.
     fn default() -> Self {
         Self {
-            up: Color::rgb(38, 166, 154),
-            down: Color::rgb(239, 83, 80),
+            up: ColorToken::Up.into(),
+            down: ColorToken::Down.into(),
             tick_fraction: 0.7,
-            line_width: 1.0,
+            line_width: LengthToken::ThinLineWidth.into(),
         }
     }
 }
@@ -96,7 +97,7 @@ mod tests {
     use super::{OhlcStyle, ohlc_bars};
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
-    use achart_draw::{Color, Command, Point, Stroke};
+    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
     use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
@@ -104,15 +105,18 @@ mod tests {
     use alloc::vec::Vec;
 
     const STYLE: OhlcStyle = OhlcStyle {
-        up: Color::rgb(0, 255, 0),
-        down: Color::rgb(255, 0, 0),
+        up: Paint::Color(Color::rgb(0, 255, 0)),
+        down: Paint::Color(Color::rgb(255, 0, 0)),
         tick_fraction: 0.5,
-        line_width: 2.0,
+        line_width: Length::Pixels(2.0),
     };
 
-    fn segments(color: Color, segments: &[[(f32, f32); 2]]) -> Command {
+    fn segments(color: Paint, segments: &[[(f32, f32); 2]]) -> Command {
         Command::Segments {
-            stroke: Stroke { color, width: 2.0 },
+            stroke: Stroke {
+                color,
+                width: Length::Pixels(2.0),
+            },
             segments: segments
                 .iter()
                 .map(|[a, b]| [Point::new(a.0, a.1), Point::new(b.0, b.1)])
