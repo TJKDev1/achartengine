@@ -904,18 +904,7 @@ impl Graph {
             HostEdit::Disconnect { input } => {
                 self.disconnect(*input).map(drop).ok_or_else(diverged)
             }
-            HostEdit::Restart { node } => {
-                let set = self.restart_set(*node).ok_or_else(diverged)?;
-                let rebuilt = build_restart(&set, build).map_err(|error| match error {
-                    RestartError::NoSuchNode { .. } => diverged(),
-                    RestartError::Build { error, .. } => ReplayError::Build { error },
-                    RestartError::OtherPorts { .. } => {
-                        ReplayError::OtherPorts { edit: edit.clone() }
-                    }
-                })?;
-                self.restart_with(*node, set, rebuilt);
-                Ok(())
-            }
+            HostEdit::Restart { node } => self.apply_restart(edit, *node, build),
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
             HostEdit::AddDrawing { id, drawing } => self
                 .put_drawing(*id, drawing.clone())
@@ -940,6 +929,24 @@ impl Graph {
                 Ok(())
             }
         }
+    }
+
+    /// Restarts `node` again, for [`apply`](Self::apply) with `edit`, a restart of it.
+    fn apply_restart(
+        &mut self,
+        edit: &HostEdit,
+        node: NodeId,
+        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+    ) -> Result<(), ReplayError> {
+        let diverged = || ReplayError::Diverged { edit: edit.clone() };
+        let set = self.restart_set(node).ok_or_else(diverged)?;
+        let rebuilt = build_restart(&set, build).map_err(|error| match error {
+            RestartError::NoSuchNode { .. } => diverged(),
+            RestartError::Build { error, .. } => ReplayError::Build { error },
+            RestartError::OtherPorts { .. } => ReplayError::OtherPorts { edit: edit.clone() },
+        })?;
+        self.restart_with(node, set, rebuilt);
+        Ok(())
     }
 
     /// The steps run so far, with what the journaled nodes returned in each.

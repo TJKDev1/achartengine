@@ -81,10 +81,16 @@ a native tool.
 - One undo walks back through drawing and node edits in the order they were made, and a replay
   rebuilds the drawings of the session it repeats.
 - The journal has three more host edits, a breaking change to `HostEdit`.
-- A workspace writes `Graph::drawings` in order and reads them back with `add_drawing`, so ids
-  are renumbered on load. Nothing outside the running app keeps a drawing id.
+- `Graph::save` puts the drawings in `SavedGraph::drawings` in drawing order, and
+  `achart-workspace` writes them as the `drawings` of ADR 0035. `Graph::load` adds them back
+  after the nodes, numbered from 0 in that order, and, like the nodes, outside the undo history
+  but in the journal's first step, so a replay rebuilds them. Node ids are kept on load because
+  they seed each node's random numbers and the app names nodes by them. A drawing id seeds
+  nothing, and nothing saved refers to one: the editor's selection belongs to the session. So
+  renumbering is correct and needs no reserved ids.
 - A drawing whose tool the app doesn't have, such as one from a plugin that isn't installed,
-  stays in the graph and is saved, but isn't drawn or hit.
+  stays in the graph and is saved, but isn't drawn or hit. The graph keeps every drawing without
+  reading it, so a load needs nothing like `keep_unbuilt` for drawings.
 - Drawings are keyed by time, as the viewport is. A session-time frame and charts keyed by
   something else come when the view supports them.
 - A tool can't use a gesture the editor doesn't run, such as a path placed by many clicks,

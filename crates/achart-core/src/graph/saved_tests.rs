@@ -1,12 +1,13 @@
 //! Tests of saving a graph and loading it back (#128).
 
-use super::replay_tests::{RandomWalk, describe, factory, run};
+use super::replay_tests::{RandomWalk, describe, factory, replay_all, run};
 use super::{
     ConnectError, Connection, Graph, LoadError, MAX_LOADED_ID, NodeError, NodeId, SavedGraph,
     SavedNode, Unbuilt, Unconnected,
 };
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
+use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 use alloc::borrow::ToOwned;
 use alloc::vec;
@@ -49,6 +50,7 @@ fn a_save_lists_the_seed_nodes_and_connections() {
             seed: 9,
             nodes: vec![node(0, "walk"), node(2, "jitter"), node(3, "jitter")],
             connections: vec![wire(0, 2), wire(2, 3)],
+            drawings: Vec::new(),
         }
     );
 }
@@ -79,6 +81,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(0, 1), wire(0, 2)],
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
@@ -108,6 +111,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
             seed: 1,
             nodes: vec![node(0, "walk"), node(2, "jitter")],
             connections: vec![wire(0, 2)],
+            drawings: Vec::new(),
         },
         "the jitter keeps id 2 and its connection"
     );
@@ -124,6 +128,7 @@ fn keep_unbuilt_puts_a_missing_node_back_into_the_next_save() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(0, 1), wire(1, 2)],
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut again = loaded.graph.save();
@@ -137,6 +142,7 @@ fn keep_unbuilt_leaves_an_input_wired_since_the_load() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "jitter")],
         connections: vec![wire(1, 2)],
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut graph = loaded.graph;
@@ -163,6 +169,7 @@ fn keep_unbuilt_ignores_failed_connections_between_built_nodes() {
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "walk")],
         // A walk has no inputs, so this connection fails though both nodes build.
         connections: vec![wire(0, 2)],
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(loaded.unconnected.len(), 1, "the connection fails");
@@ -177,6 +184,7 @@ fn keep_unbuilt_drops_a_connection_to_a_node_removed_since() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(1, "plugin"), node(2, "walk")],
         connections: vec![wire(0, 1)],
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut graph = loaded.graph;
@@ -197,6 +205,7 @@ fn keep_unbuilt_doesnt_add_a_node_twice() {
         seed: 1,
         nodes: vec![node(0, "plugin")],
         connections: Vec::new(),
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     let mut again = loaded.graph.save();
@@ -211,6 +220,7 @@ fn a_new_node_after_a_load_gets_a_fresh_id() {
         seed: 1,
         nodes: vec![node(0, "walk"), node(3, "plugin")],
         connections: Vec::new(),
+        drawings: Vec::new(),
     };
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
@@ -225,6 +235,7 @@ fn ids_must_ascend() {
             seed: 0,
             nodes: ids.iter().map(|&id| node(id, "walk")).collect(),
             connections: Vec::new(),
+            drawings: Vec::new(),
         };
         let refused = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err();
         assert_eq!(
@@ -244,6 +255,7 @@ fn ids_have_a_limit() {
         seed: 0,
         nodes: ids(MAX_LOADED_ID).to_vec(),
         connections: Vec::new(),
+        drawings: Vec::new(),
     };
     let loaded = Graph::load(&at_limit, &mut factory(RandomWalk::new(100.0)));
     assert!(
@@ -254,6 +266,7 @@ fn ids_have_a_limit() {
         seed: 0,
         nodes: ids(MAX_LOADED_ID + 1).to_vec(),
         connections: Vec::new(),
+        drawings: Vec::new(),
     };
     assert_eq!(
         Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err(),
@@ -285,6 +298,7 @@ fn a_loaded_graph_replays_from_its_journal() {
         seed: 3,
         nodes: vec![node(0, "walk"), node(2, "plugin"), node(3, "jitter")],
         connections: vec![wire(0, 3)],
+        drawings: Vec::new(),
     };
     let mut graph = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)))
         .unwrap()
@@ -376,4 +390,90 @@ fn a_description_survives_a_save() {
         graph.save().nodes.first().map(|node| &node.description),
         Some(&description)
     );
+}
+
+/// A drawing made with `tool`, whose state is `state`.
+fn drawing(tool: &str, state: &[u8]) -> Drawing {
+    Drawing {
+        tool: tool.to_owned(),
+        state: state.to_vec(),
+    }
+}
+
+/// The chain with three drawings, the middle one removed and the first one moved, so the
+/// drawings left have ids 0 and 2. The second is made with a tool no app has.
+fn chain_with_drawings() -> Graph {
+    let mut graph = chain(4);
+    let first = graph.add_drawing(drawing("line", &[1]));
+    let removed = graph.add_drawing(drawing("line", &[2]));
+    graph.add_drawing(drawing("missing-plugin-tool", &[3]));
+    graph.set_drawing_state(first, vec![9]);
+    graph.remove_drawing(removed);
+    graph
+}
+
+/// Each drawing's id and the drawing, in draw order.
+fn drawings(graph: &Graph) -> Vec<(DrawingId, Drawing)> {
+    graph
+        .drawings()
+        .map(|(id, drawing)| (id, drawing.clone()))
+        .collect()
+}
+
+#[test]
+fn a_save_lists_the_drawings_in_draw_order() {
+    assert_eq!(
+        chain_with_drawings().save().drawings,
+        vec![drawing("line", &[9]), drawing("missing-plugin-tool", &[3])],
+        "the drawings left, with their latest states"
+    );
+}
+
+#[test]
+fn a_load_numbers_the_drawings_again_in_their_order() {
+    let saved = chain_with_drawings().save();
+    let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
+    assert_eq!(
+        drawings(&loaded.graph),
+        vec![
+            (DrawingId(0), drawing("line", &[9])),
+            (DrawingId(1), drawing("missing-plugin-tool", &[3])),
+        ],
+        "ids from 0, in the saved order"
+    );
+    assert_eq!(
+        loaded.graph.save(),
+        saved,
+        "a drawing whose tool no app has is saved again too"
+    );
+}
+
+#[test]
+fn a_loaded_drawing_is_not_an_edit_to_undo() {
+    let saved = chain_with_drawings().save();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
+    assert!(!graph.can_undo(), "nothing to undo");
+    graph.add_drawing(drawing("line", &[5]));
+    assert_eq!(
+        graph.undo(&mut nodes),
+        Ok(true),
+        "the new drawing is undone"
+    );
+    assert_eq!(graph.undo(&mut nodes), Ok(false), "and nothing before it");
+    assert_eq!(graph.save(), saved, "the loaded drawings stay");
+}
+
+#[test]
+fn a_loaded_graph_replays_with_its_drawings() {
+    let mut loaded = Graph::load(
+        &chain_with_drawings().save(),
+        &mut factory(RandomWalk::new(100.0)),
+    )
+    .unwrap()
+    .graph;
+    loaded.step(Timestamp(1)).unwrap();
+    let (replayed, results) = replay_all(&loaded, RandomWalk::new(100.0));
+    assert_eq!(results, vec![Ok(())], "the replay applies every edit");
+    assert_eq!(drawings(&replayed), drawings(&loaded), "the same drawings");
 }

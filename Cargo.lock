@@ -186,6 +186,7 @@ dependencies = [
  "achart-core",
  "achart-draw",
  "achart-view",
+ "achart-workspace",
  "rmp",
 ]
 

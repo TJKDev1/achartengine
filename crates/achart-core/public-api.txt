@@ -1106,6 +1106,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Rng
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
 pub struct achart_core::SavedGraph
 pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
+pub achart_core::SavedGraph::drawings: alloc::vec::Vec<achart_core::Drawing>
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedGraph::seed: u64
 impl achart_core::SavedGraph

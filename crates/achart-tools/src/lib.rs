@@ -256,3 +256,6 @@ fn pixel(x: f64, y: f64) -> Point {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod workspace_tests;
