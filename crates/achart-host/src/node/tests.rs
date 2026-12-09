@@ -705,6 +705,13 @@ impl Recompute for Whole {
 /// broker is still armed at the end. The broker gets a reset empty, since a reset's rows are
 /// the strategy's history and never pass the gate.
 fn sent_to_an_armed_broker(batches: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
+    sent_through(vec![batches], Box::new(Recomputed::new(Whole)))
+}
+
+/// What an armed live broker gets behind `strategy`, whose input `i` is fed by a source that
+/// sends what `sources[i]` holds, one batch per step, as [`sent_to_an_armed_broker`] does.
+fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<Vec<Change>> {
+    let steps = sources.iter().map(Vec::len).max().unwrap_or(0);
     let link = NodeLink::default();
     let declared = Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
@@ -715,24 +722,34 @@ fn sent_to_an_armed_broker(batches: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
         rng: Rng::new(1),
     };
     let mut responses = vec![declared];
-    responses.extend(batches.iter().map(|_| changed.clone()));
+    responses.extend((0..steps).map(|_| changed.clone()));
     let broker = Rc::new(RefCell::new(
         node_linked(&responses, FUEL, link.clone()).unwrap(),
     ));
     assert!(link.arm());
-    let steps = batches.len();
     let mut graph = Graph::with_seed(1);
     let describe = |kind: &str| NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
     };
-    let source = graph.add_node(Box::new(Script(batches)), describe("script"));
-    let strategy = graph.add_node(Box::new(Recomputed::new(Whole)), describe("strategy"));
+    let strategy = graph.add_node(strategy, describe("strategy"));
+    let sources: Vec<_> = sources
+        .into_iter()
+        .enumerate()
+        .map(|(input, batches)| {
+            let source = graph.add_node(Box::new(Script(batches)), describe("script"));
+            graph
+                .connect(source.output(0), strategy.input(input))
+                .unwrap();
+            source
+        })
+        .collect();
     let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
-    graph.connect(source.output(0), strategy.input(0)).unwrap();
     graph.connect(strategy.output(0), gated.input(0)).unwrap();
     for step in (0..).take(steps) {
-        graph.wake(source);
+        for &source in &sources {
+            graph.wake(source);
+        }
         graph.step(Timestamp(step)).unwrap();
     }
     assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
@@ -801,6 +818,98 @@ fn an_armed_gate_passes_only_orders_on_live_rows() {
             vec![Change::Append(orders(&[9]))],
         ],
         "orders on live rows pass, and orders after a revise that reaches history don't"
+    );
+}
+
+/// A strategy that reads the hour forming on input 1 itself: once that hour's quantity is
+/// above 1, it orders on every bar of input 0 in the hour, as a strategy that looks up a
+/// higher timeframe does.
+#[derive(Debug)]
+struct HourLookup;
+
+impl Recompute for HourLookup {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[]), orders_input(&[])]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[ORDERS, LIVE_ORDERS])]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        fn column<'a>(dataset: &'a Dataset, name: &str) -> Option<&'a ColumnValues> {
+            dataset.column(name).map(|column| &column.values)
+        }
+        let (Some(&minutes), Some(&hours)) = (inputs.first(), inputs.get(1)) else {
+            return Ok(vec![orders(&[])]);
+        };
+        let (Some(ColumnValues::Timestamp(times)), Some(ColumnValues::F64(quantities))) =
+            (column(hours, "time"), column(hours, "quantity"))
+        else {
+            return Ok(vec![orders(&[])]);
+        };
+        let (Some(&hour), Some(&quantity)) = (times.last(), quantities.last()) else {
+            return Ok(vec![orders(&[])]);
+        };
+        let Some(ColumnValues::Timestamp(minute_times)) = column(minutes, "time") else {
+            return Ok(vec![orders(&[])]);
+        };
+        let in_hour: Vec<i64> = minute_times
+            .iter()
+            .filter(|&&time| quantity > 1.0 && time >= hour)
+            .map(|time| time.0)
+            .collect();
+        Ok(vec![orders(&in_hour)])
+    }
+}
+
+/// One bar at `time` with `quantity`.
+fn hour(time: i64, quantity: f64) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(vec![Timestamp(time)])),
+            Column::new("quantity", ColumnValues::F64(vec![quantity])),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_armed_gate_passes_no_order_a_strategy_dates_on_history_from_another_input() {
+    // The session starts at minute 12: minutes 10 to 12 and the hour from 10 are history.
+    // Minute 13 arrives live while the hour, still forming, turns up, and the strategy orders
+    // on every minute of it.
+    let minutes = vec![
+        vec![Change::Reset(orders(&[10, 11, 12]))],
+        vec![Change::Append(orders(&[13]))],
+    ];
+    let hours = |start| {
+        vec![
+            vec![Change::Reset(hour(start, 1.0))],
+            vec![Change::UpdateLast(hour(start, 2.0))],
+        ]
+    };
+    assert_eq!(
+        sent_through(
+            vec![minutes.clone(), hours(10)],
+            Box::new(Recomputed::new(HourLookup))
+        ),
+        [vec![Change::Reset(orders(&[]))], Vec::new()],
+        "the orders on minutes 10 to 12 came from history, so none pass, nor the one after them"
+    );
+    assert_eq!(
+        sent_through(
+            vec![minutes, hours(13)],
+            Box::new(Recomputed::new(HourLookup))
+        ),
+        [
+            vec![Change::Reset(orders(&[]))],
+            vec![Change::Append(orders(&[13]))]
+        ],
+        "an hour from the first live minute orders on live minutes only"
     );
 }
 

@@ -58,6 +58,10 @@ older rows loaded in front, therefore mutes the node until its next append.
   once applied, the row at the first live index is missing or dated before the row that was
   there.
 
+- An append whose first row is dated at or before the last row that came as history on any of
+  the node's inputs. On an input with live rows that's the row before the first live one. An
+  input with no live rows ends its history before its last row, which is still the live end.
+
 Any other append or update of the last row carries none, as before.
 
 **Why the date check.** Rows a source loads in front of an output whose every row arrived live,
@@ -66,6 +70,18 @@ gap between the history and the first live row can come in the same revise that 
 row. Both put rows dated earlier than the first live row at its index, and the check catches
 them. A rewrite of live rows dates nothing before them, since keys are sorted. An output with no
 key, or no live rows, has nothing to compare with, so its revises carry history.
+
+**Why the append check.** The live rows are tracked per output, but a node with several inputs
+can date its rows by one input while it reacts to another. A strategy that looks up the hour
+forming on a second input, as a higher-timeframe condition does, orders on every minute of that
+hour once the hour turns. Those minutes came with the reset of the first input, yet nothing on
+its inputs carries history: the minutes got an append and the hour an update of its last row.
+Without the check the strategy appends orders dated in that history, and an armed gate with no
+time seen passes them all. ADR 0037's rule let them through too. The bound is the last row of
+history, so a row dated in a gap after it stays live, such as the first bucket `Resample`
+appends when a session starts after a market was closed.
+Keys of another type than the input's, or no key, have nothing to compare, and the check doesn't
+apply.
 
 The gate and the alert sink don't change: only an append's rows can pass or fire.
 
@@ -77,7 +93,9 @@ bar's first rows came with the reset, and so do the orders in the bar during whi
 were loaded. `achart-trading`'s forming-bar test shows both, loading the older rows with
 `Graph::load_older`, with the live orders on the other bars arriving as appends. The graph tests
 cover each case of the rule, and a test in `achart-host` shows an armed gate passing an order
-after a revise of live rows and none after one that reaches history.
+after a revise of live rows and none after one that reaches history. Another shows it passing
+none of the orders a strategy dates on minutes that came as history when the hour forming on its
+second input turns, and a graph test shows a replay holding back the same rows.
 
 Bar replay never appends, so its output never has live rows. It now sends an update of the
 last bar it shows as a revise of that row too, since an update of the last row from a step
@@ -100,3 +118,4 @@ its inputs, or that appends on one port before it returns history on a later one
 trusted with its orders anyway (ADR 0031).
 
 Each output port costs the graph one more `usize`, and each change a comparison of two keys.
+Each update of a node with inputs reads one key from each of them.

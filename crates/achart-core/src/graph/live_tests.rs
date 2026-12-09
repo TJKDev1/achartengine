@@ -3,22 +3,28 @@
 
 use super::replay_tests::describe;
 use super::run::{Key, key_at};
-use super::tests::{add_probe, bar, bars, bars_at, bars_output, needs_close, script};
-use super::{Context, Graph, Input, Node, NodeError};
+use super::tests::{
+    add_probe, bar, bars, bars_at, bars_output, close_column, needs_close, script, time_column,
+};
+use super::{Context, Graph, Input, Node, NodeDescription, NodeError};
 use crate::change::Change;
 use crate::column::{Column, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::schema::Schema;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
-/// A node that answers each update with one new row, as a strategy adds an order on the bar
-/// it just saw, so what reaches its consumers shows whether the graph kept it an append.
+/// A node that answers each update with one new row, dated at its input's last row, as a
+/// strategy adds an order on the bar it just saw, so what reaches its consumers shows whether
+/// the graph kept it an append. A row is never dated before the one it sent last, which the
+/// key's order rules out.
 #[derive(Debug, Default)]
 struct Tick {
-    updates: i64,
+    last_sent: i64,
 }
 
 impl Node for Tick {
@@ -31,13 +37,17 @@ impl Node for Tick {
     fn update(
         &mut self,
         context: &mut Context<'_>,
-        _: &[Input<'_>],
+        inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         if context.starting_over() {
             return Ok(vec![vec![Change::Reset(bars(&[]))]]);
         }
-        self.updates += 1;
-        Ok(vec![vec![Change::Append(bar(self.updates, 0.0))]])
+        let last = inputs
+            .first()
+            .and_then(|input| time_column(input.dataset).last())
+            .map_or(0, |time| time.0);
+        self.last_sent = self.last_sent.max(last);
+        Ok(vec![vec![Change::Append(bar(self.last_sent, 0.0))]])
     }
 }
 
@@ -362,4 +372,278 @@ fn key_at_reads_each_key_type() {
     assert_eq!(key_at(&floats, 2), None, "no such row");
     let unkeyed = Dataset::new(vec![Column::new("k", ColumnValues::I64(vec![1]))], None).unwrap();
     assert_eq!(key_at(&unkeyed, 0), None, "no key");
+}
+
+/// A node with two inputs that reads the hour forming on input 1 itself, as a strategy that
+/// looks up a higher timeframe does: once that hour's close is above 0, it adds a row for each
+/// row of input 0 in the hour, the first time it sees it so.
+#[derive(Debug, Default)]
+struct HourLookup {
+    fired: bool,
+}
+
+impl Node for HourLookup {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close(), needs_close()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            self.fired = false;
+            return Ok(vec![vec![Change::Reset(bars(&[]))]]);
+        }
+        let (Some(minutes), Some(hours)) = (inputs.first(), inputs.get(1)) else {
+            return Ok(vec![Vec::new()]);
+        };
+        let hours = hours.dataset;
+        let last = hours.row_count().saturating_sub(1);
+        let (Some(&hour), Some(&close)) =
+            (time_column(hours).get(last), close_column(hours).get(last))
+        else {
+            return Ok(vec![Vec::new()]);
+        };
+        if self.fired || close <= 0.0 {
+            return Ok(vec![Vec::new()]);
+        }
+        self.fired = true;
+        let in_hour: Vec<i64> = time_column(minutes.dataset)
+            .iter()
+            .filter(|time| **time >= hour)
+            .map(|time| time.0)
+            .collect();
+        Ok(vec![vec![Change::Append(bars_at_times(&in_hour))]])
+    }
+}
+
+/// What a [`HourLookup`] fed by `minutes` and `hours`, two sources each running its batches,
+/// sent in each step after its reset.
+fn hour_lookup_sends(minutes: Vec<Vec<Change>>, hours: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
+    let steps = minutes.len().max(hours.len());
+    let mut graph = Graph::with_seed(1);
+    let minutes = graph.add_node(script(minutes), describe("node"));
+    let hours = graph.add_node(script(hours), describe("node"));
+    let lookup = graph.add_node(Box::<HourLookup>::default(), describe("node"));
+    let (probe, seen) = add_probe(&mut graph);
+    graph.connect(minutes.output(0), lookup.input(0)).unwrap();
+    graph.connect(hours.output(0), lookup.input(1)).unwrap();
+    graph.connect(lookup.output(0), probe.input(0)).unwrap();
+    for _ in 0..steps {
+        graph.wake(minutes);
+        graph.wake(hours);
+        graph.step(Timestamp(0)).unwrap();
+    }
+    seen.seen().into_iter().skip(1).collect()
+}
+
+#[test]
+fn rows_a_node_dates_before_its_inputs_live_rows_carry_history() {
+    // The session starts at minute 12, with minutes 10 to 12 and the hours from minutes 0 and
+    // 10 as history. Minute 13 arrives live while the hour from 10, still forming, turns up.
+    let minutes = vec![
+        vec![Change::Reset(bars_at_times(&[10, 11, 12]))],
+        vec![Change::Append(bars_at_times(&[13]))],
+    ];
+    let hour_turns_up = vec![
+        vec![Change::Reset(bars_at(
+            &[Timestamp(0), Timestamp(10)],
+            &[0.0, 0.0],
+        ))],
+        vec![Change::UpdateLast(bars_at(&[Timestamp(10)], &[1.0]))],
+    ];
+    let sent = hour_lookup_sends(minutes.clone(), hour_turns_up);
+    assert_eq!(
+        sent,
+        [vec![Change::Revise {
+            rows: 0..0,
+            with: bars_at_times(&[10, 11, 12, 13]),
+        }]],
+        "rows dated at minutes 10 to 12, which came as history, go on as a revise"
+    );
+    // The same hour, but it arrived live: the minutes in it before 13 are still history.
+    let hour_live = vec![
+        vec![Change::Reset(bars(&[]))],
+        vec![Change::Append(bars_at(&[Timestamp(10)], &[1.0]))],
+    ];
+    let sent = hour_lookup_sends(minutes, hour_live.clone());
+    assert!(
+        is_one_revise(&sent),
+        "an hour that arrived live doesn't make older minutes live: got {sent:?}"
+    );
+    // No minute arrived live, but minute 12 is forming: the live end starts there.
+    let minute_forms = vec![
+        vec![Change::Reset(bars_at_times(&[10, 11, 12]))],
+        vec![Change::UpdateLast(bars_at_times(&[12]))],
+    ];
+    let sent = hour_lookup_sends(minute_forms, hour_live);
+    assert!(
+        is_one_revise(&sent),
+        "minutes before the forming one are history: got {sent:?}"
+    );
+}
+
+/// Whether `sent` is one step that sent one revise.
+fn is_one_revise(sent: &[Vec<Change>]) -> bool {
+    matches!(sent, [changes] if matches!(changes.as_slice(), [Change::Revise { .. }]))
+}
+
+#[test]
+fn rows_a_node_dates_at_its_inputs_live_rows_stay_appends() {
+    // As above, but the hour starts at minute 13, the first that arrived live.
+    let minutes = vec![
+        vec![Change::Reset(bars_at_times(&[10, 11, 12]))],
+        vec![Change::Append(bars_at_times(&[13]))],
+    ];
+    let hours = vec![
+        vec![Change::Reset(bars_at(&[Timestamp(13)], &[0.0]))],
+        vec![Change::UpdateLast(bars_at(&[Timestamp(13)], &[1.0]))],
+    ];
+    assert_eq!(
+        hour_lookup_sends(minutes, hours),
+        [vec![Change::Append(bars_at_times(&[13]))]],
+        "the row is dated at the first live minute"
+    );
+}
+
+#[test]
+fn rows_dated_after_the_end_of_history_stay_appends() {
+    check_ticks(
+        bars_at_times(&[1, 2]),
+        &[(
+            Change::UpdateLast(bars_at_times(&[2])),
+            true,
+            "a row on the bar forming at the start, the live end",
+        )],
+    );
+    // History ends at 2 and the first live row is 12, as when a session starts after a market
+    // was closed. `Resample` appends the bucket from 10, which no history reached.
+    let source = script([
+        vec![Change::Reset(bars_at_times(&[1, 2]))],
+        vec![Change::Append(bars_at_times(&[12]))],
+    ]);
+    let bucket = Answers(VecDeque::from([
+        vec![Change::Reset(bars_at_times(&[0]))],
+        vec![Change::Append(bars_at_times(&[10]))],
+    ]));
+    let seen = run_chain(vec![source, Box::new(bucket)], 2);
+    assert_eq!(
+        seen.get(1),
+        Some(&vec![Change::Append(bars_at_times(&[10]))]),
+        "a row dated after the last history row"
+    );
+}
+
+/// A source whose answers a replay feeds back from the journal instead of calling it.
+#[derive(Debug)]
+struct Recorded(Box<dyn Node>);
+
+impl Node for Recorded {
+    fn inputs(&self) -> Vec<Schema> {
+        self.0.inputs()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        self.0.outputs()
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.0.update(context, inputs)
+    }
+    fn journaled(&self) -> bool {
+        true
+    }
+}
+
+/// A sink that records the changes it gets.
+#[derive(Debug)]
+struct Sink(Rc<RefCell<Vec<Vec<Change>>>>);
+
+impl Node for Sink {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![needs_close()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let changes = inputs.first().map(|input| input.changes.to_vec());
+        self.0.borrow_mut().push(changes.unwrap_or_default());
+        Ok(Vec::new())
+    }
+}
+
+/// Builds `minutes` and `hours` as [`Recorded`] sources sending the batches given, a
+/// [`HourLookup`], and a [`Sink`] that records into `seen`.
+fn lookup_factory(
+    minutes: Vec<Vec<Change>>,
+    hours: Vec<Vec<Change>>,
+    seen: &Rc<RefCell<Vec<Vec<Change>>>>,
+) -> impl FnMut(&NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    let seen = Rc::clone(seen);
+    move |description| {
+        let node: Box<dyn Node> = match description.kind.as_str() {
+            "minutes" => Box::new(Recorded(script(minutes.clone()))),
+            "hours" => Box::new(Recorded(script(hours.clone()))),
+            "lookup" => Box::<HourLookup>::default(),
+            _ => Box::new(Sink(Rc::clone(&seen))),
+        };
+        Ok(node)
+    }
+}
+
+#[test]
+fn a_replay_holds_back_the_same_appends() {
+    let minutes = vec![
+        vec![Change::Reset(bars_at_times(&[10, 11, 12]))],
+        vec![Change::Append(bars_at_times(&[13]))],
+        vec![Change::Append(bars_at_times(&[14]))],
+    ];
+    let hours = vec![
+        vec![Change::Reset(bars_at(&[Timestamp(10)], &[0.0]))],
+        vec![Change::UpdateLast(bars_at(&[Timestamp(10)], &[1.0]))],
+    ];
+    let live_seen = Rc::default();
+    let mut nodes = lookup_factory(minutes, hours, &live_seen);
+    let mut recorded = Graph::with_seed(3);
+    let [minutes, hours, lookup, sink] = ["minutes", "hours", "lookup", "sink"]
+        .map(|kind| recorded.add_described(describe(kind), &mut nodes).unwrap());
+    recorded
+        .connect(minutes.output(0), lookup.input(0))
+        .unwrap();
+    recorded.connect(hours.output(0), lookup.input(1)).unwrap();
+    recorded.connect(lookup.output(0), sink.input(0)).unwrap();
+    for step in 0..3 {
+        recorded.wake(minutes);
+        recorded.wake(hours);
+        recorded.step(Timestamp(step)).unwrap();
+    }
+    // Sources that would send nothing if the replay called them.
+    let replay_seen = Rc::default();
+    let mut decoys = lookup_factory(Vec::new(), Vec::new(), &replay_seen);
+    let mut replayed = Graph::with_seed(recorded.journal().seed);
+    for step in &recorded.journal().steps {
+        replayed.replay(step, &mut decoys).unwrap();
+    }
+    let live = live_seen.borrow().clone();
+    assert!(
+        live.iter()
+            .any(|changes| matches!(changes.as_slice(), [Change::Revise { .. }])),
+        "the live run held rows back: {live:?}"
+    );
+    assert_eq!(
+        *replay_seen.borrow(),
+        live,
+        "the replay sent the same changes"
+    );
 }

@@ -39,7 +39,10 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, input_datasets, keeps_live_rows, key_at, plan, resets};
+use run::{
+    Failure, Inbox, Key, Plan, Update, appends_history, input_datasets, keeps_live_rows, key_at,
+    plan, resets,
+};
 pub use saved::{
     Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
 };
@@ -88,9 +91,11 @@ pub trait Node: fmt::Debug {
     /// input or earlier on the node's own outputs in the same update, the graph passes each
     /// append the node returns on as a revise at the end of the output, since its rows may come
     /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
-    /// one that did, or if it's a revise that rewrites a row older than the output's first live
-    /// row or puts an older row in its place (ADR 0044). The first live row is the first of the
-    /// rows at the end of the output that came as appends that carried no history.
+    /// one that did, if it's a revise that rewrites a row older than the output's first live
+    /// row or puts an older row in its place, or if it's an append dated at or before the last
+    /// row that came as history on one of the node's inputs (ADR 0044). The first live row is
+    /// the first of the rows at the end of the output that came as appends that carried no
+    /// history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -1227,9 +1232,11 @@ impl Graph {
         // Once one of the node's changes carries history, so do the rest, since a node can
         // return older rows and then an append on the same port.
         let mut carries_history = from_history;
+        let history_end = self.history_end(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
+                carries_history |= appends_history(change, history_end);
                 let change = if carries_history {
                     self.append_as_revise(output, change)
                 } else {
@@ -1295,6 +1302,33 @@ impl Graph {
         }
         self.queue_for_consumers(output, change, carries_history);
         Ok(carries_history)
+    }
+
+    /// The key of the last row that came as history on node `id`'s inputs, the latest across
+    /// them, or `None` if no input has such a row (ADR 0044). On each input it's the row just
+    /// before the first live one. An input with no live rows ends its history just before its
+    /// last row, since a forming bar that came as history is still the live end.
+    ///
+    /// A node with several inputs can date a row by one input while it reacts to a live change
+    /// on another, as a strategy that looks up the hour forming on a second input does for
+    /// the minutes of that hour that came as history. Each output's live rows can't show it,
+    /// so the node's appends are held to this bound.
+    fn history_end(&self, id: NodeId) -> Option<Key> {
+        let sources = self.ports.get(id.0)?.sources.iter().flatten();
+        sources
+            .filter_map(|&source| {
+                let dataset = self.output(source)?;
+                let live_end = dataset.row_count().checked_sub(1)?;
+                let first_live = self.first_live_row(source).min(live_end);
+                key_at(dataset, first_live.checked_sub(1)?)
+            })
+            .reduce(|latest, key| {
+                if latest.is_at_or_after(key) {
+                    latest
+                } else {
+                    key
+                }
+            })
     }
 
     /// `output`'s first live row (ADR 0044), or 0 if there's no such port.

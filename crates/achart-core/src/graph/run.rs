@@ -224,6 +224,19 @@ impl Key {
     }
 }
 
+/// Whether `change` is an append whose first row is dated at or before `history_end`, the last
+/// row that came as history on the node's inputs
+/// ([`Graph::history_end`](super::Graph::history_end)), so it carries history (ADR 0044). An
+/// output keyed by another type than its inputs, or with no key, has nothing to compare.
+pub(super) fn appends_history(change: &Change, history_end: Option<Key>) -> bool {
+    match change {
+        Change::Append(rows) => history_end
+            .zip(key_at(rows, 0))
+            .is_some_and(|(end, first)| end.is_at_or_after(first)),
+        Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => false,
+    }
+}
+
 /// The key of row `row` of `dataset`, or `None` if it has no key or no such row.
 pub(super) fn key_at(dataset: &Dataset, row: usize) -> Option<Key> {
     match &dataset.key()?.values {
