@@ -68,7 +68,7 @@ impl Dataset {
     }
 
     /// A dataset with `schema`'s columns and no rows, keyed by its first column of the key's
-    /// type, which a feedback edge's input reads until its source's first reset (ADR 0042).
+    /// type. A feedback edge's input reads it until its source's first reset (ADR 0042).
     ///
     /// `None` if the schema can't describe a dataset: two columns share a name, or the key's
     /// type has no column or can't be a key.

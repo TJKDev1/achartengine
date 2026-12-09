@@ -30,10 +30,9 @@ use crate::schemas::orders_schema;
 /// An answer of quantity 0 is a refusal: the order is no longer out, and the strategy places
 /// the next one at the next bar, from that bar's close. A partial fill counts for what filled.
 ///
-/// At each bar it counts only the fills dated before that bar. With one bar a step, those are
-/// the fills it had when the bar was the latest, so an order it sent never changes. Given a
-/// history in one step, it adds one order per step until it has caught up, and ends with the
-/// orders bar-by-bar steps would have given. ADR 0042 explains the timing.
+/// It counts only the fills dated before the bar it decides at, so an order it sent never
+/// changes when later fills arrive. Given a history in one step, it adds one order a step until
+/// it has caught up (ADR 0042).
 ///
 /// It works out every order again on each update. Wrap it in a
 /// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the new
@@ -67,11 +66,16 @@ impl LimitDip {
         let mut book = Book::default();
         let mut fill_rows = (0..fills.times.len()).peekable();
         for (row, &time) in bars.times.iter().enumerate() {
-            let dated_before = |fill: &usize| fills.times.get(*fill).is_some_and(|&t| t < time);
-            while let Some(fill) = fill_rows.next_if(dated_before) {
-                book.apply_fill(fills, fill);
+            let answered_before_bar = |&fill: &usize| {
+                fills
+                    .times
+                    .get(fill)
+                    .is_some_and(|&answered| answered < time)
+            };
+            while let Some(fill) = fill_rows.next_if(answered_before_bar) {
+                book.apply_answer(fills, fill);
             }
-            if book.out.is_some() {
+            if book.order_out.is_some() {
                 continue;
             }
             let Some(close) = bars.close.get(row) else {
@@ -81,7 +85,7 @@ impl LimitDip {
             placed.times.push(time);
             placed.quantities.push(quantity);
             placed.limits.push(limit);
-            book.out = Some(time);
+            book.order_out = Some(time);
         }
         placed
     }
@@ -182,7 +186,7 @@ impl<'a> Fills<'a> {
 #[derive(Default)]
 struct Book {
     /// The time of the order out, if one is.
-    out: Option<Timestamp>,
+    order_out: Option<Timestamp>,
     /// The quantity the fills so far add up to.
     held: f64,
     /// The price of the last buy that filled.
@@ -190,13 +194,13 @@ struct Book {
 }
 
 impl Book {
-    /// Takes in fill `row`: a fill or a refusal of the order out. A row for any other order is
-    /// ignored.
-    fn apply_fill(&mut self, fills: &Fills<'_>, row: usize) {
-        if fills.orders.get(row).copied() != self.out {
+    /// Takes in the broker's answer in fill row `row`: a fill or a refusal of the order out. A
+    /// row for any other order is ignored.
+    fn apply_answer(&mut self, fills: &Fills<'_>, row: usize) {
+        if fills.orders.get(row).copied() != self.order_out {
             return;
         }
-        self.out = None;
+        self.order_out = None;
         let Some(quantity) = fills.quantity.get(row) else {
             return;
         };

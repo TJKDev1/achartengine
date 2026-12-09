@@ -5,8 +5,8 @@
 //!
 //! A strategy is a node that writes an orders dataset of [`orders_schema`], and a broker is a
 //! node that reads bars and orders and writes fills and positions. [`MaCross`] trades the
-//! crossings of two moving averages with market orders, and [`BacktestBroker`] fills orders at
-//! the next bar's open. [`LimitDip`] trades with limit orders and reads its fills, which reach it
+//! crossings of two moving averages with market orders, and [`BacktestBroker`] answers orders
+//! at the next bar. [`LimitDip`] trades with limit orders and reads its fills, which reach it
 //! over a feedback edge one step after the broker made them (ADR 0042). All three are
 //! deterministic, so a backtest is an ordinary graph run: running it twice gives the
 //! same [`outputs_hash`](achart_core::Graph::outputs_hash), and so does a replay of its journal.

@@ -188,14 +188,14 @@ pub(super) fn connect(ports: &mut [Ports], connection: Connection) -> Result<(),
     produced
         .satisfies(required)
         .map_err(|mismatch| ConnectError::Mismatch { from, to, mismatch })?;
-    if edge == Edge::Feedback && empty_output(ports, from).is_none() {
-        return Err(ConnectError::NoEmptyDataset { from });
-    }
     // A loop in the run order: `later` already runs before `earlier`, directly or through
     // others. A feedback edge from a node into itself is one too.
     let (earlier, later) = run_order(edge, from.node, to.node);
     if reaches(ports, later, earlier) {
         return Err(ConnectError::Cycle { from, to });
+    }
+    if edge == Edge::Feedback && empty_output(ports, from).is_none() {
+        return Err(ConnectError::NoEmptyDataset { from });
     }
     if let Some(slot) = ports
         .get_mut(to.node.0)

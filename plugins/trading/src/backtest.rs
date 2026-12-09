@@ -13,8 +13,9 @@ use crate::datasets::{
 };
 use crate::schemas::{ORDERS_TAG, fills_schema, positions_schema};
 
-/// Fills each order at the open of the first bar after it, and tracks the position and the
-/// profit or loss bar by bar.
+/// Answers each order at the first bar after it, and tracks the position and the profit or
+/// loss bar by bar. A market order fills at that bar's open, and a limit order fills or is
+/// refused.
 ///
 /// Input 0 is bars keyed by time with `open`, `high`, `low` and `close` columns, and input 1 is
 /// orders of [`orders_schema`](crate::orders_schema), which only an output tagged
@@ -22,9 +23,10 @@ use crate::schemas::{ORDERS_TAG, fills_schema, positions_schema};
 /// one with `live` false, and output 1 is a row of [`positions_schema`] for each bar.
 ///
 /// An order is answered at the first bar whose time is after the order's, so a strategy that
-/// decided on a bar's close can't trade at a price from before it. A bar missing its open, low
-/// or high answers nothing, since it can't tell whether a limit was reached, and the orders
-/// wait for the next bar that has all three, however far off it is. An order
+/// decided on a bar's close can't trade at a price from before it. A bar missing its open
+/// answers nothing, and so does a bar missing its low or high when a limit order is due, since
+/// it can't tell whether the limit was reached. The orders then wait for the next bar that has
+/// the prices they need, however far off it is, so they are still answered in order. An order
 /// with no bar after it yet stays unanswered, and is answered when one arrives. There are no
 /// fees, no slippage and no limit on the position.
 ///
@@ -95,8 +97,8 @@ impl Recompute for BacktestBroker {
         let orders = Orders::read(orders)?;
         let mut account = Account::default();
         for (row, &time) in bars.times.iter().enumerate() {
-            if let Some(range) = bars.range(row) {
-                account.answer_orders_before(time, range, &orders);
+            if let Some(bar) = bars.prices(row) {
+                account.answer_orders_before(time, bar, &orders);
             }
             account.close_bar(bars.close.get(row));
         }
@@ -127,22 +129,22 @@ impl<'a> Bars<'a> {
         })
     }
 
-    /// The open, low and high of bar `row`, or `None` if any of them is missing.
-    fn range(&self, row: usize) -> Option<Range> {
-        Some(Range {
+    /// The open, low and high of bar `row`, or `None` if its open is missing.
+    fn prices(&self, row: usize) -> Option<BarPrices> {
+        Some(BarPrices {
             open: self.open.get(row)?,
-            low: self.low.get(row)?,
-            high: self.high.get(row)?,
+            low: self.low.get(row),
+            high: self.high.get(row),
         })
     }
 }
 
-/// The prices a bar traded at: its open, and its low and high.
+/// The prices one bar traded at. A market order needs only the open.
 #[derive(Clone, Copy)]
-struct Range {
+struct BarPrices {
     open: f64,
-    low: f64,
-    high: f64,
+    low: Option<f64>,
+    high: Option<f64>,
 }
 
 /// The orders' times, quantities and limits.
@@ -161,21 +163,21 @@ impl<'a> Orders<'a> {
         })
     }
 
-    /// The price order `row`, of `quantity`, fills at in a bar that traded over `range`, or
-    /// `None` if it doesn't fill: the open for a market order, and for a limit order the open
-    /// if it is at the limit or better, else the limit if the range reaches it.
-    fn fill_price(&self, row: usize, side: Side, range: Range) -> Option<f64> {
+    /// The price order `row` fills at in `bar`, or `None` if it doesn't fill: the open for a
+    /// market order, and for a limit order the open if it is at the limit or better, else the
+    /// limit if the bar's low (for a buy) or high (for a sell) reaches it.
+    fn fill_price(&self, row: usize, side: Side, bar: BarPrices) -> Option<f64> {
         if !self.limit.has_value(row) {
-            return Some(range.open);
+            return Some(bar.open);
         }
         // A limit that is NaN or infinite has a value but no number, and refuses the order.
         let limit = self.limit.get(row)?;
         let (at_open, reached) = match side {
-            Side::Buy => (range.open <= limit, range.low <= limit),
-            Side::Sell => (range.open >= limit, range.high >= limit),
+            Side::Buy => (bar.open <= limit, bar.low? <= limit),
+            Side::Sell => (bar.open >= limit, bar.high? >= limit),
         };
         if at_open {
-            Some(range.open)
+            Some(bar.open)
         } else {
             reached.then_some(limit)
         }
@@ -190,11 +192,11 @@ enum Side {
 }
 
 impl Side {
-    /// `quantity` with its side, or `None` for a quantity of 0, which is no order.
-    fn of(quantity: f64) -> Option<(f64, Self)> {
+    /// The side of an order of `quantity`, or `None` for a quantity of 0, which is no order.
+    fn of(quantity: f64) -> Option<Self> {
         match quantity.partial_cmp(&0.0)? {
-            Ordering::Greater => Some((quantity, Self::Buy)),
-            Ordering::Less => Some((quantity, Self::Sell)),
+            Ordering::Greater => Some(Self::Buy),
+            Ordering::Less => Some(Self::Sell),
             Ordering::Equal => None,
         }
     }
@@ -207,6 +209,18 @@ struct Fill {
     order: Timestamp,
     quantity: f64,
     price: Option<f64>,
+}
+
+impl Fill {
+    /// The broker's refusal at `time` of the order at `order`.
+    fn refusal(time: Timestamp, order: Timestamp) -> Self {
+        Self {
+            time,
+            order,
+            quantity: 0.0,
+            price: None,
+        }
+    }
 }
 
 /// What the broker has done so far, bar by bar.
@@ -225,26 +239,31 @@ struct Account {
 }
 
 impl Account {
-    /// Answers every order from before `time` in the bar at `time`, which traded over `range`:
+    /// Answers every order from before `time` in the bar at `time`, which traded at `bar`:
     /// fills it, or refuses it if its limit isn't reached. An order with no quantity, or a
-    /// quantity of 0, is skipped.
-    fn answer_orders_before(&mut self, time: Timestamp, range: Range, orders: &Orders<'_>) {
+    /// quantity of 0, is skipped. Answers none if a limit order is due and the bar is missing
+    /// its low or high.
+    fn answer_orders_before(&mut self, time: Timestamp, bar: BarPrices, orders: &Orders<'_>) {
         let unanswered = orders.times.get(self.next_order..).unwrap_or_default();
         let due = unanswered
             .iter()
             .take_while(|&&order_time| order_time < time)
             .count();
+        let limit_due = (self.next_order..)
+            .take(due)
+            .any(|row| orders.limit.has_value(row));
+        if limit_due && (bar.low.is_none() || bar.high.is_none()) {
+            return;
+        }
         for (row, &order) in (self.next_order..).zip(unanswered.iter().take(due)) {
-            let Some((quantity, side)) = orders.quantity.get(row).and_then(Side::of) else {
+            let Some(quantity) = orders.quantity.get(row) else {
                 continue;
             };
-            let Some(price) = orders.fill_price(row, side, range) else {
-                self.fills.push(Fill {
-                    time,
-                    order,
-                    quantity: 0.0,
-                    price: None,
-                });
+            let Some(side) = Side::of(quantity) else {
+                continue;
+            };
+            let Some(price) = orders.fill_price(row, side, bar) else {
+                self.fills.push(Fill::refusal(time, order));
                 continue;
             };
             self.position += quantity;

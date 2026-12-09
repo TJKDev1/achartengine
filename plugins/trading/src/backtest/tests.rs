@@ -384,7 +384,48 @@ fn a_limit_order_fills_at_the_open_or_its_limit_if_the_bar_reaches_it() {
 }
 
 #[test]
-fn a_bar_without_a_range_answers_nothing() {
+fn a_bar_with_only_an_open_fills_market_orders() {
+    let rows = [
+        Bar {
+            time: 10,
+            open: Some(100.0),
+            high: Some(101.0),
+            low: Some(100.0),
+            close: Some(101.0),
+        },
+        Bar {
+            time: 20,
+            open: Some(102.0),
+            high: None,
+            low: None,
+            close: Some(103.0),
+        },
+        Bar {
+            time: 30,
+            open: None,
+            high: Some(106.0),
+            low: Some(98.0),
+            close: Some(105.0),
+        },
+        Bar {
+            time: 40,
+            open: Some(104.0),
+            high: Some(106.0),
+            low: Some(98.0),
+            close: Some(105.0),
+        },
+    ];
+    let orders = limit_orders_from(&[(10, Some(1.0), None), (20, Some(1.0), None)]);
+    let (fills, _) = run(&bars_with_range(&rows), &orders);
+    assert_eq!(
+        answers(&fills),
+        [(20, 10, 1.0, Some(102.0)), (40, 20, 1.0, Some(104.0))],
+        "the bar at 20 has an open, and the one at 30 has none"
+    );
+}
+
+#[test]
+fn a_bar_without_a_range_answers_no_limit_order() {
     for (low, high, case) in [
         (None, Some(105.0), "no low"),
         (Some(99.0), None, "no high"),
@@ -418,7 +459,7 @@ fn a_bar_without_a_range_answers_nothing() {
         assert_eq!(
             answers(&fills),
             [(30, 10, 1.0, Some(100.0)), (30, 10, 1.0, Some(104.0))],
-            "{case}: both orders wait for the bar at 30"
+            "{case}: the market order waits with the limit order before it"
         );
     }
 }

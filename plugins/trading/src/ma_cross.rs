@@ -108,11 +108,11 @@ impl Recompute for MaCross {
         let fast = Line::read(fast, &self.fast, "fast average")?;
         let slow = Line::read(slow, &self.slow, "slow average")?;
         let (times, quantities) = self.orders(fast, slow);
-        let market = vec![None; times.len()];
+        let no_limits = vec![None; times.len()];
         let columns = vec![
             Column::new("time", ColumnValues::Timestamp(times)),
             Column::new("quantity", ColumnValues::F64(quantities)),
-            optional_f64("limit", &market, ColumnMeta::default()),
+            optional_f64("limit", &no_limits, ColumnMeta::default()),
         ];
         Ok(vec![keyed_by_time(columns, "orders")?])
     }

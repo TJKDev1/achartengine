@@ -32,7 +32,8 @@ no way to send history to a live broker as new orders ([ADR 0031](0031-order-por
    journal would have to record sub-steps. Bar replay ([ADR 0028](0028-bar-replay-is-a-node.md))
    already gives one bar a step where it matters.
 3. **Host calls**, ADR 0027's option 2: the broker half outside the graph. ADR 0027 turned it
-   down, and nothing here changes why.
+   down because the host would route orders between nodes and a backtest would need a broker
+   the host can call synchronously, and that still holds.
 4. **No edge: the strategy simulates its broker.** Works for a backtest, never for a live
    broker, whose fills come from outside.
 
@@ -93,18 +94,22 @@ same fills in the same steps.
 **One step later.** The edge works by step. With one bar a step, as bar replay and a live feed
 give, a broker answers an order decided at bar t at bar t+1, in the step that brings bar t+1,
 and the strategy sees the answer when it decides at bar t+2. A strategy that decides at each
-bar only from the fills dated before it never changes an order it sent. Given a history in one
-step, such a strategy adds orders over the following steps and ends with what bar-by-bar steps
-would have given, one order a step. The decision at bar t+1 can't use a fill at bar t+1's open,
-which a live trader would know by its close: option 1 costs one bar against option 2.
+bar only from the fills dated before it never changes an order it sent.
+
+Given a history in one step, such a strategy adds orders over the following steps, one order a
+step, and ends with what bar-by-bar steps would have given. The decision at bar t+1 can't use a
+fill at bar t+1's open, which a live trader would know by its close, so option 1 reacts one bar
+later than option 2 would.
 
 **The backtest broker** keeps answering each order at the first bar after it. Orders gain a
 `limit` column, missing for a market order. A limit order lives for that one bar: it fills at
 the open if the open is at its limit or better, otherwise at its limit if the bar's low (for a
-buy) or high (for a sell) reaches it, and is refused if not. A bar missing its open, low or
-high answers no order, since it can't tell whether a limit was reached. Fills gain an `order` column, the
-time of the order each row answers, and a refusal is a row with quantity 0 and no price. So a
-strategy can tell a refusal from a fill and match each to its order. `LimitDip` is the strategy
+buy) or high (for a sell) reaches it, and is refused if not. A bar missing its open answers no
+order, and nor does one missing its low or high while a limit order is due, since it can't
+tell whether the limit was reached; the orders wait for the next bar, in order. Fills gain an
+`order` column, the time of the order each row answers, and a refusal is a row with quantity 0
+and no price. So a strategy can tell a refusal from a fill and match each to its order, and a
+reader that wants only trades skips the rows of quantity 0. `LimitDip` is the strategy
 that proves it: it buys a dip with a limit order, sells at a target above what it paid, and
 places an order again after a refusal.
 

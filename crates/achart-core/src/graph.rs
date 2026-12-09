@@ -4,13 +4,12 @@
 //! The graph checks each connection when it is made, so a graph is always well typed and the
 //! order its nodes run in has no loop. [`Graph::step`] updates the nodes that have something
 //! new, in that order, and keeps the latest dataset on every output. It also records a
-//! [`Journal`] of the host's edits
-//! to the graph and what the journaled nodes returned, which [`Graph::replay`] repeats a run
-//! from (DESIGN §7), and a history of the host's edits that [`Graph::undo`] and [`Graph::redo`]
-//! walk.
+//! [`Journal`] of the host's edits to the graph and what the journaled nodes returned, which
+//! [`Graph::replay`] repeats a run from (DESIGN §7), and a history of the host's edits that
+//! [`Graph::undo`] and [`Graph::redo`] walk.
 //!
 //! Wires may form a loop through a feedback edge, which hands a node's changes to another one
-//! step later, so a strategy can read its broker's fills (ADR 0042). The run order stays a line:
+//! step later, so a strategy can read its broker's fills (ADR 0042). The run order never loops:
 //! a feedback edge's target runs before its source.
 //!
 //! The graph also records the licence rules of everything each node has read, so an output
@@ -460,8 +459,7 @@ impl Graph {
     /// Feeds output port `from` into input port `to`, so `from`'s node runs first in each step
     /// and `to`'s node gets its changes in the same step.
     ///
-    /// After the connection, `to`'s node updates in the next step, with a reset on every
-    /// input.
+    /// The next update of `to`'s node is a reset on every input.
     ///
     /// # Errors
     ///
@@ -483,17 +481,18 @@ impl Graph {
     /// This is how a strategy reads its broker's fills (DESIGN §6.2, ADR 0042).
     ///
     /// Until `from`'s node sends its first reset on the port, `to` reads an empty dataset with
-    /// the columns of `from`'s schema, so the two nodes don't wait for each other. That needs
-    /// the schema to list its key column, as an output's schema should; if it doesn't, `to`'s
-    /// node waits for the first reset.
+    /// the columns of `from`'s declared schema ([`Node::outputs`]), so the two nodes don't wait
+    /// for each other. The schema is checked against `to`'s as that declared one, never the
+    /// one `from`'s node derives, and `to`'s node derives its own schemas from it.
     ///
-    /// After the connection, `to`'s node updates in the next step, with a reset on every
-    /// input.
+    /// The next update of `to`'s node is a reset on every input.
     ///
     /// # Errors
     ///
-    /// As for [`connect`](Self::connect), where the cycle is the other way round: `from`'s node
-    /// already runs before `to`'s, or they are the same node.
+    /// Fails like [`connect`](Self::connect), except that the cycle is in the other direction:
+    /// `from`'s node already runs before `to`'s, or the two are the same node. Then fails with
+    /// [`ConnectError::NoEmptyDataset`] if the declared schema has no column of its key's
+    /// type, or two columns of one name, so there's no empty dataset to read.
     pub fn connect_feedback(
         &mut self,
         from: OutputPort,
