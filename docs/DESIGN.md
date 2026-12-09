@@ -88,6 +88,7 @@ The crate's `input` module holds the events going the other way, from a frontend
 ### 4.4 Plugin host (`achart-host`)
 - Implements the plugin ABI ([ADR 0001](adr/0001-plugin-abi.md)), validates modules and enforces permissions.
 - Reads a plugin's manifest, its id, version, roles and permissions, from the module's `achart.manifest` section without running it ([ADR 0012](adr/0012-plugin-manifest.md)).
+- Reads a plugin's settings schema, if it declares one, from the module's `achart.settings` section: the settings its node takes, in groups, each with a label, a default and limits ([ADR 0040](adr/0040-settings-schemas.md)). An app's factory checks a node's settings against it with `check_settings` before it starts the plugin, and the error names each setting that doesn't fit. `SettingsForm` describes a form for the settings, a section for each group and an entry for each field with its value and any problem, which an app draws with its own widgets until `achart-ui` exists.
 - The ABI's messages live in `achart-abi`, which depends on `achart-core` alone, so the host and a plugin SDK share the encoding without depending on each other.
 - `PluginNode` runs a compute plugin as a graph node. Only changes cross the boundary: the plugin keeps its own copy of each input by applying them. Each request gets the same fuel, so a plugin stops at the same point on every run. The node's generator travels with each update (§7).
 - Answers a plugin's host calls with `HostServices`, one per node: `log`, the storage calls and HTTP requests ([ADR 0014](adr/0014-host-calls.md)). A call the host refuses gets an error with a kind the plugin can act on, such as denied ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
@@ -111,6 +112,7 @@ The crate's `input` module holds the events going the other way, from a frontend
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit.
 - `compute_plugin!` also takes the plugin's id and permissions, and writes them with the crate's version into the module's manifest at compile time. A manifest that breaks ADR 0012's rules doesn't compile.
+- It also takes the plugin's settings schema, built in `const` with `achart_sdk::settings_schema` (`Field::int`, `Field::column` and the other kinds), and writes it into the module's `achart.settings` section. A schema that breaks ADR 0040's rules, such as a default outside its range, doesn't compile.
 - Host calls are ordinary functions in `achart_sdk::host`, so a plugin never touches `host_call`, pointers or MessagePack. Today that's `log(level, message)`, which does nothing natively. An I/O function will return a typed token at once, and the SDK will pass the result with its token to the plugin's node before its next update, without async (ADR 0014, #127).
 
 ## 5. Data model
@@ -165,7 +167,7 @@ An input port lists only the columns it reads and the type of key it needs. Any 
 
 A node declares the least each output promises when it is added (`Node::outputs`), and once every input is connected it derives its output schemas from the schemas feeding them (`Node::outputs_for`), so a transform that passes extra columns through, such as Heikin-Ashi keeping the volume, lists them ([ADR 0032](adr/0032-output-schemas-derived-from-inputs.md)). A derived schema must satisfy the declared one and keeps the declared tags. Output schemas depend only on the current wiring: every edit that changes what feeds a node derives its schemas again, then those downstream of a change, in topological order. A connection that no longer fits is dropped, `Graph::take_dropped` reports it, and an undo of the edit connects it again. Plugins keep their declared schemas until the ABI carries the input schemas (#186).
 
-Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are.
+Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). A plugin declares the settings its node takes in a schema, with their types, limits and defaults, and the host checks a node's settings against it before it builds the node. Every setting is still a bool, integer, `f64` or str: a choice, a colour, a line style and a column are strs ([ADR 0040](adr/0040-settings-schemas.md)). Removing a node leaves its id unused, so the other ids stay as they are.
 
 A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs. A plugin's kind also names the module version, so a hot reload is a replace with a new kind ([ADR 0034](adr/0034-node-usage-and-hot-reload.md)). `Graph::descriptions` lists the nodes with their descriptions.
 
@@ -283,7 +285,7 @@ Everything the architecture must make possible. → names the role or core featu
 
 **UI**
 - Panels: watchlist, order book, DOM ladder, positions, trade journal
-- Toolbars, auto-generated settings forms from a plugin's config schema
+- Toolbars, auto-generated settings forms from a plugin's config schema → host (§4.4: the settings schema and `SettingsForm`), widgets in `achart-ui`
 - Layouts, workspaces, whole UIs (`shell`); multiple windows, chart grids
 
 **Output and platform**

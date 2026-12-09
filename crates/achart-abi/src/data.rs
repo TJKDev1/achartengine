@@ -198,7 +198,7 @@ fn read_row(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
 }
 
 /// The layout table's type tags. [`read_type`] reads them back, so change both together.
-fn type_tag(column_type: ColumnType) -> u8 {
+pub(crate) const fn type_tag(column_type: ColumnType) -> u8 {
     match column_type {
         ColumnType::F64 => 0,
         ColumnType::I64 => 1,
@@ -208,7 +208,7 @@ fn type_tag(column_type: ColumnType) -> u8 {
     }
 }
 
-fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
+pub(crate) fn read_type(reader: &mut Reader<'_>) -> Result<ColumnType, DecodeError> {
     const EXPECTED: &str = "a column type: 0 to 4";
     let at = reader.at();
     match reader.uint(EXPECTED)? {

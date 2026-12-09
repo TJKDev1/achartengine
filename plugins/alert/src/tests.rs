@@ -413,7 +413,7 @@ fn a_text_naming_a_missing_column_fails_the_update() {
         vec![Change::Reset(rows(&[], &[]))],
         vec![Change::Append(rows(&[1], &[1.0]))],
     ];
-    let settings = Settings::new().with("text", "{price}");
+    let settings = Settings::new().with("text", "{price}").with("webhook", "");
     let errors = run_script(&host, &settings, batches);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
@@ -426,8 +426,8 @@ fn a_text_naming_a_missing_column_fails_the_update() {
 fn bad_settings_are_refused() {
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
     for (settings, error) in [
-        (Settings::new(), "text"),
-        (Settings::new().with("text", "{a"), "without a `}`"),
+        (Settings::new(), "the setting `text` is missing"),
+        (settings("").with("text", "{a"), "without a `}`"),
         (
             Settings::new().with("text", "hi").with("webhook", 1_i64),
             "`webhook` must be a str",
