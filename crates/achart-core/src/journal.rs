@@ -90,6 +90,14 @@ pub enum HostEdit {
         /// The node woken.
         node: NodeId,
     },
+    /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
+    /// `from` up to its first row.
+    LoadOlder {
+        /// The source asked.
+        node: NodeId,
+        /// The earliest time wanted.
+        from: Timestamp,
+    },
 }
 
 impl fmt::Display for HostEdit {
@@ -109,6 +117,9 @@ impl fmt::Display for HostEdit {
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
+            Self::LoadOlder { node, from } => {
+                write!(f, "ask {node} for its rows from {}", from.0)
+            }
         }
     }
 }

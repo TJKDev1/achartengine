@@ -3,9 +3,11 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem;
 
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
+use crate::column::Timestamp;
 use crate::dataset::Dataset;
 use crate::journal::JournalStep;
 
@@ -22,6 +24,9 @@ pub(super) struct Inbox {
     /// The node gets a reset on every input instead of `changes`.
     /// [`Node::update`](super::Node::update) lists when.
     pub(super) needs_reset: bool,
+    /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
+    /// node last updated.
+    pub(super) load_older: Option<Timestamp>,
 }
 
 impl Inbox {
@@ -30,6 +35,7 @@ impl Inbox {
             changes: vec![Vec::new(); inputs],
             woken: true,
             needs_reset: true,
+            load_older: None,
         }
     }
 
@@ -39,12 +45,26 @@ impl Inbox {
             changes: Vec::new(),
             woken: false,
             needs_reset: false,
+            load_older: None,
         }
     }
 
     /// Whether the node should update in this step.
     pub(super) fn is_due(&self) -> bool {
         self.woken || self.changes.iter().any(|changes| !changes.is_empty())
+    }
+
+    /// Empties the inbox for an update: the queued changes, whether the node starts over, and
+    /// the time [`Graph::load_older`](super::Graph::load_older) asked for.
+    ///
+    /// The changes are drained even when resets replace them, so stale changes can't reach a
+    /// later update.
+    pub(super) fn take(&mut self) -> (Vec<Vec<Change>>, bool, Option<Timestamp>) {
+        let queued = self.changes.iter_mut().map(mem::take).collect();
+        let starting_over = self.needs_reset;
+        self.woken = false;
+        self.needs_reset = false;
+        (queued, starting_over, self.load_older.take())
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.

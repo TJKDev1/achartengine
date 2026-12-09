@@ -195,6 +195,25 @@ fn a_revise_resends_every_bar_from_its_bucket_on() {
             }],
         ),
         (
+            "older bars added before the first (#123)",
+            vec![Change::Revise {
+                rows: 0..0,
+                with: bars(&[
+                    (-7, 8.0, 9.0, 7.0, 8.5, 1.0),
+                    (-3, 9.0, 10.0, 8.0, 9.5, 2.0),
+                ]),
+            }],
+            vec![Change::Revise {
+                rows: 0..2,
+                with: bars(&[
+                    (-10, 8.0, 9.0, 7.0, 8.5, 1.0),
+                    (-5, 9.0, 10.0, 8.0, 9.5, 2.0),
+                    FIRST_OUTPUT[0],
+                    FIRST_OUTPUT[1],
+                ]),
+            }],
+        ),
+        (
             "a new input",
             vec![Change::Reset(bars(&[(7, 1.0, 2.0, 0.5, 1.5, 9.0)]))],
             vec![Change::Reset(bars(&[(5, 1.0, 2.0, 0.5, 1.5, 9.0)]))],

@@ -185,6 +185,19 @@ impl Viewport {
         rows_between(times, self.start, self.end)
     }
 
+    /// The time to ask the source of `times` for older rows from, with
+    /// [`Graph::load_older`](achart_core::Graph::load_older), when the range starts before the
+    /// first row: the range's start. `None` when it doesn't, or when `times` is empty, since a
+    /// source with no rows hasn't sent its first ones yet.
+    ///
+    /// The range is in keys, so it stays where it is when the older rows arrive: the rows it
+    /// shows keep their times, and only their numbers move up by the rows added before them.
+    #[must_use]
+    pub fn older_rows_wanted(&self, times: &[Timestamp]) -> Option<Timestamp> {
+        let &first = times.first()?;
+        (self.start < first).then_some(self.start)
+    }
+
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
     /// the highest finite value of `columns` in the visible rows of `times`.
     ///
@@ -506,6 +519,50 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn older_rows_are_wanted_when_the_range_starts_before_the_first_row() {
+        let times = [10, 20, 30].map(Timestamp);
+        let cases = [
+            (
+                (5, 25),
+                &times[..],
+                Some(Timestamp(5)),
+                "starts before the first row",
+            ),
+            ((10, 25), &times[..], None, "starts on the first row"),
+            ((15, 25), &times[..], None, "starts after the first row"),
+            ((5, 25), &[][..], None, "no rows yet"),
+        ];
+        for ((start, end), times, expected, case) in cases {
+            assert_eq!(
+                viewport(start, end).older_rows_wanted(times),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn older_rows_leave_the_view_where_it_was() {
+        let view = viewport(5, 25);
+        let before = [10, 20, 30].map(Timestamp);
+        let after = [-10, 0, 10, 20, 30].map(Timestamp);
+        let rows_before = view.visible_rows(&before);
+        let rows_after = view.visible_rows(&after);
+        assert_eq!(rows_before, 0..2);
+        assert_eq!(rows_after, 2..4, "the rows move up by the two added");
+        assert_eq!(
+            before.get(rows_before),
+            after.get(rows_after),
+            "the same times show"
+        );
+        assert_eq!(
+            view.older_rows_wanted(&after),
+            None,
+            "nothing more to ask for"
+        );
     }
 
     #[test]

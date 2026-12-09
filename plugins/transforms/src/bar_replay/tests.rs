@@ -250,6 +250,27 @@ fn a_revise_of_shown_bars_passes_on_from_its_first_row() {
 }
 
 #[test]
+fn older_bars_pass_on_before_the_shown_ones() {
+    let mut replay = ReplayGraph::new(vec![
+        vec![Change::Reset(bars(&ROWS[2..]))],
+        vec![Change::Revise {
+            rows: 0..0,
+            with: bars(&ROWS[..2]),
+        }],
+    ]);
+    replay.feed(180);
+    replay.feed(180);
+    assert_eq!(
+        replay.last_seen(),
+        vec![Change::Revise {
+            rows: 0..1,
+            with: bars(&ROWS[..3]),
+        }]
+    );
+    assert_eq!(replay.output(), &bars(&ROWS[..3]));
+}
+
+#[test]
 fn a_reset_of_the_input_resets_the_output() {
     let mut replay = ReplayGraph::new(vec![
         vec![Change::Reset(bars(&ROWS))],

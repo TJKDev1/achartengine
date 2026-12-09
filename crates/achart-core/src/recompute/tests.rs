@@ -129,6 +129,15 @@ fn changes_between_revises_from_the_first_row_that_differs() {
             }],
         ),
         (
+            "an older row added before the first (#123)",
+            Some(one_two.clone()),
+            bars(&[(0, 5.0), (1, 1.0), (2, 2.0)]),
+            vec![Change::Revise {
+                rows: 0..2,
+                with: bars(&[(0, 5.0), (1, 1.0), (2, 2.0)]),
+            }],
+        ),
+        (
             "a removed last row",
             Some(one_two.clone()),
             bars(&[(1, 1.0)]),

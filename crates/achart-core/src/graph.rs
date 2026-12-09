@@ -99,6 +99,7 @@ pub struct Context<'a> {
     rng: &'a mut Rng,
     starting_over: bool,
     read_licence: Option<Licence>,
+    load_older: Option<Timestamp>,
 }
 
 impl<'a> Context<'a> {
@@ -113,6 +114,7 @@ impl<'a> Context<'a> {
             rng,
             starting_over,
             read_licence: None,
+            load_older: None,
         }
     }
 
@@ -157,6 +159,18 @@ impl Context<'_> {
     #[must_use]
     pub fn read_licence(&self) -> Option<Licence> {
         self.read_licence
+    }
+
+    /// The time the host wants rows back to, if it asked this node for rows before its first
+    /// one with [`Graph::load_older`] since the node last updated.
+    ///
+    /// A source that can load them sends the rows it has between this time and its first row as
+    /// a [`Change::Revise`] of rows `0..0`, so the rows it sent before keep their place after
+    /// them. One that can't, or has nothing older, ignores it. `None` for a context built with
+    /// [`Context::new`].
+    #[must_use]
+    pub fn load_older(&self) -> Option<Timestamp> {
+        self.load_older
     }
 }
 
@@ -446,6 +460,26 @@ impl Graph {
         }
         self.wake_inbox(node);
         self.edits.push(HostEdit::Wake { node });
+        true
+    }
+
+    /// Asks source `node` for its rows from `from` up to its first row, as when the user
+    /// scrolls a chart to the start of its data, and wakes it for the next
+    /// [`step`](Self::step). The node reads `from` from [`Context::load_older`] there.
+    ///
+    /// Two requests before the node updates count as one, for the earlier time. Returns `false`
+    /// if there is no such node. Like a wake, the request is journaled, so a replay asks again,
+    /// and leaves nothing to undo.
+    pub fn load_older(&mut self, node: NodeId, from: Timestamp) -> bool {
+        if !self.exists(node) {
+            return false;
+        }
+        let Some(inbox) = self.inboxes.get_mut(node.0) else {
+            return false;
+        };
+        inbox.woken = true;
+        inbox.load_older = Some(inbox.load_older.map_or(from, |asked| asked.min(from)));
+        self.edits.push(HostEdit::LoadOlder { node, from });
         true
     }
 
@@ -813,6 +847,10 @@ impl Graph {
                 Ok(())
             }
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::LoadOlder { node, from } => self
+                .load_older(*node, *from)
+                .then_some(())
+                .ok_or_else(diverged),
         }
     }
 
@@ -983,9 +1021,7 @@ impl Graph {
         ) else {
             return Update::Waiting;
         };
-        // Drained even when resets replace them, so stale changes can't reach a later update.
-        let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
-        let starting_over = inbox.needs_reset;
+        let (queued, starting_over, load_older) = inbox.take();
         let sent = if starting_over {
             datasets
                 .iter()
@@ -994,8 +1030,6 @@ impl Graph {
         } else {
             queued
         };
-        inbox.woken = false;
-        inbox.needs_reset = false;
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
@@ -1017,6 +1051,7 @@ impl Graph {
             rng,
             starting_over,
             read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
+            load_older,
         };
         Update::Ran {
             result: node.update(&mut context, &inputs),
@@ -1263,3 +1298,6 @@ mod licence_tests;
 
 #[cfg(test)]
 mod restart_tests;
+
+#[cfg(test)]
+mod older_tests;

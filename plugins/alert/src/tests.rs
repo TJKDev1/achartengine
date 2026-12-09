@@ -353,6 +353,11 @@ fn only_appended_rows_fire_and_a_failed_post_is_logged() {
             rows: 0..3,
             with: rows(&[1], &[4.0]),
         }],
+        // Older rows loaded for the chart (#123).
+        vec![Change::Revise {
+            rows: 0..0,
+            with: rows(&[0], &[5.0]),
+        }],
     ];
     let errors = run_script(&host, &settings(WEBHOOK), batches);
     assert_eq!(errors, Vec::<String>::new());
@@ -362,7 +367,7 @@ fn only_appended_rows_fire_and_a_failed_post_is_logged() {
             time: Timestamp(3),
             text: "order 2".into()
         }],
-        "only the appended row, not the reset, the update or the revision"
+        "only the appended row, not the reset, the update, the revision or the older row"
     );
     let warnings = lines_at(&host.logs.take(), LogLevel::Warn);
     assert_eq!(warnings, ["the webhook answered the alert with 500"]);
