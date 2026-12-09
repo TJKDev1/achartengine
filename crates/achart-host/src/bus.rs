@@ -111,15 +111,17 @@ struct Server {
     plugin: String,
     service: String,
     inbox: WeakInbox,
+    /// The id of the serve call.
     id: u64,
 }
 
 impl Server {
-    /// Whether the node and its serve call are still there.
-    fn is_alive(&self) -> bool {
+    /// Whether the node is still there and its serve call takes requests: the plugin hasn't
+    /// forgotten it, and it hasn't failed.
+    fn is_serving(&self) -> bool {
         self.inbox
             .upgrade()
-            .is_some_and(|inbox| inbox.knows_stream(self.id))
+            .is_some_and(|inbox| inbox.is_serving(self.id))
     }
 }
 
@@ -229,7 +231,7 @@ impl Bus {
             }
         }
         subscribers.retain(|subscriber| subscriber.to.is_alive());
-        servers.retain(Server::is_alive);
+        servers.retain(Server::is_serving);
     }
 
     /// Records the services `plugin` provides and needs, in place of those it had, and
@@ -324,10 +326,14 @@ impl Bus {
         })
     }
 
-    /// Sends the requests to `service` for `plugin` to serve call `id` of the node whose inbox
-    /// is `inbox`, unless a node that started earlier serves it.
-    pub(crate) fn serve(&self, plugin: &str, service: &str, inbox: &Inbox, id: u64) {
-        self.0.borrow_mut().servers.push(Server {
+    /// Records that serve call `id` of the node with `inbox` takes the requests to `service`
+    /// sent to `plugin`. Each request goes to the earliest such call still serving.
+    pub(crate) fn add_server(&self, plugin: &str, service: &str, inbox: &Inbox, id: u64) {
+        let mut topics = self.0.borrow_mut();
+        // A plugin that serves and forgets in a loop would otherwise pile up servers until the
+        // next delivery.
+        topics.servers.retain(Server::is_serving);
+        topics.servers.push(Server {
             plugin: plugin.into(),
             service: service.into(),
             inbox: inbox.downgrade(),
@@ -376,7 +382,9 @@ fn deliver_request(
 ) {
     let target = servers
         .iter()
-        .find(|server| server.plugin == provider && server.service == service && server.is_alive())
+        .find(|server| {
+            server.plugin == provider && server.service == service && server.is_serving()
+        })
         .and_then(|server| Some((server.inbox.upgrade()?, server.id)));
     let Some((inbox, serve)) = target else {
         caller.fail(

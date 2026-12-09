@@ -268,8 +268,7 @@ pub mod __private {
 ///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
 /// target is wasm32, and checks the manifest, the schema and the services on every target. Use
-/// it once per
-/// plugin.
+/// it once per plugin.
 #[macro_export]
 macro_rules! compute_plugin {
     (

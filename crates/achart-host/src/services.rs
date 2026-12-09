@@ -443,7 +443,7 @@ impl HostServices {
         }
     }
 
-    /// The answer to `call`, a call that goes over the bus, which decoded.
+    /// The answer to `call`, which goes over the bus. `answer_call` sends only those here.
     fn answer_bus_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
         match *call {
             HostRequest::Publish { topic, message } => {
@@ -927,7 +927,7 @@ impl HostServices {
         self.next_id += 1;
         let inbox = self.link.inbox();
         inbox.open_stream(id);
-        bus.serve(&self.plugin, service, inbox, id);
+        bus.add_server(&self.plugin, service, inbox, id);
         self.serves.insert(id, service.into());
         Ok(id)
     }
@@ -1095,7 +1095,6 @@ fn refuse_key(key: &str) -> Option<HostResponse> {
     }
 }
 
-/// Pending with the call's id, or the refusal.
 /// The refusal of a bus call when the app gave plugins no bus.
 fn no_bus() -> HostError {
     HostError {
@@ -1115,6 +1114,7 @@ fn check_service_name(service: &str) -> Result<(), HostError> {
     })
 }
 
+/// Pending with the call's id, or the refusal.
 fn pending_or_refused(outcome: Result<u64, HostError>) -> HostResponse {
     outcome.map_or_else(HostResponse::Error, |id| HostResponse::Pending { id })
 }

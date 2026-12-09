@@ -225,12 +225,12 @@ fn decode_says_where_the_services_break_the_rules() {
         (&[0x91, 0x90], "services: an array of 2", 0),
         (
             &[0x92, 0xc0, 0x90],
-            "provides: an array of [name, version], each name once",
+            "provides: an array of at most 64 [name, version], each name once",
             1,
         ),
         (
             &[0x92, 0x91, 0x93, 0xa1, b'a', 0xa1, b'1', 0xc0, 0x90],
-            "provides: an array of [name, version], each name once",
+            "provides: an array of at most 64 [name, version], each name once",
             2,
         ),
         (
@@ -266,4 +266,35 @@ fn decode_says_where_the_services_break_the_rules() {
         Err(DecodeError::TrailingBytes { at: 3 }),
         "a value after the services"
     );
+}
+
+/// `count` distinct service names, `s0`, `s1` and so on, leaked so a `StaticServices` can
+/// hold them.
+fn names(count: usize) -> impl Iterator<Item = &'static str> {
+    (0..count).map(|index| -> &'static str { String::leak(alloc::format!("s{index}")) })
+}
+
+#[test]
+fn each_list_holds_at_most_64_services() {
+    let too_many = "a plugin may list at most 64 services it provides, and 64 it needs";
+    for count in [64, 65] {
+        let expected = if count == 64 { Ok(()) } else { Err(too_many) };
+        let provides: Vec<_> = names(count).map(|name| provided(name, "1.0.0")).collect();
+        let needs: Vec<_> = names(count).map(|name| needed(name, "1")).collect();
+        for services in [
+            StaticServices {
+                provides: provides.clone().leak(),
+                needs: &[],
+            },
+            StaticServices {
+                provides: &[],
+                needs: needs.clone().leak(),
+            },
+        ] {
+            assert_eq!(services.check(), expected, "{count}");
+            let writer = services.write::<2048>();
+            let decoded = Services::decode(writer.bytes.get(..writer.len).unwrap());
+            assert_eq!(decoded.is_ok(), expected.is_ok(), "{count}: decode agrees");
+        }
+    }
 }

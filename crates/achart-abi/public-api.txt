@@ -400,6 +400,7 @@ impl core::marker::Unpin for achart_abi::services::VersionRange
 impl core::marker::UnsafeUnpin for achart_abi::services::VersionRange
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::services::VersionRange
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::services::VersionRange
+pub const achart_abi::services::MAX_SERVICES: usize
 pub const achart_abi::services::SECTION: &str
 pub const fn achart_abi::services::check_range(&str) -> core::result::Result<(), &'static str>
 pub mod achart_abi::settings_schema

@@ -153,8 +153,8 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 /// # Errors
 ///
 /// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
-/// settings schema or the services are invalid, if the settings don't fit the schema, if wasmtime can't load or start the
-/// module, or if the plugin's Init fails.
+/// settings schema or the services are invalid, if the settings don't fit the schema, if
+/// wasmtime can't load or start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }

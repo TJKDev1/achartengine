@@ -621,3 +621,58 @@ fn a_provider_that_falls_behind_stops_serving() {
         "the serve call's last result"
     );
 }
+
+#[test]
+fn a_serve_call_that_failed_gets_no_more_requests() {
+    let bus = bus_with_both();
+    let (mut first, first_link) = plugin_on(Some(&bus), GREETER, greeter_services());
+    let (mut second, second_link) = plugin_on(Some(&bus), GREETER, greeter_services());
+    let (mut caller, caller_link) = plugin_on(Some(&bus), CALLER, caller_services());
+    for provider in [&mut first, &mut second] {
+        assert_eq!(
+            call(provider, &serve("greeting")),
+            HostResponse::Pending { id: 0 }
+        );
+    }
+    // The first node falls behind: a request as large as its unread messages may be, and
+    // then one more, which fails its serve call before the node reads the failure.
+    let unread = |id| Caller {
+        inbox: caller_link.inbox().downgrade(),
+        id,
+    };
+    let first_inbox = first_link.inbox();
+    let full = vec![0; MAX_UNREAD_SOCKET_BYTES];
+    first_inbox
+        .push_request(0, &full, Licence::default(), unread(100))
+        .unwrap();
+    assert!(
+        first_inbox
+            .push_request(0, b"x", Licence::default(), unread(101))
+            .is_err()
+    );
+    assert_eq!(
+        call(&mut caller, &call_service("greeting", b"hi")),
+        HostResponse::Pending { id: 0 }
+    );
+    bus.deliver();
+    assert_eq!(
+        second_link.take_results(),
+        [request(0, 0, b"hi")],
+        "the second node serves while the first's failure waits for it"
+    );
+}
+
+#[test]
+fn removing_a_providers_services_leaves_its_dependents_unmet() {
+    let bus = bus_with_both();
+    let dependents = bus.dependents(GREETER);
+    assert_eq!(dependents.len(), 1, "the caller needs the greeter");
+    bus.remove_services(GREETER);
+    let unmet = bus.unmet_needs();
+    assert_eq!(unmet.len(), 1);
+    assert_eq!(
+        unmet.first().map(|unmet| unmet.plugin.as_str()),
+        Some(CALLER)
+    );
+    assert_eq!(bus.dependents(GREETER), [], "it meets nothing now");
+}

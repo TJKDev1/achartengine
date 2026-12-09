@@ -72,16 +72,14 @@ Option 1 in each case.
 | Provided | `[name: str, version: str]` |
 | Needed | `[name: str, range: str]` |
 
-A name follows the id rule of ADR 0012 and appears at most once in each list, and a plugin
-doesn't need a service it provides. A version is three numbers without leading zeros, such as
-`1.2.0`, with no pre-release or build part: a contract that isn't settled stays below 1.0. A
-range is comparators separated by commas, all of which must match, or `*` alone. A comparator
-follows Cargo: `^1.2.3` (or no operator) takes up to the next major version, and below 1.0 up
-to the next minor (`^0.2.3` is `>=0.2.3, <0.3.0`), and below 0.1 only that patch; `~1.2` takes
-up to the next minor; `=1.2`, `1.*` and `1.2.*` take the parts they give; and `>`, `>=`, `<`
-and `<=` compare the parts they give, so `>1.2` is `>=1.3.0`. `achart-abi` has `Version`,
-`VersionRange` and `Services`, and the static forms a plugin declares, which the decoder and
-the SDK's `const` check hold to the same rules.
+A name follows the id rule of ADR 0012 and appears at most once in each list, a plugin doesn't
+need a service it provides, and each list holds at most 64 services, since the host reads the
+section from a module the user hasn't approved yet. A version is three numbers, such as `1.2.0`,
+with no pre-release or build part: a contract that isn't settled stays below 1.0. A range uses
+Cargo's syntax and rules, the pre-1.0 caret included, so `^0.2` takes `0.2.x` and not `0.3.0`;
+`VersionRange`'s rustdoc lists the comparators. `achart-abi` has `Version`, `VersionRange` and
+`Services`, and the static forms a plugin declares, and the decoder and the SDK's `const` check
+apply the same rules.
 
 **The SDK.** `compute_plugin!` and `sink_plugin!` take `services = SERVICES`, after `settings`
 and before `permissions`, and `achart_sdk::host::service` has `call`, which returns a token whose
@@ -112,12 +110,16 @@ installed plugin meets, and `Bus::unmet_needs` lists every unmet need, each eith
 incompatible, with the versions on offer. `Bus::remove_services` forgets a plugin's, and
 `Bus::dependents` lists, before the app removes a plugin, each need it meets, with the
 provider the need would turn to without it. Installing the same id again replaces its services,
-as a hot reload does. A need resolves to the highest version its range takes among the other
-installed plugins, and two plugins with that version to the first id in byte order, so the
-choice doesn't depend on the order the app installed them in. The bus resolves when the call is
-made and hands the request to the first node of that plugin that serves the service. A request
-whose provider has no such node fails. A provider whose serve call is forgotten, or whose node
-is removed, fails the requests it hadn't answered, so no caller waits for ever.
+as a hot reload does.
+
+A need resolves to the highest version its range takes among the other installed plugins, and
+two plugins with that version to the first id in byte order, so the choice doesn't depend on
+the order the app installed them in. The bus resolves when the call is made and hands the
+request to the first node of that plugin whose serve call still takes requests. A request
+whose provider has no such node fails.
+
+**Removal.** A provider whose serve call is forgotten, or whose node is removed, fails the
+requests it hadn't answered, so no caller waits for ever.
 
 **Services aren't permissions.** The user doesn't approve them. What a provider can do with a
 request is limited by its own grants, and a request and an answer carry the licence of what
@@ -146,6 +148,9 @@ section's layout is part of the ABI.
 - A caller waits for an answer as long as the provider holds its request. There's no timeout,
   which would need the wall clock (§7). A caller that gives up drops its token, and the answer is
   thrown away.
+- A caller's answers don't count against its unread limit, as an HTTP call's response doesn't:
+  each is at most 64 KiB, the most a host call carries, and the caller decides how many calls it
+  makes.
 - Topics still have no versions. A message whose layout must be relied on belongs in a service.
 - The bus doesn't stop an app removing a plugin others need. It reports them, and the app
   decides what to tell the user.

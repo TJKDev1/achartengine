@@ -165,59 +165,65 @@ fn a_range_reads_back_from_its_text() {
     assert_eq!(VersionRange::any().to_string(), "*");
 }
 
+/// Ranges that don't parse, each with the error it gives.
+const MALFORMED: &[(&str, &str)] = &[
+    ("", "a range has at least one comparator, or is `*`"),
+    ("  ", "a range has at least one comparator, or is `*`"),
+    (">=", "a version starts with a number without leading zeros"),
+    (
+        "^v1",
+        "a version starts with a number without leading zeros",
+    ),
+    (
+        "1.0, *",
+        "a version starts with a number without leading zeros",
+    ),
+    (
+        "* , 1.0",
+        "a version starts with a number without leading zeros",
+    ),
+    ("01", "a version starts with a number without leading zeros"),
+    (
+        "1.01",
+        "each part of a version is a number without leading zeros, or a `*`",
+    ),
+    (
+        "1.",
+        "each part of a version is a number without leading zeros, or a `*`",
+    ),
+    (
+        "1.x",
+        "each part of a version is a number without leading zeros, or a `*`",
+    ),
+    ("^1.*", "a version with a `*` takes no operator"),
+    (">=1.2.*", "a version with a `*` takes no operator"),
+    ("1.0,", "a comma must have a comparator after it"),
+    ("1.0, ", "a comma must have a comparator after it"),
+    (
+        ">=1.0 <2.0",
+        "comparators are separated by commas, and `*` stands alone",
+    ),
+    (
+        "1.2.3.4",
+        "comparators are separated by commas, and `*` stands alone",
+    ),
+    (
+        "1.*.3",
+        "comparators are separated by commas, and `*` stands alone",
+    ),
+    (
+        "1.2.3-beta",
+        "comparators are separated by commas, and `*` stands alone",
+    ),
+    (
+        "99999999999999999999",
+        "a version starts with a number without leading zeros",
+    ),
+];
+
 #[test]
 fn a_malformed_range_says_why() {
-    for (text, error) in [
-        ("", "a range has at least one comparator, or is `*`"),
-        ("  ", "a range has at least one comparator, or is `*`"),
-        (">=", "a version starts with a number without leading zeros"),
-        (
-            "^v1",
-            "a version starts with a number without leading zeros",
-        ),
-        (
-            "1.0, *",
-            "a version starts with a number without leading zeros",
-        ),
-        (
-            "* , 1.0",
-            "a version starts with a number without leading zeros",
-        ),
-        ("01", "a number in a version has no leading zeros"),
-        ("1.01", "a number in a version has no leading zeros"),
-        (
-            "1.",
-            "each part of a version is a number without leading zeros, or a `*`",
-        ),
-        (
-            "1.x",
-            "each part of a version is a number without leading zeros, or a `*`",
-        ),
-        ("^1.*", "a version with a `*` takes no operator"),
-        (">=1.2.*", "a version with a `*` takes no operator"),
-        ("1.0,", "a comma must have a comparator after it"),
-        ("1.0, ", "a comma must have a comparator after it"),
-        (
-            ">=1.0 <2.0",
-            "comparators are separated by commas, and `*` stands alone",
-        ),
-        (
-            "1.2.3.4",
-            "comparators are separated by commas, and `*` stands alone",
-        ),
-        (
-            "1.*.3",
-            "comparators are separated by commas, and `*` stands alone",
-        ),
-        (
-            "1.2.3-beta",
-            "comparators are separated by commas, and `*` stands alone",
-        ),
-        (
-            "99999999999999999999",
-            "a version starts with a number without leading zeros",
-        ),
-    ] {
+    for &(text, error) in MALFORMED {
         assert_eq!(VersionRange::parse(text), Err(error), "{text:?}");
         assert_eq!(
             check_range(text),

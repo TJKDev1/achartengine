@@ -39,8 +39,15 @@ pub use version::{Version, VersionRange, check_range};
 /// The name of the custom section that holds the services.
 pub const SECTION: &str = "achart.services";
 
+/// How many services a plugin may list as provided, and as needed. The host reads the section
+/// before the user approves the plugin, and checks each name against the others in its list,
+/// so a module can't make that check take long.
+pub const MAX_SERVICES: usize = 64;
+
 /// What a valid service name is, as a decode error says it.
 const EXPECTED_NAME: &str = "a service's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+/// The same rule, as the `const` check says it.
+const NAME_RULE: &str = "a service's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
 
 /// The services a plugin provides and needs, as the host reads them from the module.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,6 +81,7 @@ impl Services {
     ///
     /// The services follow these rules, which the SDK's `const` check applies too:
     ///
+    /// - Each list has at most [`MAX_SERVICES`] services.
     /// - Each name follows [`valid_id`]'s rule, and appears at most once in each list.
     /// - A plugin doesn't need a service it provides.
     /// - Each version is three numbers, `1.2.3`, and each range follows [`VersionRange`].
@@ -91,8 +99,7 @@ impl Services {
         Ok(Self { provides, needs })
     }
 
-    /// Whether the plugin provides and needs no service. A plugin with any is journaled, since
-    /// requests and answers come from outside the graph.
+    /// Whether the plugin provides and needs no service.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.provides.is_empty() && self.needs.is_empty()
@@ -118,9 +125,13 @@ impl Services {
 }
 
 fn read_provided(reader: &mut Reader<'_>) -> Result<Vec<Provided>, DecodeError> {
-    const EXPECTED: &str = "provides: an array of [name, version], each name once";
+    const EXPECTED: &str = "provides: an array of at most 64 [name, version], each name once";
     const EXPECTED_VERSION: &str = "a version: a str such as 1.2.3";
+    let at = reader.at();
     let len = reader.array(EXPECTED)?;
+    if len > MAX_SERVICES {
+        return Err(malformed(EXPECTED, at));
+    }
     let mut provides: Vec<Provided> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
@@ -138,10 +149,14 @@ fn read_provided(reader: &mut Reader<'_>) -> Result<Vec<Provided>, DecodeError> 
 }
 
 fn read_needed(reader: &mut Reader<'_>, provides: &[Provided]) -> Result<Vec<Needed>, DecodeError> {
-    const EXPECTED: &str =
-        "needs: an array of [name, range], each name once and none the plugin provides";
+    const EXPECTED: &str = "needs: an array of at most 64 [name, range], each name once and none \
+                            the plugin provides";
     const EXPECTED_RANGE: &str = "a range: a str such as ^1.2";
+    let at = reader.at();
     let len = reader.array(EXPECTED)?;
+    if len > MAX_SERVICES {
+        return Err(malformed(EXPECTED, at));
+    }
     let mut needs: Vec<Needed> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
@@ -218,10 +233,15 @@ impl StaticServices {
     ///
     /// A message naming the first rule the services break.
     pub const fn check(&self) -> Result<(), &'static str> {
+        if self.provides.len() > MAX_SERVICES || self.needs.len() > MAX_SERVICES {
+            return Err("a plugin may list at most 64 services it provides, and 64 it needs");
+        }
+        // The two loops differ in the list they scan, but a `const fn` can't take a closure to
+        // share one, as in `StaticManifest::check`.
         let mut provides = self.provides;
         while let [provided, rest @ ..] = provides {
             if !valid_id(provided.name) {
-                return Err("a service's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
+                return Err(NAME_RULE);
             }
             if Version::parse(provided.version).is_none() {
                 return Err("a provided service's version must be three numbers, such as 1.2.0");
@@ -234,7 +254,7 @@ impl StaticServices {
         let mut needs = self.needs;
         while let [needed, rest @ ..] = needs {
             if !valid_id(needed.name) {
-                return Err("a service's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
+                return Err(NAME_RULE);
             }
             if let Err(message) = check_range(needed.range) {
                 return Err(message);
@@ -328,7 +348,8 @@ impl StaticServices {
     }
 }
 
-/// Whether `provides` lists `name`.
+/// Whether `provides` lists `name`. It and `needs_name` differ only in the type they scan, and
+/// a `const fn` can't call a trait method to read the name of either.
 const fn provides_name(provides: &[StaticProvided], name: &str) -> bool {
     let mut rest = provides;
     while let [provided, tail @ ..] = rest {

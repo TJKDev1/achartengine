@@ -575,6 +575,15 @@ impl Inbox {
         }
     }
 
+    /// Whether serve call `id` takes requests: its stream is there and hasn't ended.
+    pub(crate) fn is_serving(&self, id: u64) -> bool {
+        self.0
+            .borrow()
+            .streams
+            .get(&id)
+            .is_some_and(|stream| !stream.ended)
+    }
+
     /// Whether the inbox still holds anything of connection `id`: an open stream, or events
     /// the node hasn't taken.
     pub(crate) fn knows_stream(&self, id: u64) -> bool {

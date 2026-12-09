@@ -69,7 +69,9 @@ impl fmt::Display for Version {
 ///
 /// | Comparator | Takes | Example |
 /// |------------|-------|---------|
-/// | `^1.2.3`, or `1.2.3` with no operator | the versions that keep its promises: up to the next major, or below 1.0 up to the next minor, or below 0.1 only that patch | `^1.2` is `>=1.2.0, <2.0.0`, `^0.2.3` is `>=0.2.3, <0.3.0` and `^0.0.3` is `=0.0.3` |
+/// | `^1.2.3`, or `1.2.3` with no operator | up to the next major version | `^1.2` is `>=1.2.0, <2.0.0` |
+/// | `^0.2.3` | below 1.0, up to the next minor | `^0.2` is `>=0.2.0, <0.3.0` |
+/// | `^0.0.3` | below 0.1, only that patch | `^0.0.3` is `=0.0.3`, but `^0.0` is `>=0.0.0, <0.1.0` |
 /// | `~1.2.3` | up to the next minor, or the next major if the minor is left out | `~1.2` is `>=1.2.0, <1.3.0` and `~1` is `>=1.0.0, <2.0.0` |
 /// | `=1.2.3` | the parts it gives, any value of those it leaves out | `=1.2` is `>=1.2.0, <1.3.0` |
 /// | `1.*`, `1.2.*` | as `=` | `1.*` is `>=1.0.0, <2.0.0` |
@@ -167,7 +169,7 @@ struct Comparator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
-    /// `=`, and a version with a wildcard, such as `1.*`.
+    /// `=`.
     Exact,
     /// `>`.
     Greater,
@@ -181,7 +183,8 @@ enum Op {
     Tilde,
     /// `^`, and a version with no operator.
     Caret,
-    /// A version with a wildcard, which matches as [`Op::Exact`] and is written without `=`.
+    /// A version ending in `*`, such as `1.*`. It matches as [`Op::Exact`] does, and is
+    /// written without `=`.
     Wildcard,
 }
 
@@ -221,9 +224,8 @@ fn same_parts(comparator: Comparator, version: Version) -> bool {
 }
 
 /// Whether `version` is below the next version that may break what `comparator`'s version
-/// promised. The leftmost part it gives that isn't 0 counts as the major version, so `^0.2`
-/// stops below `0.3.0`. Where every part it gives is 0, the last of them does, so `^0.0.3`
-/// takes only `0.0.3`, `^0.0` stops below `0.1.0` and `^0` below `1.0.0`.
+/// promised: the leftmost part it gives that isn't 0 counts as the major version, or the last
+/// part it gives if every one is 0.
 fn caret_keeps_promises(comparator: Comparator, version: Version) -> bool {
     let Comparator {
         major,
@@ -232,10 +234,13 @@ fn caret_keeps_promises(comparator: Comparator, version: Version) -> bool {
         ..
     } = comparator;
     match (major, minor, patch) {
+        // `^1.2.3` and `^0`: the major version.
         (1.., _, _) | (0, None, _) => version.major == major,
-        (0, Some(minor @ 1..), _) | (0, Some(minor @ 0), None) => {
+        // `^0.2.3` and `^0.0`: the minor version.
+        (0, Some(minor), None) | (0, Some(minor @ 1..), _) => {
             version.major == 0 && version.minor == minor
         }
+        // `^0.0.3`: the patch.
         (0, Some(0), Some(patch)) => version == Version::new(0, 0, patch),
     }
 }
@@ -297,9 +302,6 @@ const fn next_comparator(bytes: &[u8]) -> Result<(Comparator, &[u8]), &'static s
         minor: parts.minor,
         patch: parts.patch,
     };
-    if let [b'0'..=b'9', ..] = rest {
-        return Err("a number in a version has no leading zeros");
-    }
     match trim_start(rest) {
         [] => Ok((comparator, &[])),
         [b',', after @ ..] if trim_start(after).is_empty() => {
@@ -372,15 +374,17 @@ const fn read_parts(bytes: &[u8]) -> Result<(Parts, &[u8]), &'static str> {
     Ok((parts, rest))
 }
 
-/// The number at the start of `bytes`, without leading zeros and at most `u64::MAX`, with the
-/// bytes after it. A leading zero ends the number at the zero, so the next part refuses what
-/// follows it.
+/// The number at the start of `bytes`, at most `u64::MAX` and without leading zeros, with the
+/// bytes after it.
 const fn read_number(bytes: &[u8]) -> Option<(u64, &[u8])> {
     let [first @ b'0'..=b'9', rest @ ..] = bytes else {
         return None;
     };
     if *first == b'0' {
-        return Some((0, rest));
+        return match rest {
+            [b'0'..=b'9', ..] => None,
+            _ => Some((0, rest)),
+        };
     }
     let mut value = (*first - b'0') as u64;
     let mut rest = rest;
