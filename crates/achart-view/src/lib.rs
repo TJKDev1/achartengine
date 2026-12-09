@@ -7,7 +7,7 @@
 //! the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
 //! few marks per column. A [`Locale`] writes the numbers and times that tick labels and
-//! tooltips show. Hit-testing joins them when it is built (DESIGN §13).
+//! tooltips show, and [`hit_test`] finds the series row, drawing or handle under a point.
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -18,6 +18,7 @@ extern crate alloc;
 mod crosshair;
 mod detail;
 mod format;
+mod hit;
 mod panes;
 mod scale;
 mod session;
@@ -29,6 +30,7 @@ pub use detail::{Extremes, PixelColumns, pixel_columns};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
+pub use hit::{DrawingId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
 pub use panes::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,

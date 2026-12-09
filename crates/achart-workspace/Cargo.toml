@@ -1,0 +1,20 @@
+[package]
+name = "achart-workspace"
+description = "Workspace format of AChartEngine: a graph, its viewport, panes and drawings as workspace.json."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-abi = { path = "../achart-abi", version = "0.0.0" }
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }

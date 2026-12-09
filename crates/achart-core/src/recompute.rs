@@ -23,6 +23,12 @@ pub trait Recompute: fmt::Debug {
     /// What each output port produces, in port order, as in [`Node::outputs`].
     fn outputs(&self) -> Vec<Schema>;
 
+    /// What each output port produces given the schemas feeding the inputs, as in
+    /// [`Node::outputs_for`]. The default is [`outputs`](Self::outputs).
+    fn outputs_for(&self, _inputs: &[Schema]) -> Vec<Schema> {
+        self.outputs()
+    }
+
     /// The whole of every output, one dataset per output port, from the whole of every input.
     ///
     /// `inputs` has one dataset per input port, each satisfying that port's schema.
@@ -72,6 +78,10 @@ impl<R: Recompute> Node for Recomputed<R> {
 
     fn outputs(&self) -> Vec<Schema> {
         self.computation.outputs()
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        self.computation.outputs_for(inputs)
     }
 
     fn update(
