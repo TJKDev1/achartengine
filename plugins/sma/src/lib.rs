@@ -7,7 +7,9 @@
 
 use achart_indicators::Sma;
 use achart_sdk::Settings;
+use achart_sdk::core::ColumnType;
 use achart_sdk::core::Recomputed;
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 /// The SMA the settings describe.
 fn sma(settings: &Settings) -> Result<Recomputed<Sma>, String> {
@@ -18,7 +20,18 @@ fn sma(settings: &Settings) -> Result<Recomputed<Sma>, String> {
     Ok(Recomputed::new(sma))
 }
 
-achart_sdk::compute_plugin!(sma, id = "achart.sma");
+/// The SMA's settings, which the host checks and an app shows as a form (ADR 0040).
+const SETTINGS: SettingsSchema = SettingsSchema {
+    groups: &[Group {
+        label: "Inputs",
+        fields: &[
+            Field::column("column", "Source", "close", &[ColumnType::F64]),
+            Field::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
+        ],
+    }],
+};
+
+achart_sdk::compute_plugin!(sma, id = "achart.sma", settings = SETTINGS);
 
 #[cfg(test)]
 mod tests;

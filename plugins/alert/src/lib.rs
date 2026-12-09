@@ -6,15 +6,15 @@
 //! the Unix epoch.
 //!
 //! The input is any dataset keyed by time, such as a strategy's orders. Resets and revisions
-//! fire nothing, so connecting the sink to a chart's history, or seeking a bar replay back,
-//! doesn't fire old alerts.
+//! fire nothing, and history always comes as one of them (ADR 0037), so connecting the sink to
+//! a chart's history, loading older bars or playing a bar replay doesn't fire old alerts.
 //!
 //! Settings:
 //!
 //! - `text`, a str: what to say. `{column}` is replaced with the row's value in that column,
 //!   such as `"bought {quantity}"`, and `{{` and `}}` write `{` and `}`. A row without a value
 //!   there shows `-`.
-//! - `webhook`, a str, optional: the URL to post to, empty or left out for none. Its host
+//! - `webhook`, a str: the URL to post to, empty for none. Its host
 //!   must be one the user named when they approved the plugin.
 //!
 //! The plugin keeps going when a call fails: a refused publish, a refused request or a
@@ -24,13 +24,13 @@
 mod json;
 mod template;
 
-use achart_sdk::Setting;
 use achart_sdk::Settings;
 use achart_sdk::core::{
     Change, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError, Schema, Timestamp,
 };
 use achart_sdk::host::bus::{self, Alert};
 use achart_sdk::host::{HttpMethod, HttpResponse, LogLevel, Token, log, net};
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 use template::Template;
 
@@ -148,14 +148,9 @@ fn row_time(rows: &Dataset, row: usize) -> Result<Timestamp, NodeError> {
 /// Builds the sink from `settings`, or says which setting is wrong.
 fn alert_sink(settings: &Settings) -> Result<AlertSink, String> {
     let text = Template::parse(settings.str("text")?)?;
-    let webhook = match settings.get("webhook") {
-        None => None,
-        Some(Setting::Str(url)) if url.is_empty() => None,
-        Some(Setting::Str(url)) => Some(url.clone()),
-        Some(Setting::Bool(_) | Setting::Int(_) | Setting::F64(_)) => {
-            return Err("the setting `webhook` must be a str".into());
-        }
-    };
+    let webhook = Some(settings.str("webhook")?)
+        .filter(|url| !url.is_empty())
+        .map(String::from);
     Ok(AlertSink {
         text,
         webhook,
@@ -163,9 +158,21 @@ fn alert_sink(settings: &Settings) -> Result<AlertSink, String> {
     })
 }
 
+/// The alert's settings, which the host checks and an app shows as a form (ADR 0040).
+const SETTINGS: SettingsSchema = SettingsSchema {
+    groups: &[Group {
+        label: "Alert",
+        fields: &[
+            Field::text("text", "Text", "Alert"),
+            Field::text("webhook", "Webhook URL", ""),
+        ],
+    }],
+};
+
 achart_sdk::sink_plugin!(
     alert_sink,
     id = "achart.alert",
+    settings = SETTINGS,
     permissions = [
         achart_sdk::Permission::UserHosts,
         achart_sdk::Permission::Bus {

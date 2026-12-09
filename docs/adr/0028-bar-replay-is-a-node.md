@@ -1,6 +1,6 @@
 # 0028: Bar replay is a node that passes on rows as the clock reaches them
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0037](0037-history-never-arrives-as-an-append.md)
 - Date: 2026-12-04
 - Issue: #23
 
@@ -37,9 +37,10 @@ build it on `Graph::replay` without engine changes if it is wanted.
 
 The node is `BarReplay` in `achart-transforms`. It passes on every column of its input with its
 metadata, and declares the columns it is given until a node can derive its output schema from
-its input (#70). It sends appends as the clock moves forward and a revise when it moves back,
-so the nodes downstream update incrementally either way, and a seek back gives the outputs the
-earlier time had.
+its input (#70). It sends the rows the clock reaches as it moves forward and a revise when it
+moves back, so the nodes downstream update incrementally either way, and a seek back gives the
+outputs the earlier time had. ADR 0037 makes the rows it reaches a revise at the end rather than
+an append, since they are history: they fire no alert and pass no live broker's gate.
 
 The node updates only when the host wakes it, like any node whose inputs haven't changed. The
 alternative, a node that asks to update in every step, would add a rule to the scheduler for

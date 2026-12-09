@@ -40,7 +40,7 @@ Option 3, with Inter Regular built in.
 - Text goes through the same pipeline and draw call as shapes, so the draw list's order holds.
   Solid shapes sample a fully covered texel in the atlas, and glyphs sample their masks.
 - Glyphs are drawn unhinted, at four subpixel steps, and cached per glyph, size and step in a
-  1024×1024 coverage atlas. Glyph quads sit on whole pixels and read their masks texel for texel.
+  coverage atlas that starts at 1024×1024 (see the last consequence for how it grows). Glyph quads sit on whole pixels and read their masks texel for texel.
 - Inter is licensed under the SIL Open Font License 1.1, which allows embedding and
   redistribution as long as the font isn't sold on its own and keeps its license. The license
   ships next to the font in `crates/ace-frontend-wgpu/fonts/`, and `deny.toml` allows `OFL-1.1`.
@@ -50,7 +50,9 @@ Option 3, with Inter Regular built in.
 - `ace-frontend-wgpu` is licensed `(MIT OR Apache-2.0) AND OFL-1.1`, and the binary grows by
   the font's 400 KB.
 - Every machine draws text the same way. Fonts the app brings, fallback for scripts Inter lacks,
-  hinting for small text on low-density screens and an atlas that grows are left for later
-  issues.
-- When one frame's glyphs don't fit the atlas, it's emptied and the frame laid out again; glyphs
-  that still don't fit are left out of that frame.
+  and hinting for small text on low-density screens are left for later issues.
+- When one frame's glyphs don't fit the atlas, it doubles, up to 4096 texels a side or the
+  device's largest texture, and the frame is laid out again (#89). Once it can't grow, it's
+  emptied and the frame laid out again; glyphs that still don't fit are left out of that frame.
+  One growing texture keeps one binding and one draw call, where pages would need a texture
+  array or a draw call per page.
