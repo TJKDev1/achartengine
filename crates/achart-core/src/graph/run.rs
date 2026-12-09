@@ -206,7 +206,7 @@ pub(super) fn keeps_live_rows(
 }
 
 /// A key value, of the key column's type.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Key {
     F64(f64),
     I64(i64),
@@ -215,7 +215,7 @@ pub(super) enum Key {
 
 impl Key {
     /// Whether `self` sorts at or after `other`. Keys of different types never do.
-    fn not_before(self, other: Self) -> bool {
+    pub(super) fn not_before(self, other: Self) -> bool {
         match (self, other) {
             (Self::F64(a), Self::F64(b)) => a >= b,
             (Self::I64(a), Self::I64(b)) => a >= b,

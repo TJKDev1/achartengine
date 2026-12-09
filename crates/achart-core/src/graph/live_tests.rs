@@ -2,10 +2,11 @@
 //! revise of rows that arrived live, and go on as revises after anything else.
 
 use super::replay_tests::describe;
+use super::run::{Key, key_at};
 use super::tests::{add_probe, bar, bars, bars_at, bars_output, needs_close, script};
 use super::{Context, Graph, Input, Node, NodeError};
 use crate::change::Change;
-use crate::column::Timestamp;
+use crate::column::{Column, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::schema::Schema;
 use alloc::boxed::Box;
@@ -242,4 +243,58 @@ fn every_change_of_a_step_driven_by_history_carries_it() {
         .map(|changes| matches!(changes.as_slice(), [Change::Append(_)]))
         .collect();
     assert_eq!(appends, [true, false, true]);
+}
+
+#[test]
+fn keys_compare_only_with_keys_of_their_type() {
+    let cases = [
+        (Key::F64(2.0), Key::F64(1.0), true),
+        (Key::F64(1.0), Key::F64(1.0), true),
+        (Key::F64(1.0), Key::F64(2.0), false),
+        (Key::I64(2), Key::I64(1), true),
+        (Key::I64(1), Key::I64(1), true),
+        (Key::I64(1), Key::I64(2), false),
+        (
+            Key::Timestamp(Timestamp(2)),
+            Key::Timestamp(Timestamp(1)),
+            true,
+        ),
+        (
+            Key::Timestamp(Timestamp(1)),
+            Key::Timestamp(Timestamp(1)),
+            true,
+        ),
+        (
+            Key::Timestamp(Timestamp(1)),
+            Key::Timestamp(Timestamp(2)),
+            false,
+        ),
+        (Key::I64(2), Key::F64(1.0), false),
+        (Key::F64(2.0), Key::Timestamp(Timestamp(1)), false),
+    ];
+    for (key, other, expected) in cases {
+        assert_eq!(
+            key.not_before(other),
+            expected,
+            "{key:?} is at or after {other:?}"
+        );
+    }
+}
+
+#[test]
+fn key_at_reads_each_key_type() {
+    let keyed = |values| Dataset::new(vec![Column::new("k", values)], Some("k")).unwrap();
+    let floats = keyed(ColumnValues::F64(vec![1.0, 2.0]));
+    assert_eq!(key_at(&floats, 1), Some(Key::F64(2.0)));
+    assert_eq!(
+        key_at(&keyed(ColumnValues::I64(vec![3, 4])), 1),
+        Some(Key::I64(4))
+    );
+    assert_eq!(
+        key_at(&keyed(ColumnValues::Timestamp(vec![Timestamp(5)])), 0),
+        Some(Key::Timestamp(Timestamp(5)))
+    );
+    assert_eq!(key_at(&floats, 2), None, "no such row");
+    let unkeyed = Dataset::new(vec![Column::new("k", ColumnValues::I64(vec![1]))], None).unwrap();
+    assert_eq!(key_at(&unkeyed, 0), None, "no key");
 }
