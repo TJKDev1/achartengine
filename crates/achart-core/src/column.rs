@@ -95,6 +95,17 @@ pub enum ColumnValues {
 }
 
 impl ColumnValues {
+    /// No values of type `column_type`.
+    pub(crate) fn empty(column_type: ColumnType) -> Self {
+        match column_type {
+            ColumnType::F64 => Self::F64(Vec::new()),
+            ColumnType::I64 => Self::I64(Vec::new()),
+            ColumnType::Timestamp => Self::Timestamp(Vec::new()),
+            ColumnType::Str => Self::Str(StrValues::default()),
+            ColumnType::Bool => Self::Bool(Vec::new()),
+        }
+    }
+
     /// Number of values (rows) in the column.
     #[must_use]
     pub fn len(&self) -> usize {

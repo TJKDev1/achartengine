@@ -23,12 +23,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::wiring::{Built, Signature};
-use super::{Graph, NodeError, NodeId, Rebuild, UndoError};
+use super::wiring::{Built, Connection, Signature};
+use super::{Graph, NodeError, NodeId, Rebuild, UndoError, connect_edit};
+use crate::InputPort;
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
-use crate::{InputPort, OutputPort};
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
@@ -194,8 +194,8 @@ pub(super) enum InverseEdit {
         node: NodeId,
         rebuilds: Vec<Rebuild>,
     },
-    /// [`HostEdit::Connect`].
-    Connect { from: OutputPort, to: InputPort },
+    /// [`HostEdit::Connect`] or [`HostEdit::ConnectFeedback`], by the wire's edge.
+    Connect(Connection),
     /// [`HostEdit::Disconnect`].
     Disconnect { input: InputPort },
     /// [`HostEdit::AddDrawing`], putting a removed drawing back.
@@ -226,7 +226,7 @@ impl InverseEdit {
                 .map(|rebuild| (&rebuild.description, &rebuild.signature))
                 .collect(),
             Self::Remove { .. }
-            | Self::Connect { .. }
+            | Self::Connect(_)
             | Self::Disconnect { .. }
             | Self::AddDrawing { .. }
             | Self::SetDrawing { .. }
@@ -245,7 +245,7 @@ impl InverseEdit {
                 node, description, ..
             } => HostEdit::Replace { node, description },
             Self::Restart { node, .. } => HostEdit::Restart { node },
-            Self::Connect { from, to } => HostEdit::Connect { from, to },
+            Self::Connect(wire) => connect_edit(wire),
             Self::Disconnect { input } => HostEdit::Disconnect { input },
             Self::AddDrawing { id, drawing } => HostEdit::AddDrawing { id, drawing },
             Self::SetDrawing { id, state } => HostEdit::SetDrawing { id, state },
@@ -270,10 +270,7 @@ impl InverseEdit {
                 description: description.clone(),
             },
             Self::Restart { node, .. } => HostEdit::Restart { node: *node },
-            Self::Connect { from, to } => HostEdit::Connect {
-                from: *from,
-                to: *to,
-            },
+            Self::Connect(wire) => connect_edit(*wire),
             Self::Disconnect { input } => HostEdit::Disconnect { input: *input },
             Self::AddDrawing { id, drawing } => HostEdit::AddDrawing {
                 id: *id,
@@ -424,7 +421,7 @@ impl Inverse {
                 InverseEdit::Remove { .. }
                 | InverseEdit::Restore { .. }
                 | InverseEdit::Restart { .. }
-                | InverseEdit::Connect { .. }
+                | InverseEdit::Connect(_)
                 | InverseEdit::Disconnect { .. }
                 | InverseEdit::AddDrawing { .. }
                 | InverseEdit::SetDrawing { .. }

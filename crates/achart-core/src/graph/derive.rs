@@ -9,7 +9,8 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::{Graph, InputPort, NodeId, OutputPort, wiring};
+use super::wiring::{Connection, Edge};
+use super::{Graph, NodeId, OutputPort, wiring};
 use crate::schema::Schema;
 
 impl Graph {
@@ -40,7 +41,7 @@ impl Graph {
     /// called, by one entry per dropped connection.
     ///
     /// [`Node::outputs_for`]: super::Node::outputs_for
-    pub fn take_dropped(&mut self) -> Vec<(OutputPort, InputPort)> {
+    pub fn take_dropped(&mut self) -> Vec<Connection> {
         mem::take(&mut self.dropped)
     }
 
@@ -52,10 +53,7 @@ impl Graph {
     /// The order puts a node after everything feeding it, so each node is derived once, from
     /// its sources' final schemas. Dropping a connection only removes an edge, so the order
     /// computed at the start stays valid.
-    pub(super) fn rederive(
-        &mut self,
-        starts: impl IntoIterator<Item = NodeId>,
-    ) -> Vec<(OutputPort, InputPort)> {
+    pub(super) fn rederive(&mut self, starts: impl IntoIterator<Item = NodeId>) -> Vec<Connection> {
         let mut pending: BTreeSet<NodeId> = starts.into_iter().collect();
         // Most edits change no schema, because most nodes keep `outputs_for`'s default. Checking
         // the starts first skips sorting the whole graph for them, which would make loading a
@@ -79,11 +77,17 @@ impl Graph {
                 continue;
             }
             ports.outputs = derived;
-            for (from, to) in wiring::consumer_wires(&self.ports, node) {
-                pending.insert(to.node);
-                if !self.fits(from, to) {
-                    wiring::disconnect(&mut self.ports, to);
-                    dropped.push((from, to));
+            for connection in wiring::consumer_connections(&self.ports, node) {
+                // A feedback edge hands on the declared schema, which no edit changes, so it
+                // still fits and its target derives the same (`wiring::fed_schema`).
+                match connection.edge {
+                    Edge::Forward => {}
+                    Edge::Feedback => continue,
+                }
+                pending.insert(connection.to.node);
+                if !self.fits(connection) {
+                    wiring::disconnect(&mut self.ports, connection.to);
+                    dropped.push(connection);
                 }
             }
         }
@@ -113,10 +117,10 @@ impl Graph {
             .unwrap_or_else(|| declared.clone())
     }
 
-    /// Whether `from`'s schema satisfies what `to` needs.
-    fn fits(&self, from: OutputPort, to: InputPort) -> bool {
-        let produced = wiring::output_schema(&self.ports, from);
-        let required = wiring::input_slot(&self.ports, to).map(|(schema, _)| schema);
+    /// Whether the schema `connection` hands on satisfies what its input needs.
+    fn fits(&self, connection: Connection) -> bool {
+        let produced = wiring::fed_schema(&self.ports, connection.source());
+        let required = wiring::input_slot(&self.ports, connection.to).map(|(schema, _)| schema);
         match (produced, required) {
             (Some(produced), Some(required)) => produced.satisfies(required).is_ok(),
             (None, _) | (_, None) => false,

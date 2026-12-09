@@ -102,9 +102,9 @@ pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
 pub use drawing::{Drawing, DrawingId};
 pub use graph::{
-    ConnectError, Connection, Context, Graph, Input, InputPort, LoadError, Loaded, MAX_LOADED_ID,
-    Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError, RunError,
-    SavedGraph, SavedNode, Unbuilt, Unconnected, UndoError,
+    ConnectError, Connection, Context, Edge, Graph, Input, InputPort, LoadError, Loaded,
+    MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError,
+    RunError, SavedGraph, SavedNode, Unbuilt, Unconnected, UndoError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};

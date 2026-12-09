@@ -69,7 +69,7 @@ fn main() -> Result<(), Failure> {
     let mut app = App {
         chart: Chart::simulate()?,
         editor: Editor::new(DRAWING_TOLERANCE),
-        trendline: Trendline::default(),
+        trendline: Trendline,
         shown: None,
         failure: None,
     };
@@ -226,6 +226,7 @@ fn saved_trendline(bars: &Dataset) -> Result<Drawing, Failure> {
     let state = TrendlineState {
         start: point(19)?,
         end: point(199)?,
+        color: None,
     };
     Ok(Drawing {
         tool: Trendline::KIND.to_owned(),

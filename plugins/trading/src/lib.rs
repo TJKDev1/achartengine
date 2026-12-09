@@ -5,12 +5,13 @@
 //!
 //! A strategy is a node that writes an orders dataset of [`orders_schema`], and a broker is a
 //! node that reads bars and orders and writes fills and positions. [`MaCross`] trades the
-//! crossings of two moving averages, and [`BacktestBroker`] fills orders at the next bar's open.
-//! Both are deterministic, so a backtest is an ordinary graph run: running it twice gives the
+//! crossings of two moving averages with market orders, and [`BacktestBroker`] answers orders
+//! at the next bar. [`LimitDip`] trades with limit orders and reads its fills, which reach it
+//! over a feedback edge one step after the broker made them (ADR 0042). All three are
+//! deterministic, so a backtest is an ordinary graph run: running it twice gives the
 //! same [`outputs_hash`](achart_core::Graph::outputs_hash), and so does a replay of its journal.
 //!
-//! Orders flow one way, so a strategy doesn't see its fills: the graph has no cycles. Markets
-//! stay out of the core (DESIGN §1, principle 3), so these schemas live here.
+//! Markets stay out of the core (DESIGN §1, principle 3), so these schemas live here.
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -20,10 +21,12 @@ extern crate alloc;
 
 mod backtest;
 mod datasets;
+mod limit_dip;
 mod ma_cross;
 mod schemas;
 
 pub use backtest::BacktestBroker;
+pub use limit_dip::LimitDip;
 pub use ma_cross::MaCross;
 pub use schemas::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 
@@ -33,5 +36,7 @@ mod backtest_graph_tests;
 mod bar_replay_graph_tests;
 #[cfg(test)]
 mod forming_bar_graph_tests;
+#[cfg(test)]
+mod limit_dip_graph_tests;
 #[cfg(test)]
 mod test_support;

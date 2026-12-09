@@ -1,7 +1,8 @@
 //! The trendline: a segment between two chart points, with a handle at each end.
 
 use achart_core::Timestamp;
-use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
 use achart_view::Shape;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -13,14 +14,17 @@ use crate::{ChartPoint, Created, Drag, Drawn, Frame, Look, Part, PartShape, Tool
 
 /// The trendline tool. Its drawings are [`TrendlineState`]s.
 ///
+/// A line is drawn in [`ColorToken::Drawing`], or in the colour its state holds, and in
+/// [`ColorToken::DrawingSelected`] while it is selected. Its width is
+/// [`LengthToken::DrawingWidth`].
+///
 /// Handle 0 is the end the user pressed first, handle 1 the other. A selected line shows its
-/// handles as squares [`HANDLE_SIZE`](Self::HANDLE_SIZE) pixels wide. The handles can be
-/// grabbed whether or not the line is selected.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Trendline {
-    /// How the line looks. The handles are filled in its colour.
-    pub stroke: Stroke,
-}
+/// handles as squares [`HANDLE_SIZE`](Self::HANDLE_SIZE) pixels wide, filled
+/// [`ColorToken::HandleFill`] inside a [`HANDLE_OUTLINE`](Self::HANDLE_OUTLINE) border of
+/// [`ColorToken::HandleOutline`]. The handles can be grabbed whether or not the line is
+/// selected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trendline;
 
 impl Trendline {
     /// The tool's kind, which the graph stores with its drawings.
@@ -29,18 +33,11 @@ impl Trendline {
     /// The width of a handle's square, in pixels. A press grabs an end when it lands within
     /// half this size plus the editor's tolerance.
     pub const HANDLE_SIZE: f32 = 8.0;
-}
 
-impl Default for Trendline {
-    /// An orange line 2 pixels wide.
-    fn default() -> Self {
-        Self {
-            stroke: Stroke {
-                color: Color::rgb(255, 152, 0).into(),
-                width: 2.0.into(),
-            },
-        }
-    }
+    /// The width of the border around a handle's fill, in pixels. The fill is
+    /// [`HANDLE_SIZE`](Self::HANDLE_SIZE) less twice this, so a theme can't set it: a border of 4
+    /// pixels would leave no fill.
+    pub const HANDLE_OUTLINE: f32 = 1.0;
 }
 
 impl Tool for Trendline {
@@ -54,6 +51,7 @@ impl Tool for Trendline {
         let state = TrendlineState {
             start: point,
             end: point,
+            color: None,
         };
         Ok(Created {
             state: state.encode(),
@@ -80,16 +78,20 @@ impl Tool for Trendline {
     fn draw(&self, state: &[u8], frame: &Frame, look: Look) -> Result<Drawn, ToolError> {
         let line = TrendlineState::decode(state)?;
         let ends = [frame.pixel_of(line.start), frame.pixel_of(line.end)];
+        let color = match look {
+            Look::Plain => line.plain_paint(),
+            Look::Selected => ColorToken::DrawingSelected.into(),
+        };
         let mut commands = vec![Command::Segments {
-            stroke: self.stroke,
+            stroke: Stroke {
+                color,
+                width: LengthToken::DrawingWidth.into(),
+            },
             segments: vec![ends],
         }];
         match look {
             Look::Plain => {}
-            Look::Selected => commands.push(Command::FillRects {
-                color: self.stroke.color,
-                rects: ends.iter().map(|&end| handle_square(end)).collect(),
-            }),
+            Look::Selected => commands.extend(handles(ends)),
         }
         Ok(Drawn {
             commands,
@@ -98,31 +100,46 @@ impl Tool for Trendline {
     }
 }
 
-/// A trendline's two ends, which its tool saves as MessagePack.
+/// A trendline's two ends and the colour the user gave it, which its tool saves as MessagePack.
 ///
 /// The encoding is an array of the start's time (an integer of nanoseconds) and value (an
-/// `f64`), then the end's. A reader ignores anything after the fourth item, so a later version
-/// can add fields, such as a colour, at the end and still be read by this one.
+/// `f64`), then the end's, then the colour if there is one, as the unsigned integer
+/// `0xRRGGBBAA`. A line without a colour is four items, so states saved before lines had colours
+/// still read.
+///
+/// A reader ignores items after the fifth, so a later version can add fields at the end. Such a
+/// version writes nil as the fifth item for a line without a colour. A reader from before
+/// colours ignores the fifth item and draws the line in the theme's colour. [`decode`] keeps only
+/// the fields it knows, so a line this version moves loses the fields a later version added.
+///
+/// [`decode`]: Self::decode
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrendlineState {
     /// The end the user pressed first, handle 0.
     pub start: ChartPoint,
     /// The other end, handle 1.
     pub end: ChartPoint,
+    /// The colour the user picked for this line, which no theme changes. `None` draws it in
+    /// [`ColorToken::Drawing`].
+    pub color: Option<Color>,
 }
 
 impl TrendlineState {
-    /// How many items the encoding's array holds.
-    const FIELDS: u32 = 4;
+    /// How many items the encoding's array holds without a colour.
+    const POINT_FIELDS: u32 = 4;
 
     /// The state as MessagePack.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut bytes = ByteBuf::new();
-        ignore_infallible_value(&encode::write_array_len(&mut bytes, Self::FIELDS));
+        let fields = Self::POINT_FIELDS + u32::from(self.color.is_some());
+        ignore_infallible_value(&encode::write_array_len(&mut bytes, fields));
         for point in [self.start, self.end] {
             ignore_infallible_value(&encode::write_sint(&mut bytes, point.time.0));
             ignore_infallible_value(&encode::write_f64(&mut bytes, point.value));
+        }
+        if let Some(color) = self.color {
+            ignore_infallible_value(&encode::write_uint(&mut bytes, rgba(color).into()));
         }
         bytes.into_vec()
     }
@@ -132,14 +149,15 @@ impl TrendlineState {
     /// # Errors
     ///
     /// [`ToolError::Malformed`] if the bytes aren't an array of at least four items that start
-    /// with an integer, an `f64`, an integer and an `f64`.
+    /// with an integer, an `f64`, an integer and an `f64`, or if a fifth item is neither a colour
+    /// nor nil.
     pub fn decode(state: &[u8]) -> Result<Self, ToolError> {
         let mut reader = Reader {
             bytes: Bytes::new(state),
             total: state.len(),
         };
         let fields = reader.read("an array", decode::read_array_len)?;
-        if fields < Self::FIELDS {
+        if fields < Self::POINT_FIELDS {
             return Err(ToolError::Malformed {
                 expected: "an array of four items",
                 at: 0,
@@ -147,7 +165,17 @@ impl TrendlineState {
         }
         let start = reader.point()?;
         let end = reader.point()?;
-        Ok(Self { start, end })
+        let color = if fields > Self::POINT_FIELDS {
+            reader.color()?
+        } else {
+            None
+        };
+        Ok(Self { start, end, color })
+    }
+
+    /// The colour to draw the line in when it isn't selected.
+    fn plain_paint(&self) -> Paint {
+        self.color.map_or(ColorToken::Drawing.into(), Paint::Color)
     }
 }
 
@@ -174,15 +202,37 @@ fn hit_parts(ends: [Point; 2]) -> Vec<PartShape> {
     ]
 }
 
-/// The square drawn on a selected trendline's end.
-fn handle_square(center: Point) -> Rect {
-    let half = Trendline::HANDLE_SIZE / 2.0;
+/// The handles drawn on a selected trendline's `ends`: an outline square on each, then its fill
+/// over the middle.
+fn handles(ends: [Point; 2]) -> [Command; 2] {
+    let squares = |size: f32| ends.iter().map(|&end| square(end, size)).collect();
+    let fill_size = Trendline::HANDLE_SIZE - Trendline::HANDLE_OUTLINE - Trendline::HANDLE_OUTLINE;
+    [
+        Command::FillRects {
+            color: ColorToken::HandleOutline.into(),
+            rects: squares(Trendline::HANDLE_SIZE),
+        },
+        Command::FillRects {
+            color: ColorToken::HandleFill.into(),
+            rects: squares(fill_size),
+        },
+    ]
+}
+
+/// A square `size` pixels wide around `center`.
+fn square(center: Point, size: f32) -> Rect {
+    let half = size / 2.0;
     Rect {
         x: center.x - half,
         y: center.y - half,
-        width: Trendline::HANDLE_SIZE,
-        height: Trendline::HANDLE_SIZE,
+        width: size,
+        height: size,
     }
+}
+
+/// `color` as the integer `0xRRGGBBAA`.
+fn rgba(color: Color) -> u32 {
+    u32::from_be_bytes([color.r, color.g, color.b, color.a])
 }
 
 /// A state being read, from the front.
@@ -201,6 +251,18 @@ impl<'a> Reader<'a> {
             time: Timestamp(time),
             value,
         })
+    }
+
+    /// A colour as the integer `0xRRGGBBAA`, or nil for none.
+    fn color(&mut self) -> Result<Option<Color>, ToolError> {
+        // A failed read leaves the reader where it was, so the colour is read from the same item.
+        if self.read("nil", decode::read_nil).is_ok() {
+            return Ok(None);
+        }
+        let [r, g, b, a] = self
+            .read("a colour as 0xRRGGBBAA", decode::read_int::<u32, _>)?
+            .to_be_bytes();
+        Ok(Some(Color { r, g, b, a }))
     }
 
     /// Runs an `rmp` read, and names `expected` and the offset if it fails.

@@ -81,7 +81,16 @@ pub enum HostEdit {
         /// The input port.
         to: InputPort,
     },
-    /// [`Graph::disconnect`](crate::Graph::disconnect) removed the connection into `input`.
+    /// [`Graph::connect_feedback`](crate::Graph::connect_feedback) fed `from` into `to` over a
+    /// feedback edge, which hands on the changes of one step at the start of the next.
+    ConnectFeedback {
+        /// The output port.
+        from: OutputPort,
+        /// The input port.
+        to: InputPort,
+    },
+    /// [`Graph::disconnect`](crate::Graph::disconnect) removed the connection into `input`, of
+    /// either kind.
     Disconnect {
         /// The input port.
         input: InputPort,
@@ -143,6 +152,9 @@ impl fmt::Display for HostEdit {
             }
             Self::Restart { node } => write!(f, "restart {node} and the nodes downstream of it"),
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
+            Self::ConnectFeedback { from, to } => {
+                write!(f, "feed {from} back into {to} one step later")
+            }
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
             Self::AddDrawing { id, drawing } => {

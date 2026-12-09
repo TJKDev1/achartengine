@@ -66,7 +66,7 @@ T8's test runs a random walk, two SMAs, `MaCross` and `BacktestBroker`: two runs
 seed give the same outputs hash, and so does a replay of the journal.
 
 A strategy can't react to a rejected or partial fill. That waits for fills that come back one
-step late (option 3), which #177 decides.
+step late (option 3), which #177 decides. [ADR 0042](0042-feedback-edges.md) takes option 3.
 
 The `orders` grant isn't checked yet. #166 decides how the host learns which input port takes
 orders, and refuses to wire a plugin without the grant into one. Until then no plugin can be a

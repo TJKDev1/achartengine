@@ -255,10 +255,7 @@ fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
                 description: describe("scale"),
             },
         ],
-        connections: vec![Connection {
-            from: NodeId(0).output(0),
-            to: NodeId(2).input(0),
-        }],
+        connections: vec![Connection::forward(NodeId(0).output(0), NodeId(2).input(0))],
         drawings: Vec::new(),
     };
     let mut graph = Graph::load(&saved, &mut factory(Asked::default()))

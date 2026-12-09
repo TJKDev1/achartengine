@@ -32,7 +32,11 @@ fn walk_into_jitter() -> (Graph, NodeId, NodeId) {
 
 /// What feeds each of `node`'s input ports.
 fn sources(graph: &Graph, node: NodeId) -> Vec<Option<OutputPort>> {
-    graph.ports[node.0].sources.clone()
+    graph.ports[node.0]
+        .sources
+        .iter()
+        .map(|source| source.map(|source| source.from))
+        .collect()
 }
 
 #[test]

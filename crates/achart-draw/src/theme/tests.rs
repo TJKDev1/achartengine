@@ -63,8 +63,9 @@ fn contrast_matches_wcag_examples() {
     }
 }
 
-/// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data and
-/// controls need 3 to 1 (WCAG 1.4.11).
+/// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data,
+/// drawings and controls need 3 to 1 (WCAG 1.4.11). A handle's outline marks it against the
+/// chart, so its fill needs 3 to 1 against the outline.
 #[test]
 fn every_palette_meets_wcag_aa() {
     let text = [ColorToken::Text, ColorToken::TextMuted];
@@ -76,9 +77,14 @@ fn every_palette_meets_wcag_aa() {
         ColorToken::Down,
         ColorToken::Line,
         ColorToken::Neutral,
+        ColorToken::Drawing,
+        ColorToken::DrawingSelected,
+        ColorToken::HandleOutline,
     ];
-    let mut pairs: Vec<(ColorToken, ColorToken, f64)> =
-        alloc::vec![(ColorToken::OnAccent, ColorToken::Accent, 4.5)];
+    let mut pairs: Vec<(ColorToken, ColorToken, f64)> = alloc::vec![
+        (ColorToken::OnAccent, ColorToken::Accent, 4.5),
+        (ColorToken::HandleFill, ColorToken::HandleOutline, 3.0),
+    ];
     for back in [ColorToken::Background, ColorToken::Surface] {
         pairs.extend(text.map(|front| (front, back, 4.5)));
         pairs.extend(marks.map(|front| (front, back, 3.0)));
@@ -94,6 +100,31 @@ fn every_palette_meets_wcag_aa() {
                 "{palette}: {front:?} on {back:?} has contrast {ratio:.2}, below {minimum}"
             );
         }
+    }
+}
+
+#[test]
+fn drawings_differ_from_the_data() {
+    for palette in Palette::ALL {
+        let drawing = palette.color(ColorToken::Drawing);
+        for token in [ColorToken::Up, ColorToken::Down, ColorToken::Line] {
+            assert_ne!(
+                drawing,
+                palette.color(token),
+                "{palette}: drawings and {token:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_selected_drawing_changes_colour() {
+    for palette in Palette::ALL {
+        assert_ne!(
+            palette.color(ColorToken::Drawing),
+            palette.color(ColorToken::DrawingSelected),
+            "{palette}"
+        );
     }
 }
 

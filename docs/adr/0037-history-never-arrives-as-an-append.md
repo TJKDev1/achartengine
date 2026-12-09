@@ -1,6 +1,6 @@
 # 0037: History never arrives as an append
 
-- Status: accepted, amended by [ADR 0044](0044-live-rows-after-a-revise.md)
+- Status: accepted, amended by [ADR 0042](0042-feedback-edges.md) (over a feedback edge, a revise of no rows at the end doesn't count) and [ADR 0044](0044-live-rows-after-a-revise.md)
 - Date: 2026-12-09
 - Issue: #192
 - Amends: [ADR 0031](0031-order-ports-and-arming.md), [ADR 0028](0028-bar-replay-is-a-node.md)

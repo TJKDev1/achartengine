@@ -11,7 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{ConnectError, Graph, InputPort, NodeError, NodeId, OutputPort};
+use super::wiring::{self, Connection, Edge};
+use super::{ConnectError, Graph, NodeError, NodeId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::Drawing;
 use crate::journal::HostEdit;
@@ -39,15 +40,6 @@ pub struct SavedNode {
     pub id: NodeId,
     /// How the host's factory builds it.
     pub description: NodeDescription,
-}
-
-/// A connection from an output port to an input port.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Connection {
-    /// The output port.
-    pub from: OutputPort,
-    /// The input port.
-    pub to: InputPort,
 }
 
 /// A graph [`Graph::load`] built, with the nodes and connections it couldn't put in it.
@@ -126,7 +118,7 @@ impl core::error::Error for LoadError {}
 
 impl Graph {
     /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
-    /// connections, by input port, and its drawings, in drawing order.
+    /// connections with their kinds of edge, by input port, and its drawings, in drawing order.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -145,16 +137,9 @@ impl Graph {
             .iter()
             .enumerate()
             .flat_map(|(id, ports)| {
-                ports
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(port, from)| {
-                        Some(Connection {
-                            from: (*from)?,
-                            to: NodeId(id).input(port),
-                        })
-                    })
+                (0..ports.sources.len()).filter_map(move |port| {
+                    wiring::connection_into(&self.ports, NodeId(id).input(port))
+                })
             })
             .collect();
         SavedGraph {
@@ -238,7 +223,7 @@ impl Graph {
         let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
         for at in in_wiring_order(connections) {
             if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
-                *error = self.connect(connection.from, connection.to).err();
+                *error = self.connect_with(*connection).err();
             }
         }
         let mut unconnected: Vec<Unconnected> = connections
@@ -253,9 +238,8 @@ impl Graph {
             .collect();
         // The wiring order leaves derivation nothing to drop, except around a cycle a file
         // shouldn't hold. Trying a dropped connection again reports why it doesn't fit.
-        for (from, to) in self.take_dropped() {
-            if let Err(error) = self.connect(from, to) {
-                let connection = Connection { from, to };
+        for connection in self.take_dropped() {
+            if let Err(error) = self.connect_with(connection) {
                 unconnected.push(Unconnected { connection, error });
             }
         }
@@ -340,12 +324,19 @@ impl NodeId {
 /// A node derives its output schemas only once every input is connected (ADR 0032), so a
 /// connection relying on a derived column fits only after the connections upstream of it. The
 /// saved order, by input port, would put a consumer with a lower id than its source first.
+///
+/// A feedback edge hands on its source's declared schema, which needs nothing connected first
+/// (`wiring::fed_schema`), so a feedback connection is ready from the start. Its target still
+/// waits for it, as for any input.
 fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let mut waiting_inputs: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut out_of: BTreeMap<NodeId, Vec<usize>> = BTreeMap::new();
     for (at, connection) in connections.iter().enumerate() {
         *waiting_inputs.entry(connection.to.node).or_default() += 1;
-        out_of.entry(connection.from.node).or_default().push(at);
+        match connection.edge {
+            Edge::Forward => out_of.entry(connection.from.node).or_default().push(at),
+            Edge::Feedback => {}
+        }
     }
     let is_ready = |node: &NodeId, waiting: &BTreeMap<NodeId, usize>| {
         waiting.get(node).is_none_or(|&count| count == 0)
@@ -354,7 +345,10 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
         .filter(|&at| {
             connections
                 .get(at)
-                .is_some_and(|connection| is_ready(&connection.from.node, &waiting_inputs))
+                .is_some_and(|connection| match connection.edge {
+                    Edge::Forward => is_ready(&connection.from.node, &waiting_inputs),
+                    Edge::Feedback => true,
+                })
         })
         .collect();
     let mut ordered = Vec::with_capacity(connections.len());
