@@ -9,6 +9,7 @@
 //! colour by the coverage there. A glyph's quad points at the glyph's mask. A solid shape points
 //! at the atlas's one fully covered texel, so it keeps its colour.
 
+use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, Point, Rect, Stroke};
 
 use crate::text::{ATLAS_SIZE, AtlasRect, SOLID_TEXEL, Text};
@@ -28,10 +29,12 @@ pub(crate) struct Vertex {
 pub(crate) const VERTEX_SIZE: usize = 20;
 
 /// The triangles that draw `commands` on a surface `width` by `height` pixels, three vertices
-/// each, in drawing order. A surface with no area gets no triangles. Text is laid out with
-/// `text`, which adds the glyphs it hasn't drawn before to its atlas.
+/// each, in drawing order, with the colours and lengths `theme` gives their tokens. A surface
+/// with no area gets no triangles. Text is laid out with `text`, which adds the glyphs it hasn't
+/// drawn before to its atlas.
 pub(crate) fn triangles(
     commands: &[Command],
+    theme: &Theme,
     width: f32,
     height: f32,
     text: &mut Text,
@@ -43,6 +46,7 @@ pub(crate) fn triangles(
     let mut mesh = Mesh {
         width,
         height,
+        theme,
         text,
         vertices: Vec::new(),
     };
@@ -68,6 +72,7 @@ pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
 struct Mesh<'t> {
     width: f32,
     height: f32,
+    theme: &'t Theme,
     text: &'t mut Text,
     vertices: Vec<Vertex>,
 }
@@ -78,12 +83,12 @@ impl Mesh<'_> {
         match command {
             Command::FillRects { color, rects } => {
                 for rect in rects {
-                    self.push_quad(corners(*rect), *color);
+                    self.push_quad(corners(*rect), self.theme.paint(*color));
                 }
             }
             Command::FillTriangles { color, triangles } => {
                 for &[a, b, c] in triangles {
-                    self.push_solid(&[a, b, c], *color);
+                    self.push_solid(&[a, b, c], self.theme.paint(*color));
                 }
             }
             Command::Segments { stroke, segments } => {
@@ -104,8 +109,9 @@ impl Mesh<'_> {
                 size,
                 color,
             } => {
-                for glyph in self.text.layout(*origin, content, *size) {
-                    self.push_glyph(glyph.rect, glyph.mask, *color);
+                let (size, color) = (self.theme.pixels(*size), self.theme.paint(*color));
+                for glyph in self.text.layout(*origin, content, size) {
+                    self.push_glyph(glyph.rect, glyph.mask, color);
                 }
             }
         }
@@ -119,7 +125,7 @@ impl Mesh<'_> {
     fn push_segment(&mut self, from: Point, to: Point, stroke: Stroke) {
         let (dx, dy) = (to.x - from.x, to.y - from.y);
         let length = (dx * dx + dy * dy).sqrt();
-        let half = stroke.width / 2.0;
+        let half = self.theme.pixels(stroke.width) / 2.0;
         let (nx, ny) = (-dy / length * half, dx / length * half);
         self.push_quad(
             [
@@ -128,7 +134,7 @@ impl Mesh<'_> {
                 Point::new(to.x - nx, to.y - ny),
                 Point::new(from.x - nx, from.y - ny),
             ],
-            stroke.color,
+            self.theme.paint(stroke.color),
         );
     }
 
@@ -219,26 +225,29 @@ const fn texels(count: u32) -> f32 {
 mod tests {
     use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
     use crate::text::{ATLAS_SIZE, SOLID_TEXEL, Text};
-    use achart_draw::{Color, Command, Point, Rect, Stroke};
+    use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
+    use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 
-    const RED: Color = Color::rgb(255, 0, 0);
-    const SEE_THROUGH: Color = Color {
+    const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
+    const SEE_THROUGH: Paint = Paint::Color(Color {
         r: 1,
         g: 2,
         b: 3,
         a: 4,
-    };
+    });
 
-    /// The triangles for `commands`, with text laid out into a fresh atlas.
+    /// The triangles for `commands` in the default theme, with text laid out into a fresh
+    /// atlas.
     fn draw(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
-        triangles(commands, width, height, &mut Text::new().unwrap())
+        let theme = Theme::default();
+        triangles(commands, &theme, width, height, &mut Text::new().unwrap())
     }
 
     fn text(content: &str, origin: Point) -> Command {
         Command::Text {
             origin,
             content: String::from(content),
-            size: 12.0,
+            size: Length::Pixels(12.0),
             color: SEE_THROUGH,
         }
     }
@@ -309,7 +318,7 @@ mod tests {
     fn a_segment_is_a_quad_as_wide_as_the_stroke() {
         let stroke = Stroke {
             color: SEE_THROUGH,
-            width: 4.0,
+            width: Length::Pixels(4.0),
         };
         // On a 256 pixel surface every position below is exact in f32.
         let horizontal = Command::Segments {
@@ -384,7 +393,7 @@ mod tests {
     fn a_polyline_draws_each_pair_of_points() {
         let stroke = Stroke {
             color: RED,
-            width: 2.0,
+            width: Length::Pixels(2.0),
         };
         let points = vec![
             Point::new(0.0, 0.0),
@@ -420,7 +429,7 @@ mod tests {
     fn segments_without_a_direction_draw_nothing() {
         let stroke = Stroke {
             color: RED,
-            width: 2.0,
+            width: Length::Pixels(2.0),
         };
         let here = Point::new(5.0, 5.0);
         let commands = [Command::Segments {
@@ -476,7 +485,13 @@ mod tests {
         let glyph = glyphs[1];
         assert!(glyph.mask.x > 0 && glyph.mask.y > 0, "{:?}", glyph.mask);
         // Laid out again, the glyphs come from the same masks.
-        let vertices = triangles(&[text("Hi", origin)], 128.0, 128.0, &mut text_layout);
+        let vertices = triangles(
+            &[text("Hi", origin)],
+            &Theme::default(),
+            128.0,
+            128.0,
+            &mut text_layout,
+        );
         assert_eq!(vertices.len(), 6 * glyphs.len(), "two triangles a glyph");
         assert!(
             vertices.iter().all(|vertex| vertex.color == [1, 2, 3, 4]),
@@ -565,7 +580,7 @@ mod tests {
             Command::Segments {
                 stroke: Stroke {
                     color: RED,
-                    width: f32::NAN,
+                    width: Length::Pixels(f32::NAN),
                 },
                 segments: vec![[Point::new(5.0, 5.0), Point::new(50.0, 50.0)]],
             },
@@ -576,6 +591,54 @@ mod tests {
                 "{command:?} has a corner that isn't finite"
             );
         }
+    }
+
+    #[test]
+    fn tokens_take_the_themes_values() {
+        let commands = [
+            Command::FillRects {
+                color: ColorToken::Up.into(),
+                rects: vec![Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                }],
+            },
+            Command::Segments {
+                stroke: Stroke {
+                    color: ColorToken::Down.into(),
+                    width: LengthToken::LineWidth.into(),
+                },
+                segments: vec![[Point::new(32.0, 64.0), Point::new(96.0, 64.0)]],
+            },
+        ];
+        let mut theme = Theme::new(Palette::Light);
+        theme.overrides.lengths.insert(LengthToken::LineWidth, 8.0);
+        let vertices = triangles(&commands, &theme, 128.0, 128.0, &mut Text::new().unwrap());
+        let [up, down] = [ColorToken::Up, ColorToken::Down].map(|token| {
+            let color = Palette::Light.color(token);
+            [color.r, color.g, color.b, color.a]
+        });
+        assert_eq!(vertices.len(), 12, "two quads");
+        assert!(
+            vertices[..6].iter().all(|vertex| vertex.color == up),
+            "the rectangle has the light palette's up colour"
+        );
+        assert!(
+            vertices[6..].iter().all(|vertex| vertex.color == down),
+            "the segment has its down colour"
+        );
+        // From y 60 to 68 in pixels: the segment is 8 pixels wide, as the theme says.
+        let ys: Vec<f32> = vertices[6..]
+            .iter()
+            .map(|vertex| vertex.position[1])
+            .collect();
+        assert_eq!(
+            ys,
+            [-0.0625, -0.0625, 0.0625, -0.0625, 0.0625, 0.0625],
+            "width"
+        );
     }
 
     #[test]

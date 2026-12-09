@@ -11,6 +11,10 @@
 //! under a hundredth of a pixel on any screen. The scales work in `f64`, and the series round
 //! to `f32` when they emit commands.
 //!
+//! Colours and line widths in a command can name a token of the [`theme`] instead of a value,
+//! as a [`Paint`] or a [`Length`]. The host resolves them against the theme when it draws, so a
+//! theme change restyles every series and plugin without running them again (ADR 0039).
+//!
 //! Frontends send input back in the same pixels, as the events in [`input`].
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002), so the core
@@ -21,9 +25,11 @@
 extern crate alloc;
 
 pub mod input;
+pub mod theme;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use theme::{ColorToken, LengthToken};
 
 /// One thing to draw. Commands draw in order, so later ones cover earlier ones.
 ///
@@ -35,7 +41,7 @@ pub enum Command {
     /// Fills each rectangle with `color`.
     FillRects {
         /// The fill colour.
-        color: Color,
+        color: Paint,
         /// The rectangles to fill.
         rects: Vec<Rect>,
     },
@@ -43,7 +49,7 @@ pub enum Command {
     /// line, out of triangles, and a frontend hands them to the GPU as they are.
     FillTriangles {
         /// The fill colour.
-        color: Color,
+        color: Paint,
         /// The corners of each triangle, in either winding order.
         triangles: Vec<[Point; 3]>,
     },
@@ -69,9 +75,9 @@ pub enum Command {
         /// The text to draw.
         content: String,
         /// The font size, in pixels.
-        size: f32,
+        size: Length,
         /// The text colour.
-        color: Color,
+        color: Paint,
     },
 }
 
@@ -127,11 +133,58 @@ impl Color {
     }
 }
 
+/// A colour, given as a value or as a token the theme resolves when the host draws.
+///
+/// Series and plugins should use tokens, so the user's theme restyles them (ADR 0039). A
+/// [`Color`] is for what the theme shouldn't change, such as a colour the user picked for one
+/// line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Paint {
+    /// This colour, whatever the theme.
+    Color(Color),
+    /// The theme's colour for this token.
+    Token(ColorToken),
+}
+
+impl From<Color> for Paint {
+    fn from(color: Color) -> Self {
+        Self::Color(color)
+    }
+}
+
+impl From<ColorToken> for Paint {
+    fn from(token: ColorToken) -> Self {
+        Self::Token(token)
+    }
+}
+
+/// A length in pixels, such as a line width or a font size, given as a value or as a token the
+/// theme resolves when the host draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    /// This many pixels, whatever the theme.
+    Pixels(f32),
+    /// The theme's length for this token.
+    Token(LengthToken),
+}
+
+impl From<f32> for Length {
+    fn from(pixels: f32) -> Self {
+        Self::Pixels(pixels)
+    }
+}
+
+impl From<LengthToken> for Length {
+    fn from(token: LengthToken) -> Self {
+        Self::Token(token)
+    }
+}
+
 /// How to draw a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stroke {
     /// The line colour.
-    pub color: Color,
-    /// The line width, in pixels.
-    pub width: f32,
+    pub color: Paint,
+    /// The line width.
+    pub width: Length,
 }

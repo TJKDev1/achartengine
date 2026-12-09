@@ -12,7 +12,7 @@ use crate::{
 };
 use achart_core::NodeDescription;
 use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
-use achart_draw::{Color, Command, Point, Stroke};
+use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_series::{
     AreaStyle, BaselineStyle, HistogramColors, HistogramStyle, ValueScale, area, baseline,
@@ -37,12 +37,12 @@ fn describe(kind: &str) -> NodeDescription {
 }
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
-const LINEAR_DRAW_HASH: u64 = 0x8dea_3d3f_0723_45d1;
-const LOG_DRAW_HASH: u64 = 0x120c_c580_daa8_b562;
+const LINEAR_DRAW_HASH: u64 = 0x4969_5236_489f_fdc5;
+const LOG_DRAW_HASH: u64 = 0xd58c_0caf_ce5d_bb08;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
-const PROFILE_DRAW_HASH: u64 = 0xe677_3860_d3bf_5461;
-const MARKS_DRAW_HASH: u64 = 0x0f88_3772_1b27_6ef6;
-const MARKERS_DRAW_HASH: u64 = 0xe9f7_b318_4bcd_209f;
+const PROFILE_DRAW_HASH: u64 = 0x48ea_0782_dfca_ae1a;
+const MARKS_DRAW_HASH: u64 = 0xe354_a389_c82f_0ba3;
+const MARKERS_DRAW_HASH: u64 = 0xbbfb_6890_5b3f_59e1;
 
 struct Slice {
     graph: Graph,
@@ -100,8 +100,8 @@ fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
     let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
     let x = last_200_minutes();
     let stroke = Stroke {
-        color: Color::rgb(41, 98, 255),
-        width: 1.5,
+        color: Paint::Color(Color::rgb(41, 98, 255)),
+        width: Length::Pixels(1.5),
     };
     let mut commands = candles(output(slice.walk), &x, y, CandleStyle::default()).unwrap();
     for (node, column) in [
@@ -150,8 +150,8 @@ fn the_other_marks_give_the_same_bits_everywhere() {
     let volume = LinearScale::new(Span::new(0.0, 50_000.0), Span::new(600.0, 450.0)).unwrap();
     let by_bar = HistogramStyle {
         colors: HistogramColors::ByBar {
-            up: Color::rgb(38, 166, 154),
-            down: Color::rgb(239, 83, 80),
+            up: Paint::Color(Color::rgb(38, 166, 154)),
+            down: Paint::Color(Color::rgb(239, 83, 80)),
         },
         ..HistogramStyle::default()
     };
@@ -279,7 +279,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
         match command {
             Command::FillRects { color, rects } => {
                 hash.bytes(&[0]);
-                hash.color(*color);
+                hash.paint(*color);
                 hash.len(rects.len());
                 for rect in rects {
                     for value in [rect.x, rect.y, rect.width, rect.height] {
@@ -289,7 +289,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
             }
             Command::FillTriangles { color, triangles } => {
                 hash.bytes(&[4]);
-                hash.color(*color);
+                hash.paint(*color);
                 hash.len(triangles.len());
                 for &corner in triangles.iter().flatten() {
                     hash.point(corner);
@@ -322,8 +322,8 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.point(*origin);
                 hash.len(content.len());
                 hash.bytes(content.as_bytes());
-                hash.f32(*size);
-                hash.color(*color);
+                hash.length(*size);
+                hash.paint(*color);
             }
         }
     }
@@ -358,8 +358,28 @@ impl Fnv {
         self.bytes(&[color.r, color.g, color.b, color.a]);
     }
 
+    /// A colour hashes as its four bytes, so the hashes from before tokens still hold, and a
+    /// token as 255 and its name.
+    fn paint(&mut self, paint: Paint) {
+        match paint {
+            Paint::Color(color) => self.color(color),
+            Paint::Token(token) => {
+                self.bytes(&[u8::MAX]);
+                self.bytes(token.name().as_bytes());
+            }
+        }
+    }
+
+    /// Pixels hash as their bits, and a token as its name.
+    fn length(&mut self, length: Length) {
+        match length {
+            Length::Pixels(pixels) => self.f32(pixels),
+            Length::Token(token) => self.bytes(token.name().as_bytes()),
+        }
+    }
+
     fn stroke(&mut self, stroke: Stroke) {
-        self.color(stroke.color);
-        self.f32(stroke.width);
+        self.paint(stroke.color);
+        self.length(stroke.width);
     }
 }

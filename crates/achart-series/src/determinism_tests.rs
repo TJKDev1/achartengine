@@ -13,7 +13,7 @@ use crate::{
 };
 use achart_core::NodeDescription;
 use achart_core::{Graph, NodeId, Recomputed, Timestamp};
-use achart_draw::{Color, Command, Point, Stroke};
+use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_view::{LinearScale, LogScale, Span, TimeScale};
@@ -32,7 +32,7 @@ fn describe(kind: &str) -> NodeDescription {
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
 const LINEAR_DRAW_HASH: u64 = 0x84b3_b5c9_a407_14f7;
 const LOG_DRAW_HASH: u64 = 0x3e6b_2307_7c15_80c3;
-const MARKS_DRAW_HASH: u64 = 0x4e45_1137_6d29_b4cc;
+const MARKS_DRAW_HASH: u64 = 0x582a_29cd_310e_8c6c;
 
 struct Slice {
     graph: Graph,
@@ -90,8 +90,8 @@ fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
     let output = |node: NodeId| slice.graph.output(node.output(0)).unwrap();
     let x = last_200_minutes();
     let stroke = Stroke {
-        color: Color::rgb(41, 98, 255),
-        width: 1.5,
+        color: Paint::Color(Color::rgb(41, 98, 255)),
+        width: Length::Pixels(1.5),
     };
     let mut commands = Vec::new();
     for (node, column) in [
@@ -140,8 +140,8 @@ fn the_other_marks_give_the_same_bits_everywhere() {
     let volume = LinearScale::new(Span::new(0.0, 50_000.0), Span::new(600.0, 450.0)).unwrap();
     let by_bar = HistogramStyle {
         colors: HistogramColors::ByBar {
-            up: Color::rgb(38, 166, 154),
-            down: Color::rgb(239, 83, 80),
+            up: Paint::Color(Color::rgb(38, 166, 154)),
+            down: Paint::Color(Color::rgb(239, 83, 80)),
         },
         ..HistogramStyle::default()
     };
@@ -176,7 +176,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
         match command {
             Command::FillRects { color, rects } => {
                 hash.bytes(&[0]);
-                hash.color(*color);
+                hash.paint(*color);
                 hash.len(rects.len());
                 for rect in rects {
                     for value in [rect.x, rect.y, rect.width, rect.height] {
@@ -186,7 +186,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
             }
             Command::FillTriangles { color, triangles } => {
                 hash.bytes(&[4]);
-                hash.color(*color);
+                hash.paint(*color);
                 hash.len(triangles.len());
                 for &corner in triangles.iter().flatten() {
                     hash.point(corner);
@@ -219,8 +219,8 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.point(*origin);
                 hash.len(content.len());
                 hash.bytes(content.as_bytes());
-                hash.f32(*size);
-                hash.color(*color);
+                hash.length(*size);
+                hash.paint(*color);
             }
         }
     }
@@ -255,8 +255,28 @@ impl Fnv {
         self.bytes(&[color.r, color.g, color.b, color.a]);
     }
 
+    /// A colour hashes as its four bytes, so the hashes from before tokens still hold, and a
+    /// token as 255 and its name.
+    fn paint(&mut self, paint: Paint) {
+        match paint {
+            Paint::Color(color) => self.color(color),
+            Paint::Token(token) => {
+                self.bytes(&[u8::MAX]);
+                self.bytes(token.name().as_bytes());
+            }
+        }
+    }
+
+    /// Pixels hash as their bits, and a token as its name.
+    fn length(&mut self, length: Length) {
+        match length {
+            Length::Pixels(pixels) => self.f32(pixels),
+            Length::Token(token) => self.bytes(token.name().as_bytes()),
+        }
+    }
+
     fn stroke(&mut self, stroke: Stroke) {
-        self.color(stroke.color);
-        self.f32(stroke.width);
+        self.paint(stroke.color);
+        self.length(stroke.width);
     }
 }

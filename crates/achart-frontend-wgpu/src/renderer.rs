@@ -3,6 +3,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
+use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command};
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::util::DeviceExt as _;
@@ -131,7 +132,8 @@ impl WindowRenderer {
         self.configure();
     }
 
-    /// Draws one frame: fills the window with `background`, then draws `commands` in order.
+    /// Draws one frame: fills the window with the theme's [`ColorToken::Background`], then draws
+    /// `commands` in order, in the colours and lengths `theme` gives their tokens.
     ///
     /// A frame that can't be shown right now, because the window is hidden or has no area, is
     /// skipped without an error.
@@ -139,11 +141,11 @@ impl WindowRenderer {
     /// # Errors
     ///
     /// If the window's surface is lost or invalid, or the draw list doesn't fit on the GPU.
-    pub fn draw(&mut self, background: Color, commands: &[Command]) -> Result<(), RendererError> {
+    pub fn draw(&mut self, theme: &Theme, commands: &[Command]) -> Result<(), RendererError> {
         if !self.has_area() {
             return Ok(());
         }
-        let vertices = self.triangles(commands);
+        let vertices = self.triangles(commands, theme);
         let count = self.check_fits(vertices.len())?;
         self.copy_atlas();
         let Some((frame, suboptimal)) = self.next_frame()? else {
@@ -153,6 +155,7 @@ impl WindowRenderer {
             format: Some(self.view_format),
             ..Default::default()
         });
+        let background = theme.color(ColorToken::Background);
         self.submit(&view, background, &mesh::to_bytes(&vertices), count);
         self.queue.present(frame);
         if suboptimal {
@@ -161,19 +164,19 @@ impl WindowRenderer {
         Ok(())
     }
 
-    /// The triangles for `commands` on the window.
+    /// The triangles for `commands` on the window, in `theme`.
     ///
     /// When the atlas fills up during the frame, it's emptied and the frame laid out again, so
     /// the glyphs this frame uses get the space and the ones from earlier frames go. A frame
     /// whose own glyphs don't fit still draws, without the glyphs left over.
-    fn triangles(&mut self, commands: &[Command]) -> Vec<mesh::Vertex> {
+    fn triangles(&mut self, commands: &[Command], theme: &Theme) -> Vec<mesh::Vertex> {
         let (width, height) = (pixels(self.config.width), pixels(self.config.height));
-        let vertices = mesh::triangles(commands, width, height, &mut self.text);
+        let vertices = mesh::triangles(commands, theme, width, height, &mut self.text);
         if !self.text.take_overflowed() {
             return vertices;
         }
         self.text.clear();
-        let vertices = mesh::triangles(commands, width, height, &mut self.text);
+        let vertices = mesh::triangles(commands, theme, width, height, &mut self.text);
         // Glyphs that don't fit even now are left out of this frame. Taking the flag here keeps
         // the next frame from emptying the atlas because of this one.
         self.text.take_overflowed();

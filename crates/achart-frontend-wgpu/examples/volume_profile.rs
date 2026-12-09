@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
-use achart_draw::{Color, Command, Point};
+use achart_draw::theme::{ColorToken, LengthToken, Theme};
+use achart_draw::{Command, Length, Paint, Point};
 use achart_frontend_wgpu::WindowRenderer;
 use achart_market_series::{CandleStyle, ProfileStyle, candles, volume_profile};
 use achart_sources::RandomWalk;
@@ -37,15 +38,14 @@ const MINUTE: i64 = 60_000_000_000;
 const ROW_SIZE: f64 = 0.25;
 /// How much of the chart's width the longest profile bar takes.
 const PROFILE_WIDTH: f64 = 0.3;
-const BACKGROUND: Color = Color::rgb(19, 23, 34);
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
 /// Where the title starts, in the top margin and in line with the chart's left edge.
 const TITLE_LEFT: f32 = 24.0;
 const TITLE_BASELINE: f32 = 17.0;
-/// The title above the chart, in pixels per em.
-const TITLE_SIZE: f32 = 14.0;
-const TITLE_COLOR: Color = Color::rgb(209, 212, 220);
+/// The title above the chart.
+const TITLE_SIZE: Length = Length::Token(LengthToken::LargeTextSize);
+const TITLE_COLOR: Paint = Paint::Token(ColorToken::Text);
 
 type Failure = Box<dyn Error>;
 
@@ -201,7 +201,7 @@ impl App {
     fn redraw(&mut self) -> Result<(), Failure> {
         if let Some(shown) = &mut self.shown {
             let commands = self.chart.draw_list(shown.window.inner_size())?;
-            shown.renderer.draw(BACKGROUND, &commands)?;
+            shown.renderer.draw(&Theme::default(), &commands)?;
         }
         Ok(())
     }
