@@ -1,0 +1,166 @@
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
+    NodeDescription, NodeError, NodeId, Schema, Timestamp,
+};
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::Cell;
+
+use super::{Meter, Metered, Usage};
+
+/// A clock that moves on by `step` ticks each time it's read, starting at 100.
+fn ticking(step: u64) -> super::Clock {
+    let time = Cell::new(100);
+    Rc::new(move || {
+        let now = time.get();
+        time.set(now + step);
+        now
+    })
+}
+
+fn schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("value", ColumnType::I64)],
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+/// A source that outputs one row at the step's time, and can say it's journaled.
+#[derive(Debug)]
+struct Clockwork {
+    journaled: bool,
+}
+
+impl Node for Clockwork {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let row = Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(vec![context.now()])),
+                Column::new("value", ColumnValues::I64(vec![context.now().0])),
+            ],
+            Some("time"),
+        )
+        .map_err(|error| NodeError {
+            message: alloc::string::ToString::to_string(&error),
+        })?;
+        Ok(vec![vec![Change::Reset(row)]])
+    }
+
+    fn journaled(&self) -> bool {
+        self.journaled
+    }
+}
+
+fn describe() -> NodeDescription {
+    NodeDescription {
+        kind: "clockwork".into(),
+        settings: Vec::new(),
+    }
+}
+
+/// A graph holding a metered [`Clockwork`], woken and stepped at `times`, and the node's id.
+fn run_metered(meter: &Meter, times: &[i64]) -> (Graph, NodeId) {
+    let mut graph = Graph::new();
+    let node = Metered::new(Box::new(Clockwork { journaled: false }), meter.clone());
+    let id = graph.add_node(Box::new(node), describe());
+    for &time in times {
+        graph.wake(id);
+        graph.step(Timestamp(time)).unwrap();
+    }
+    (graph, id)
+}
+
+#[test]
+fn a_meter_records_the_latest_update_until_taken() {
+    let meter = Meter::new();
+    meter.set_clock(ticking(5));
+    run_metered(&meter, &[1, 2]);
+    assert_eq!(
+        meter.take(),
+        Some(Usage {
+            now: Timestamp(2),
+            fuel: None,
+            ticks: Some(5),
+        }),
+        "the second update, timed by two reads of the clock"
+    );
+    assert_eq!(meter.take(), None, "taking empties it");
+}
+
+#[test]
+fn a_meter_without_a_clock_records_no_time() {
+    let meter = Meter::new();
+    run_metered(&meter, &[3]);
+    assert_eq!(
+        meter.take(),
+        Some(Usage {
+            now: Timestamp(3),
+            fuel: None,
+            ticks: None,
+        }),
+        "the update is recorded, without ticks"
+    );
+}
+
+#[test]
+fn the_clock_changes_no_output() {
+    let timed = Meter::new();
+    timed.set_clock(ticking(7));
+    let (timed_graph, timed_node) = run_metered(&timed, &[1, 2, 3]);
+    let (untimed_graph, _) = run_metered(&Meter::new(), &[1, 2, 3]);
+    assert_eq!(
+        timed_graph.outputs_hash(),
+        untimed_graph.outputs_hash(),
+        "the wall time stays in the meter"
+    );
+    let value = timed_graph
+        .output(timed_node.output(0))
+        .unwrap()
+        .column("value");
+    assert_eq!(
+        value.map(|column| &column.values),
+        Some(&ColumnValues::I64(vec![3])),
+        "the wrapped node's output reaches the graph"
+    );
+}
+
+#[test]
+fn metered_shows_the_graph_the_node_it_wraps() {
+    for journaled in [false, true] {
+        let node = Metered::new(Box::new(Clockwork { journaled }), Meter::new());
+        assert_eq!(node.inputs(), [], "inputs");
+        assert_eq!(node.outputs(), [schema()], "outputs");
+        assert_eq!(node.journaled(), journaled, "journaled");
+    }
+}
+
+#[test]
+fn a_meter_says_whether_it_has_a_clock() {
+    let meter = Meter::new();
+    assert_eq!(
+        alloc::format!("{meter:?}"),
+        "Meter { clock: false, latest: None }",
+        "without a clock"
+    );
+    meter.set_clock(ticking(1));
+    assert_eq!(
+        alloc::format!("{meter:?}"),
+        "Meter { clock: true, latest: None }",
+        "with one"
+    );
+}

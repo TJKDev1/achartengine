@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{ArmState, NodeLink, Plugin, PluginError};
+use crate::{ArmState, NodeLink, Plugin, PluginError, Usage};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -616,4 +616,146 @@ fn a_networked_plugins_orders_input_is_live_and_gated() {
             "{declared:?}, networked {networked}: gated"
         );
     }
+}
+
+/// A clock that moves on by 4 ticks each time it's read.
+fn ticking_by_4() -> crate::Clock {
+    let time = core::cell::Cell::new(0_u64);
+    alloc::rc::Rc::new(move || {
+        let now = time.get();
+        time.set(now + 4);
+        now
+    })
+}
+
+#[test]
+fn an_update_records_its_fuel_and_time_in_the_links_meter() {
+    let cases = [
+        (
+            "changes",
+            Response::Changes {
+                outputs: vec![Vec::new()],
+                rng: Rng::new(1),
+            },
+        ),
+        ("an error", Response::Error("no close".into())),
+    ];
+    for (case, answer) in cases {
+        let link = NodeLink::default();
+        link.meter().set_clock(ticking_by_4());
+        let mut node = node_linked(&[ports(), answer], FUEL, link.clone()).unwrap();
+        assert_eq!(link.meter().take(), None, "{case}: Init isn't an update");
+        let reset = [Change::Reset(bars(&[1.0]))];
+        let mut rng = Rng::new(0);
+        let _changes = update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset);
+        assert_eq!(
+            link.meter().take(),
+            Some(Usage {
+                now: Timestamp(7),
+                fuel: Some(FUEL_PER_REQUEST),
+                ticks: Some(4),
+            }),
+            "{case}: the update's time, the fuel its request spent, and one tick of the clock"
+        );
+    }
+}
+
+/// A test plugin whose backend sets its fuel only `refuels` times, and reads its fuel gauge
+/// only if `reads_fuel`.
+#[derive(Debug)]
+struct FaultyFuel {
+    plugin: TestPlugin<RefuseHostCalls>,
+    refuels: u32,
+    reads_fuel: bool,
+}
+
+impl Plugin for FaultyFuel {
+    fn call(&mut self, name: &str, args: &[u64]) -> Result<Vec<u64>, PluginError> {
+        self.plugin.call(name, args)
+    }
+    fn read(&mut self, ptr: u32, buffer: &mut [u8]) -> Result<(), PluginError> {
+        self.plugin.read(ptr, buffer)
+    }
+    fn write(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), PluginError> {
+        self.plugin.write(ptr, bytes)
+    }
+    fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
+        let Some(left) = self.refuels.checked_sub(1) else {
+            return Err(PluginError::Trap("no more fuel".into()));
+        };
+        self.refuels = left;
+        self.plugin.set_fuel(fuel)
+    }
+    fn fuel(&self) -> Result<u64, PluginError> {
+        if self.reads_fuel {
+            self.plugin.fuel()
+        } else {
+            Err(PluginError::Trap("no fuel gauge".into()))
+        }
+    }
+}
+
+/// Builds a node on `plugin`, updates it once at time 9, and returns the update's result and
+/// the usage its link's meter recorded.
+fn update_faulty_fuel(plugin: FaultyFuel) -> (Result<(), NodeError>, Option<Usage>) {
+    let mut plugin = plugin;
+    let answer = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    plugin.plugin.responses = [ports(), answer]
+        .iter()
+        .map(|r| r.encode().unwrap())
+        .collect();
+    let link = NodeLink::default();
+    let mut node = PluginNode::new(plugin, Role::Compute, b"", FUEL, link.clone()).unwrap();
+    let dataset = bars(&[1.0]);
+    let reset = [Change::Reset(dataset.clone())];
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(9), &mut rng, true);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &reset,
+    }];
+    let updated = node.update(&mut context, &input).map(|_| ());
+    (updated, link.meter().take())
+}
+
+#[test]
+fn a_backend_that_cant_meter_fuel_records_none() {
+    let (updated, usage) = update_faulty_fuel(FaultyFuel {
+        plugin: TestPlugin::new(),
+        refuels: u32::MAX,
+        reads_fuel: false,
+    });
+    assert_eq!(updated, Ok(()));
+    assert_eq!(
+        usage,
+        Some(Usage {
+            now: Timestamp(9),
+            fuel: None,
+            ticks: None,
+        }),
+        "neither fuel nor, without a clock, time"
+    );
+}
+
+#[test]
+fn an_update_whose_fuel_couldnt_be_set_records_no_fuel() {
+    // Init refuels once. The gauge then still shows what Init left, which isn't this update's.
+    let (updated, usage) = update_faulty_fuel(FaultyFuel {
+        plugin: TestPlugin::new(),
+        refuels: 1,
+        reads_fuel: true,
+    });
+    assert!(updated.is_err(), "the update fails without fuel");
+    assert_eq!(
+        usage,
+        Some(Usage {
+            now: Timestamp(9),
+            fuel: None,
+            ticks: None,
+        }),
+        "the failed update is recorded, without the fuel Init spent"
+    );
 }

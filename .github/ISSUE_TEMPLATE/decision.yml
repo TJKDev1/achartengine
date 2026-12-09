@@ -1,0 +1,28 @@
+name: Decision
+description: A question about the design that needs an answer before work can go on
+labels: ["kind:decision"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What needs deciding, and what it blocks.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Each option with what it costs and what it rules out.
+    validations:
+      required: true
+  - type: textarea
+    id: decides
+    attributes:
+      label: What decides it
+      description: The requirement, measurement or spike that picks an option.
+  - type: input
+    id: changes
+    attributes:
+      label: DESIGN section or ADR it changes
+      placeholder: DESIGN §6.2, or a new ADR

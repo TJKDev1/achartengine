@@ -490,3 +490,48 @@ fn a_recomputed_node_compares_each_port_with_what_that_port_sent() {
         "port 1"
     );
 }
+
+#[test]
+fn a_recomputed_node_derives_its_outputs_with_its_computation() {
+    /// Passes its input through, and says so with `outputs_for`.
+    #[derive(Debug)]
+    struct PassThrough;
+    impl Recompute for PassThrough {
+        fn inputs(&self) -> Vec<Schema> {
+            vec![bars_schema()]
+        }
+        fn outputs(&self) -> Vec<Schema> {
+            vec![bars_schema()]
+        }
+        fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+            inputs.to_vec()
+        }
+        fn recompute(
+            &mut self,
+            _: &mut Context<'_>,
+            inputs: &[&Dataset],
+        ) -> Result<Vec<Dataset>, NodeError> {
+            Ok(inputs.iter().map(|&input| input.clone()).collect())
+        }
+    }
+    let mut with_volume = bars_schema();
+    with_volume
+        .columns
+        .push(ColumnSpec::new("volume", ColumnType::F64));
+    let node = Recomputed::new(PassThrough);
+    assert_eq!(
+        node.outputs_for(core::slice::from_ref(&with_volume)),
+        vec![with_volume.clone()],
+        "the adapter asks the computation"
+    );
+    let doubled = Doubled {
+        fail: Rc::new(Cell::new(false)),
+    };
+    let declared = doubled.outputs();
+    let node = Recomputed::new(doubled);
+    assert_eq!(
+        node.outputs_for(core::slice::from_ref(&with_volume)),
+        declared,
+        "a computation that doesn't derive keeps its declared outputs"
+    );
+}
