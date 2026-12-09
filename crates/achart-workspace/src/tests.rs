@@ -9,15 +9,15 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Graph, Input, Node,
-    NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
+    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing, Graph, Input,
+    Node, NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
 };
 use achart_view::{
     AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, Span, Viewport, ViewportError, YAxis,
     YRange,
 };
 
-use crate::{Drawing, FORMAT_VERSION, ReadError, SyntaxError, Workspace};
+use crate::{FORMAT_VERSION, ReadError, SyntaxError, Workspace};
 
 /// A source of one `close` per step, drawn from its random numbers.
 #[derive(Debug)]
@@ -142,16 +142,16 @@ fn saved_chart() -> (Graph, Workspace) {
         .unwrap();
     graph.remove(removed);
     graph.connect(noise.output(0), pass.input(0)).unwrap();
+    graph.add_drawing(Drawing {
+        tool: String::from("trendline"),
+        state: vec![0x92, 0x01, 0xff],
+    });
     let mut viewport = Viewport::new(Timestamp(-10), Timestamp(1_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(-1.5, 2.0));
     let workspace = Workspace {
         graph: graph.save(),
         viewport: Some(viewport),
         panes: Some(layout()),
-        drawings: vec![Drawing {
-            tool: String::from("trendline"),
-            state: vec![0x92, 0x01, 0xff],
-        }],
     };
     (graph, workspace)
 }
@@ -316,13 +316,13 @@ fn version_1_still_opens() {
                 NodeId::from_index(0).output(0),
                 NodeId::from_index(2).input(0),
             )],
+            drawings: vec![Drawing {
+                tool: String::from("trendline"),
+                state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
+            }],
         },
         viewport: Some(viewport),
         panes: Some(layout()),
-        drawings: vec![Drawing {
-            tool: String::from("trendline"),
-            state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
-        }],
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
@@ -435,6 +435,7 @@ fn writes_the_current_format() {
                     NodeId::from_index(1).input(0),
                 ),
             ],
+            drawings: Vec::new(),
         },
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: Some(
@@ -449,7 +450,6 @@ fn writes_the_current_format() {
             }])
             .unwrap(),
         ),
-        drawings: Vec::new(),
     };
     assert_eq!(workspace.to_json(), WRITTEN);
 }
@@ -475,10 +475,10 @@ fn settings_keep_their_types_and_bits() {
                 description: describe("x", &settings),
             }],
             connections: Vec::new(),
+            drawings: Vec::new(),
         },
         viewport: None,
         panes: None,
-        drawings: Vec::new(),
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(read, workspace, "the same bytes come back");
@@ -511,10 +511,10 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                     },
                 }],
                 connections: Vec::new(),
+                drawings: Vec::new(),
             },
             viewport: None,
             panes: None,
-            drawings: Vec::new(),
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");

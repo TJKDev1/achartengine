@@ -669,6 +669,7 @@ fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
                 )
             })
             .collect(),
+        drawings: Vec::new(),
     }
 }
 

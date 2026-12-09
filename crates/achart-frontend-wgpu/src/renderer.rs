@@ -323,7 +323,7 @@ fn plain_format(
     config: &mut wgpu::SurfaceConfiguration,
     available: &[wgpu::TextureFormat],
 ) -> wgpu::TextureFormat {
-    if let Some(plain) = available.iter().find(|format| !format.is_srgb()) {
+    if let Some(plain) = available.iter().find(|format| !format.has_srgb_suffix()) {
         config.format = *plain;
     }
     let view_format = config.format.remove_srgb_suffix();
@@ -349,6 +349,7 @@ fn create_atlas(device: &wgpu::Device, size: u32) -> wgpu::Texture {
         format: wgpu::TextureFormat::R8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 

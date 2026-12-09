@@ -1,9 +1,10 @@
 //! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
 //!
 //! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
-//! and description, and the connections. It holds no outputs, so a loaded graph starts over and
-//! its sources bring their data in again. The ids stay as they were, because each node's
-//! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
+//! and description, the connections and the drawings. It holds no outputs, so a loaded graph
+//! starts over and its sources bring their data in again. The node ids stay as they were,
+//! because each node's random numbers are seeded from its id (DESIGN §7), and the app refers to
+//! nodes by id.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -13,6 +14,7 @@ use core::fmt;
 use super::wiring::{self, Connection, Edge};
 use super::{ConnectError, Graph, NodeError, NodeId};
 use crate::description::{NodeDescription, NodeFactory};
+use crate::drawing::Drawing;
 use crate::journal::HostEdit;
 
 /// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
@@ -26,6 +28,9 @@ pub struct SavedGraph {
     pub nodes: Vec<SavedNode>,
     /// The connections, in the order to make them.
     pub connections: Vec<Connection>,
+    /// The drawings, in the order they are drawn. Their ids aren't saved: a load numbers them
+    /// again from 0 in this order, since nothing saved refers to a drawing by id (ADR 0038).
+    pub drawings: Vec<Drawing>,
 }
 
 /// A node of a [`SavedGraph`].
@@ -112,8 +117,8 @@ impl fmt::Display for LoadError {
 impl core::error::Error for LoadError {}
 
 impl Graph {
-    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, and its
-    /// connections with their kinds of edge, by input port.
+    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
+    /// connections with their kinds of edge, by input port, and its drawings, in drawing order.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -141,6 +146,7 @@ impl Graph {
             seed: self.journal.seed,
             nodes,
             connections,
+            drawings: self.drawings.values().cloned().collect(),
         }
     }
 
@@ -155,6 +161,10 @@ impl Graph {
     /// loaded graph has nothing for [`take_dropped`](Self::take_dropped).
     /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
+    ///
+    /// The drawings are added in their saved order and numbered from 0. The graph keeps a
+    /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
+    /// saved again with the graph.
     ///
     /// The graph starts with an empty [undo history](Self::undo), and its journal's first step
     /// holds the edits that built it, so a replay from an empty graph with the same seed
@@ -175,6 +185,9 @@ impl Graph {
             .filter_map(|node| graph.load_node(node, factory))
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
+        for drawing in &saved.drawings {
+            graph.add_drawing(drawing.clone());
+        }
         graph.history.end_replay();
         Ok(Loaded {
             graph,

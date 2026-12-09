@@ -86,6 +86,7 @@ mod change;
 mod column;
 mod dataset;
 mod description;
+mod drawing;
 mod graph;
 mod hash;
 mod journal;
@@ -99,6 +100,7 @@ pub use change::{Change, first_changed_row};
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
+pub use drawing::{Drawing, DrawingId};
 pub use graph::{
     ConnectError, Connection, Context, Edge, Graph, Input, InputPort, LoadError, Loaded,
     MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError,

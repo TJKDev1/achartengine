@@ -25,12 +25,13 @@ mod session;
 mod viewport;
 mod zone;
 
+pub use achart_core::DrawingId;
 pub use crosshair::{Crosshair, Snap};
 pub use detail::{Extremes, PixelColumns, pixel_columns};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
-pub use hit::{DrawingId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
+pub use hit::{Hit, HitShape, SeriesId, Shape, Target, hit_test};
 pub use panes::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,

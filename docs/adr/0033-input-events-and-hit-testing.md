@@ -52,7 +52,8 @@ features the app picks, as the `candles` example does.
 `Target`), a point and a tolerance in pixels, and returns the target hit. Handles win over
 drawings and drawings over series rows, whatever their distances, because a trendline's line
 runs through its handles; among one kind the nearest wins, and on a tie the later shape, which is
-drawn on top. `SeriesId` and `DrawingId` are ids the app gives, like `PaneId`.
+drawn on top. The app gives `SeriesId`s, as it does `PaneId`s. The graph gives `DrawingId`s
+([ADR 0038](0038-drawings-and-tools.md)); this ADR first had the app give them.
 
 How a `tool` plugin receives events and returns its shapes is left to the ABI work for T6 (#17).
 It will encode `Input` and `HitShape` as they are, so this ADR changes no ABI today.

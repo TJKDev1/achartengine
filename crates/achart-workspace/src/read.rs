@@ -10,13 +10,13 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, Edge, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph, SavedNode,
-    Timestamp,
+    Connection, Drawing, Edge, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph,
+    SavedNode, Timestamp,
 };
 use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
-use crate::{Drawing, ReadError, Workspace};
+use crate::{ReadError, Workspace};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -40,6 +40,7 @@ fn read(
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: root.items("nodes", node)?,
         connections: root.items("connections", connection)?,
+        drawings: root.items("drawings", drawing)?,
     };
     let viewport = match root.get("viewport") {
         None | Some(Json::Null) => None,
@@ -53,7 +54,6 @@ fn read(
         graph,
         viewport,
         panes,
-        drawings: root.items("drawings", drawing)?,
     })
 }
 

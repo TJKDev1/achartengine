@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
-use achart_core::{Connection, Edge, NodeId, SavedNode};
+use achart_core::{Connection, Drawing, Edge, NodeId, SavedNode};
 use achart_view::{AxisSide, Pane, PaneLayout, Span, Viewport, YAxis, YRange};
 
 use crate::json::Json;
-use crate::{Drawing, FORMAT_VERSION, Workspace};
+use crate::{FORMAT_VERSION, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
@@ -29,7 +29,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
         ("panes", workspace.panes.as_ref().map_or(Json::Null, panes)),
         (
             "drawings",
-            Json::Array(workspace.drawings.iter().map(drawing).collect()),
+            Json::Array(graph.drawings.iter().map(drawing).collect()),
         ),
     ])
 }
