@@ -78,10 +78,9 @@ the dataset.
 The gate tells new rows by the last time it saw. A row an append adds at that time is a second
 order on the same bar, and is new. An update or a revise passes none of its rows, whatever
 their times, since the graph sends history on as a revise (ADR 0037). The time only moves
-forward, even across a reset whose history ends
-earlier, so an order dated before the latest one the gate saw never passes. In live trading
-each new decision comes after the last, and dropping a backdated order is safer than sending
-one twice.
+forward, even across a reset whose history ends earlier, so an order dated before the latest
+one the gate saw never passes. In live trading each new decision comes after the last, and
+dropping a backdated order is safer than sending one twice.
 
 The broker's copy of the input holds the orders that passed since its last reset. A reset
 reaches the broker as an empty reset, and its rows never pass, since they're the strategy's

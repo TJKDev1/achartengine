@@ -35,7 +35,7 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, from_history, input_datasets, plan, resets};
+use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
 use wiring::{Built, Ports, Signature};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
@@ -57,8 +57,10 @@ pub trait Node: fmt::Debug {
     /// schema. The node returns one list of changes per output port, oldest first. An empty
     /// list means the port didn't change, and its consumers aren't woken. Neither are they for
     /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
-    /// drops them. An append means new rows at the live end, so when an input got a reset or a
-    /// revise, the graph passes each append on as a revise at the end of the output, since its
+    /// drops them.
+    ///
+    /// An append means new rows at the live end. After an input's reset or revise the graph
+    /// passes each append the node returns on as a revise at the end of the output, since its
     /// rows may come from older data (ADR 0037).
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
@@ -1008,7 +1010,7 @@ impl Graph {
         };
         inbox.woken = false;
         inbox.needs_reset = false;
-        let from_history = from_history(&sent);
+        let from_history = holds_history(&sent);
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
@@ -1043,9 +1045,7 @@ impl Graph {
     /// `starting_over` says whether the node got resets, and so must answer with them.
     ///
     /// `from_history` says whether an input got a reset or a revise. Each append the node
-    /// returns then goes on as a revise at the end of the output, since its rows may come from
-    /// older data, and the sinks and the order gate take only an append's rows as new
-    /// (ADR 0037).
+    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
     ///
     /// The answer to resets is checked on every port before any is published, so a node that
     /// gets it wrong leaves all its outputs as they were.
@@ -1079,7 +1079,7 @@ impl Graph {
             let output = id.output(port);
             for change in changes {
                 let change = if from_history {
-                    self.as_revise(output, change)
+                    self.append_as_revise(output, change)
                 } else {
                     change.clone()
                 };
@@ -1120,9 +1120,10 @@ impl Graph {
         Ok(())
     }
 
-    /// `change` with an append made a revise of no rows at the end of `output`, which applies
-    /// the same. Any other change, or an append to an output with no dataset, is left as it is.
-    fn as_revise(&self, output: OutputPort, change: &Change) -> Change {
+    /// `change`, with an append turned into a revise of no rows at the end of `output`, which
+    /// applies the same. Any other change comes back unchanged, as does an append to an output
+    /// with no dataset, which publishing refuses.
+    fn append_as_revise(&self, output: OutputPort, change: &Change) -> Change {
         let current = self
             .outputs
             .get(output.node.0)

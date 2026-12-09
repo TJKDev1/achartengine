@@ -3,20 +3,23 @@
 //! would arrive live, ends where a run on every bar at once does, goes back to what an earlier
 //! time had when the clock moves back, and a replay of the journal repeats it all.
 
+use crate::schemas::orders_schema;
 use crate::test_support::{describe, times};
 use crate::{BacktestBroker, MaCross};
 use achart_core::{
-    ColumnSpec, ColumnType, Dataset, Graph, Node, NodeDescription, NodeError, NodeId, Recomputed,
-    Timestamp,
+    Change, ColumnSpec, ColumnType, Context, Dataset, Graph, Input, Node, NodeDescription,
+    NodeError, NodeId, Recomputed, Schema, Timestamp,
 };
 use achart_indicators::{Ema, Sma};
 use achart_sources::CsvBars;
 use achart_transforms::{BarReplay, Resample, VolumeProfile};
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::fmt::Write;
 
 /// How many 1-minute bars the CSV holds: five hours, from midnight.
@@ -287,6 +290,57 @@ fn only_the_source_is_journaled() {
 }
 
 /// Guards the bars the other tests rely on.
+/// Keeps every change it gets on its orders input, where a live broker would be.
+#[derive(Debug)]
+struct OrdersProbe(Rc<RefCell<Vec<Change>>>);
+
+impl Node for OrdersProbe {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders_schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        for input in inputs {
+            self.0.borrow_mut().extend_from_slice(input.changes);
+        }
+        Ok(Vec::new())
+    }
+}
+
+/// The bars a replay reaches are history, so the strategy's orders on them never arrive as an
+/// append, which a live broker's gate would pass and the alert sink would fire for (ADR 0037).
+#[test]
+fn a_replays_orders_never_arrive_as_an_append() {
+    let mut replay = Replay::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let probe = replay
+        .graph
+        .add_node(Box::new(OrdersProbe(Rc::clone(&seen))), describe("probe"));
+    replay
+        .graph
+        .connect(replay.nodes.ma_cross.output(0), probe.input(0))
+        .unwrap();
+    for n in 0..BARS {
+        replay.seek(bar_time(n));
+    }
+    assert!(
+        replay.output(replay.nodes.ma_cross).row_count() > 1,
+        "the strategy traded"
+    );
+    let appends = seen
+        .borrow()
+        .iter()
+        .filter(|change| matches!(change, Change::Append(_)))
+        .count();
+    assert_eq!(appends, 0, "no order arrived as an append");
+}
+
 #[test]
 fn the_csv_parses_to_every_bar() {
     let bars = CsvBars::parse(&csv()).unwrap();

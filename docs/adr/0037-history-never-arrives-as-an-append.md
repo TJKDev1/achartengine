@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-09
 - Issue: #192
-- Amends: [ADR 0031](0031-order-ports-and-arming.md)
+- Amends: [ADR 0031](0031-order-ports-and-arming.md), [ADR 0028](0028-bar-replay-is-a-node.md)
 
 ## Context
 
@@ -19,6 +19,10 @@ the new output, and an empty output is a prefix of anything. `Ema`, `Resample`, 
 empty output is row 0. A plugin can do the same. So a strategy that has made no orders yet,
 fed by a source that loads older bars, appends the orders it would have made on them. The
 alert sink fires for each, and an armed gate, with no time seen, passes them all to the broker.
+
+Bar replay is history by design, but `BarReplay` appends the bars as the clock reaches them, so
+a strategy behind it appends its orders too, and the same alert sink and armed gate take them
+as live.
 
 The gate had a second hole: it passes a revise's rows after the last time it saw, and with no
 time seen that is every row. Even with no flattening, a strategy's first orders arriving as a
@@ -63,6 +67,10 @@ results, so it publishes the same changes; the journal keeps what the node retur
 have no inputs, so a source's append stays an append: a source sends older rows as a revise
 itself.
 
+**Bar replay.** `BarReplay` sends the rows the clock reaches as a revise of rows `n..n` at the
+end of its output, never as an append. Its input doesn't change when the clock moves, so the
+graph's rule can't see that those rows are history.
+
 **The gate.** Only an append's rows can pass, those at or after the last time the gate saw. A
 reset, an update or a revise marks its rows as seen and passes none. The gate keeps its other
 rules: a row passes once, only while armed, and the time only moves forward.
@@ -71,18 +79,30 @@ rules: a row passes once, only while armed, and the time only moves forward.
 
 ## Consequences
 
-History can't reach a live broker or fire an alert through any chain of nodes. Each test fails
-without the fix: a graph test that a `Recomputed` node's append after a revise or a reset
-reaches the next node as a revise, an alert test that older rows reaching an empty input fire
-nothing while a later row does, and a gate test, through a graph, that an armed broker gets
-none of a strategy's history when it had made no orders, and then gets the next live order.
+History that arrives as a reset or a revise can't reach a live broker or fire an alert through
+any chain of nodes, and neither can a bar replay. Tests through a graph show each: a
+`Recomputed` node, an alert sink, an armed live broker behind a strategy that had made no
+orders, and the T12 replay, whose strategy's orders never arrive as an append. Each fails
+without its part of the fix.
+
+The rule holds only for history the graph can see. A node that keeps older rows back and later
+sends them as an append, from an update with no reset or revise on its inputs, gets past it, as
+`BarReplay` did by its clock. No native node does so now. A plugin could, but a plugin with
+`orders: live` is trusted with the orders it makes anyway (ADR 0031).
 
 The rule is conservative. A step in which a node gets older rows on one input and new ones on
 another, or a revise and an append together, sends all its new rows as a revise: they fire no
 alert and pass no gate. So does a step in which a strategy changes the order on a forming bar
-and adds one on a new bar, since `Recomputed` sends both as one revise. Missing an alert or an
-order is safer than sending a historical one to a live exchange, and a live source sends a
-forming bar as updates of the last row, so these steps are rare.
+and adds one on a new bar, since `Recomputed` sends both as one revise. These cost one step.
 
-A revise at the end can't be told from an append by its result, so nodes that recompute from
-the first changed row, as the indicators do, don't do more work for it.
+A node that revises older rows on every live step mutes everything after it for as long as it
+does. `Align::new` is one: while input 1's last bar is forming, each update of it revises every
+output row that took it, so a strategy fed by it never sends a live order and an alert sink
+behind it never fires. `Align::completed` takes only finished bars and sends appends. A
+repainting indicator in `Recomputed` does the same. The graph can't tell such a revise from one
+that carries history: a live update can rewrite rows that came from a load of older bars, and
+a strategy with no orders yet would then append orders dated in that history. Missing an alert
+or an order is safer than sending a historical one to a live exchange.
+
+Indicators recompute from the first changed row, so a revise at the end costs them no more
+than an append.

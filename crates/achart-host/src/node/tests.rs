@@ -757,7 +757,7 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
 /// A clock that moves on by 4 ticks each time it's read.
 fn ticking_by_4() -> crate::Clock {
     let time = core::cell::Cell::new(0_u64);
-    alloc::rc::Rc::new(move || {
+    Rc::new(move || {
         let now = time.get();
         time.set(now + 4);
         now

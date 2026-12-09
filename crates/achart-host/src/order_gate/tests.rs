@@ -142,8 +142,8 @@ fn each_order_passes_once() {
 fn history_from_a_strategy_with_no_orders_never_passes() {
     let arming = gated(true);
     let mut gate = started(&[], &arming);
-    // What older rows from a source become at a strategy that had made no orders: the graph
-    // passes them on as a revise (ADR 0037).
+    // Orders on older rows from a source reach the gate as a revise, even from a strategy that
+    // had made none (ADR 0037).
     let older = Change::Revise {
         rows: 0..0,
         with: orders(&[1, 2]),

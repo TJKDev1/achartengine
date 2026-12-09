@@ -130,7 +130,7 @@ pub(super) fn input_datasets<'a>(
 
 /// Whether `sent`, a node's changes on each input, holds a reset or a revise, so the rows the
 /// node returns may come from older data ([`Graph::publish`](super::Graph::publish)).
-pub(super) fn from_history(sent: &[Vec<Change>]) -> bool {
+pub(super) fn holds_history(sent: &[Vec<Change>]) -> bool {
     sent.iter().flatten().any(|change| match change {
         Change::Reset(_) | Change::Revise { .. } => true,
         Change::Append(_) | Change::UpdateLast(_) => false,
