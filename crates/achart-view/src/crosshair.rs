@@ -113,7 +113,8 @@ impl Crosshair {
     /// [`missing`](Locale::missing) text, and so do timestamp, string and bool columns, which
     /// have no number: `["—", "101.50"]` for the columns `["t", "close"]`.
     ///
-    /// For the crosshair's time, call [`Locale::time`] with the display zone.
+    /// For the crosshair's time, call [`Locale::unambiguous_time`] with the display zone, so a
+    /// time that clocks show twice carries its UTC offset.
     #[must_use]
     pub fn labels(&self, dataset: &Dataset, columns: &[&str], locale: &Locale) -> Vec<String> {
         labels_of(dataset, columns, &self.values(dataset, columns), locale)
