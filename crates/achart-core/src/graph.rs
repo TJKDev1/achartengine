@@ -1325,13 +1325,12 @@ impl Graph {
             let output = id.output(port);
             for change in changes {
                 own_history |= appends_history(change, history_end);
-                let history = self
+                own_history = self
                     .publish_change(output, change, from_history, own_history)
                     .map_err(|error| Failure {
                         error,
                         published_some,
                     })?;
-                own_history = history.own;
                 published_some |= !change.changes_nothing();
             }
         }
@@ -1344,20 +1343,20 @@ impl Graph {
     /// A change that alters nothing, such as an append of no rows, is still checked but not
     /// queued, so it doesn't wake the consumers (#74).
     ///
-    /// Returns whether the change carries history ([`Carries`]). It carries history of its own
-    /// if `own_history` is set, because an earlier change of the node's did, or if it doesn't
-    /// keep the output's live rows ([`keeps_live_rows`]). It carries history over a forward
-    /// edge if it carries its own or `from_history` is set, because the node's inputs did. If it
-    /// carries history, an append goes on as a revise of no rows at the end, the consumers send
-    /// their appends on as revises, and the output has no live rows until its next append (ADR
-    /// 0044). A change that alters nothing carries no history of its own.
+    /// Returns whether the change carries history of its own ([`Carries`]). It does if
+    /// `own_history` is set, because an earlier change of the node's did, or if it doesn't keep
+    /// the output's live rows ([`keeps_live_rows`]), unless it alters nothing. It carries
+    /// history over a forward edge if it carries its own or `from_history` is set, because the
+    /// node's inputs did. If it carries history there, an append goes on as a revise of no rows
+    /// at the end, the consumers send their appends on as revises, and the output has no live
+    /// rows until its next append (ADR 0044).
     fn publish_change(
         &mut self,
         output: OutputPort,
         returned: &Change,
         from_history: bool,
         own_history: bool,
-    ) -> Result<Carries, RunError> {
+    ) -> Result<bool, RunError> {
         let change = if from_history || own_history {
             &self.append_as_revise(output, returned)
         } else {
@@ -1383,10 +1382,7 @@ impl Graph {
             .and_then(|dataset| key_at(dataset, first_live));
         self.apply_to_output(output, change)?;
         if change.changes_nothing() {
-            return Ok(Carries {
-                own: own_history,
-                forward: from_history || own_history,
-            });
+            return Ok(own_history);
         }
         // `returned`, not `change`: an append sent on as a revise keeps the live rows, as the
         // append would. Its history is the inputs', which `from_history` holds.
@@ -1402,7 +1398,7 @@ impl Graph {
             self.drop_live_rows(output);
         }
         self.queue_for_consumers(output, change, history);
-        Ok(history)
+        Ok(own)
     }
 
     /// The key of the last row that came as history on node `id`'s inputs, the latest across

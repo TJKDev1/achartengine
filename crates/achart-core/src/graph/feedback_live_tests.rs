@@ -138,6 +138,8 @@ struct Answers {
     fills: bool,
     /// The step at which it rewrites its first fill, as a broker that corrects a report does.
     rewrite_at: Option<i64>,
+    /// The step at which it rewrites its last fill, keeping its date.
+    rewrite_last_at: Option<i64>,
 }
 
 /// A live broker. Its gate passes to `passed` the times of an append's rows dated at or after the
@@ -185,6 +187,15 @@ impl Broker {
             return vec![Change::Revise {
                 rows: 0..1,
                 with: bar(first, 2.0),
+            }];
+        }
+        if self.answers.rewrite_last_at == Some(now)
+            && let Some(&last) = self.fill_times.last()
+        {
+            let row = self.fill_times.len() - 1;
+            return vec![Change::Revise {
+                rows: row..row + 1,
+                with: bar(last, 2.0),
             }];
         }
         let later = self.fill_times.last().is_none_or(|&last| now > last);
@@ -327,6 +338,22 @@ fn a_fill_rewritten_for_an_old_order_holds_back_the_next_order() {
     );
     rewritten.step(1..=6);
     // The broker rewrites its fill at 2 in step 4, which the strategy sees in step 5.
+    assert_eq!(rewritten.passed(), [3, 4, 6]);
+}
+
+#[test]
+fn a_live_fill_rewritten_holds_back_the_next_order() {
+    let mut rewritten = Loop::new(
+        "on-bars",
+        Answers {
+            rewrite_last_at: Some(4),
+            ..filling()
+        },
+    );
+    rewritten.step(1..=6);
+    // The fill at 3 arrived live, so rewriting it keeps the live rows and carries no history
+    // of the broker's own (ADR 0044). Over a feedback edge it still counts, since it does more
+    // than add rows at the end (ADR 0042).
     assert_eq!(rewritten.passed(), [3, 4, 6]);
 }
 
