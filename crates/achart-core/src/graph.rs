@@ -751,15 +751,16 @@ impl Graph {
 
     /// Drops the changes input `port` holds for the next step, once nothing feeds it over the
     /// edge that brought them.
+    ///
+    /// Its flag in [`Inbox::next_step_history`] can stay: the port is unconnected, so the node
+    /// waits and drops it, or it's connected again and the node starts over.
     fn drop_next_step(&mut self, port: InputPort) {
-        let Some(inbox) = self.inboxes.get_mut(port.node.0) else {
-            return;
-        };
-        if let Some(changes) = inbox.next_step.get_mut(port.port) {
+        if let Some(changes) = self
+            .inboxes
+            .get_mut(port.node.0)
+            .and_then(|inbox| inbox.next_step.get_mut(port.port))
+        {
             changes.clear();
-        }
-        if let Some(history) = inbox.next_step_history.get_mut(port.port) {
-            *history = false;
         }
     }
 
@@ -1705,3 +1706,6 @@ mod derive_tests;
 
 #[cfg(test)]
 mod live_tests;
+
+#[cfg(test)]
+mod feedback_live_tests;

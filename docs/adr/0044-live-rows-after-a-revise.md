@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-09
 - Issue: #199
-- Amends: [ADR 0037](0037-history-never-arrives-as-an-append.md)
+- Amends: [ADR 0037](0037-history-never-arrives-as-an-append.md), [ADR 0042](0042-feedback-edges.md)
 
 ## Context
 
@@ -83,6 +83,22 @@ appends when a session starts after a market was closed.
 Keys of another type than the input's, or no key, have nothing to compare, and the check doesn't
 apply.
 
+**Over a feedback edge.** A change fed back carries history if it carries history of its node's
+own making: a reset, a revise that doesn't keep the live rows, an append dated in its inputs'
+history, or any change after one of those in the same update. So does any change that does more
+than add rows at the end or update the last row, as [ADR 0042](0042-feedback-edges.md) had it,
+including a rewrite of live rows. History the node only took from its inputs doesn't count.
+Otherwise it would go round the loop: a strategy whose order carries history makes its broker's
+fill for it carry history, which makes the strategy's next order carry it, and no live order
+would pass again. Such a change only adds rows at the end or updates the last row, and both are
+of the node's making from what it got.
+
+This is ADR 0042's rule in terms of live rows, with one case more held back. A broker with no
+fills that loads an older one sends a revise at row 0 of an empty output, which adds rows only
+at the end, so ADR 0042 let it through and the strategy's next order passed. It keeps no live
+rows, so it now carries history. The bound of the append check takes in inputs fed back like
+any other, so a strategy can't date an order in its fills' history either.
+
 The gate and the alert sink don't change: only an append's rows can pass or fire.
 
 ## Consequences
@@ -112,9 +128,19 @@ indicator does. The strategy then appends an order dated before the latest bar, 
 passes it if it's at or after the last time the gate saw. Its inputs changed only at live rows,
 so the order follows from live data, as a decision made on the latest bar does.
 
+`achart-core`'s `graph/feedback_live_tests.rs` runs a strategy and a gated broker in a loop and
+brings history in each way: a fill rewritten for an old order, older fills loaded with
+`Graph::load_older` into fills the broker has and into none, a restart of the broker, a strategy
+that dates its orders by its fills, a workspace loaded with the loop in it, an undo that puts the
+feedback edge back, and a replay of the journal. Each holds back the orders that history reached
+and passes the live ones after them.
+
 The rule still trusts nodes as ADR 0037 does. A node that keeps rows back and releases them as
 an append, that rewrites live rows with values worked out from history without any history in
-its inputs, or that appends on one port before it returns history on a later one, gets past it. No native node does either. A plugin with `orders: live` is
+its inputs, or that appends on one port before it returns history on a later one, gets past it. Over a
+feedback edge, so does a node that adds rows worked out from its inputs' history at the end of
+an output keyed by something other than time, since nothing dates them; ADR 0042 let those
+through too. No native node does either. A plugin with `orders: live` is
 trusted with its orders anyway (ADR 0031).
 
 Each output port costs the graph one more `usize`, and each change a comparison of two keys.
