@@ -1,4 +1,4 @@
-//! A compute plugin: a node behind the ABI's Init and Update messages.
+//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages.
 
 use core::fmt;
 
@@ -68,6 +68,10 @@ impl ComputePlugin {
                 // Before the node updates, so its tokens can take the results that just came.
                 crate::host::results::arrive(results)?;
                 self.update(now, starting_over, rng, &inputs)
+            }
+            Request::OutputsFor { inputs } => {
+                let node = self.node.as_ref().ok_or("OutputsFor came before Init")?;
+                Ok(Response::Outputs(node.outputs_for(&inputs)))
             }
         }
     }

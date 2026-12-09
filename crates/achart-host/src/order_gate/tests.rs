@@ -214,3 +214,21 @@ fn an_order_dated_before_the_latest_seen_never_passes() {
         "a later order passes"
     );
 }
+
+#[test]
+fn older_orders_added_before_the_first_never_pass() {
+    let arming = gated(true);
+    let mut gate = started(&[5, 6], &arming);
+    let older = Change::Revise {
+        rows: 0..0,
+        with: orders(&[1, 2]),
+    };
+    let passed = gate.pass(&[older], &arming).unwrap();
+    assert_eq!(passed, [], "history loaded for the chart isn't new");
+    let passed = gate.pass(&[Change::Append(orders(&[7]))], &arming).unwrap();
+    assert_eq!(
+        passed,
+        [Change::Append(orders(&[7]))],
+        "a new order still passes"
+    );
+}

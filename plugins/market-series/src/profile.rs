@@ -1,7 +1,8 @@
 //! The volume profile series: one horizontal bar per row of prices, as long as its volume.
 
 use achart_core::Dataset;
-use achart_draw::{Color, Command, Rect};
+use achart_draw::theme::ColorToken;
+use achart_draw::{Command, Paint, Rect};
 use achart_view::LinearScale;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -14,21 +15,17 @@ use achart_series::{SeriesError, ValueScale};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProfileStyle {
     /// The colour of the bars.
-    pub color: Color,
+    pub color: Paint,
     /// How much of its row a bar fills, from 0 to 1, leaving the rest as a gap between bars.
     pub row_fraction: f32,
 }
 
 impl Default for ProfileStyle {
-    /// Grey-blue bars, half transparent so candles show through, that fill 80% of their rows.
+    /// Bars in the theme's [`ColorToken::NeutralFill`], see-through so candles show through,
+    /// that fill 80% of their rows.
     fn default() -> Self {
         Self {
-            color: Color {
-                r: 120,
-                g: 144,
-                b: 156,
-                a: 128,
-            },
+            color: ColorToken::NeutralFill.into(),
             row_fraction: 0.8,
         }
     }
@@ -117,7 +114,7 @@ mod tests {
     use super::{ProfileStyle, volume_profile};
     use crate::test_support::price_scale;
     use achart_core::{Column, ColumnValues, Dataset};
-    use achart_draw::{Color, Command, Rect};
+    use achart_draw::{Color, Command, Paint, Rect};
     use achart_series::SeriesError;
     use achart_view::{LinearScale, LogScale, Span};
     use alloc::string::String;
@@ -125,7 +122,7 @@ mod tests {
     use alloc::vec::Vec;
 
     const STYLE: ProfileStyle = ProfileStyle {
-        color: Color::rgb(0, 0, 255),
+        color: Paint::Color(Color::rgb(0, 0, 255)),
         row_fraction: 0.5,
     };
 

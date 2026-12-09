@@ -32,7 +32,7 @@ jobs:
       # cargo-fuzz needs nightly for its sanitizer flags; rust-toolchain.toml pins stable. Pinned
       # so a new nightly can't break the run; update it with the one in scripts/public-api.sh.
       - run: rustup toolchain install nightly-2026-11-25 --profile minimal
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           tool: cargo-fuzz
       - name: cargo fuzz run

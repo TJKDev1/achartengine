@@ -72,20 +72,20 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             },
         ],
     };
+    let outputs_for = Request::OutputsFor {
+        inputs: vec![every_type()?.schema(), orders_schema()],
+    };
     Ok(vec![
         ("init", init.encode()?),
         ("update", update.encode()?),
         ("revise", revise.encode()?),
+        ("outputs_for", outputs_for.encode()?),
     ])
 }
 
 fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
     let ports = Response::Ports {
-        inputs: vec![Schema {
-            columns: vec![ColumnSpec::new("close", ColumnType::F64)],
-            key: Some(ColumnType::Timestamp),
-            tags: vec!["orders".into(), "orders-live".into()],
-        }],
+        inputs: vec![orders_schema()],
         outputs: vec![every_type()?.schema()],
     };
     let changes = Response::Changes {
@@ -99,11 +99,22 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         rng: Rng::new(5),
     };
     let error = Response::Error("the period must be positive".into());
+    let outputs = Response::Outputs(vec![every_type()?.schema(), orders_schema()]);
     Ok(vec![
         ("ports", ports.encode()?),
         ("changes", changes.encode()?),
         ("error", error.encode()?),
+        ("outputs", outputs.encode()?),
     ])
+}
+
+/// A schema keyed by time, with both order tags.
+fn orders_schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+        key: Some(ColumnType::Timestamp),
+        tags: vec!["orders".into(), "orders-live".into()],
+    }
 }
 
 fn settings() -> Result<Seeds, Box<dyn std::error::Error>> {

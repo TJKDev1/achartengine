@@ -5,8 +5,9 @@
 //! makes the inverse edits like any other, which records their own inverses, and those become
 //! the redo step. A new edit clears what could be redone.
 //!
-//! The history holds every edit except [`wake`](Graph::wake), which has nothing to take back,
-//! and the empty ids a [load](Graph::load) reserves. Each of them can be taken back, since every
+//! The history holds every edit except [`wake`](Graph::wake) and
+//! [`load_older`](Graph::load_older), which have nothing to take back, and the empty ids a
+//! [load](Graph::load) reserves. Each of them can be taken back, since every
 //! node has a description to build it again from. The history keeps the latest 1000 steps
 //! unless the host sets another [limit](Graph::set_undo_limit).
 //!

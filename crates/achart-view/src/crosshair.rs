@@ -22,6 +22,10 @@ pub struct Crosshair {
     /// the cursor with [`Snap::Free`].
     pub time: Timestamp,
     /// The visible row nearest to the cursor, or `None` if no row is visible.
+    ///
+    /// It counts rows in the dataset the crosshair was made for. A change to the dataset can
+    /// move the rows, as older rows added at the start do (`Graph::load_older`), so build the
+    /// crosshair again after such a change. [`at_time`](Self::at_time) keeps it at the same time.
     pub row: Option<usize>,
     /// The key of [`row`](Self::row), which [`values_as_of`](Self::values_as_of) reads other
     /// datasets at. It differs from [`time`](Self::time) only with [`Snap::Free`]. It is `Some`

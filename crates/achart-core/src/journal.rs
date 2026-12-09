@@ -94,6 +94,14 @@ pub enum HostEdit {
         /// The node woken.
         node: NodeId,
     },
+    /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
+    /// `from` up to its first row.
+    LoadOlder {
+        /// The source asked.
+        node: NodeId,
+        /// The earliest time wanted.
+        from: Timestamp,
+    },
     /// [`Graph::load`](crate::Graph::load) left id `node` empty: its node was removed before
     /// the graph was saved, the factory couldn't build it, or the loaded undo history puts it
     /// back.
@@ -127,8 +135,9 @@ pub enum HostEdit {
 
 impl HostEdit {
     /// Whether an undo or a redo can make this edit: whether it is one of the edits that take
-    /// another back. An undo never adds a node or reserves an id, a wake has nothing to take
-    /// back, and the marks of the undo history are no edits of the graph.
+    /// another back. An undo never adds a node or reserves an id, a wake and a request for
+    /// older rows have nothing to take back, and the marks of the undo history are no edits of
+    /// the graph.
     pub(crate) fn is_undoable(&self) -> bool {
         match self {
             Self::Replace { .. }
@@ -139,6 +148,7 @@ impl HostEdit {
             | Self::Disconnect { .. } => true,
             Self::Add { .. }
             | Self::Wake { .. }
+            | Self::LoadOlder { .. }
             | Self::Reserve { .. }
             | Self::BeginGroup
             | Self::EndGroup
@@ -166,6 +176,9 @@ impl fmt::Display for HostEdit {
             Self::Connect { from, to } => write!(f, "feed {from} into {to}"),
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
+            Self::LoadOlder { node, from } => {
+                write!(f, "ask {node} for rows from time {}", from.0)
+            }
             Self::Reserve { node } => write!(f, "leave {node} empty"),
             Self::BeginGroup => write!(f, "start a group of edits"),
             Self::EndGroup => write!(f, "end a group of edits"),

@@ -235,6 +235,9 @@ pub achart_core::HostEdit::Connect::to: achart_core::InputPort
 pub achart_core::HostEdit::Disconnect
 pub achart_core::HostEdit::Disconnect::input: achart_core::InputPort
 pub achart_core::HostEdit::EndGroup
+pub achart_core::HostEdit::LoadOlder
+pub achart_core::HostEdit::LoadOlder::from: achart_core::Timestamp
+pub achart_core::HostEdit::LoadOlder::node: achart_core::NodeId
 pub achart_core::HostEdit::Redo
 pub achart_core::HostEdit::Redo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Remove
@@ -682,6 +685,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Connection
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Connection
 pub struct achart_core::Context<'a>
 impl achart_core::Context<'_>
+pub fn achart_core::Context<'_>::load_older(&self) -> core::option::Option<achart_core::Timestamp>
 pub fn achart_core::Context<'_>::now(&self) -> achart_core::Timestamp
 pub fn achart_core::Context<'_>::read_licence(&self) -> core::option::Option<achart_core::Licence>
 pub fn achart_core::Context<'_>::rng(&mut self) -> &mut achart_core::Rng
@@ -738,6 +742,7 @@ pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::itera
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
 pub fn achart_core::Graph::licence(&self, achart_core::OutputPort) -> core::option::Option<achart_core::Licence>
+pub fn achart_core::Graph::load_older(&mut self, achart_core::NodeId, achart_core::Timestamp) -> bool
 pub fn achart_core::Graph::new() -> Self
 pub fn achart_core::Graph::order(&self) -> alloc::vec::Vec<achart_core::NodeId>
 pub fn achart_core::Graph::output(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Dataset>
