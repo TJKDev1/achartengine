@@ -439,3 +439,20 @@ fn edits_say_what_they_do() {
         assert_eq!(found, expected);
     }
 }
+
+#[test]
+fn descriptions_list_the_nodes_in_the_graph() {
+    let (mut graph, walk, jitter) = walk_into_jitter();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let second = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.remove(jitter);
+    let listed: Vec<(NodeId, NodeDescription)> = graph
+        .descriptions()
+        .map(|(node, description)| (node, description.clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [(walk, describe("walk")), (second, describe("jitter"))],
+        "every node but the removed one, in the order of their ids"
+    );
+}

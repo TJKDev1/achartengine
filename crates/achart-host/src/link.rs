@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
+use crate::Meter;
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
@@ -27,7 +28,8 @@ use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnd
 ///
 /// The app arms a live broker through it too: a node whose input needs
 /// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS) passes the orders on only while the link is
-/// armed (ADR 0031).
+/// armed (ADR 0031), and reads what each of the node's updates used from its
+/// [`meter`](Self::meter) (ADR 0034).
 ///
 /// A default link connects to no services: its node gets no results, has no grant of orders
 /// and isn't journaled.
@@ -44,6 +46,8 @@ pub struct NodeLink {
     /// Whether the plugin was granted network access, which makes an orders input live.
     networked: bool,
     arming: Arming,
+    /// What the node used in its latest update (ADR 0034).
+    meter: Meter,
 }
 
 impl NodeLink {
@@ -74,6 +78,13 @@ impl NodeLink {
     /// gate.
     pub fn disarm(&self) {
         self.arming.disarm();
+    }
+
+    /// The meter this node records each update's fuel and time in. The app takes the usage
+    /// from it after each step, and gives it a [`Clock`](crate::Clock) to measure time.
+    #[must_use]
+    pub fn meter(&self) -> Meter {
+        self.meter.clone()
     }
 
     pub(crate) fn granted_orders(&self) -> Option<Orders> {
