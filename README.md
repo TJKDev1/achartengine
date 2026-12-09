@@ -10,9 +10,32 @@ metrics, sensors, odds. It is written in Rust.
   whole UIs are sandboxed WASM plugins that anyone can write.
 - **Deterministic.** Backtests and replays are reproducible bit for bit.
 
-> **Status:** early design. Nothing usable yet. See [docs/DESIGN.md](docs/DESIGN.md) for the
-> architecture, and the [milestones](https://github.com/TJKDev1/achartengine/milestones) and
-> [issues](https://github.com/TJKDev1/achartengine/issues) for current goals.
+## Status
+
+The engine runs end to end, but there is no release and nothing on crates.io yet. Build it from
+this repository. What works today:
+
+- **Core:** typed columns and datasets with missing values, a dataflow graph of nodes with typed
+  ports, and a journal of steps and host edits that replays a run bit for bit and undoes edits.
+  `achart-core` is `no_std` and compiles to `wasm32`.
+- **Plugins:** WASM plugins on wasmtime, written in Rust with `achart-sdk`. The host checks each
+  call against the permissions the user granted, for storage, HTTP, WebSocket, server-sent
+  events and secrets, and meters each node's fuel and time.
+- **Charts:** scales, a viewport with pan and zoom, panes, a crosshair and hit-testing in
+  `achart-view`, candle, line, OHLC bar, area and marker series, and a wgpu renderer that draws
+  them with text. `cargo run -p achart-frontend-wgpu --example candles` opens a chart.
+- **Market plugins:** CSV and random-walk sources, SMA and EMA, resampling, volume profiles and
+  bar replay. An MA-cross strategy runs against a backtest broker; orders reach a live broker
+  only after the user arms it.
+- **Workspaces:** a graph saves into `workspace.json` and is rebuilt from it.
+
+Not done yet: the desktop host (`achart-desktop`) and its demo, the widget library for plugin
+panels, headless PNG export, Python bindings, and plugin signing. The app built on the engine
+lives in [achart-app](https://github.com/TJKDev1/achart-app) and has no release either.
+
+[docs/DESIGN.md](docs/DESIGN.md) describes the architecture, [CHANGELOG.md](CHANGELOG.md) lists
+the changes, and the [milestones](https://github.com/TJKDev1/achartengine/milestones) and
+[issues](https://github.com/TJKDev1/achartengine/issues) track current goals.
 
 ## Contributing
 
