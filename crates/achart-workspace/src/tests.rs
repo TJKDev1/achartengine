@@ -947,3 +947,22 @@ fn read_errors_say_what_is_wrong() {
         assert_eq!(format!("{error}"), message);
     }
 }
+
+#[test]
+fn version_2_reads_each_kind_of_edge() {
+    let text = r#"{"version": 2, "seed": 0, "nodes": [], "drawings": [], "connections": [
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 0}, "edge": "forward"},
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 1}, "edge": "feedback"},
+        {"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 2}}]}"#;
+    let from = NodeId::from_index(1).output(0);
+    let to = |port| NodeId::from_index(0).input(port);
+    assert_eq!(
+        Workspace::from_json(text).unwrap().graph.connections,
+        [
+            Connection::forward(from, to(0)),
+            Connection::feedback(from, to(1)),
+            Connection::forward(from, to(2)),
+        ],
+        "named forward, named feedback, and forward by default"
+    );
+}
