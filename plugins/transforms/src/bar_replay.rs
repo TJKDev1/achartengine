@@ -15,20 +15,23 @@ use crate::rows::{change_for, time_key};
 /// downstream see bars as they would arrive live (DESIGN §7, ADR 0028).
 ///
 /// The input needs a time key and the columns given to [`BarReplay::new`]. The output carries
-/// every input column with its metadata, but its schema lists only the columns given to
-/// [`BarReplay::new`], so nodes downstream can be wired to read only those. A bar shows whole
-/// once the clock reaches its time, so the host steps the clock to each bar's time in turn.
+/// every input column with its metadata. Its output schema is its input's
+/// ([`Node::outputs_for`]), so a node downstream can read a column the replay wasn't told
+/// about, such as open interest. A bar shows whole once the clock reaches its time, so the host
+/// steps the clock to each bar's time in turn.
 ///
 /// A step that only moves the clock doesn't change the input, so the node doesn't update by
 /// itself. The host [wakes](achart_core::Graph::wake) it each time it moves the clock, and the
 /// journal records the wakes, so a replay of the session wakes it in the same steps.
 ///
-/// Moving the clock forward appends the rows it reaches. Moving it back revises away the rows
+/// Moving the clock forward adds the rows it reaches at the end, as a revise of no rows rather
+/// than an append: they are history, so no alert fires for them and no live broker gets a
+/// strategy's orders on them (ADR 0037). Moving it back revises away the rows
 /// past the new time, so a seek to an earlier time gives the outputs that time had. A change to
 /// a row the clock has reached is passed on from that row; rows past the clock wait for it.
 #[derive(Clone, Debug)]
 pub struct BarReplay {
-    /// The columns the input needs, and the output promises.
+    /// The columns the input needs, and the output promises while the input is unconnected.
     columns: Vec<ColumnSpec>,
     /// How many rows the input had after the last update.
     input_rows: usize,
@@ -66,6 +69,10 @@ impl Node for BarReplay {
         vec![self.schema()]
     }
 
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        inputs.to_vec()
+    }
+
     fn update(
         &mut self,
         context: &mut Context<'_>,
@@ -92,12 +99,25 @@ impl Node for BarReplay {
                 // and those from `visible` on must go, so resend from the first of the three.
                 let first = changed.min(self.sent).min(visible);
                 let rows = rows_of(input.dataset, first..visible)?;
-                change_for(first, self.sent, visible, rows)
+                change_for(first, self.sent, visible, rows).map(|change| as_history(change, first))
             }
         };
         self.input_rows = times.len();
         self.sent = visible;
         Ok(vec![change.into_iter().collect()])
+    }
+}
+
+/// `change` with an append made a revise of no rows at `end`, the output's row count, which
+/// applies the same. The rows the clock reaches are history, so no alert fires for them and no
+/// live broker gets the orders a strategy makes on them (ADR 0037).
+fn as_history(change: Change, end: usize) -> Change {
+    match change {
+        Change::Append(rows) => Change::Revise {
+            rows: end..end,
+            with: rows,
+        },
+        Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => change,
     }
 }
 

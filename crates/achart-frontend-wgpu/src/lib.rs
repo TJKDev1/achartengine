@@ -11,12 +11,17 @@
 //! into an atlas texture, and each glyph draws as a quad in the same call. The font is Inter,
 //! built into the crate. Edges of shapes aren't antialiased yet.
 //!
+//! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in
+//! the same pixels, which the app passes on to whatever handles them, such as a hit-test.
+//!
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
+mod input;
 mod mesh;
 mod renderer;
 mod text;
 
+pub use input::InputTranslator;
 pub use renderer::WindowRenderer;
 
 use core::fmt;

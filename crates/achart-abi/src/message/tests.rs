@@ -1,4 +1,4 @@
-use super::{ABI_VERSION, Request, Response, encode_init, encode_update};
+use super::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
 use crate::manifest::Orders;
 use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
@@ -22,7 +22,7 @@ fn closes(values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn requests() -> [Request; 5] {
+fn requests() -> [Request; 7] {
     [
         Request::Init {
             abi_version: ABI_VERSION,
@@ -65,10 +65,23 @@ fn requests() -> [Request; 5] {
             inputs: Vec::new(),
             results: Vec::new(),
         },
+        Request::OutputsFor {
+            inputs: vec![closes(&[]).schema(), tagged_schema()],
+        },
+        Request::OutputsFor { inputs: Vec::new() },
     ]
 }
 
-fn responses() -> [Response; 4] {
+/// A schema with a tag and no key.
+fn tagged_schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("quantity", ColumnType::F64)],
+        key: None,
+        tags: vec!["orders".into()],
+    }
+}
+
+fn responses() -> [Response; 6] {
     [
         Response::Ports {
             inputs: vec![Schema {
@@ -93,6 +106,8 @@ fn responses() -> [Response; 4] {
             rng: Rng::new(5),
         },
         Response::Error("the period must be positive".into()),
+        Response::Outputs(vec![closes(&[]).schema(), tagged_schema()]),
+        Response::Outputs(Vec::new()),
     ]
 }
 
@@ -149,6 +164,12 @@ fn the_borrowing_encoders_match_the_requests() {
         ),
         update.encode()
     );
+
+    let inputs = [closes(&[]).schema(), tagged_schema()];
+    let outputs_for = Request::OutputsFor {
+        inputs: inputs.to_vec(),
+    };
+    assert_eq!(encode_outputs_for(&inputs), outputs_for.encode());
 }
 
 #[test]
@@ -234,14 +255,32 @@ fn the_layout_is_fixed() {
         changes.encode().unwrap(),
         [0x93, 1, 0x91, 0x90, 0x94, 1, 2, 3, 0xcc, 0x80]
     );
+    let keyless = Schema {
+        columns: Vec::new(),
+        key: None,
+        tags: Vec::new(),
+    };
+    let outputs_for = Request::OutputsFor {
+        inputs: vec![keyless.clone()],
+    };
+    assert_eq!(
+        outputs_for.encode().unwrap(),
+        [0x92, 2, 0x91, 0x93, 0x90, 0xc0, 0x90]
+    );
+    let outputs = Response::Outputs(vec![keyless]);
+    assert_eq!(
+        outputs.encode().unwrap(),
+        [0x92, 3, 0x91, 0x93, 0x90, 0xc0, 0x90]
+    );
 }
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 or 1, with its fields";
-    let expected_response = "a response: tag 0 to 2, with its fields";
+    let expected_request = "a request: tag 0 to 2, with its fields";
+    let expected_response = "a response: tag 0 to 3, with its fields";
     for bytes in [
-        &[0x92, 2, 0][..],      // tag 2
+        &[0x92, 3, 0x90][..],   // tag 3
+        &[0x93, 2, 0x90, 0x90], // outputs for of 3 fields
         &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],          // an init of 2 fields
         &[0x93, 0, 9, 0xc4, 0], // an init of 3 fields, as before ABI version 9
@@ -255,10 +294,11 @@ fn unknown_messages_are_refused() {
         );
     }
     for bytes in [
-        &[0x92, 3, 0][..], // tag 3
-        &[0x93, 2, 0, 0],  // an error of 3 fields
-        &[0x92, 0, 0x90],  // ports of 2 fields
-        &[0x92, 1, 0x90],  // changes of 2 fields
+        &[0x92, 4, 0x90][..],   // tag 4
+        &[0x93, 3, 0x90, 0x90], // outputs of 3 fields
+        &[0x93, 2, 0, 0],       // an error of 3 fields
+        &[0x92, 0, 0x90],       // ports of 2 fields
+        &[0x92, 1, 0x90],       // changes of 2 fields
     ] {
         assert!(
             matches!(

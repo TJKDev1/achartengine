@@ -26,12 +26,20 @@ use achart_core::{
 /// The permissions a [`TestHost`]'s user approves.
 pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
+/// Reads the settings schema in a plugin's module, so a test can check what the plugin declares
+/// (ADR 0040).
+pub use achart_host::read_settings_schema;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
-use achart_host::{Grants, HostServices, Limits, PluginError, PluginNode, Runtime, read_manifest};
+use achart_host::{
+    Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
+};
+/// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
+/// [`ReloadError`] says which node it couldn't build.
+pub use achart_host::{ReloadError, reload};
 
 use crate::WasmtimeRuntime;
 
@@ -134,12 +142,14 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 /// and its HTTP requests fail.
 ///
 /// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
-/// plugin every permission it asks for.
+/// plugin every permission it asks for. If the plugin declares a settings schema, the harness
+/// checks `settings` against it before it starts the plugin (ADR 0040).
 ///
 /// # Errors
 ///
-/// If the manifest is missing, invalid or has neither the compute nor the sink role, if
-/// wasmtime can't load or start the module, or if the plugin's Init fails.
+/// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
+/// settings schema is invalid or the settings don't fit it, if wasmtime can't load or start the
+/// module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
@@ -196,6 +206,9 @@ pub fn plugin_node_in(
     fuel: u64,
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
+    if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
+        check_settings(&schema, settings)?;
+    }
     let role = [Role::Compute, Role::Sink]
         .into_iter()
         .find(|role| manifest.roles.contains(role))

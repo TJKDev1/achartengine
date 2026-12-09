@@ -2,15 +2,18 @@ use achart_abi::manifest::{Orders, Role};
 use achart_abi::tags::{LIVE_ORDERS, ORDERS};
 use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Licence,
-    LicenceRule, Node, NodeError, Rng, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
+    LicenceRule, Node, NodeDescription, NodeError, Recompute, Recomputed, Rng, Schema, Timestamp,
 };
+use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{ArmState, NodeLink, Plugin, PluginError};
+use crate::{ArmState, NodeLink, Plugin, PluginError, Usage};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -71,7 +74,7 @@ fn error(message: &str) -> NodeError {
 
 /// The requests the node's plugin got, decoded.
 fn requests(node: &TestNode) -> Vec<Request> {
-    let requests = &node.plugin.requests;
+    let requests = &node.plugin.borrow().requests;
     requests
         .iter()
         .map(|r| Request::decode(r).unwrap())
@@ -106,7 +109,7 @@ fn the_node_has_the_ports_the_plugin_answers_init_with() {
         "Init carries the ABI version and the settings"
     );
     assert_eq!(
-        node.plugin.fuel(),
+        node.plugin.borrow().fuel(),
         Ok(FUEL - FUEL_PER_REQUEST),
         "Init ran on the node's fuel"
     );
@@ -127,6 +130,11 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
                 rng: Rng::new(0),
             },
             "the plugin answered Init with changes instead of its ports",
+        ),
+        (
+            "output schemas",
+            Response::Outputs(Vec::new()),
+            "the plugin answered Init with output schemas instead of its ports",
         ),
     ];
     for (case, response, message) in cases {
@@ -168,7 +176,7 @@ fn updates_send_the_changes_and_return_the_plugins() {
          the changes"
     );
     assert_eq!(
-        node.plugin.fuel(),
+        node.plugin.borrow().fuel(),
         Ok(FUEL - FUEL_PER_REQUEST),
         "each request starts with the node's fuel"
     );
@@ -186,6 +194,11 @@ fn an_update_fails_unless_the_plugin_answers_with_changes() {
             "ports",
             ports(),
             "the plugin answered Update with its ports instead of changes",
+        ),
+        (
+            "output schemas",
+            Response::Outputs(vec![schema("sma")]),
+            "the plugin answered Update with output schemas instead of changes",
         ),
     ];
     for (case, response, message) in cases {
@@ -270,7 +283,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     };
     let mut node = PluginNode::new(watching, Role::Compute, b"", FUEL, link.clone()).unwrap();
     assert_eq!(
-        node.plugin.seen.drain(..).collect::<Vec<_>>(),
+        node.plugin.get_mut().seen.drain(..).collect::<Vec<_>>(),
         [Some(Licence::default())],
         "Init sees a licence that allows everything, since the plugin has read nothing"
     );
@@ -292,7 +305,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     let mut context = Context::new(Timestamp(8), &mut rng, false);
     node.update(&mut context, &input).unwrap();
     assert_eq!(
-        node.plugin.seen,
+        node.plugin.borrow().seen,
         [Some(licence), None],
         "the first update's rules, then nothing for a context that doesn't know them"
     );
@@ -371,7 +384,7 @@ fn an_update_carries_the_results_that_arrived_once() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { results, .. } => Some(results),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -576,7 +589,7 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } => None,
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -616,4 +629,531 @@ fn a_networked_plugins_orders_input_is_live_and_gated() {
             "{declared:?}, networked {networked}: gated"
         );
     }
+}
+
+/// A node a graph owns while the test still reads its plugin's requests.
+#[derive(Debug)]
+struct Shared(Rc<RefCell<TestNode>>);
+
+impl Node for Shared {
+    fn inputs(&self) -> Vec<Schema> {
+        self.0.borrow().inputs()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        self.0.borrow().outputs()
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.0.borrow_mut().update(context, inputs)
+    }
+    fn journaled(&self) -> bool {
+        self.0.borrow().journaled()
+    }
+}
+
+/// A source that sends its next batch of orders each time it updates.
+#[derive(Debug)]
+struct Script(Vec<Vec<Change>>);
+
+impl Node for Script {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let batch = if self.0.is_empty() {
+            Vec::new()
+        } else {
+            self.0.remove(0)
+        };
+        Ok(vec![batch])
+    }
+}
+
+/// A strategy that passes its input on whole as live orders, as a [`Recomputed`] node does
+/// with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[ORDERS, LIVE_ORDERS])]
+    }
+    fn recompute(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+#[test]
+fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
+    let link = NodeLink::default();
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    let changed = || Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let broker = Rc::new(RefCell::new(
+        node_linked(
+            &[declared, changed(), changed(), changed()],
+            FUEL,
+            link.clone(),
+        )
+        .unwrap(),
+    ));
+    assert!(link.arm());
+    let batches = vec![
+        vec![Change::Reset(orders(&[]))],
+        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
+        // an append, since what it had sent is empty, and the graph makes that a revise.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: orders(&[1, 2]),
+        }],
+        vec![Change::Append(orders(&[5]))],
+    ];
+    let steps = batches.len();
+    let mut graph = Graph::with_seed(1);
+    let describe = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+    };
+    let source = graph.add_node(Box::new(Script(batches)), describe("script"));
+    let strategy = graph.add_node(Box::new(Recomputed::new(Whole)), describe("strategy"));
+    let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), gated.input(0)).unwrap();
+    for step in (0..).take(steps) {
+        graph.wake(source);
+        graph.step(Timestamp(step)).unwrap();
+    }
+    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { mut inputs, .. } => inputs.pop(),
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            vec![Change::Reset(orders(&[]))],
+            Vec::new(),
+            vec![Change::Append(orders(&[5]))],
+        ],
+        "the historical orders stay back, and the live one after them passes"
+    );
+    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
+}
+
+/// A clock that moves on by 4 ticks each time it's read.
+fn ticking_by_4() -> crate::Clock {
+    let time = core::cell::Cell::new(0_u64);
+    Rc::new(move || {
+        let now = time.get();
+        time.set(now + 4);
+        now
+    })
+}
+
+#[test]
+fn an_update_records_its_fuel_and_time_in_the_links_meter() {
+    let cases = [
+        (
+            "changes",
+            Response::Changes {
+                outputs: vec![Vec::new()],
+                rng: Rng::new(1),
+            },
+        ),
+        ("an error", Response::Error("no close".into())),
+    ];
+    for (case, answer) in cases {
+        let link = NodeLink::default();
+        link.meter().set_clock(ticking_by_4());
+        let mut node = node_linked(&[ports(), answer], FUEL, link.clone()).unwrap();
+        assert_eq!(link.meter().take(), None, "{case}: Init isn't an update");
+        let reset = [Change::Reset(bars(&[1.0]))];
+        let mut rng = Rng::new(0);
+        let _changes = update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset);
+        assert_eq!(
+            link.meter().take(),
+            Some(Usage {
+                now: Timestamp(7),
+                fuel: Some(FUEL_PER_REQUEST),
+                ticks: Some(4),
+            }),
+            "{case}: the update's time, the fuel its request spent, and one tick of the clock"
+        );
+    }
+}
+
+/// A test plugin whose backend sets its fuel only `refuels` times, and reads its fuel gauge
+/// only if `reads_fuel`.
+#[derive(Debug)]
+struct FaultyFuel {
+    plugin: TestPlugin<RefuseHostCalls>,
+    refuels: u32,
+    reads_fuel: bool,
+}
+
+impl Plugin for FaultyFuel {
+    fn call(&mut self, name: &str, args: &[u64]) -> Result<Vec<u64>, PluginError> {
+        self.plugin.call(name, args)
+    }
+    fn read(&mut self, ptr: u32, buffer: &mut [u8]) -> Result<(), PluginError> {
+        self.plugin.read(ptr, buffer)
+    }
+    fn write(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), PluginError> {
+        self.plugin.write(ptr, bytes)
+    }
+    fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
+        let Some(left) = self.refuels.checked_sub(1) else {
+            return Err(PluginError::Trap("no more fuel".into()));
+        };
+        self.refuels = left;
+        self.plugin.set_fuel(fuel)
+    }
+    fn fuel(&self) -> Result<u64, PluginError> {
+        if self.reads_fuel {
+            self.plugin.fuel()
+        } else {
+            Err(PluginError::Trap("no fuel gauge".into()))
+        }
+    }
+}
+
+/// Builds a node on `plugin`, updates it once at time 9, and returns the update's result and
+/// the usage its link's meter recorded.
+fn update_faulty_fuel(plugin: FaultyFuel) -> (Result<(), NodeError>, Option<Usage>) {
+    let mut plugin = plugin;
+    let answer = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    plugin.plugin.responses = [ports(), answer]
+        .iter()
+        .map(|r| r.encode().unwrap())
+        .collect();
+    let link = NodeLink::default();
+    let mut node = PluginNode::new(plugin, Role::Compute, b"", FUEL, link.clone()).unwrap();
+    let dataset = bars(&[1.0]);
+    let reset = [Change::Reset(dataset.clone())];
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(9), &mut rng, true);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &reset,
+    }];
+    let updated = node.update(&mut context, &input).map(|_| ());
+    (updated, link.meter().take())
+}
+
+#[test]
+fn a_backend_that_cant_meter_fuel_records_none() {
+    let (updated, usage) = update_faulty_fuel(FaultyFuel {
+        plugin: TestPlugin::new(),
+        refuels: u32::MAX,
+        reads_fuel: false,
+    });
+    assert_eq!(updated, Ok(()));
+    assert_eq!(
+        usage,
+        Some(Usage {
+            now: Timestamp(9),
+            fuel: None,
+            ticks: None,
+        }),
+        "neither fuel nor, without a clock, time"
+    );
+}
+
+#[test]
+fn an_update_whose_fuel_couldnt_be_set_records_no_fuel() {
+    // Init refuels once. The gauge then still shows what Init left, which isn't this update's.
+    let (updated, usage) = update_faulty_fuel(FaultyFuel {
+        plugin: TestPlugin::new(),
+        refuels: 1,
+        reads_fuel: true,
+    });
+    assert!(updated.is_err(), "the update fails without fuel");
+    assert_eq!(
+        usage,
+        Some(Usage {
+            now: Timestamp(9),
+            fuel: None,
+            ticks: None,
+        }),
+        "the failed update is recorded, without the fuel Init spent"
+    );
+}
+
+/// `schema(column)` with a `volume` column after it, as a pass-through gives it.
+fn with_volume(column: &str) -> Schema {
+    let mut schema = schema(column);
+    schema
+        .columns
+        .push(ColumnSpec::new("volume", ColumnType::F64));
+    schema
+}
+
+#[test]
+fn outputs_for_asks_the_plugin() {
+    let derived = Response::Outputs(vec![with_volume("sma")]);
+    let node = node_answering(&[ports(), derived]).unwrap();
+    let inputs = [with_volume("close")];
+    assert_eq!(node.outputs_for(&inputs), [with_volume("sma")]);
+    assert_eq!(
+        requests(&node).get(1),
+        Some(&Request::OutputsFor {
+            inputs: inputs.to_vec(),
+        }),
+        "OutputsFor carries the input schemas"
+    );
+    assert_eq!(
+        node.plugin.borrow().fuel(),
+        Ok(FUEL - FUEL_PER_REQUEST),
+        "OutputsFor runs on the node's fuel"
+    );
+}
+
+#[test]
+fn a_derived_output_loses_tags_its_port_didnt_declare() {
+    let both = [ORDERS, LIVE_ORDERS];
+    let cases: [(Option<Orders>, &[&str]); 3] = [
+        (None, &[]),
+        (Some(Orders::Paper), &[ORDERS]),
+        (Some(Orders::Live), &both),
+    ];
+    for (orders, kept) in cases {
+        let declared = Response::Ports {
+            inputs: vec![orders_input(&both)],
+            outputs: vec![tagged(schema("quantity"), &both)],
+        };
+        // The plugin passes its input through with its tags, and adds one the host doesn't know.
+        let derived = Response::Outputs(vec![tagged(
+            schema("quantity"),
+            &[ORDERS, LIVE_ORDERS, "unknown"],
+        )]);
+        let link = NodeLink::new(false, orders, false);
+        let node = node_linked(&[declared, derived], FUEL, link).unwrap();
+        assert_eq!(
+            node.outputs_for(&[orders_input(&both)]),
+            [tagged(schema("quantity"), kept)],
+            "granted {orders:?}"
+        );
+    }
+}
+
+#[test]
+fn a_derived_output_regains_declared_tags_the_plugin_left_off() {
+    let declared = Response::Ports {
+        inputs: vec![schema("close")],
+        outputs: vec![tagged(schema("quantity"), &[ORDERS])],
+    };
+    let derived = Response::Outputs(vec![with_volume("quantity")]);
+    let link = NodeLink::new(false, Some(Orders::Paper), false);
+    let node = node_linked(&[declared, derived], FUEL, link).unwrap();
+    assert_eq!(
+        node.outputs_for(&[schema("close")]),
+        [tagged(with_volume("quantity"), &[ORDERS])],
+        "a granted tag the plugin left off is kept"
+    );
+}
+
+#[test]
+fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
+    let cases = [
+        (
+            "an error, as a plugin built before OutputsFor answers",
+            // What a plugin built before OutputsFor says.
+            Some(Response::Error(
+                "couldn't decode the request: expected a request: tag 0 or 1, with its fields \
+                 at byte 0"
+                    .into(),
+            )),
+        ),
+        (
+            "too many schemas",
+            Some(Response::Outputs(vec![with_volume("sma"), schema("sma")])),
+        ),
+        ("too few schemas", Some(Response::Outputs(Vec::new()))),
+        ("ports", Some(ports())),
+        (
+            "changes",
+            Some(Response::Changes {
+                outputs: Vec::new(),
+                rng: Rng::new(1),
+            }),
+        ),
+    ];
+    for (case, answer) in cases {
+        let responses: Vec<Response> = [Some(ports()), answer].into_iter().flatten().collect();
+        let node = node_answering(&responses).unwrap();
+        assert_eq!(
+            node.outputs_for(&[with_volume("close")]),
+            [schema("sma")],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_outputs_for_breaks_the_node() {
+    // The plugin has no response left for OutputsFor, so its call traps.
+    let mut node = node_answering(&[ports()]).unwrap();
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "the node keeps its declared outputs"
+    );
+    assert_eq!(
+        node.outputs_for(&[with_volume("close")]),
+        [schema("sma")],
+        "and asks no more"
+    );
+    assert_eq!(
+        requests(&node).len(),
+        2,
+        "Init and one OutputsFor reached the plugin"
+    );
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Err(error(
+            "the plugin failed while deriving its output schemas: plugin trapped: no \
+             response left"
+        )),
+        "the update fails with the cause, without calling the plugin"
+    );
+    assert_eq!(node.plugin.borrow().requests.len(), 2, "no Update was sent");
+}
+
+#[test]
+fn a_refused_outputs_for_leaves_the_node_working() {
+    let changes = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+    };
+    let refusal = Response::Error("unknown request".into());
+    let mut node = node_answering(&[ports(), refusal, changes]).unwrap();
+    assert_eq!(node.outputs_for(&[schema("close")]), [schema("sma")]);
+    let reset = [Change::Reset(bars(&[1.0]))];
+    let mut rng = Rng::new(0);
+    assert_eq!(
+        update_at_time_7(&mut node, &mut rng, &bars(&[1.0]), &reset),
+        Ok(vec![Vec::new()])
+    );
+}
+
+/// A source of orders that starts with none. Asked for older rows, it sends its orders at
+/// times 1 and 2 as a revise at row 0, as [`Context::load_older`] says a source should, and
+/// otherwise its next live batch.
+#[derive(Debug)]
+struct OlderOrders(Vec<Vec<Change>>);
+
+impl Node for OlderOrders {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_input(&[])]
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            return Ok(vec![vec![Change::Reset(orders(&[]))]]);
+        }
+        if context.load_older().is_some() {
+            return Ok(vec![vec![Change::Revise {
+                rows: 0..0,
+                with: orders(&[1, 2]),
+            }]]);
+        }
+        let batch = if self.0.is_empty() {
+            Vec::new()
+        } else {
+            self.0.remove(0)
+        };
+        Ok(vec![batch])
+    }
+}
+
+#[test]
+fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
+    let link = NodeLink::default();
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        outputs: Vec::new(),
+    };
+    let changed = || Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let broker = Rc::new(RefCell::new(
+        node_linked(
+            &[declared, changed(), changed(), changed()],
+            FUEL,
+            link.clone(),
+        )
+        .unwrap(),
+    ));
+    assert!(link.arm());
+    let describe = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+    };
+    let mut graph = Graph::with_seed(1);
+    let live = vec![vec![Change::Append(orders(&[5]))]];
+    let source = graph.add_node(Box::new(OlderOrders(live)), describe("source"));
+    let strategy = graph.add_node(Box::new(Recomputed::new(Whole)), describe("strategy"));
+    let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+    graph.connect(source.output(0), strategy.input(0)).unwrap();
+    graph.connect(strategy.output(0), gated.input(0)).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    // The user scrolls back: the older orders reach `Recomputed`'s empty output, which sends
+    // them on as an append, and the graph makes that a revise (ADR 0036, 0037).
+    assert!(graph.load_older(source, Timestamp(1)));
+    graph.step(Timestamp(1)).unwrap();
+    graph.wake(source);
+    graph.step(Timestamp(2)).unwrap();
+    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Update { mut inputs, .. } => inputs.pop(),
+            Request::Init { .. } | Request::OutputsFor { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            vec![Change::Reset(orders(&[]))],
+            Vec::new(),
+            vec![Change::Append(orders(&[5]))],
+        ],
+        "the loaded orders stay back, and the live one after them passes"
+    );
+    assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
 }

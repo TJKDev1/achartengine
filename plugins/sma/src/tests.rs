@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use achart_abi::{Response, encode_init, encode_update};
-use achart_host_wasmtime::testing::{compare, plugin_node};
+use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Sma;
 use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Recomputed, Rng, Timestamp};
 use achart_sdk::{ComputePlugin, Settings};
 
-use crate::sma;
+use crate::{SETTINGS, sma};
 
 fn settings(period: i64, column: &str) -> Vec<u8> {
     Settings::new()
@@ -178,5 +178,28 @@ fn the_wasm_build_matches_the_native_one_to_the_bit() {
         averages.row_count(),
         11,
         "the last reset and append leave 5..20, minus 4 warm-up bars"
+    );
+}
+
+#[test]
+fn the_default_settings_build_the_sma() {
+    let defaults = SETTINGS.to_schema().defaults();
+    let mut plugin = ComputePlugin::new(sma);
+    let Response::Ports { inputs, .. } = init(&mut plugin, &defaults.encode().unwrap()) else {
+        panic!("the defaults build an SMA");
+    };
+    assert_eq!(inputs[0].columns[0].name, "close", "the default column");
+}
+
+#[test]
+fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    assert_eq!(read_settings_schema(&wasm), Ok(Some(SETTINGS.to_schema())));
+    let Err(refusal) = plugin_node(&wasm, &settings(0, "close"), 10_000_000) else {
+        panic!("a period of 0 was accepted");
+    };
+    assert_eq!(
+        refusal.message,
+        "the setting `period` must be from 1 to 4294967295"
     );
 }

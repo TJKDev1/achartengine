@@ -17,7 +17,12 @@ use crate::schema::Schema;
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ports {
     pub(super) inputs: Vec<Schema>,
+    /// What each output produces now: what [`Node::outputs_for`] gives for the schemas feeding
+    /// the inputs, or `declared_outputs` while an input is unconnected.
     pub(super) outputs: Vec<Schema>,
+    /// The least each output promises whatever feeds the inputs, from [`Node::outputs`].
+    /// `outputs` is derived within these.
+    pub(super) declared_outputs: Vec<Schema>,
     /// See [`Node::journaled`].
     pub(super) journaled: bool,
     /// How to build the node again. `None` only for a removed node.
@@ -33,7 +38,7 @@ impl Ports {
     pub(super) fn signature(&self) -> Signature {
         Signature {
             inputs: self.inputs.clone(),
-            outputs: self.outputs.clone(),
+            outputs: self.declared_outputs.clone(),
             journaled: self.journaled,
         }
     }
@@ -69,6 +74,7 @@ impl Built {
             sources: vec![None; inputs.len()],
             consumers: vec![Vec::new(); outputs.len()],
             inputs,
+            declared_outputs: outputs.clone(),
             outputs,
             journaled: node.journaled(),
             description: None,
@@ -176,6 +182,29 @@ pub(super) fn is_wired(ports: &[Ports], from: OutputPort, to: InputPort) -> bool
 
 pub(super) fn output_schema(ports: &[Ports], port: OutputPort) -> Option<&Schema> {
     ports.get(port.node.0)?.outputs.get(port.port)
+}
+
+/// Every connection out of `node`, by output port, then in the order the consumers connected.
+pub(super) fn consumer_wires(ports: &[Ports], node: NodeId) -> Vec<(OutputPort, InputPort)> {
+    ports.get(node.0).map_or_else(Vec::new, |ports| {
+        ports
+            .consumers
+            .iter()
+            .enumerate()
+            .flat_map(|(port, inputs)| inputs.iter().map(move |&to| (node.output(port), to)))
+            .collect()
+    })
+}
+
+/// The schema of the output feeding each of `node`'s inputs, in port order. `None` if there is
+/// no such node or an input is unconnected.
+pub(super) fn input_schemas(ports: &[Ports], node: NodeId) -> Option<Vec<Schema>> {
+    ports
+        .get(node.0)?
+        .sources
+        .iter()
+        .map(|source| output_schema(ports, (*source)?).cloned())
+        .collect()
 }
 
 /// The schema input `port` needs, and what feeds it now.

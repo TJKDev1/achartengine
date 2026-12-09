@@ -1,0 +1,336 @@
+//! A [`Workspace`] from the JSON value of any format version.
+//!
+//! Each version has its own reader. When the format changes, the new version gets a reader and
+//! the old ones stay, so every workspace written before still opens (ADR 0010). Members the
+//! version doesn't know are ignored.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use achart_abi::{Setting, Settings};
+use achart_core::{
+    Connection, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph, SavedNode, Timestamp,
+};
+use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
+
+use crate::json::Json;
+use crate::{Drawing, ReadError, Workspace};
+
+pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
+    let root = Object::new(json, String::new())?;
+    let version = root.field("version", "an unsigned integer", as_u64)?;
+    match version {
+        1 => version_1(&root),
+        version => Err(ReadError::UnknownVersion { version }),
+    }
+}
+
+fn version_1(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let graph = SavedGraph {
+        seed: root.field("seed", "an unsigned integer", as_u64)?,
+        nodes: root.items("nodes", node)?,
+        connections: root.items("connections", connection)?,
+    };
+    let viewport = match root.get("viewport") {
+        None | Some(Json::Null) => None,
+        Some(json) => Some(viewport(json, root.path("viewport"))?),
+    };
+    let panes = match root.get("panes") {
+        None | Some(Json::Null) => None,
+        Some(_) => Some(PaneLayout::new(root.items("panes", pane)?).map_err(ReadError::Panes)?),
+    };
+    Ok(Workspace {
+        graph,
+        viewport,
+        panes,
+        drawings: root.items("drawings", drawing)?,
+    })
+}
+
+fn node(json: &Json, path: String) -> Result<SavedNode, ReadError> {
+    let node = Object::new(json, path)?;
+    let id = node.field("id", "an unsigned integer", as_usize)?;
+    let kind = node.field("kind", "a string", as_string)?;
+    let bytes = match node.get("settings_msgpack") {
+        Some(_) => node.field("settings_msgpack", "a string of hex digits", as_hex)?,
+        None => node.field("settings", "an object of settings", settings_bytes)?,
+    };
+    Ok(SavedNode {
+        id: NodeId::from_index(id),
+        description: NodeDescription {
+            kind,
+            settings: bytes,
+        },
+    })
+}
+
+/// A JSON object of settings as the MessagePack `Settings` encode it to.
+fn settings_bytes(json: &Json) -> Option<Vec<u8>> {
+    let Json::Object(members) = json else {
+        return None;
+    };
+    let mut settings = Settings::new();
+    for (name, value) in members {
+        settings = settings.with(name.as_str(), setting(value)?);
+    }
+    settings.encode().ok()
+}
+
+/// A setting's value. A number with a decimal point or an exponent is an `f64`, and one
+/// without is an integer. A non-finite `f64` is tagged, since a bare string is a `Str`.
+fn setting(json: &Json) -> Option<Setting> {
+    match json {
+        Json::Bool(value) => Some(Setting::Bool(*value)),
+        Json::Number(text) if text.contains(['.', 'e', 'E']) => finite(text).map(Setting::F64),
+        Json::Number(text) => text.parse().ok().map(Setting::Int),
+        Json::Str(text) => Some(Setting::Str(text.clone())),
+        Json::Object(members) => match members.as_slice() {
+            [(tag, Json::Str(text))] if tag == "f64" => parse_non_finite(text).map(Setting::F64),
+            _ => None,
+        },
+        Json::Null | Json::Array(_) => None,
+    }
+}
+
+fn connection(json: &Json, path: String) -> Result<Connection, ReadError> {
+    let connection = Object::new(json, path)?;
+    let (from_node, from_port) = connection.field("from", "a port", port)?;
+    let (to_node, to_port) = connection.field("to", "a port", port)?;
+    Ok(Connection {
+        from: OutputPort {
+            node: NodeId::from_index(from_node),
+            port: from_port,
+        },
+        to: InputPort {
+            node: NodeId::from_index(to_node),
+            port: to_port,
+        },
+    })
+}
+
+/// A port's node and number.
+fn port(json: &Json) -> Option<(usize, usize)> {
+    let Json::Object(members) = json else {
+        return None;
+    };
+    let member = |name: &str| {
+        members
+            .iter()
+            .find(|(member, _)| member == name)
+            .and_then(|(_, value)| as_usize(value))
+    };
+    Some((member("node")?, member("port")?))
+}
+
+pub(crate) const Y_RANGE: &str =
+    "\"auto\" or {\"fixed\": {\"start\": a number, \"end\": a number}}";
+
+fn viewport(json: &Json, path: String) -> Result<Viewport, ReadError> {
+    let fields = Object::new(json, path)?;
+    let start = fields.field("start", "an integer of nanoseconds", as_i64)?;
+    let end = fields.field("end", "an integer of nanoseconds", as_i64)?;
+    let y = fields.field("y", Y_RANGE, y_range)?;
+    let mut viewport =
+        Viewport::new(Timestamp(start), Timestamp(end)).map_err(ReadError::Viewport)?;
+    viewport.y = y;
+    Ok(viewport)
+}
+
+fn pane(json: &Json, path: String) -> Result<Pane, ReadError> {
+    let pane = Object::new(json, path)?;
+    Ok(Pane {
+        id: PaneId(pane.field("id", "an unsigned integer", as_u64)?),
+        height: pane.field("height", "a number", as_f64)?,
+        axes: pane.items("axes", axis)?,
+    })
+}
+
+fn axis(json: &Json, path: String) -> Result<YAxis, ReadError> {
+    let axis = Object::new(json, path)?;
+    Ok(YAxis {
+        id: AxisId(axis.field("id", "an unsigned integer", as_u64)?),
+        side: axis.field("side", "\"left\", \"right\" or \"hidden\"", side)?,
+        y: axis.field("y", Y_RANGE, y_range)?,
+    })
+}
+
+fn side(json: &Json) -> Option<AxisSide> {
+    match as_str(json)? {
+        "left" => Some(AxisSide::Left),
+        "right" => Some(AxisSide::Right),
+        "hidden" => Some(AxisSide::Hidden),
+        _ => None,
+    }
+}
+
+fn y_range(json: &Json) -> Option<YRange> {
+    match json {
+        Json::Str(text) if text == "auto" => Some(YRange::Auto),
+        Json::Object(members) => match members.as_slice() {
+            [(tag, Json::Object(span))] if tag == "fixed" => {
+                let member = |name: &str| {
+                    span.iter()
+                        .find(|(member, _)| member == name)
+                        .and_then(|(_, value)| as_f64(value))
+                };
+                Some(YRange::Fixed(Span::new(member("start")?, member("end")?)))
+            }
+            _ => None,
+        },
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Array(_) => None,
+    }
+}
+
+fn drawing(json: &Json, path: String) -> Result<Drawing, ReadError> {
+    let drawing = Object::new(json, path)?;
+    Ok(Drawing {
+        tool: drawing.field("tool", "a string", as_string)?,
+        state: drawing.field("state", "a string of hex digits", as_hex)?,
+    })
+}
+
+/// A JSON object being read, with its path for errors, such as `nodes[1].settings`.
+struct Object<'a> {
+    members: &'a [(String, Json)],
+    path: String,
+}
+
+impl<'a> Object<'a> {
+    fn new(json: &'a Json, path: String) -> Result<Self, ReadError> {
+        match json {
+            Json::Object(members) => Ok(Self { members, path }),
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Array(_) => {
+                let path = if path.is_empty() {
+                    String::from("the workspace")
+                } else {
+                    path
+                };
+                Err(ReadError::Field {
+                    path,
+                    expected: "an object",
+                })
+            }
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&'a Json> {
+        self.members
+            .iter()
+            .find(|(member, _)| member == name)
+            .map(|(_, value)| value)
+    }
+
+    /// The member `name`, converted by `convert`, which gives `None` if it isn't `expected`.
+    fn field<T>(
+        &self,
+        name: &str,
+        expected: &'static str,
+        convert: impl FnOnce(&Json) -> Option<T>,
+    ) -> Result<T, ReadError> {
+        self.get(name)
+            .and_then(convert)
+            .ok_or_else(|| ReadError::Field {
+                path: self.path(name),
+                expected,
+            })
+    }
+
+    /// The array `name`, each item read by `read` with its path.
+    fn items<T>(
+        &self,
+        name: &str,
+        read: impl Fn(&Json, String) -> Result<T, ReadError>,
+    ) -> Result<Vec<T>, ReadError> {
+        let path = self.path(name);
+        let Some(Json::Array(items)) = self.get(name) else {
+            return Err(ReadError::Field {
+                path,
+                expected: "an array",
+            });
+        };
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| read(item, format!("{path}[{i}]")))
+            .collect()
+    }
+
+    /// The path of member `name`. The workspace itself has an empty path.
+    fn path(&self, name: &str) -> String {
+        if self.path.is_empty() {
+            String::from(name)
+        } else {
+            format!("{}.{name}", self.path)
+        }
+    }
+}
+
+fn as_str(json: &Json) -> Option<&str> {
+    match json {
+        Json::Str(text) => Some(text),
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => None,
+    }
+}
+
+fn as_string(json: &Json) -> Option<String> {
+    as_str(json).map(String::from)
+}
+
+fn number(json: &Json) -> Option<&str> {
+    match json {
+        Json::Number(text) => Some(text),
+        Json::Null | Json::Bool(_) | Json::Str(_) | Json::Array(_) | Json::Object(_) => None,
+    }
+}
+
+fn as_u64(json: &Json) -> Option<u64> {
+    number(json)?.parse().ok()
+}
+
+fn as_usize(json: &Json) -> Option<usize> {
+    number(json)?.parse().ok()
+}
+
+fn as_i64(json: &Json) -> Option<i64> {
+    number(json)?.parse().ok()
+}
+
+/// A number, or one of the strings an `f64` JSON can't hold is written as.
+fn as_f64(json: &Json) -> Option<f64> {
+    match json {
+        Json::Number(text) => finite(text),
+        Json::Str(text) => parse_non_finite(text),
+        Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => None,
+    }
+}
+
+/// A number's text as an `f64`. One too large for an `f64`, such as `1e999`, is refused
+/// rather than read as infinity, since infinity is written as a string.
+fn finite(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|value: &f64| value.is_finite())
+}
+
+fn parse_non_finite(text: &str) -> Option<f64> {
+    match text {
+        "NaN" => Some(f64::NAN),
+        "inf" => Some(f64::INFINITY),
+        "-inf" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
+fn as_hex(json: &Json) -> Option<Vec<u8>> {
+    let text = as_str(json)?.as_bytes();
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    text.chunks(2)
+        .map(|pair| {
+            let digit = |byte: u8| char::from(byte).to_digit(16);
+            let [high, low] = pair else { return None };
+            let byte = digit(*high)? * 16 + digit(*low)?;
+            u8::try_from(byte).ok()
+        })
+        .collect()
+}

@@ -22,6 +22,10 @@ pub struct Crosshair {
     /// the cursor with [`Snap::Free`].
     pub time: Timestamp,
     /// The visible row nearest to the cursor, or `None` if no row is visible.
+    ///
+    /// It counts rows in the dataset the crosshair was made for. A change to the dataset can
+    /// move the rows, as older rows added at the start do (`Graph::load_older`), so build the
+    /// crosshair again after such a change. [`at_time`](Self::at_time) keeps it at the same time.
     pub row: Option<usize>,
     /// The key of [`row`](Self::row), which [`values_as_of`](Self::values_as_of) reads other
     /// datasets at. It differs from [`time`](Self::time) only with [`Snap::Free`]. It is `Some`
@@ -113,7 +117,8 @@ impl Crosshair {
     /// [`missing`](Locale::missing) text, and so do timestamp, string and bool columns, which
     /// have no number: `["—", "101.50"]` for the columns `["t", "close"]`.
     ///
-    /// For the crosshair's time, call [`Locale::time`] with the display zone.
+    /// For the crosshair's time, call [`Locale::unambiguous_time`] with the display zone, so a
+    /// time that clocks show twice carries its UTC offset.
     #[must_use]
     pub fn labels(&self, dataset: &Dataset, columns: &[&str], locale: &Locale) -> Vec<String> {
         labels_of(dataset, columns, &self.values(dataset, columns), locale)

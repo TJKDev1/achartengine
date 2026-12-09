@@ -2,7 +2,7 @@
 //!
 //! The host and a plugin exchange MessagePack messages through plugin memory. This crate
 //! encodes and decodes them, so the host (`achart-host`) and plugins agree on every byte without
-//! a plugin linking the host. A compute plugin answers two [`Request`]s:
+//! a plugin linking the host. A compute plugin answers three [`Request`]s:
 //!
 //! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
@@ -11,6 +11,10 @@
 //!   calls that finished since then. The plugin answers with its changes per output port and
 //!   the generator after it drew from it, [`Response::Changes`], or [`Response::Error`]. The
 //!   host keeps the generator (DESIGN §7).
+//! - **`OutputsFor`**, with the schemas feeding the node's inputs, whenever the graph derives the
+//!   node's output schemas (ADR 0032). The plugin answers with its output schemas,
+//!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
+//!   and the host keeps its declared schemas (ADR 0043).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
@@ -23,7 +27,9 @@
 //! [`tags`] module the port tags the host knows (ADR 0031).
 //!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
-//! module (ADR 0012), which the [`manifest`] module describes.
+//! module (ADR 0012), which the [`manifest`] module describes. A plugin may also declare the
+//! settings its node takes, in another section that the [`settings_schema`] module describes
+//! (ADR 0040), so the host can check a node's settings and an app can show a form for them.
 //!
 //! # Layout
 //!
@@ -34,14 +40,17 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
+//! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
+//! | `OutputsFor` request | `[2, inputs: [schema, ...]]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
+//! | Outputs response | `[3, outputs: [schema, ...]]` |
 //! | Changes | `[change, ...]` |
 //! | Reset | `[0, dataset]` |
 //! | Append | `[1, dataset]` |
@@ -105,12 +114,14 @@
 extern crate alloc;
 
 pub mod bus;
+mod const_write;
 mod data;
 mod host_call;
 pub mod manifest;
 mod message;
 mod read;
 mod settings;
+pub mod settings_schema;
 pub mod tags;
 mod write;
 
@@ -120,8 +131,9 @@ pub use host_call::{
     SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
-pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
+pub use message::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
 pub use settings::{Setting, SettingError, Settings};
+pub use settings_schema::{InvalidSettings, SettingsSchema};
 
 use achart_core::DatasetError;
 use core::fmt;
