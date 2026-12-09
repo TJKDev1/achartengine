@@ -137,6 +137,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-bar-replay"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+ "achart-transforms",
+]
+
+[[package]]
 name = "achart-test-plugin-counter"
 version = "0.0.0"
 dependencies = [
