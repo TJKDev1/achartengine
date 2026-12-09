@@ -87,6 +87,15 @@ fn rows_at(times: &[i64]) -> Dataset {
     bars(&rows)
 }
 
+/// The rows at `times`, added after the first `end` rows of the output as a revise, since the
+/// rows the clock reaches are history (ADR 0037).
+fn reached(end: usize, times: &[i64]) -> Change {
+    Change::Revise {
+        rows: end..end,
+        with: rows_at(times),
+    }
+}
+
 #[test]
 fn the_first_step_resets_to_the_rows_up_to_the_clock() {
     let mut replay = ReplayGraph::new(vec![vec![Change::Reset(bars(&ROWS))]]);
@@ -100,7 +109,7 @@ fn a_bar_shows_once_the_clock_reaches_its_time() {
     replay.feed(179);
     assert_eq!(replay.output(), &rows_at(&[60, 120]));
     replay.seek(180);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -110,20 +119,17 @@ fn a_clock_before_every_bar_shows_none() {
     assert_eq!(replay.output().row_count(), 0);
     assert_eq!(replay.output().schema(), bars(&ROWS).schema());
     replay.seek(60);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[60]))]);
+    assert_eq!(replay.last_seen(), vec![reached(0, &[60])]);
 }
 
 #[test]
-fn stepping_forward_appends_the_bars_the_clock_reaches() {
+fn stepping_forward_adds_the_bars_the_clock_reaches() {
     let mut replay = ReplayGraph::new(vec![vec![Change::Reset(bars(&ROWS))]]);
     replay.feed(60);
     replay.seek(200);
-    assert_eq!(
-        replay.last_seen(),
-        vec![Change::Append(rows_at(&[120, 180]))]
-    );
+    assert_eq!(replay.last_seen(), vec![reached(1, &[120, 180])]);
     replay.seek(1_000);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[240]))]);
+    assert_eq!(replay.last_seen(), vec![reached(3, &[240])]);
     assert_eq!(replay.output(), &bars(&ROWS));
 }
 
@@ -166,10 +172,7 @@ fn moving_back_and_forward_again_shows_the_same_bars() {
     replay.feed(240);
     replay.seek(60);
     replay.seek(180);
-    assert_eq!(
-        replay.last_seen(),
-        vec![Change::Append(rows_at(&[120, 180]))]
-    );
+    assert_eq!(replay.last_seen(), vec![reached(1, &[120, 180])]);
     assert_eq!(replay.output(), &rows_at(&[60, 120, 180]));
 }
 
@@ -186,7 +189,7 @@ fn a_new_bar_past_the_clock_waits_for_it() {
     replay.feed(120);
     assert_eq!(replay.updates(), updates, "nothing reached the clock");
     replay.seek(180);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -198,7 +201,7 @@ fn a_new_bar_the_clock_has_passed_shows_at_once() {
     ]);
     replay.feed(500);
     replay.feed(500);
-    assert_eq!(replay.last_seen(), vec![Change::Append(rows_at(&[180]))]);
+    assert_eq!(replay.last_seen(), vec![reached(2, &[180])]);
 }
 
 #[test]
@@ -324,4 +327,45 @@ fn a_replay_of_the_journal_moves_the_clock_the_same_way() {
         }
     }
     assert_eq!(replayed.outputs_hash(), recorded.graph.outputs_hash());
+}
+
+#[test]
+fn the_output_has_the_schema_of_what_feeds_the_input() {
+    let fed = bars(&ROWS).schema();
+    assert_eq!(
+        replay_close().outputs_for(core::slice::from_ref(&fed)),
+        vec![fed],
+        "the replay passes every input column on, so it promises them all"
+    );
+}
+
+#[test]
+fn a_node_downstream_can_read_columns_the_replay_wasnt_told_about() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(
+        script([vec![Change::Reset(bars(&ROWS))]]),
+        describe("script"),
+    );
+    let replay = graph.add_node(Box::new(replay_close()), describe("bar_replay"));
+    let resample = graph.add_node(
+        Box::new(crate::Resample::new(120).unwrap()),
+        describe("resample"),
+    );
+    assert!(
+        graph.connect(replay.output(0), resample.input(0)).is_err(),
+        "unfed, the replay promises only close, and a resample needs the volume too"
+    );
+    graph.connect(source.output(0), replay.input(0)).unwrap();
+    assert_eq!(
+        graph.output_schema(replay.output(0)),
+        Some(&bars(&ROWS).schema()),
+        "fed bars, the replay promises every bar column"
+    );
+    graph.connect(replay.output(0), resample.input(0)).unwrap();
+    graph.step(Timestamp(240)).unwrap();
+    assert_eq!(
+        graph.output(resample.output(0)).map(Dataset::row_count),
+        Some(3),
+        "the resample gets the replayed bars, volume included"
+    );
 }

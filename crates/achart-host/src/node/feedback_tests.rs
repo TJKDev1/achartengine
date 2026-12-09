@@ -200,17 +200,11 @@ fn orders_passed(broker: &Broker) -> Vec<i64> {
         .collect()
 }
 
-#[test]
-fn orders_rewritten_by_fills_fed_back_never_reach_the_broker() {
-    let (shared, link) = live_broker(vec![
-        Change::Reset(keyed("quantity", &[], Vec::new())),
-        Change::Append(keyed("quantity", &[2], vec![1.0])),
-        Change::Append(keyed("quantity", &[3], vec![1.0])),
-        // A reconnect in step 4 reports a fill at 1 the broker hadn't sent. It reaches the
-        // strategy in step 5 and raises the quantity of every order from 2 on.
-        Change::Reset(keyed("quantity", &[1, 2, 3, 4], vec![1.0; 4])),
-        Change::Append(keyed("quantity", &[5], vec![1.0])),
-    ]);
+/// The loop the tests run: a clock's bars into a [`CountFills`] strategy, its orders into a
+/// live broker that answers with `fills`, and the fills fed back into the strategy. Runs steps
+/// 1 to 5 armed, and returns the strategy's orders and the broker.
+fn run_loop(fills: Vec<Change>) -> (Dataset, Rc<RefCell<Broker>>, NodeLink) {
+    let (shared, link) = live_broker(fills);
     let mut graph = Graph::new();
     let clock = graph.add_node(Box::new(Clock), describe("clock"));
     let strategy = graph.add_node(Box::new(Recomputed::new(CountFills)), describe("strategy"));
@@ -225,16 +219,55 @@ fn orders_rewritten_by_fills_fed_back_never_reach_the_broker() {
         graph.wake(clock);
         graph.step(Timestamp(now)).unwrap();
     }
-    let orders = graph.output(strategy.output(0)).unwrap();
+    let orders = graph.output(strategy.output(0)).unwrap().clone();
+    (orders, shared, link)
+}
+
+#[test]
+fn orders_rewritten_by_a_fill_revised_in_never_reach_the_broker() {
+    let (orders, shared, link) = run_loop(vec![
+        Change::Reset(keyed("quantity", &[], Vec::new())),
+        Change::Append(keyed("quantity", &[2], vec![1.0])),
+        // In step 3 the broker reports a fill at 1 before the one at 2. It reaches the
+        // strategy in step 4 and raises the quantity of the orders at 2 and 3.
+        Change::Revise {
+            rows: 0..0,
+            with: keyed("quantity", &[1], vec![1.0]),
+        },
+        Change::Append(keyed("quantity", &[4], vec![1.0])),
+        Change::Append(keyed("quantity", &[5], vec![1.0])),
+    ]);
+    assert_eq!(
+        orders.column("quantity").unwrap().values,
+        ColumnValues::F64(vec![1.0, 2.0, 3.0, 3.0, 4.0]),
+        "the strategy rewrote the orders at 2 and 3"
+    );
+    // The order at 4 goes on in the revise that rewrites 2 and 3, so the gate holds it back
+    // with them. The revise fed back doesn't hold back the order at 5 (ADR 0042).
+    assert_eq!(orders_passed(&shared.borrow()), [3, 5]);
+    assert_eq!(link.arm_state(), Some(crate::ArmState::Armed));
+}
+
+#[test]
+fn orders_rewritten_by_fills_fed_back_never_reach_the_broker() {
+    let (orders, shared, link) = run_loop(vec![
+        Change::Reset(keyed("quantity", &[], Vec::new())),
+        Change::Append(keyed("quantity", &[2], vec![1.0])),
+        Change::Append(keyed("quantity", &[3], vec![1.0])),
+        // A reconnect in step 4 reports a fill at 1 the broker hadn't sent. It reaches the
+        // strategy in step 5 and raises the quantity of every order from 2 on.
+        Change::Reset(keyed("quantity", &[1, 2, 3, 4], vec![1.0; 4])),
+        Change::Append(keyed("quantity", &[5], vec![1.0])),
+    ]);
     assert_eq!(
         orders.column("quantity").unwrap().values,
         ColumnValues::F64(vec![1.0, 2.0, 3.0, 4.0, 5.0]),
         "the strategy rewrote the orders at 2, 3 and 4"
     );
-    // The rewritten orders never reach the broker again. The order at 5 is new, and the gate
-    // passes it from the revise. Once ADR 0037 (#197) sends a node's rows after an input's
-    // reset as a revise too, the gate holds it back, and this becomes [2, 3, 4].
-    assert_eq!(orders_passed(&shared.borrow()), [2, 3, 4, 5]);
+    // The strategy got a reset of the fills in steps 2 and 5, the broker's first and its
+    // reconnect, so the orders it added then go on as revises and the gate holds them back
+    // (ADR 0037). The rewritten orders at 2 to 4 are revises too. Only 3 and 4 pass.
+    assert_eq!(orders_passed(&shared.borrow()), [3, 4]);
     assert_eq!(
         link.arm_state(),
         Some(crate::ArmState::Armed),

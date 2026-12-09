@@ -33,15 +33,19 @@ use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
 
+mod derive;
 mod error;
 mod history;
 mod run;
+mod saved;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
-use wiring::{Built, Edge, Ports, Signature, Wire};
+use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
+pub use saved::{LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected};
+use wiring::{Built, Ports, Signature};
+pub use wiring::{Connection, Edge};
 
 /// A computation in the graph, such as a data source, a resampler or an indicator.
 ///
@@ -52,8 +56,26 @@ pub trait Node: fmt::Debug {
     /// added or put in another's place.
     fn inputs(&self) -> Vec<Schema>;
 
-    /// What each output port produces, in port order. Read once, like [`inputs`](Self::inputs).
+    /// What each output port produces, whatever feeds the inputs, in port order. Read once,
+    /// like [`inputs`](Self::inputs).
     fn outputs(&self) -> Vec<Schema>;
+
+    /// The schemas of the output ports, in port order, given `inputs`: the schemas of the
+    /// outputs feeding each input port, in port order.
+    ///
+    /// A transform that passes its input's extra columns through, such as Heikin-Ashi keeping
+    /// the volume, lists them here. The graph asks once every input is connected, and again
+    /// whenever one of these schemas changes, and drops the connections out of the node that
+    /// no longer fit ([`Graph::take_dropped`]). While an input is unconnected, the outputs have
+    /// the schemas from [`outputs`](Self::outputs).
+    ///
+    /// Each schema must satisfy the one `outputs` gives for its port, and its tags are always
+    /// that port's. An answer that breaks these rules is ignored and `outputs` is used. The
+    /// answer must depend only on the node's settings and `inputs`, since a replay or an undo
+    /// derives it again. The default is `outputs`.
+    fn outputs_for(&self, _inputs: &[Schema]) -> Vec<Schema> {
+        self.outputs()
+    }
 
     /// Brings the outputs up to date with the inputs.
     ///
@@ -63,6 +85,10 @@ pub trait Node: fmt::Debug {
     /// list means the port didn't change, and its consumers aren't woken. Neither are they for
     /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
     /// drops them.
+    ///
+    /// An append means new rows at the live end. After an input's reset or revise the graph
+    /// passes each append the node returns on as a revise at the end of the output, since its
+    /// rows may come from older data (ADR 0037).
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -256,6 +282,9 @@ pub struct Graph {
     edits: Vec<HostEdit>,
     /// What undoes and redoes the host's edits.
     history: History,
+    /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
+    /// host's copy: each edit's inverse keeps its own list to connect again.
+    dropped: Vec<Connection>,
     // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
@@ -388,14 +417,21 @@ impl Graph {
     /// Takes `node` out of the graph, with its connections. Returns `false` if there is no
     /// such node.
     ///
-    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect). The other nodes keep
-    /// their ids.
+    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect), and connections
+    /// further downstream that relied on a schema it passed on are dropped
+    /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     pub fn remove(&mut self, node: NodeId) -> bool {
         let Some((description, signature)) = self.recipe(node) else {
             return false;
         };
-        let wires = self.disconnect_all(node);
+        let mut wires = self.disconnect_all(node);
         self.reset_slot(node, None);
+        let fed: Vec<NodeId> = wires
+            .iter()
+            .filter(|connection| connection.from.node == node)
+            .map(|connection| connection.to.node)
+            .collect();
+        wires.extend(self.rederive(fed));
         let restore = InverseEdit::Restore {
             node,
             description,
@@ -419,12 +455,11 @@ impl Graph {
     /// 2. `to` is already connected,
     /// 3. the output's schema doesn't satisfy the input's,
     /// 4. the connection would close a cycle: `to`'s node already runs before `from`'s.
+    ///
+    /// May drop connections downstream that no longer fit; see
+    /// [`take_dropped`](Self::take_dropped).
     pub fn connect(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
-        self.connect_wire(Wire {
-            from,
-            to,
-            edge: Edge::Forward,
-        })
+        self.connect_with(Connection::forward(from, to))
     }
 
     /// Feeds output port `from` into input port `to` over a feedback edge: `to`'s node gets the
@@ -448,32 +483,26 @@ impl Graph {
         from: OutputPort,
         to: InputPort,
     ) -> Result<(), ConnectError> {
-        self.connect_wire(Wire {
-            from,
-            to,
-            edge: Edge::Feedback,
-        })
+        self.connect_with(Connection::feedback(from, to))
     }
 
     /// Removes the connection into input port `port`, of either kind, and returns the output
     /// port that fed it.
     ///
     /// The node waits from then on, until the port is connected again. Its outputs keep their
-    /// last datasets meanwhile, so its consumers keep working from them. `None` if the port
-    /// doesn't exist or wasn't connected.
+    /// last datasets meanwhile. They go back to the schemas from [`Node::outputs`], so the
+    /// consumers that still fit keep working from those datasets, and the connections that
+    /// relied on a derived column are dropped ([`take_dropped`](Self::take_dropped)). `None`
+    /// if the port doesn't exist or wasn't connected.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
-        let source = wiring::disconnect(&mut self.ports, port)?;
+        let connection = wiring::disconnect(&mut self.ports, port)?;
         self.drop_next_step(port);
-        let wire = Wire {
-            from: source.from,
-            to: port,
-            edge: source.edge,
-        };
+        let dropped = self.rederive([port.node]);
         self.record(
             HostEdit::Disconnect { input: port },
-            vec![InverseEdit::Connect(wire)],
+            then_connect(InverseEdit::Connect(connection), dropped),
         );
-        Some(source.from)
+        Some(connection.from)
     }
 
     /// Whether a feedback edge holds changes for the next step, which makes its node due then.
@@ -486,12 +515,18 @@ impl Graph {
     }
 
     /// [`connect`](Self::connect) or [`connect_feedback`](Self::connect_feedback), by the
-    /// wire's edge.
-    fn connect_wire(&mut self, wire: Wire) -> Result<(), ConnectError> {
-        self.wire(wire)?;
+    /// connection's edge.
+    fn connect_with(&mut self, connection: Connection) -> Result<(), ConnectError> {
+        self.wire(connection)?;
+        let dropped = self.rederive([connection.to.node]);
         self.record(
-            connect_edit(wire),
-            vec![InverseEdit::Disconnect { input: wire.to }],
+            connect_edit(connection),
+            then_connect(
+                InverseEdit::Disconnect {
+                    input: connection.to,
+                },
+                dropped,
+            ),
         );
         Ok(())
     }
@@ -513,7 +548,8 @@ impl Graph {
     /// [`add_node`](Self::add_node) with a node already built.
     fn add_built(&mut self, node: Built) -> NodeId {
         let description = node.description.clone();
-        let id = self.insert(node);
+        let id = self.insert_slot(Some(node));
+        self.rederive([id]);
         self.record(
             HostEdit::Add {
                 node: id,
@@ -532,15 +568,29 @@ impl Graph {
         self.reset_slot(node, Some(new));
         // Connecting again runs every check `connect` does, so only the connections that fit
         // the new ports come back. They are a subset of the old ones, so none closes a cycle.
-        for &wire in &wires {
-            let _refused = self.wire(wire);
+        // The inputs go first, so the outputs have the schemas derived from them when the
+        // connections out of them are checked.
+        let (into, out_of): (Vec<_>, Vec<_>) = wires
+            .iter()
+            .partition(|connection| connection.to.node == node);
+        for &connection in &into {
+            let _refused = self.wire(connection);
+        }
+        self.rederive([node]);
+        for &connection in &out_of {
+            let _refused = self.wire(connection);
         }
         // Putting the old node back keeps the wires that are left, since they fit it, so only
-        // the dropped ones need connecting again.
-        let dropped: Vec<_> = wires
+        // the dropped ones need connecting again: the ones the new node refused, then the ones
+        // dropped downstream. `rederive` lists its own drops for `take_dropped`; the refused
+        // ones are added here.
+        let refused: Vec<_> = wires
             .into_iter()
-            .filter(|&wire| !wiring::is_wired(&self.ports, wire))
+            .filter(|&connection| !wiring::is_wired(&self.ports, connection))
             .collect();
+        self.dropped.extend(refused.iter().copied());
+        let dropped_downstream = self.rederive(out_of.iter().map(|connection| connection.to.node));
+        let dropped = refused.into_iter().chain(dropped_downstream);
         let (old, signature) = old;
         let put_back = InverseEdit::Replace {
             node,
@@ -555,6 +605,7 @@ impl Graph {
     fn restore_with(&mut self, node: NodeId, new: Built) {
         let description = new.description.clone();
         self.reset_slot(node, Some(new));
+        self.rederive([node]);
         self.record(
             HostEdit::Restore { node, description },
             vec![InverseEdit::Remove { node }],
@@ -579,18 +630,21 @@ impl Graph {
         );
     }
 
-    /// Puts `new` in slot `id` as if it were new, keeping the slot's connections. `new` has the
-    /// ports of the node it replaces, so every connection still fits.
+    /// Puts `new` in slot `id` as if it were new, keeping the slot's connections and output
+    /// schemas. `new` has the ports of the node it replaces, and derives its schemas from the
+    /// same settings and inputs ([`Node::outputs_for`]), so every connection still fits.
     fn restart_slot(&mut self, id: NodeId, new: Built) {
         let Some(ports) = self.ports.get_mut(id.0) else {
             return;
         };
         let sources = mem::take(&mut ports.sources);
         let consumers = mem::take(&mut ports.consumers);
+        let outputs = mem::take(&mut ports.outputs);
         self.reset_slot(id, Some(new));
         if let Some(ports) = self.ports.get_mut(id.0) {
             ports.sources = sources;
             ports.consumers = consumers;
+            ports.outputs = outputs;
         }
     }
 
@@ -634,12 +688,12 @@ impl Graph {
     /// Removes every connection into and out of `node`, and returns them, as
     /// [`wiring::disconnect_all`] does. The changes a feedback edge among them held for the
     /// next step go too.
-    fn disconnect_all(&mut self, node: NodeId) -> Vec<Wire> {
-        let wires = wiring::disconnect_all(&mut self.ports, node);
-        for wire in &wires {
-            self.drop_next_step(wire.to);
+    fn disconnect_all(&mut self, node: NodeId) -> Vec<Connection> {
+        let connections = wiring::disconnect_all(&mut self.ports, node);
+        for connection in &connections {
+            self.drop_next_step(connection.to);
         }
-        wires
+        connections
     }
 
     /// Drops the changes input `port` holds for the next step, once nothing feeds it over the
@@ -654,10 +708,12 @@ impl Graph {
         }
     }
 
-    /// [`connect_wire`](Self::connect_wire) without recording it.
-    fn wire(&mut self, wire: Wire) -> Result<(), ConnectError> {
-        wiring::connect(&mut self.ports, wire)?;
-        if let Some(inbox) = self.inboxes.get_mut(wire.to.node.0) {
+    /// [`connect_with`](Self::connect_with) without recording it or deriving schemas again.
+    fn wire(&mut self, connection: Connection) -> Result<(), ConnectError> {
+        wiring::connect(&mut self.ports, connection)?;
+        // A dropped connection made again, by an undo or by the host, is no longer dropped.
+        self.dropped.retain(|&dropped| dropped != connection);
+        if let Some(inbox) = self.inboxes.get_mut(connection.to.node.0) {
             inbox.rewired();
         }
         Ok(())
@@ -670,8 +726,9 @@ impl Graph {
         Some((ports.description.clone()?, ports.signature()))
     }
 
-    /// Adds `node` with no connections and a fresh state, and returns its id.
-    fn insert(&mut self, node: Built) -> NodeId {
+    /// Adds `node` with no connections and a fresh state, and returns its id. With `None` the
+    /// id stays empty, as if its node had been removed.
+    fn insert_slot(&mut self, node: Option<Built>) -> NodeId {
         let id = NodeId(self.nodes.len());
         // Placeholders, which `reset_slot` replaces.
         self.nodes.push(None);
@@ -680,7 +737,7 @@ impl Graph {
         self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
-        self.reset_slot(id, Some(node));
+        self.reset_slot(id, node);
         id
     }
 
@@ -905,6 +962,13 @@ impl Graph {
                 Ok(())
             }
             HostEdit::Wake { node } => self.wake(*node).then_some(()).ok_or_else(diverged),
+            HostEdit::Reserve { node } => {
+                if *node != NodeId(self.nodes.len()) {
+                    return Err(diverged());
+                }
+                self.reserve();
+                Ok(())
+            }
         }
     }
 
@@ -1011,7 +1075,7 @@ impl Graph {
                 }
                 Plan::Live | Plan::NotRecorded => continue,
             };
-            let (result, starting_over) = match self.update_node(id, now, replayed) {
+            let (result, starting_over, from_history) = match self.update_node(id, now, replayed) {
                 Update::Waiting => {
                     self.wait_for_reset(id);
                     continue;
@@ -1019,10 +1083,11 @@ impl Graph {
                 Update::Ran {
                     result,
                     starting_over,
-                } => (result, starting_over),
+                    from_history,
+                } => (result, starting_over, from_history),
             };
             let published = match &result {
-                Ok(produced) => self.publish(id, produced, starting_over),
+                Ok(produced) => self.publish(id, produced, starting_over, from_history),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
                     node: id,
                     error: error.clone(),
@@ -1091,21 +1156,20 @@ impl Graph {
         let queued: Vec<Vec<Change>> = inbox.changes.iter_mut().map(mem::take).collect();
         let starting_over = inbox.needs_reset;
         let sent = if starting_over {
-            datasets
-                .iter()
-                .map(|&dataset| vec![Change::Reset(dataset.clone())])
-                .collect()
+            resets(&datasets)
         } else {
             queued
         };
         inbox.woken = false;
         inbox.needs_reset = false;
+        let from_history = holds_history(ports, id, &sent);
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
             return Update::Ran {
                 result: result.clone(),
                 starting_over,
+                from_history,
             };
         }
         let inputs: Vec<Input<'_>> = datasets
@@ -1125,11 +1189,15 @@ impl Graph {
         Update::Ran {
             result: node.update(&mut context, &inputs),
             starting_over,
+            from_history,
         }
     }
 
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
     /// `starting_over` says whether the node got resets, and so must answer with them.
+    ///
+    /// `from_history` says whether an input got a reset or a revise. Each append the node
+    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
     ///
     /// The answer to resets is checked on every port before any is published, so a node that
     /// gets it wrong leaves all its outputs as they were.
@@ -1138,6 +1206,7 @@ impl Graph {
         id: NodeId,
         produced: &[Vec<Change>],
         starting_over: bool,
+        from_history: bool,
     ) -> Result<(), Failure> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
@@ -1161,7 +1230,12 @@ impl Graph {
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
-                self.publish_change(output, change)
+                let change = if from_history {
+                    self.append_as_revise(output, change)
+                } else {
+                    change.clone()
+                };
+                self.publish_change(output, &change)
                     .map_err(|error| Failure {
                         error,
                         published_some,
@@ -1172,7 +1246,7 @@ impl Graph {
         Ok(())
     }
 
-    /// Checks `change` against `output`'s declared schema, applies it to the cached dataset and
+    /// Checks `change` against `output`'s schema, applies it to the cached dataset and
     /// queues it for the consumers.
     ///
     /// A change that alters nothing, such as an append of no rows, is still checked but not
@@ -1196,6 +1270,30 @@ impl Graph {
             self.queue_for_consumers(output, change);
         }
         Ok(())
+    }
+
+    /// `change`, with an append turned into a revise of no rows at the end of `output`, which
+    /// applies the same. Any other change comes back unchanged, as does an append to an output
+    /// with no dataset, which publishing refuses.
+    fn append_as_revise(&self, output: OutputPort, change: &Change) -> Change {
+        let current = self
+            .outputs
+            .get(output.node.0)
+            .and_then(|slots| slots.get(output.port))
+            .and_then(Option::as_ref);
+        match (change, current) {
+            (Change::Append(rows), Some(current)) => {
+                let end = current.row_count();
+                Change::Revise {
+                    rows: end..end,
+                    with: rows.clone(),
+                }
+            }
+            (Change::Append(_), None)
+            | (Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. }, _) => {
+                change.clone()
+            }
+        }
     }
 
     fn apply_to_output(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
@@ -1234,10 +1332,13 @@ impl Graph {
             let Some(inbox) = self.inboxes.get_mut(consumer.node.0) else {
                 continue;
             };
-            let queue = match wiring::edge_into(&self.ports, consumer) {
-                Some(Edge::Forward) => &mut inbox.changes,
-                Some(Edge::Feedback) => &mut inbox.next_step,
-                None => continue,
+            // Every consumer of an output is connected to it, so `None` doesn't happen.
+            let Some(connection) = wiring::connection_into(&self.ports, consumer) else {
+                continue;
+            };
+            let queue = match connection.edge {
+                Edge::Forward => &mut inbox.changes,
+                Edge::Feedback => &mut inbox.next_step,
             };
             if let Some(queued) = queue.get_mut(consumer.port) {
                 queued.push(change.clone());
@@ -1289,16 +1390,19 @@ fn build_restart(
         .collect()
 }
 
-/// `first`, then an edit that connects each of `wires` again, with its kind of edge.
-fn then_connect(first: InverseEdit, wires: impl IntoIterator<Item = Wire>) -> Vec<InverseEdit> {
+/// `first`, then an edit that makes each of `connections` again, with its kind of edge.
+fn then_connect(
+    first: InverseEdit,
+    connections: impl IntoIterator<Item = Connection>,
+) -> Vec<InverseEdit> {
     let mut edits = vec![first];
-    edits.extend(wires.into_iter().map(InverseEdit::Connect));
+    edits.extend(connections.into_iter().map(InverseEdit::Connect));
     edits
 }
 
-/// The edit the journal records for making `wire`.
-fn connect_edit(wire: Wire) -> HostEdit {
-    let Wire { from, to, edge } = wire;
+/// The edit the journal records for making `connection`.
+fn connect_edit(connection: Connection) -> HostEdit {
+    let Connection { from, to, edge } = connection;
     match edge {
         Edge::Forward => HostEdit::Connect { from, to },
         Edge::Feedback => HostEdit::ConnectFeedback { from, to },
@@ -1378,3 +1482,9 @@ mod restart_tests;
 
 #[cfg(test)]
 mod feedback_tests;
+
+#[cfg(test)]
+mod saved_tests;
+
+#[cfg(test)]
+mod derive_tests;

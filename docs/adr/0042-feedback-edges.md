@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-09
 - Issue: #177
+- Amends: [ADR 0037](0037-history-never-arrives-as-an-append.md)
 
 ## Context
 
@@ -17,7 +18,7 @@ That needs a rule for how the scheduler orders the nodes such an edge joins whil
 graph stays acyclic, and the journal and a replay have to stay exact (DESIGN §7). "One step
 later" has to mean something when a step brings several bars. And the edge must give a strategy
 no way to send history to a live broker as new orders ([ADR 0031](0031-order-ports-and-arming.md),
-and ADR 0037 in #197).
+[ADR 0037](0037-history-never-arrives-as-an-append.md)).
 
 ## Options
 
@@ -42,7 +43,7 @@ Option 1.
 **The edge.** `Graph::connect_feedback(from, to)` feeds output `from` into input `to` over a
 feedback edge, and the journal records it as `HostEdit::ConnectFeedback`. `disconnect` removes
 either kind. An input takes one connection of either kind, and the schemas are checked as for
-`connect`.
+`connect`, against the source's declared schema (see Schemas).
 
 **Order.** A forward edge makes its source run first. A feedback edge makes its target run
 first. The graph refuses any connection, of either kind, that would make that order a loop, so
@@ -59,12 +60,27 @@ source's output with exactly those changes applied. Nothing is copied.
 
 Until the source sends its first reset, the input reads as an empty dataset with the columns
 of the source's declared schema, keyed by its first column of the key's type, instead of making
-the node wait. The usual rule would deadlock the loop: a strategy
-waiting for fills, and a broker waiting for orders.
+the node wait. The usual rule would deadlock the loop: a strategy waiting for fills, and a
+broker waiting for orders. A declared schema that can't describe such a dataset, with no
+column of its key's type or two columns of one name, would bring that deadlock back, so the
+graph refuses the edge with `ConnectError::NoEmptyDataset`.
+
+**Schemas.** A feedback edge hands on its source's declared schema
+([ADR 0032](0032-output-schemas-derived-from-inputs.md)), never the one the source derives.
+Schemas are derived in run order, and a feedback edge points the other way, so the target
+would otherwise derive from a schema that its own outputs go on to change. With the declared
+schema, an edit upstream of the source changes neither the target's schemas nor whether the
+edge fits, so derivation stays one pass and never drops a feedback edge. The dataset the
+target reads may have more columns than that schema lists, as with any input.
 
 **Edits.** Disconnecting the edge, or removing either node, drops the changes it held, and
 connecting again gives the node a reset, as any rewiring does. Undo, replace and the restore of
-a removed node put each edge back with its kind. A restart builds again every node its outputs
+a removed node put each edge back with its kind, and so does `Graph::take_dropped`, which
+lists `Connection`s with their kind. `Graph::save` records each connection's kind, and
+`Graph::load` makes a feedback edge before the forward ones out of its target, since it needs
+nothing connected first. `workspace.json` gains an `"edge": "feedback"` member on such a
+connection, which is format version 2 ([ADR 0035](0035-workspace-json.md)): a version 1
+reader ignores members it doesn't know and would load the edge as a forward one. A restart builds again every node its outputs
 reach over either kind of edge, so the strategy restarts with its broker. The licence record
 passes over a feedback edge as over a forward one.
 
@@ -94,12 +110,20 @@ places an order again after a refusal.
 
 **Safety.** The edge carries data into a strategy only. Orders still reach a broker over a
 forward edge, through the gate on a live broker's orders input, whatever feeds that input. The
-gate passes each order once, and never one dated at or before the last it saw (ADR 0031). ADR
-0037 (#197) will stop the gate from passing as new orders anything a node returns after a reset
-or revise on any input, feedback inputs included. So fills fed back after a reconnect can
-make a strategy rewrite its history, but the gate keeps the rewritten rows from the exchange. A
-test in `achart-host` wires a gated broker's fills back into a strategy whose orders they
-rewrite, and checks that only new orders pass.
+gate passes only an append's rows, each once, and never one dated before the last it saw
+([ADR 0031](0031-order-ports-and-arming.md), [ADR 0037](0037-history-never-arrives-as-an-append.md)).
+
+ADR 0037 makes every append a node returns a revise when one of its inputs got a reset or a
+revise. Over a feedback edge only a reset counts. A broker whose orders input got a revise
+sends its new fills on as a revise too, so with revises counting, a strategy that got one would
+send its next orders as a revise, the broker its next fills, and so on: once history entered
+the loop, no live order would pass again. A revise fed back can make the strategy rewrite
+orders it sent, and those go on as a revise or an update, which the gate never passes. The
+rows the strategy adds at the end are no older than those a fill appended late, which no rule
+can hold back either. A reset fed back, such as the broker's first or one after a reconnect,
+still counts, so the orders a strategy adds in the step it arrives don't pass. Two tests in
+`achart-host` wire a gated broker's fills back into a strategy, one revising a fill in and one
+resetting the fills, and check that no rewritten order passes and new ones do.
 
 ## Consequences
 
@@ -109,6 +133,6 @@ a feedback edge. The edge is the graph's, so a plugin strategy gets it with no A
 Every strategy and broker uses the new schemas: `MaCross` writes a `limit` column with no
 values, and a broker's fills carry `order`.
 
-Workspaces that save a graph (#128) have to record each edge's kind, and the app needs a way to
-wire a feedback edge. Resting limit orders, stops and cancels, which the gate's "pass once"
+The app needs a way to wire a feedback edge, and a host that steps only when it wakes a node has
+to step while `Graph::feedback_waiting` is true. Resting limit orders, stops and cancels, which the gate's "pass once"
 rule would have to cover, are #201.

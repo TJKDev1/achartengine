@@ -1,7 +1,9 @@
 //! Tests of feedback edges, which hand a node's changes to another one step later (ADR 0042).
 
 use super::replay_tests::{RandomWalk, bar, bars_schema, describe};
-use super::{ConnectError, Context, Graph, Input, Node, NodeError, NodeId};
+use super::{
+    ConnectError, Connection, Context, Edge, Graph, Input, Node, NodeError, NodeId, SavedGraph,
+};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -193,9 +195,14 @@ fn a_feedback_edge_hands_a_steps_changes_on_at_the_next() {
         Seen {
             now: Timestamp(30),
             dataset: after_second,
-            changes: vec![Change::Append(bar(Timestamp(20), 1.0))],
+            // The counter got a reset in the second step, so the row it added then goes on as
+            // a revise at the end, not an append (ADR 0037).
+            changes: vec![Change::Revise {
+                rows: 1..1,
+                with: bar(Timestamp(20), 1.0),
+            }],
         },
-        "the third step brings the second step's append"
+        "the third step brings the second step's change"
     );
 }
 
@@ -345,4 +352,106 @@ fn a_feedback_edit_says_what_it_did() {
         edit.to_string(),
         "feed output 0 of node 2 back into input 1 of node 1 one step later"
     );
+}
+
+#[test]
+fn a_save_records_each_edges_kind_and_a_load_makes_it_again() {
+    let mut fed = Loop::new();
+    fed.step(10);
+    let saved = fed.graph.save();
+    assert_eq!(
+        saved.connections,
+        [
+            Connection::forward(fed.walk.output(0), fed.counter.input(0)),
+            Connection::feedback(fed.mirror.output(0), fed.counter.input(1)),
+            Connection::forward(fed.counter.output(0), fed.mirror.input(0)),
+        ]
+    );
+    let mut nodes = factory(Rc::clone(&fed.seen));
+    let loaded = Graph::load(&saved, &mut nodes).unwrap();
+    assert_eq!(loaded.unconnected, Vec::new());
+    let mut graph = loaded.graph;
+    assert_eq!(graph.save(), saved, "a load and a save give the same");
+    assert_eq!(graph.order(), [fed.walk, fed.counter, fed.mirror]);
+    graph.wake(fed.walk);
+    graph.step(Timestamp(10)).unwrap();
+    assert!(graph.feedback_waiting(), "the mirror's reset goes back");
+}
+
+#[test]
+fn a_load_makes_a_feedback_edge_saved_before_what_feeds_its_source() {
+    // The feedback edge comes first in the file, and its source has no input yet when it is
+    // made, which a forward edge would wait for.
+    let mut fed = Loop::new();
+    let mut saved: SavedGraph = fed.graph.save();
+    saved.connections.reverse();
+    let mut nodes = factory(Rc::clone(&fed.seen));
+    let loaded = Graph::load(&saved, &mut nodes).unwrap();
+    assert_eq!(loaded.unconnected, Vec::new());
+    saved.connections.sort_by_key(|connection| connection.to);
+    assert_eq!(loaded.graph.save(), saved);
+    fed.step(10);
+}
+
+#[test]
+fn replacing_a_node_keeps_the_kind_of_each_edge() {
+    let mut fed = Loop::new();
+    let mut nodes = factory(Rc::clone(&fed.seen));
+    fed.graph
+        .replace(fed.mirror, describe("mirror"), &mut nodes)
+        .unwrap();
+    let edges: Vec<Edge> = fed
+        .graph
+        .save()
+        .connections
+        .iter()
+        .map(|connection| connection.edge)
+        .collect();
+    assert_eq!(edges, [Edge::Forward, Edge::Feedback, Edge::Forward]);
+    assert_eq!(fed.graph.take_dropped(), Vec::new());
+}
+
+/// Declares an output keyed by time with no time column, which no dataset can have.
+#[derive(Debug)]
+struct NoTimeColumn;
+
+impl Node for NoTimeColumn {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Schema {
+            columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![Vec::new()])
+    }
+}
+
+#[test]
+fn a_feedback_edge_from_an_output_with_no_empty_dataset_is_refused() {
+    // The counter would wait for the source's first reset, and the source might wait for the
+    // counter, so the graph refuses the edge instead.
+    let seen = Rc::default();
+    let mut nodes = factory(Rc::clone(&seen));
+    let mut graph = Graph::new();
+    let counter = graph
+        .add_described(describe("counter"), &mut nodes)
+        .unwrap();
+    let odd = graph.add_node(Box::new(NoTimeColumn), describe("odd"));
+    let from = odd.output(0);
+    assert_eq!(
+        graph.connect_feedback(from, counter.input(1)),
+        Err(ConnectError::NoEmptyDataset { from })
+    );
+    graph.connect(from, counter.input(1)).unwrap();
 }

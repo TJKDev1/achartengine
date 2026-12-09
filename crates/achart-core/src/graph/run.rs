@@ -4,7 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::wiring::Edge;
+use super::wiring::{self, Edge};
 use super::{NodeError, NodeId, Ports, RunError};
 use crate::change::Change;
 use crate::dataset::Dataset;
@@ -60,7 +60,8 @@ impl Inbox {
     }
 
     /// Moves the changes feedback edges brought in the last step to `changes`, at the start of
-    /// a step. They come after nothing: `changes` is empty between steps.
+    /// a step. `changes` is empty between steps, so they arrive alone and in the order they
+    /// were made.
     pub(super) fn deliver_feedback(&mut self) {
         for (changes, next_step) in self.changes.iter_mut().zip(&mut self.next_step) {
             changes.append(next_step);
@@ -107,10 +108,11 @@ pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes.
+    /// of its queued changes, and `from_history` whether any input got a reset or a revise.
     Ran {
         result: Result<Vec<Vec<Change>>, NodeError>,
         starting_over: bool,
+        from_history: bool,
     },
 }
 
@@ -152,11 +154,43 @@ pub(super) fn input_datasets<'a>(
             let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
             match source.edge {
                 Edge::Forward => dataset,
-                Edge::Feedback => dataset.or_else(|| {
-                    let empty = ports.get(from.node.0)?.empty_outputs.get(from.port)?;
-                    empty.as_ref()
-                }),
+                Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from)),
             }
         })
+        .collect()
+}
+
+/// Whether `sent`, node `node`'s changes on each input, may bring older data, so the rows the
+/// node returns may come from it ([`Graph::publish`](super::Graph::publish), ADR 0037).
+///
+/// A reset or a revise does over a forward edge. Over a feedback edge only a reset does
+/// (ADR 0042): a source in the loop that got a revise sends its new rows on as a revise too,
+/// so if that revise counted, every step after one would mute the next, and a live strategy
+/// fed its broker's fills would never pass another order. A revise over the edge can make the
+/// node rewrite rows it sent, which go on as a revise or an update that no order gate passes.
+/// The rows it adds at the end are no older than those a late append on the edge could bring.
+pub(super) fn holds_history(ports: &[Ports], node: NodeId, sent: &[Vec<Change>]) -> bool {
+    let edges = ports
+        .get(node.0)
+        .map_or(&[][..], |ports| &ports.sources[..]);
+    sent.iter().enumerate().any(|(port, changes)| {
+        let over_feedback = edges
+            .get(port)
+            .copied()
+            .flatten()
+            .is_some_and(|source| source.edge == Edge::Feedback);
+        changes.iter().any(|change| match change {
+            Change::Reset(_) => true,
+            Change::Revise { .. } => !over_feedback,
+            Change::Append(_) | Change::UpdateLast(_) => false,
+        })
+    })
+}
+
+/// A reset of each of `datasets`, for a node starting over.
+pub(super) fn resets(datasets: &[&Dataset]) -> Vec<Vec<Change>> {
+    datasets
+        .iter()
+        .map(|&dataset| vec![Change::Reset(dataset.clone())])
         .collect()
 }

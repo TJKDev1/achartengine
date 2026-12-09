@@ -30,8 +30,8 @@ to show the values and the host what may be done with them ([§5](DESIGN.md#5-da
 and events are all datasets ([§5](DESIGN.md#5-data-model)).
 
 **Feedback edge**: a connection that hands the changes its source makes in one step to its
-target at the start of the next, so a strategy can read its broker's fills although the graph
-has no cycles. The target runs before the source in every step
+target at the start of the next, so a strategy can read its broker's fills. The wires then form
+a loop, but the order the nodes run in doesn't: the target runs before the source in every step
 ([§6.2](DESIGN.md#62-graph), [ADR 0042](adr/0042-feedback-edges.md)).
 
 **Fuel**: the instruction budget the runtime backend gives a plugin for each call. Every request
@@ -97,6 +97,12 @@ node is added ([§6.2](DESIGN.md#62-graph)).
 **Seed**: the number a graph's random generators start from. Each node's generator is seeded from
 the graph's seed and the node's id, so adding a node doesn't change what the others draw
 ([§7](DESIGN.md#7-determinism-d8)).
+
+**Settings schema**: the settings a plugin's node takes, each with a type, a default, limits and
+a label, in groups a form shows as sections. It is stored in the module's `achart.settings`
+section, and the host checks a node's settings against it before it builds the node
+([§4.4](DESIGN.md#44-plugin-host-achart-host), [ADR 0040](adr/0040-settings-schemas.md)). It is
+unrelated to a dataset's **Schema**.
 
 **Shell**: the plugin role that arranges panels and charts into a whole UI, such as a scalper
 layout ([§6.1](DESIGN.md#61-roles)).

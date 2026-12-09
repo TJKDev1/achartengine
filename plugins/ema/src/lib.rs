@@ -8,6 +8,8 @@
 
 use achart_indicators::Ema;
 use achart_sdk::Settings;
+use achart_sdk::core::ColumnType;
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 /// The EMA the settings describe.
 fn ema(settings: &Settings) -> Result<Ema, String> {
@@ -17,7 +19,18 @@ fn ema(settings: &Settings) -> Result<Ema, String> {
     Ema::new(column, period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
 }
 
-achart_sdk::compute_plugin!(ema, id = "achart.ema");
+/// The EMA's settings, which the host checks and an app shows as a form (ADR 0040).
+const SETTINGS: SettingsSchema = SettingsSchema {
+    groups: &[Group {
+        label: "Inputs",
+        fields: &[
+            Field::column("column", "Source", "close", &[ColumnType::F64]),
+            Field::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
+        ],
+    }],
+};
+
+achart_sdk::compute_plugin!(ema, id = "achart.ema", settings = SETTINGS);
 
 #[cfg(test)]
 mod tests;

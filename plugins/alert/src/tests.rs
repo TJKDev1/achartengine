@@ -387,6 +387,59 @@ fn only_appended_rows_fire_and_a_failed_post_is_logged() {
     assert_eq!(warnings, ["the webhook answered the alert with 500"]);
 }
 
+/// Passes its input on whole, as a [`Recomputed`] node does with any computation.
+#[derive(Debug)]
+struct Whole;
+
+impl Recompute for Whole {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![rows(&[], &[]).schema()]
+    }
+
+    fn recompute(
+        &mut self,
+        _context: &mut Context<'_>,
+        inputs: &[&Dataset],
+    ) -> Result<Vec<Dataset>, NodeError> {
+        Ok(inputs.iter().map(|&input| input.clone()).collect())
+    }
+}
+
+#[test]
+fn older_rows_reaching_an_empty_input_fire_nothing() {
+    let host = host(approved_with_host());
+    let alerts = host.bus.listen(ALERT);
+    let batches = vec![
+        vec![Change::Reset(rows(&[], &[]))],
+        // Older rows, which a source sends as a revise at row 0. `Recomputed` sends them on as
+        // an append, since what it had sent is empty, and the graph makes that a revise.
+        vec![Change::Revise {
+            rows: 0..0,
+            with: rows(&[1, 2], &[1.0, 2.0]),
+        }],
+        vec![Change::Append(rows(&[5], &[3.0]))],
+    ];
+    let errors = run_script_through(
+        &host,
+        &settings(""),
+        batches,
+        Some(Box::new(Recomputed::new(Whole))),
+    );
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        decode_all(&alerts.take()),
+        [Alert {
+            time: Timestamp(5),
+            text: "order 3".into()
+        }],
+        "only the live row after the history fires"
+    );
+}
+
 #[test]
 fn an_empty_webhook_posts_nothing() {
     let host = host(approved_with_host());
@@ -413,7 +466,7 @@ fn a_text_naming_a_missing_column_fails_the_update() {
         vec![Change::Reset(rows(&[], &[]))],
         vec![Change::Append(rows(&[1], &[1.0]))],
     ];
-    let settings = Settings::new().with("text", "{price}");
+    let settings = Settings::new().with("text", "{price}").with("webhook", "");
     let errors = run_script(&host, &settings, batches);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
@@ -426,8 +479,8 @@ fn a_text_naming_a_missing_column_fails_the_update() {
 fn bad_settings_are_refused() {
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
     for (settings, error) in [
-        (Settings::new(), "text"),
-        (Settings::new().with("text", "{a"), "without a `}`"),
+        (Settings::new(), "the setting `text` is missing"),
+        (settings("").with("text", "{a"), "without a `}`"),
         (
             Settings::new().with("text", "hi").with("webhook", 1_i64),
             "`webhook` must be a str",
