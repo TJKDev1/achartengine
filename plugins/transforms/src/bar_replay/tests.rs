@@ -205,7 +205,7 @@ fn a_new_bar_the_clock_has_passed_shows_at_once() {
 }
 
 #[test]
-fn a_change_to_the_last_shown_bar_updates_it() {
+fn a_change_to_the_last_shown_bar_revises_it() {
     let mut forming = ROWS;
     forming[1].4 = 9.0;
     // With the clock at 120, the second batch changes the bar at 240, which isn't shown, and the
@@ -225,7 +225,11 @@ fn a_change_to_the_last_shown_bar_updates_it() {
     replay.feed(120);
     assert_eq!(
         replay.last_seen(),
-        vec![Change::UpdateLast(bars(&forming[1..2]))]
+        vec![Change::Revise {
+            rows: 1..2,
+            with: bars(&forming[1..2]),
+        }],
+        "as a revise, since the bars a replay reaches are history"
     );
     assert_eq!(replay.output(), &bars(&forming[..2]));
 }

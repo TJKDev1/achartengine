@@ -28,7 +28,8 @@ use crate::rows::{change_for, time_key};
 /// than an append: they are history, so no alert fires for them and no live broker gets a
 /// strategy's orders on them (ADR 0037). Moving it back revises away the rows
 /// past the new time, so a seek to an earlier time gives the outputs that time had. A change to
-/// a row the clock has reached is passed on from that row; rows past the clock wait for it.
+/// a row the clock has reached is passed on from that row, as a revise too; rows past the clock
+/// wait for it.
 #[derive(Clone, Debug)]
 pub struct BarReplay {
     /// The columns the input needs, and the output promises while the input is unconnected.
@@ -108,16 +109,22 @@ impl Node for BarReplay {
     }
 }
 
-/// `change` with an append made a revise of no rows at `end`, the output's row count, which
-/// applies the same. The rows the clock reaches are history, so no alert fires for them and no
-/// live broker gets the orders a strategy makes on them (ADR 0037).
-fn as_history(change: Change, end: usize) -> Change {
+/// `change` with an append or an update of the last row made a revise from `first`, the
+/// first output row it changes, which applies the same. The rows the clock reaches are history,
+/// so no alert fires for them and no live broker gets the orders a strategy makes on them
+/// (ADR 0037). An update counts too: the output never gets an append, so it has no live rows,
+/// and the graph treats every revise of it as history (ADR 0044).
+fn as_history(change: Change, first: usize) -> Change {
     match change {
         Change::Append(rows) => Change::Revise {
-            rows: end..end,
+            rows: first..first,
             with: rows,
         },
-        Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => change,
+        Change::UpdateLast(row) => Change::Revise {
+            rows: first..first + 1,
+            with: row,
+        },
+        Change::Reset(_) | Change::Revise { .. } => change,
     }
 }
 
