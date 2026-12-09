@@ -167,8 +167,8 @@ impl WindowRenderer {
 
     /// The triangles for `commands` on the window.
     ///
-    /// When the atlas fills up during the frame, it grows, or once it can't, it's emptied, and
-    /// the frame is laid out again ([`Text::lay_out_frame`]). A frame whose own glyphs don't fit
+    /// When the atlas fills up during the frame, it grows and the frame is laid out again. Once
+    /// the atlas can't grow, it's emptied first ([`Text::lay_out_frame`]). A frame whose own glyphs don't fit
     /// still draws, without the glyphs left over.
     fn triangles(&mut self, commands: &[Command]) -> Vec<mesh::Vertex> {
         let (width, height) = (pixels(self.config.width), pixels(self.config.height));
@@ -176,15 +176,21 @@ impl WindowRenderer {
             .lay_out_frame(|text| mesh::triangles(commands, width, height, text))
     }
 
-    /// Copies the rows of the atlas that changed since the last frame to the GPU, into a new
-    /// texture if the atlas has grown.
+    /// Makes a new atlas texture and bind group when the atlas has grown to `size`. The grown
+    /// atlas marks all its rows changed, so the copy after this fills the new texture.
+    fn resize_atlas_texture(&mut self, size: u32) {
+        if size == self.atlas_texture.width() {
+            return;
+        }
+        self.atlas_texture = create_atlas(&self.device, size);
+        self.bind_group =
+            create_bind_group(&self.device, &self.bind_group_layout, &self.atlas_texture);
+    }
+
+    /// Copies the rows of the atlas that changed since the last frame to the GPU.
     fn copy_atlas(&mut self) {
         let size = self.text.atlas().size();
-        if size != self.atlas_texture.width() {
-            self.atlas_texture = create_atlas(&self.device, size);
-            self.bind_group =
-                create_bind_group(&self.device, &self.bind_group_layout, &self.atlas_texture);
-        }
+        self.resize_atlas_texture(size);
         let atlas = self.text.atlas_mut();
         let Some(rows) = atlas.take_changed_rows() else {
             return;

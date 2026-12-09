@@ -94,7 +94,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 ### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
 - Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
-- Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)). The atlas starts at 1024 by 1024 texels. When a frame's glyphs don't fit, it doubles, up to 4096 or the device's largest texture if that's smaller, and the frame is laid out again. Once it can't grow, it's emptied and the frame laid out again, which drops the glyphs only earlier frames used.
+- Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)). The atlas starts at 1024 by 1024 texels. When a frame's glyphs don't fit, it doubles, up to 4096 or the device's largest texture if that's smaller, or, once it can't grow, it's emptied, which drops the glyphs only earlier frames used. Either way the frame is then laid out again.
 
 ### 4.6 Plugin SDK (`achart-sdk`)
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, not on the host.

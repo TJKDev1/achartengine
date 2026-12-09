@@ -10,6 +10,8 @@
 mod atlas;
 mod glyph;
 
+#[cfg(test)]
+pub(crate) use atlas::MAX_ATLAS_SIZE;
 pub(crate) use atlas::{Atlas, AtlasRect, SOLID_TEXEL, largest_size};
 
 use atlas::MAX_GROWTHS;
@@ -29,9 +31,9 @@ const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 /// leave uneven gaps in small text.
 const SUBPIXEL_STEPS: u8 = 4;
 
-/// The largest size text is drawn at, in pixels per em. A glyph of a larger size wouldn't fit
-/// in the atlas at its start size, and drawing it to find out takes seconds and gigabytes at the sizes a broken
-/// draw list can ask for.
+/// The largest size text is drawn at, in pixels per em. Glyphs much larger than this wouldn't
+/// fit even in the largest atlas, and drawing one to find out takes seconds and gigabytes at
+/// the sizes a broken draw list can ask for.
 const MAX_SIZE: f32 = 1024.0;
 
 /// Inter Regular, ready to shape and draw. `None` only if the file built into the crate isn't a
@@ -157,8 +159,9 @@ impl Text {
     /// frame uses get the space and the ones only earlier frames used go. Glyphs that don't fit
     /// even then are left out of the frame.
     ///
-    /// The atlas grows at most [`MAX_GROWTHS`] times, so a frame is laid out at most that many
-    /// times plus two.
+    /// The loop is bounded by [`MAX_GROWTHS`] although `grow` stops at the largest size anyway,
+    /// so a broken `grow` can't make a frame lay out forever. A frame is laid out at most
+    /// `MAX_GROWTHS + 2` times.
     pub(crate) fn lay_out_frame<T>(&mut self, mut lay_out: impl FnMut(&mut Self) -> T) -> T {
         let mut frame = lay_out(self);
         for _ in 0..MAX_GROWTHS {
@@ -182,7 +185,7 @@ impl Text {
         &self.atlas
     }
 
-    /// The atlas, for copying to the GPU.
+    /// The atlas, for copying it to the GPU and for the tests to fill it.
     pub(crate) const fn atlas_mut(&mut self) -> &mut Atlas {
         &mut self.atlas
     }
@@ -293,7 +296,10 @@ fn whole_pixels(pixels: impl Into<i64>) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::atlas::{MAX_SIZE, START_SIZE};
+    use super::atlas::{MAX_ATLAS_SIZE, START_ATLAS_SIZE};
+
+    /// The largest size of an atlas that can't grow.
+    const NO_GROWTH: u32 = START_ATLAS_SIZE;
     use super::{
         GlyphQuad, SUBPIXEL_STEPS, Text, glyph, inter, largest_size, shape, subpixel_step,
         whole_pixels,
@@ -303,7 +309,9 @@ mod tests {
     use skrifa::GlyphId;
 
     fn layout(content: &str, origin: Point, size: f32) -> Vec<GlyphQuad> {
-        Text::new(MAX_SIZE).unwrap().layout(origin, content, size)
+        Text::new(MAX_ATLAS_SIZE)
+            .unwrap()
+            .layout(origin, content, size)
     }
 
     fn glyph_id(character: char) -> GlyphId {
@@ -358,7 +366,7 @@ mod tests {
 
     #[test]
     fn a_glyph_between_pixels_is_drawn_at_its_subpixel_step() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         // A quarter of a pixel past 10 is the first step. The baseline rounds to 30.
         let quads = text.layout(Point::new(10.25, 30.4), "H", 20.0);
         let expected = glyph::draw(&inter().unwrap(), glyph_id('H'), 20.0, 0.25).unwrap();
@@ -399,7 +407,7 @@ mod tests {
 
     #[test]
     fn the_same_glyph_at_the_same_place_reuses_its_mask() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         let first = text.layout(Point::new(0.0, 20.0), "8", 12.0);
         let again = text.layout(Point::new(40.0, 60.0), "8", 12.0);
         assert_eq!(first[0].mask, again[0].mask, "drawn once");
@@ -481,16 +489,16 @@ mod tests {
 
     #[test]
     fn glyphs_too_large_for_the_atlas_are_skipped_without_overflowing() {
-        let mut text = Text::new(START_SIZE).unwrap();
-        // A vertical bar at 1000 pixels per em is about 1200 tall, more than an atlas that may
-        // not grow past 1024.
+        let mut text = Text::new(NO_GROWTH).unwrap();
+        // A vertical bar at 1000 pixels per em is about 1200 tall, more than an atlas that can't
+        // grow holds.
         assert!(text.layout(Point::new(0.0, 0.0), "|", 1000.0).is_empty());
         assert!(!text.take_overflowed(), "clearing the atlas wouldn't help");
     }
 
     #[test]
     fn sizes_past_the_largest_draw_nothing() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         // A full stop this size would fit in the atlas, so only the size limit stops it.
         assert!(text.layout(Point::new(0.0, 0.0), ".", 2000.0).is_empty());
         assert!(!text.take_overflowed(), "never tried");
@@ -498,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_full_atlas_overflows_until_cleared() {
-        let mut text = Text::new(START_SIZE).unwrap();
+        let mut text = Text::new(NO_GROWTH).unwrap();
         // Ten capitals from 60 to 100 pixels per em take far more than the atlas.
         for size in 60..100_u16 {
             text.layout(Point::new(0.0, 100.0), "ABCDEFGHIJ", f32::from(size));
@@ -523,14 +531,17 @@ mod tests {
 
     #[test]
     fn a_frame_that_doesnt_fit_grows_the_atlas_and_keeps_its_glyphs() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         let origin = Point::new(0.0, 100.0);
         let eight = text.layout(origin, "8", 12.0)[0].mask;
         fill_atlas(&mut text);
         let quads = text.lay_out_frame(|text| text.layout(origin, "K", 99.0));
         assert_eq!(quads.len(), 1, "the K fits once the atlas has grown");
-        assert_eq!(text.atlas().size(), 2 * START_SIZE, "doubled");
-        assert!(quads[0].mask.y >= START_SIZE, "in the new space");
+        assert_eq!(text.atlas().size(), 2 * START_ATLAS_SIZE, "doubled");
+        assert!(
+            quads[0].mask.x >= START_ATLAS_SIZE,
+            "in the new space beside the last row"
+        );
         assert_eq!(text.glyphs.len(), 2, "the 8 and the K");
         assert_eq!(
             text.layout(origin, "8", 12.0)[0].mask,
@@ -542,13 +553,13 @@ mod tests {
 
     #[test]
     fn a_frame_grows_the_atlas_as_often_as_it_needs() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         fill_atlas(&mut text);
         text.atlas_mut().grow();
         fill_atlas(&mut text);
         let quads = text.lay_out_frame(|text| text.layout(Point::new(0.0, 100.0), "K", 99.0));
         assert_eq!(quads.len(), 1, "drawn");
-        assert_eq!(text.atlas().size(), MAX_SIZE, "doubled twice");
+        assert_eq!(text.atlas().size(), MAX_ATLAS_SIZE, "doubled twice");
     }
 
     #[test]
@@ -567,8 +578,8 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_too_large_for_the_largest_atlas_leaves_glyphs_out() {
-        let mut text = Text::new(START_SIZE).unwrap();
+    fn a_frame_too_large_for_an_atlas_that_cant_grow_leaves_glyphs_out() {
+        let mut text = Text::new(NO_GROWTH).unwrap();
         let origin = Point::new(0.0, 100.0);
         // Ten capitals from 60 to 100 pixels per em take far more than the atlas.
         let quads = text.lay_out_frame(|text| {
@@ -583,7 +594,7 @@ mod tests {
 
     #[test]
     fn debug_output_counts_the_glyphs() {
-        let mut text = Text::new(MAX_SIZE).unwrap();
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         text.layout(Point::new(0.0, 20.0), "ab", 12.0);
         assert_eq!(
             format!("{text:?}"),

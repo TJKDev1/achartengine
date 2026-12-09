@@ -210,7 +210,7 @@ fn corners(rect: Rect) -> [Point; 4] {
 /// A position or size in the atlas, in texels, as an `f32`.
 #[expect(
     clippy::cast_precision_loss,
-    reason = "the atlas is at most 4096 texels a side, far below 2^24, where f32 starts to round"
+    reason = "the atlas is at most MAX_ATLAS_SIZE texels a side, far below 2^24, where f32 starts to round"
 )]
 const fn texels(count: u32) -> f32 {
     count as f32
@@ -219,7 +219,7 @@ const fn texels(count: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
-    use crate::text::{SOLID_TEXEL, Text};
+    use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
     use achart_draw::{Color, Command, Point, Rect, Stroke};
 
     const RED: Color = Color::rgb(255, 0, 0);
@@ -229,9 +229,6 @@ mod tests {
         b: 3,
         a: 4,
     };
-
-    /// The largest atlas the tests' text may grow to.
-    const MAX_ATLAS_SIZE: u32 = 4096;
 
     /// The triangles for `commands`, with text laid out into a fresh atlas.
     fn draw(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
@@ -459,7 +456,9 @@ mod tests {
             height: 10.0,
         });
         let mut text_layout = Text::new(MAX_ATLAS_SIZE).unwrap();
-        for size in [1024.0, 2048.0] {
+        // The second pass checks the UVs follow the atlas once it has grown.
+        for _ in 0..2 {
+            let size = texels(text_layout.atlas().size());
             let vertices = triangles(
                 core::slice::from_ref(&square),
                 100.0,
@@ -474,7 +473,7 @@ mod tests {
                     "the centre of the solid texel in a {size} atlas"
                 );
             }
-            text_layout.atlas_mut().grow();
+            assert!(text_layout.atlas_mut().grow());
         }
     }
 
@@ -485,8 +484,8 @@ mod tests {
     )]
     fn each_glyph_is_a_quad_showing_its_mask() {
         let mut text_layout = Text::new(MAX_ATLAS_SIZE).unwrap();
-        // A grown atlas, so the texels are a fraction of its new size, with a full row first,
-        // so the glyphs' masks start below the top of the atlas.
+        // The atlas has grown, so the UVs must be fractions of its new size. A full row comes
+        // first, so the glyphs' masks start below the top of the atlas.
         let atlas = text_layout.atlas_mut();
         atlas.grow();
         let atlas_size = atlas.size();
