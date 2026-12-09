@@ -1,14 +1,19 @@
-//! The bus that plugins and the app publish and subscribe on (DESIGN §6.4, ADR 0029).
+//! The bus that plugins and the app publish and subscribe on (DESIGN §6.4, ADR 0029), and that
+//! carries requests to the services plugins provide (ADR 0046).
 
+use achart_abi::services::Needed;
+use achart_abi::{ErrorKind, HostError, Services};
 use achart_core::{Licence, LicenceRule};
 use alloc::collections::VecDeque;
+use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::link::{Inbox, WeakInbox};
+use crate::link::{Caller, Inbox, WeakInbox};
+use crate::service_registry::{Dependent, ServiceRegistry, UnmetNeed};
 
 /// How many messages the bus holds between two deliveries. A publish past it is refused, so a
 /// plugin that publishes in a loop can't fill the host's memory. A [`Listener`] keeps as many.
@@ -18,6 +23,10 @@ pub const MAX_QUEUED_BUS_MESSAGES: usize = 10_000;
 /// may hold unread ([`MAX_UNREAD_SOCKET_BYTES`](crate::MAX_UNREAD_SOCKET_BYTES)). A
 /// [`Listener`] keeps as many.
 pub const MAX_QUEUED_BUS_BYTES: usize = 16 << 20;
+
+/// How many requests a node that provides services may hold without answering them. A request
+/// past it fails, so a provider that never answers can't fill the host's memory.
+pub const MAX_UNANSWERED_REQUESTS: usize = 10_000;
 
 /// The licence of a message whose publisher's reads the host couldn't see: it forbids every
 /// use, so the message can't carry licensed rows past the checks.
@@ -46,23 +55,72 @@ pub(crate) const UNKNOWN_LICENCE: Licence = Licence {
 ///
 /// A plugin needs the `bus` permission for each topic it publishes on or subscribes to. The app
 /// needs none: [`publish`](Self::publish) and [`listen`](Self::listen) are its own.
+///
+/// # Services
+///
+/// The bus also carries requests to the services plugins provide (ADR 0046). The app installs
+/// each plugin's services, from [`read_services`](crate::read_services), with
+/// [`install_services`](Self::install_services) when it loads the plugin, which reports the
+/// needs no installed plugin meets, and forgets them with
+/// [`remove_services`](Self::remove_services). Before it removes a plugin,
+/// [`dependents`](Self::dependents) lists the plugins whose needs it meets.
+///
+/// A plugin that needs a service sends a request through its host calls, and the bus picks the
+/// provider then: the installed plugin with the highest version the need's range takes. The
+/// request reaches the first node of that plugin that serves the service, at the next
+/// delivery, and its answer reaches the caller at the delivery after the provider sends it. A
+/// request and an answer carry the licence of what their sender held, as a message does.
 #[derive(Clone, Debug, Default)]
 pub struct Bus(Rc<RefCell<Topics>>);
 
 #[derive(Debug, Default)]
 struct Topics {
-    /// The messages published since the last delivery, oldest first, with their topics.
-    queued: VecDeque<Published>,
-    /// The bytes of the queued messages.
+    /// The messages, requests and answers sent since the last delivery, oldest first.
+    queued: VecDeque<Queued>,
+    /// The bytes of the queued messages, requests and answers.
     queued_bytes: usize,
     /// The subscribers, in the order they subscribed.
     subscribers: Vec<Subscriber>,
+    /// The nodes that serve a service, in the order they started.
+    servers: Vec<Server>,
+    registry: ServiceRegistry,
 }
 
+/// What waits for the next delivery.
 #[derive(Debug)]
-struct Published {
-    topic: String,
-    delivered: Delivered,
+enum Queued {
+    /// A message published on `topic`.
+    Message { topic: String, delivered: Delivered },
+    /// A request to `service`, for a node of `provider`.
+    Request {
+        provider: String,
+        service: String,
+        caller: Caller,
+        delivered: Delivered,
+    },
+    /// The answer to a request.
+    Answer {
+        caller: Caller,
+        delivered: Delivered,
+    },
+}
+
+/// A node's serve call: the node takes the requests to `service` sent to `plugin`.
+#[derive(Debug)]
+struct Server {
+    plugin: String,
+    service: String,
+    inbox: WeakInbox,
+    id: u64,
+}
+
+impl Server {
+    /// Whether the node and its serve call are still there.
+    fn is_alive(&self) -> bool {
+        self.inbox
+            .upgrade()
+            .is_some_and(|inbox| inbox.knows_stream(self.id))
+    }
 }
 
 #[derive(Debug)]
@@ -141,20 +199,70 @@ impl Bus {
     /// plugin's subscription that it forgot, and the subscriptions of a node that was removed.
     /// So does a plugin's subscription that falls behind its node's limits, which fails it
     /// (see [`HostServices`](crate::HostServices)).
+    ///
+    /// It also hands each queued request to the first node that serves it, and each answer to
+    /// its caller. A request whose provider has no such node fails.
     pub fn deliver(&self) {
         let mut topics = self.0.borrow_mut();
         let Topics {
             queued,
             queued_bytes,
             subscribers,
+            servers,
+            ..
         } = &mut *topics;
         *queued_bytes = 0;
-        for Published { topic, delivered } in queued.drain(..) {
-            subscribers.retain(|subscriber| {
-                subscriber.topic != topic || subscriber.to.receive(&delivered)
-            });
+        for queued in queued.drain(..) {
+            match queued {
+                Queued::Message { topic, delivered } => subscribers.retain(|subscriber| {
+                    subscriber.topic != topic || subscriber.to.receive(&delivered)
+                }),
+                Queued::Request {
+                    provider,
+                    service,
+                    caller,
+                    delivered,
+                } => deliver_request(servers, &provider, &service, &caller, &delivered),
+                Queued::Answer { caller, delivered } => {
+                    caller.answer(Ok(&delivered.message), delivered.licence);
+                }
+            }
         }
         subscribers.retain(|subscriber| subscriber.to.is_alive());
+        servers.retain(Server::is_alive);
+    }
+
+    /// Records the services `plugin` provides and needs, in place of those it had, and
+    /// returns the needs of `plugin` that no installed plugin meets. Call it when the app
+    /// loads a plugin, with what [`read_services`](crate::read_services) read.
+    ///
+    /// Installing a provider can meet other plugins' needs, and [`unmet_needs`](Self::unmet_needs)
+    /// lists those that are still unmet.
+    #[must_use = "the needs no installed plugin meets are worth telling the user"]
+    pub fn install_services(&self, plugin: &str, services: Services) -> Vec<UnmetNeed> {
+        let mut topics = self.0.borrow_mut();
+        topics.registry.install(plugin, services);
+        topics.registry.unmet_needs_of(plugin)
+    }
+
+    /// Forgets the services of `plugin`, when the app removes it. Later calls don't resolve to
+    /// it, and the requests already queued for it still reach its nodes that serve.
+    pub fn remove_services(&self, plugin: &str) {
+        self.0.borrow_mut().registry.remove(plugin);
+    }
+
+    /// The needs of the installed plugins that no installed plugin meets, by plugin id.
+    #[must_use]
+    pub fn unmet_needs(&self) -> Vec<UnmetNeed> {
+        self.0.borrow().registry.unmet_needs()
+    }
+
+    /// The plugins whose needs `plugin` meets, by plugin id, with the provider each would turn
+    /// to without it. An app asks before it removes `plugin`, and can warn about each
+    /// dependent without a fallback.
+    #[must_use]
+    pub fn dependents(&self, plugin: &str) -> Vec<Dependent> {
+        self.0.borrow().registry.dependents(plugin)
     }
 
     /// Queues `message` on `topic`, carrying `licence`.
@@ -164,17 +272,67 @@ impl Bus {
         message: Vec<u8>,
         licence: Licence,
     ) -> Result<(), BusFull> {
-        let mut topics = self.0.borrow_mut();
-        let bytes = topics.queued_bytes.saturating_add(message.len());
-        if topics.queued.len() >= MAX_QUEUED_BUS_MESSAGES || bytes > MAX_QUEUED_BUS_BYTES {
-            return Err(BusFull);
-        }
-        topics.queued_bytes = bytes;
-        topics.queued.push_back(Published {
+        self.0.borrow_mut().enqueue(Queued::Message {
             topic: topic.into(),
             delivered: Delivered { message, licence },
+        })
+    }
+
+    /// Queues `request` from `caller` of `plugin` to the provider `need` resolves to now.
+    ///
+    /// # Errors
+    ///
+    /// Failed if no installed plugin meets the need, and Too large if the bus is full.
+    pub(crate) fn call_service(
+        &self,
+        plugin: &str,
+        need: &Needed,
+        request: Delivered,
+        caller: Caller,
+    ) -> Result<(), HostError> {
+        let mut topics = self.0.borrow_mut();
+        let provider = topics
+            .registry
+            .resolve(plugin, need, None)
+            .map_err(|problem| HostError {
+                kind: ErrorKind::Failed,
+                message: UnmetNeed {
+                    plugin: plugin.into(),
+                    need: need.clone(),
+                    problem,
+                }
+                .to_string(),
+            })?;
+        topics
+            .enqueue(Queued::Request {
+                provider: provider.plugin,
+                service: need.name.clone(),
+                caller,
+                delivered: request,
+            })
+            .map_err(|full| HostError {
+                kind: ErrorKind::TooLarge,
+                message: full.to_string(),
+            })
+    }
+
+    /// Queues `answer` for `caller`.
+    pub(crate) fn answer(&self, caller: Caller, answer: Delivered) -> Result<(), BusFull> {
+        self.0.borrow_mut().enqueue(Queued::Answer {
+            caller,
+            delivered: answer,
+        })
+    }
+
+    /// Sends the requests to `service` for `plugin` to serve call `id` of the node whose inbox
+    /// is `inbox`, unless a node that started earlier serves it.
+    pub(crate) fn serve(&self, plugin: &str, service: &str, inbox: &Inbox, id: u64) {
+        self.0.borrow_mut().servers.push(Server {
+            plugin: plugin.into(),
+            service: service.into(),
+            inbox: inbox.downgrade(),
+            id,
         });
-        Ok(())
     }
 
     /// Subscribes call `id` of the node whose inbox is `inbox` to `topic`.
@@ -186,6 +344,50 @@ impl Bus {
                 id,
             },
         });
+    }
+}
+
+impl Topics {
+    /// Queues `queued` for the next delivery.
+    fn enqueue(&mut self, queued: Queued) -> Result<(), BusFull> {
+        let len = match &queued {
+            Queued::Message { delivered, .. }
+            | Queued::Request { delivered, .. }
+            | Queued::Answer { delivered, .. } => delivered.message.len(),
+        };
+        let bytes = self.queued_bytes.saturating_add(len);
+        if self.queued.len() >= MAX_QUEUED_BUS_MESSAGES || bytes > MAX_QUEUED_BUS_BYTES {
+            return Err(BusFull);
+        }
+        self.queued_bytes = bytes;
+        self.queued.push_back(queued);
+        Ok(())
+    }
+}
+
+/// Hands `delivered`, a request from `caller` to `service`, to the first node of `provider`
+/// in `servers` that serves it, or fails the caller's call.
+fn deliver_request(
+    servers: &[Server],
+    provider: &str,
+    service: &str,
+    caller: &Caller,
+    delivered: &Delivered,
+) {
+    let target = servers
+        .iter()
+        .find(|server| server.plugin == provider && server.service == service && server.is_alive())
+        .and_then(|server| Some((server.inbox.upgrade()?, server.id)));
+    let Some((inbox, serve)) = target else {
+        caller.fail(
+            ErrorKind::Failed,
+            &format!("no node of `{provider}` serves `{service}`"),
+        );
+        return;
+    };
+    let pushed = inbox.push_request(serve, &delivered.message, delivered.licence, caller.clone());
+    if let Err(error) = pushed {
+        caller.answer(Err(error), Licence::default());
     }
 }
 

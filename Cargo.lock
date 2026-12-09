@@ -153,6 +153,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-greeter"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-listener"
 version = "0.0.0"
 dependencies = [
@@ -176,6 +183,14 @@ dependencies = [
  "achart-host-wasmtime",
  "achart-sdk",
  "achart-sources",
+]
+
+[[package]]
+name = "achart-test-plugin-visitor"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
 ]
 
 [[package]]

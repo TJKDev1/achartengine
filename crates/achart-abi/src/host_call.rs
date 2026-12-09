@@ -22,6 +22,10 @@
 //! subscribes to a topic, whose call gets a result for each message published on it
 //! (ADR 0029).
 //!
+//! [`HostRequest::CallService`] sends a request to the plugin that provides a service, whose
+//! result is the answer. That plugin gets the request as a [`ServiceRequest`] result of its
+//! [`HostRequest::Serve`] call, and answers it with [`HostRequest::Respond`] (ADR 0046).
+//!
 //! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
@@ -39,6 +43,7 @@ use crate::{DecodeError, TooLarge};
 
 mod http;
 mod secret;
+mod service;
 mod socket;
 mod value;
 
@@ -46,6 +51,7 @@ pub use http::{HttpMethod, HttpResponse};
 pub use secret::{
     KeyForm, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature, SignatureEncoding,
 };
+pub use service::ServiceRequest;
 pub use socket::{SocketEvent, SocketMessage};
 pub use value::CallValue;
 
@@ -62,6 +68,9 @@ const SEND: u64 = 8;
 const EVENT_STREAM: u64 = 9;
 const PUBLISH: u64 = 10;
 const SUBSCRIBE: u64 = 11;
+const CALL_SERVICE: u64 = 12;
+const SERVE: u64 = 13;
+const RESPOND: u64 = 14;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -184,6 +193,33 @@ pub enum HostRequest<'a> {
         /// The topic.
         topic: &'a str,
     },
+    /// Sends `request` to the plugin the host picked to provide `service`. The plugin's
+    /// services must say it needs `service`. The host answers [`HostResponse::Pending`], and
+    /// the call's result, after the step its provider answers in, is the answer as a
+    /// `Vec<u8>` (ADR 0046).
+    CallService {
+        /// The service's name, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`.
+        service: &'a str,
+        /// The request, bytes in the layout the service's contract defines, usually MessagePack.
+        request: &'a [u8],
+    },
+    /// Answers the requests other plugins send to `service`, which the plugin's services must
+    /// say it provides. The host answers [`HostResponse::Pending`], and the call gets a result
+    /// for each request, whose value is a [`ServiceRequest`], until the plugin forgets the
+    /// call or a failed result ends it (ADR 0046).
+    Serve {
+        /// The service's name.
+        service: &'a str,
+    },
+    /// Answers request `request`, the [`ServiceRequest::id`] the plugin got it with. The host
+    /// answers [`HostResponse::Done`], and the answer reaches the plugin that sent the request
+    /// after the step (ADR 0046).
+    Respond {
+        /// The request's id.
+        request: u64,
+        /// The answer, bytes in the layout the service's contract defines.
+        response: &'a [u8],
+    },
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -282,6 +318,13 @@ impl<'a> HostRequest<'a> {
             Self::EventStream { url, headers, .. } => write_event_stream(&mut writer, url, headers),
             Self::Publish { topic, message } => write_publish(&mut writer, topic, message),
             Self::Subscribe { topic } => write_subscribe(&mut writer, topic),
+            Self::CallService { service, request } => {
+                service::write_call_service(&mut writer, CALL_SERVICE, service, request);
+            }
+            Self::Serve { service } => service::write_serve(&mut writer, SERVE, service),
+            Self::Respond { request, response } => {
+                service::write_respond(&mut writer, RESPOND, *request, response);
+            }
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -305,7 +348,10 @@ impl<'a> HostRequest<'a> {
             | Self::StorageKeys
             | Self::Forget { .. }
             | Self::Publish { .. }
-            | Self::Subscribe { .. } => None,
+            | Self::Subscribe { .. }
+            | Self::CallService { .. }
+            | Self::Serve { .. }
+            | Self::Respond { .. } => None,
         }
     }
 
@@ -389,6 +435,7 @@ impl<'a> HostRequest<'a> {
             }
             PUBLISH => read_publish(reader, fields)?,
             SUBSCRIBE => read_subscribe(reader, fields)?,
+            CALL_SERVICE | SERVE | RESPOND => service::read(reader, tag, fields)?,
             tag => return Err(Unread::Unknown(tag)),
         })
     }

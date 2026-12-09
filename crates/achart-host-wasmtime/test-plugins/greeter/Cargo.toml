@@ -1,0 +1,22 @@
+[package]
+name = "achart-test-plugin-greeter"
+description = "A compute plugin for achart-host-wasmtime's tests: provides the greeting service to other plugins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }

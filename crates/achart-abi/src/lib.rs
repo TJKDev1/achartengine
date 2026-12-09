@@ -25,7 +25,9 @@
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes. A plugin may also declare the
 //! settings its node takes, in another section that the [`settings_schema`] module describes
-//! (ADR 0040), so the host can check a node's settings and an app can show a form for them.
+//! (ADR 0040), so the host can check a node's settings and an app can show a form for them,
+//! and the services it provides to other plugins and needs from them, in a third that the
+//! [`services`] module describes (ADR 0046).
 //!
 //! # Layout
 //!
@@ -37,6 +39,7 @@
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
 //! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
+//! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
@@ -70,6 +73,9 @@
 //! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...], secrets]` |
 //! | Publish host call | `[10, topic: str, message: bin]` |
 //! | Subscribe host call | `[11, topic: str]` |
+//! | Service call | `[12, service: str, request: bin]` |
+//! | Serve host call | `[13, service: str]` |
+//! | Respond host call | `[14, request, response: bin]` |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -114,6 +120,7 @@ mod host_call;
 pub mod manifest;
 mod message;
 mod read;
+pub mod services;
 mod settings;
 pub mod settings_schema;
 pub mod tags;
@@ -121,11 +128,12 @@ mod write;
 
 pub use host_call::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
-    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature,
-    SignatureEncoding, SocketEvent, SocketMessage,
+    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse,
+    ServiceRequest, Signature, SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
 pub use message::{ABI_VERSION, Request, Response, encode_init, encode_update};
+pub use services::Services;
 pub use settings::{Setting, SettingError, Settings};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
 

@@ -1,8 +1,8 @@
-//! Reads a plugin's manifest (ADR 0012) and settings schema (ADR 0040) from its module before
-//! anything runs.
+//! Reads a plugin's manifest (ADR 0012), settings schema (ADR 0040) and services (ADR 0046) from
+//! its module before anything runs.
 
 use achart_abi::manifest::SECTION;
-use achart_abi::{Manifest, SettingsSchema, settings_schema};
+use achart_abi::{Manifest, Services, SettingsSchema, services, settings_schema};
 use alloc::format;
 use alloc::string::ToString;
 
@@ -39,13 +39,9 @@ pub fn read_manifest(wasm: &[u8]) -> Result<Manifest, PluginError> {
 pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, PluginError> {
     let sections = read_sections(wasm)?;
     decode_manifest(sections.manifest)?;
-    if sections.settings_twice {
-        return Err(PluginError::InvalidModule(
-            "the module has two achart.settings sections".into(),
-        ));
-    }
     sections
         .settings
+        .payload(settings_schema::SECTION)?
         .map(|payload| {
             SettingsSchema::decode(payload).map_err(|error| {
                 PluginError::InvalidModule(format!("invalid settings schema: {error}"))
@@ -54,23 +50,70 @@ pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, Plugi
         .transpose()
 }
 
+/// Reads the services the plugin provides to other plugins and needs from them, from the module
+/// `wasm`, without compiling or running it. A plugin that declares none provides and needs
+/// nothing (ADR 0046).
+///
+/// The services' layout belongs to the ABI version, so this reads the manifest too and refuses
+/// a plugin [`read_manifest`] refuses.
+///
+/// # Errors
+///
+/// As [`read_manifest`], and [`PluginError::InvalidModule`] if the module has two
+/// `achart.services` sections or the services don't decode.
+pub fn read_services(wasm: &[u8]) -> Result<Services, PluginError> {
+    let sections = read_sections(wasm)?;
+    decode_manifest(sections.manifest)?;
+    let Some(payload) = sections.services.payload(services::SECTION)? else {
+        return Ok(Services::default());
+    };
+    Services::decode(payload)
+        .map_err(|error| PluginError::InvalidModule(format!("invalid services: {error}")))
+}
+
 /// The payloads of the custom sections the host reads.
 struct Sections<'a> {
     manifest: &'a [u8],
-    /// The first settings schema, if there is one.
-    settings: Option<&'a [u8]>,
-    /// Whether there is a second, which only reading the schema refuses, so a host that reads
-    /// just the manifest isn't affected by the section.
-    settings_twice: bool,
+    settings: Optional<'a>,
+    services: Optional<'a>,
 }
 
-/// Finds the manifest and the settings schema among the module's sections.
+/// A section a module may leave out.
+#[derive(Default)]
+struct Optional<'a> {
+    /// The first one, if there is one.
+    first: Option<&'a [u8]>,
+    /// Whether there is a second, which only reading the section refuses, so a host that reads
+    /// just the manifest isn't affected by it.
+    twice: bool,
+}
+
+impl<'a> Optional<'a> {
+    fn add(&mut self, payload: &'a [u8]) {
+        self.twice |= self.first.is_some();
+        self.first.get_or_insert(payload);
+    }
+
+    /// The section's payload, if the module has one, or an error naming the section `name` if
+    /// it has two.
+    fn payload(self, name: &str) -> Result<Option<&'a [u8]>, PluginError> {
+        if self.twice {
+            return Err(PluginError::InvalidModule(format!(
+                "the module has two {name} sections"
+            )));
+        }
+        Ok(self.first)
+    }
+}
+
+/// Finds the manifest, the settings schema and the services among the module's sections.
 fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
     let invalid = |message: &str| PluginError::InvalidModule(message.into());
     let mut rest = wasm
         .strip_prefix(&HEADER)
         .ok_or_else(|| invalid("not a WebAssembly module"))?;
-    let (mut manifest, mut settings, mut settings_twice) = (None, None, false);
+    let mut manifest = None;
+    let (mut settings, mut services) = (Optional::default(), Optional::default());
     while let Some((&id, after_id)) = rest.split_first() {
         let (size, after_size) = read_u32(after_id)
             .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
@@ -88,15 +131,17 @@ fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
             return Err(invalid("the module has two achart.manifest sections"));
         }
         if name == settings_schema::SECTION.as_bytes() {
-            settings_twice |= settings.is_some();
-            settings.get_or_insert(payload);
+            settings.add(payload);
+        }
+        if name == services::SECTION.as_bytes() {
+            services.add(payload);
         }
     }
     let manifest = manifest.ok_or_else(|| invalid("the module has no achart.manifest section"))?;
     Ok(Sections {
         manifest,
         settings,
-        settings_twice,
+        services,
     })
 }
 

@@ -54,6 +54,7 @@ fn requests() -> Vec<HostRequest<'static>> {
             },
             HostRequest::Subscribe { topic: "alert" },
         ])
+        .chain(service_requests())
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
             method,
             url: "",
@@ -62,6 +63,31 @@ fn requests() -> Vec<HostRequest<'static>> {
             secrets: Vec::new(),
         }))
         .collect()
+}
+
+/// The calls to services, and those that serve them.
+fn service_requests() -> [HostRequest<'static>; 5] {
+    [
+        HostRequest::CallService {
+            service: "symbols.search",
+            request: &[0xa3, b'B', b'T', b'C'],
+        },
+        HostRequest::CallService {
+            service: "",
+            request: &[],
+        },
+        HostRequest::Serve {
+            service: "symbols.search",
+        },
+        HostRequest::Respond {
+            request: 0,
+            response: &[0x90],
+        },
+        HostRequest::Respond {
+            request: u64::MAX,
+            response: &[],
+        },
+    ]
 }
 
 /// The calls that open and use connections and event streams.
@@ -397,7 +423,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 12, 0, 0xa0][..], 12), // tag 12, with a log's fields
+        (&[0x93, 15, 0, 0xa0][..], 15), // tag 15, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -579,4 +605,43 @@ fn every_truncated_call_or_answer_is_an_error() {
 fn an_error_shows_its_message() {
     let shown: String = alloc::format!("{}", error(ErrorKind::Failed, "the disk is full"));
     assert_eq!(shown, "the disk is full");
+}
+
+#[test]
+fn the_service_layouts_are_fixed() {
+    let call = HostRequest::CallService {
+        service: "s",
+        request: &[7],
+    };
+    assert_eq!(call.encode().unwrap(), [0x93, 12, 0xa1, b's', 0xc4, 1, 7]);
+    let serve = HostRequest::Serve { service: "s" };
+    assert_eq!(serve.encode().unwrap(), [0x92, 13, 0xa1, b's']);
+    let respond = HostRequest::Respond {
+        request: 3,
+        response: &[7],
+    };
+    assert_eq!(respond.encode().unwrap(), [0x93, 14, 3, 0xc4, 1, 7]);
+    for request in [call, serve, respond] {
+        assert_eq!(request.secrets(), None, "{request:?} carries no secrets");
+    }
+}
+
+#[test]
+fn a_service_call_with_the_wrong_fields_is_malformed() {
+    assert_malformed(&[
+        (&[0x92, 12, 0xa0], "a service call: an array of 3 at byte 0"),
+        (&[0x93, 12, 0, 0xc4, 0], "a service: a str at byte 2"),
+        (&[0x93, 12, 0xa0, 0xa0], "a request: a bin at byte 3"),
+        (
+            &[0x93, 13, 0xa0, 0],
+            "a serve call: an array of 2 at byte 0",
+        ),
+        (&[0x92, 13, 0xc4, 0], "a service: a str at byte 2"),
+        (&[0x92, 14, 0], "a respond call: an array of 3 at byte 0"),
+        (
+            &[0x93, 14, 0xa0, 0xc4, 0],
+            "a request's id: an integer at byte 2",
+        ),
+        (&[0x93, 14, 0, 0xa0], "a response: a bin at byte 3"),
+    ]);
 }

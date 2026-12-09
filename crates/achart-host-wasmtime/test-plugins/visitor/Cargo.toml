@@ -1,0 +1,28 @@
+[package]
+name = "achart-test-plugin-visitor"
+description = "A compute plugin for achart-host-wasmtime's tests: calls the greeting service another plugin provides."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build in a graph beside the greeter it calls.
+achart-host-wasmtime = { path = "../..", version = "0.0.0", features = [
+  "testing",
+] }
