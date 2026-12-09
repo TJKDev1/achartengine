@@ -52,10 +52,9 @@ add a tag, and can't drop a granted one either. Anything else, an error, a trap,
 fuel or the wrong number of schemas, keeps the declared schemas. The graph then checks that each
 derived schema satisfies its port, as it does for a native node (ADR 0032).
 
-The plugin is in a `RefCell`, since `outputs_for` takes `&self`. The graph never asks for
-schemas while the plugin runs, so the cell is free whenever it asks. Were it borrowed, the
-declared schemas would stand. The request lends the plugin no read licence, since it reads no
-rows, and its fuel isn't metered, since the meter records updates (ADR 0034).
+The plugin is in a `RefCell`, since `outputs_for` takes `&self`. The request lends the plugin no
+read licence, since it reads no rows, and its fuel isn't metered, since the meter records updates
+(ADR 0034).
 
 ## Consequences
 
@@ -65,8 +64,7 @@ rows, and its fuel isn't metered, since the meter records updates (ADR 0034).
 - Every edit that derives a plugin's schemas runs one request in the plugin. Most edits derive
   none (ADR 0032), and the request costs about as much as a `Noop`, 350 ns (ADR 0001), plus the
   node's own `outputs_for`.
-- An answer can depend on the plugin's state, which ADR 0032 forbids, but the host can't check
-  that. A plugin whose answer changed would only make the graph drop or keep a connection; the
-  data it sends is still checked against the schema each reset (ADR 0032).
-- A hand-written plugin that doesn't derive answers OutputsFor with an error, or with any
-  response but Outputs, and keeps its declared schemas.
+
+The host can't check that an answer depends only on the settings and the input schemas, as
+ADR 0032 asks. A plugin whose answer changed would only make the graph drop or keep a
+connection, and the data it sends is still checked against its schema at each reset (ADR 0032).

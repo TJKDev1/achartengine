@@ -1,7 +1,7 @@
 //! A compute plugin for `achart-host-wasmtime`'s tests: `achart-transforms`' [`BarReplay`],
-//! built for wasm32 with `achart-sdk`. Its input needs only a `close`, and its output schema is
-//! its input's, so the tests can check that a plugin derives its output schemas from its inputs
-//! (ADR 0032, ADR 0043). It has no settings.
+//! built for wasm32 with `achart-sdk`. It needs only a `close` and passes on every column its
+//! input has, which lets the tests check that a plugin derives its output schemas (ADR 0032,
+//! ADR 0043). It has no settings.
 
 use achart_sdk::Settings;
 use achart_sdk::core::{ColumnSpec, ColumnType};

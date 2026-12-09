@@ -1,6 +1,6 @@
 [package]
 name = "achart-test-plugin-bar-replay"
-description = "A compute plugin for achart-host-wasmtime's tests: achart-transforms' bar replay, which passes its input's columns through, built for wasm32 with achart-sdk."
+description = "A compute plugin for achart-host-wasmtime's tests: achart-transforms' bar replay, built for wasm32 with achart-sdk."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

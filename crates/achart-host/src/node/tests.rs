@@ -800,7 +800,7 @@ fn outputs_for_asks_the_plugin() {
 }
 
 #[test]
-fn a_derived_output_has_only_its_declared_ports_tags() {
+fn a_derived_output_loses_tags_its_port_didnt_declare() {
     let both = [ORDERS, LIVE_ORDERS];
     let cases: [(Option<Orders>, &[&str]); 3] = [
         (None, &[]),
@@ -828,7 +828,7 @@ fn a_derived_output_has_only_its_declared_ports_tags() {
 }
 
 #[test]
-fn a_derived_output_gets_the_declared_tags_back() {
+fn a_derived_output_regains_declared_tags_the_plugin_left_off() {
     let declared = Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![tagged(schema("quantity"), &[ORDERS])],
@@ -848,6 +848,7 @@ fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
     let cases = [
         (
             "an error, as a plugin built before OutputsFor answers",
+            // What a plugin built before OutputsFor says.
             Some(Response::Error(
                 "couldn't decode the request: expected a request: tag 0 or 1, with its fields \
                  at byte 0"

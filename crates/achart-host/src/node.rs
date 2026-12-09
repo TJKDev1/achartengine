@@ -41,13 +41,7 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
 /// drops orders until the app arms the node through its link, and makes the node journaled.
 ///
-/// The node derives its output schemas from its input schemas (ADR 0032) by sending the plugin
-/// an `OutputsFor` request, which the SDK answers from the plugin node's own
-/// [`Node::outputs_for`]. Each derived schema gets its port's declared tags, which are those
-/// the plugin's grants allow, so a plugin that passes its input through can't pick up a tag
-/// such as [`ORDERS`] from it. A plugin built before the request refuses it, and keeps its
-/// declared schemas, as does one that fails the request or answers with the wrong number of
-/// schemas (ADR 0043).
+/// The node derives its output schemas by asking the plugin (ADR 0043).
 ///
 /// Each update that reaches the plugin records the fuel it spent and the time it took in the
 /// link's [`Meter`](crate::Meter), whether it succeeds or not (ADR 0034).
@@ -135,17 +129,23 @@ impl<P: Plugin> PluginNode<P> {
         }
     }
 
-    /// The output schemas the plugin derives from `inputs`, each with its port's declared
-    /// tags. `None` if the plugin doesn't answer with one schema per output port: a plugin
-    /// built before `OutputsFor` answers with an error.
+    /// The plugin's output schemas for `inputs`, or `None` when the plugin can't answer: it
+    /// refuses the request, as a plugin built before `OutputsFor` does, traps, runs out of fuel
+    /// or answers with the wrong number of schemas. The node then keeps its declared schemas.
+    ///
+    /// Each schema gets its port's declared tags, which [`PluginNode::new`] limited to the
+    /// plugin's grants, so a plugin that passes its input through can't pick up a tag such as
+    /// [`ORDERS`] from it (ADR 0031).
     ///
     /// The request runs on the node's fuel and lends the plugin no licence, as nothing has
     /// been read for it. Its fuel isn't metered, since the meter records updates (ADR 0034).
     fn derived_outputs(&self, inputs: &[Schema]) -> Option<Vec<Schema>> {
+        // Every failure means "keep the declared schemas", so none needs reporting.
         let request = encode_outputs_for(inputs).ok()?;
         // The graph never asks while the plugin runs, so the cell is never borrowed here.
         let mut plugin = self.plugin.try_borrow_mut().ok()?;
         let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+        // A wrong answer counts as a refusal.
         let derived = match response.ok()? {
             Response::Outputs(derived) => derived,
             Response::Ports { .. } | Response::Changes { .. } | Response::Error(_) => {

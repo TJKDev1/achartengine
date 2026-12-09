@@ -14,9 +14,8 @@ use crate::{DecodeError, TooLarge};
 /// The version of the messages, which Init carries so a plugin can refuse a host it wasn't
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
 ///
-/// A new request that a plugin may refuse doesn't change it, as long as the host keeps the
-/// plugin working when it is refused: a plugin built before [`Request::OutputsFor`] answers it
-/// with an error, and keeps its declared schemas (ADR 0043).
+/// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
+/// for [`Request::OutputsFor`] (ADR 0043). Changing a message a plugin already answers does.
 pub const ABI_VERSION: u32 = 9;
 
 /// The tags of [`Request`]'s variants.
@@ -60,9 +59,7 @@ pub enum Request {
         results: Vec<CallResult>,
     },
     /// Asks for the node's output schemas given the schemas feeding its inputs, as
-    /// [`Node::outputs_for`](achart_core::Node::outputs_for) does (ADR 0032). The plugin
-    /// answers with [`Response::Outputs`]. A plugin built before this request answers it with
-    /// [`Response::Error`], since it can't decode it (ADR 0043).
+    /// [`Node::outputs_for`](achart_core::Node::outputs_for) does (ADR 0032).
     OutputsFor {
         /// The schema of the output feeding each input port, in port order.
         inputs: Vec<Schema>,
@@ -270,8 +267,7 @@ pub enum Response {
     },
     /// Why the plugin couldn't do what the request asked.
     Error(String),
-    /// The node's output schemas, in answer to `OutputsFor`, as
-    /// [`Node::outputs_for`](achart_core::Node::outputs_for) gives them.
+    /// The answer to [`Request::OutputsFor`]: one schema per output port.
     Outputs(Vec<Schema>),
 }
 
