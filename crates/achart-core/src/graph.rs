@@ -37,7 +37,7 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, input_datasets, plan};
+use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
 pub use saved::{
     Connection, LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected,
 };
@@ -81,6 +81,10 @@ pub trait Node: fmt::Debug {
     /// list means the port didn't change, and its consumers aren't woken. Neither are they for
     /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
     /// drops them.
+    ///
+    /// An append means new rows at the live end. After an input's reset or revise the graph
+    /// passes each append the node returns on as a revise at the end of the output, since its
+    /// rows may come from older data (ADR 0037).
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -1021,7 +1025,7 @@ impl Graph {
                 }
                 Plan::Live | Plan::NotRecorded => continue,
             };
-            let (result, starting_over) = match self.update_node(id, now, replayed) {
+            let (result, starting_over, from_history) = match self.update_node(id, now, replayed) {
                 Update::Waiting => {
                     self.wait_for_reset(id);
                     continue;
@@ -1029,10 +1033,11 @@ impl Graph {
                 Update::Ran {
                     result,
                     starting_over,
-                } => (result, starting_over),
+                    from_history,
+                } => (result, starting_over, from_history),
             };
             let published = match &result {
-                Ok(produced) => self.publish(id, produced, starting_over),
+                Ok(produced) => self.publish(id, produced, starting_over, from_history),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
                     node: id,
                     error: error.clone(),
@@ -1103,19 +1108,18 @@ impl Graph {
         let taken = inbox.take();
         let starting_over = taken.starting_over;
         let sent = if starting_over {
-            datasets
-                .iter()
-                .map(|&dataset| vec![Change::Reset(dataset.clone())])
-                .collect()
+            resets(&datasets)
         } else {
             taken.queued
         };
+        let from_history = holds_history(&sent);
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
             return Update::Ran {
                 result: result.clone(),
                 starting_over,
+                from_history,
             };
         }
         let inputs: Vec<Input<'_>> = datasets
@@ -1136,11 +1140,15 @@ impl Graph {
         Update::Ran {
             result: node.update(&mut context, &inputs),
             starting_over,
+            from_history,
         }
     }
 
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
     /// `starting_over` says whether the node got resets, and so must answer with them.
+    ///
+    /// `from_history` says whether an input got a reset or a revise. Each append the node
+    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
     ///
     /// The answer to resets is checked on every port before any is published, so a node that
     /// gets it wrong leaves all its outputs as they were.
@@ -1149,6 +1157,7 @@ impl Graph {
         id: NodeId,
         produced: &[Vec<Change>],
         starting_over: bool,
+        from_history: bool,
     ) -> Result<(), Failure> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
@@ -1172,7 +1181,12 @@ impl Graph {
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
-                self.publish_change(output, change)
+                let change = if from_history {
+                    self.append_as_revise(output, change)
+                } else {
+                    change.clone()
+                };
+                self.publish_change(output, &change)
                     .map_err(|error| Failure {
                         error,
                         published_some,
@@ -1207,6 +1221,30 @@ impl Graph {
             self.queue_for_consumers(output, change);
         }
         Ok(())
+    }
+
+    /// `change`, with an append turned into a revise of no rows at the end of `output`, which
+    /// applies the same. Any other change comes back unchanged, as does an append to an output
+    /// with no dataset, which publishing refuses.
+    fn append_as_revise(&self, output: OutputPort, change: &Change) -> Change {
+        let current = self
+            .outputs
+            .get(output.node.0)
+            .and_then(|slots| slots.get(output.port))
+            .and_then(Option::as_ref);
+        match (change, current) {
+            (Change::Append(rows), Some(current)) => {
+                let end = current.row_count();
+                Change::Revise {
+                    rows: end..end,
+                    with: rows.clone(),
+                }
+            }
+            (Change::Append(_), None)
+            | (Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. }, _) => {
+                change.clone()
+            }
+        }
     }
 
     fn apply_to_output(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {

@@ -133,8 +133,32 @@ fn each_order_passes_once() {
         .unwrap();
     assert_eq!(
         passed,
-        [Change::Append(orders(&[4, 6]))],
-        "a revise passes only its rows after the last time the gate saw"
+        [],
+        "a revise passes none of its rows, even those after the last time the gate saw"
+    );
+}
+
+#[test]
+fn history_from_a_strategy_with_no_orders_never_passes() {
+    let arming = gated(true);
+    let mut gate = started(&[], &arming);
+    // Orders on older rows from a source reach the gate as a revise, even from a strategy that
+    // had made none (ADR 0037).
+    let older = Change::Revise {
+        rows: 0..0,
+        with: orders(&[1, 2]),
+    };
+    assert_eq!(
+        gate.pass(&[older], &arming).unwrap(),
+        [],
+        "the historical orders stay back"
+    );
+    assert!(arming.armed(), "and the broker stays armed");
+    let passed = gate.pass(&[Change::Append(orders(&[5]))], &arming).unwrap();
+    assert_eq!(
+        passed,
+        [Change::Append(orders(&[5]))],
+        "a live order after them passes"
     );
 }
 

@@ -24,7 +24,9 @@ use crate::rows::{change_for, time_key};
 /// itself. The host [wakes](achart_core::Graph::wake) it each time it moves the clock, and the
 /// journal records the wakes, so a replay of the session wakes it in the same steps.
 ///
-/// Moving the clock forward appends the rows it reaches. Moving it back revises away the rows
+/// Moving the clock forward adds the rows it reaches at the end, as a revise of no rows rather
+/// than an append: they are history, so no alert fires for them and no live broker gets a
+/// strategy's orders on them (ADR 0037). Moving it back revises away the rows
 /// past the new time, so a seek to an earlier time gives the outputs that time had. A change to
 /// a row the clock has reached is passed on from that row; rows past the clock wait for it.
 #[derive(Clone, Debug)]
@@ -97,12 +99,25 @@ impl Node for BarReplay {
                 // and those from `visible` on must go, so resend from the first of the three.
                 let first = changed.min(self.sent).min(visible);
                 let rows = rows_of(input.dataset, first..visible)?;
-                change_for(first, self.sent, visible, rows)
+                change_for(first, self.sent, visible, rows).map(|change| as_history(change, first))
             }
         };
         self.input_rows = times.len();
         self.sent = visible;
         Ok(vec![change.into_iter().collect()])
+    }
+}
+
+/// `change` with an append made a revise of no rows at `end`, the output's row count, which
+/// applies the same. The rows the clock reaches are history, so no alert fires for them and no
+/// live broker gets the orders a strategy makes on them (ADR 0037).
+fn as_history(change: Change, end: usize) -> Change {
+    match change {
+        Change::Append(rows) => Change::Revise {
+            rows: end..end,
+            with: rows,
+        },
+        Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => change,
     }
 }
 
