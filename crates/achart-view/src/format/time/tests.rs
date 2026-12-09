@@ -1,4 +1,4 @@
-use super::{ClockPrecision, TimeParts};
+use super::{ClockPrecision, TimeParts, offset_text};
 use crate::format::testing::{german, iso};
 use crate::format::{DateOrder, Locale};
 use crate::zone::{OffsetChange, ZoneOffsets};
@@ -204,5 +204,110 @@ fn times_show_local_time_in_the_zone() {
     ];
     for (locale, zone, time, expected) in cases {
         assert_eq!(locale.time(time, zone, parts), expected, "{time:?}");
+    }
+}
+
+/// Berlin in 2026: UTC+1, UTC+2 from 2026-03-29 01:00 UTC, and UTC+1 again from 2026-10-25
+/// 01:00 UTC.
+fn berlin() -> ZoneOffsets {
+    ZoneOffsets::new(
+        3600,
+        vec![
+            OffsetChange {
+                at: at(2026, 3, 29, (1, 0), 0),
+                offset_seconds: 2 * 3600,
+            },
+            OffsetChange {
+                at: at(2026, 10, 25, (1, 0), 0),
+                offset_seconds: 3600,
+            },
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn repeated_local_times_carry_their_offset() {
+    let berlin = berlin();
+    // Lord Howe Island goes back half an hour, from UTC+11 to UTC+10:30, at 2026-04-04 15:00
+    // UTC, so 01:30 to 02:00 local time happen twice.
+    let lord_howe = ZoneOffsets::new(
+        11 * 3600,
+        vec![OffsetChange {
+            at: at(2026, 4, 4, (15, 0), 0),
+            offset_seconds: 10 * 3600 + 30 * 60,
+        }],
+    )
+    .unwrap();
+    let kathmandu = ZoneOffsets::fixed(5 * 3600 + 45 * 60).unwrap();
+    let cases = [
+        (&berlin, at(2026, 10, 24, (23, 59), 0), "01:59"),
+        (&berlin, at(2026, 10, 25, (0, 0), 0), "02:00 +02:00"),
+        (&berlin, at(2026, 10, 25, (0, 30), 0), "02:30 +02:00"),
+        (&berlin, at(2026, 10, 25, (1, 0), 0), "02:00 +01:00"),
+        (&berlin, at(2026, 10, 25, (1, 30), 0), "02:30 +01:00"),
+        (&berlin, at(2026, 10, 25, (1, 59), 0), "02:59 +01:00"),
+        (&berlin, at(2026, 10, 25, (2, 0), 0), "03:00"),
+        // Clocks skip 02:00 to 03:00 in spring, so the times around it are each shown once.
+        (&berlin, at(2026, 3, 29, (0, 59), 0), "01:59"),
+        (&berlin, at(2026, 3, 29, (1, 0), 0), "03:00"),
+        // A half-hour shift repeats half an hour.
+        (&lord_howe, at(2026, 4, 4, (14, 29), 0), "01:29"),
+        (&lord_howe, at(2026, 4, 4, (14, 45), 0), "01:45 +11:00"),
+        (&lord_howe, at(2026, 4, 4, (15, 15), 0), "01:45 +10:30"),
+        (&lord_howe, at(2026, 4, 4, (15, 30), 0), "02:00"),
+        // A zone that never changes repeats nothing.
+        (&kathmandu, at(2026, 10, 25, (0, 30), 0), "06:15"),
+    ];
+    for (zone, time, expected) in cases {
+        assert_eq!(
+            iso().unambiguous_time(time, zone, MINUTES),
+            expected,
+            "{time:?}"
+        );
+    }
+}
+
+#[test]
+fn only_labels_with_a_time_of_day_carry_the_offset() {
+    let berlin = berlin();
+    let first = at(2026, 10, 25, (0, 30), 0);
+    let cases = [
+        (TimeParts::Year, "2026"),
+        (TimeParts::Month, "2026-10"),
+        (TimeParts::Date, "2026-10-25"),
+        (TimeParts::Clock(ClockPrecision::Second), "02:30:00 +02:00"),
+        (
+            TimeParts::DateAndClock(ClockPrecision::Minute),
+            "2026-10-25 02:30 +02:00",
+        ),
+    ];
+    for (parts, expected) in cases {
+        assert_eq!(
+            iso().unambiguous_time(first, &berlin, parts),
+            expected,
+            "{parts:?}"
+        );
+    }
+}
+
+#[test]
+fn offsets_use_the_locales_minus_sign_and_iso_separators() {
+    let dotted = Locale {
+        minus_sign: '\u{2212}',
+        time_separator: '.',
+        ..Locale::default()
+    };
+    let cases = [
+        (Locale::default(), 0, "+00:00"),
+        (Locale::default(), 5 * 3600 + 45 * 60, "+05:45"),
+        (Locale::default(), -5 * 3600, "-05:00"),
+        (Locale::default(), -(9 * 3600 + 30 * 60), "-09:30"),
+        (Locale::default(), 19 * 60 + 32, "+00:19:32"),
+        (Locale::default(), -(3600 + 5), "-01:00:05"),
+        (dotted, -5 * 3600, "\u{2212}05:00"),
+    ];
+    for (locale, offset, expected) in cases {
+        assert_eq!(offset_text(&locale, offset), expected, "{offset} s");
     }
 }

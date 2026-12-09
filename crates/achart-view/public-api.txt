@@ -586,6 +586,7 @@ pub achart_view::Locale::time_separator: char
 impl achart_view::Locale
 pub fn achart_view::Locale::number(&self, core::option::Option<f64>, &achart_view::NumberFormat) -> alloc::string::String
 pub fn achart_view::Locale::time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
+pub fn achart_view::Locale::unambiguous_time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
 impl core::clone::Clone for achart_view::Locale
 pub fn achart_view::Locale::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::Locale
@@ -1020,6 +1021,7 @@ pub const achart_view::ZoneOffsets::UTC: Self
 pub fn achart_view::ZoneOffsets::changes(&self) -> &[achart_view::OffsetChange]
 pub fn achart_view::ZoneOffsets::fixed(i32) -> core::result::Result<Self, achart_view::ZoneError>
 pub const fn achart_view::ZoneOffsets::initial_offset_seconds(&self) -> i32
+pub fn achart_view::ZoneOffsets::local_time_repeats(&self, achart_core::column::Timestamp) -> bool
 pub fn achart_view::ZoneOffsets::new(i32, alloc::vec::Vec<achart_view::OffsetChange>) -> core::result::Result<Self, achart_view::ZoneError>
 pub fn achart_view::ZoneOffsets::offset_seconds_at(&self, achart_core::column::Timestamp) -> i32
 impl core::clone::Clone for achart_view::ZoneOffsets
