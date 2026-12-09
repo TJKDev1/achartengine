@@ -1,6 +1,8 @@
-use achart_host_wasmtime::testing::{NodeLink, TestHost, plugin_node_in};
+use achart_host_wasmtime::testing::{NodeLink, TestHost, plugin_node_in, reload};
 use achart_sdk::Settings;
-use achart_sdk::core::{ColumnValues, Graph, NodeDescription, NodeId, Timestamp};
+use achart_sdk::core::{
+    ColumnValues, Graph, Node, NodeDescription, NodeError, NodeFactory, NodeId, Timestamp,
+};
 
 const FUEL: u64 = 10_000_000;
 
@@ -99,5 +101,97 @@ fn a_write_whose_token_was_dropped_doesnt_wake_the_node() {
         host.storage.borrow().get("test.counter", "count"),
         Some(&1_i64.to_le_bytes()[..]),
         "though the write ran"
+    );
+}
+
+/// Builds `test.counter#1` and `test.counter#2`, two versions of the counter's module, which
+/// here are the same build. It keeps the link of the node it built last.
+struct Modules {
+    host: TestHost,
+    wasm: Vec<u8>,
+    built: usize,
+    link: Option<NodeLink>,
+}
+
+impl NodeFactory for Modules {
+    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+        if !["test.counter#1", "test.counter#2"].contains(&description.kind.as_str()) {
+            return Err(NodeError {
+                message: format!("no module for {}", description.kind),
+            });
+        }
+        let (node, link) = plugin_node_in(&self.host, &self.wasm, &description.settings, FUEL)?;
+        self.built += 1;
+        self.link = Some(link);
+        Ok(node)
+    }
+}
+
+#[test]
+fn a_reloaded_counter_counts_on_from_its_store() {
+    let mut modules = Modules {
+        host: TestHost::default(),
+        wasm: achart_host_wasmtime::build_plugin!().unwrap(),
+        built: 0,
+        link: None,
+    };
+    let settings = Settings::new().encode().unwrap();
+    let mut graph = Graph::with_seed(1);
+    let description = NodeDescription {
+        kind: "test.counter#1".into(),
+        settings,
+    };
+    let node = graph.add_described(description, &mut modules).unwrap();
+    let mut run = Run {
+        graph,
+        node,
+        link: modules.link.clone().unwrap(),
+        now: 0,
+    };
+    let counts: Vec<_> = (0..3).map(|_| run.tick()).collect();
+    assert_eq!(counts, [Some(1), Some(2), Some(3)], "before the reload");
+
+    let reloaded = reload(
+        &mut run.graph,
+        "test.counter#1",
+        "test.counter#2",
+        &mut modules,
+    );
+    assert_eq!(reloaded, Ok(vec![node]), "the counter is built again");
+    assert_eq!(modules.built, 2, "from the new module");
+    assert_eq!(run.count(), None, "and starts over");
+    run.link = modules.link.clone().unwrap();
+    assert_eq!(
+        run.step(),
+        Some(4),
+        "the new instance reads the stored count, and updates without a wake as a new node"
+    );
+}
+
+#[test]
+fn each_update_records_the_fuel_it_spent() {
+    let host = TestHost::default();
+    let mut run = Run::new(&host);
+    let meter = run.link.meter();
+    let mut spent = Vec::new();
+    for _ in 0..2 {
+        run.tick();
+        let usage = meter.take().unwrap();
+        assert_eq!(usage.now, Timestamp(run.now - 1), "the step's time");
+        assert_eq!(usage.ticks, None, "the meter has no clock");
+        spent.push(usage.fuel.unwrap());
+    }
+    for fuel in &spent {
+        assert!(
+            (1..FUEL).contains(fuel),
+            "an update spends some of its fuel, not {fuel}"
+        );
+    }
+    let mut again = Run::new(&TestHost::default());
+    again.tick();
+    assert_eq!(
+        again.link.meter().take().map(|usage| usage.fuel),
+        Some(spent.first().copied()),
+        "the same update spends the same fuel on another run"
     );
 }

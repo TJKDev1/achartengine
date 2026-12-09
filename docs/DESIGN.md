@@ -88,6 +88,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Answers a plugin's host calls with `HostServices`, one per node: `log`, the storage calls and HTTP requests ([ADR 0014](adr/0014-host-calls.md)). A call the host refuses gets an error with a kind the plugin can act on, such as denied ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O, such as a `StorageBackend` that keeps each plugin's store and a `NetBackend` that sends its HTTP requests. The host checks a request's URL and headers against the `net` grant before the backend sees it ([ADR 0022](adr/0022-http-host-calls.md)), and puts the user's tokens and HMAC signatures from the app's `SecretBackend` into it, so the plugin never sees them ([ADR 0026](adr/0026-secrets.md)).
 - An I/O call answers with a request id at once, and its result reaches the node through the `NodeLink` it shares with its services, in a later Update. The app wakes a node whose link has results, and the plugin takes each one from the `Token` the call returned. Dropping the token tells the host to throw the result away ([ADR 0021](adr/0021-storage-host-calls.md)).
+- Records what each node used in its latest update, for a profiler or graph inspector: the fuel a plugin spent and the wall time the update took, in the `Meter` of the node's link, which the app takes after each step. The app gives the meter a clock, since the host reads none, and the time stays in the meter, out of the node, its outputs and the journal (§7). `Metered` wraps a native node to record its time ([ADR 0034](adr/0034-node-usage-and-hot-reload.md)).
+- Reloads a plugin: `reload` builds every node of a plugin's old kind again as its new kind, with the same settings, and puts each in its node's place as a settings change does, as one undo step. The kind names the module, so a replay or an undo builds the module each step ran, and the app's factory keeps every module its journal and history name (ADR 0034).
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
 
@@ -157,7 +159,7 @@ An input port lists only the columns it reads and the type of key it needs. Any 
 
 Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are.
 
-A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
+A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs. A plugin's kind also names the module version, so a hot reload is a replace with a new kind ([ADR 0034](adr/0034-node-usage-and-hot-reload.md)). `Graph::descriptions` lists the nodes with their descriptions.
 
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
@@ -206,6 +208,7 @@ Publish and subscribe exist so far ([ADR 0029](adr/0029-bus-and-sinks.md)). The 
 
 A node says it is a source or broker with `Node::journaled`. For every step the journal records the host's edits since the step before (adds, replaces, removes, restores by an undo, restarts, connects, disconnects and wakes), the time, and what each journaled node returned: its changes per port, or its error. A replay starts from an empty graph with the same seed. It applies the edits, building nodes from their descriptions through the host's factory ([ADR 0008](adr/0008-settings-replace-the-node.md)), feeds the recorded results back without calling the journaled nodes, and runs every other node again. Every node has a description ([ADR 0017](adr/0017-every-node-has-a-description.md)), so every run can be replayed. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree.
 - **Bar replay** is the node `BarReplay` between a source and the rest of the graph, which passes on the rows the clock has reached and is woken each time the host moves the clock ([ADR 0028](adr/0028-bar-replay-is-a-node.md)).
+- The host may measure the wall time of each node's update for a profiler, with a clock the app gives it, and keeps it apart from everything a replay compares (§4.4).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
 ## 8. Permissions (D9)
@@ -281,7 +284,7 @@ Everything the architecture must make possible. → names the role or core featu
 - Python bindings and notebooks; a CLI for CI backtests and scanners
 - Collaboration (CRDT-shared drawings and layouts)
 - AI assistant plugins that read chart state and add drawings
-- Plugin dev tools: SDK, test harness, graph inspector/profiler, per-plugin logs, hot reload
+- Plugin dev tools: SDK, test harness, graph inspector/profiler, per-plugin logs, hot reload → host (§4.4: logs, the meter of each node's fuel and time, `reload`)
 - Distribution: plugin signing, versioning and dependencies, a registry later
 - Localization, number and date formatting, colorblind-safe themes, screen-reader data tables
 

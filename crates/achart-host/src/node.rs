@@ -40,6 +40,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
 /// drops orders until the app arms the node through its link, and makes the node journaled.
 ///
+/// Each update that reaches the plugin records the fuel it spent and the time it took in the
+/// link's [`Meter`](crate::Meter), whether it succeeds or not (ADR 0034).
+///
 /// A failed request can leave the plugin's state, and buffers in its memory, behind, and the
 /// results a failed Update carried are gone. An error from the node means the plugin can't be
 /// trusted, so drop it rather than update it again.
@@ -134,6 +137,8 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let meter = self.link.meter();
+        let started = meter.start();
         let passed = self.pass_orders(inputs)?;
         let changes: Vec<&[Change]> = inputs
             .iter()
@@ -153,6 +158,7 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         read_licence.set(context.read_licence());
         let response = exchange(&mut self.plugin, self.fuel, &request);
         read_licence.set(None);
+        meter.record(context.now(), started, spent_fuel(&self.plugin, self.fuel));
         match response? {
             Response::Changes { outputs, rng } => {
                 *context.rng() = rng;
@@ -257,6 +263,12 @@ fn unknown_tag(side: &str, port: usize, tag: &str) -> NodeError {
     NodeError {
         message: format!("{side} {port} has the tag `{tag}`, which the host doesn't know"),
     }
+}
+
+/// The fuel `plugin` spent since it was given `fuel`, or `None` if its backend can't say.
+fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
+    let left = plugin.fuel().ok()?;
+    Some(fuel.saturating_sub(left))
 }
 
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
