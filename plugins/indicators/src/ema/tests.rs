@@ -141,6 +141,17 @@ fn a_revise_resends_every_row_after_it() {
             }],
         ),
         (
+            "an older bar added before the first",
+            vec![Change::Revise {
+                rows: 0..0,
+                with: bars(&[(0, 6.0)]),
+            }],
+            vec![Change::Revise {
+                rows: 0..3,
+                with: line("ema", &[(0, 6.0), (1, 4.0), (2, 4.0), (3, 6.0)]),
+            }],
+        ),
+        (
             "a removed last bar",
             vec![Change::Revise {
                 rows: 2..3,

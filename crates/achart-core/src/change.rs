@@ -137,6 +137,13 @@ mod tests {
                 },
                 bars(&[(0, 7.0), (1, 8.0), (2, 2.0)]),
             ),
+            (
+                Change::Revise {
+                    rows: 0..0,
+                    with: bars(&[(-1, 6.0), (0, 7.0)]),
+                },
+                bars(&[(-1, 6.0), (0, 7.0), (1, 1.0), (2, 2.0)]),
+            ),
         ];
         for (change, expected) in cases {
             let mut dataset = bars(&[(1, 1.0), (2, 2.0)]);
