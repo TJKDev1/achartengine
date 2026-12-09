@@ -2,6 +2,8 @@
 
 Status: **draft**. Brainstormed 2026-11-25. Implementation has started; see `crates/` for the engine and `plugins/` for the first-party plugins.
 
+Terms are defined in the [glossary](GLOSSARY.md).
+
 ## 1. Vision
 
 AChartEngine is a charting engine for anything that produces data over a dimension: stocks, crypto, server metrics, sensor data, sports odds, and more. It is written in Rust.
@@ -57,7 +59,8 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 ### 4.1 Engine core (`achart-core`) and view (`achart-view`)
 - The core holds the column store, the dataflow graph, the scheduler, the logical clock and the calendar arithmetic that timestamps use.
-- The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales, the viewport, the panes, level of detail (§5) and the crosshair, which finds the visible row nearest the cursor (given as a pixel or a time) and reads a dataset's values there, so legends, tooltips and data windows show the same numbers. Another dataset on the same chart is read at its last row at or before that row's time, the as-of rule of `Align`, so it never shows a later value. Like the viewport, the crosshair is app state the journal doesn't record.
+- The view holds scales and axes, the viewport and layout, draw-list generation and hit-testing. It is a separate crate so that `achart-abi`, `achart-host`, `achart-sdk` and compute plugins don't link it ([ADR 0013](adr/0013-view-crate.md)). Today it has the scales, the viewport, the panes, level of detail (§5), hit-testing and the crosshair, which finds the visible row nearest the cursor (given as a pixel or a time) and reads a dataset's values there, so legends, tooltips and data windows show the same numbers. Another dataset on the same chart is read at its last row at or before that row's time, the as-of rule of `Align`, so it never shows a later value. Like the viewport, the crosshair is app state the journal doesn't record.
+- **Hit-testing** (`hit_test`) finds what is under a point: a series row, a drawing or one of its handles ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Series and drawings emit shapes (discs, segments and rectangles, in the pixels of their draw commands) tagged with what they stand for, and the hit-test returns one within a tolerance in pixels, counting a shape exactly at the tolerance as hit. Handles win over drawings and drawings over series rows, whatever their distances, since a trendline's line runs through its handles; among one kind the nearest wins, and on a tie the later shape, which is drawn on top. The search is linear over what is on screen.
 - **Locale formatting** writes the numbers and times that axis labels, the crosshair and tooltips show ([ADR 0019](adr/0019-locale.md), which lists the fields). The host fills a `Locale` of plain values from the OS, the engine bundles no locale data, and `Locale::default()` is US English. `Locale::number` writes a value with its column's precision and unit (§5), in standard or compact (`1.2M`) notation, and `Locale::time` writes a time as local time in the display zone. The scales' `ticks` take the locale, since a tick's label depends on its step.
 - The **viewport** is a visible range of keys plus a y range that is either fixed or fitted to the visible rows. It is plain state the app owns and saves with its workspace, and the journal doesn't record it: it changes no graph output, so replays still match. Whatever it makes the app do to the graph, such as waking a source to load older rows (#123), is a host edit and is journaled like any other.
 - A chart is a stack of **panes** (`PaneLayout`, [ADR 0018](adr/0018-panes-are-app-state.md)) that share the x-axis and the viewport's keys. Each pane has a height, its share of the chart's pixels, so the panes keep their proportions when the window resizes, and at least one y-axis. An axis has its own y range, fixed or fitted to the visible rows of the series on it, and puts its labels on the left, the right or nowhere, so volume can share the price's pane on a scale of its own. The viewport's own y range serves a chart with one plot. Panes and axes have ids that stay the same when others move or go, and a series keeps the id of its axis: the layout gives the pixels of the axis's pane, and the axis gives the range to map onto them. The crosshair's vertical line crosses every pane, and its value comes from the pane under the cursor (`pane_at`). Like the viewport, the layout is app state the journal doesn't record. The app saves its panes with the workspace and builds the layout again from them. An edit returns what it replaced or removed, so it can be taken back; a dragged divider is set back with the two old heights.
@@ -74,6 +77,8 @@ A small, stable set of retained primitives:
 
 Charts, plugin canvases and the widget library all emit these. Every frontend implements exactly this set.
 
+The crate's `input` module holds the events going the other way, from a frontend to the host, in the same pixels (§4.5, [ADR 0033](adr/0033-input-events-and-hit-testing.md)).
+
 ### 4.3 Widget library (`achart-ui`)
 - A Rust crate (and later bindings for other plugin languages) that plugins link in.
 - Declarative widget tree → layout → draw commands. Includes theming tokens and keyboard focus.
@@ -88,12 +93,15 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 - Answers a plugin's host calls with `HostServices`, one per node: `log`, the storage calls and HTTP requests ([ADR 0014](adr/0014-host-calls.md)). A call the host refuses gets an error with a kind the plugin can act on, such as denied ([ADR 0020](adr/0020-grants-and-typed-refusals.md)).
 - Brokers I/O (network, storage, secrets) for plugins. The app or frontend implements the actual I/O, such as a `StorageBackend` that keeps each plugin's store and a `NetBackend` that sends its HTTP requests. The host checks a request's URL and headers against the `net` grant before the backend sees it ([ADR 0022](adr/0022-http-host-calls.md)), and puts the user's tokens and HMAC signatures from the app's `SecretBackend` into it, so the plugin never sees them ([ADR 0026](adr/0026-secrets.md)).
 - An I/O call answers with a request id at once, and its result reaches the node through the `NodeLink` it shares with its services, in a later Update. The app wakes a node whose link has results, and the plugin takes each one from the `Token` the call returned. Dropping the token tells the host to throw the result away ([ADR 0021](adr/0021-storage-host-calls.md)).
+- Records what each node used in its latest update, for a profiler or graph inspector: the fuel a plugin spent and the wall time the update took, in the `Meter` of the node's link. The app takes the usage after each step and gives the meter a clock, since the host reads none, and the time stays out of the journal (§7). `Metered` wraps a native node to record its time ([ADR 0034](adr/0034-node-usage-and-hot-reload.md)).
+- Reloads a plugin: `reload` builds every node of a plugin's old kind again as its new kind, with the same settings, and puts each in its node's place as a settings change does, as one undo step. The kind names the module, so a replay or an undo builds the module each step ran, and the app's factory must keep every module its journal and history name (ADR 0034).
 - Runs plugins through a runtime trait, so `achart-host` has no wasmtime dependency and builds for `wasm32` ([ADR 0005](adr/0005-split-host-from-runtime.md)).
 - A runtime backend implements the trait and applies fuel and memory limits, plus a wall-clock deadline in live use (epochs on wasmtime). `achart-host-wasmtime` is the native one; a browser backend would use the browser's `WebAssembly` API.
 
 ### 4.5 Frontend (`achart-frontend-wgpu`)
 - Renders draw lists and the widget semantic tree, forwards input, and manages windows.
-- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. Input and the semantic tree come later.
+- Today it renders draw lists into a window the app opens and passes in. It depends on `achart-draw` alone, so a frontend can't reach into the engine. The semantic tree comes later.
+- Input: an `InputTranslator` turns winit's window events into `achart_draw::input` events (pointer, wheel, key and touch), in the pixels draw commands use and with the modifier keys held, and the app passes them to whatever handles them, such as `hit_test` ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Text typing goes through the input-method events of ADR 0009. How a `tool` plugin receives events comes with T6 (#17).
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)).
 
 ### 4.6 Plugin SDK (`achart-sdk`)
@@ -115,7 +123,7 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
   - Each column has **metadata** (`ColumnMeta`, [ADR 0016](adr/0016-column-metadata.md)) that says how to show its values and what may be done with them: a precision, a unit, and a licence. The default shows values as they come and allows every use, so a column built without metadata has it. Locale formatting (§4.1) reads the precision and unit, and adds the locale's separators.
   - The precision is as many decimals as needed, a fixed number, or a step such as a price's tick size of 0.25. Only `f64` and `i64` columns take one other than the first. A step must be finite and above 0, and whole on an `i64` column.
   - The unit is none, percent, or a label such as `USD`. A percent column holds percentages, so 50.0 shows as 50% and nothing multiplies the values.
-  - The licence has a rule for each use, `Allowed` or `Forbidden`: **export** (saving the values on the user's machine, to a file or the clipboard) and **redistribute** (sending them outside the app: a webhook, a network sink or a share). Market data licences often allow showing a feed and forbid one or both of these. `Dataset::licence` forbids a use if any column forbids it. `Graph::licence` combines an output's columns with the record of what its node has read (§8, ADR 0016). Exports check `Graph::licence` for their use, and the host checks a sink's writes against the record (#152).
+  - The licence has a rule for each use, `Allowed` or `Forbidden`: **export** (saving the values on the user's machine, to a file or the clipboard) and **redistribute** (sending them outside the app: a webhook, a network sink or a share). Market data licences often allow showing a feed and forbid one or both of these. `Dataset::licence` forbids a use if any column forbids it. `Graph::licence` combines an output's columns with the record of what its node has read (§8, ADR 0016). An export will check `Graph::licence` for its use (#152). The host checks `redistribute` against the record before each call a plugin makes that sends data outside the app (§8).
   - Metadata lives on the column, and schemas have none, because a port's schema depends only on the node and its wiring (§6.2) and a tick size comes with the data. It counts for a dataset's equality and its hash, and crosses the ABI with the column. Only a reset can change it: an append or revise whose columns have other metadata is an error.
   - A column worked out from another keeps its unit and licence, and its precision unless that is a step, which a sum or average would leave (`ColumnMeta::derived`). The built-in transforms do this: a resample keeps each column's metadata, an alignment keeps the taken columns' metadata, and an SMA, an EMA or a volume profile keeps what `derived` keeps. A source sets the metadata from what it knows of the feed; the bundled CSV and random-walk sources leave the default.
 - A **scale** maps a column's domain to screen space. Types: linear, log, time, **session-time** (hides non-trading gaps; supplied by a calendar plugin), band/category, percent, indexed-to-100.
@@ -159,7 +167,7 @@ A node declares the least each output promises when it is added (`Node::outputs`
 
 Settings are fixed when a node is created. Changing them replaces the node: the new node keeps the old id and the wires that still fit, and starts from a reset ([ADR 0008](adr/0008-settings-replace-the-node.md)). Removing a node leaves its id unused, so the other ids stay as they are.
 
-A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs.
+A node is described by its kind (a plugin's id and role, or a built-in name) and its settings as MessagePack bytes, and the host turns a description into a node through a factory, so journals and workspaces can rebuild graphs. A plugin's kind also names the module version, so a hot reload is a replace with a new kind ([ADR 0034](adr/0034-node-usage-and-hot-reload.md)). `Graph::descriptions` lists the nodes with their descriptions.
 
 Users or shells wire graphs, and graphs save into workspaces, which are folders ([ADR 0010](adr/0010-workspace-folder.md)).
 
@@ -208,6 +216,7 @@ Publish and subscribe exist so far ([ADR 0029](adr/0029-bus-and-sinks.md)). The 
 
 A node says it is a source or broker with `Node::journaled`. For every step the journal records the host's edits since the step before (adds, replaces, removes, restores by an undo, restarts, connects, disconnects and wakes), the time, and what each journaled node returned: its changes per port, or its error. A replay starts from an empty graph with the same seed. It applies the edits, building nodes from their descriptions through the host's factory ([ADR 0008](adr/0008-settings-replace-the-node.md)), feeds the recorded results back without calling the journaled nodes, and runs every other node again. Every node has a description ([ADR 0017](adr/0017-every-node-has-a-description.md)), so every run can be replayed. A stable hash of the outputs (FNV-1a, NaN canonicalized) checks that two runs agree.
 - **Bar replay** is the node `BarReplay` between a source and the rest of the graph, which passes on the rows the clock has reached and is woken each time the host moves the clock ([ADR 0028](adr/0028-bar-replay-is-a-node.md)).
+- The host may measure the wall time of each node's update for a profiler, with a clock the app gives it, and keeps it apart from everything a replay compares (§4.4).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
 
 ## 8. Permissions (D9)
@@ -283,7 +292,7 @@ Everything the architecture must make possible. → names the role or core featu
 - Python bindings and notebooks; a CLI for CI backtests and scanners
 - Collaboration (CRDT-shared drawings and layouts)
 - AI assistant plugins that read chart state and add drawings
-- Plugin dev tools: SDK, test harness, graph inspector/profiler, per-plugin logs, hot reload
+- Plugin dev tools: SDK, test harness, graph inspector/profiler, per-plugin logs, hot reload → host (§4.4: logs, the meter of each node's fuel and time, `reload`)
 - Distribution: plugin signing, versioning and dependencies, a registry later
 - Localization, number and date formatting, colorblind-safe themes, screen-reader data tables
 
@@ -311,7 +320,7 @@ Each one is the **smallest version** that proves its extension point works end t
 ```
 crates/
   achart-core/            data model, graph, scheduler, clock, calendar
-  achart-view/            scales, the viewport, panes and the crosshair, and later hit-testing (ADR 0013)
+  achart-view/            scales, the viewport, panes, the crosshair and hit-testing (ADR 0013)
   achart-draw/            draw-command types (shared by everyone)
   achart-ui/              optional widget library → draw commands
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes

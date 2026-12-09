@@ -1,4 +1,310 @@
 pub mod achart_draw
+pub mod achart_draw::input
+pub enum achart_draw::input::Button
+pub achart_draw::input::Button::Back
+pub achart_draw::input::Button::Forward
+pub achart_draw::input::Button::Middle
+pub achart_draw::input::Button::Other(u16)
+pub achart_draw::input::Button::Primary
+pub achart_draw::input::Button::Secondary
+impl core::clone::Clone for achart_draw::input::Button
+pub fn achart_draw::input::Button::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::Button
+impl core::cmp::PartialEq for achart_draw::input::Button
+pub fn achart_draw::input::Button::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::Button
+pub fn achart_draw::input::Button::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::Button
+impl core::marker::StructuralPartialEq for achart_draw::input::Button
+impl core::marker::Forget for achart_draw::input::Button
+impl core::marker::Freeze for achart_draw::input::Button
+impl core::marker::Move for achart_draw::input::Button
+impl core::marker::Send for achart_draw::input::Button
+impl core::marker::Sync for achart_draw::input::Button
+impl core::marker::Unpin for achart_draw::input::Button
+impl core::marker::UnsafeUnpin for achart_draw::input::Button
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::Button
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::Button
+pub enum achart_draw::input::Input
+pub achart_draw::input::Input::Key(achart_draw::input::KeyEvent)
+pub achart_draw::input::Input::Pointer(achart_draw::input::PointerEvent)
+pub achart_draw::input::Input::Touch(achart_draw::input::TouchEvent)
+pub achart_draw::input::Input::Wheel(achart_draw::input::WheelEvent)
+impl core::clone::Clone for achart_draw::input::Input
+pub fn achart_draw::input::Input::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::input::Input
+pub fn achart_draw::input::Input::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::Input
+pub fn achart_draw::input::Input::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::input::Input
+impl core::marker::Forget for achart_draw::input::Input
+impl core::marker::Freeze for achart_draw::input::Input
+impl core::marker::Move for achart_draw::input::Input
+impl core::marker::Send for achart_draw::input::Input
+impl core::marker::Sync for achart_draw::input::Input
+impl core::marker::Unpin for achart_draw::input::Input
+impl core::marker::UnsafeUnpin for achart_draw::input::Input
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::Input
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::Input
+pub enum achart_draw::input::Key
+pub achart_draw::input::Key::Character(alloc::string::String)
+pub achart_draw::input::Key::Named(achart_draw::input::NamedKey)
+pub achart_draw::input::Key::Other
+impl core::clone::Clone for achart_draw::input::Key
+pub fn achart_draw::input::Key::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::Key
+impl core::cmp::PartialEq for achart_draw::input::Key
+pub fn achart_draw::input::Key::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::Key
+pub fn achart_draw::input::Key::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::input::Key
+impl core::marker::Forget for achart_draw::input::Key
+impl core::marker::Freeze for achart_draw::input::Key
+impl core::marker::Move for achart_draw::input::Key
+impl core::marker::Send for achart_draw::input::Key
+impl core::marker::Sync for achart_draw::input::Key
+impl core::marker::Unpin for achart_draw::input::Key
+impl core::marker::UnsafeUnpin for achart_draw::input::Key
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::Key
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::Key
+pub enum achart_draw::input::KeyState
+pub achart_draw::input::KeyState::Pressed
+pub achart_draw::input::KeyState::Released
+pub achart_draw::input::KeyState::Repeated
+impl core::clone::Clone for achart_draw::input::KeyState
+pub fn achart_draw::input::KeyState::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::KeyState
+impl core::cmp::PartialEq for achart_draw::input::KeyState
+pub fn achart_draw::input::KeyState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::KeyState
+pub fn achart_draw::input::KeyState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::KeyState
+impl core::marker::StructuralPartialEq for achart_draw::input::KeyState
+impl core::marker::Forget for achart_draw::input::KeyState
+impl core::marker::Freeze for achart_draw::input::KeyState
+impl core::marker::Move for achart_draw::input::KeyState
+impl core::marker::Send for achart_draw::input::KeyState
+impl core::marker::Sync for achart_draw::input::KeyState
+impl core::marker::Unpin for achart_draw::input::KeyState
+impl core::marker::UnsafeUnpin for achart_draw::input::KeyState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::KeyState
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::KeyState
+pub enum achart_draw::input::NamedKey
+pub achart_draw::input::NamedKey::Alt
+pub achart_draw::input::NamedKey::ArrowDown
+pub achart_draw::input::NamedKey::ArrowLeft
+pub achart_draw::input::NamedKey::ArrowRight
+pub achart_draw::input::NamedKey::ArrowUp
+pub achart_draw::input::NamedKey::Backspace
+pub achart_draw::input::NamedKey::Control
+pub achart_draw::input::NamedKey::Delete
+pub achart_draw::input::NamedKey::End
+pub achart_draw::input::NamedKey::Enter
+pub achart_draw::input::NamedKey::Escape
+pub achart_draw::input::NamedKey::Home
+pub achart_draw::input::NamedKey::Meta
+pub achart_draw::input::NamedKey::PageDown
+pub achart_draw::input::NamedKey::PageUp
+pub achart_draw::input::NamedKey::Shift
+pub achart_draw::input::NamedKey::Space
+pub achart_draw::input::NamedKey::Tab
+impl core::clone::Clone for achart_draw::input::NamedKey
+pub fn achart_draw::input::NamedKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::NamedKey
+impl core::cmp::PartialEq for achart_draw::input::NamedKey
+pub fn achart_draw::input::NamedKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::NamedKey
+pub fn achart_draw::input::NamedKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::NamedKey
+impl core::marker::StructuralPartialEq for achart_draw::input::NamedKey
+impl core::marker::Forget for achart_draw::input::NamedKey
+impl core::marker::Freeze for achart_draw::input::NamedKey
+impl core::marker::Move for achart_draw::input::NamedKey
+impl core::marker::Send for achart_draw::input::NamedKey
+impl core::marker::Sync for achart_draw::input::NamedKey
+impl core::marker::Unpin for achart_draw::input::NamedKey
+impl core::marker::UnsafeUnpin for achart_draw::input::NamedKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::NamedKey
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::NamedKey
+pub enum achart_draw::input::PointerAction
+pub achart_draw::input::PointerAction::Left
+pub achart_draw::input::PointerAction::Moved
+pub achart_draw::input::PointerAction::Pressed(achart_draw::input::Button)
+pub achart_draw::input::PointerAction::Released(achart_draw::input::Button)
+impl core::clone::Clone for achart_draw::input::PointerAction
+pub fn achart_draw::input::PointerAction::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::PointerAction
+impl core::cmp::PartialEq for achart_draw::input::PointerAction
+pub fn achart_draw::input::PointerAction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::PointerAction
+pub fn achart_draw::input::PointerAction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::PointerAction
+impl core::marker::StructuralPartialEq for achart_draw::input::PointerAction
+impl core::marker::Forget for achart_draw::input::PointerAction
+impl core::marker::Freeze for achart_draw::input::PointerAction
+impl core::marker::Move for achart_draw::input::PointerAction
+impl core::marker::Send for achart_draw::input::PointerAction
+impl core::marker::Sync for achart_draw::input::PointerAction
+impl core::marker::Unpin for achart_draw::input::PointerAction
+impl core::marker::UnsafeUnpin for achart_draw::input::PointerAction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::PointerAction
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::PointerAction
+pub enum achart_draw::input::TouchPhase
+pub achart_draw::input::TouchPhase::Cancelled
+pub achart_draw::input::TouchPhase::Ended
+pub achart_draw::input::TouchPhase::Moved
+pub achart_draw::input::TouchPhase::Started
+impl core::clone::Clone for achart_draw::input::TouchPhase
+pub fn achart_draw::input::TouchPhase::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::TouchPhase
+impl core::cmp::PartialEq for achart_draw::input::TouchPhase
+pub fn achart_draw::input::TouchPhase::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::TouchPhase
+pub fn achart_draw::input::TouchPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::TouchPhase
+impl core::marker::StructuralPartialEq for achart_draw::input::TouchPhase
+impl core::marker::Forget for achart_draw::input::TouchPhase
+impl core::marker::Freeze for achart_draw::input::TouchPhase
+impl core::marker::Move for achart_draw::input::TouchPhase
+impl core::marker::Send for achart_draw::input::TouchPhase
+impl core::marker::Sync for achart_draw::input::TouchPhase
+impl core::marker::Unpin for achart_draw::input::TouchPhase
+impl core::marker::UnsafeUnpin for achart_draw::input::TouchPhase
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::TouchPhase
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::TouchPhase
+pub enum achart_draw::input::WheelDelta
+pub achart_draw::input::WheelDelta::Lines
+pub achart_draw::input::WheelDelta::Lines::x: f32
+pub achart_draw::input::WheelDelta::Lines::y: f32
+pub achart_draw::input::WheelDelta::Pixels
+pub achart_draw::input::WheelDelta::Pixels::x: f32
+pub achart_draw::input::WheelDelta::Pixels::y: f32
+impl core::clone::Clone for achart_draw::input::WheelDelta
+pub fn achart_draw::input::WheelDelta::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::input::WheelDelta
+pub fn achart_draw::input::WheelDelta::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::WheelDelta
+pub fn achart_draw::input::WheelDelta::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::WheelDelta
+impl core::marker::StructuralPartialEq for achart_draw::input::WheelDelta
+impl core::marker::Forget for achart_draw::input::WheelDelta
+impl core::marker::Freeze for achart_draw::input::WheelDelta
+impl core::marker::Move for achart_draw::input::WheelDelta
+impl core::marker::Send for achart_draw::input::WheelDelta
+impl core::marker::Sync for achart_draw::input::WheelDelta
+impl core::marker::Unpin for achart_draw::input::WheelDelta
+impl core::marker::UnsafeUnpin for achart_draw::input::WheelDelta
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::WheelDelta
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::WheelDelta
+pub struct achart_draw::input::KeyEvent
+pub achart_draw::input::KeyEvent::key: achart_draw::input::Key
+pub achart_draw::input::KeyEvent::modifiers: achart_draw::input::Modifiers
+pub achart_draw::input::KeyEvent::state: achart_draw::input::KeyState
+impl core::clone::Clone for achart_draw::input::KeyEvent
+pub fn achart_draw::input::KeyEvent::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::KeyEvent
+impl core::cmp::PartialEq for achart_draw::input::KeyEvent
+pub fn achart_draw::input::KeyEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::KeyEvent
+pub fn achart_draw::input::KeyEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::input::KeyEvent
+impl core::marker::Forget for achart_draw::input::KeyEvent
+impl core::marker::Freeze for achart_draw::input::KeyEvent
+impl core::marker::Move for achart_draw::input::KeyEvent
+impl core::marker::Send for achart_draw::input::KeyEvent
+impl core::marker::Sync for achart_draw::input::KeyEvent
+impl core::marker::Unpin for achart_draw::input::KeyEvent
+impl core::marker::UnsafeUnpin for achart_draw::input::KeyEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::KeyEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::KeyEvent
+pub struct achart_draw::input::Modifiers
+pub achart_draw::input::Modifiers::alt: bool
+pub achart_draw::input::Modifiers::control: bool
+pub achart_draw::input::Modifiers::meta: bool
+pub achart_draw::input::Modifiers::shift: bool
+impl core::clone::Clone for achart_draw::input::Modifiers
+pub fn achart_draw::input::Modifiers::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::Modifiers
+impl core::cmp::PartialEq for achart_draw::input::Modifiers
+pub fn achart_draw::input::Modifiers::eq(&self, &Self) -> bool
+impl core::default::Default for achart_draw::input::Modifiers
+pub fn achart_draw::input::Modifiers::default() -> Self
+impl core::fmt::Debug for achart_draw::input::Modifiers
+pub fn achart_draw::input::Modifiers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::Modifiers
+impl core::marker::StructuralPartialEq for achart_draw::input::Modifiers
+impl core::marker::Forget for achart_draw::input::Modifiers
+impl core::marker::Freeze for achart_draw::input::Modifiers
+impl core::marker::Move for achart_draw::input::Modifiers
+impl core::marker::Send for achart_draw::input::Modifiers
+impl core::marker::Sync for achart_draw::input::Modifiers
+impl core::marker::Unpin for achart_draw::input::Modifiers
+impl core::marker::UnsafeUnpin for achart_draw::input::Modifiers
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::Modifiers
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::Modifiers
+pub struct achart_draw::input::PointerEvent
+pub achart_draw::input::PointerEvent::action: achart_draw::input::PointerAction
+pub achart_draw::input::PointerEvent::modifiers: achart_draw::input::Modifiers
+pub achart_draw::input::PointerEvent::point: achart_draw::Point
+impl core::clone::Clone for achart_draw::input::PointerEvent
+pub fn achart_draw::input::PointerEvent::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::input::PointerEvent
+pub fn achart_draw::input::PointerEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::PointerEvent
+pub fn achart_draw::input::PointerEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::PointerEvent
+impl core::marker::StructuralPartialEq for achart_draw::input::PointerEvent
+impl core::marker::Forget for achart_draw::input::PointerEvent
+impl core::marker::Freeze for achart_draw::input::PointerEvent
+impl core::marker::Move for achart_draw::input::PointerEvent
+impl core::marker::Send for achart_draw::input::PointerEvent
+impl core::marker::Sync for achart_draw::input::PointerEvent
+impl core::marker::Unpin for achart_draw::input::PointerEvent
+impl core::marker::UnsafeUnpin for achart_draw::input::PointerEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::PointerEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::PointerEvent
+pub struct achart_draw::input::TouchEvent
+pub achart_draw::input::TouchEvent::finger: u64
+pub achart_draw::input::TouchEvent::phase: achart_draw::input::TouchPhase
+pub achart_draw::input::TouchEvent::point: achart_draw::Point
+impl core::clone::Clone for achart_draw::input::TouchEvent
+pub fn achart_draw::input::TouchEvent::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::input::TouchEvent
+pub fn achart_draw::input::TouchEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::TouchEvent
+pub fn achart_draw::input::TouchEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::TouchEvent
+impl core::marker::StructuralPartialEq for achart_draw::input::TouchEvent
+impl core::marker::Forget for achart_draw::input::TouchEvent
+impl core::marker::Freeze for achart_draw::input::TouchEvent
+impl core::marker::Move for achart_draw::input::TouchEvent
+impl core::marker::Send for achart_draw::input::TouchEvent
+impl core::marker::Sync for achart_draw::input::TouchEvent
+impl core::marker::Unpin for achart_draw::input::TouchEvent
+impl core::marker::UnsafeUnpin for achart_draw::input::TouchEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::TouchEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::TouchEvent
+pub struct achart_draw::input::WheelEvent
+pub achart_draw::input::WheelEvent::delta: achart_draw::input::WheelDelta
+pub achart_draw::input::WheelEvent::modifiers: achart_draw::input::Modifiers
+pub achart_draw::input::WheelEvent::point: achart_draw::Point
+impl core::clone::Clone for achart_draw::input::WheelEvent
+pub fn achart_draw::input::WheelEvent::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::input::WheelEvent
+pub fn achart_draw::input::WheelEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::WheelEvent
+pub fn achart_draw::input::WheelEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::input::WheelEvent
+impl core::marker::StructuralPartialEq for achart_draw::input::WheelEvent
+impl core::marker::Forget for achart_draw::input::WheelEvent
+impl core::marker::Freeze for achart_draw::input::WheelEvent
+impl core::marker::Move for achart_draw::input::WheelEvent
+impl core::marker::Send for achart_draw::input::WheelEvent
+impl core::marker::Sync for achart_draw::input::WheelEvent
+impl core::marker::Unpin for achart_draw::input::WheelEvent
+impl core::marker::UnsafeUnpin for achart_draw::input::WheelEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::WheelEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::WheelEvent
 pub enum achart_draw::Command
 pub achart_draw::Command::FillRects
 pub achart_draw::Command::FillRects::color: achart_draw::Color
