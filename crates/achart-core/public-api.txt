@@ -696,6 +696,7 @@ impl achart_core::Graph
 pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::NodeError>
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
+pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
 pub fn achart_core::Graph::licence(&self, achart_core::OutputPort) -> core::option::Option<achart_core::Licence>
@@ -723,6 +724,9 @@ pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) ->
 impl achart_core::Graph
 pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
 pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
+impl achart_core::Graph
+pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
+pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<(achart_core::OutputPort, achart_core::InputPort)>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self
 impl core::fmt::Debug for achart_core::Graph
@@ -995,6 +999,7 @@ impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: core::clone::Clone> core::clone::Clone for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::clone(&self) -> Self
@@ -1231,11 +1236,13 @@ pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::journaled(&self) -> bool
 pub fn achart_core::Node::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Node::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 pub trait achart_core::NodeFactory
 pub fn achart_core::NodeFactory::build(&mut self, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
@@ -1244,5 +1251,6 @@ pub fn F::build(&mut self, &achart_core::NodeDescription) -> core::result::Resul
 pub trait achart_core::Recompute: core::fmt::Debug
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
+pub fn achart_core::Recompute::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::recompute(&mut self, &mut achart_core::Context<'_>, &[&achart_core::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::Dataset>, achart_core::NodeError>
 pub fn achart_core::first_changed_row(usize, &[achart_core::Change]) -> core::option::Option<usize>

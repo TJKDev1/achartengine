@@ -11,6 +11,9 @@ exclude_re = [
   # Sinks have no outputs, so replacing `outputs` with `vec![]` is the same. Add a sink here only
   # when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink)>::outputs",
+  # `Graph::current_outputs` only lets `rederive` skip the topological sort when no schema
+  # changed. Returning an empty list makes it sort anyway, which gives the same graph.
+  'achart-core/src/graph/derive\.rs:.* Graph::current_outputs( |$)',
   # `RendererError::source` returns `Some` only for wgpu's own errors, which tests can't build,
   # so no test can tell `None` from the real result.
   "<impl std::error::Error for RendererError>::source",
@@ -26,6 +29,12 @@ exclude_re = [
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
   'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
   'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
+  # Most of winit's window events hold a `DeviceId`, which a test can only make with the unsafe
+  # `DeviceId::dummy`, so the arms of `InputTranslator::translate` that read one can't be
+  # tested. Each arm calls a helper that the tests in `input/tests.rs` check. For the same reason
+  # no test can tell `translate` returning `Some` for every event from the real one.
+  'achart-frontend-wgpu/src/input\.rs:.* delete match arm WindowEvent::(CursorMoved|CursorLeft|MouseInput|MouseWheel|KeyboardInput|Touch)',
+  'achart-frontend-wgpu/src/input\.rs:.* (replace match guard|replace InputTranslator::translate -> Option<Input> with Some)',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
