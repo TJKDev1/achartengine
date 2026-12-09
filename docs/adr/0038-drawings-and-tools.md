@@ -86,8 +86,9 @@ a native tool.
   after the nodes, numbered from 0 in that order, and, like the nodes, outside the undo history
   but in the journal's first step, so a replay rebuilds them. Node ids are kept on load because
   they seed each node's random numbers and the app names nodes by them. A drawing id seeds
-  nothing, and nothing saved refers to one: the editor's selection belongs to the session. So
-  renumbering is correct and needs no reserved ids.
+  nothing, and nothing saved refers to one (the editor's selection lasts only as long as the
+  session), so a load can number the drawings from 0 without reserving ids as
+  `HostEdit::Reserve` does for nodes.
 - A drawing whose tool the app doesn't have, such as one from a plugin that isn't installed,
   stays in the graph and is saved, but isn't drawn or hit. The graph keeps every drawing without
   reading it, so a load needs nothing like `keep_unbuilt` for drawings.

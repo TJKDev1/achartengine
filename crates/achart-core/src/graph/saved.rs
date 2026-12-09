@@ -1,9 +1,10 @@
 //! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
 //!
 //! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
-//! and description, the connections and the drawings. It holds no outputs, so a loaded graph starts over and
-//! its sources bring their data in again. The ids stay as they were, because each node's
-//! random numbers are seeded from its id (DESIGN §7), and the app refers to nodes by id.
+//! and description, the connections and the drawings. It holds no outputs, so a loaded graph
+//! starts over and its sources bring their data in again. The node ids stay as they were,
+//! because each node's random numbers are seeded from its id (DESIGN §7), and the app refers to
+//! nodes by id.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;

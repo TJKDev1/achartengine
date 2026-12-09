@@ -1,7 +1,7 @@
 //! Workspace format of AChartEngine: what goes in a workspace's `workspace.json` (ADR 0010).
 //!
-//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it, with
-//! its drawings, and the viewport and the panes. [`Workspace::to_json`] writes it, and
+//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
+//! (drawings included), the viewport and the panes. [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -85,7 +85,7 @@
 //! - `viewport` and `panes` are `null` in a workspace without a chart, such as a headless run.
 //! - `drawings` are the graph's drawings in the order they are drawn (ADR 0038). A drawing's
 //!   state is its tool's MessagePack bytes, in hex, which the engine keeps without reading, as
-//!   it does a node's settings. Their ids aren't written: a load numbers them again.
+//!   it does a node's settings. A drawing's id isn't written: a load numbers the drawings again.
 
 #![no_std]
 

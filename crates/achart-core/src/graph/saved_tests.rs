@@ -400,8 +400,8 @@ fn drawing(tool: &str, state: &[u8]) -> Drawing {
     }
 }
 
-/// The chain with three drawings, the middle one removed and the first one moved, so the
-/// drawings left have ids 0 and 2. The second is made with a tool no app has.
+/// The chain with three drawings added, the first one's state changed and the second removed,
+/// so ids 0 and 2 are left. Id 2 is from a tool no app has.
 fn chain_with_drawings() -> Graph {
     let mut graph = chain(4);
     let first = graph.add_drawing(drawing("line", &[1]));
@@ -416,7 +416,7 @@ fn chain_with_drawings() -> Graph {
 fn drawings(graph: &Graph) -> Vec<(DrawingId, Drawing)> {
     graph
         .drawings()
-        .map(|(id, drawing)| (id, drawing.clone()))
+        .map(|(id, kept)| (id, kept.clone()))
         .collect()
 }
 

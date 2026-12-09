@@ -931,7 +931,7 @@ impl Graph {
         }
     }
 
-    /// Restarts `node` again, for [`apply`](Self::apply) with `edit`, a restart of it.
+    /// Replays `edit`, a restart of `node`, for [`apply`](Self::apply).
     fn apply_restart(
         &mut self,
         edit: &HostEdit,

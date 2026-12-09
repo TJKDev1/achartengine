@@ -17,6 +17,7 @@ fn chart() -> (Graph, [TrendlineState; 2]) {
         start: at(100, 200.0),
         end: at(300, 400.0),
     };
+    // Extreme values, to check that the JSON round trip keeps every bit.
     let falling = TrendlineState {
         start: at(-5, 0.25),
         end: at(i64::MAX, -1e300),
