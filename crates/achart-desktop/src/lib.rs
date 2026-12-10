@@ -19,19 +19,32 @@
 //! one GPU device. [`Windows`] keeps such an app's windows: the charts each lays out, which
 //! chart has the keyboard, charts moving between windows, and linked charts following each
 //! other's crosshair and symbol across windows through the bus.
+//! The user's [`Preferences`] keep the app's settings, each plugin's and their changes to the
+//! keybindings in one file. A [`Keymap`] says which of the app's and the plugins' commands a
+//! key press runs, and the theme is an app setting the user switches while the app runs
+//! (ADR 0056).
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
 mod chart;
 mod host;
+mod keymap;
+mod settings;
 mod storage;
+mod theme;
 mod window;
 mod windows;
 mod workspace;
 
 pub use chart::{ChartView, Plot};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+pub use keymap::{
+    Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, chord_from_text,
+    chord_text,
+};
+pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;
+pub use theme::{APPEARANCE, THEME_SETTING, palette};
 pub use window::{App, MultiWindowApp, WindowOptions, run, run_windows, step_time};
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] and [`ChartView`] take.
@@ -42,7 +55,7 @@ use core::fmt;
 
 use achart_core::{NodeError, RunError};
 use achart_frontend_wgpu::RendererError;
-use achart_host::PluginError;
+use achart_host::{InvokeError, PluginError};
 use achart_series::SeriesError;
 use achart_view::ScaleError;
 use winit::error::{EventLoopError, OsError};
@@ -73,6 +86,10 @@ pub enum DesktopError {
     EventLoop(EventLoopError),
     /// The window couldn't be opened.
     Window(OsError),
+    /// The preferences couldn't be read or saved.
+    Preferences(PreferencesError),
+    /// The bus refused a command the user ran.
+    Invoke(InvokeError),
 }
 
 impl fmt::Display for DesktopError {
@@ -94,6 +111,8 @@ impl fmt::Display for DesktopError {
             Self::Renderer(error) => write!(f, "renderer error: {error}"),
             Self::EventLoop(error) => write!(f, "event loop error: {error}"),
             Self::Window(error) => write!(f, "couldn't open the window: {error}"),
+            Self::Preferences(error) => write!(f, "preferences error: {error}"),
+            Self::Invoke(error) => write!(f, "couldn't run the command: {error}"),
         }
     }
 }
@@ -108,6 +127,8 @@ impl std::error::Error for DesktopError {
             Self::Renderer(error) => Some(error),
             Self::EventLoop(error) => Some(error),
             Self::Window(error) => Some(error),
+            Self::Preferences(error) => Some(error),
+            Self::Invoke(error) => Some(error),
             Self::NotANode(_) | Self::AlreadyLoaded(_) | Self::UnknownPlugin(_) | Self::Step(_) => {
                 None
             }
@@ -148,6 +169,18 @@ impl From<RendererError> for DesktopError {
 impl From<EventLoopError> for DesktopError {
     fn from(error: EventLoopError) -> Self {
         Self::EventLoop(error)
+    }
+}
+
+impl From<PreferencesError> for DesktopError {
+    fn from(error: PreferencesError) -> Self {
+        Self::Preferences(error)
+    }
+}
+
+impl From<InvokeError> for DesktopError {
+    fn from(error: InvokeError) -> Self {
+        Self::Invoke(error)
     }
 }
 

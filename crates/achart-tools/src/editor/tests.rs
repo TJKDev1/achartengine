@@ -40,6 +40,7 @@ fn release(x: f32, y: f32) -> Input {
 fn key(key: NamedKey) -> Input {
     Input::Key(KeyEvent {
         key: Key::Named(key),
+        unmodified: Key::Named(key),
         state: KeyState::Pressed,
         modifiers: Modifiers::default(),
     })
@@ -493,11 +494,13 @@ fn other_buttons_keys_and_wheels_are_the_apps() {
     });
     let typed = Input::Key(KeyEvent {
         key: Key::Character(String::from("t")),
+        unmodified: Key::Character(String::from("t")),
         state: KeyState::Pressed,
         modifiers: Modifiers::default(),
     });
     let released_delete = Input::Key(KeyEvent {
         key: Key::Named(NamedKey::Delete),
+        unmodified: Key::Named(NamedKey::Delete),
         state: KeyState::Released,
         modifiers: Modifiers::default(),
     });

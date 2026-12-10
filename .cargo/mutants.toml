@@ -50,10 +50,14 @@ exclude_re = [
   # no test can tell `translate` returning `Some` for every event from the real one.
   'achart-frontend-wgpu/src/input\.rs:.* delete match arm WindowEvent::(CursorMoved|CursorLeft|MouseInput|MouseWheel|KeyboardInput|Touch)',
   'achart-frontend-wgpu/src/input\.rs:.* (replace match guard|replace InputTranslator::translate -> Option<Input> with Some)',
+  # `key_without_modifiers` reads a winit `KeyEvent`, whose platform fields a test can't set.
+  # `InputTranslator::key`, which takes its result, is tested.
+  'achart-frontend-wgpu/src/input\.rs:.* replace key_without_modifiers ->',
   # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
-  # wall clock. The demo is the check for it. `step_time`, which decides a step's time, is
-  # tested in `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|replace run(_windows)? ->)',
+  # wall clock. The demo is the check for it, and for the defaults of `App`'s methods, which only
+  # the loop calls. `step_time`, which decides a step's time, is tested in
+  # `achart-desktop/src/tests.rs`.
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|replace run(_windows)? ->)',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-desktop/src/chart\.rs:.* replace > with >= in ChartView::wheel',

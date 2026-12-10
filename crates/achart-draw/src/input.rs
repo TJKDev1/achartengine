@@ -103,6 +103,10 @@ pub enum WheelDelta {
 pub struct KeyEvent {
     /// The key, after the keyboard layout has been applied.
     pub key: Key,
+    /// The key the layout gives with no modifier held, such as `1` where `key` is `!` for
+    /// Shift+1 on a US layout. Shortcuts match it, so that a chord names a key the same way
+    /// whichever modifiers it adds (ADR 0056). A platform that doesn't report it gives `key`.
+    pub unmodified: Key,
     /// Whether it went down, repeated or came up.
     pub state: KeyState,
     /// The modifier keys held at the time.

@@ -51,9 +51,12 @@ impl InputTranslator {
                 Some(self.mouse_button(*state, *button))
             }
             WindowEvent::MouseWheel { delta, .. } => Some(self.wheel(*delta)),
-            WindowEvent::KeyboardInput { event, .. } => {
-                Some(self.key(&event.logical_key, event.state, event.repeat))
-            }
+            WindowEvent::KeyboardInput { event, .. } => Some(self.key(
+                &event.logical_key,
+                &key_without_modifiers(event),
+                event.state,
+                event.repeat,
+            )),
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers_of(modifiers.state());
                 None
@@ -99,7 +102,13 @@ impl InputTranslator {
         })
     }
 
-    fn key(&self, key: &keyboard::Key, state: ElementState, repeat: bool) -> Input {
+    fn key(
+        &self,
+        key: &keyboard::Key,
+        unmodified: &keyboard::Key,
+        state: ElementState,
+        repeat: bool,
+    ) -> Input {
         let state = match (state, repeat) {
             (ElementState::Pressed, false) => KeyState::Pressed,
             (ElementState::Pressed, true) => KeyState::Repeated,
@@ -107,6 +116,7 @@ impl InputTranslator {
         };
         Input::Key(KeyEvent {
             key: key_of(key),
+            unmodified: key_of(unmodified),
             state,
             modifiers: self.modifiers,
         })
@@ -164,6 +174,39 @@ fn touch_phase_of(phase: winit::event::TouchPhase) -> TouchPhase {
         winit::event::TouchPhase::Ended => TouchPhase::Ended,
         winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
     }
+}
+
+/// The key `event` names with no modifier held, which winit reports on the desktop platforms
+/// only. Keep the `cfg` in step with the fallback's below.
+#[cfg(any(
+    windows,
+    target_os = "macos",
+    all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten")
+    )
+))]
+fn key_without_modifiers(event: &winit::event::KeyEvent) -> keyboard::Key {
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement as _;
+    event.key_without_modifiers()
+}
+
+/// The logical key, on a platform where winit doesn't report the key without modifiers. A
+/// shortcut there matches the typed key, as `KeyEvent::unmodified` documents.
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    all(
+        unix,
+        not(target_vendor = "apple"),
+        not(target_os = "android"),
+        not(target_os = "emscripten")
+    )
+)))]
+fn key_without_modifiers(event: &winit::event::KeyEvent) -> keyboard::Key {
+    event.logical_key.clone()
 }
 
 /// The engine's name for `key`. Dead keys, which only start a composed character, and keys

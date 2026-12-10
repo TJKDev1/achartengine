@@ -62,6 +62,7 @@
   - [0053: What the desktop host may depend on](adr/0053-desktop-host-layering.md)
   - [0054: Source plugins load older rows and cache them in their store](adr/0054-source-plugins-cache-older-rows.md)
   - [0055: The desktop host opens and saves workspaces, and keeps each node's link](adr/0055-desktop-workspaces-and-node-links.md)
+  - [0056: Keybindings, preferences and the theme in the desktop host](adr/0056-keymap-and-preferences.md)
   - [0057: A range cache in the SDK](adr/0057-a-range-cache-in-the-sdk.md)
   - [0058: Several windows on one host](adr/0058-several-windows-on-one-host.md)
   - [Template](adr/0000-template.md)

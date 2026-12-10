@@ -49,6 +49,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** `NodeFactory::build` takes the id of the node it builds, so a type that implements
   the trait needs the new parameter. Closures from a description to a node are still
   factories (#239, ADR 0055).
+- **draw:** `KeyEvent` has an `unmodified` field, the key the layout gives with no modifier
+  held, which keybindings match. Code that builds a `KeyEvent` has to set it (#61, ADR 0056).
 
 ### Added
 
@@ -124,6 +126,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **Desktop workspaces:** `Host::open_workspace` and `Host::save_workspace` open and save a
   workspace folder with its plugins' stores, and `Host::undo`, `redo`, `replace`, `restart`,
   `replay` and `with_factory` rebuild plugin nodes with their links (#56, #239, ADR 0055).
+- **Keybindings and preferences:** the desktop host's `Keymap` says which of the app's and the
+  plugins' commands a key press runs, with the user's changes on top. `Preferences` keeps the
+  app's settings, the settings each plugin's new nodes start with, and the key changes in one
+  TOML file the user can edit, and lists the forms for a settings screen. The theme is an app
+  setting the user switches while the app runs, and T switches it in the demo (#61, ADR 0056).
 
 ### Fixed
 

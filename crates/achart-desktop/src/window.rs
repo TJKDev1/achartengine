@@ -49,6 +49,13 @@ pub trait App {
     /// Whatever stops the app; [`run`] returns it.
     fn draw(&mut self, host: &Host, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError>;
 
+    /// The theme the window resolves the draw list's tokens with, read before each frame, so
+    /// an app that switches themes returns the new one from the next frame on and asks for a
+    /// redraw. The default, `None`, keeps [`WindowOptions::theme`].
+    fn theme(&self) -> Option<&Theme> {
+        None
+    }
+
     /// Called when a step fails, with the error [`Host::step`] returned. The default stops the
     /// app with it; an app that shows the failure and carries on returns `Ok`.
     ///
@@ -120,6 +127,13 @@ pub trait MultiWindowApp {
     /// The window `window` got the keyboard, or lost it.
     fn focused(&mut self, window: WindowKey, focused: bool);
 
+    /// The theme every window resolves its draw list's tokens with, as [`App::theme`] is for
+    /// one window. An app that switches themes returns the new one and asks for a redraw, and
+    /// every window draws with it from its next frame on.
+    fn theme(&self) -> Option<&Theme> {
+        None
+    }
+
     /// Called when a step fails, as [`App::step_failed`] is.
     ///
     /// # Errors
@@ -138,7 +152,8 @@ pub struct WindowOptions {
     pub title: String,
     /// How long from one step to the next.
     pub step_every: Duration,
-    /// The theme the draw lists' tokens are resolved with.
+    /// The theme the draw lists' tokens are resolved with, unless the app picks one with
+    /// [`App::theme`] or [`MultiWindowApp::theme`].
     pub theme: Theme,
 }
 
@@ -273,6 +288,10 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
     }
 
     fn focused(&mut self, _: WindowKey, _: bool) {}
+
+    fn theme(&self) -> Option<&Theme> {
+        self.app.theme()
+    }
 
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
@@ -417,7 +436,8 @@ impl<A: MultiWindowApp> Runner<A> {
             return Ok(());
         };
         let commands = self.app.draw(&self.host, key, shown.window.inner_size())?;
-        shown.renderer.draw(&self.options.theme, &commands)?;
+        let theme = self.app.theme().unwrap_or(&self.options.theme);
+        shown.renderer.draw(theme, &commands)?;
         Ok(())
     }
 

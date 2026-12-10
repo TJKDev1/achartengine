@@ -3,7 +3,7 @@ use std::fs;
 use achart_core::Timestamp;
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
 use achart_draw::{Length, Paint, Point};
 use winit::dpi::PhysicalSize;
 
@@ -18,6 +18,7 @@ struct Recorder {
     inputs: Vec<PhysicalSize<u32>>,
     changed: bool,
     failed: usize,
+    theme: Option<Theme>,
 }
 
 const DRAWN: Command = Command::Text {
@@ -51,6 +52,10 @@ impl App for Recorder {
         self.failed += 1;
         Ok(())
     }
+
+    fn theme(&self) -> Option<&Theme> {
+        self.theme.as_ref()
+    }
 }
 
 #[test]
@@ -83,6 +88,7 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     assert_eq!(one.app.steps, vec![Timestamp(5)], "the step");
     let home = Input::Key(KeyEvent {
         key: Key::Named(NamedKey::Home),
+        unmodified: Key::Named(NamedKey::Home),
         state: KeyState::Pressed,
         modifiers: Modifiers::default(),
     });
@@ -104,6 +110,10 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     one.step_failed(DesktopError::Step(Vec::new())).unwrap();
     assert_eq!(one.app.failed, 1, "the app decides about a failed step");
     one.focused(ONLY, true);
+    assert_eq!(one.theme(), None, "the window's theme");
+    let light = Theme::new(Palette::Light);
+    one.app.theme = Some(light.clone());
+    assert_eq!(one.theme(), Some(&light), "the app's theme");
 
     one.close_requested(ONLY);
     assert!(one.windows().is_empty(), "closed");
