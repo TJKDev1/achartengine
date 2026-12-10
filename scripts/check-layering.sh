@@ -63,6 +63,12 @@ declare -A allowed=(
   # the SDK, and a program that runs it in a graph with the wasmtime host, as an app would.
   [achart-example-sma]="achart-sdk"
   [achart-example-run]="achart-core achart-host achart-host-wasmtime"
+  # The desktop host joins the engine to the frontend: the graph, plugins on wasmtime with the
+  # bus and real I/O, and a chart drawn with the series and the view (ADR 0053). No market
+  # crates or plugins.
+  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-host achart-host-wasmtime achart-frontend-wgpu"
+  # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053).
+  [achart-demo]="achart-desktop achart-core achart-draw achart-host"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -99,6 +105,10 @@ declare -A forbidden=(
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.
   [achart-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
+  # The desktop host draws with the frontend and runs plugins on wasmtime (ADR 0053), so only
+  # the other plugin runtimes and tokio stay out.
+  [achart-desktop]="wasmi* extism* pyo3* tokio*"
+  [achart-demo]="wasmi* extism* pyo3* tokio*"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)

@@ -1,0 +1,263 @@
+use std::fs;
+use std::path::Path;
+
+use achart_abi::Settings;
+use achart_core::{ColumnValues, Dataset, NodeId, Timestamp};
+use achart_host::LogLevel;
+use achart_host::settings_schema::SettingsSchema;
+use achart_host::{read_manifest, read_settings_schema};
+use achart_host_wasmtime::build_plugin;
+
+use super::Host;
+use crate::DesktopError;
+use crate::storage::FileStorage;
+use crate::tests::empty_folder;
+
+/// The test plugin or plugin `package`, built for wasm32.
+fn wasm(package: &str) -> Vec<u8> {
+    build_plugin!(package).unwrap()
+}
+
+/// A host keeping stores under `folder`.
+fn host(folder: &Path) -> Host {
+    Host::new(1, FileStorage::new(folder, 1000)).unwrap()
+}
+
+/// Loads `package` into `host` with every permission it asks for, and starts a node of it with
+/// its default settings.
+fn add(host: &mut Host, package: &str) -> NodeId {
+    let wasm = wasm(package);
+    let manifest = read_manifest(&wasm).unwrap();
+    let id = host.load_plugin(&wasm, &manifest.permissions).unwrap();
+    assert_eq!(id, manifest.id, "the id {package} loaded as");
+    let settings = read_settings_schema(&wasm)
+        .unwrap()
+        .as_ref()
+        .map_or_else(no_settings, defaults);
+    host.add_node(&id, settings).unwrap()
+}
+
+/// The settings of a plugin that takes none: an empty map.
+fn no_settings() -> Vec<u8> {
+    Settings::new().encode().unwrap()
+}
+
+fn defaults(schema: &SettingsSchema) -> Vec<u8> {
+    schema.defaults().encode().unwrap()
+}
+
+/// Wakes `node` and steps at `now`, as an app does when a source has new data.
+fn wake_and_step(host: &mut Host, node: NodeId, now: i64) {
+    assert!(host.graph_mut().wake(node), "the node exists");
+    host.step(Timestamp(now)).unwrap();
+}
+
+/// The `i64` column `name` of the dataset on `node`'s first output.
+fn i64s(host: &Host, node: NodeId, name: &str) -> Vec<i64> {
+    let ColumnValues::I64(values) = &output(host, node).column(name).unwrap().values else {
+        panic!("{name} isn't an i64 column");
+    };
+    values.clone()
+}
+
+/// The `f64` column `name` of the dataset on `node`'s first output.
+fn f64s(host: &Host, node: NodeId, name: &str) -> Vec<f64> {
+    let ColumnValues::F64(values) = &output(host, node).column(name).unwrap().values else {
+        panic!("{name} isn't an f64 column");
+    };
+    values.clone()
+}
+
+fn output(host: &Host, node: NodeId) -> &Dataset {
+    host.graph().output(node.output(0)).unwrap()
+}
+
+#[test]
+fn a_plugins_store_outlives_the_host() {
+    let folder = empty_folder("host-restart");
+    let mut first = host(&folder);
+    let counter = add(&mut first, "achart-test-plugin-counter");
+    // The count it read when it was built arrives as a result, which wakes the node.
+    first.step(Timestamp(1)).unwrap();
+    assert_eq!(i64s(&first, counter, "count"), [1], "the first count");
+    wake_and_step(&mut first, counter, 2);
+    wake_and_step(&mut first, counter, 3);
+    assert_eq!(i64s(&first, counter, "count"), [3], "three updates");
+    drop(first);
+
+    let mut second = host(&folder);
+    let counter = add(&mut second, "achart-test-plugin-counter");
+    second.step(Timestamp(4)).unwrap();
+    assert_eq!(
+        i64s(&second, counter, "count"),
+        [4],
+        "the count went on from the stored 3"
+    );
+    assert!(
+        folder.join("test.counter").join("store").is_file(),
+        "the store is under the plugin's id"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_plugin_without_its_storage_grant_cant_reach_its_store() {
+    let folder = empty_folder("host-no-grant");
+    let mut host = host(&folder);
+    let wasm = wasm("achart-test-plugin-counter");
+    let id = host.load_plugin(&wasm, &[]).unwrap();
+    let error = host.add_node(&id, no_settings()).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::Node(error) if error.message.contains("denied")
+            || error.message.contains("permission")),
+        "the counter's read was refused: {error}"
+    );
+    assert!(!folder.exists(), "nothing was stored");
+}
+
+#[test]
+fn a_step_wakes_nodes_with_results_and_delivers_the_bus() {
+    let folder = empty_folder("host-bus");
+    let mut host = host(&folder);
+    let visitor = wasm("achart-test-plugin-visitor");
+    let visitor = host.load_plugin(&visitor, &[]).unwrap();
+    assert_eq!(
+        host.bus().unmet_needs().len(),
+        1,
+        "loading the visitor put its need on the host's bus"
+    );
+    add(&mut host, "achart-test-plugin-greeter");
+    assert_eq!(host.bus().unmet_needs(), [], "the greeter meets the need");
+    host.add_node(&visitor, no_settings()).unwrap();
+    // The visitor's request reaches the greeter at the first delivery, the greeter answers in
+    // the second step, and the visitor logs the answer in the third.
+    for now in 0..3 {
+        host.step(Timestamp(now)).unwrap();
+    }
+    let infos: Vec<String> = host
+        .logs()
+        .take()
+        .into_iter()
+        .filter(|line| line.level == LogLevel::Info)
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(infos, ["hello, visitor"], "the visitor's greeting");
+}
+
+#[test]
+fn a_walk_feeds_the_sma_plugin() {
+    let mut host = host(&empty_folder("host-walk"));
+    let walk = add(&mut host, "achart-test-plugin-random-walk");
+    let wasm = wasm("achart-plugin-sma");
+    let sma_id = host.load_plugin(&wasm, &[]).unwrap();
+    let schema = read_settings_schema(&wasm).unwrap().unwrap();
+    let settings = schema.defaults().with("period", 3_i64).encode().unwrap();
+    let sma = host.add_node(&sma_id, settings).unwrap();
+    host.graph_mut()
+        .connect(walk.output(0), sma.input(0))
+        .unwrap();
+    for now in 1..=5 {
+        wake_and_step(&mut host, walk, now);
+    }
+    let closes = f64s(&host, walk, "close");
+    let averages = f64s(&host, sma, "sma");
+    assert_eq!(closes.len(), 5, "one bar a step");
+    assert_eq!(averages.len(), 3, "an average from the third bar on");
+    let last_three: f64 = closes[2..].iter().sum::<f64>() / 3.0;
+    assert!(
+        (averages[2] - last_three).abs() < 1e-9,
+        "the last average {} is the mean of the last three closes {last_three}",
+        averages[2]
+    );
+    assert_eq!(
+        host.manifest(&sma_id).unwrap().id,
+        "achart.sma",
+        "its manifest"
+    );
+    assert!(
+        host.manifest("test.none").is_none(),
+        "no manifest for a plugin not loaded"
+    );
+    assert_eq!(host.take_journal().steps.len(), 5, "the steps journaled");
+    assert!(host.take_journal().steps.is_empty(), "taken once");
+}
+
+#[test]
+fn plugins_are_loaded_once_and_nodes_need_a_loaded_plugin() {
+    let mut host = host(&empty_folder("host-refusals"));
+    let wasm = wasm("achart-test-plugin-random-walk");
+    host.load_plugin(&wasm, &[]).unwrap();
+    let error = host.load_plugin(&wasm, &[]).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::AlreadyLoaded(id) if id == "test.random-walk"),
+        "{error}"
+    );
+    let error = host.add_node("test.none", Vec::new()).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::UnknownPlugin(id) if id == "test.none"),
+        "{error}"
+    );
+
+    let tool = wasm_tool();
+    let error = host.load_plugin(&tool, &[]).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::NotANode(id) if id == "achart.trendline"),
+        "{error}"
+    );
+    let error = host.load_plugin(b"not wasm", &[]).unwrap_err();
+    assert!(matches!(error, DesktopError::Plugin(_)), "{error}");
+}
+
+#[test]
+fn settings_that_dont_fit_the_schema_are_refused() {
+    let mut host = host(&empty_folder("host-settings"));
+    let wasm = wasm("achart-plugin-sma");
+    let id = host.load_plugin(&wasm, &[]).unwrap();
+    let schema = read_settings_schema(&wasm).unwrap().unwrap();
+    let settings = schema.defaults().with("period", 0_i64).encode().unwrap();
+    let error = host.add_node(&id, settings).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::Node(error) if error.message.contains("period")),
+        "{error}"
+    );
+    assert!(host.graph().order().is_empty(), "no node was added");
+}
+
+#[test]
+fn a_step_reports_the_nodes_that_failed() {
+    let folder = empty_folder("host-failure");
+    // A count of 3 bytes, where the counter stores 8, fails its first update.
+    let mut storage = FileStorage::new(&folder, 1000);
+    storage
+        .set("test.counter", "count".into(), vec![1, 2, 3])
+        .unwrap();
+    let mut host = Host::new(1, storage).unwrap();
+    let counter = add(&mut host, "achart-test-plugin-counter");
+    let error = host.step(Timestamp(1)).unwrap_err();
+    assert!(
+        matches!(&error, DesktopError::Step(errors) if errors.len() == 1
+            && errors[0].to_string().contains("isn't 8 bytes")),
+        "{error}"
+    );
+    assert!(host.graph().output(counter.output(0)).is_none(), "no count");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_removed_nodes_link_is_dropped_when_its_results_arrive() {
+    let folder = empty_folder("host-removed");
+    let mut host = host(&folder);
+    let counter = add(&mut host, "achart-test-plugin-counter");
+    assert!(host.graph_mut().remove(counter), "the counter is removed");
+    host.step(Timestamp(1)).unwrap();
+    assert!(
+        format!("{host:?}").contains("nodes_with_links: []"),
+        "the link went: {host:?}"
+    );
+    assert!(!folder.exists(), "the counter only read its store");
+}
+
+/// The trendline tool plugin, which has the tool role alone.
+fn wasm_tool() -> Vec<u8> {
+    wasm("achart-plugin-trendline")
+}

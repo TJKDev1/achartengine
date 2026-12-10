@@ -18,6 +18,31 @@ name = "achart-core"
 version = "0.0.0"
 
 [[package]]
+name = "achart-demo"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-desktop",
+ "achart-draw",
+ "achart-host",
+]
+
+[[package]]
+name = "achart-desktop"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+ "achart-draw",
+ "achart-frontend-wgpu",
+ "achart-host",
+ "achart-host-wasmtime",
+ "achart-series",
+ "achart-view",
+ "winit",
+]
+
+[[package]]
 name = "achart-draw"
 version = "0.0.0"
 

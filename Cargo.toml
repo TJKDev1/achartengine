@@ -5,6 +5,7 @@ members = [
   "crates/achart-host-wasmtime/test-plugins/*",
   "plugins/*",
   "examples/first-plugin/*",
+  "demo",
 ]
 
 [workspace.package]

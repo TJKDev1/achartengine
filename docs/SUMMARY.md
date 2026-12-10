@@ -59,4 +59,5 @@
   - [0050: Rows a source brings in late carry history](adr/0050-rows-a-source-brings-in-late.md)
   - [0051: Several charts in a window, linked by group](adr/0051-chart-layouts-and-link-groups.md)
   - [0052: Commands, keybindings, menu entries and the shared topics](adr/0052-commands-and-shared-topics.md)
+  - [0053: What the desktop host may depend on](adr/0053-desktop-host-layering.md)
   - [Template](adr/0000-template.md)
