@@ -240,14 +240,8 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             .map(|(input, passed)| passed.as_deref().unwrap_or(input.changes))
             .collect();
         let results = self.link.take_results();
-        let request = encode_update(
-            context.now(),
-            context.starting_over(),
-            context.rng(),
-            &changes,
-            &results,
-        )
-        .map_err(|error| node_error(&error))?;
+        let request =
+            encode_update(context, &changes, &results).map_err(|error| node_error(&error))?;
         let read_licence = self.link.read_licence();
         read_licence.set(context.read_licence());
         let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, &request);

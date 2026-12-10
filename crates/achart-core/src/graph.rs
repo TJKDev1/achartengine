@@ -196,6 +196,17 @@ impl<'a> Context<'a> {
             ..self
         }
     }
+
+    /// The same context, asking the node for its rows from `from`, as
+    /// [`load_older`](Context::load_older) gives. A plugin passes on the time the host's
+    /// Update request carries (ADR 0036).
+    #[must_use]
+    pub fn with_load_older(self, from: Timestamp) -> Self {
+        Self {
+            load_older: Some(from),
+            ..self
+        }
+    }
 }
 
 impl Context<'_> {
@@ -238,7 +249,9 @@ impl Context<'_> {
     /// them. When the node is [starting over](Self::starting_over), it puts them at the start of
     /// its reset instead, since this is the only time it sees the request. One that can't load
     /// older rows, or has none, ignores the request. `None` for a context built with
-    /// [`Context::new`].
+    /// [`Context::new`] and no [`with_load_older`](Context::with_load_older).
+    ///
+    /// [`Dataset::rows_before`] drops the rows of a fetch that the node has sent already.
     #[must_use]
     pub fn load_older(&self) -> Option<Timestamp> {
         self.load_older

@@ -6,11 +6,12 @@
 //!
 //! - **Init**, with the node's [`Settings`], once after the plugin is loaded. The plugin answers
 //!   with its ports, [`Response::Ports`], or [`Response::Error`].
-//! - **Update**, with the step's time, the node's random number generator, the changes on
-//!   each input port since the last update (DESIGN §6.3) and the results of the plugin's I/O
-//!   calls that finished since then. The plugin answers with its changes per output port and
-//!   the generator after it drew from it, [`Response::Changes`], or [`Response::Error`]. The
-//!   host keeps the generator (DESIGN §7).
+//! - **Update**, with the step's time, whether the node starts over, the time to load older
+//!   rows from if the host asked for them (ADR 0036), the node's random number generator, the
+//!   changes on each input port since the last update (DESIGN §6.3) and the results of the
+//!   plugin's I/O calls that finished since then. The plugin answers with its changes per
+//!   output port and the generator after it drew from it, [`Response::Changes`], or
+//!   [`Response::Error`]. The host keeps the generator (DESIGN §7).
 //! - **`OutputsFor`**, with the schemas feeding the node's inputs, whenever the graph derives the
 //!   node's output schemas (ADR 0032). The plugin answers with its output schemas,
 //!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
@@ -63,7 +64,7 @@
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
-//! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
+//! | Update request | `[1, now, starting_over: bool, load_older: int or nil, rng, inputs: [changes, ...], results: [result, ...]]` |
 //! | `OutputsFor` request | `[2, inputs: [schema, ...]]` |
 //! | Create request | `[3, at: point, frame]` |
 //! | Drag request | `[4, state: bin, drag, frame]` |

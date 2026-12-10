@@ -3,7 +3,9 @@ use std::ops::Range;
 use achart_abi::{Response, encode_init, encode_update};
 use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Sma;
-use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Recomputed, Rng, Timestamp};
+use achart_sdk::core::{
+    Change, Column, ColumnValues, Context, Dataset, Recomputed, Rng, Timestamp,
+};
 use achart_sdk::{ComputePlugin, Settings};
 
 use crate::{SETTINGS, sma};
@@ -37,8 +39,9 @@ fn init(plugin: &mut ComputePlugin, settings: &[u8]) -> Response {
 }
 
 fn update(plugin: &mut ComputePlugin, starting_over: bool, changes: &[Change]) -> Response {
-    let request =
-        encode_update(Timestamp(0), starting_over, &Rng::new(0), &[changes], &[]).unwrap();
+    let mut rng = Rng::new(0);
+    let mut context = Context::new(Timestamp(0), &mut rng, starting_over);
+    let request = encode_update(&mut context, &[changes], &[]).unwrap();
     answer(plugin, &request)
 }
 

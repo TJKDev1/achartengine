@@ -280,3 +280,13 @@ fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
     assert_eq!(times(&replayed, scale), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(replayed.outputs_hash(), graph.outputs_hash());
 }
+
+#[test]
+fn a_context_built_outside_a_graph_carries_the_request_it_was_given() {
+    let mut rng = crate::rng::Rng::new(1);
+    let context = Context::new(NOW, &mut rng, false);
+    assert_eq!(context.load_older(), None, "no request");
+    let asked = context.with_load_older(Timestamp(3));
+    assert_eq!(asked.load_older(), Some(Timestamp(3)), "the request");
+    assert_eq!(asked.now(), NOW, "the rest of the context is kept");
+}

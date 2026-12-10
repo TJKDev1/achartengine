@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
-use crate::column::{Column, ColumnType, ColumnValues, StrEdit};
+use crate::column::{Column, ColumnType, ColumnValues, StrEdit, Timestamp};
 use crate::meta::{Licence, Precision};
 use crate::schema::{ColumnSpec, Schema};
 use crate::validity::Validity;
@@ -240,6 +240,38 @@ impl Dataset {
             key: self.key,
             row_count: rows.len(),
         })
+    }
+
+    /// The rows keyed before `first`, as a dataset of their own, or `None` if the dataset isn't
+    /// keyed by time.
+    ///
+    /// A source that loaded older rows ([`Context::load_older`](crate::Context::load_older))
+    /// passes them through this with the key of the first row it sent, and sends the result as a
+    /// revise of rows `0..0`. A fetch that overlaps the rows already sent then adds none of them
+    /// twice, and rows that share `first`'s key, such as ticks of the same nanosecond, stay with
+    /// the rows already sent.
+    ///
+    /// ```
+    /// # use achart_core::{Change, Column, ColumnValues, Dataset, Timestamp};
+    /// let bars = |times: &[i64]| {
+    ///     let times = times.iter().copied().map(Timestamp).collect();
+    ///     Dataset::new(vec![Column::new("t", ColumnValues::Timestamp(times))], Some("t"))
+    /// };
+    /// let mut sent = bars(&[30, 40])?;
+    /// let fetched = bars(&[10, 20, 30, 40])?;
+    /// let first = Timestamp(30);
+    /// let older = fetched.rows_before(first).ok_or("the fetch is keyed by time")?;
+    /// Change::Revise { rows: 0..0, with: older }.apply(&mut sent)?;
+    /// assert_eq!(sent, bars(&[10, 20, 30, 40])?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn rows_before(&self, first: Timestamp) -> Option<Self> {
+        let ColumnValues::Timestamp(times) = &self.key()?.values else {
+            return None;
+        };
+        let end = times.partition_point(|time| *time < first);
+        self.copy_rows(0..end)
     }
 
     /// How many rows at the start `self` and `other` share, or 0 if their columns or key

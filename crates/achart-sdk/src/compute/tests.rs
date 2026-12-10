@@ -94,10 +94,9 @@ fn initialized() -> ComputePlugin {
 }
 
 fn update(plugin: &mut ComputePlugin, rng: &Rng, inputs: &[&[Change]]) -> Response {
-    answer(
-        plugin,
-        &encode_update(Timestamp(9), true, rng, inputs, &[]).unwrap(),
-    )
+    let mut rng = rng.clone();
+    let mut context = Context::new(Timestamp(9), &mut rng, true);
+    answer(plugin, &encode_update(&mut context, inputs, &[]).unwrap())
 }
 
 fn error(message: &str) -> Response {
@@ -345,7 +344,9 @@ fn a_result_no_call_waits_for_is_refused() {
         id: 4,
         outcome: Ok(Vec::new()),
     }];
-    let request = encode_update(Timestamp(9), true, &Rng::new(1), &[&[], &[]], &results);
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(9), &mut rng, true);
+    let request = encode_update(&mut context, &[&[], &[]], &results);
     assert_eq!(
         answer(&mut plugin, &request.unwrap()),
         error("no host call is waiting for result 4"),
@@ -391,4 +392,60 @@ fn an_init_for_another_abi_version_grants_nothing() {
     };
     answer(&mut ComputePlugin::new(make), &refused.encode().unwrap());
     assert_eq!(crate::host::orders(), None);
+}
+
+/// A source that outputs the time [`Context::load_older`] gives, or nothing.
+#[derive(Debug)]
+struct Older;
+
+impl Node for Older {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![report(&[]).schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let asked: Vec<i64> = context
+            .load_older()
+            .map(|from| from.0)
+            .into_iter()
+            .collect();
+        Ok(vec![vec![Change::Reset(report(&asked))]])
+    }
+}
+
+#[test]
+fn the_node_reads_the_time_to_load_older_rows_from() {
+    let mut plugin = ComputePlugin::new(|_: &Settings| Ok(Older));
+    answer(&mut plugin, &init(&Settings::new()));
+    for (load_older, expected, case) in [
+        (
+            Some(Timestamp(-4)),
+            report(&[-4]),
+            "the time the host asked for",
+        ),
+        (None, report(&[]), "no request"),
+    ] {
+        let mut rng = Rng::new(1);
+        let mut context = Context::new(Timestamp(9), &mut rng, false);
+        if let Some(from) = load_older {
+            context = context.with_load_older(from);
+        }
+        let request = encode_update(&mut context, &[], &[]).unwrap();
+        assert_eq!(
+            answer(&mut plugin, &request),
+            Response::Changes {
+                outputs: vec![vec![Change::Reset(expected)]],
+                rng: Rng::new(1),
+            },
+            "{case}"
+        );
+    }
 }
