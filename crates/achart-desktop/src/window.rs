@@ -61,7 +61,7 @@ pub trait App {
 }
 
 /// What an app with several windows on one host does: which windows are open, what each does
-/// with its input and draws, and what it does when the bus delivers (ADR 0055).
+/// with its input and draws, and what it does when the bus delivers (ADR 0056).
 ///
 /// [`Windows`](crate::Windows) keeps the windows' charts, so an app built on it passes most of
 /// these on to it.

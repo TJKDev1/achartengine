@@ -1,4 +1,4 @@
-# 0055: Several windows on one host
+# 0056: Several windows on one host
 
 - Status: accepted
 - Date: 2026-12-10

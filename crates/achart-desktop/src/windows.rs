@@ -1,6 +1,6 @@
 //! Several windows on one host: which windows are open, the charts each lays out, which chart
 //! has the keyboard, and the crosshair and symbol that linked charts share across windows
-//! (#131, ADR 0055).
+//! (#131, ADR 0056).
 
 use std::collections::BTreeMap;
 use std::fmt;
