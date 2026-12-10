@@ -1365,6 +1365,12 @@ const BAD_VALUES: &[BadValue] = &[
     },
     BadValue {
         part: r#""node": {"chart": 0,"#,
+        by: r#""node": {"chart": 0, "split": 9, "direction": "left-to-right", "children": [],"#,
+        path: "layout.children[0].node",
+        expected: "a chart or a split",
+    },
+    BadValue {
+        part: r#""node": {"chart": 0,"#,
         by: r#""node": {"chart": -1,"#,
         path: "layout.children[0].node.chart",
         expected: "an unsigned integer",
@@ -1755,4 +1761,52 @@ fn version_4_still_opens() {
     assert_eq!(read.layout, Some(expected));
     assert_eq!(read.graph.seed, 4);
     assert_eq!(read.graph.nodes.len(), 1);
+}
+
+#[test]
+fn the_deepest_layout_opens_again() {
+    // A fixed y range nests deepest inside a chart, and the splits alternate direction so each
+    // one adds a level.
+    let mut layout = ChartLayout::single(chart_with_fixed_y());
+    let mut next_to = ChartId(0);
+    let mut direction = Direction::LeftToRight;
+    while let Ok(id) = layout.split(next_to, direction, Place::After, chart_with_fixed_y()) {
+        next_to = id;
+        direction = match direction {
+            Direction::LeftToRight => Direction::TopToBottom,
+            Direction::TopToBottom => Direction::LeftToRight,
+        };
+    }
+    assert_eq!(
+        layout.charts().len(),
+        ChartLayout::MAX_DEPTH + 1,
+        "the splits stopped at the limit"
+    );
+    let workspace = Workspace {
+        graph: SavedGraph::default(),
+        layout: Some(layout),
+    };
+    assert_eq!(
+        Workspace::from_json(&workspace.to_json()),
+        Ok(workspace),
+        "every layout the engine builds can be read back"
+    );
+}
+
+fn chart_with_fixed_y() -> Chart {
+    Chart {
+        viewport: Viewport::new(Timestamp(1), Timestamp(2)).unwrap(),
+        panes: PaneLayout::new(vec![Pane {
+            id: PaneId(0),
+            height: 1.0,
+            axes: vec![YAxis {
+                id: AxisId(1),
+                side: AxisSide::Right,
+                y: YRange::Fixed(Span::new(0.0, 1.0)),
+            }],
+        }])
+        .unwrap(),
+        link: None,
+        symbol: None,
+    }
 }

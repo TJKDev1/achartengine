@@ -268,13 +268,13 @@ fn y_range(json: &Json) -> Option<YRange> {
 const LAYOUT_NODE: &str = "a chart or a split";
 
 /// A node of the layout: an object with a `chart` member for a chart, or a `split` member for a
-/// split.
+/// split. One with both is an error, since reading either would drop the other when it saves.
 fn layout_node(json: &Json, path: String) -> Result<LayoutNode, ReadError> {
     let node = Object::new(json, path)?;
     match (node.get("chart"), node.get("split")) {
-        (Some(_), _) => chart(&node),
+        (Some(_), None) => chart(&node),
         (None, Some(_)) => split(&node),
-        (None, None) => Err(ReadError::Field {
+        (None, None) | (Some(_), Some(_)) => Err(ReadError::Field {
             path: node.path,
             expected: LAYOUT_NODE,
         }),

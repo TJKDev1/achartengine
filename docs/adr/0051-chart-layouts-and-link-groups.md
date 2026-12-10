@@ -115,8 +115,8 @@ and the chart draws no crosshair.
 `None` when the cursor leaves the chart. A window that gets one calls `charts_in` for the group
 and `Crosshair::linked` for each of its charts in it, with the chart's own x scale and key. A
 symbol change carries the group and the symbol, and the window calls `set_symbol` on one of its
-charts in the group. A window skips the messages it published itself. Within one window the app can call the same functions directly without the
-bus.
+charts in the group. A window skips the messages it published itself. Within one window the app
+calls the same functions directly, without the bus.
 
 **Format.** Version 4 replaces `viewport` and `panes` with `layout`: `null` without a chart, or
 a node. A chart node has `chart` (its id), `viewport`, `panes`, `link` and `symbol`, the last two
@@ -131,7 +131,8 @@ the fixtures.
 - `Workspace` has a `layout` field in place of `viewport` and `panes`, which breaks code that
   builds one, and `ReadError` has a `Layout` variant.
 - Each level of splits nests JSON three levels deeper, and the parser allows 64 (ADR 0035), so a
-  saved layout holds at most about 20 levels of splits.
+  layout 19 splits deep would save but not open again. `ChartLayout` keeps every chart inside at
+  most 16 splits (`MAX_DEPTH`): `split` refuses to go deeper and `new` refuses a deeper tree.
 - The app still builds the UI: commands to split and close charts, divider dragging with
   `divider_at` and `move_divider`, a link-group picker, and turning a symbol into sources.
   `achart-desktop` draws the charts in their areas and the dividers on their lines (#230).

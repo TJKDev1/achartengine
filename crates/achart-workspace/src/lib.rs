@@ -150,10 +150,10 @@
 //!   split, with `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes, its `link`
 //!   group and its `symbol`, either `null` when it has none. `layout` is `null` in a workspace
-//!   without a chart, such as a headless run. Layout is all version 4 adds to version 3, which
-//!   has a top-level `viewport` and `panes` instead, for one chart: a version 1 to 3 file opens
-//!   as a layout of that chart, with id 0, the default panes if `panes` is `null`, and no link
-//!   group or symbol, or as no layout if `viewport` is `null`.
+//!   without a chart, such as a headless run. Version 3 has a top-level `viewport` and `panes`
+//!   for its one chart in place of `layout`, and differs from version 4 in nothing else. A
+//!   version 1 to 3 file opens as a layout of that chart with id 0, the default panes if `panes`
+//!   is `null` and no link group or symbol, or with no layout if `viewport` is `null`.
 //! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
 //!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
 //!   connections are all forward edges.
