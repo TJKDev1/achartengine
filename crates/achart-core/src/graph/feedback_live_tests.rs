@@ -95,6 +95,71 @@ fn fetched_pages() -> Vec<(i64, Vec<i64>)> {
     ]
 }
 
+/// How far apart the bars of a [`Reconnecting`] source are.
+const BAR: i64 = 10;
+
+/// How long before the step a [`Reconnecting`] source's feed delivers a bar.
+const FEED_DELAY: i64 = 2;
+
+/// The most bars a [`Reconnecting`] source appends in one step.
+const MOST_BARS_A_STEP: i64 = 100;
+
+/// A live feed that drops its connection and, when it is back, appends every bar it missed
+/// without starting over (#220). Each step it appends every bar after its last dated up to
+/// [`FEED_DELAY`] before the step: one bar when steps are [`BAR`] apart, several after a longer
+/// gap. It is journaled, as a source reading the outside world
+/// is, so a replay feeds back what it sent.
+#[derive(Debug)]
+struct Reconnecting {
+    window: u64,
+    last: i64,
+}
+
+impl Node for Reconnecting {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let newest = context.now().0 - FEED_DELAY;
+        if context.starting_over() {
+            self.last = newest;
+            return Ok(vec![vec![Change::Reset(bar(newest, 1.0))]]);
+        }
+        // No test misses anywhere near this many bars; the cap keeps the loop finite.
+        let times: Vec<Timestamp> = (1..=MOST_BARS_A_STEP)
+            .map(|bars| self.last + bars * BAR)
+            .take_while(|&time| time <= newest)
+            .map(Timestamp)
+            .collect();
+        self.last = times.last().map_or(self.last, |time| time.0);
+        let closes = vec![1.0; times.len()];
+        Ok(vec![vec![Change::Append(bars_at(&times, &closes))]])
+    }
+
+    fn journaled(&self) -> bool {
+        true
+    }
+
+    fn live_window(&self) -> u64 {
+        self.window
+    }
+}
+
+/// The steps of a [`Reconnecting`] source's session: live at 10, 20 and 30, disconnected from
+/// 40 to 70, and back from 80, when it appends the bars at 38 to 78 it missed.
+fn reconnecting_steps() -> impl Iterator<Item = i64> {
+    [10, 20, 30, 80, 90, 100].into_iter()
+}
+
 /// Orders at each new bar, one more unit than there are fills. Starting over, it sends an order
 /// for every bar it has, as a strategy run over history does.
 #[derive(Debug)]
@@ -323,8 +388,9 @@ impl Node for Broker {
     }
 }
 
-/// Builds `clock`, `fetching`, `on-bars`, `appends-last`, `echo` and `broker` nodes. Every
-/// broker answers as `answers` says and records into `passed`.
+/// Builds `clock`, `fetching`, `reconnecting`, `reconnecting-at-now`, `on-bars`, `appends-last`,
+/// `echo` and `broker` nodes, and `reconnecting-trusted`. `reconnecting` has a live window of 5,
+/// `reconnecting-at-now` the default of 0, and `reconnecting-trusted` the widest there is. Every broker answers as `answers` says and records into `passed`.
 fn factory(
     answers: Answers,
     passed: Rc<RefCell<Vec<i64>>>,
@@ -333,6 +399,12 @@ fn factory(
         "clock" => Ok(Box::new(Clock)),
         "fetching" => Ok(Box::new(Fetching {
             pages: fetched_pages(),
+        })),
+        "reconnecting" => Ok(Box::new(Reconnecting { window: 5, last: 0 })),
+        "reconnecting-at-now" => Ok(Box::new(Reconnecting { window: 0, last: 0 })),
+        "reconnecting-trusted" => Ok(Box::new(Reconnecting {
+            window: u64::MAX,
+            last: 0,
         })),
         "on-bars" => Ok(Box::new(OnBars)),
         "appends-last" => Ok(Box::new(AppendsLastOnStart)),
@@ -644,4 +716,60 @@ fn undoing_a_feedback_disconnect_after_a_reload_keeps_history_from_the_armed_gat
     );
     assert_eq!(replayed.can_undo(), reloaded.graph.can_undo());
     assert_eq!(replayed.can_redo(), reloaded.graph.can_redo());
+}
+
+#[test]
+fn bars_a_source_appends_after_a_reconnect_never_pass_as_orders() {
+    let mut reconnected = Loop::fed_by("reconnecting", "on-bars", filling());
+    reconnected.step(reconnecting_steps());
+    let bars = reconnected
+        .graph
+        .output(reconnected.source.output(0))
+        .unwrap();
+    assert_eq!(
+        time_column(bars),
+        [8, 18, 28, 38, 48, 58, 68, 78, 88, 98].map(Timestamp),
+        "the source sent every bar"
+    );
+    // The bars at 38 to 78 come in step 80, and the first is dated more than the source's
+    // window of 5 before it, so the append carries history (ADR 0050). They are dated after the
+    // source started, at 10, so ADR 0047 alone passed every one of them. Bars dated 2 before
+    // their step are inside the window and pass.
+    assert_eq!(reconnected.passed(), [28, 88, 98]);
+}
+
+#[test]
+fn a_source_with_the_default_window_has_only_rows_dated_at_the_step_pass() {
+    // Every bar of this source is dated 2 before its step, and the default window is 0.
+    let mut late = Loop::fed_by("reconnecting-at-now", "on-bars", filling());
+    late.step(reconnecting_steps());
+    assert_eq!(late.passed(), Vec::<i64>::new());
+    // A bar dated at its step passes with the default window.
+    let mut on_time = Loop::new("on-bars", filling());
+    on_time.step([10, 20, 30]);
+    assert_eq!(on_time.passed(), [30]);
+}
+
+#[test]
+fn a_replay_holds_back_the_same_bars_after_a_reconnect() {
+    let mut recorded = Loop::fed_by("reconnecting", "on-bars", filling());
+    recorded.step(reconnecting_steps());
+    let passed = Rc::default();
+    let mut nodes = factory(recorded.answers.clone(), Rc::clone(&passed));
+    let mut replayed = Graph::with_seed(recorded.graph.journal().seed);
+    for step in &recorded.graph.journal().steps {
+        replayed.replay(step, &mut nodes).unwrap();
+    }
+    // The source is journaled, so the replay feeds back the bars it sent and dates them by the
+    // recorded step times.
+    assert_eq!(*passed.borrow(), [28, 88, 98]);
+    assert_eq!(replayed.outputs_hash(), recorded.graph.outputs_hash());
+}
+
+#[test]
+fn the_widest_live_window_turns_the_check_off() {
+    // The bound saturates at the earliest time instead of wrapping round to a late one.
+    let mut trusted = Loop::fed_by("reconnecting-trusted", "on-bars", filling());
+    trusted.step(reconnecting_steps());
+    assert_eq!(trusted.passed(), [28, 38, 48, 58, 68, 78, 88, 98]);
 }

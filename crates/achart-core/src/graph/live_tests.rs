@@ -74,6 +74,11 @@ impl Node for Answers {
 /// Runs `chain`, a source and the nodes after it, each feeding the next, then a probe, for
 /// `steps` steps, and returns what the probe got in each.
 fn run_chain(chain: Vec<Box<dyn Node>>, steps: usize) -> Vec<Vec<Change>> {
+    run_chain_at(chain, &vec![0; steps])
+}
+
+/// Runs `chain` as [`run_chain`] does, with one step at each of `times`.
+fn run_chain_at(chain: Vec<Box<dyn Node>>, times: &[i64]) -> Vec<Vec<Change>> {
     let mut graph = Graph::with_seed(1);
     let ids: Vec<_> = chain
         .into_iter()
@@ -89,9 +94,9 @@ fn run_chain(chain: Vec<Box<dyn Node>>, steps: usize) -> Vec<Vec<Change>> {
         panic!("a chain needs a source");
     };
     graph.connect(last.output(0), probe.input(0)).unwrap();
-    for _ in 0..steps {
+    for &now in times {
         graph.wake(source);
-        graph.step(Timestamp(0)).unwrap();
+        graph.step(Timestamp(now)).unwrap();
     }
     seen.seen()
 }
@@ -677,5 +682,190 @@ fn an_append_is_held_to_every_bound_of_its_own_key_type() {
             &[Key::Timestamp(Timestamp(9))]
         ),
         "only an append is dated"
+    );
+}
+
+#[test]
+fn keys_sort_before_only_keys_of_their_type() {
+    let cases = [
+        (Key::F64(1.0), Key::F64(2.0), true),
+        (Key::F64(1.0), Key::F64(1.0), false),
+        (Key::I64(1), Key::I64(2), true),
+        (Key::I64(1), Key::I64(1), false),
+        (
+            Key::Timestamp(Timestamp(1)),
+            Key::Timestamp(Timestamp(2)),
+            true,
+        ),
+        (
+            Key::Timestamp(Timestamp(2)),
+            Key::Timestamp(Timestamp(2)),
+            false,
+        ),
+        (Key::I64(1), Key::Timestamp(Timestamp(2)), false),
+        (Key::Timestamp(Timestamp(1)), Key::F64(2.0), false),
+    ];
+    for (key, other, expected) in cases {
+        assert_eq!(
+            key.is_before(other),
+            expected,
+            "{key:?} is before {other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_change_bringing_rows_older_than_a_sources_window_is_stale() {
+    use super::run::brings_stale_rows;
+    let oldest_live = Some(Key::Timestamp(Timestamp(5)));
+    let in_time = Change::Append(bar(5, 1.0));
+    let late = Change::Append(bars_at_times(&[4, 9]));
+    let cases = [
+        (&in_time, oldest_live, false, "an append dated at the bound"),
+        (
+            &late,
+            oldest_live,
+            true,
+            "an append whose first row is older",
+        ),
+        (&late, None, false, "a node with inputs"),
+        (
+            &late,
+            Some(Key::I64(9)),
+            false,
+            "a bound of another key type",
+        ),
+        (
+            &Change::UpdateLast(bar(4, 1.0)),
+            oldest_live,
+            true,
+            "an update of the last row dated before the bound",
+        ),
+        (
+            &Change::Revise {
+                rows: 1..1,
+                with: bar(4, 1.0),
+            },
+            oldest_live,
+            true,
+            "a revise bringing an older row",
+        ),
+        (
+            &Change::Revise {
+                rows: 0..1,
+                with: bars_at_times(&[]),
+            },
+            oldest_live,
+            false,
+            "a revise bringing no rows",
+        ),
+        (
+            &Change::Reset(bar(4, 1.0)),
+            oldest_live,
+            false,
+            "a reset, which carries history anyway",
+        ),
+    ];
+    for (change, bound, expected, case) in cases {
+        assert_eq!(brings_stale_rows(change, bound), expected, "{case}");
+    }
+}
+
+/// What a [`Tick`] sends after a source that resets to bars at 1 to 3 in a step at 3 and sends
+/// `change` in a step at `now`, with the default window of 0.
+fn tick_after(change: Change, now: i64) -> Vec<Change> {
+    let batches = [vec![Change::Reset(bars_at_times(&[1, 2, 3]))], vec![change]];
+    let chain: Vec<Box<dyn Node>> = vec![script(batches), Box::<Tick>::default()];
+    run_chain_at(chain, &[3, now])
+        .get(1)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_late_change_from_a_source_holds_back_the_tick_behind_it() {
+    // Each change comes in a step at 20, and every row it brings is dated before then.
+    let late: [(Change, &str); 4] = [
+        (
+            Change::UpdateLast(bar(3, 2.0)),
+            "an update of a bar that closed long ago",
+        ),
+        (
+            Change::Revise {
+                rows: 3..3,
+                with: bar(4, 1.0),
+            },
+            "a revise adding a late bar at the end",
+        ),
+        (Change::Append(bar(5, 1.0)), "an append of a late bar"),
+        (
+            Change::Append(bar(19, 1.0)),
+            "an append dated 1 before its step, with the default window",
+        ),
+    ];
+    for (change, case) in late {
+        let sent = tick_after(change, 20);
+        assert!(
+            matches!(sent.as_slice(), [Change::Revise { .. }]),
+            "{case}: the tick's append went on as {sent:?}"
+        );
+    }
+    let sent = tick_after(Change::Append(bar(20, 1.0)), 20);
+    assert!(
+        matches!(sent.as_slice(), [Change::Append(_)]),
+        "an append dated at its step stays live: {sent:?}"
+    );
+}
+
+/// A source with two outputs that sends what `batches` holds next on each update, one list of
+/// changes per output.
+#[derive(Debug)]
+struct TwoPorts(VecDeque<Vec<Vec<Change>>>);
+
+impl Node for TwoPorts {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output(), bars_output()]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(self.0.pop_front().unwrap_or_else(|| vec![Vec::new(); 2]))
+    }
+}
+
+#[test]
+fn a_late_row_on_one_port_of_a_source_holds_back_its_other_ports() {
+    // At 20 the source appends a bar dated then on port 0 and a late one on port 1. The tick
+    // reads only port 0, which comes first, so only the late row can hold its append back.
+    let reset = || vec![Change::Reset(bars_at_times(&[1, 2, 3]))];
+    let source = TwoPorts(VecDeque::from([
+        vec![reset(), reset()],
+        vec![
+            vec![Change::Append(bar(20, 1.0))],
+            vec![Change::Append(bar(5, 1.0))],
+        ],
+    ]));
+    let mut graph = Graph::with_seed(1);
+    let source = graph.add_node(Box::new(source), describe("node"));
+    let tick = graph.add_node(Box::<Tick>::default(), describe("node"));
+    let (probe, seen) = add_probe(&mut graph);
+    graph.connect(source.output(0), tick.input(0)).unwrap();
+    graph.connect(tick.output(0), probe.input(0)).unwrap();
+    for now in [3, 20] {
+        graph.wake(source);
+        graph.step(Timestamp(now)).unwrap();
+    }
+    let seen = seen.seen();
+    assert!(
+        matches!(
+            seen.get(1).map(Vec::as_slice),
+            Some([Change::Revise { .. }])
+        ),
+        "the tick's append went on as {seen:?}"
     );
 }

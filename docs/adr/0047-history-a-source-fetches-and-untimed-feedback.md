@@ -1,6 +1,6 @@
 # 0047: History a source fetches late, and feedback edges keyed by time
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0050](0050-rows-a-source-brings-in-late.md) (a source's rows dated more than its live window before the step carry history, so a backfill after a reconnect does too)
 - Date: 2026-12-10
 - Issue: #215, #216
 - Amends: [ADR 0044](0044-live-rows-after-a-revise.md), [ADR 0042](0042-feedback-edges.md)
@@ -97,13 +97,13 @@ for it.
 A source still has to date its rows by real time for the check to work, at the time each bar
 opens. One that dates a bar at its close, or whose clock lags the host's, has its first live
 bars dated at or before the step it started on, and they count as history too: the error mutes
-rows and never passes history. A source whose rows are
-keyed by something else, or with no key, has nothing to compare with, and its appends stay live
-as before; no source does that today. A source that runs through a long reconnect without
-starting over and appends the bars it missed sends them as live rows, since they are dated after
-it started; it should start over after a reconnect. A source that simulates a feed from old
-data by appending it, without starting over, now has its appends treated as history, as bar
-replay's are.
+rows and never passes history. A source whose rows are keyed by something else, or with no key,
+has nothing to compare with, and its appends stay live as before; no source does that today. A
+source that runs through a long reconnect without starting over and appends the bars it missed
+sends them as live rows, since they are dated after it started; it should start over after a
+reconnect. (ADR 0050 holds such bars back: a source's rows dated more than its live window
+before the step carry history.) A source that simulates a feed from old data by appending it,
+without starting over, now has its appends treated as history, as bar replay's are.
 
 The bound applies only to nodes with no inputs. A node with inputs is held to its inputs'
 history, and holding it to its own start time too would mute the order a strategy added during a

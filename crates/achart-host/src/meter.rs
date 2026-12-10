@@ -138,6 +138,10 @@ impl Node for Metered {
     fn journaled(&self) -> bool {
         self.node.journaled()
     }
+
+    fn live_window(&self) -> u64 {
+        self.node.live_window()
+    }
 }
 
 #[cfg(test)]

@@ -1153,6 +1153,7 @@ pub fn achart_core::Recomputed<R>::new(R) -> Self
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
+pub fn achart_core::Recomputed<R>::live_window(&self) -> u64
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
@@ -1414,12 +1415,14 @@ pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::journaled(&self) -> bool
+pub fn achart_core::Node::live_window(&self) -> u64
 pub fn achart_core::Node::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
+pub fn achart_core::Recomputed<R>::live_window(&self) -> u64
 pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>

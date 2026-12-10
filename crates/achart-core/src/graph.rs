@@ -44,8 +44,8 @@ mod wiring;
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{Direction, History, InverseEdit};
 use run::{
-    Failure, Inbox, Key, Plan, Update, appends_history, feedback_brings_history, input_datasets,
-    keeps_live_rows, key_at, plan, resets,
+    Failure, Inbox, Key, Plan, Update, appends_history, brings_stale_rows, feedback_brings_history,
+    input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
     LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt,
@@ -101,7 +101,9 @@ pub trait Node: fmt::Debug {
     /// row or puts an older row in its place, or if it's an append dated at or before the last
     /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
     /// has no row to date by, so its bound is the time of the step in which it last started
-    /// over (ADR 0047). The first live row is the first of the rows at the end of the output
+    /// over (ADR 0047). A source's change whose first new row is dated more than its
+    /// [`live_window`](Self::live_window) before the step's time carries history too
+    /// (ADR 0050). The first live row is the first of the rows at the end of the output
     /// that came as appends that carried no history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
@@ -131,6 +133,28 @@ pub trait Node: fmt::Debug {
     /// random numbers, so a replay can run it again.
     fn journaled(&self) -> bool {
         false
+    }
+
+    /// How long before the step's time, in nanoseconds, a row this node brings in can be dated
+    /// and still count as live. Read once, like [`inputs`](Self::inputs). Only a source, a node
+    /// with no inputs, is held to it (ADR 0050).
+    ///
+    /// A source's append, update of the last row or revise whose first new row is dated more
+    /// than the window before [`Context::now`] arrived late, as the bars a source fetches after
+    /// a reconnect do. It carries history, and so does every other change the source returns in
+    /// that update, on any port.
+    ///
+    /// Set it to how long a row on any of the source's ports stays open plus the feed's delay
+    /// plus the wait between steps.
+    /// One-minute bars dated when they open, over a feed a second behind, stepped every 100 ms,
+    /// need at least 61.1 seconds. The default of 0 suits a source that dates each row at the
+    /// step's time, as `RandomWalk` does. Rows keyed by something other than a time are never
+    /// held back.
+    ///
+    /// The graph trusts the value: `u64::MAX` turns the check off. The host must step with its
+    /// clock's time in a live session, since the window is measured from it.
+    fn live_window(&self) -> u64 {
+        0
     }
 }
 
@@ -1193,7 +1217,9 @@ impl Graph {
                 *started = Some(now);
             }
             let published = match &result {
-                Ok(produced) => self.publish(id, produced, starting_over, from_history),
+                Ok(produced) => self
+                    .check_answer(id, produced, starting_over)
+                    .and_then(|()| self.publish(id, now, produced, from_history)),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
                     node: id,
                     error: error.clone(),
@@ -1298,21 +1324,16 @@ impl Graph {
         }
     }
 
-    /// Applies what node `id` returned to its outputs, and queues it for their consumers.
-    /// `starting_over` says whether the node got resets, and so must answer with them.
+    /// Checks that what node `id` returned has one list of changes per output port, and, when
+    /// `starting_over` says the node got resets, that each list it changes starts with a reset.
     ///
-    /// `from_history` says whether a change on the inputs carries history (see
-    /// [`publish_change`](Self::publish_change)). Each append the node
-    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
-    ///
-    /// The answer to resets is checked on every port before any is published, so a node that
-    /// gets it wrong leaves all its outputs as they were.
-    fn publish(
-        &mut self,
+    /// Every port is checked before any is published, so a node that gets it wrong leaves all
+    /// its outputs as they were.
+    fn check_answer(
+        &self,
         id: NodeId,
         produced: &[Vec<Change>],
         starting_over: bool,
-        from_history: bool,
     ) -> Result<(), Failure> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
@@ -1332,10 +1353,32 @@ impl Graph {
                 }));
             }
         }
+        Ok(())
+    }
+
+    /// Applies what node `id` returned in the step at `now` to its outputs, and queues it for
+    /// their consumers. Call [`check_answer`](Self::check_answer) first.
+    ///
+    /// `from_history` says whether a change on the inputs carries history (see
+    /// [`publish_change`](Self::publish_change)). If one does, each append the node returns goes
+    /// on as a revise at the end of the output (see [`Node::update`]).
+    fn publish(
+        &mut self,
+        id: NodeId,
+        now: Timestamp,
+        produced: &[Vec<Change>],
+        from_history: bool,
+    ) -> Result<(), Failure> {
         let mut published_some = false;
+        let stale_before = self.stale_before(id, now);
         // Once one of the node's changes carries history of its own, so do the rest, since a
-        // node can return older rows and then an append on the same port.
-        let mut own_history = false;
+        // node can return older rows and then an append on the same port. A late row on any port
+        // means the source is filling a gap, and its other ports may carry rows of that gap
+        // dated inside its window, so then every change carries history (ADR 0050).
+        let mut own_history = produced
+            .iter()
+            .flatten()
+            .any(|change| brings_stale_rows(change, stale_before));
         let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
@@ -1454,6 +1497,19 @@ impl Graph {
                 key_at(dataset, first_live.checked_sub(1)?)
             })
             .collect()
+    }
+
+    /// For a source, the time its new rows have to be dated at or after to be live: the step's
+    /// time `now` less the source's [`live_window`](Node::live_window) (ADR 0050). A row dated
+    /// earlier arrived late, as the bars a source fetches after a reconnect do. `None` for a
+    /// node with inputs, which is held to its inputs' history instead ([`Graph::history_ends`]).
+    fn stale_before(&self, id: NodeId, now: Timestamp) -> Option<Key> {
+        let ports = self.ports.get(id.0)?;
+        let oldest_live = now.0.saturating_sub_unsigned(ports.live_window);
+        ports
+            .inputs
+            .is_empty()
+            .then_some(Key::Timestamp(Timestamp(oldest_live)))
     }
 
     /// `output`'s first live row (ADR 0044), or 0 if there's no such port.

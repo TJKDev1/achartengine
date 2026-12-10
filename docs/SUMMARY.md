@@ -56,4 +56,5 @@
   - [0047: History a source fetches late, and feedback edges keyed by time](adr/0047-history-a-source-fetches-and-untimed-feedback.md)
   - [0048: Tool plugins speak three new messages, and keep ABI version 9](adr/0048-tool-plugins.md)
   - [0049: Resting orders, stops and cancels](adr/0049-resting-orders-stops-and-cancels.md)
+  - [0050: Rows a source brings in late carry history](adr/0050-rows-a-source-brings-in-late.md)
   - [Template](adr/0000-template.md)
