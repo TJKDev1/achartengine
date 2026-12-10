@@ -18,6 +18,24 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # Lists the files the change touches. The Rust jobs below skip a change that touches only
+  # documentation no code reads (scripts/ci-changes.sh); hygiene always runs.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/ci-changes.sh
+
   # Spelling, padding words (docs/STYLE.md), TOML formatting and workflow linting/security.
   hygiene:
     runs-on: ubuntu-latest
@@ -35,6 +53,8 @@ jobs:
       - run: zizmor --offline --format github .github/workflows
 
   fmt:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +66,8 @@ jobs:
       - run: cargo fmt --all -- --check
 
   clippy:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +79,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +94,8 @@ jobs:
       - run: cargo test --workspace --all-features --locked
 
   wasm32:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,6 +117,8 @@ jobs:
       - run: cargo test -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-workspace --target wasm32-wasip1 --locked
 
   docs:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
       RUSTDOCFLAGS: -D warnings
@@ -112,6 +140,8 @@ jobs:
       - run: bash scripts/check-book.sh
 
   deny:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,6 +151,8 @@ jobs:
 
   # Lower crates must never depend on higher ones (DESIGN §4, §11).
   layering:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,6 +164,8 @@ jobs:
   # Public API snapshots (DESIGN §6.5): fails if a crate's public API changed but its
   # public-api.txt wasn't regenerated with scripts/public-api.sh.
   public-api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,6 +181,8 @@ jobs:
       - run: git diff --exit-code -- '*public-api.txt'
 
   unused-deps:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,6 +196,8 @@ jobs:
   # `fuzz/` is its own workspace, so the jobs above don't build it. This catches an API change
   # that breaks a target before the weekly fuzz run does.
   fuzz-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,6 +210,8 @@ jobs:
   # Mutation testing: breaks the changed code on purpose and fails if no test notices. Catches
   # tests that pass without really checking anything. Manual runs test the whole workspace.
   mutants:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
