@@ -455,6 +455,12 @@ fn a_chart_in_part_of_a_window_draws_there() {
     assert_eq!(commands.len(), 2, "a line and the legend: {commands:?}");
     let narrow = chart.draw_in(&graph, area(248.0, 290.0)).unwrap();
     assert_eq!(narrow.len(), 1, "too narrow for the margins: {narrow:?}");
+    let short = Area {
+        x: Span::new(0.0, 248.0),
+        y: Span::new(100.0, 140.0),
+    };
+    let short = chart.draw_in(&graph, short).unwrap();
+    assert_eq!(short.len(), 1, "too short for the margins: {short:?}");
 }
 
 #[test]

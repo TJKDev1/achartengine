@@ -270,6 +270,8 @@ fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
     let (mut windows, graph, rows, left) = two_charts(Some(1));
     let other = windows.open(view(rows), chart(None));
     let ids = charts(&windows, left);
+    let over = pointer(PointerAction::Moved, 320.0, 60.0);
+    windows.input(&graph, left, &over, TWO).unwrap();
     let press = pointer(PointerAction::Pressed(Button::Primary), 320.0, 60.0);
     windows.input(&graph, left, &press, TWO).unwrap();
     assert_eq!(
@@ -408,6 +410,58 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
         crosshair_lines(&commands),
         0,
         "the pointer left: {commands:?}"
+    );
+}
+
+#[test]
+fn the_pointer_moving_over_and_off_a_chart_redraws() {
+    let (mut windows, graph, _, left) = two_charts(None);
+    let over = pointer(PointerAction::Moved, 70.0, 60.0);
+    assert!(
+        windows.input(&graph, left, &over, TWO).unwrap(),
+        "over the left chart"
+    );
+    // Off the window while a button is held, which keeps the pointer's events coming.
+    let off = pointer(PointerAction::Moved, 600.0, 60.0);
+    assert!(
+        windows.input(&graph, left, &off, TWO).unwrap(),
+        "off every chart"
+    );
+    let commands = windows.draw(&graph, left, TWO).unwrap();
+    assert_eq!(
+        crosshair_lines(&commands),
+        0,
+        "no crosshair left: {commands:?}"
+    );
+}
+
+#[test]
+fn a_press_that_stops_a_followed_crosshair_redraws() {
+    let (graph, rows) = graph(10, true);
+    let bus = Bus::new();
+    let mut windows = Windows::new(&bus);
+    let a = windows.open(view(rows), chart(Some(1)));
+    let b = windows.open(view(rows), chart(Some(1)));
+    let to_a = right_of(first(&windows, a));
+    windows.move_chart(b, first(&windows, b), a, to_a).unwrap();
+    let c = windows.open(view(rows), chart(Some(1)));
+    windows
+        .input(&graph, c, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
+        .unwrap();
+    bus.deliver();
+    assert!(windows.receive().0, "both charts of a follow c");
+    // The press over a's left chart, where the pointer hadn't moved, gives it no crosshair,
+    // and its linked chart stops following c's.
+    let press = pointer(PointerAction::Pressed(Button::Primary), 70.0, 60.0);
+    assert!(
+        windows.input(&graph, a, &press, TWO).unwrap(),
+        "the right chart changed"
+    );
+    let commands = windows.draw(&graph, a, TWO).unwrap();
+    assert_eq!(
+        crosshair_lines(&commands),
+        1,
+        "the left chart still follows c: {commands:?}"
     );
 }
 
