@@ -42,7 +42,7 @@ exclude_re = [
   # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
   # wall clock. The demo is the check for it. `step_time`, which decides a step's time, is
   # tested in `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|replace run ->)',
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|replace run(_windows)? ->)',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-desktop/src/chart\.rs:.* replace > with >= in ChartView::wheel',

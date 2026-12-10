@@ -8,7 +8,7 @@ use achart_draw::input::{
 };
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
-use achart_view::{Span, Viewport};
+use achart_view::{Area, Span, Viewport};
 use winit::dpi::PhysicalSize;
 
 use super::{ChartView, MARGIN, Plot};
@@ -66,7 +66,7 @@ impl Node for Rows {
 }
 
 /// A graph with a [`Rows`] source of `count` rows, stepped once if `stepped`.
-fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
+pub(crate) fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     let mut graph = Graph::new();
     let description = NodeDescription {
         kind: "rows".into(),
@@ -79,7 +79,7 @@ fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     (graph, rows)
 }
 
-fn plot(node: NodeId, column: &str) -> Plot {
+pub(crate) fn plot(node: NodeId, column: &str) -> Plot {
     Plot {
         port: node.output(0),
         column: column.into(),
@@ -87,7 +87,7 @@ fn plot(node: NodeId, column: &str) -> Plot {
     }
 }
 
-fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
+pub(crate) fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     Input::Pointer(PointerEvent {
         action,
         point: Point::new(x, y),
@@ -95,7 +95,7 @@ fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     })
 }
 
-fn wheel(y: f32, at: f32) -> Input {
+pub(crate) fn wheel(y: f32, at: f32) -> Input {
     wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
 }
 
@@ -107,7 +107,7 @@ fn wheel_by(delta: WheelDelta, at: f32) -> Input {
     })
 }
 
-fn key(key: Key, state: KeyState) -> Input {
+pub(crate) fn key(key: Key, state: KeyState) -> Input {
     Input::Key(KeyEvent {
         key,
         state,
@@ -116,7 +116,7 @@ fn key(key: Key, state: KeyState) -> Input {
 }
 
 /// The range a viewport shows, in nanoseconds.
-fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
+pub(crate) fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
     viewport.map(|viewport| (viewport.start().0, viewport.end().0))
 }
 
@@ -433,6 +433,34 @@ fn the_crosshair_shows_on_the_edges_of_the_plot() {
             "a crosshair at y {y}"
         );
     }
+}
+
+#[test]
+fn a_chart_in_part_of_a_window_draws_there() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    let area = |left: f64, right: f64| Area {
+        x: Span::new(left, right),
+        y: Span::new(10.0, 158.0),
+    };
+    let commands = chart.draw_in(&graph, area(248.0, 496.0)).unwrap();
+    let Some(Command::Text { origin, .. }) = commands.last() else {
+        panic!("no legend: {commands:?}");
+    };
+    assert_eq!(
+        *origin,
+        Point::new(272.0, 27.0),
+        "the legend's corner moved with the chart"
+    );
+    assert_eq!(commands.len(), 2, "a line and the legend: {commands:?}");
+    let narrow = chart.draw_in(&graph, area(248.0, 290.0)).unwrap();
+    assert_eq!(narrow.len(), 1, "too narrow for the margins: {narrow:?}");
+    let short = Area {
+        x: Span::new(0.0, 248.0),
+        y: Span::new(100.0, 140.0),
+    };
+    let short = chart.draw_in(&graph, short).unwrap();
+    assert_eq!(short.len(), 1, "too short for the margins: {short:?}");
 }
 
 #[test]

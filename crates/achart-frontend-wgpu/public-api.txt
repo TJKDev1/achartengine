@@ -23,6 +23,20 @@ impl core::marker::Unpin for achart_frontend_wgpu::RendererError
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::RendererError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::RendererError
 impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::RendererError
+pub struct achart_frontend_wgpu::Gpu
+impl core::clone::Clone for achart_frontend_wgpu::Gpu
+pub fn achart_frontend_wgpu::Gpu::clone(&self) -> Self
+impl core::fmt::Debug for achart_frontend_wgpu::Gpu
+pub fn achart_frontend_wgpu::Gpu::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::Gpu
+impl core::marker::Freeze for achart_frontend_wgpu::Gpu
+impl core::marker::Move for achart_frontend_wgpu::Gpu
+impl core::marker::Send for achart_frontend_wgpu::Gpu
+impl core::marker::Sync for achart_frontend_wgpu::Gpu
+impl core::marker::Unpin for achart_frontend_wgpu::Gpu
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::Gpu
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::Gpu
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::Gpu
 pub struct achart_frontend_wgpu::InputTranslator
 impl achart_frontend_wgpu::InputTranslator
 pub const fn achart_frontend_wgpu::InputTranslator::new() -> Self
@@ -45,8 +59,10 @@ impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTransla
 pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::WindowRenderer::gpu(&self) -> achart_frontend_wgpu::Gpu
 pub fn achart_frontend_wgpu::WindowRenderer::new<W>(alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 pub fn achart_frontend_wgpu::WindowRenderer::resize(&mut self, u32, u32)
+pub fn achart_frontend_wgpu::WindowRenderer::with_gpu<W>(&achart_frontend_wgpu::Gpu, alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 impl core::fmt::Debug for achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_frontend_wgpu::WindowRenderer
