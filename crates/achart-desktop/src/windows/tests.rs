@@ -514,6 +514,120 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
     assert_eq!(lines(&windows, b), 0, "the pointer left a");
 }
 
+/// Where the window `key` draws its first vertical crosshair line, if it draws one.
+fn crosshair_x(windows: &Windows, graph: &Graph, key: WindowKey) -> Option<f32> {
+    let commands = windows.draw(graph, key, ONE).unwrap();
+    commands.iter().find_map(|command| {
+        if let Command::Segments { stroke, segments } = command
+            && stroke.color == Paint::Token(ColorToken::Crosshair)
+        {
+            segments.first().map(|[top, _]| top.x)
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
+    let (graph, rows) = graph(10, true);
+    let bus = Bus::new();
+    let mut windows = Windows::new(&bus);
+    let a = windows.open(view(rows), chart(Some(1)));
+    let b = windows.open(view(rows), chart(Some(1)));
+    let send = |windows: &mut Windows, input| {
+        windows.input(&graph, a, &input, ONE).unwrap();
+        bus.deliver();
+        windows.receive()
+    };
+    // Zoom in on the last rows, then rest the pointer near the left edge.
+    send(&mut windows, pointer(PointerAction::Moved, 200.0, 60.0));
+    send(&mut windows, wheel(3.0, 200.0));
+    send(&mut windows, pointer(PointerAction::Moved, 60.0, 60.0));
+    let zoomed = crosshair_x(&windows, &graph, b);
+    assert!(zoomed.is_some(), "b follows a");
+    let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
+    assert!(send(&mut windows, home).0, "b follows a's new row");
+    let shown_all = crosshair_x(&windows, &graph, b);
+    assert!(
+        shown_all.is_some() && shown_all != zoomed,
+        "Home put a's crosshair on an earlier row: {zoomed:?} then {shown_all:?}"
+    );
+}
+
+#[test]
+fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
+    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let bus = windows.bus.clone();
+    let watching = windows.open(view(rows), chart(Some(1)));
+    let target = windows.open(view(rows), chart(Some(1)));
+    let ids = charts(&windows, left);
+    let over = pointer(PointerAction::Moved, 320.0, 60.0);
+    windows.input(&graph, left, &over, TWO).unwrap();
+    bus.deliver();
+    windows.receive();
+    assert!(
+        crosshair_x(&windows, &graph, watching).is_some(),
+        "at first"
+    );
+
+    windows
+        .move_chart(left, ids[1], target, right_of(first(&windows, target)))
+        .unwrap();
+    let commands = windows.draw(&graph, left, TWO).unwrap();
+    assert_eq!(
+        crosshair_lines(&commands),
+        0,
+        "the chart left behind stops following: {commands:?}"
+    );
+    bus.deliver();
+    assert!(windows.receive().0, "the other windows stop following");
+    assert_eq!(
+        crosshair_x(&windows, &graph, watching),
+        None,
+        "nor in another"
+    );
+
+    // The pointer moves on over the chart left behind, which gets no `Left` for the moved one.
+    let on = pointer(PointerAction::Moved, 70.0, 60.0);
+    windows.input(&graph, left, &on, TWO).unwrap();
+    let commands = windows.draw(&graph, left, TWO).unwrap();
+    assert_eq!(crosshair_lines(&commands), 2, "its own: {commands:?}");
+}
+
+#[test]
+fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away() {
+    let (graph, rows) = graph(10, true);
+    let bus = Bus::new();
+    let mut windows = Windows::new(&bus);
+    let watching = windows.open(view(rows), chart(Some(1)));
+    let over = pointer(PointerAction::Moved, 70.0, 60.0);
+    for closes in [true, false] {
+        let a = windows.open(view(rows), chart(Some(1)));
+        windows.input(&graph, a, &over, ONE).unwrap();
+        bus.deliver();
+        windows.receive();
+        assert!(
+            crosshair_x(&windows, &graph, watching).is_some(),
+            "{closes}"
+        );
+        if closes {
+            windows.close(a);
+        } else {
+            let to = right_of(first(&windows, watching));
+            windows
+                .move_chart(a, first(&windows, a), watching, to)
+                .unwrap();
+        }
+        bus.deliver();
+        windows.receive();
+        // The moved chart sits beside `watching`'s own, which would still follow it.
+        let size = if closes { ONE } else { TWO };
+        let lines = crosshair_lines(&windows.draw(&graph, watching, size).unwrap());
+        assert_eq!(lines, 0, "closes: {closes}");
+    }
+}
+
 #[test]
 fn a_window_skips_the_crosshairs_it_published() {
     let (graph, rows) = graph(10, true);

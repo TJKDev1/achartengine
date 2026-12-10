@@ -1,6 +1,6 @@
 //! Several windows on one host: which windows are open, the charts each lays out, which chart
 //! has the keyboard, and the crosshair and symbol that linked charts share across windows
-//! (#131, ADR 0056).
+//! (#131, ADR 0058).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -132,9 +132,8 @@ pub struct Windows {
 /// One window's charts: their layout and what each draws.
 #[derive(Clone, Debug)]
 pub struct ChartWindow {
-    // Invariant: `views` has a view for each chart of `layout` and no other, and `focus` names
-    // a chart of `layout`. `hovered` may name a chart that moved away, which then gets no input
-    // because it has no area.
+    // Invariant: `views` has a view for each chart of `layout` and no other, and `focus` and
+    // `hovered` name charts of `layout`.
     /// Where the charts are, and the link group and symbol of each.
     layout: ChartLayout,
     /// What each chart plots, and its viewport and pointer.
@@ -199,6 +198,18 @@ impl ChartWindow {
         Ok((state, view))
     }
 
+    /// Takes the pointer off the chart `chart` if it rests there, as when the chart leaves the
+    /// window, so the charts linked to it here stop following it. Returns its link group, so
+    /// the charts of the group in other windows can stop too.
+    fn let_go(&mut self, chart: ChartId) -> Option<LinkGroup> {
+        if self.hovered != Some(chart) {
+            return None;
+        }
+        self.hovered = None;
+        follow_in_window(self, chart, None);
+        self.layout.chart(chart).and_then(|state| state.link)
+    }
+
     /// The chart under `point` in a window of `size`, with its area.
     fn chart_at(&self, point: Point, size: PhysicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
@@ -231,12 +242,22 @@ impl Windows {
         key
     }
 
-    /// Closes the window `key`, with its charts, and says whether it was open.
+    /// Closes the window `key`, with its charts, and says whether it was open. If the pointer
+    /// was on a linked chart, the charts linked to it in other windows stop following it.
     pub fn close(&mut self, key: WindowKey) -> bool {
+        let Some(mut window) = self.remove(key) else {
+            return false;
+        };
+        let left = window.hovered.and_then(|chart| window.let_go(chart));
+        publish_crosshair(&self.bus, key, left, None);
+        true
+    }
+
+    fn remove(&mut self, key: WindowKey) -> Option<ChartWindow> {
         if self.focused == Some(key) {
             self.focused = None;
         }
-        self.open.remove(&key).is_some()
+        self.open.remove(&key)
     }
 
     /// The open windows, by key.
@@ -296,6 +317,8 @@ impl Windows {
             .cloned()
             .ok_or(WindowError::NoSuchWindow(from))?;
         let last = source.layout.charts().len() == 1;
+        // The pointer stays over `from`, so the crosshair it drew on the chart goes.
+        let left = source.let_go(chart);
         let (state, mut view) = if last {
             take_only(&source, chart)?
         } else {
@@ -304,18 +327,18 @@ impl Windows {
         let id = target
             .layout
             .split(beside.next_to, beside.direction, beside.place, state)?;
-        // The pointer it had is over the other window.
         view.forget_pointer();
         target.views.insert(id, view);
         // Both edits worked on copies, so a refusal leaves the windows as they were.
         self.open.insert(to, target);
         let closed = if last {
-            self.close(from);
+            self.remove(from);
             Some(from)
         } else {
             self.open.insert(from, source);
             None
         };
+        publish_crosshair(&self.bus, from, left, None);
         Ok(Moved { chart: id, closed })
     }
 
@@ -336,29 +359,22 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(false);
         };
-        match input {
-            Input::Pointer(event) => {
-                let crosshairs = pointer_input(window, graph, event, size)?;
-                let changed = crosshairs.changed;
-                for (chart, time) in crosshairs.moved {
-                    self.share_crosshair(key, chart, time);
-                }
-                Ok(changed)
-            }
+        let moves = match input {
+            Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
-                let Some((id, area)) = window.chart_at(event.point, size) else {
+                let Some((id, _)) = window.chart_at(event.point, size) else {
                     return Ok(false);
                 };
-                view_input(window, graph, id, input, area)
+                view_moved(window, graph, id, input, size)?
             }
             Input::Key(_) | Input::Touch(_) => {
-                let id = window.focus;
-                let Some(area) = window.area(id, size) else {
-                    return Ok(false);
-                };
-                view_input(window, graph, id, input, area)
+                view_moved(window, graph, window.focus, input, size)?
             }
+        };
+        for (chart, time) in moves.moved {
+            self.share_crosshair(key, chart, time);
         }
+        Ok(moves.changed)
     }
 
     /// Sets the symbol of the chart `chart` in the window `key`, and of every chart linked to
@@ -384,7 +400,7 @@ impl Windows {
         let link = window.layout.chart(chart).and_then(|state| state.link);
         if let Some(LinkGroup(group)) = link {
             let message = SymbolChange {
-                source: source(key),
+                source: publisher(key),
                 group: Some(group),
                 symbol: symbol.into(),
             };
@@ -460,16 +476,7 @@ impl Windows {
             .get(&key)
             .and_then(|window| window.layout.chart(chart))
             .and_then(|state| state.link);
-        let Some(LinkGroup(group)) = link else {
-            return;
-        };
-        let message = Crosshair {
-            source: source(key),
-            group: Some(group),
-            // A linked chart of another symbol follows the time alone.
-            at: time.map(|time| CrosshairAt { time, price: None }),
-        };
-        publish(&self.bus, &message);
+        publish_crosshair(&self.bus, key, link, time);
     }
 
     fn follow_crosshair(&mut self, crosshair: &Crosshair) -> bool {
@@ -479,7 +486,7 @@ impl Windows {
         let time = crosshair.at.map(|at| at.time);
         let mut changed = false;
         for (&key, window) in &mut self.open {
-            if source(key) == crosshair.source {
+            if publisher(key) == crosshair.source {
                 continue;
             }
             for id in window.layout.charts_in(group) {
@@ -497,7 +504,7 @@ impl Windows {
         };
         let mut symbols = Vec::new();
         for (&key, window) in &mut self.open {
-            if source(key) == change.source {
+            if publisher(key) == change.source {
                 continue;
             }
             // `set_symbol` sets it on the chart's whole group, so one chart of it is enough.
@@ -513,8 +520,23 @@ impl Windows {
 }
 
 /// The name a window publishes under on the bus, which no plugin id can be (ADR 0012).
-fn source(key: WindowKey) -> String {
+fn publisher(key: WindowKey) -> String {
     format!("window:{}", key.0)
+}
+
+/// Publishes the crosshair at `time` of a chart of `link` in the window `key`, for the charts
+/// of its group in other windows. A chart in no group shares nothing.
+fn publish_crosshair(bus: &Bus, key: WindowKey, link: Option<LinkGroup>, time: Option<Timestamp>) {
+    let Some(LinkGroup(group)) = link else {
+        return;
+    };
+    let message = Crosshair {
+        source: publisher(key),
+        group: Some(group),
+        // A linked chart of another symbol follows the time alone.
+        at: time.map(|time| CrosshairAt { time, price: None }),
+    };
+    publish(bus, &message);
 }
 
 /// Queues `message` on its topic. A crosshair or symbol dropped because plugins filled the bus
@@ -542,7 +564,8 @@ fn first_chart(layout: &ChartLayout) -> ChartId {
     layout.charts().first().map_or(ChartId(0), |&(id, _)| id)
 }
 
-/// The only chart of `window`, which `ChartLayout::remove` won't take out, if it's `chart`.
+/// A copy of the chart `chart` of a window whose only chart it is, with its view.
+/// `ChartLayout::remove` refuses to take out a layout's last chart.
 fn take_only(window: &ChartWindow, chart: ChartId) -> Result<(Chart, ChartView), WindowError> {
     let state = window
         .layout
@@ -557,9 +580,9 @@ fn take_only(window: &ChartWindow, chart: ChartId) -> Result<(Chart, ChartView),
     Ok((state, view))
 }
 
-/// The crosshairs a pointer event moved: each chart whose crosshair time changed, which charts
-/// linked to it follow, and whether the window should draw again.
-struct PointerMoves {
+/// The crosshairs an input moved: each chart whose crosshair time it set, which charts linked
+/// to it follow, and whether the window should draw again.
+struct CrosshairMoves {
     changed: bool,
     moved: Vec<(ChartId, Option<Timestamp>)>,
 }
@@ -572,14 +595,14 @@ fn pointer_input(
     graph: &Graph,
     event: &PointerEvent,
     size: PhysicalSize<u32>,
-) -> Result<PointerMoves, DesktopError> {
+) -> Result<CrosshairMoves, DesktopError> {
     let under = match event.action {
         PointerAction::Left => None,
         PointerAction::Moved | PointerAction::Pressed(_) | PointerAction::Released(_) => {
             window.chart_at(event.point, size)
         }
     };
-    let mut moves = PointerMoves {
+    let mut moves = CrosshairMoves {
         changed: false,
         moved: Vec::new(),
     };
@@ -609,6 +632,41 @@ fn pointer_input(
     };
     moves.changed |= follow_in_window(window, id, time);
     moves.moved.push((id, time));
+    Ok(moves)
+}
+
+/// Hands a wheel or key event to the chart `chart` in a window of `size`. A zoom or Home moves the view
+/// under a resting pointer, so the crosshair of the chart under it may land on another row, and
+/// the charts linked to it follow.
+fn view_moved(
+    window: &mut ChartWindow,
+    graph: &Graph,
+    chart: ChartId,
+    input: &Input,
+    size: PhysicalSize<u32>,
+) -> Result<CrosshairMoves, DesktopError> {
+    let Some(area) = window.area(chart, size) else {
+        return Ok(CrosshairMoves {
+            changed: false,
+            moved: Vec::new(),
+        });
+    };
+    let mut moves = CrosshairMoves {
+        changed: view_input(window, graph, chart, input, area)?,
+        moved: Vec::new(),
+    };
+    if !moves.changed {
+        return Ok(moves);
+    }
+    let Some(hovered) = window.hovered else {
+        return Ok(moves);
+    };
+    let time = match (window.views.get(&hovered), window.area(hovered, size)) {
+        (Some(view), Some(area)) => view.crosshair_time(graph, area)?,
+        (None, _) | (_, None) => return Ok(moves),
+    };
+    moves.changed |= follow_in_window(window, hovered, time);
+    moves.moved.push((hovered, time));
     Ok(moves)
 }
 
