@@ -1,4 +1,5 @@
-//! History reaching a live broker through a strategy ↔ broker loop (ADR 0042, ADR 0044).
+//! History reaching a live broker through a strategy ↔ broker loop (ADR 0042, ADR 0044, ADR
+//! 0047).
 //!
 //! A strategy reads bars and, over a feedback edge, its broker's fills. The broker stands in for
 //! a live one: its gate passes only an append's rows, each dated at or after the last it saw, as
@@ -45,6 +46,53 @@ impl Node for Clock {
         };
         Ok(vec![vec![change]])
     }
+}
+
+/// A source that loads its history over a host call, as a plugin does (ADR 0014): it answers
+/// starting over with an empty reset, and appends each page of older bars in the step it
+/// arrives, at the time `pages` gives. In every other step it appends a bar at the step's time.
+#[derive(Debug)]
+struct Fetching {
+    pages: Vec<(i64, Vec<i64>)>,
+}
+
+impl Node for Fetching {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            return Ok(vec![vec![Change::Reset(bars_at(&[], &[]))]]);
+        }
+        let now = context.now().0;
+        let page = self.pages.iter().find(|(at, _)| *at == now);
+        let times: Vec<Timestamp> = match page {
+            Some((_, times)) => times.iter().copied().map(Timestamp).collect(),
+            None => vec![Timestamp(now)],
+        };
+        let closes = vec![1.0; times.len()];
+        Ok(vec![vec![Change::Append(bars_at(&times, &closes))]])
+    }
+}
+
+/// The pages a [`Fetching`] source gets. A source started at 10 gets pages in steps 11 and 12,
+/// ending at bar 10; one started at 20 gets pages in steps 21 and 22, ending at bar 20.
+fn fetched_pages() -> Vec<(i64, Vec<i64>)> {
+    vec![
+        (11, vec![1, 2, 3]),
+        (12, vec![4, 5, 10]),
+        (21, vec![14, 15, 16]),
+        (22, vec![17, 20]),
+    ]
 }
 
 /// Orders at each new bar, one more unit than there are fills. Starting over, it sends an order
@@ -275,14 +323,17 @@ impl Node for Broker {
     }
 }
 
-/// Builds `clock`, `on-bars`, `appends-last`, `echo` and `broker` nodes. Every broker answers as `answers`
-/// says and records into `passed`.
+/// Builds `clock`, `fetching`, `on-bars`, `appends-last`, `echo` and `broker` nodes. Every
+/// broker answers as `answers` says and records into `passed`.
 fn factory(
     answers: Answers,
     passed: Rc<RefCell<Vec<i64>>>,
 ) -> impl FnMut(&NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     move |description| match description.kind.as_str() {
         "clock" => Ok(Box::new(Clock)),
+        "fetching" => Ok(Box::new(Fetching {
+            pages: fetched_pages(),
+        })),
         "on-bars" => Ok(Box::new(OnBars)),
         "appends-last" => Ok(Box::new(AppendsLastOnStart)),
         "echo" => Ok(Box::<EchoFills>::default()),
@@ -298,10 +349,11 @@ fn factory(
     }
 }
 
-/// `clock → strategy → broker`, with the broker's fills fed back into the strategy's input 1.
+/// `source → strategy → broker`, with the broker's fills fed back into the strategy's input 1.
+/// The source is a [`Clock`] unless [`fed_by`](Self::fed_by) gives another.
 struct Loop {
     graph: Graph,
-    clock: NodeId,
+    source: NodeId,
     strategy: NodeId,
     broker: NodeId,
     answers: Answers,
@@ -311,19 +363,24 @@ struct Loop {
 impl Loop {
     /// A loop with a strategy of kind `strategy` and a broker that answers as `answers` says.
     fn new(strategy: &str, answers: Answers) -> Self {
+        Self::fed_by("clock", strategy, answers)
+    }
+
+    /// A loop as [`new`](Self::new) makes, with a source of kind `source`.
+    fn fed_by(source: &str, strategy: &str, answers: Answers) -> Self {
         let passed = Rc::default();
         let mut nodes = factory(answers.clone(), Rc::clone(&passed));
         let mut graph = Graph::with_seed(5);
-        let [clock, strategy, broker] = ["clock", strategy, "broker"]
+        let [source, strategy, broker] = [source, strategy, "broker"]
             .map(|kind| graph.add_described(describe(kind), &mut nodes).unwrap());
-        graph.connect(clock.output(0), strategy.input(0)).unwrap();
+        graph.connect(source.output(0), strategy.input(0)).unwrap();
         graph.connect(strategy.output(0), broker.input(0)).unwrap();
         graph
             .connect_feedback(broker.output(0), strategy.input(1))
             .unwrap();
         Self {
             graph,
-            clock,
+            source,
             strategy,
             broker,
             answers,
@@ -335,10 +392,10 @@ impl Loop {
         factory(self.answers.clone(), Rc::clone(&self.passed))
     }
 
-    /// Steps at each of `times`, waking the clock before each.
+    /// Steps at each of `times`, waking the source before each.
     fn step(&mut self, times: impl IntoIterator<Item = i64>) {
         for now in times {
-            self.graph.wake(self.clock);
+            self.graph.wake(self.source);
             self.graph.step(Timestamp(now)).unwrap();
         }
     }
@@ -506,6 +563,48 @@ fn a_replay_of_a_loop_passes_the_same_orders() {
     }
     assert_eq!(recorded.passed(), [3, 4, 6, 8]);
     assert_eq!(*passed.borrow(), recorded.passed());
+}
+
+#[test]
+fn bars_a_source_fetches_after_starting_over_never_pass_as_orders() {
+    // By step 12 the strategy is past the history its fills' reset brings, so only the source's
+    // start time holds back the page appended then (ADR 0047): the graph sends it on as a
+    // revise, and the strategy orders only on appended bars.
+    let mut fetched = Loop::fed_by("fetching", "on-bars", filling());
+    fetched.step(10..=15);
+    let bars = fetched.graph.output(fetched.source.output(0)).unwrap();
+    assert_eq!(
+        time_column(bars),
+        [1, 2, 3, 4, 5, 10, 13, 14, 15].map(Timestamp),
+        "the source sent every bar"
+    );
+    assert_eq!(fetched.passed(), [13, 14, 15]);
+}
+
+#[test]
+fn a_source_restart_holds_back_the_bars_it_fetches_again() {
+    let mut fetched = Loop::fed_by("fetching", "on-bars", filling());
+    fetched.step(10..=13);
+    let mut nodes = fetched.nodes();
+    fetched.graph.restart(fetched.source, &mut nodes).unwrap();
+    // The restart rebuilds the strategy and the broker too. Page two arrives in step 22, after
+    // the step the fills' reset holds back, and is dated after the first start (10), so only
+    // the second start (20) holds it back.
+    fetched.step(20..=24);
+    assert_eq!(fetched.passed(), [13, 23, 24]);
+}
+
+#[test]
+fn a_replay_holds_back_the_same_fetched_bars() {
+    let mut recorded = Loop::fed_by("fetching", "on-bars", filling());
+    recorded.step(10..=15);
+    let passed = Rc::default();
+    let mut nodes = factory(recorded.answers.clone(), Rc::clone(&passed));
+    let mut replayed = Graph::with_seed(recorded.graph.journal().seed);
+    for step in &recorded.graph.journal().steps {
+        replayed.replay(step, &mut nodes).unwrap();
+    }
+    assert_eq!(*passed.borrow(), [13, 14, 15]);
 }
 
 #[test]
