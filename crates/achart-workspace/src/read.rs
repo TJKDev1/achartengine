@@ -13,7 +13,10 @@ use achart_core::{
     Connection, Drawing, DrawingId, Edge, InputPort, NodeDescription, NodeId, OutputPort,
     SavedEdit, SavedGraph, SavedHistory, SavedNode, Timestamp,
 };
-use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
+use achart_view::{
+    AxisId, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup, Pane, PaneId,
+    PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+};
 
 use crate::json::Json;
 use crate::{ReadError, Workspace};
@@ -22,42 +25,40 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
-        1 => read(&root, connection_1),
-        2 => read(&root, connection_2),
-        3 => version_3(&root),
+        1 => old_chart(&root, connection_1, SavedHistory::default()),
+        2 => old_chart(&root, connection_2, SavedHistory::default()),
+        3 => old_chart(&root, connection_2, saved_history(&root)?),
+        4 => version_4(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
 }
 
-/// Version 3 is version 2 with the undo history (ADR 0045).
-fn version_3(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let mut workspace = read(root, connection_2)?;
-    let path = root.path("history");
-    let Some(json) = root.get("history") else {
-        return Err(ReadError::Field {
-            path,
-            expected: "an object",
-        });
+/// Version 4 is version 3 with a layout of charts in place of one chart's viewport and panes
+/// (ADR 0051).
+fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let layout = match root.get("layout") {
+        None | Some(Json::Null) => None,
+        Some(json) => {
+            let node = layout_node(json, root.path("layout"))?;
+            Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
+        }
     };
-    workspace.graph.history = history(json, path)?;
-    Ok(workspace)
+    Ok(Workspace {
+        graph: graph(root, connection_2, saved_history(root)?)?,
+        layout,
+    })
 }
 
-/// A workspace of version 1 or 2, which differ only in how they read a connection.
-///
-/// Version 2 adds the kind of each connection's edge (ADR 0042). A version 1 reader would
-/// ignore that member and load a feedback edge as a forward one, so the version went up.
-fn read(
+/// A workspace of version 1, 2 or 3, which has one chart's `viewport` and `panes`. They differ
+/// in how they read a connection and in the history: version 2 adds the kind of each
+/// connection's edge (ADR 0042), since a version 1 reader would ignore that member and load a
+/// feedback edge as a forward one, and version 3 adds the history (ADR 0045).
+fn old_chart(
     root: &Object<'_>,
     connection: fn(&Json, String) -> Result<Connection, ReadError>,
+    history: SavedHistory,
 ) -> Result<Workspace, ReadError> {
-    let graph = SavedGraph {
-        seed: root.field("seed", "an unsigned integer", as_u64)?,
-        nodes: root.items("nodes", node)?,
-        connections: root.items("connections", connection)?,
-        drawings: root.items("drawings", drawing)?,
-        history: SavedHistory::default(),
-    };
+    let graph = graph(root, connection, history)?;
     let viewport = match root.get("viewport") {
         None | Some(Json::Null) => None,
         Some(json) => Some(viewport(json, root.path("viewport"))?),
@@ -66,11 +67,42 @@ fn read(
         None | Some(Json::Null) => None,
         Some(_) => Some(PaneLayout::new(root.items("panes", pane)?).map_err(ReadError::Panes)?),
     };
-    Ok(Workspace {
-        graph,
-        viewport,
-        panes,
+    let layout = viewport.map(|viewport| {
+        ChartLayout::single(Chart {
+            viewport,
+            panes: panes.unwrap_or_default(),
+            link: None,
+            symbol: None,
+        })
+    });
+    Ok(Workspace { graph, layout })
+}
+
+/// The members of a workspace's graph, with `history`.
+fn graph(
+    root: &Object<'_>,
+    connection: fn(&Json, String) -> Result<Connection, ReadError>,
+    history: SavedHistory,
+) -> Result<SavedGraph, ReadError> {
+    Ok(SavedGraph {
+        seed: root.field("seed", "an unsigned integer", as_u64)?,
+        nodes: root.items("nodes", node)?,
+        connections: root.items("connections", connection)?,
+        drawings: root.items("drawings", drawing)?,
+        history,
     })
+}
+
+/// The `history` member, which versions 3 and later must have.
+fn saved_history(root: &Object<'_>) -> Result<SavedHistory, ReadError> {
+    let path = root.path("history");
+    let Some(json) = root.get("history") else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an object",
+        });
+    };
+    history(json, path)
 }
 
 fn node(json: &Json, path: String) -> Result<SavedNode, ReadError> {
@@ -232,6 +264,79 @@ fn y_range(json: &Json) -> Option<YRange> {
     }
 }
 
+/// What a node of the layout must be.
+const LAYOUT_NODE: &str = "a chart or a split";
+
+/// A node of the layout: an object with a `chart` member for a chart, or a `split` member for a
+/// split.
+fn layout_node(json: &Json, path: String) -> Result<LayoutNode, ReadError> {
+    let node = Object::new(json, path)?;
+    match (node.get("chart"), node.get("split")) {
+        (Some(_), _) => chart(&node),
+        (None, Some(_)) => split(&node),
+        (None, None) => Err(ReadError::Field {
+            path: node.path,
+            expected: LAYOUT_NODE,
+        }),
+    }
+}
+
+fn chart(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
+    let id = ChartId(node.field("chart", "an unsigned integer", as_u64)?);
+    let Some(viewport_json) = node.get("viewport") else {
+        return Err(ReadError::Field {
+            path: node.path("viewport"),
+            expected: "an object",
+        });
+    };
+    let viewport = viewport(viewport_json, node.path("viewport"))?;
+    let panes = PaneLayout::new(node.items("panes", pane)?).map_err(ReadError::Panes)?;
+    let link = node.optional("link", "an unsigned integer or null", as_u64)?;
+    let symbol = node.optional("symbol", "a string or null", as_string)?;
+    let chart = Chart {
+        viewport,
+        panes,
+        link: link.map(LinkGroup),
+        symbol,
+    };
+    Ok(LayoutNode::Chart { id, chart })
+}
+
+fn split(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
+    Ok(LayoutNode::Split(Split {
+        id: SplitId(node.field("split", "an unsigned integer", as_u64)?),
+        direction: node.field(
+            "direction",
+            r#""left-to-right" or "top-to-bottom""#,
+            direction,
+        )?,
+        children: node.items("children", split_child)?,
+    }))
+}
+
+fn split_child(json: &Json, path: String) -> Result<SplitChild, ReadError> {
+    let child = Object::new(json, path)?;
+    let share = child.field("share", "a number", as_f64)?;
+    let Some(node) = child.get("node") else {
+        return Err(ReadError::Field {
+            path: child.path("node"),
+            expected: LAYOUT_NODE,
+        });
+    };
+    Ok(SplitChild {
+        share,
+        node: layout_node(node, child.path("node"))?,
+    })
+}
+
+fn direction(json: &Json) -> Option<Direction> {
+    match as_str(json)? {
+        "left-to-right" => Some(Direction::LeftToRight),
+        "top-to-bottom" => Some(Direction::TopToBottom),
+        _ => None,
+    }
+}
+
 fn history(json: &Json, path: String) -> Result<SavedHistory, ReadError> {
     let history = Object::new(json, path)?;
     Ok(SavedHistory {
@@ -361,6 +466,19 @@ impl<'a> Object<'a> {
                 path: self.path(name),
                 expected,
             })
+    }
+
+    /// The member `name` converted by `convert`, or `None` if it is missing or `null`.
+    fn optional<T>(
+        &self,
+        name: &str,
+        expected: &'static str,
+        convert: impl FnOnce(&Json) -> Option<T>,
+    ) -> Result<Option<T>, ReadError> {
+        match self.get(name) {
+            None | Some(Json::Null) => Ok(None),
+            Some(_) => self.field(name, expected, convert).map(Some),
+        }
     }
 
     /// The array `name`, each item read by `read` with its path.

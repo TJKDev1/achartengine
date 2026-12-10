@@ -14,8 +14,9 @@ use achart_core::{
     SavedNode, Schema, Timestamp,
 };
 use achart_view::{
-    AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, Span, Viewport, ViewportError, YAxis,
-    YRange,
+    AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
+    LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild, SplitId,
+    Viewport, ViewportError, YAxis, YRange,
 };
 
 use crate::{FORMAT_VERSION, ReadError, SyntaxError, Workspace};
@@ -149,10 +150,32 @@ fn saved_chart() -> (Graph, Workspace) {
     });
     let mut viewport = Viewport::new(Timestamp(-10), Timestamp(1_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(-1.5, 2.0));
+    let mut charts = ChartLayout::single(Chart {
+        viewport,
+        panes: layout(),
+        link: Some(LinkGroup(1)),
+        symbol: Some(String::from("a \"b\"")),
+    });
+    let second = Chart {
+        viewport: Viewport::new(Timestamp(0), Timestamp(5)).unwrap(),
+        panes: PaneLayout::default(),
+        link: None,
+        symbol: None,
+    };
+    let below = charts
+        .split(
+            ChartId(0),
+            Direction::TopToBottom,
+            Place::After,
+            second.clone(),
+        )
+        .unwrap();
+    charts
+        .split(below, Direction::LeftToRight, Place::Before, second)
+        .unwrap();
     let workspace = Workspace {
         graph: graph.save(),
-        viewport: Some(viewport),
-        panes: Some(layout()),
+        layout: Some(charts),
     };
     (graph, workspace)
 }
@@ -361,8 +384,7 @@ fn version_3_still_opens() {
             drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
             history: fixture_history(),
         },
-        viewport: None,
-        panes: None,
+        layout: None,
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
@@ -605,15 +627,19 @@ fn version_1_still_opens() {
             }],
             history: SavedHistory::default(),
         },
-        viewport: Some(viewport),
-        panes: Some(layout()),
+        layout: Some(ChartLayout::single(Chart {
+            viewport,
+            panes: layout(),
+            link: None,
+            symbol: None,
+        })),
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r#"{
-  "version": 3,
+  "version": 4,
   "seed": 7,
   "nodes": [
     {
@@ -724,29 +750,69 @@ const WRITTEN: &str = r#"{
       ]
     ]
   },
-  "viewport": {
-    "start": 1,
-    "end": 2,
-    "y": "auto"
-  },
-  "panes": [
-    {
-      "id": 0,
-      "height": 1.0,
-      "axes": [
-        {
-          "id": 1,
-          "side": "right",
-          "y": {
-            "fixed": {
-              "start": "NaN",
-              "end": "-inf"
+  "layout": {
+    "split": 1,
+    "direction": "top-to-bottom",
+    "children": [
+      {
+        "share": 1.0,
+        "node": {
+          "chart": 0,
+          "viewport": {
+            "start": 1,
+            "end": 2,
+            "y": "auto"
+          },
+          "panes": [
+            {
+              "id": 0,
+              "height": 1.0,
+              "axes": [
+                {
+                  "id": 1,
+                  "side": "right",
+                  "y": {
+                    "fixed": {
+                      "start": "NaN",
+                      "end": "-inf"
+                    }
+                  }
+                }
+              ]
             }
-          }
+          ],
+          "link": 7,
+          "symbol": "a \"b\""
         }
-      ]
-    }
-  ],
+      },
+      {
+        "share": 0.5,
+        "node": {
+          "chart": 2,
+          "viewport": {
+            "start": 1,
+            "end": 2,
+            "y": "auto"
+          },
+          "panes": [
+            {
+              "id": 0,
+              "height": 1.0,
+              "axes": [
+                {
+                  "id": 1,
+                  "side": "right",
+                  "y": "auto"
+                }
+              ]
+            }
+          ],
+          "link": null,
+          "symbol": null
+        }
+      }
+    ]
+  },
   "drawings": []
 }
 "#;
@@ -803,6 +869,54 @@ fn written_history() -> SavedHistory {
     }
 }
 
+/// The layout [`writes_the_current_format`] writes: a split of two charts, one with a link
+/// group and a symbol to escape and one with neither.
+fn written_layout() -> ChartLayout {
+    let viewport = Viewport::new(Timestamp(1), Timestamp(2)).unwrap();
+    let first = Chart {
+        viewport,
+        panes: PaneLayout::new(vec![Pane {
+            id: PaneId(0),
+            height: 1.0,
+            axes: vec![YAxis {
+                id: AxisId(1),
+                side: AxisSide::Right,
+                y: YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY)),
+            }],
+        }])
+        .unwrap(),
+        link: Some(LinkGroup(7)),
+        symbol: Some(String::from("a \"b\"")),
+    };
+    let second = Chart {
+        viewport,
+        panes: PaneLayout::default(),
+        link: None,
+        symbol: None,
+    };
+    ChartLayout::new(LayoutNode::Split(Split {
+        id: SplitId(1),
+        direction: Direction::TopToBottom,
+        children: vec![
+            SplitChild {
+                share: 1.0,
+                node: LayoutNode::Chart {
+                    id: ChartId(0),
+                    chart: first,
+                },
+            },
+            SplitChild {
+                share: 0.5,
+                node: LayoutNode::Chart {
+                    id: ChartId(2),
+                    chart: second,
+                },
+            },
+        ],
+    }))
+    .unwrap()
+}
+
 #[test]
 fn writes_the_current_format() {
     let workspace = Workspace {
@@ -841,19 +955,7 @@ fn writes_the_current_format() {
             drawings: Vec::new(),
             history: written_history(),
         },
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
-        panes: Some(
-            PaneLayout::new(vec![Pane {
-                id: PaneId(0),
-                height: 1.0,
-                axes: vec![YAxis {
-                    id: AxisId(1),
-                    side: AxisSide::Right,
-                    y: YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY)),
-                }],
-            }])
-            .unwrap(),
-        ),
+        layout: Some(written_layout()),
     };
     assert_eq!(workspace.to_json(), WRITTEN);
 }
@@ -882,8 +984,7 @@ fn settings_keep_their_types_and_bits() {
             drawings: Vec::new(),
             history: SavedHistory::default(),
         },
-        viewport: None,
-        panes: None,
+        layout: None,
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(read, workspace, "the same bytes come back");
@@ -919,8 +1020,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 drawings: Vec::new(),
                 history: SavedHistory::default(),
             },
-            viewport: None,
-            panes: None,
+            layout: None,
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
@@ -929,11 +1029,18 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
 }
 
 /// A workspace of the current version that the error cases below change one part of.
-const BASE: &str = r#"{"version": 3, "seed": 0,
+const BASE: &str = r#"{"version": 4, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
-    "viewport": {"start": 0, "end": 1, "y": "auto"},
-    "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 0, "side": "left", "y": "auto"}]}],
+    "layout": {"split": 1, "direction": "left-to-right", "children": [
+        {"share": 1.0, "node": {"chart": 0,
+            "viewport": {"start": 0, "end": 1, "y": "auto"},
+            "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 0, "side": "left", "y": "auto"}]}],
+            "link": 3, "symbol": "s"}},
+        {"share": 2.0, "node": {"chart": 2,
+            "viewport": {"start": 5, "end": 9, "y": "auto"},
+            "panes": [{"id": 0, "height": 2.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+            "link": null, "symbol": null}}]},
     "drawings": [{"tool": "t", "state": ""}],
     "history": {"undo": [], "redo": []}}"#;
 
@@ -957,8 +1064,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 3"#,
-        by: r#""version": "3""#,
+        part: r#""version": 4"#,
+        by: r#""version": "4""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -1019,7 +1126,7 @@ const BAD_VALUES: &[BadValue] = &[
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": -1e999"#,
-        path: "panes[0].height",
+        path: "layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
@@ -1103,110 +1210,176 @@ const BAD_VALUES: &[BadValue] = &[
     BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"}"#,
         by: r#""viewport": []"#,
-        path: "viewport",
+        path: "layout.children[0].node.viewport",
         expected: "an object",
     },
     BadValue {
         part: r#""start": 0,"#,
         by: r#""start": 0.5,"#,
-        path: "viewport.start",
+        path: "layout.children[0].node.viewport.start",
         expected: "an integer of nanoseconds",
     },
     BadValue {
         part: r#""end": 1,"#,
         by: r#""end": "1","#,
-        path: "viewport.end",
+        path: "layout.children[0].node.viewport.end",
         expected: "an integer of nanoseconds",
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": "fixed""#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"start": 1.0}}"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"end": 1.0}}"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": [1.0, 2.0]}"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"start": 0.0, "end": 1.0}, "x": 1}"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"range": {"start": 0.0, "end": 1.0}}"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": null"#,
-        path: "viewport.y",
+        path: "layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""panes": [{"id": 0,"#,
         by: r#""panes": [{"id": "0","#,
-        path: "panes[0].id",
+        path: "layout.children[0].node.panes[0].id",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": "tall""#,
-        path: "panes[0].height",
+        path: "layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": true"#,
-        path: "panes[0].height",
+        path: "layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
         part: r#""axes": [{"id": 0, "side": "left", "y": "auto"}]"#,
         by: r#""axes": {}"#,
-        path: "panes[0].axes",
+        path: "layout.children[0].node.panes[0].axes",
         expected: "an array",
     },
     BadValue {
         part: r#""axes": [{"id": 0,"#,
         by: r#""axes": [{"id": -1,"#,
-        path: "panes[0].axes[0].id",
+        path: "layout.children[0].node.panes[0].axes[0].id",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""side": "left""#,
         by: r#""side": "top""#,
-        path: "panes[0].axes[0].side",
+        path: "layout.children[0].node.panes[0].axes[0].side",
         expected: "\"left\", \"right\" or \"hidden\"",
     },
     BadValue {
         part: r#""side": "left""#,
         by: r#""side": 0"#,
-        path: "panes[0].axes[0].side",
+        path: "layout.children[0].node.panes[0].axes[0].side",
         expected: "\"left\", \"right\" or \"hidden\"",
     },
     BadValue {
         part: r#""side": "left", "y": "auto""#,
         by: r#""side": "left", "y": 1"#,
-        path: "panes[0].axes[0].y",
+        path: "layout.children[0].node.panes[0].axes[0].y",
         expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""viewport": {"start": 0, "end": 1, "y": "auto"},"#,
+        by: "",
+        path: "layout.children[0].node.viewport",
+        expected: "an object",
+    },
+    BadValue {
+        part: r#""split": 1"#,
+        by: r#""split": "1""#,
+        path: "layout.split",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""layout": {"split": 1, "#,
+        by: r#""layout": {"#,
+        path: "layout",
+        expected: "a chart or a split",
+    },
+    BadValue {
+        part: r#""direction": "left-to-right""#,
+        by: r#""direction": "across""#,
+        path: "layout.direction",
+        expected: r#""left-to-right" or "top-to-bottom""#,
+    },
+    BadValue {
+        part: r#""children": ["#,
+        by: r#""children": 1, "old": ["#,
+        path: "layout.children",
+        expected: "an array",
+    },
+    BadValue {
+        part: r#""share": 1.0"#,
+        by: r#""share": "wide""#,
+        path: "layout.children[0].share",
+        expected: "a number",
+    },
+    BadValue {
+        part: r#"{"share": 1.0, "node": "#,
+        by: r#"{"share": 1.0, "nodes": "#,
+        path: "layout.children[0].node",
+        expected: "a chart or a split",
+    },
+    BadValue {
+        part: r#""node": {"chart": 0,"#,
+        by: r#""node": {"graph": 0,"#,
+        path: "layout.children[0].node",
+        expected: "a chart or a split",
+    },
+    BadValue {
+        part: r#""node": {"chart": 0,"#,
+        by: r#""node": {"chart": -1,"#,
+        path: "layout.children[0].node.chart",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""link": 3"#,
+        by: r#""link": "red""#,
+        path: "layout.children[0].node.link",
+        expected: "an unsigned integer or null",
+    },
+    BadValue {
+        part: r#""symbol": "s""#,
+        by: r#""symbol": 5"#,
+        path: "layout.children[0].node.symbol",
+        expected: "a string or null",
     },
     BadValue {
         part: r#""tool": "t""#,
@@ -1283,8 +1456,20 @@ fn unknown_versions_are_refused() {
 #[test]
 fn a_chart_is_optional() {
     let text = r#"{"version": 1, "seed": 0, "nodes": [], "connections": [], "drawings": []}"#;
-    let workspace = Workspace::from_json(text).unwrap();
-    assert_eq!((workspace.viewport, workspace.panes), (None, None));
+    assert_eq!(
+        Workspace::from_json(text).unwrap().layout,
+        None,
+        "version 1"
+    );
+    let text = with(
+        r#""layout": {"split": 1,"#,
+        r#""layout": null, "old": {"split": 1,"#,
+    );
+    assert_eq!(
+        Workspace::from_json(&text).unwrap().layout,
+        None,
+        "version 4"
+    );
 }
 
 #[test]
@@ -1332,7 +1517,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 3",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 4",
         ),
         (
             ReadError::Field {
@@ -1348,6 +1533,10 @@ fn read_errors_say_what_is_wrong() {
         (
             ReadError::Panes(LayoutError::NoPanes),
             "panes: a chart needs at least one pane",
+        ),
+        (
+            ReadError::Layout(ChartLayoutError::LastChart),
+            "layout: a window needs at least one chart",
         ),
     ];
     for (error, message) in cases {
@@ -1372,4 +1561,198 @@ fn version_2_reads_each_kind_of_edge() {
         ],
         "named forward, named feedback, and forward by default"
     );
+}
+
+#[test]
+fn the_layout_keeps_its_rules() {
+    let cases = [
+        (
+            with(r#""share": 2.0"#, r#""share": 0.0"#),
+            ChartLayoutError::InvalidShare,
+            "a share of zero",
+        ),
+        (
+            with(r#""node": {"chart": 2,"#, r#""node": {"chart": 0,"#),
+            ChartLayoutError::DuplicateChart(ChartId(0)),
+            "a chart id twice",
+        ),
+    ];
+    for (text, expected, case) in cases {
+        assert_eq!(
+            Workspace::from_json(&text),
+            Err(ReadError::Layout(expected)),
+            "{case}"
+        );
+    }
+    let lonely = r#"{"version": 4, "seed": 0, "nodes": [], "connections": [], "drawings": [],
+        "history": {"undo": [], "redo": []},
+        "layout": {"split": 4, "direction": "top-to-bottom", "children": [{"share": 1.0,
+            "node": {"chart": 0, "viewport": {"start": 0, "end": 1, "y": "auto"},
+            "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "left", "y": "auto"}]}],
+            "link": null, "symbol": null}}]}}"#;
+    assert_eq!(
+        Workspace::from_json(lonely),
+        Err(ReadError::Layout(ChartLayoutError::LonelySplit(SplitId(4)))),
+        "a split of one chart"
+    );
+    assert_eq!(
+        Workspace::from_json(&with(r#""end": 9"#, r#""end": 5"#)),
+        Err(ReadError::Viewport(ViewportError::EmptyRange)),
+        "the second chart's viewport"
+    );
+    assert_eq!(
+        Workspace::from_json(&with(r#""height": 2.0"#, r#""height": 0.0"#)),
+        Err(ReadError::Panes(LayoutError::InvalidHeight)),
+        "the second chart's panes"
+    );
+}
+
+#[test]
+fn the_base_layout_reads_as_written() {
+    let read = Workspace::from_json(BASE).unwrap().layout.unwrap();
+    let charts: Vec<(u64, Option<LinkGroup>, Option<&str>, i64)> = read
+        .charts()
+        .iter()
+        .map(|(id, chart)| {
+            (
+                id.0,
+                chart.link,
+                chart.symbol.as_deref(),
+                chart.viewport.end().0,
+            )
+        })
+        .collect();
+    assert_eq!(
+        charts,
+        [(0, Some(LinkGroup(3)), Some("s"), 1), (2, None, None, 9)]
+    );
+    let LayoutNode::Split(root) = read.root() else {
+        panic!("the root is a chart");
+    };
+    assert_eq!(root.id, SplitId(1));
+    assert_eq!(root.direction, Direction::LeftToRight);
+    let shares: Vec<f64> = root.children.iter().map(|child| child.share).collect();
+    assert_eq!(shares, [1.0, 2.0]);
+    let pane = read
+        .chart(ChartId(2))
+        .unwrap()
+        .panes
+        .panes()
+        .first()
+        .unwrap();
+    let axis = pane.axes.first().unwrap();
+    assert_eq!(
+        (pane.height, axis.id, axis.side),
+        (2.0, AxisId(1), AxisSide::Right)
+    );
+}
+
+#[test]
+fn version_3_opens_as_one_chart() {
+    let base = r#"{"version": 3, "seed": 0, "nodes": [], "connections": [], "drawings": [],
+        "history": {"undo": [], "redo": []}, "#;
+    let viewport = Viewport::new(Timestamp(0), Timestamp(1)).unwrap();
+    let one = |panes| {
+        Some(ChartLayout::single(Chart {
+            viewport,
+            panes,
+            link: None,
+            symbol: None,
+        }))
+    };
+    let panes = r#"[{"id": 3, "height": 1.0, "axes": [{"id": 4, "side": "left", "y": "auto"}]}]"#;
+    let viewport_json = r#"{"start": 0, "end": 1, "y": "auto"}"#;
+    let saved_panes = PaneLayout::new(vec![Pane {
+        id: PaneId(3),
+        height: 1.0,
+        axes: vec![YAxis {
+            id: AxisId(4),
+            side: AxisSide::Left,
+            y: YRange::Auto,
+        }],
+    }])
+    .unwrap();
+    let cases = [
+        (
+            viewport_json,
+            panes,
+            one(saved_panes),
+            "a viewport and panes",
+        ),
+        (
+            viewport_json,
+            "null",
+            one(PaneLayout::default()),
+            "the default panes",
+        ),
+        ("null", panes, None, "no viewport, no chart"),
+    ];
+    for (viewport, panes, expected, case) in cases {
+        let text = format!(r#"{base}"viewport": {viewport}, "panes": {panes}}}"#);
+        assert_eq!(
+            Workspace::from_json(&text).unwrap().layout,
+            expected,
+            "{case}"
+        );
+    }
+    let text = format!(r#"{base}"viewport": {{"start": 0, "end": "1", "y": "auto"}}}}"#);
+    assert_eq!(
+        Workspace::from_json(&text),
+        Err(ReadError::Field {
+            path: String::from("viewport.end"),
+            expected: "an integer of nanoseconds",
+        }),
+        "a version 3 viewport has its own path"
+    );
+}
+
+#[test]
+fn version_4_still_opens() {
+    // This file is frozen: a later format version must still read it to the same workspace.
+    let text = include_str!("../fixtures/version-4.json");
+    let read = Workspace::from_json(text).unwrap();
+    let viewport = |start, end| Viewport::new(Timestamp(start), Timestamp(end)).unwrap();
+    let chart = |id, viewport, link: Option<u64>, symbol: Option<&str>| LayoutNode::Chart {
+        id: ChartId(id),
+        chart: Chart {
+            viewport,
+            panes: PaneLayout::default(),
+            link: link.map(LinkGroup),
+            symbol: symbol.map(String::from),
+        },
+    };
+    let mut fixed = viewport(0, 3_600_000_000_000);
+    fixed.y = YRange::Fixed(Span::new(10.0, 20.0));
+    let right = LayoutNode::Split(Split {
+        id: SplitId(3),
+        direction: Direction::TopToBottom,
+        children: vec![
+            SplitChild {
+                share: 1.0,
+                node: chart(2, viewport(0, 86_400_000_000_000), Some(1), Some("BTC-USD")),
+            },
+            SplitChild {
+                share: 1.5,
+                node: chart(4, fixed, None, None),
+            },
+        ],
+    });
+    let expected = ChartLayout::new(LayoutNode::Split(Split {
+        id: SplitId(1),
+        direction: Direction::LeftToRight,
+        children: vec![
+            SplitChild {
+                share: 2.0,
+                node: chart(0, viewport(0, 3_600_000_000_000), Some(1), Some("BTC-USD")),
+            },
+            SplitChild {
+                share: 1.0,
+                node: right,
+            },
+        ],
+    }))
+    .unwrap();
+    assert_eq!(read.layout, Some(expected));
+    assert_eq!(read.graph.seed, 4);
+    assert_eq!(read.graph.nodes.len(), 1);
 }
