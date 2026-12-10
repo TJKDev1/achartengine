@@ -22,12 +22,12 @@ pub enum ChordKey {
     /// A key with a name, such as Escape or an arrow.
     Named(NamedKey),
     /// A key that types a character, as the keyboard layout types it without Shift: `k`,
-    /// never `K`.
+    /// never `K`, and never a space or a control character, which [`NamedKey`] covers.
     Character(String),
 }
 
 const EXPECTED_MODIFIERS: &str = "a chord's modifiers: an integer from 0 to 15";
-const EXPECTED_KEY: &str = "a key: [0, named key] or [1, one character, not A to Z]";
+const EXPECTED_KEY: &str = "a key: [0, named key] or [1, a character, not A to Z or blank]";
 
 impl Chord {
     /// Reads a chord, `[modifiers, key]`.
@@ -141,21 +141,28 @@ fn named_key_from_tag(tag: u64) -> Option<NamedKey> {
         .find(|&key| named_key_tag(key) == tag)
 }
 
-/// Whether `character` is one character and not an upper-case ASCII letter, which a chord
-/// writes as the lower-case letter with Shift.
+/// Whether `character` is one character that a chord may name: not an upper-case ASCII letter,
+/// which a chord writes as the lower-case letter with Shift, and not a space or a control
+/// character, which have no character to type or are named keys, such as Space and Enter.
 pub(super) const fn valid_character(character: &str) -> bool {
-    let [first, ..] = character.as_bytes() else {
-        return false;
+    let (first, second) = match character.as_bytes() {
+        [first] => (*first, None),
+        [first, second, ..] => (*first, Some(*second)),
+        [] => return false,
     };
     // The length of a UTF-8 character from its first byte. `character` is a str, so the
     // bytes after the first are a valid continuation.
-    let len = match *first {
+    let len = match first {
         0x00..=0x7f => 1,
         0x80..=0xdf => 2,
         0xe0..=0xef => 3,
         0xf0..=0xff => 4,
     };
-    character.len() == len && !first.is_ascii_uppercase()
+    // U+0000 to U+0020 and U+007F in one byte, and U+0080 to U+00A0 as 0xc2 then 0x80 to 0xa0:
+    // the controls, the space and the no-break space.
+    let blank = matches!(first, 0x00..=0x20 | 0x7f)
+        || (first == 0xc2 && matches!(second, Some(0x80..=0xa0)));
+    character.len() == len && !first.is_ascii_uppercase() && !blank
 }
 
 #[cfg(test)]
@@ -201,6 +208,15 @@ mod tests {
             ("K", false),
             ("kk", false),
             ("é1", false),
+            (" ", false),
+            ("\n", false),
+            ("\t", false),
+            ("\u{7f}", false),
+            ("\u{85}", false),
+            ("\u{a0}", false),
+            ("\u{a1}", true),
+            ("!", true),
+            ("~", true),
         ] {
             assert_eq!(valid_character(character), valid, "{character:?}");
         }

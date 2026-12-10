@@ -140,8 +140,9 @@ impl StaticCommands {
                 && !valid_character(character)
             {
                 return Err(
-                    "a keybinding's character must be one character, and a letter \
-                            lower-case: Shift is a modifier",
+                    "a keybinding's character must be one character, a letter lower-case \
+                     and no space or control character: Shift is a modifier, and Space a \
+                     named key",
                 );
             }
             if binds(rest, keybinding.chord) {

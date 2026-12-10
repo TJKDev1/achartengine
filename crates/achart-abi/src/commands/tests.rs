@@ -163,7 +163,7 @@ fn a_command_is_found_by_id() {
 }
 
 /// Commands that break a rule, each with the message the check gives.
-const BROKEN: [(StaticCommands, &str); 9] = [
+const BROKEN: [(StaticCommands, &str); 10] = [
     (
         StaticCommands {
             commands: &[command("Mark", "Mark")],
@@ -202,8 +202,8 @@ const BROKEN: [(StaticCommands, &str); 9] = [
             keybindings: &[bind(CONTROL, StaticKey::Character("M"), "mark")],
             menu: &[],
         },
-        "a keybinding's character must be one character, and a letter lower-case: Shift is a \
-         modifier",
+        "a keybinding's character must be one character, a letter lower-case and no space or \
+         control character: Shift is a modifier, and Space a named key",
     ),
     (
         StaticCommands {
@@ -211,8 +211,17 @@ const BROKEN: [(StaticCommands, &str); 9] = [
             keybindings: &[bind(CONTROL, StaticKey::Character("mm"), "mark")],
             menu: &[],
         },
-        "a keybinding's character must be one character, and a letter lower-case: Shift is a \
-         modifier",
+        "a keybinding's character must be one character, a letter lower-case and no space or \
+         control character: Shift is a modifier, and Space a named key",
+    ),
+    (
+        StaticCommands {
+            commands: &[command("mark", "Mark")],
+            keybindings: &[bind(CONTROL, StaticKey::Character(" "), "mark")],
+            menu: &[],
+        },
+        "a keybinding's character must be one character, a letter lower-case and no space or \
+         control character: Shift is a modifier, and Space a named key",
     ),
     (
         StaticCommands {
@@ -317,11 +326,12 @@ fn decode_says_where_the_commands_break_the_rules() {
             "{expected}"
         );
     }
-    let key = "a key: [0, named key] or [1, one character, not A to Z]";
+    let key = "a key: [0, named key] or [1, a character, not A to Z or blank]";
     for bytes in [
         &[0x93, 0x90, 0x91, 0x92, 0x92, 0, 0x92, 0, 18][..],
         &[0x93, 0x90, 0x91, 0x92, 0x92, 0, 0x92, 2, 0],
         &[0x93, 0x90, 0x91, 0x92, 0x92, 0, 0x92, 1, 0xa1, b'K'],
+        &[0x93, 0x90, 0x91, 0x92, 0x92, 0, 0x92, 1, 0xa1, b' '],
     ] {
         assert_eq!(
             Commands::decode(bytes),

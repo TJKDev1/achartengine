@@ -141,7 +141,8 @@ impl Commands {
     ///   [`MAX_TITLE_BYTES`] bytes.
     /// - Each keybinding and menu entry names a command in the list.
     /// - A chord appears once, and a character key is one character, not an upper-case ASCII
-    ///   letter: Shift is a modifier.
+    ///   letter, since Shift is a modifier, nor a space or control character, which are named
+    ///   keys or type nothing.
     /// - A context and a command appear together once.
     ///
     /// # Errors
