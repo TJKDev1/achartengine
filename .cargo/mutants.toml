@@ -7,7 +7,7 @@ cap_lints = true
 exclude_re = [
   # Sources have no inputs, so replacing `inputs` with `vec![]` returns the same empty list and
   # no test can tell. Add a source here only when its `inputs` is `Vec::new()`.
-  "<impl Node for (Counter|CsvBars|Fetcher|Listener|Logger|RandomWalk|Script)>::inputs",
+  "<impl Node for (Bars|Counter|CsvBars|Fetcher|Listener|Logger|RandomWalk|Script)>::inputs",
   # Sinks have no outputs, so replacing `outputs` with `vec![]` is the same. Add a sink here only
   # when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink)>::outputs",

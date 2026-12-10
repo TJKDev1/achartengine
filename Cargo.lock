@@ -19,6 +19,22 @@ name = "achart-draw"
 version = "0.0.0"
 
 [[package]]
+name = "achart-example-run"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-host",
+ "achart-host-wasmtime",
+]
+
+[[package]]
+name = "achart-example-sma"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-frontend-wgpu"
 version = "0.0.0"
 dependencies = [

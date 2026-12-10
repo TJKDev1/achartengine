@@ -50,6 +50,10 @@ declare -A allowed=(
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
+  # The code of the "your first plugin" guide (docs/guide/first-plugin.md): a plugin built with
+  # the SDK, and a program that runs it in a graph with the wasmtime host, as an app would.
+  [achart-example-sma]="achart-sdk"
+  [achart-example-run]="achart-core achart-host achart-host-wasmtime"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
@@ -79,6 +83,7 @@ declare -A forbidden=(
   [achart-test-plugin-listener]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"
+  [achart-example-sma]="$engine_forbidden"
   # The frontend draws with wgpu and may manage windows (DESIGN §4.5), so only the plugin
   # runtimes and tokio stay out.
   [achart-frontend-wgpu]="wasmtime* wasmi* extism* pyo3* tokio*"
