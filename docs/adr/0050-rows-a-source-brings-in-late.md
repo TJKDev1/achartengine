@@ -65,10 +65,11 @@ the output keeps no live rows, appends go on as revises, and the nodes behind it
 appends on as revises. Only the first new row is read, since the key keeps the rest after it. An
 update of the last row counts too, since a source that reconnects can send the final values of
 a bar that closed long ago, and a strategy that acts on it would order on stale prices. A reset
-carries history anyway. Once one change the source returns in an update brings a late row,
-every change it returns in that update carries history, on every port: a backfill on one port
-can come with rows of the same gap on another that are dated inside the window. ADR 0047's rule
-still holds beside this one.
+carries history anyway. ADR 0047's rule still holds beside this one.
+
+**Every port.** Once one change the source returns in an update brings a late row, every change
+it returns in that update carries history, on every port. A backfill on one port can come with
+rows of the same gap on another that are dated inside the window.
 
 **Determinism.** The rule compares the rows with the step's time, which the journal records, and
 the window, which the node gives from its settings. A replay rebuilds the node from its
@@ -98,16 +99,16 @@ when they open until #224 adds the window to the ABI. The window is the plugin's
 late its rows can be: a window of `u64::MAX` turns the rule off, so #224 has to decide whether
 the host caps a plugin's window or asks the user.
 
-These still get past the rule, and are trusted as before:
+Three cases still get past the rule and are trusted as before. The first is a node with inputs
+that fetches rows over a host call and appends them, such as a plugin driven by a timer source
+that loads the bars since its last one, or a source split into a stub with no inputs and a
+fetcher behind it. It is held to its inputs' history (ADR 0044), not to the time its rows
+arrive, because holding every node to a window would mute a broker's fills, which arrive dated
+at the exchange's time, unless every broker declared one too.
 
-- A node with inputs that fetches rows over a host call and appends them, such as a plugin
-  driven by a timer source that loads the bars since its last one, or a source split into a
-  stub with no inputs and a fetcher behind it. It is held to its inputs' history (ADR 0044),
-  not to the time its rows arrive. Holding every node to a window would mute a broker's fills,
-  which arrive dated at the exchange's time, unless every broker declared one too.
-- A source whose rows are keyed by something other than a time, or have no key: there is
-  nothing to compare with the step's time. No source does that today, as ADR 0047 says.
-- A source that declares a window wider than its rows need.
+The second is a source whose rows are keyed by something other than a time, or have no key,
+since there is nothing to compare with the step's time. No source does that today, as ADR 0047
+says. The third is a source that declares a window wider than its rows need.
 
 `graph/feedback_live_tests.rs` runs a source that drops its connection and appends the bars it
 missed into a strategy and a gated broker, shows that the default window holds back bars dated

@@ -83,12 +83,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** a strategy behind a source that starts over and then appends the bars it fetched no
   longer orders on them at an armed live broker. The graph treats a source's append dated at or
   before the step it started on as history (#215, ADR 0047).
-- **core:** a strategy behind a source that reconnects and appends the bars it missed, without
-  starting over, no longer orders on them at an armed live broker. A source's change whose first
-  new row is dated more than its live window before the step's time carries history. Sources
-  declare the window with the new `Node::live_window`, which defaults to 0, so a source whose
-  rows are dated before the step has them held back until it declares one (#220, ADR 0050).
-  Plugin sources can't declare one yet (#224).
+- **core:** a strategy no longer orders at an armed live broker on the bars its source appends
+  after reconnecting without starting over. A source declares how late its live rows can be
+  with the new `Node::live_window` (default 0), and rows dated more than that before the step
+  carry history, so a source whose rows are dated before its step is held back until it
+  declares a window (#220, ADR 0050). Plugin sources can't declare one yet (#224).
 - **core:** `Graph::connect_feedback` refuses an output not keyed by time with
   `ConnectError::NotKeyedByTime`, since nothing could date the history it sends round the loop
   (#216, ADR 0047). `ConnectError` has a new variant.

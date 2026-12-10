@@ -122,8 +122,8 @@ impl Ports {
 }
 
 /// The ports a node declared when it was added: what it reads, what it produces, whether it is
-/// journaled, and its live window. The history keeps it for each node an undo builds again, and the rebuilt
-/// node has to declare the same, or the connections the undo makes might not fit it.
+/// journaled, and its live window. The history keeps it for each node an undo builds again, and
+/// the rebuilt node has to declare the same, or the connections the undo makes might not fit it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signature {
     inputs: Vec<Schema>,

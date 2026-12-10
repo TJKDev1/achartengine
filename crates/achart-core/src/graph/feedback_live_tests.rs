@@ -101,10 +101,13 @@ const BAR: i64 = 10;
 /// How long before the step a [`Reconnecting`] source's feed delivers a bar.
 const FEED_DELAY: i64 = 2;
 
+/// The most bars a [`Reconnecting`] source appends in one step.
+const MOST_BARS_A_STEP: i64 = 100;
+
 /// A live feed that drops its connection and, when it is back, appends every bar it missed
-/// without starting over (#220). Each step it appends the bars from the one after its last up to
-/// [`FEED_DELAY`] before the step, [`BAR`] apart: one bar in a step [`BAR`] after the last, and
-/// the bars it missed after a longer gap. It is journaled, as a source reading the outside world
+/// without starting over (#220). Each step it appends every bar after its last dated up to
+/// [`FEED_DELAY`] before the step: one bar when steps are [`BAR`] apart, several after a longer
+/// gap. It is journaled, as a source reading the outside world
 /// is, so a replay feeds back what it sent.
 #[derive(Debug)]
 struct Reconnecting {
@@ -131,7 +134,8 @@ impl Node for Reconnecting {
             self.last = newest;
             return Ok(vec![vec![Change::Reset(bar(newest, 1.0))]]);
         }
-        let times: Vec<Timestamp> = (1..=100)
+        // No test misses anywhere near this many bars; the cap keeps the loop finite.
+        let times: Vec<Timestamp> = (1..=MOST_BARS_A_STEP)
             .map(|bars| self.last + bars * BAR)
             .take_while(|&time| time <= newest)
             .map(Timestamp)

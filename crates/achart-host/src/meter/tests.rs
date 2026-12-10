@@ -28,11 +28,12 @@ fn schema() -> Schema {
     }
 }
 
-/// A source that outputs one row at the step's time, and can say it's journaled. Its live
-/// window is 7 when it is journaled and 0 otherwise.
+/// A source that outputs one row at the step's time, and can say it's journaled and how late
+/// its rows can be.
 #[derive(Debug)]
 struct Clockwork {
     journaled: bool,
+    window: u64,
 }
 
 impl Node for Clockwork {
@@ -67,7 +68,7 @@ impl Node for Clockwork {
     }
 
     fn live_window(&self) -> u64 {
-        if self.journaled { 7 } else { 0 }
+        self.window
     }
 }
 
@@ -81,7 +82,13 @@ fn describe() -> NodeDescription {
 /// A graph holding a metered [`Clockwork`], woken and stepped at `times`, and the node's id.
 fn run_metered(meter: &Meter, times: &[i64]) -> (Graph, NodeId) {
     let mut graph = Graph::new();
-    let node = Metered::new(Box::new(Clockwork { journaled: false }), meter.clone());
+    let node = Metered::new(
+        Box::new(Clockwork {
+            journaled: false,
+            window: 0,
+        }),
+        meter.clone(),
+    );
     let id = graph.add_node(Box::new(node), describe());
     for &time in times {
         graph.wake(id);
@@ -146,12 +153,11 @@ fn the_clock_changes_no_output() {
 
 #[test]
 fn metered_shows_the_graph_the_node_it_wraps() {
-    for journaled in [false, true] {
-        let node = Metered::new(Box::new(Clockwork { journaled }), Meter::new());
+    for (journaled, window) in [(false, 0), (true, 7)] {
+        let node = Metered::new(Box::new(Clockwork { journaled, window }), Meter::new());
         assert_eq!(node.inputs(), [], "inputs");
         assert_eq!(node.outputs(), [schema()], "outputs");
         assert_eq!(node.journaled(), journaled, "journaled");
-        let window = if journaled { 7 } else { 0 };
         assert_eq!(node.live_window(), window, "live window");
     }
 }

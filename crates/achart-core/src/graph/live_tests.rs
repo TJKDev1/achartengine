@@ -771,11 +771,21 @@ fn a_change_bringing_rows_older_than_a_sources_window_is_stale() {
     }
 }
 
+/// What a [`Tick`] sends after a source that resets to bars at 1 to 3 in a step at 3 and sends
+/// `change` in a step at `now`, with the default window of 0.
+fn tick_after(change: Change, now: i64) -> Vec<Change> {
+    let batches = [vec![Change::Reset(bars_at_times(&[1, 2, 3]))], vec![change]];
+    let chain: Vec<Box<dyn Node>> = vec![script(batches), Box::<Tick>::default()];
+    run_chain_at(chain, &[3, now])
+        .get(1)
+        .cloned()
+        .unwrap_or_default()
+}
+
 #[test]
-fn a_source_change_older_than_its_window_holds_back_the_appends_after_it() {
-    // The source starts at 3 with bars at 1 to 3, then sends one change a step at 20, 30 and
-    // 40, so every row it sends after the reset is older than its window of 0.
-    let late: [(Change, &str); 3] = [
+fn a_late_change_from_a_source_holds_back_the_tick_behind_it() {
+    // Each change comes in a step at 20, and every row it brings is dated before then.
+    let late: [(Change, &str); 4] = [
         (
             Change::UpdateLast(bar(3, 2.0)),
             "an update of a bar that closed long ago",
@@ -788,29 +798,22 @@ fn a_source_change_older_than_its_window_holds_back_the_appends_after_it() {
             "a revise adding a late bar at the end",
         ),
         (Change::Append(bar(5, 1.0)), "an append of a late bar"),
+        (
+            Change::Append(bar(19, 1.0)),
+            "an append dated 1 before its step, with the default window",
+        ),
     ];
     for (change, case) in late {
-        let batches = [vec![Change::Reset(bars_at_times(&[1, 2, 3]))], vec![change]];
-        let chain: Vec<Box<dyn Node>> = vec![script(batches), Box::<Tick>::default()];
-        let seen = run_chain_at(chain, &[3, 20]);
+        let sent = tick_after(change, 20);
         assert!(
-            matches!(
-                seen.get(1).map(Vec::as_slice),
-                Some([Change::Revise { .. }])
-            ),
-            "{case}: the tick's append went on as {seen:?}"
+            matches!(sent.as_slice(), [Change::Revise { .. }]),
+            "{case}: the tick's append went on as {sent:?}"
         );
     }
-    // The same append dated at its step stays live.
-    let batches = [
-        vec![Change::Reset(bars_at_times(&[1, 2, 3]))],
-        vec![Change::Append(bar(20, 1.0))],
-    ];
-    let chain: Vec<Box<dyn Node>> = vec![script(batches), Box::<Tick>::default()];
-    let seen = run_chain_at(chain, &[3, 20]);
+    let sent = tick_after(Change::Append(bar(20, 1.0)), 20);
     assert!(
-        matches!(seen.get(1).map(Vec::as_slice), Some([Change::Append(_)])),
-        "an append dated at its step: {seen:?}"
+        matches!(sent.as_slice(), [Change::Append(_)]),
+        "an append dated at its step stays live: {sent:?}"
     );
 }
 

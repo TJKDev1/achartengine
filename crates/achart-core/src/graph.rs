@@ -136,26 +136,22 @@ pub trait Node: fmt::Debug {
     }
 
     /// How long before the step's time, in nanoseconds, a row this node brings in can be dated
-    /// and still count as live. Read once, like [`inputs`](Self::inputs). Only a node with no
-    /// inputs, a source, is held to it (ADR 0050).
+    /// and still count as live. Read once, like [`inputs`](Self::inputs). Only a source, a node
+    /// with no inputs, is held to it (ADR 0050).
     ///
-    /// The graph compares the first new row of each append, update of the last row and revise
-    /// a source returns with [`Context::now`], the time the host gave the step. A row dated
-    /// more than the window before it arrived late, such as a bar a source fetches after a
-    /// reconnect. The change then carries history, and so does every other change the source
-    /// returns in that update, on any port, so no strategy behind it can send an order on those
-    /// rows to a live broker.
+    /// A source's append, update of the last row or revise whose first new row is dated more
+    /// than the window before [`Context::now`] arrived late, as the bars a source fetches after
+    /// a reconnect do. It carries history, and so does every other change the source returns in
+    /// that update, on any port.
     ///
-    /// The window must cover how old a live row can be when the step that brings it runs: for
-    /// bars dated when they open, the bar's length, plus how late the feed delivers and how long
-    /// the host waits between steps. A source of 1-minute bars over a feed a second behind,
-    /// stepped every 100 ms, needs at least 61.1 seconds. The default is 0, for a source that
-    /// dates each row at the step's time as `RandomWalk` does: anything older carries history.
-    /// Rows keyed by something other than a time have nothing to compare with.
+    /// Set it to how long a row stays open plus the feed's delay plus the wait between steps.
+    /// One-minute bars dated when they open, over a feed a second behind, stepped every 100 ms,
+    /// need at least 61.1 seconds. The default of 0 suits a source that dates each row at the
+    /// step's time, as `RandomWalk` does. Rows keyed by something other than a time are never
+    /// held back.
     ///
-    /// The graph trusts the window: one wider than the source's rows need lets rows that late
-    /// pass, and `u64::MAX` turns the check off. The host must step with its clock's time in a
-    /// live session, since the window is measured from it.
+    /// The graph trusts the value: `u64::MAX` turns the check off. The host must step with its
+    /// clock's time in a live session, since the window is measured from it.
     fn live_window(&self) -> u64 {
         0
     }
@@ -1360,11 +1356,11 @@ impl Graph {
     }
 
     /// Applies what node `id` returned in the step at `now` to its outputs, and queues it for
-    /// their consumers. [`check_answer`](Self::check_answer) has checked it.
+    /// their consumers. Call [`check_answer`](Self::check_answer) first.
     ///
     /// `from_history` says whether a change on the inputs carries history (see
-    /// [`publish_change`](Self::publish_change)). Each append the node
-    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
+    /// [`publish_change`](Self::publish_change)). If one does, each append the node returns goes
+    /// on as a revise at the end of the output (see [`Node::update`]).
     fn publish(
         &mut self,
         id: NodeId,
@@ -1373,17 +1369,15 @@ impl Graph {
         from_history: bool,
     ) -> Result<(), Failure> {
         let mut published_some = false;
-        // A source that brings late rows on one port, such as after a reconnect, may bring rows
-        // of the same gap on its other ports, dated in its window, so every change it returns
-        // then carries history (ADR 0050).
         let stale_before = self.stale_before(id, now);
-        let brings_late_rows = produced
+        // Once one of the node's changes carries history of its own, so do the rest, since a
+        // node can return older rows and then an append on the same port. A late row on any port
+        // means the source is filling a gap, and its other ports may carry rows of that gap
+        // dated inside its window, so then every change carries history (ADR 0050).
+        let mut own_history = produced
             .iter()
             .flatten()
             .any(|change| brings_stale_rows(change, stale_before));
-        // Once one of the node's changes carries history of its own, so do the rest, since a
-        // node can return older rows and then an append on the same port.
-        let mut own_history = brings_late_rows;
         let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
