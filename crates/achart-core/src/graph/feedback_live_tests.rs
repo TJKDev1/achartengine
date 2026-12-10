@@ -389,8 +389,8 @@ impl Node for Broker {
 }
 
 /// Builds `clock`, `fetching`, `reconnecting`, `reconnecting-at-now`, `on-bars`, `appends-last`,
-/// `echo` and `broker` nodes. `reconnecting` has a live window of 5 and `reconnecting-at-now` the
-/// default of 0. Every broker answers as `answers` says and records into `passed`.
+/// `echo` and `broker` nodes, and `reconnecting-trusted`. `reconnecting` has a live window of 5,
+/// `reconnecting-at-now` the default of 0, and `reconnecting-trusted` the widest there is. Every broker answers as `answers` says and records into `passed`.
 fn factory(
     answers: Answers,
     passed: Rc<RefCell<Vec<i64>>>,
@@ -402,6 +402,10 @@ fn factory(
         })),
         "reconnecting" => Ok(Box::new(Reconnecting { window: 5, last: 0 })),
         "reconnecting-at-now" => Ok(Box::new(Reconnecting { window: 0, last: 0 })),
+        "reconnecting-trusted" => Ok(Box::new(Reconnecting {
+            window: u64::MAX,
+            last: 0,
+        })),
         "on-bars" => Ok(Box::new(OnBars)),
         "appends-last" => Ok(Box::new(AppendsLastOnStart)),
         "echo" => Ok(Box::<EchoFills>::default()),
@@ -760,4 +764,12 @@ fn a_replay_holds_back_the_same_bars_after_a_reconnect() {
     // recorded step times.
     assert_eq!(*passed.borrow(), [28, 88, 98]);
     assert_eq!(replayed.outputs_hash(), recorded.graph.outputs_hash());
+}
+
+#[test]
+fn the_widest_live_window_turns_the_check_off() {
+    // The bound saturates at the earliest time instead of wrapping round to a late one.
+    let mut trusted = Loop::fed_by("reconnecting-trusted", "on-bars", filling());
+    trusted.step(reconnecting_steps());
+    assert_eq!(trusted.passed(), [28, 38, 48, 58, 68, 78, 88, 98]);
 }

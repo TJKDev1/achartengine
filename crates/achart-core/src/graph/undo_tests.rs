@@ -733,3 +733,62 @@ fn error_messages() {
         assert_eq!(found, expected);
     }
 }
+
+/// A [`RandomWalk`] that declares a live window.
+#[derive(Debug)]
+struct WindowedWalk {
+    walk: RandomWalk,
+    window: u64,
+}
+
+impl Node for WindowedWalk {
+    fn inputs(&self) -> Vec<crate::schema::Schema> {
+        self.walk.inputs()
+    }
+    fn outputs(&self) -> Vec<crate::schema::Schema> {
+        self.walk.outputs()
+    }
+    fn update(
+        &mut self,
+        context: &mut super::Context<'_>,
+        inputs: &[super::Input<'_>],
+    ) -> Result<Vec<Vec<crate::change::Change>>, NodeError> {
+        self.walk.update(context, inputs)
+    }
+    fn journaled(&self) -> bool {
+        self.walk.journaled()
+    }
+    fn live_window(&self) -> u64 {
+        self.window
+    }
+}
+
+#[test]
+fn an_undo_refuses_a_node_rebuilt_with_another_live_window() {
+    let mut graph = Graph::with_seed(1);
+    let walk = graph.add_node(
+        Box::new(WindowedWalk {
+            walk: RandomWalk::new(100.0),
+            window: 5,
+        }),
+        describe("walk"),
+    );
+    graph.remove(walk);
+    let mut rebuilt = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Ok(Box::new(WindowedWalk {
+            walk: RandomWalk::new(100.0),
+            window: 7,
+        }))
+    };
+    // The window decides which rows carry history, so a node with another window isn't the one
+    // the journal's steps ran (ADR 0050).
+    assert_eq!(
+        graph.undo(&mut rebuilt),
+        Err(UndoError::OtherPorts {
+            edit: HostEdit::Restore {
+                node: walk,
+                description: describe("walk"),
+            },
+        }),
+    );
+}

@@ -101,7 +101,7 @@ pub trait Node: fmt::Debug {
     /// row or puts an older row in its place, or if it's an append dated at or before the last
     /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
     /// has no row to date by, so its bound is the time of the step in which it last started
-    /// over (ADR 0047), and any change it makes whose first new row is dated more than its
+    /// over (ADR 0047). A source's change whose first new row is dated more than its
     /// [`live_window`](Self::live_window) before the step's time carries history too
     /// (ADR 0050). The first live row is the first of the rows at the end of the output
     /// that came as appends that carried no history.
@@ -144,7 +144,8 @@ pub trait Node: fmt::Debug {
     /// a reconnect do. It carries history, and so does every other change the source returns in
     /// that update, on any port.
     ///
-    /// Set it to how long a row stays open plus the feed's delay plus the wait between steps.
+    /// Set it to how long a row on any of the source's ports stays open plus the feed's delay
+    /// plus the wait between steps.
     /// One-minute bars dated when they open, over a feed a second behind, stepped every 100 ms,
     /// need at least 61.1 seconds. The default of 0 suits a source that dates each row at the
     /// step's time, as `RandomWalk` does. Rows keyed by something other than a time are never

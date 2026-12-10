@@ -112,6 +112,8 @@ says. The third is a source that declares a window wider than its rows need.
 
 `graph/feedback_live_tests.rs` runs a source that drops its connection and appends the bars it
 missed into a strategy and a gated broker, shows that the default window holds back bars dated
-before their step, and replays the journal of a session with a reconnect. `graph/live_tests.rs`
+before their step and that a window of `u64::MAX` holds back none, and replays the journal of a
+session with a reconnect. `graph/undo_tests.rs` shows an undo refusing a node rebuilt with
+another window. `graph/live_tests.rs`
 covers each kind of change, the window's bound, and a late row on one port of a source holding
 back its other port.
