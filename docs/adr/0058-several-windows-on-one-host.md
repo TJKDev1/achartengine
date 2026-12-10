@@ -1,4 +1,4 @@
-# 0056: Several windows on one host
+# 0058: Several windows on one host
 
 - Status: accepted
 - Date: 2026-12-10
@@ -33,8 +33,9 @@ Where the windows' charts live:
 
 How the event loop learns which windows to show:
 
-1. **The app lists them** (`MultiWindowApp::windows`), and after each event the loop opens the
-   ones it lacks and closes the ones no longer listed, stopping when none are left.
+1. **The app lists them** (`MultiWindowApp::windows`), and after each window event and each
+   step the loop opens the ones it lacks and closes the ones no longer listed, stopping when
+   none are left.
 2. **Commands the app sends,** such as open and close. The loop and the app could disagree
    about what's open after a refused command, which the list rules out.
 
@@ -80,7 +81,9 @@ Saving the windows:
 Option 1 in each case. A chart that moves gets a new `ChartId` in the target layout, since ids
 belong to a layout, and keeps its `ChartView`, link group and symbol. Each window remembers the
 chart last clicked in it, and keys go there; the pointer and the wheel go to the chart under
-them, and the chart the pointer leaves gets `PointerAction::Left`.
+them, and the chart the pointer leaves gets `PointerAction::Left`. When the chart under the
+pointer moves to another window, or its window closes, the window publishes an empty crosshair
+for its group, so the charts that followed it stop.
 
 The `ChartView` keeps the viewport it draws, `None` until the user moves it, and the layout's
 `Chart` gives its link group and symbol. The layout's viewport and panes aren't read until
@@ -91,8 +94,6 @@ windows are saved (#243).
 - `achart-frontend-wgpu` has `Gpu` and `WindowRenderer::with_gpu`, and `achart-desktop` has
   `Windows`, `MultiWindowApp` and `run_windows`. `ChartView` draws into an `Area` of a window
   with `draw_in` and `input_in`, and follows a linked chart's crosshair with `follow`.
-- `achart-desktop` re-exports `achart_view`, whose layout types `Windows` takes, so an app
-  needs no dependency of its own for them.
 - The loop redraws every window after an input that changed anything, since a linked crosshair
   can move any of them. With a handful of windows that costs less than tracking which.
 - Until #243, closing the app loses the windows and their layouts.

@@ -106,6 +106,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   winit's event loop, keeps each plugin's store in a file, and has a chart the user pans, zooms
   and reads with a crosshair. `demo/` runs it with the random-walk and SMA plugins (#230,
   ADR 0053).
+- **Several windows:** `run_windows` runs a `MultiWindowApp` in several windows on one host,
+  all drawn with one GPU device through `Gpu` and `WindowRenderer::with_gpu`. `Windows` lays
+  out each window's charts, moves a chart between windows, and keeps linked charts' crosshair
+  and symbol in step across windows over `crosshair.1` and `symbol.1`. `run` and `App` work as
+  before. In the demo, N opens a window and M moves a chart (#131, ADR 0058).
 
 ### Fixed
 
