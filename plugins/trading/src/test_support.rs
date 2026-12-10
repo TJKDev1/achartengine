@@ -90,7 +90,7 @@ pub(crate) fn bars_with_range(rows: &[Bar]) -> Dataset {
     .unwrap()
 }
 
-/// Market orders, one per `(time, quantity)`.
+/// Market orders for one bar, one per `(time, quantity)`, each with its row as its id.
 pub(crate) fn orders_from(rows: &[(i64, Option<f64>)]) -> Dataset {
     let rows: Vec<(i64, Option<f64>, Option<f64>)> = rows
         .iter()
@@ -99,20 +99,106 @@ pub(crate) fn orders_from(rows: &[(i64, Option<f64>)]) -> Dataset {
     limit_orders_from(&rows)
 }
 
-/// Orders, one per `(time, quantity, limit)`. A missing limit makes a market order.
+/// Orders for one bar, one per `(time, quantity, limit)`, each with its row as its id. A
+/// missing limit makes a market order.
 pub(crate) fn limit_orders_from(rows: &[(i64, Option<f64>, Option<f64>)]) -> Dataset {
-    let times = rows.iter().map(|&(t, _, _)| Timestamp(t)).collect();
-    let quantities: Vec<Option<f64>> = rows.iter().map(|&(_, quantity, _)| quantity).collect();
-    let limits: Vec<Option<f64>> = rows.iter().map(|&(_, _, limit)| limit).collect();
+    let rows: Vec<TestOrder> = (0..)
+        .zip(rows)
+        .map(|(id, &(time, quantity, limit))| TestOrder {
+            id: Some(id),
+            quantity,
+            limit,
+            ..TestOrder::blank(time)
+        })
+        .collect();
+    orders_dataset(&rows)
+}
+
+/// One row of orders, for [`orders_dataset`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TestOrder {
+    pub(crate) time: i64,
+    pub(crate) id: Option<i64>,
+    pub(crate) quantity: Option<f64>,
+    pub(crate) limit: Option<f64>,
+    pub(crate) stop: Option<f64>,
+    pub(crate) until: Option<i64>,
+    pub(crate) cancels: Option<i64>,
+}
+
+impl TestOrder {
+    /// A row at `time` with id 0 and nothing else, which is no order.
+    pub(crate) fn blank(time: i64) -> Self {
+        Self {
+            time,
+            id: Some(0),
+            quantity: None,
+            limit: None,
+            stop: None,
+            until: None,
+            cancels: None,
+        }
+    }
+
+    /// A market order for one bar at `time`, with id 0.
+    pub(crate) fn market(time: i64, quantity: f64) -> Self {
+        Self {
+            quantity: Some(quantity),
+            ..Self::blank(time)
+        }
+    }
+
+    /// A row at `time` that cancels the order placed at `order` with id `id`.
+    pub(crate) fn cancel(time: i64, order: i64, id: i64) -> Self {
+        Self {
+            id: Some(id),
+            cancels: Some(order),
+            ..Self::blank(time)
+        }
+    }
+}
+
+/// Orders of `orders_schema`, one per `TestOrder`.
+pub(crate) fn orders_dataset(rows: &[TestOrder]) -> Dataset {
+    let column = |rows: Vec<Option<f64>>, name| column_with_gaps(name, &rows);
+    let time_column = |rows: Vec<Option<i64>>, name: &str| {
+        let validity = Validity::from_bools(rows.iter().map(Option::is_some));
+        let values = rows
+            .iter()
+            .map(|time| Timestamp(time.unwrap_or(0)))
+            .collect();
+        Column::with_validity(name, ColumnValues::Timestamp(values), validity)
+    };
+    let ids: Vec<Option<i64>> = rows.iter().map(|row| row.id).collect();
     Dataset::new(
         vec![
-            Column::new("time", ColumnValues::Timestamp(times)),
-            column_with_gaps("quantity", &quantities),
-            column_with_gaps("limit", &limits),
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(rows.iter().map(|row| Timestamp(row.time)).collect()),
+            ),
+            // A missing id holds 1000, as `column_with_gaps` does.
+            Column::with_validity(
+                "id",
+                ColumnValues::I64(ids.iter().map(|id| id.unwrap_or(1000)).collect()),
+                Validity::from_bools(ids.iter().map(Option::is_some)),
+            ),
+            column(rows.iter().map(|row| row.quantity).collect(), "quantity"),
+            column(rows.iter().map(|row| row.limit).collect(), "limit"),
+            column(rows.iter().map(|row| row.stop).collect(), "stop"),
+            time_column(rows.iter().map(|row| row.until).collect(), "until"),
+            time_column(rows.iter().map(|row| row.cancels).collect(), "cancels"),
         ],
         Some("time"),
     )
     .unwrap()
+}
+
+/// The values of the `i64` column `name` of `dataset`.
+pub(crate) fn integers(dataset: &Dataset, name: &str) -> Vec<i64> {
+    match dataset.column(name).map(|column| &column.values) {
+        Some(ColumnValues::I64(values)) => values.clone(),
+        other => panic!("expected an i64 column {name}, got {other:?}"),
+    }
 }
 
 /// The times in the timestamp column `name` of `dataset`.

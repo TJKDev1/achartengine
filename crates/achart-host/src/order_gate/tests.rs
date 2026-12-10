@@ -1,4 +1,4 @@
-use achart_core::{Change, Column, ColumnValues, Dataset, Timestamp};
+use achart_core::{Change, Column, ColumnValues, Dataset, Timestamp, Validity};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -230,5 +230,57 @@ fn older_orders_added_before_the_first_never_pass() {
         passed,
         [Change::Append(orders(&[7]))],
         "a new order still passes"
+    );
+}
+
+/// A row at `time` that cancels the order placed at `order`, as `achart-trading` writes one: no
+/// quantity, and the order's time in `cancels` (ADR 0049).
+fn cancel(time: i64, order: i64) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(vec![Timestamp(time)])),
+            Column::with_validity(
+                "quantity",
+                ColumnValues::F64(vec![0.0]),
+                Validity::from_bools([false]),
+            ),
+            Column::new("cancels", ColumnValues::Timestamp(vec![Timestamp(order)])),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_cancel_is_gated_by_the_same_rules_as_an_order() {
+    let arming = gated(true);
+    let mut gate = started(&[], &arming);
+    let placed = gate.pass(&[Change::Append(orders(&[3]))], &arming).unwrap();
+    assert_eq!(placed, [Change::Append(orders(&[3]))], "the order passes");
+    let history = Change::Revise {
+        rows: 1..1,
+        with: cancel(5, 3),
+    };
+    assert_eq!(
+        gate.pass(&[history], &arming).unwrap(),
+        [],
+        "a cancel that comes as history stays back, and the order rests"
+    );
+    assert_eq!(
+        gate.pass(&[Change::Append(cancel(4, 3))], &arming).unwrap(),
+        [],
+        "nor does a cancel dated before the history the gate saw"
+    );
+    arming.disarm();
+    assert_eq!(
+        gate.pass(&[Change::Append(cancel(6, 3))], &arming).unwrap(),
+        [],
+        "disarmed, a cancel is dropped like an order"
+    );
+    arming.arm();
+    assert_eq!(
+        gate.pass(&[Change::Append(cancel(7, 3))], &arming).unwrap(),
+        [Change::Append(cancel(7, 3))],
+        "a live cancel passes as an append"
     );
 }

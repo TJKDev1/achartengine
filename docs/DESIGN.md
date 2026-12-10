@@ -159,7 +159,7 @@ A plugin exports one or more **roles**. Each role is a versioned message interfa
 | `shell` | Arranges panels and charts into a whole UI | "Scalper layout" |
 | `service` | An API other plugins call over the bus | Symbol search, calendar |
 
-A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading` ([ADR 0027](adr/0027-orders-as-datasets.md)). An order may carry a limit, and the broker answers each order with a row that names it: a fill, or a refusal with a quantity of 0. A strategy reads the fills over a feedback edge (§6.2), one step after the broker made them ([ADR 0042](adr/0042-feedback-edges.md)). The orders port is tagged `orders`, and a live broker's input also needs `orders-live` ([ADR 0031](adr/0031-order-ports-and-arming.md)).
+A strategy passes its orders to a broker as a dataset on a wire, and the broker writes fills and positions. Each fill says whether it was a real trade. The schemas live in `achart-trading` ([ADR 0027](adr/0027-orders-as-datasets.md)). An order is named by its time and an id, and may carry a limit, a stop and a time it lives until: one bar, a time, or until cancelled. A cancel is a row of the orders that names the order, and passes a live broker's gate as any order does. The broker writes a row for each order in the first bar after it, and one for each later fill, cancel or expiry, each with the quantity still open, so a strategy knows which of its orders rest ([ADR 0049](adr/0049-resting-orders-stops-and-cancels.md)). A strategy reads the fills over a feedback edge (§6.2), one step after the broker made them ([ADR 0042](adr/0042-feedback-edges.md)). The orders port is tagged `orders`, and a live broker's input also needs `orders-live` ([ADR 0031](adr/0031-order-ports-and-arming.md)).
 
 So far plugins export `compute` and `sink`. A `tool` is the three stateless calls of ADR 0038, which `achart-tools` defines as a trait; the trendline implements it natively until the role has ABI messages (#198). A sink speaks the compute messages, and the host refuses one that declares outputs ([ADR 0029](adr/0029-bus-and-sinks.md)). A `service` is a plugin that declares a service it provides, rather than a role of its own: it runs as a compute or sink node, without ports if it is only a service, so that it is woken when a request arrives ([ADR 0046](adr/0046-service-contracts.md)).
 
@@ -375,7 +375,7 @@ plugins/                  first-party plugins, and the native crates they're bui
   transforms/             achart-transforms: resample, volume profile, align and bar replay,
                           native for now (T2, T5, T12)
   trading/                achart-trading: orders, fills and positions, an MA-cross strategy and a
-                          backtest broker (T8, ADR 0027)
+                          backtest broker (T8, ADR 0027, ADR 0049)
   market-series/          achart-market-series: candles, OHLC bars, markers and volume profiles,
                           native for now (T4, T5)
 demo/                     demo app: achart-desktop with a plain shell and the example plugins

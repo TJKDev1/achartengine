@@ -24,7 +24,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::BacktestBroker
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::BacktestBroker
 pub struct achart_trading::LimitDip
 impl achart_trading::LimitDip
-pub fn achart_trading::LimitDip::new(f64, f64, f64) -> core::option::Option<Self>
+pub fn achart_trading::LimitDip::new(achart_trading::LimitDipSettings) -> core::option::Option<Self>
 impl achart_core::recompute::Recompute for achart_trading::LimitDip
 pub fn achart_trading::LimitDip::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_trading::LimitDip::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
@@ -42,6 +42,29 @@ impl core::marker::Unpin for achart_trading::LimitDip
 impl core::marker::UnsafeUnpin for achart_trading::LimitDip
 impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::LimitDip
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::LimitDip
+pub struct achart_trading::LimitDipSettings
+pub achart_trading::LimitDipSettings::dip: f64
+pub achart_trading::LimitDipSettings::patience: usize
+pub achart_trading::LimitDipSettings::quantity: f64
+pub achart_trading::LimitDipSettings::stop_loss: f64
+pub achart_trading::LimitDipSettings::target: f64
+impl core::clone::Clone for achart_trading::LimitDipSettings
+pub fn achart_trading::LimitDipSettings::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_trading::LimitDipSettings
+pub fn achart_trading::LimitDipSettings::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_trading::LimitDipSettings
+pub fn achart_trading::LimitDipSettings::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_trading::LimitDipSettings
+impl core::marker::StructuralPartialEq for achart_trading::LimitDipSettings
+impl core::marker::Forget for achart_trading::LimitDipSettings
+impl core::marker::Freeze for achart_trading::LimitDipSettings
+impl core::marker::Move for achart_trading::LimitDipSettings
+impl core::marker::Send for achart_trading::LimitDipSettings
+impl core::marker::Sync for achart_trading::LimitDipSettings
+impl core::marker::Unpin for achart_trading::LimitDipSettings
+impl core::marker::UnsafeUnpin for achart_trading::LimitDipSettings
+impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::LimitDipSettings
+impl core::panic::unwind_safe::UnwindSafe for achart_trading::LimitDipSettings
 pub struct achart_trading::MaCross
 impl achart_trading::MaCross
 pub fn achart_trading::MaCross::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> core::option::Option<Self>
@@ -63,6 +86,7 @@ impl core::marker::UnsafeUnpin for achart_trading::MaCross
 impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::MaCross
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::MaCross
 pub const achart_trading::ORDERS_TAG: &str
+pub const achart_trading::UNTIL_CANCELLED: achart_core::column::Timestamp
 pub fn achart_trading::fills_schema() -> achart_core::schema::Schema
 pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::positions_schema() -> achart_core::schema::Schema
