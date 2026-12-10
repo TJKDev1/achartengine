@@ -7,7 +7,7 @@ source of bars and prints the averages it computes.
 
 There is no app to install plugins into yet, and nothing is on crates.io, so the program plays
 the part of the app and the crates come straight from the repository. The code below is built
-and tested by CI from [`examples/first-plugin`](../../examples/first-plugin), so it matches the
+and tested by CI from [`examples/first-plugin`](https://github.com/TJKDev1/achartengine/blob/main/examples/first-plugin), so it matches the
 current engine. The [glossary](../GLOSSARY.md) defines the terms the guide uses, such as
 **node**, **settings schema** and **grants**.
 
@@ -463,13 +463,13 @@ If you change the plugin, build the module again before you run the program.
 - `achart_sdk::ComputePlugin` answers the host's requests natively, so you can test the plugin
   without WebAssembly. The `testing` feature of `achart-host-wasmtime` builds the plugin for
   wasm32 in a test and checks that its outputs match the native node's to the bit.
-  [`plugins/sma`](../../plugins/sma) uses both.
+  [`plugins/sma`](https://github.com/TJKDev1/achartengine/blob/main/plugins/sma) uses both.
 - A plugin that fetches prices asks for network access to its hosts, by adding
   `permissions = [achart_sdk::Permission::Net(&["api.example.com"])]` to `compute_plugin!`.
 - A plugin that needs the time or random numbers takes them from the `Context` that `recompute`
   gets, never from the system, so a replay or a backtest gives the same output
   ([DESIGN §7](../DESIGN.md#7-determinism-d8)).
-- [`achart-indicators`](../../plugins/indicators) has the engine's own SMA and EMA, with column
+- [`achart-indicators`](https://github.com/TJKDev1/achartengine/blob/main/plugins/indicators) has the engine's own SMA and EMA, with column
   metadata passed through and more tests.
 - [DESIGN §6](../DESIGN.md#6-plugin-model) explains roles, the graph and the update protocol,
   and [§8](../DESIGN.md#8-permissions-d9) the permissions a plugin can ask for.
