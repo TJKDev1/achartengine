@@ -46,7 +46,7 @@ pub fn reload(
         .iter()
         .map(|(node, description)| {
             factory
-                .build(description)
+                .build(*node, description)
                 .map_err(|error| ReloadError { node: *node, error })
         })
         .collect::<Result<Vec<_>, _>>()?;

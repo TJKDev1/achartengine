@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::graph::{Node, NodeError};
+use crate::graph::{Node, NodeError, NodeId};
 
 /// What a node is, so a host can build it again: its kind and its settings.
 ///
@@ -26,21 +26,34 @@ pub struct NodeDescription {
 ///
 /// It must build the same node from the same description every time, whatever it built
 /// before, so a replay gets the nodes the recorded run had. Any closure from a description to a
-/// node is a factory.
+/// node is a factory that doesn't need the id.
 pub trait NodeFactory {
-    /// Builds the node `description` describes.
+    /// Builds the node `description` describes, to go in the graph as `node`.
+    ///
+    /// The graph tells the factory the id so a host can tie what it keeps for a node, such as
+    /// the link that wakes a plugin's node when its host calls have results, to the node
+    /// (ADR 0055). The node itself must not depend on the id: a node an edit fails to put in
+    /// place is dropped, so the factory can't assume `node` holds it afterwards.
     ///
     /// # Errors
     ///
     /// The kind is unknown, or the settings don't fit it.
-    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError>;
+    fn build(
+        &mut self,
+        node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError>;
 }
 
 impl<F> NodeFactory for F
 where
     F: FnMut(&NodeDescription) -> Result<Box<dyn Node>, NodeError>,
 {
-    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
         self(description)
     }
 }

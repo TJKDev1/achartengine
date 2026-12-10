@@ -25,6 +25,8 @@ achart-host = { path = "../achart-host", version = "0.0.0" }
 achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0" }
 achart-series = { path = "../achart-series", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
+# Reads and writes a workspace's workspace.json (ADR 0035).
+achart-workspace = { path = "../achart-workspace", version = "0.0.0" }
 # The window. The version is the frontend's, so the input translator reads this winit's events.
 # `rwh_06` gives the window the handles wgpu takes. Wayland gets winit's title bars without
 # text, because the text needs ttf-parser, which is unmaintained (cargo deny).

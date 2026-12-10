@@ -308,7 +308,7 @@ impl Graph {
         while self.nodes.len() < saved.id.0 {
             self.reserve();
         }
-        match factory.build(&saved.description) {
+        match factory.build(saved.id, &saved.description) {
             Ok(node) => {
                 self.add_node(node, saved.description.clone());
                 None

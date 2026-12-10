@@ -1,0 +1,267 @@
+//! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
+//! (ADR 0010, ADR 0035, ADR 0055).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::{error, fmt};
+
+use achart_core::{LoadError, Unbuilt, Unconnected};
+use achart_view::ChartLayout;
+use achart_workspace::{ReadError, Workspace};
+
+use crate::Host;
+use crate::storage::{STORE_FILE, names_a_store, write_synced};
+
+/// The file in a workspace's folder that holds the graph and the layout.
+pub const WORKSPACE_FILE: &str = "workspace.json";
+/// The folder in a workspace's folder that holds each plugin's store.
+pub const PLUGINS_FOLDER: &str = "plugins";
+/// What [`Host::open_workspace`] found besides the graph, which the host now runs.
+#[derive(Debug)]
+pub struct Opened {
+    /// The charts, with their viewports and panes. `None` if the workspace was saved without
+    /// a chart.
+    pub layout: Option<ChartLayout>,
+    /// The nodes the host couldn't build, such as those of a plugin that isn't loaded. Their
+    /// ids stay empty, and each save keeps them.
+    pub unbuilt: Vec<Unbuilt>,
+    /// The connections the graph refused, those to or from an unbuilt node among them.
+    pub unconnected: Vec<Unconnected>,
+    /// Whether the saved undo history was dropped, because the graph didn't load whole or the
+    /// history didn't fit it ([`achart_core::Loaded::history_dropped`]).
+    pub history_dropped: bool,
+}
+
+/// Why a workspace couldn't be opened or saved.
+#[derive(Debug)]
+pub enum WorkspaceError {
+    /// A file or folder couldn't be read, written or listed.
+    Io {
+        /// The file or folder.
+        path: PathBuf,
+        /// What the system reported.
+        error: io::Error,
+    },
+    /// `workspace.json` isn't a workspace this engine reads.
+    Read(ReadError),
+    /// The saved graph's node ids are out of order or too high.
+    Load(LoadError),
+}
+
+impl fmt::Display for WorkspaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::Read(error) => write!(f, "{error}"),
+            Self::Load(error) => write!(f, "can't load the graph: {error}"),
+        }
+    }
+}
+
+impl error::Error for WorkspaceError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Io { error, .. } => Some(error),
+            Self::Read(error) => Some(error),
+            Self::Load(error) => Some(error),
+        }
+    }
+}
+
+/// The nodes and connections the latest open left out of the graph, which each save puts back
+/// (ADR 0035).
+#[derive(Debug, Default)]
+pub(crate) struct LeftOut {
+    unbuilt: Vec<Unbuilt>,
+    unconnected: Vec<Unconnected>,
+}
+
+impl Host {
+    /// Opens the workspace in `folder` in place of the graph the host runs, and returns its
+    /// layout with what it couldn't load.
+    ///
+    /// The plugins its nodes run have to be loaded first. The graph is rebuilt through the
+    /// host's factory with each node's saved id, settings and connections, its drawings and
+    /// its undo history, so stepping it at the same times as the saved graph gives the same
+    /// outputs. Its outputs start empty: its sources bring their data in again. Plugins keep
+    /// their stores in the workspace's `plugins` folder from now on.
+    ///
+    /// The journal starts again with the load, so take the old graph's with
+    /// [`take_journal`](Self::take_journal) first if the app keeps it.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::Io`] if `workspace.json` can't be read, [`WorkspaceError::Read`] if
+    /// it isn't a workspace of a format version this engine reads, and
+    /// [`WorkspaceError::Load`] if its node ids are out of order or too high. The host then
+    /// runs the graph it ran before, with the stores it had.
+    pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
+        let path = folder.join(WORKSPACE_FILE);
+        let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
+        let workspace = Workspace::from_json(&text).map_err(WorkspaceError::Read)?;
+        let stores = self.storage.borrow().folder().to_path_buf();
+        self.storage
+            .borrow_mut()
+            .switch_to(folder.join(PLUGINS_FOLDER));
+        let (unbuilt, unconnected, history_dropped) =
+            self.run_loaded(&workspace.graph).map_err(|error| {
+                self.storage.borrow_mut().switch_to(stores);
+                WorkspaceError::Load(error)
+            })?;
+        self.left_out = LeftOut {
+            unbuilt: unbuilt.clone(),
+            unconnected: unconnected.clone(),
+        };
+        Ok(Opened {
+            layout: workspace.layout,
+            unbuilt,
+            unconnected,
+            history_dropped,
+        })
+    }
+
+    /// Saves the graph and `layout` as the workspace in `folder`, creating the folder if it's
+    /// missing.
+    ///
+    /// `workspace.json` gets the graph's nodes, connections, drawings and undo history, with
+    /// the nodes and connections the latest [open](Self::open_workspace) couldn't load, and
+    /// `layout`. Each plugin's store is copied into the workspace's `plugins` folder, so the
+    /// workspace opens with the stores the graph ran with, and the host keeps the stores there
+    /// from now on, as a save-as does. Saving to the folder the stores are in writes each again
+    /// in place.
+    ///
+    /// Every file is written beside the one it replaces and flushed to disk before any is
+    /// renamed over its old file, `workspace.json` last. Only then are the stores in `plugins`
+    /// of plugins that have none in the session deleted. So a save that fails while writing,
+    /// such as on a full disk, leaves the folder as it was, and a crash leaves at worst new
+    /// stores beside the old `workspace.json`, never a missing store.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::Io`] if a file or folder can't be read, written, renamed or deleted.
+    /// The host keeps its stores where they were unless every file was renamed into place.
+    pub fn save_workspace(
+        &mut self,
+        folder: &Path,
+        layout: Option<&ChartLayout>,
+    ) -> Result<(), WorkspaceError> {
+        let plugins = folder.join(PLUGINS_FOLDER);
+        let stores = self.storage.borrow().folder().to_path_buf();
+        let copied = plugins_with_stores(&stores)?;
+        let mut files = Vec::new();
+        for plugin in &copied {
+            let source = stores.join(plugin).join(STORE_FILE);
+            let bytes = fs::read(&source).map_err(|error| WorkspaceError::Io {
+                path: source,
+                error,
+            })?;
+            files.push((plugins.join(plugin).join(STORE_FILE), bytes));
+        }
+        let mut graph = self.graph().save();
+        graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);
+        let workspace = Workspace {
+            graph,
+            layout: layout.cloned(),
+        };
+        files.push((
+            folder.join(WORKSPACE_FILE),
+            workspace.to_json().into_bytes(),
+        ));
+        replace_files(&files)?;
+        self.storage.borrow_mut().switch_to(plugins.clone());
+        for plugin in plugins_with_stores(&plugins)? {
+            if !copied.contains(&plugin) {
+                let path = plugins.join(plugin).join(STORE_FILE);
+                fs::remove_file(&path).map_err(|error| WorkspaceError::Io { path, error })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The plugins under `folder` that have a store, in order. None if `folder` doesn't exist.
+///
+/// Only a folder named after a plugin id with a store file in it counts, and neither may be a
+/// link, so a workspace from elsewhere can't make a save read or delete a file outside it.
+fn plugins_with_stores(folder: &Path) -> Result<Vec<String>, WorkspaceError> {
+    let listing_failed = |error| WorkspaceError::Io {
+        path: folder.to_path_buf(),
+        error,
+    };
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(listing_failed(error)),
+    };
+    let mut plugins = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(listing_failed)?;
+        // `file_type` and `symlink_metadata` don't follow links.
+        let is_folder = entry.file_type().map_err(listing_failed)?.is_dir();
+        let has_store = || {
+            fs::symlink_metadata(entry.path().join(STORE_FILE))
+                .is_ok_and(|store| store.file_type().is_file())
+        };
+        if let Some(name) = entry.file_name().to_str()
+            && names_a_store(name)
+            && is_folder
+            && has_store()
+        {
+            plugins.push(name.to_owned());
+        }
+    }
+    plugins.sort();
+    Ok(plugins)
+}
+
+/// Writes each of `files` to a file beside it, flushed to disk, and once all are written,
+/// renames each over its file in order. If one can't be written, the ones written are removed
+/// and no file is replaced.
+///
+/// Without the flush, a power cut after a rename could leave the file empty, because the file
+/// system may write the rename before the data.
+fn replace_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), WorkspaceError> {
+    let mut written = Vec::new();
+    for (path, bytes) in files {
+        let partial = partial_of(path);
+        if let Err(error) = write_partial(&partial, bytes) {
+            for partial in &written {
+                // Left behind if this fails too, and overwritten by the next save.
+                let _kept = fs::remove_file(partial);
+            }
+            return Err(error);
+        }
+        written.push(partial);
+    }
+    for ((path, _), partial) in files.iter().zip(&written) {
+        fs::rename(partial, path).map_err(|error| WorkspaceError::Io {
+            path: path.clone(),
+            error,
+        })?;
+    }
+    Ok(())
+}
+
+/// `path` with `.partial` after its name, as [`FileStorage`](crate::FileStorage) names the file
+/// it writes a store to first.
+fn partial_of(path: &Path) -> PathBuf {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    PathBuf::from(partial)
+}
+
+/// Writes `bytes` to `partial` and waits until they're on disk, creating its folder first.
+fn write_partial(partial: &Path, bytes: &[u8]) -> Result<(), WorkspaceError> {
+    let failed = |error| WorkspaceError::Io {
+        path: partial.to_path_buf(),
+        error,
+    };
+    if let Some(folder) = partial.parent() {
+        fs::create_dir_all(folder).map_err(failed)?;
+    }
+    write_synced(partial, bytes).map_err(failed)
+}
+
+#[cfg(test)]
+mod tests;

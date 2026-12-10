@@ -1,6 +1,6 @@
 # 0053: What the desktop host may depend on
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0055](0055-desktop-workspaces-and-node-links.md)
 - Date: 2026-12-10
 - Issue: #230
 - Settles: what [ADR 0023](0023-open-app-and-desktop-host.md) left open

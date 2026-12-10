@@ -4,7 +4,9 @@
 //! wasmtime, the bus they share, and the real I/O behind `achart-host`'s backends. Today that
 //! is [`FileStorage`], which keeps each plugin's store in a file under a folder the app picks.
 //! [`Host::step`] wakes the nodes whose calls have results, steps the graph and delivers the
-//! bus, in that order.
+//! bus, in that order. The edits that build nodes from their descriptions, such as
+//! [`Host::undo`], go through the host's factory, and [`Host::open_workspace`] and
+//! [`Host::save_workspace`] open and save a workspace's folder (ADR 0055).
 //!
 //! [`run`] opens a window and drives an [`App`] from winit's event loop: on each tick the app
 //! wakes its sources and the host steps, the window's input goes through the frontend's
@@ -25,6 +27,7 @@ mod host;
 mod storage;
 mod window;
 mod windows;
+mod workspace;
 
 pub use chart::{ChartView, Plot};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
@@ -33,6 +36,7 @@ pub use window::{App, MultiWindowApp, WindowOptions, run, run_windows, step_time
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] and [`ChartView`] take.
 pub use winit::dpi::PhysicalSize;
+pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 
 use core::fmt;
 

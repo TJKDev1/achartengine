@@ -85,6 +85,12 @@ impl ChartView {
         self.viewport
     }
 
+    /// Shows `viewport`'s range from now on, or every row if it's `None`, as when the app opens
+    /// a workspace.
+    pub fn set_viewport(&mut self, viewport: Option<Viewport>) {
+        self.viewport = viewport;
+    }
+
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
     /// changed, so the window should draw it again.
     ///

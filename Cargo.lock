@@ -40,6 +40,7 @@ dependencies = [
  "achart-host-wasmtime",
  "achart-series",
  "achart-view",
+ "achart-workspace",
  "winit",
 ]
 

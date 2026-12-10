@@ -1429,9 +1429,9 @@ pub fn achart_core::Recomputed<R>::outputs(&self) -> alloc::vec::Vec<achart_core
 pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 pub trait achart_core::NodeFactory
-pub fn achart_core::NodeFactory::build(&mut self, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
+pub fn achart_core::NodeFactory::build(&mut self, achart_core::NodeId, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
 impl<F> achart_core::NodeFactory for F where F: core::ops::function::FnMut(&achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
-pub fn F::build(&mut self, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
+pub fn F::build(&mut self, achart_core::NodeId, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
 pub trait achart_core::Recompute: core::fmt::Debug
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>

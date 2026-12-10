@@ -421,7 +421,7 @@ impl Graph {
         description: NodeDescription,
         factory: &mut dyn NodeFactory,
     ) -> Result<NodeId, NodeError> {
-        let node = factory.build(&description)?;
+        let node = factory.build(NodeId(self.nodes.len()), &description)?;
         Ok(self.add_node(node, description))
     }
 
@@ -450,7 +450,7 @@ impl Graph {
             return Err(ReplaceError::NoSuchNode { node });
         };
         let new = factory
-            .build(&description)
+            .build(node, &description)
             .map_err(|error| ReplaceError::Build { error })?;
         self.replace_with(node, old, Built::new(new, description));
         Ok(())
@@ -484,8 +484,8 @@ impl Graph {
         let Some(set) = self.restart_set(node) else {
             return Err(RestartError::NoSuchNode { node });
         };
-        let mut build = |description: &NodeDescription| {
-            let new = factory.build(description)?;
+        let mut build = |id: NodeId, description: &NodeDescription| {
+            let new = factory.build(id, description)?;
             Ok(Built::new(new, description.clone()))
         };
         let rebuilt = build_restart(&set, &mut build)?;
@@ -1009,8 +1009,8 @@ impl Graph {
         recorded: &JournalStep,
         factory: &mut dyn NodeFactory,
     ) -> Result<(), ReplayError> {
-        let mut build = |description: &NodeDescription| {
-            let node = factory.build(description)?;
+        let mut build = |id: NodeId, description: &NodeDescription| {
+            let node = factory.build(id, description)?;
             Ok(Built::new(node, description.clone()))
         };
         recorded
@@ -1027,13 +1027,13 @@ impl Graph {
     fn apply(
         &mut self,
         edit: &HostEdit,
-        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
     ) -> Result<(), ReplayError> {
         let diverged = || ReplayError::Diverged { edit: edit.clone() };
         // For the edits that report whether they found what they change.
         let found = |made: bool| made.then_some(()).ok_or_else(diverged);
         let mut build_node =
-            |description| build(description).map_err(|error| ReplayError::Build { error });
+            |id, described| build(id, described).map_err(|error| ReplayError::Build { error });
         match edit {
             HostEdit::Add { node, description } => {
                 // Ids are handed out in order, so a graph that didn't start empty, or got the
@@ -1041,14 +1041,14 @@ impl Graph {
                 if *node != NodeId(self.nodes.len()) {
                     return Err(diverged());
                 }
-                self.add_built(build_node(description)?);
+                self.add_built(build_node(*node, description)?);
                 Ok(())
             }
             HostEdit::Replace { node, description } => {
                 let Some(old) = self.recipe(*node) else {
                     return Err(diverged());
                 };
-                self.replace_with(*node, old, build_node(description)?);
+                self.replace_with(*node, old, build_node(*node, description)?);
                 Ok(())
             }
             HostEdit::Remove { node } => found(self.remove(*node)),
@@ -1056,7 +1056,7 @@ impl Graph {
                 if !self.is_removed(*node) {
                     return Err(diverged());
                 }
-                self.restore_with(*node, build_node(description)?);
+                self.restore_with(*node, build_node(*node, description)?);
                 Ok(())
             }
             HostEdit::Connect { from, to } => found(self.connect(*from, *to).is_ok()),
@@ -1099,7 +1099,7 @@ impl Graph {
         &mut self,
         edit: &HostEdit,
         node: NodeId,
-        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
     ) -> Result<(), ReplayError> {
         let diverged = || ReplayError::Diverged { edit: edit.clone() };
         let set = self.restart_set(node).ok_or_else(diverged)?;
@@ -1677,13 +1677,13 @@ struct Rebuild {
 /// in place.
 fn build_restart(
     set: &[Rebuild],
-    build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+    build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
 ) -> Result<Vec<Built>, RestartError> {
     set.iter()
         .map(|rebuild| {
             let node = rebuild.node;
-            let new =
-                build(&rebuild.description).map_err(|error| RestartError::Build { node, error })?;
+            let new = build(node, &rebuild.description)
+                .map_err(|error| RestartError::Build { node, error })?;
             if rebuild
                 .signature
                 .as_ref()
@@ -1810,3 +1810,6 @@ mod live_tests;
 
 #[cfg(test)]
 mod feedback_live_tests;
+
+#[cfg(test)]
+mod factory_tests;

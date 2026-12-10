@@ -4,17 +4,18 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use achart_core::{Graph, Journal, Node, NodeDescription, NodeId, Timestamp};
+use achart_core::{Graph, Journal, NodeDescription, NodeId, Timestamp};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, Services,
-    StorageBackend, check_settings, read_manifest, read_services, read_settings_schema,
+    Bus, Logs, Runtime, Services, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 
 use crate::DesktopError;
 use crate::storage::FileStorage;
+use crate::workspace::LeftOut;
+use factory::{Linked, keep_links};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -35,10 +36,12 @@ pub struct Host {
     runtime: WasmtimeRuntime,
     bus: Bus,
     logs: Logs,
-    storage: Rc<RefCell<FileStorage>>,
+    pub(crate) storage: Rc<RefCell<FileStorage>>,
     plugins: BTreeMap<String, Loaded>,
     /// The link of each node that runs a plugin, which says when its calls have results.
-    links: BTreeMap<NodeId, NodeLink>,
+    links: BTreeMap<NodeId, Linked>,
+    /// What the latest opened workspace couldn't load, which each save keeps.
+    pub(crate) left_out: LeftOut,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -68,6 +71,7 @@ impl Host {
             storage: Rc::new(RefCell::new(storage)),
             plugins: BTreeMap::new(),
             links: BTreeMap::new(),
+            left_out: LeftOut::default(),
         })
     }
 
@@ -131,9 +135,9 @@ impl Host {
             kind: plugin.to_owned(),
             settings,
         };
-        let (node, link) = self.build(&description)?;
+        let (node, linked) = self.start(&description)?;
         let id = self.graph.add_node(node, description);
-        self.links.insert(id, link);
+        keep_links(&mut self.links, vec![(id, linked)]);
         Ok(id)
     }
 
@@ -149,9 +153,10 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         let graph = &mut self.graph;
-        // A node the app removed through `graph_mut` can't be woken, and its link goes.
-        self.links
-            .retain(|&node, link| !link.has_results() || graph.wake(node));
+        // A node the app removed through `graph_mut` is gone, and its link goes.
+        self.links.retain(|&node, linked| {
+            linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
+        });
         let stepped = graph.step(now);
         self.bus.deliver();
         stepped.map_err(DesktopError::Step)
@@ -165,9 +170,8 @@ impl Host {
 
     /// The graph, to connect, disconnect, wake and remove. Add a plugin's node with
     /// [`add_node`](Self::add_node) instead of [`Graph::add_node`], so its calls' results
-    /// wake it. The host has no [`NodeFactory`](achart_core::NodeFactory) yet, so the edits
-    /// that build nodes from their descriptions, such as undoing a removal, can't rebuild a
-    /// plugin's node (#239).
+    /// wake it, and make the edits that build nodes from their descriptions, such as
+    /// [`undo`](Self::undo), through the host or [`with_factory`](Self::with_factory).
     pub fn graph_mut(&mut self) -> &mut Graph {
         &mut self.graph
     }
@@ -196,48 +200,6 @@ impl Host {
     pub fn manifest(&self, plugin: &str) -> Option<&Manifest> {
         self.plugins.get(plugin).map(|loaded| &loaded.manifest)
     }
-
-    /// Starts a node from `description`, whose kind names a loaded plugin, and returns it with
-    /// the link its host calls' results come through.
-    fn build(
-        &self,
-        description: &NodeDescription,
-    ) -> Result<(Box<dyn Node>, NodeLink), DesktopError> {
-        let loaded = self
-            .plugins
-            .get(&description.kind)
-            .ok_or_else(|| DesktopError::UnknownPlugin(description.kind.clone()))?;
-        if let Some(schema) = &loaded.schema {
-            check_settings(schema, &description.settings)?;
-        }
-        let id = &loaded.manifest.id;
-        let storage: Rc<RefCell<dyn StorageBackend>> =
-            Rc::<RefCell<FileStorage>>::clone(&self.storage);
-        let services = HostServices::new(
-            self.logs.clone(),
-            Grants::new(&loaded.manifest, &loaded.approved),
-        )
-        .with_storage(id, storage)
-        .with_bus(self.bus.clone())
-        .with_services(id, loaded.services.clone());
-        let link = services.link();
-        let limits = Limits {
-            // What starting the module may spend. The node then gives each request its own.
-            fuel: FUEL_PER_REQUEST,
-            memory_bytes: MEMORY_BYTES,
-            // Fuel stops a plugin that never returns, at the same point on every machine.
-            deadline_ticks: None,
-        };
-        let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let node = PluginNode::new(
-            plugin,
-            loaded.role,
-            &description.settings,
-            FUEL_PER_REQUEST,
-            link.clone(),
-        )?;
-        Ok((Box::new(node), link))
-    }
 }
 
 impl std::fmt::Debug for Host {
@@ -249,5 +211,7 @@ impl std::fmt::Debug for Host {
     }
 }
 
+mod factory;
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

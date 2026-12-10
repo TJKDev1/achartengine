@@ -12,7 +12,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Recomputed, Timestamp};
-use achart_core::{NodeDescription, NodeFactory};
+use achart_core::{NodeDescription, NodeFactory, NodeId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
 use achart_draw::theme::{ColorToken, LengthToken, Theme};
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
@@ -277,7 +277,11 @@ fn pixel_rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
 struct NoNodes;
 
 impl NodeFactory for NoNodes {
-    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
         Err(NodeError {
             message: format!("the example doesn't build {} nodes again", description.kind),
         })

@@ -10,7 +10,7 @@ use achart_host::manifest::valid_id;
 use achart_host::{StorageBackend, StorageCall};
 
 /// The name of a plugin's store file in its folder.
-const STORE_FILE: &str = "store";
+pub(crate) const STORE_FILE: &str = "store";
 /// What a store file is written to first, then renamed over [`STORE_FILE`], so a crash leaves
 /// either the old store or the new one.
 const PARTIAL_FILE: &str = "store.partial";
@@ -70,6 +70,13 @@ impl FileStorage {
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// Keeps the stores under `folder` from now on, as when the host opens a workspace. The
+    /// stores read so far are forgotten, so each is read from its file there on first use.
+    pub(crate) fn switch_to(&mut self, folder: PathBuf) {
+        self.folder = folder;
+        self.stores.clear();
     }
 
     fn get(&mut self, plugin: &str, key: &str) -> Result<Option<Vec<u8>>, HostError> {
@@ -140,9 +147,9 @@ impl FileStorage {
 
     /// The folder of `plugin`'s store. The id becomes a folder name, so it must follow the
     /// manifest's rule for ids (ADR 0012), which keeps out `/` and `\`, and also be a name
-    /// that every platform keeps apart from the others; see [`names_a_folder`].
+    /// that every platform keeps apart from the others; see [`names_a_store`].
     fn plugin_folder(&self, plugin: &str) -> Result<PathBuf, HostError> {
-        if !valid_id(plugin) || !names_a_folder(plugin) {
+        if !names_a_store(plugin) {
             return Err(HostError {
                 kind: ErrorKind::Failed,
                 message: format!("`{plugin}` can't name a folder"),
@@ -161,6 +168,11 @@ impl StorageBackend for FileStorage {
             StorageCall::Keys { done } => done.finish(self.keys(plugin)),
         }
     }
+}
+
+/// Whether `name` is a plugin id that can name the folder of the plugin's store.
+pub(crate) fn names_a_store(name: &str) -> bool {
+    valid_id(name) && names_a_folder(name)
 }
 
 /// Whether `id`, which follows the manifest's rule, names a folder of its own on every platform.
@@ -211,7 +223,7 @@ fn save(folder: &Path, store: &Store) -> Result<(), HostError> {
 /// Writes `bytes` to the file at `path` and waits until they're on disk. Without the wait, a
 /// power cut after the rename could leave the store file empty, because the file system may
 /// write the rename before the data.
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
