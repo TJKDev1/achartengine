@@ -8,7 +8,7 @@ use achart_draw::input::{
 };
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
-use achart_view::{Span, Viewport};
+use achart_view::{Area, Span, Viewport};
 use winit::dpi::PhysicalSize;
 
 use super::{ChartView, MARGIN, Plot};
@@ -433,6 +433,28 @@ fn the_crosshair_shows_on_the_edges_of_the_plot() {
             "a crosshair at y {y}"
         );
     }
+}
+
+#[test]
+fn a_chart_in_part_of_a_window_draws_there() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    let area = |left: f64, right: f64| Area {
+        x: Span::new(left, right),
+        y: Span::new(10.0, 158.0),
+    };
+    let commands = chart.draw_in(&graph, area(248.0, 496.0)).unwrap();
+    let Some(Command::Text { origin, .. }) = commands.last() else {
+        panic!("no legend: {commands:?}");
+    };
+    assert_eq!(
+        *origin,
+        Point::new(272.0, 27.0),
+        "the legend's corner moved with the chart"
+    );
+    assert_eq!(commands.len(), 2, "a line and the legend: {commands:?}");
+    let narrow = chart.draw_in(&graph, area(248.0, 290.0)).unwrap();
+    assert_eq!(narrow.len(), 1, "too narrow for the margins: {narrow:?}");
 }
 
 #[test]

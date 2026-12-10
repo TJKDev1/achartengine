@@ -132,8 +132,9 @@ pub struct Windows {
 /// One window's charts: their layout and what each draws.
 #[derive(Clone, Debug)]
 pub struct ChartWindow {
-    // Invariant: `views` has a view for each chart of `layout` and no other, and `focus` and
-    // `hovered` name charts of `layout`.
+    // Invariant: `views` has a view for each chart of `layout` and no other, and `focus` names
+    // a chart of `layout`. `hovered` may name a chart that moved away, which then gets no input
+    // because it has no area.
     /// Where the charts are, and the link group and symbol of each.
     layout: ChartLayout,
     /// What each chart plots, and its viewport and pointer.
@@ -194,9 +195,6 @@ impl ChartWindow {
         self.views.remove(&chart);
         if self.focus == chart {
             self.focus = first_chart(&self.layout);
-        }
-        if self.hovered == Some(chart) {
-            self.hovered = None;
         }
         Ok((state, view))
     }

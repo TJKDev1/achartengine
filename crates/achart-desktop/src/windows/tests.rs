@@ -266,6 +266,35 @@ fn a_refused_move_out_of_a_window_of_two_keeps_both_charts() {
 }
 
 #[test]
+fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
+    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let other = windows.open(view(rows), chart(None));
+    let ids = charts(&windows, left);
+    let press = pointer(PointerAction::Pressed(Button::Primary), 320.0, 60.0);
+    windows.input(&graph, left, &press, TWO).unwrap();
+    assert_eq!(
+        windows.window(left).unwrap().focus(),
+        ids[1],
+        "the right chart has the keys"
+    );
+    let moved = windows
+        .move_chart(left, ids[1], other, right_of(first(&windows, other)))
+        .unwrap();
+    assert_eq!(
+        windows.window(left).unwrap().focus(),
+        ids[0],
+        "the chart left keeps them"
+    );
+    let commands = windows.draw(&graph, other, TWO).unwrap();
+    assert_eq!(
+        crosshair_lines(&commands),
+        0,
+        "the pointer was over the other window"
+    );
+    assert!(windows.window(other).unwrap().view(moved.chart).is_some());
+}
+
+#[test]
 fn each_chart_and_window_keeps_its_own_viewport() {
     let (mut windows, graph, rows, left) = two_charts(None);
     let other = windows.open(view(rows), chart(None));
