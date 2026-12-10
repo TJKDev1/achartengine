@@ -89,6 +89,11 @@ input, give me the full output", so an indicator can be one function. The `Recom
 wraps a `Recompute` and sends on only the rows that differ from its last output
 ([§6.3](DESIGN.md#63-update-protocol-d7)).
 
+**Resting order**: an order a broker keeps open across bars until it fills, is cancelled or passes
+its `until`. A cancel is a row of the orders dataset that names the order by its time and id, and
+the `remaining` column of the broker's fills says which orders rest
+([ADR 0049](adr/0049-resting-orders-stops-and-cancels.md)).
+
 **Revise**: the change that replaces rows `start..end` of a dataset with new rows, which may be
 more or fewer. Rows count from 0 in the dataset before the change, and the key must stay sorted
 ([§6.3](DESIGN.md#63-update-protocol-d7)).

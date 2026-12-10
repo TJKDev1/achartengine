@@ -23,12 +23,14 @@ mod backtest;
 mod datasets;
 mod limit_dip;
 mod ma_cross;
+mod order_rows;
 mod schemas;
 
 pub use backtest::BacktestBroker;
 pub use limit_dip::LimitDip;
+pub use limit_dip::LimitDipSettings;
 pub use ma_cross::MaCross;
-pub use schemas::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
+pub use schemas::{ORDERS_TAG, UNTIL_CANCELLED, fills_schema, orders_schema, positions_schema};
 
 #[cfg(test)]
 mod backtest_graph_tests;

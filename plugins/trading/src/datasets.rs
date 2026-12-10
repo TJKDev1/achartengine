@@ -59,6 +59,63 @@ pub(crate) fn f64_column<'a>(
     Ok(F64Column { column, values })
 }
 
+/// The timestamp column called `name` of `input`, read with its missing rows, which the error
+/// calls `what`.
+///
+/// # Errors
+///
+/// When `input` lacks it, which the graph's schema check rules out.
+pub(crate) fn optional_timestamp_column<'a>(
+    input: &'a Dataset,
+    name: &str,
+    what: &str,
+) -> Result<OptionalColumn<'a, Timestamp>, NodeError> {
+    let Some((column, ColumnValues::Timestamp(values))) =
+        input.column(name).map(|column| (column, &column.values))
+    else {
+        return Err(NodeError {
+            message: format!("the {what} have no timestamp column `{name}`"),
+        });
+    };
+    Ok(OptionalColumn { column, values })
+}
+
+/// The `i64` column called `name` of `input`, read with its missing rows, which the error calls
+/// `what`.
+///
+/// # Errors
+///
+/// When `input` lacks it, which the graph's schema check rules out.
+pub(crate) fn optional_i64_column<'a>(
+    input: &'a Dataset,
+    name: &str,
+    what: &str,
+) -> Result<OptionalColumn<'a, i64>, NodeError> {
+    let Some((column, ColumnValues::I64(values))) =
+        input.column(name).map(|column| (column, &column.values))
+    else {
+        return Err(NodeError {
+            message: format!("the {what} have no i64 column `{name}`"),
+        });
+    };
+    Ok(OptionalColumn { column, values })
+}
+
+/// A column of timestamps or integers that gives no value for a missing row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OptionalColumn<'a, T> {
+    column: &'a Column,
+    values: &'a [T],
+}
+
+impl<T: Copy> OptionalColumn<'_, T> {
+    /// The value of `row`, or `None` if the row is missing or past the last row.
+    pub(crate) fn get(self, row: usize) -> Option<T> {
+        let value = *self.values.get(row)?;
+        self.column.is_valid(row).then_some(value)
+    }
+}
+
 /// An `f64` column that gives no value for a missing row, nor for NaN or an infinity.
 ///
 /// Series draw NaN as a gap, as they do a missing row (ADR 0015). A NaN price added to the
@@ -98,6 +155,16 @@ pub(crate) fn optional_f64(name: &str, values: &[Option<f64>], meta: ColumnMeta)
     let placeholders = values.iter().map(|value| value.unwrap_or(0.0)).collect();
     let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Column::with_validity(name, ColumnValues::F64(placeholders), validity).with_meta(meta)
+}
+
+/// A timestamp column called `name`, missing where a value is `None`.
+pub(crate) fn optional_timestamp(name: &str, values: &[Option<Timestamp>]) -> Column {
+    let placeholders = values
+        .iter()
+        .map(|value| value.unwrap_or(Timestamp(0)))
+        .collect();
+    let validity = Validity::from_bools(values.iter().map(Option::is_some));
+    Column::with_validity(name, ColumnValues::Timestamp(placeholders), validity)
 }
 
 /// A dataset of `columns` keyed by `time`, the first of them, which the error calls `what`.
