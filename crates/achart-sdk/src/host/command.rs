@@ -74,7 +74,8 @@ impl Handling {
 
     /// The oldest invocation that has arrived and hasn't been read, or `None` if there's none
     /// now. A failure, such as [`ErrorKind::TooLarge`](super::ErrorKind::TooLarge) when the
-    /// node fell behind, ends the handling, and it returns `None` for good after it.
+    /// node fell behind, ends the handling, and it returns `None` for good after it. The
+    /// commands the app runs later reach the node again once it calls [`handle`] again.
     pub fn next_invocation(&mut self) -> Option<Result<Invocation, HostError>> {
         if self.ended {
             return None;

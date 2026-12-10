@@ -292,7 +292,8 @@ impl Bus {
 
     /// Queues `invocation` of a command of `plugin` for every node of the plugin that handles
     /// commands, in the order they started, at the next [`deliver`](Self::deliver). A node
-    /// that the invocation reaches has results, and the app wakes it.
+    /// that the invocation reaches has results, and the app wakes it. If no node handles the
+    /// command at that delivery, the invocation goes nowhere and nothing reports it.
     ///
     /// # Errors
     ///
