@@ -33,6 +33,8 @@ pub(super) struct Ports {
     pub(super) declared_outputs: Vec<Schema>,
     /// See [`Node::journaled`].
     pub(super) journaled: bool,
+    /// See [`Node::live_window`].
+    pub(super) live_window: u64,
     /// How to build the node again. `None` only for a removed node.
     pub(super) description: Option<NodeDescription>,
     /// One entry per input port: what feeds it, if anything.
@@ -114,18 +116,20 @@ impl Ports {
             inputs: self.inputs.clone(),
             outputs: self.declared_outputs.clone(),
             journaled: self.journaled,
+            live_window: self.live_window,
         }
     }
 }
 
-/// The ports a node declared when it was added: what it reads, what it produces, and whether
-/// it is journaled. The history keeps it for each node an undo builds again, and the rebuilt
+/// The ports a node declared when it was added: what it reads, what it produces, whether it is
+/// journaled, and its live window. The history keeps it for each node an undo builds again, and the rebuilt
 /// node has to declare the same, or the connections the undo makes might not fit it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signature {
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
     journaled: bool,
+    live_window: u64,
 }
 
 /// A node built from its description, with the ports it declared, before it goes in a slot.
@@ -152,6 +156,7 @@ impl Built {
             declared_outputs: outputs.clone(),
             outputs,
             journaled: node.journaled(),
+            live_window: node.live_window(),
             description: None,
         };
         Self {

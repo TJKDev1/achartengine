@@ -264,6 +264,16 @@ impl Key {
             (Self::F64(_) | Self::I64(_) | Self::Timestamp(_), _) => false,
         }
     }
+
+    /// Whether `self` sorts before `other`. Keys of different types never do.
+    pub(super) fn is_before(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::F64(a), Self::F64(b)) => a < b,
+            (Self::I64(a), Self::I64(b)) => a < b,
+            (Self::Timestamp(a), Self::Timestamp(b)) => a < b,
+            (Self::F64(_) | Self::I64(_) | Self::Timestamp(_), _) => false,
+        }
+    }
 }
 
 /// Whether `change` is an append whose first row is dated at or before one of `history_ends`,
@@ -276,6 +286,23 @@ pub(super) fn appends_history(change: &Change, history_ends: &[Key]) -> bool {
             .is_some_and(|first| history_ends.iter().any(|end| end.is_at_or_after(first))),
         Change::Reset(_) | Change::UpdateLast(_) | Change::Revise { .. } => false,
     }
+}
+
+/// Whether `change` brings rows dated before `stale_before`, the oldest time a source's live row
+/// can have ([`Graph::stale_before`](super::Graph::stale_before)), so it carries history
+/// (ADR 0050). Only the first new row of an append, an update of the last row or a revise is
+/// read, since the rows after it are sorted after it. A reset carries history anyway, and a
+/// row keyed by another type than a time has nothing to compare with.
+pub(super) fn brings_stale_rows(change: &Change, stale_before: Option<Key>) -> bool {
+    let first = match change {
+        Change::Append(rows) | Change::UpdateLast(rows) | Change::Revise { with: rows, .. } => {
+            key_at(rows, 0)
+        }
+        Change::Reset(_) => None,
+    };
+    stale_before
+        .zip(first)
+        .is_some_and(|(oldest_live, first)| first.is_before(oldest_live))
 }
 
 /// The key of row `row` of `dataset`, or `None` if it has no key or no such row.
