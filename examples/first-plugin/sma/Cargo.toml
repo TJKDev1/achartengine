@@ -1,0 +1,23 @@
+[package]
+name = "achart-example-sma"
+description = "The plugin of the \"your first plugin\" guide: a simple moving average."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+# The guide's code, built by CI so it can't go stale (docs/guide/first-plugin.md).
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../crates/achart-sdk", version = "0.0.0" }

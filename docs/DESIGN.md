@@ -118,6 +118,7 @@ The crate's `input` module holds the events going the other way, from a frontend
 - Settings are a MessagePack map from names to bools, integers, `f64`s and strs (ADR 0008). `achart-abi`'s `Settings` encodes it, and the SDK decodes it before the plugin sees it.
 - `ComputePlugin` answers requests the way the exports do, so a plugin's tests run natively.
 - A tool plugin is an `achart_tools::Tool`, which `tool_plugin!` exports with its id. It takes no settings, services or permissions, and `answer_tool` answers each request the way the export does ([ADR 0048](adr/0048-tool-plugins.md)).
+- [Your first plugin](guide/first-plugin.md) walks through writing a `Recompute` indicator with a settings schema, building it for wasm32 and running it in a graph with the wasmtime host. Its code is `examples/first-plugin`, which CI builds and tests.
 - `achart-host-wasmtime`'s `testing` feature is the harness for a plugin's own tests: it builds the plugin for wasm32, runs it as a graph node, and checks that it gives its native node's outputs to the bit. `plugin_tool` runs a tool plugin as a `PluginTool`, to compare with its native tool.
 - `compute_plugin!` also takes the plugin's id and permissions, and writes them with the crate's version into the module's manifest at compile time. A manifest that breaks ADR 0012's rules doesn't compile.
 - It also takes the plugin's settings schema, built in `const` with `achart_sdk::settings_schema` (`Field::int`, `Field::column` and the other kinds), and writes it into the module's `achart.settings` section. A schema that breaks ADR 0040's rules, such as a default outside its range, doesn't compile.
@@ -381,6 +382,9 @@ plugins/                  first-party plugins, and the native crates they're bui
                           backtest broker (T8, ADR 0027, ADR 0049)
   market-series/          achart-market-series: candles, OHLC bars, markers and volume profiles,
                           native for now (T4, T5)
+examples/
+  first-plugin/           the code of the "your first plugin" guide: a plugin, and a program
+                          that runs it in a graph with the wasmtime host
 demo/                     demo app: achart-desktop with a plain shell and the example plugins
 ```
 
