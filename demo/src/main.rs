@@ -16,7 +16,6 @@ use std::time::Duration;
 use std::{env, fs};
 
 use achart_core::{NodeId, Timestamp};
-use achart_desktop::achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
 use achart_desktop::{
     Beside, ChartView, DesktopError, FileStorage, Host, MultiWindowApp, PhysicalSize, Plot,
     WindowKey, WindowOptions, Windows, run_windows,
@@ -25,6 +24,7 @@ use achart_draw::input::{Input, Key, KeyState};
 use achart_draw::theme::{ColorToken, LengthToken, Theme};
 use achart_draw::{Command, Length, Paint, Stroke};
 use achart_host::{read_manifest, read_settings_schema};
+use achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
 
 /// The random numbers the walk draws from. Any seed works.
 const SEED: u64 = 7;
@@ -151,7 +151,7 @@ impl Demo {
             place: Place::After,
         };
         // With one window open, `to` is `from` and the move is refused, which changes nothing.
-        let _same = self.windows.move_chart(from, chart, to, beside);
+        let _refused = self.windows.move_chart(from, chart, to, beside);
     }
 }
 

@@ -26,9 +26,6 @@ mod storage;
 mod window;
 mod windows;
 
-/// The view crate, whose layout types [`Windows`] takes: a window's [`ChartLayout`](achart_view::ChartLayout)
-/// and each chart's [`Chart`](achart_view::Chart) and [`LinkGroup`](achart_view::LinkGroup).
-pub use achart_view;
 pub use chart::{ChartView, Plot};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 pub use storage::FileStorage;

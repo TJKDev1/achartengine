@@ -1,6 +1,5 @@
 pub mod achart_desktop
 pub use achart_desktop::PhysicalSize
-pub use achart_desktop::achart_view
 pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)

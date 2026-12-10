@@ -25,6 +25,7 @@ dependencies = [
  "achart-desktop",
  "achart-draw",
  "achart-host",
+ "achart-view",
 ]
 
 [[package]]
