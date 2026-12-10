@@ -1,0 +1,520 @@
+//! The tool role's values: frames, drags, draw commands and hit shapes (ADR 0048).
+//!
+//! A tool plugin answers the three calls of `achart_tools::Tool` (ADR 0038). The requests and
+//! responses that carry them are in the `message` module; this module writes and reads what
+//! they hold, each value as the tools crate hands it to the editor.
+
+use achart_core::Timestamp;
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, PartShape, YScale};
+use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+use alloc::vec::Vec;
+
+use crate::DecodeError;
+use crate::read::Reader;
+use crate::write::Writer;
+
+/// The tags of [`Command`]'s variants.
+const FILL_RECTS: u64 = 0;
+const FILL_TRIANGLES: u64 = 1;
+const SEGMENTS: u64 = 2;
+const POLYLINE: u64 = 3;
+const TEXT: u64 = 4;
+
+/// The tags of [`Shape`]'s variants.
+const DISC: u64 = 0;
+const SEGMENT: u64 = 1;
+const RECT: u64 = 2;
+
+/// The tags of a value or a token, for [`Paint`] and [`Length`].
+const VALUE: u64 = 0;
+const TOKEN: u64 = 1;
+
+/// The tags of [`Part`]'s variants.
+const BODY: u64 = 0;
+const HANDLE: u64 = 1;
+
+/// The tags of [`YScale`]'s variants.
+const LINEAR: u64 = 0;
+const LOG: u64 = 1;
+
+/// The tags of [`Look`]'s variants.
+const PLAIN: u64 = 0;
+const SELECTED: u64 = 1;
+
+/// Writes a frame as `[time scale, y scale]`.
+pub(crate) fn write_frame(writer: &mut Writer, frame: &Frame) {
+    writer.array(2);
+    writer.array(3);
+    writer.int(frame.time.start().0);
+    writer.int(frame.time.end().0);
+    write_span(writer, frame.time.pixels());
+    let (tag, domain, pixels) = match frame.value {
+        YScale::Linear(scale) => (LINEAR, scale.domain(), scale.pixels()),
+        YScale::Log(scale) => (LOG, scale.domain(), scale.pixels()),
+    };
+    writer.array(3);
+    writer.uint(tag);
+    write_span(writer, domain);
+    write_span(writer, pixels);
+}
+
+/// Reads a frame, building each scale with its constructor so its invariants hold.
+pub(crate) fn read_frame(reader: &mut Reader<'_>) -> Result<Frame, DecodeError> {
+    reader.fields(2, "a frame: an array of 2")?;
+    let at = reader.at();
+    reader.fields(3, "a time scale: an array of 3")?;
+    let start = Timestamp(reader.int("a time scale's start: an integer")?);
+    let end = Timestamp(reader.int("a time scale's end: an integer")?);
+    let pixels = read_span(reader)?;
+    let time = TimeScale::new(start, end, pixels).map_err(|_invalid| DecodeError::Malformed {
+        expected: "a time scale: distinct times and finite pixels",
+        at,
+    })?;
+    Ok(Frame {
+        time,
+        value: read_y_scale(reader)?,
+    })
+}
+
+fn read_y_scale(reader: &mut Reader<'_>) -> Result<YScale, DecodeError> {
+    const EXPECTED: &str = "a y scale: [0 or 1, domain, pixels] with a valid domain";
+    let at = reader.at();
+    reader.fields(3, EXPECTED)?;
+    let tag = reader.uint(EXPECTED)?;
+    let domain = read_span(reader)?;
+    let pixels = read_span(reader)?;
+    let malformed = |_invalid| DecodeError::Malformed {
+        expected: EXPECTED,
+        at,
+    };
+    match tag {
+        LINEAR => LinearScale::new(domain, pixels)
+            .map(YScale::Linear)
+            .map_err(malformed),
+        LOG => LogScale::new(domain, pixels)
+            .map(YScale::Log)
+            .map_err(malformed),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+fn write_span(writer: &mut Writer, span: Span) {
+    writer.array(2);
+    writer.f64(span.start);
+    writer.f64(span.end);
+}
+
+fn read_span(reader: &mut Reader<'_>) -> Result<Span, DecodeError> {
+    const EXPECTED: &str = "a span: an array of 2 f64s";
+    reader.fields(2, EXPECTED)?;
+    Ok(Span::new(reader.f64(EXPECTED)?, reader.f64(EXPECTED)?))
+}
+
+/// Writes a drag as `[part, from: point, to: point]`.
+pub(crate) fn write_drag(writer: &mut Writer, drag: &Drag) {
+    writer.array(3);
+    write_part(writer, drag.part);
+    write_point(writer, drag.from);
+    write_point(writer, drag.to);
+}
+
+pub(crate) fn read_drag(reader: &mut Reader<'_>) -> Result<Drag, DecodeError> {
+    reader.fields(3, "a drag: an array of 3")?;
+    Ok(Drag {
+        part: read_part(reader)?,
+        from: read_point(reader)?,
+        to: read_point(reader)?,
+    })
+}
+
+/// Writes a look as `0` plain or `1` selected.
+pub(crate) fn write_look(writer: &mut Writer, look: Look) {
+    writer.uint(match look {
+        Look::Plain => PLAIN,
+        Look::Selected => SELECTED,
+    });
+}
+
+pub(crate) fn read_look(reader: &mut Reader<'_>) -> Result<Look, DecodeError> {
+    const EXPECTED: &str = "a look: 0 or 1";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
+        PLAIN => Ok(Look::Plain),
+        SELECTED => Ok(Look::Selected),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+/// Writes what `create` made as its two fields, `state: bin, dragging: part`, for the caller's
+/// array.
+pub(crate) fn write_created(writer: &mut Writer, created: &Created) {
+    write_bin(writer, &created.state);
+    write_part(writer, created.dragging);
+}
+
+pub(crate) fn read_created(reader: &mut Reader<'_>) -> Result<Created, DecodeError> {
+    Ok(Created {
+        state: reader.bin("a drawing's state: a bin")?.to_vec(),
+        dragging: read_part(reader)?,
+    })
+}
+
+/// Writes what `draw` drew as its two fields, `commands: [command, ...], parts: [[part,
+/// shape], ...]`, for the caller's array.
+pub(crate) fn write_drawn(writer: &mut Writer, drawn: &Drawn) {
+    writer.array(drawn.commands.len());
+    for command in &drawn.commands {
+        write_command(writer, command);
+    }
+    writer.array(drawn.parts.len());
+    for part in &drawn.parts {
+        writer.array(2);
+        write_part(writer, part.part);
+        write_shape(writer, part.shape);
+    }
+}
+
+pub(crate) fn read_drawn(reader: &mut Reader<'_>) -> Result<Drawn, DecodeError> {
+    let len = reader.array("draw commands: an array")?;
+    let mut commands = reader.vec_for(len);
+    for _ in 0..len {
+        commands.push(read_command(reader)?);
+    }
+    let len = reader.array("a drawing's parts: an array")?;
+    let mut parts = reader.vec_for(len);
+    for _ in 0..len {
+        reader.fields(2, "a part's shape: [part, shape]")?;
+        parts.push(PartShape {
+            part: read_part(reader)?,
+            shape: read_shape(reader)?,
+        });
+    }
+    Ok(Drawn { commands, parts })
+}
+
+/// Writes a drawing's state as a `bin`.
+pub(crate) fn write_bin(writer: &mut Writer, bytes: &[u8]) {
+    writer.bin_len(bytes.len());
+    writer.raw(bytes);
+}
+
+fn write_part(writer: &mut Writer, part: Part) {
+    match part {
+        Part::Body => {
+            writer.array(1);
+            writer.uint(BODY);
+        }
+        Part::Handle(handle) => {
+            writer.array(2);
+            writer.uint(HANDLE);
+            writer.uint(handle as u64);
+        }
+    }
+}
+
+fn read_part(reader: &mut Reader<'_>) -> Result<Part, DecodeError> {
+    const EXPECTED: &str = "a part: [0] for the body or [1, handle]";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    let tag = reader.uint(EXPECTED)?;
+    match (tag, fields) {
+        (BODY, 1) => Ok(Part::Body),
+        (HANDLE, 2) => {
+            let handle = reader.uint(EXPECTED)?;
+            let handle = usize::try_from(handle).map_err(|_overflow| DecodeError::Malformed {
+                expected: EXPECTED,
+                at,
+            })?;
+            Ok(Part::Handle(handle))
+        }
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+fn write_command(writer: &mut Writer, command: &Command) {
+    match command {
+        Command::FillRects { color, rects } => {
+            writer.array(3);
+            writer.uint(FILL_RECTS);
+            write_paint(writer, *color);
+            writer.array(rects.len());
+            for &rect in rects {
+                write_rect(writer, rect);
+            }
+        }
+        Command::FillTriangles { color, triangles } => {
+            writer.array(3);
+            writer.uint(FILL_TRIANGLES);
+            write_paint(writer, *color);
+            writer.array(triangles.len());
+            for triangle in triangles {
+                write_points(writer, triangle);
+            }
+        }
+        Command::Segments { stroke, segments } => {
+            writer.array(3);
+            writer.uint(SEGMENTS);
+            write_stroke(writer, *stroke);
+            writer.array(segments.len());
+            for segment in segments {
+                write_points(writer, segment);
+            }
+        }
+        Command::Polyline { stroke, points } => {
+            writer.array(3);
+            writer.uint(POLYLINE);
+            write_stroke(writer, *stroke);
+            write_points(writer, points);
+        }
+        Command::Text {
+            origin,
+            content,
+            size,
+            color,
+        } => {
+            writer.array(5);
+            writer.uint(TEXT);
+            write_point(writer, *origin);
+            writer.str(content);
+            write_length(writer, *size);
+            write_paint(writer, *color);
+        }
+    }
+}
+
+fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
+    const EXPECTED: &str = "a draw command: tag 0 to 4, with its fields";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    let tag = reader.uint(EXPECTED)?;
+    match (tag, fields) {
+        (FILL_RECTS, 3) => Ok(Command::FillRects {
+            color: read_paint(reader)?,
+            rects: read_list(reader, "rectangles: an array", read_rect)?,
+        }),
+        (FILL_TRIANGLES, 3) => Ok(Command::FillTriangles {
+            color: read_paint(reader)?,
+            triangles: read_list(reader, "triangles: an array", read_points::<3>)?,
+        }),
+        (SEGMENTS, 3) => Ok(Command::Segments {
+            stroke: read_stroke(reader)?,
+            segments: read_list(reader, "segments: an array", read_points::<2>)?,
+        }),
+        (POLYLINE, 3) => Ok(Command::Polyline {
+            stroke: read_stroke(reader)?,
+            points: read_list(reader, "points: an array", read_point)?,
+        }),
+        (TEXT, 5) => Ok(Command::Text {
+            origin: read_point(reader)?,
+            content: reader.str("text: a str")?.into(),
+            size: read_length(reader)?,
+            color: read_paint(reader)?,
+        }),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+/// Reads an array whose items `read_item` reads.
+fn read_list<T>(
+    reader: &mut Reader<'_>,
+    expected: &'static str,
+    read_item: fn(&mut Reader<'_>) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
+    let len = reader.array(expected)?;
+    let mut items = reader.vec_for(len);
+    for _ in 0..len {
+        items.push(read_item(reader)?);
+    }
+    Ok(items)
+}
+
+fn write_shape(writer: &mut Writer, shape: Shape) {
+    match shape {
+        Shape::Disc { center, radius } => {
+            writer.array(3);
+            writer.uint(DISC);
+            write_point(writer, center);
+            writer.f32(radius);
+        }
+        Shape::Segment(ends) => {
+            writer.array(2);
+            writer.uint(SEGMENT);
+            write_points(writer, &ends);
+        }
+        Shape::Rect(rect) => {
+            writer.array(2);
+            writer.uint(RECT);
+            write_rect(writer, rect);
+        }
+    }
+}
+
+fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
+    const EXPECTED: &str = "a hit shape: tag 0 to 2, with its fields";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    let tag = reader.uint(EXPECTED)?;
+    match (tag, fields) {
+        (DISC, 3) => Ok(Shape::Disc {
+            center: read_point(reader)?,
+            radius: reader.f32("a disc's radius: an f32")?,
+        }),
+        (SEGMENT, 2) => Ok(Shape::Segment(read_points(reader)?)),
+        (RECT, 2) => Ok(Shape::Rect(read_rect(reader)?)),
+        _ => Err(DecodeError::Malformed {
+            expected: EXPECTED,
+            at,
+        }),
+    }
+}
+
+/// Writes a paint as `[0, 0xRRGGBBAA]` for a colour or `[1, name: str]` for a token.
+fn write_paint(writer: &mut Writer, paint: Paint) {
+    writer.array(2);
+    match paint {
+        Paint::Color(color) => {
+            writer.uint(VALUE);
+            writer.uint(u32::from_be_bytes([color.r, color.g, color.b, color.a]).into());
+        }
+        Paint::Token(token) => {
+            writer.uint(TOKEN);
+            writer.str(token.name());
+        }
+    }
+}
+
+/// Reads a paint. A token name this build doesn't know is an error (ADR 0048).
+fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
+    const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA] or [1, a colour token's name]";
+    let at = reader.at();
+    let malformed = || DecodeError::Malformed {
+        expected: EXPECTED,
+        at,
+    };
+    reader.fields(2, EXPECTED)?;
+    match reader.uint(EXPECTED)? {
+        VALUE => {
+            let rgba = u32::try_from(reader.uint(EXPECTED)?).map_err(|_overflow| malformed())?;
+            let [r, g, b, a] = rgba.to_be_bytes();
+            Ok(Paint::Color(Color { r, g, b, a }))
+        }
+        TOKEN => ColorToken::from_name(reader.str(EXPECTED)?)
+            .map(Paint::Token)
+            .ok_or_else(malformed),
+        _ => Err(malformed()),
+    }
+}
+
+/// Writes a length as `[0, pixels: f32]` or `[1, name: str]` for a token.
+fn write_length(writer: &mut Writer, length: Length) {
+    writer.array(2);
+    match length {
+        Length::Pixels(pixels) => {
+            writer.uint(VALUE);
+            writer.f32(pixels);
+        }
+        Length::Token(token) => {
+            writer.uint(TOKEN);
+            writer.str(token.name());
+        }
+    }
+}
+
+/// Reads a length. A token name this build doesn't know is an error (ADR 0048).
+fn read_length(reader: &mut Reader<'_>) -> Result<Length, DecodeError> {
+    const EXPECTED: &str = "a length: [0, pixels: f32] or [1, a length token's name]";
+    let at = reader.at();
+    let malformed = || DecodeError::Malformed {
+        expected: EXPECTED,
+        at,
+    };
+    reader.fields(2, EXPECTED)?;
+    match reader.uint(EXPECTED)? {
+        VALUE => Ok(Length::Pixels(reader.f32(EXPECTED)?)),
+        TOKEN => LengthToken::from_name(reader.str(EXPECTED)?)
+            .map(Length::Token)
+            .ok_or_else(malformed),
+        _ => Err(malformed()),
+    }
+}
+
+/// Writes a stroke as `[color: paint, width: length]`.
+fn write_stroke(writer: &mut Writer, stroke: Stroke) {
+    writer.array(2);
+    write_paint(writer, stroke.color);
+    write_length(writer, stroke.width);
+}
+
+fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
+    reader.fields(2, "a stroke: [paint, length]")?;
+    Ok(Stroke {
+        color: read_paint(reader)?,
+        width: read_length(reader)?,
+    })
+}
+
+/// Writes a rectangle as `[x, y, width, height]`, each an `f32`.
+fn write_rect(writer: &mut Writer, rect: Rect) {
+    writer.array(4);
+    for value in [rect.x, rect.y, rect.width, rect.height] {
+        writer.f32(value);
+    }
+}
+
+fn read_rect(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
+    const EXPECTED: &str = "a rectangle: an array of 4 f32s";
+    reader.fields(4, EXPECTED)?;
+    Ok(Rect {
+        x: reader.f32(EXPECTED)?,
+        y: reader.f32(EXPECTED)?,
+        width: reader.f32(EXPECTED)?,
+        height: reader.f32(EXPECTED)?,
+    })
+}
+
+/// Writes a point as `[x, y]`, each an `f32`.
+pub(crate) fn write_point(writer: &mut Writer, point: Point) {
+    writer.array(2);
+    writer.f32(point.x);
+    writer.f32(point.y);
+}
+
+pub(crate) fn read_point(reader: &mut Reader<'_>) -> Result<Point, DecodeError> {
+    const EXPECTED: &str = "a point: an array of 2 f32s";
+    reader.fields(2, EXPECTED)?;
+    Ok(Point::new(reader.f32(EXPECTED)?, reader.f32(EXPECTED)?))
+}
+
+fn write_points(writer: &mut Writer, points: &[Point]) {
+    writer.array(points.len());
+    for &point in points {
+        write_point(writer, point);
+    }
+}
+
+/// Reads an array of exactly `N` points, such as a triangle's corners.
+fn read_points<const N: usize>(reader: &mut Reader<'_>) -> Result<[Point; N], DecodeError> {
+    reader.fields(N, "points: an array of 2 for a segment, 3 for a triangle")?;
+    let mut points = [Point::new(0.0, 0.0); N];
+    for point in &mut points {
+        *point = read_point(reader)?;
+    }
+    Ok(points)
+}
+
+#[cfg(test)]
+mod tests;

@@ -95,6 +95,12 @@ impl<'a> Reader<'a> {
         self.rmp(expected, decode::read_f64)
     }
 
+    /// An `f32`, with every NaN turned into the same NaN, as the crate does for `f64`s.
+    pub(crate) fn f32(&mut self, expected: &'static str) -> Result<f32, DecodeError> {
+        let value = self.rmp(expected, decode::read_f32)?;
+        Ok(if value.is_nan() { f32::NAN } else { value })
+    }
+
     pub(crate) fn bool(&mut self, expected: &'static str) -> Result<bool, DecodeError> {
         self.rmp(expected, decode::read_bool)
     }

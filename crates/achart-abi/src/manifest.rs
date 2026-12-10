@@ -44,6 +44,9 @@ pub enum Role {
     /// Side effects out of the app, such as an alert: a graph node with inputs and no outputs,
     /// which speaks the compute messages (ADR 0029).
     Sink,
+    /// A kind of drawing, such as a trendline: answers the tool messages, Create, Drag and
+    /// Draw, and keeps nothing between them (ADR 0038, ADR 0048).
+    Tool,
 }
 
 impl Role {
@@ -51,6 +54,7 @@ impl Role {
         match self {
             Self::Compute => 0,
             Self::Sink => 1,
+            Self::Tool => 2,
         }
     }
 
@@ -58,6 +62,7 @@ impl Role {
         match tag {
             0 => Some(Self::Compute),
             1 => Some(Self::Sink),
+            2 => Some(Self::Tool),
             _ => None,
         }
     }
@@ -172,7 +177,7 @@ fn malformed(expected: &'static str, at: usize) -> DecodeError {
 
 fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
-    const EXPECTED_ROLE: &str = "a role: 0 or 1";
+    const EXPECTED_ROLE: &str = "a role: 0 to 2";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);

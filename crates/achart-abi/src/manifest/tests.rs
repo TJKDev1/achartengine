@@ -127,6 +127,19 @@ fn the_sink_role_and_the_bus_and_user_hosts_permissions_match_adr_0029() {
 }
 
 #[test]
+fn the_tool_role_is_tag_2_and_decodes() {
+    const TRENDLINE: StaticManifest = StaticManifest {
+        roles: &[Role::Tool],
+        ..SMA
+    };
+    let bytes = encode(&TRENDLINE);
+    // Roles: [2]. Permissions: [].
+    assert!(bytes.ends_with(&[0x91, 2, 0x90]), "{bytes:x?}");
+    let manifest = Manifest::decode(&bytes).unwrap();
+    assert_eq!(manifest.roles, vec![Role::Tool], "the role reads back");
+}
+
+#[test]
 fn encode_works_in_const_with_the_measured_length() {
     const BYTES: Result<[u8; SMA.encoded_len()], &str> = SMA.encode();
     assert_eq!(BYTES.map(|bytes| bytes.to_vec()), Ok(encode(&SMA)));
@@ -291,7 +304,7 @@ fn decode_refuses_bad_roles() {
         "no roles"
     );
     assert_eq!(
-        malformed_at(&sma_with(&[0x91, 2], &[0x90])),
+        malformed_at(&sma_with(&[0x91, 3], &[0x90])),
         roles_at + 1,
         "an unknown role"
     );

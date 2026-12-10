@@ -104,6 +104,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Permission
 pub enum achart_abi::manifest::Role
 pub achart_abi::manifest::Role::Compute
 pub achart_abi::manifest::Role::Sink
+pub achart_abi::manifest::Role::Tool
 impl core::clone::Clone for achart_abi::manifest::Role
 pub fn achart_abi::manifest::Role::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Role
@@ -1073,6 +1074,17 @@ impl<'a> core::marker::UnsafeUnpin for achart_abi::MessagePart<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::MessagePart<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::MessagePart<'a>
 pub enum achart_abi::Request
+pub achart_abi::Request::Create
+pub achart_abi::Request::Create::at: achart_draw::Point
+pub achart_abi::Request::Create::frame: achart_tools::Frame
+pub achart_abi::Request::Drag
+pub achart_abi::Request::Drag::drag: achart_tools::Drag
+pub achart_abi::Request::Drag::frame: achart_tools::Frame
+pub achart_abi::Request::Drag::state: alloc::vec::Vec<u8>
+pub achart_abi::Request::Draw
+pub achart_abi::Request::Draw::frame: achart_tools::Frame
+pub achart_abi::Request::Draw::look: achart_tools::Look
+pub achart_abi::Request::Draw::state: alloc::vec::Vec<u8>
 pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
 pub achart_abi::Request::Init::orders: core::option::Option<achart_abi::manifest::Orders>
@@ -1108,6 +1120,9 @@ pub enum achart_abi::Response
 pub achart_abi::Response::Changes
 pub achart_abi::Response::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Response::Changes::rng: achart_core::rng::Rng
+pub achart_abi::Response::Created(achart_tools::Created)
+pub achart_abi::Response::Dragged(alloc::vec::Vec<u8>)
+pub achart_abi::Response::Drawn(achart_tools::Drawn)
 pub achart_abi::Response::Error(alloc::string::String)
 pub achart_abi::Response::Outputs(alloc::vec::Vec<achart_core::schema::Schema>)
 pub achart_abi::Response::Ports
@@ -1603,6 +1618,9 @@ pub fn alloc::vec::Vec<u8>::encode(&self) -> core::result::Result<alloc::vec::Ve
 impl achart_abi::CallValue for core::option::Option<alloc::vec::Vec<u8>>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn core::option::Option<alloc::vec::Vec<u8>>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_create(achart_draw::Point, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_drag(&[u8], &achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_draw(&[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

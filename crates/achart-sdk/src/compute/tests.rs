@@ -247,6 +247,34 @@ fn outputs_for_fails_before_init() {
 }
 
 #[test]
+fn a_compute_plugin_refuses_the_tool_messages() {
+    let mut plugin = initialized();
+    let request = Request::Draw {
+        state: Vec::new(),
+        frame: achart_tools::Frame {
+            time: achart_view::TimeScale::new(
+                Timestamp(0),
+                Timestamp(1),
+                achart_view::Span::new(0.0, 1.0),
+            )
+            .unwrap(),
+            value: achart_tools::YScale::Linear(
+                achart_view::LinearScale::new(
+                    achart_view::Span::new(0.0, 1.0),
+                    achart_view::Span::new(0.0, 1.0),
+                )
+                .unwrap(),
+            ),
+        },
+        look: achart_tools::Look::Plain,
+    };
+    assert_eq!(
+        answer(&mut plugin, &request.encode().unwrap()),
+        error("a compute plugin doesn't answer the tool messages")
+    );
+}
+
+#[test]
 fn debug_output_shows_the_node_and_inputs() {
     assert_eq!(
         format!("{:?}", initialized()),

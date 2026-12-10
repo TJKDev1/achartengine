@@ -1,5 +1,6 @@
-//! What [`compute_plugin!`](crate::compute_plugin) exports: `alloc`, `free` and `call`
-//! (ADR 0001). The macro defines the exported functions in the plugin, and they call these.
+//! What [`compute_plugin!`](crate::compute_plugin) and [`tool_plugin!`](crate::tool_plugin)
+//! export: `alloc`, `free` and `call` (ADR 0001). The macros define the exported functions in
+//! the plugin, and they call these.
 //!
 //! The plugin's one import, `achart::host_call`, is here too, behind [`call_host`].
 
@@ -7,6 +8,8 @@ use std::alloc::{Layout, alloc as allocate, dealloc};
 use std::cell::RefCell;
 use std::ptr;
 use std::slice;
+
+use achart_tools::Tool;
 
 use crate::ComputePlugin;
 
@@ -54,11 +57,35 @@ pub unsafe fn free(ptr: u32, len: u32) {
 ///
 /// The host wrote the request into a buffer from `alloc(len)` and hands it over.
 pub unsafe fn call(ptr: u32, len: u32, make_plugin: fn() -> ComputePlugin) -> u64 {
+    let answer = |request: &[u8]| {
+        PLUGIN.with_borrow_mut(|plugin| plugin.get_or_insert_with(make_plugin).answer(request))
+    };
+    // SAFETY: the caller's promise, passed on.
+    unsafe { answer_with(ptr, len, answer) }
+}
+
+/// [`call`] for a tool plugin, which `tool` answers. A tool keeps nothing between calls, so
+/// there is no plugin to create.
+///
+/// # Safety
+///
+/// As for [`call`].
+pub unsafe fn call_tool(ptr: u32, len: u32, tool: &dyn Tool) -> u64 {
+    // SAFETY: the caller's promise, passed on.
+    unsafe { answer_with(ptr, len, |request| crate::answer_tool(tool, request)) }
+}
+
+/// Answers the request in `len` bytes at `ptr` with `answer`, frees the request, and returns
+/// the response's buffer as `ptr << 32 | len`.
+///
+/// # Safety
+///
+/// As for [`call`].
+unsafe fn answer_with(ptr: u32, len: u32, answer: impl FnOnce(&[u8]) -> Vec<u8>) -> u64 {
     // SAFETY: the host wrote `len` bytes at `ptr`, in a buffer `alloc` returned.
     let request =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(ptr as usize), len as usize) };
-    let response =
-        PLUGIN.with_borrow_mut(|plugin| plugin.get_or_insert_with(make_plugin).answer(request));
+    let response = answer(request);
     // SAFETY: the buffer came from `alloc(len)`, and `request` isn't used after this.
     unsafe {
         free(ptr, len);

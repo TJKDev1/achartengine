@@ -11,6 +11,11 @@ use achart_core::{
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Color, Command, Length, Point, Rect, Stroke};
+use achart_tools::{Drag, Drawn, Frame, Look, Part, PartShape, Tool, Trendline, YScale};
+use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+
 type Seeds = Vec<(&'static str, Vec<u8>)>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -80,7 +85,56 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("update", update.encode()?),
         ("revise", revise.encode()?),
         ("outputs_for", outputs_for.encode()?),
+        (
+            "create",
+            achart_abi::encode_create(Point::new(12.5, 40.0), &linear_frame()?)?,
+        ),
+        (
+            "drag",
+            achart_abi::encode_drag(&trendline()?, &body_drag(), &log_frame()?)?,
+        ),
+        (
+            "draw",
+            achart_abi::encode_draw(&trendline()?, &log_frame()?, Look::Selected)?,
+        ),
     ])
+}
+
+/// A frame on a linear y scale.
+fn linear_frame() -> Result<Frame, Box<dyn std::error::Error>> {
+    Ok(Frame {
+        time: TimeScale::new(Timestamp(0), Timestamp(60_000), Span::new(0.0, 640.0))?,
+        value: YScale::Linear(LinearScale::new(
+            Span::new(90.0, 110.0),
+            Span::new(480.0, 0.0),
+        )?),
+    })
+}
+
+/// A frame on a log y scale.
+fn log_frame() -> Result<Frame, Box<dyn std::error::Error>> {
+    Ok(Frame {
+        time: TimeScale::new(Timestamp(-60_000), Timestamp(0), Span::new(0.0, 640.0))?,
+        value: YScale::Log(LogScale::new(
+            Span::new(1.0, 1000.0),
+            Span::new(480.0, 0.0),
+        )?),
+    })
+}
+
+/// A trendline's state, made by the native tool.
+fn trendline() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    Ok(Trendline
+        .create(Point::new(10.0, 20.0), &linear_frame()?)?
+        .state)
+}
+
+fn body_drag() -> Drag {
+    Drag {
+        part: Part::Body,
+        from: Point::new(10.0, 20.0),
+        to: Point::new(30.0, -5.0),
+    }
 }
 
 fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
@@ -105,7 +159,56 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("changes", changes.encode()?),
         ("error", error.encode()?),
         ("outputs", outputs.encode()?),
+        (
+            "created",
+            Response::Created(Trendline.create(Point::new(1.0, 2.0), &log_frame()?)?).encode()?,
+        ),
+        ("dragged", Response::Dragged(trendline()?).encode()?),
+        (
+            "drawn",
+            Response::Drawn(Trendline.draw(&trendline()?, &linear_frame()?, Look::Selected)?)
+                .encode()?,
+        ),
+        (
+            "drawn_other_commands",
+            Response::Drawn(other_commands()).encode()?,
+        ),
     ])
+}
+
+/// The commands and shapes a trendline doesn't draw.
+fn other_commands() -> Drawn {
+    let corner = Point::new(-1.5, 2.0);
+    Drawn {
+        commands: vec![
+            Command::FillTriangles {
+                color: Color::rgb(1, 2, 3).into(),
+                triangles: vec![[corner, Point::new(4.0, 5.0), Point::new(6.0, -7.0)]],
+            },
+            Command::Polyline {
+                stroke: Stroke {
+                    color: ColorToken::Line.into(),
+                    width: Length::Pixels(1.5),
+                },
+                points: vec![corner, Point::new(f32::NAN, 0.0)],
+            },
+            Command::Text {
+                origin: corner,
+                content: "label".into(),
+                size: LengthToken::TextSize.into(),
+                color: ColorToken::Text.into(),
+            },
+        ],
+        parts: vec![PartShape {
+            part: Part::Handle(3),
+            shape: Shape::Rect(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 8.0,
+                height: -8.0,
+            }),
+        }],
+    }
 }
 
 /// A schema keyed by time, with both order tags.

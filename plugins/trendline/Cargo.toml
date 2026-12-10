@@ -1,0 +1,30 @@
+[package]
+name = "achart-plugin-trendline"
+description = "First-party AChartEngine plugin: the trendline of achart-tools as a tool plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+# Plugins ship as wasm modules, not as crates.
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../crates/achart-sdk", version = "0.0.0" }
+achart-tools = { path = "../../crates/achart-tools", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build beside the native trendline.
+achart-host-wasmtime = { path = "../../crates/achart-host-wasmtime", version = "0.0.0", features = [
+  "testing",
+] }
