@@ -87,8 +87,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **Bus:** plugins offer commands, with keybindings and context-menu entries, in an
   `achart.commands` section. The app lists them with `Bus::commands` and runs one with
   `Bus::invoke` or `Bus::invoke_node`, and the SDK takes them with `host::command::handle`.
-  `crosshair.1` and `selection.1` are shared topics with typed messages, which the SDK
-  publishes and reads with `bus::publish_message` and `bus::subscribe_to`. What the bus changes
+  `crosshair.1`, `symbol.1` and `selection.1` are shared topics with typed messages, the first
+  two with the link group of ADR 0051, which the SDK publishes and reads with `bus::publish_message` and `bus::subscribe_to`. What the bus changes
   in the graph is journaled where it enters, so a replay needs no bus (#117, ADR 0052).
 - **Workspaces:** `achart-workspace` saves a graph into `workspace.json`, and the graph is
   rebuilt from it (#196, ADR 0035).

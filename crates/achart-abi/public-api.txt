@@ -5,7 +5,6 @@ pub achart_abi::bus::Selected::Nothing
 pub achart_abi::bus::Selected::Rows
 pub achart_abi::bus::Selected::Rows::from: achart_core::column::Timestamp
 pub achart_abi::bus::Selected::Rows::to: achart_core::column::Timestamp
-pub achart_abi::bus::Selected::Symbol(alloc::string::String)
 impl core::clone::Clone for achart_abi::bus::Selected
 pub fn achart_abi::bus::Selected::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::bus::Selected
@@ -49,6 +48,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Alert
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Alert
 pub struct achart_abi::bus::Crosshair
 pub achart_abi::bus::Crosshair::at: core::option::Option<achart_abi::bus::CrosshairAt>
+pub achart_abi::bus::Crosshair::group: core::option::Option<u64>
 pub achart_abi::bus::Crosshair::source: alloc::string::String
 impl achart_abi::bus::TopicMessage for achart_abi::bus::Crosshair
 pub const achart_abi::bus::Crosshair::TOPIC: &'static str
@@ -114,9 +114,35 @@ impl core::marker::Unpin for achart_abi::bus::Selection
 impl core::marker::UnsafeUnpin for achart_abi::bus::Selection
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Selection
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Selection
+pub struct achart_abi::bus::SymbolChange
+pub achart_abi::bus::SymbolChange::group: core::option::Option<u64>
+pub achart_abi::bus::SymbolChange::source: alloc::string::String
+pub achart_abi::bus::SymbolChange::symbol: alloc::string::String
+impl achart_abi::bus::TopicMessage for achart_abi::bus::SymbolChange
+pub const achart_abi::bus::SymbolChange::TOPIC: &'static str
+pub fn achart_abi::bus::SymbolChange::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::SymbolChange::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::bus::SymbolChange
+pub fn achart_abi::bus::SymbolChange::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::bus::SymbolChange
+impl core::cmp::PartialEq for achart_abi::bus::SymbolChange
+pub fn achart_abi::bus::SymbolChange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::SymbolChange
+pub fn achart_abi::bus::SymbolChange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::SymbolChange
+impl core::marker::Forget for achart_abi::bus::SymbolChange
+impl core::marker::Freeze for achart_abi::bus::SymbolChange
+impl core::marker::Move for achart_abi::bus::SymbolChange
+impl core::marker::Send for achart_abi::bus::SymbolChange
+impl core::marker::Sync for achart_abi::bus::SymbolChange
+impl core::marker::Unpin for achart_abi::bus::SymbolChange
+impl core::marker::UnsafeUnpin for achart_abi::bus::SymbolChange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::SymbolChange
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::SymbolChange
 pub const achart_abi::bus::ALERT: &str
 pub const achart_abi::bus::CROSSHAIR: &str
 pub const achart_abi::bus::SELECTION: &str
+pub const achart_abi::bus::SYMBOL: &str
 pub trait achart_abi::bus::TopicMessage: core::marker::Sized
 pub const achart_abi::bus::TopicMessage::TOPIC: &'static str
 pub fn achart_abi::bus::TopicMessage::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
@@ -133,6 +159,10 @@ impl achart_abi::bus::TopicMessage for achart_abi::bus::Selection
 pub const achart_abi::bus::Selection::TOPIC: &'static str
 pub fn achart_abi::bus::Selection::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::bus::Selection::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::bus::TopicMessage for achart_abi::bus::SymbolChange
+pub const achart_abi::bus::SymbolChange::TOPIC: &'static str
+pub fn achart_abi::bus::SymbolChange::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::SymbolChange::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub mod achart_abi::commands
 pub enum achart_abi::commands::ChordKey
 pub achart_abi::commands::ChordKey::Character(alloc::string::String)

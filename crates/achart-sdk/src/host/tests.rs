@@ -400,6 +400,7 @@ fn natively_bus_calls_fail() {
     assert_eq!(bus::subscribe("alert").unwrap_err(), no_host);
     let crosshair = bus::Crosshair {
         source: "pane".into(),
+        group: None,
         at: None,
     };
     assert_eq!(bus::publish_message(&crosshair), Err(no_host.clone()));
@@ -421,6 +422,7 @@ fn messages_decode_each_and_skip_one_that_doesnt() {
     let mut crosshairs = messages::<bus::Crosshair>(23);
     let moved = bus::Crosshair {
         source: "pane".into(),
+        group: Some(1),
         at: Some(bus::CrosshairAt {
             time: achart_core::Timestamp(4),
             price: Some(1.5),
@@ -436,7 +438,7 @@ fn messages_decode_each_and_skip_one_that_doesnt() {
         Some(Err(HostError {
             kind: ErrorKind::Malformed,
             message: "couldn't decode a message on crosshair.1: expected a crosshair: an array \
-                      of 2 at byte 0"
+                      of 3 at byte 0"
                 .into(),
         }))
     );

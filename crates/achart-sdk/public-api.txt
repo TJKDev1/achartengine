@@ -39,8 +39,10 @@ pub use achart_sdk::host::bus::CROSSHAIR
 pub use achart_sdk::host::bus::Crosshair
 pub use achart_sdk::host::bus::CrosshairAt
 pub use achart_sdk::host::bus::SELECTION
+pub use achart_sdk::host::bus::SYMBOL
 pub use achart_sdk::host::bus::Selected
 pub use achart_sdk::host::bus::Selection
+pub use achart_sdk::host::bus::SymbolChange
 pub use achart_sdk::host::bus::TopicMessage
 pub struct achart_sdk::host::bus::Messages<M>
 impl<M: achart_abi::bus::TopicMessage> achart_sdk::host::bus::Messages<M>

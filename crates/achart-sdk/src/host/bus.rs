@@ -11,8 +11,8 @@
 //! those rows itself.
 //!
 //! The engine's topics each have a message type that implements [`TopicMessage`], such as
-//! [`Crosshair`] on [`CROSSHAIR`] and [`Selection`] on [`SELECTION`], which charts and panels
-//! share (ADR 0052). [`publish_message`] encodes one and publishes it on its topic, and
+//! [`Crosshair`] on [`CROSSHAIR`], [`SymbolChange`] on [`SYMBOL`] and [`Selection`] on
+//! [`SELECTION`], which charts and panels share (ADR 0052). [`publish_message`] encodes one and publishes it on its topic, and
 //! [`subscribe_to`] decodes each message of the topic as it arrives.
 //!
 //! A sink that tells the user when a row arrives:
@@ -32,7 +32,8 @@
 use core::marker::PhantomData;
 
 pub use achart_abi::bus::{
-    ALERT, Alert, CROSSHAIR, Crosshair, CrosshairAt, SELECTION, Selected, Selection, TopicMessage,
+    ALERT, Alert, CROSSHAIR, Crosshair, CrosshairAt, SELECTION, SYMBOL, Selected, Selection,
+    SymbolChange, TopicMessage,
 };
 use achart_abi::{CallValue, HostRequest};
 

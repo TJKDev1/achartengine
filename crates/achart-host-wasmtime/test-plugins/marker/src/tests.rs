@@ -58,7 +58,8 @@ impl Run {
 
     fn move_crosshair(&self, at: CrosshairAt) {
         let crosshair = Crosshair {
-            source: "pane.1".into(),
+            source: "window.1".into(),
+            group: Some(1),
             at: Some(at),
         };
         self.host

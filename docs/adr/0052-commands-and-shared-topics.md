@@ -12,10 +12,12 @@ one topic, `alert`, and [ADR 0046](0046-service-contracts.md) built services. Th
 messages, and §6.4 asks for messages in the versioned format of the roles, which `alert` isn't:
 ADR 0046 left topics without versions.
 
-Two issues wait on this. #60 links the crosshair and the symbol across charts, so charts and
-panels need a crosshair and a selection they all read. #61 is a settings screen that lists the
-keybindings of the app and of every plugin, and lets the user change them, so the app has to
-know a plugin's keybindings, and the commands they run, to list them.
+Two issues wait on this. #60 links the crosshair and the symbol across charts, and
+[ADR 0051](0051-chart-layouts-and-link-groups.md) says what its messages carry: a chart's link group
+with the crosshair's time, or none when the cursor leaves the chart, and a link group with a symbol.
+Charts and panels also need a selection they all read. #61 is a settings screen that lists the
+keybindings of the app and of every plugin, and lets the user change them, so the app has to know a
+plugin's keybindings, and the commands they run, to list them.
 
 Issue #117 also asks which bus messages the journal records. DESIGN §7 journals what enters the
 graph from outside it, so a replay gives the same outputs. A crosshair moves many times a
@@ -108,7 +110,8 @@ each item to its recipients in the order they subscribed or started handling.
 | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
 
 A command's id follows the id rule of ADR 0012 and appears once. A title is 1 to 64 bytes. A
-character key is one character as the keyboard layout types it without Shift, such as `k`. A
+character key is one character as the keyboard layout types it without Shift, such as `k`, and
+not a space or a control character, which are named keys or type nothing. A
 keybinding or menu entry names a command the plugin declares, a chord appears once, and a
 context and command appear together once. Each list holds at most 64 entries, since the host
 reads the section from a module the user hasn't approved yet. `achart-abi` has `Commands` and
@@ -131,12 +134,18 @@ that names its topic:
 
 | Topic | Message |
 |-------|---------|
-| `crosshair.1` | `[source: str, at]`; at `[time, price: f64 or nil]` or nil when the pointer left |
-| `selection.1` | `[source: str, selected]`; selected `[0]` nothing, `[1, symbol: str]`, or `[2, from, to]` the rows between two times |
+| `crosshair.1` | `[source: str, group: uint or nil, at]`; at `[time, price: f64 or nil]` or nil when the pointer left |
+| `symbol.1` | `[source: str, group: uint or nil, symbol: str]` |
+| `selection.1` | `[source: str, selected]`; selected `[0]` nothing or `[1, from, to]` the rows between two times |
 
-`source` names who published it, such as a pane's id or a plugin's, so a chart can skip its
-own. The app publishes on them with `Bus::publish`, and a plugin with the `bus` permission for
-the topic. `alert` keeps its name and layout, and a change to it would go to `alert.2`.
+`source` names who published it, such as a window's id or a plugin's, so a window can skip its own.
+`group` is the number of the chart's `LinkGroup` (ADR 0051), or nil for a chart in no group: a
+window that gets a crosshair or a symbol runs the layout's linking functions for its charts in that
+group, and a panel may follow any chart. The symbol is a topic of its own rather than a kind of
+selection, since it's what a group of charts shows and not something the user picked once: a
+watchlist publishes on `symbol.1` with the group it drives. The app publishes on them with
+`Bus::publish`, and a plugin with the `bus` permission for the topic. `alert` keeps its name and
+layout, and a change to it would go to `alert.2`.
 
 `ABI_VERSION` stays 9. The section is optional, and a host that doesn't know the new call
 answers it as unknown, which no plugin built before it makes.
@@ -152,5 +161,6 @@ answers it as unknown, which no plugin built before it makes.
   out of its outputs records nothing.
 - Plugins can't invoke commands, and keybindings are listed but not matched: the app compares
   a `KeyEvent` with each chord, as #61 decides.
-- Selection and crosshair carry no link group, so every chart that subscribes follows every
-  other. A group would be a field of version 2, or a topic per group, when #60 asks for one.
+- The crosshair and the symbol carry the link group of ADR 0051 from their first version, so
+  linked charts in two windows (#131) need no `crosshair.2`. A selection carries none: a list of
+  trades follows whichever chart selected rows.
