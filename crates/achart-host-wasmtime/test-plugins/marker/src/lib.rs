@@ -95,9 +95,17 @@ impl Marker {
                 let Some((time, price)) = point else {
                     return Ok(false);
                 };
-                self.marks.retain(|&(marked, _)| marked != time);
-                let slot = self.marks.partition_point(|&(marked, _)| marked < time);
-                self.marks.insert(slot, (time, price));
+                match self
+                    .marks
+                    .binary_search_by(|&(marked, _)| marked.cmp(&time))
+                {
+                    Ok(slot) => {
+                        if let Some(mark) = self.marks.get_mut(slot) {
+                            *mark = (time, price);
+                        }
+                    }
+                    Err(slot) => self.marks.insert(slot, (time, price)),
+                }
                 let selection = Selection {
                     source: ID.into(),
                     selected: Selected::Rows {

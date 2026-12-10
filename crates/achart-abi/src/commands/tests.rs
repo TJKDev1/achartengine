@@ -398,11 +398,13 @@ fn each_list_holds_at_most_64_entries() {
             ),
         ] {
             assert_eq!(declared.check().err(), expected.err(), "{list}, {count}");
-            if count == 65 {
-                let writer = declared.write::<8192>();
-                let decoded = Commands::decode(writer.bytes.get(..writer.len).unwrap());
-                assert!(decoded.is_err(), "{list}, {count}: decode refuses it too");
-            }
+            let writer = declared.write::<8192>();
+            let decoded = Commands::decode(writer.bytes.get(..writer.len).unwrap());
+            assert_eq!(
+                decoded.is_ok(),
+                count == 64,
+                "{list}, {count}: decode agrees"
+            );
         }
     }
 }

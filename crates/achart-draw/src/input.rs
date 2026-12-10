@@ -243,3 +243,26 @@ pub enum TouchPhase {
     /// The platform took the touch away, as when a system gesture starts.
     Cancelled,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Modifiers;
+
+    #[test]
+    fn each_modifier_constant_holds_its_key_alone() {
+        let held = |modifiers: Modifiers| {
+            [
+                modifiers.shift,
+                modifiers.control,
+                modifiers.alt,
+                modifiers.meta,
+            ]
+        };
+        assert_eq!(held(Modifiers::NONE), [false; 4]);
+        assert_eq!(held(Modifiers::SHIFT), [true, false, false, false]);
+        assert_eq!(held(Modifiers::CONTROL), [false, true, false, false]);
+        assert_eq!(held(Modifiers::ALT), [false, false, true, false]);
+        assert_eq!(held(Modifiers::META), [false, false, false, true]);
+        assert_eq!(Modifiers::NONE, Modifiers::default());
+    }
+}

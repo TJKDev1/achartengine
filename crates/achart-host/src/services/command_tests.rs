@@ -6,7 +6,7 @@ use achart_abi::{
     CallResult, CallValue, Commands, ErrorKind, HostError, HostRequest, HostResponse,
 };
 use achart_core::{Licence, Timestamp};
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -298,6 +298,12 @@ fn forgetting_the_call_stops_the_invocations() {
         call(&mut node, &HostRequest::Forget { id: 0 }),
         HostResponse::Done
     );
+    bus.deliver();
+    assert_eq!(
+        bus.handler_count(),
+        0,
+        "a delivery drops the handler, even with nothing to deliver"
+    );
     bus.invoke(MARKER, &invocation("mark", None)).unwrap();
     bus.deliver();
     assert!(!link.has_results(), "the forgotten call gets nothing");
@@ -370,4 +376,16 @@ fn a_plugin_that_offers_commands_is_journaled() {
     assert!(with.journaled());
     let (_node, without) = node_on(None, MARKER, Commands::default(), &[]);
     assert!(!without.journaled());
+}
+
+#[test]
+fn invoke_errors_say_why() {
+    assert_eq!(
+        InvokeError::UnknownCommand.to_string(),
+        "the plugin offers no such command"
+    );
+    assert_eq!(
+        InvokeError::Full.to_string(),
+        "the bus holds as many messages as it may until the next delivery"
+    );
 }

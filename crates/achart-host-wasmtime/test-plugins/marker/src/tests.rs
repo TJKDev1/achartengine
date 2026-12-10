@@ -26,6 +26,12 @@ impl Run {
         let mut graph = Graph::with_seed(1);
         let (node, link) = build(&host).unwrap();
         assert!(node.journaled(), "a plugin with commands is journaled");
+        let [output] = node.outputs().try_into().unwrap();
+        assert_eq!(
+            output.columns.first().map(|column| column.name.as_str()),
+            Some("price"),
+            "one output of prices keyed by time"
+        );
         let node = graph.add_node(node, description());
         let mut run = Self {
             host,
@@ -167,12 +173,23 @@ fn a_command_marks_where_the_crosshair_is_and_selects_it() {
         "a chart menu's point wins over the crosshair"
     );
 
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", Some((50, 8.0))))
+        .unwrap();
+    run.step();
+    assert_eq!(
+        run.marks(),
+        [(50, 8.0), (100, 42.5)],
+        "marking a time again moves its mark"
+    );
+
     run.move_crosshair(at(200, None));
     run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
     run.step();
     assert_eq!(
         run.marks(),
-        [(50, 7.0), (100, 42.5)],
+        [(50, 8.0), (100, 42.5)],
         "over the time axis there's no price to mark"
     );
 }

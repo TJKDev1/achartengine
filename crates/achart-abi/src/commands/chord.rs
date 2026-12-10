@@ -76,7 +76,7 @@ pub(super) const fn modifier_bits(modifiers: Modifiers) -> u64 {
         alt,
         meta,
     } = modifiers;
-    (shift as u64) | ((control as u64) << 1) | ((alt as u64) << 2) | ((meta as u64) << 3)
+    shift as u64 + 2 * control as u64 + 4 * alt as u64 + 8 * meta as u64
 }
 
 /// The modifiers whose bits `bits` are, or `None` past the four.
