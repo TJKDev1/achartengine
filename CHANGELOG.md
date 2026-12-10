@@ -86,6 +86,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   (#170), WebSocket (#173), server-sent events (#174) and secrets (#175, ADR 0026).
 - **Plugins:** a plugin source loads older rows when the host asks, and can keep them in its
   store so a restart reads them back instead of fetching them (#191, ADR 0054).
+- **sdk:** `host::storage::RangeCache` keeps a source's cached ranges: it stores the plugin's
+  bytes per range, lists a range only once they're stored, reads a span the ranges cover with no
+  hole, joins overlapping ranges, and deletes rows a stop left unlisted. A range leaves the list
+  when `forget` drops it, when a range that contains it joins, or when the list passes 2048
+  ranges. A read of a range whose key was deleted or written over fails with
+  `CacheError::Lost`. The list is format 1; a later SDK may stop reading it, and then fetches
+  the ranges again (#240, ADR 0057).
 - **Plugins:** each node's fuel and time metered, and plugins reloaded while running (#194).
 - **Data plugins:** CSV and seeded random-walk sources (#81), and a recomputed SMA and an
   incremental EMA, also built as plugins (#82, #115).

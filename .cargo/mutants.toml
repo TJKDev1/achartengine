@@ -33,6 +33,17 @@ exclude_re = [
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
   'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
   'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
+  # `RangeCache`'s writes and deletes, and the keys they use, only reach the host, which
+  # natively fails every call, so the SDK's tests can't see them. The history test plugin
+  # (`test-plugins/history`) checks them in a wasm build: the list and the key of each range it
+  # stores, and the deleted rows a stop left unlisted. The SDK's tests check which ranges and
+  # generations each call is for.
+  'achart-sdk/src/host/storage/range_cache\.rs:.* replace RangeCache::(store|write_list|delete_rows) with \(\)',
+  'achart-sdk/src/host/storage/range_cache\.rs:.* (delete ! in RangeCache::forget|replace (list_key|rows_key) -> String)',
+  # The test host answers every host call before the node's next update, so the history plugin
+  # never runs while its cache's list or a load is still on the way, and no test can reach the
+  # guard that waits for them. A real host answers later, which is why the guard exists.
+  'test-plugins/history/src/lib\.rs:.* replace \|\| with && in History::start_loading',
   # Most of winit's window events hold a `DeviceId`, which a test can only make with the unsafe
   # `DeviceId::dummy`, so the arms of `InputTranslator::translate` that read one can't be
   # tested. Each arm calls a helper that the tests in `input/tests.rs` check. For the same reason
