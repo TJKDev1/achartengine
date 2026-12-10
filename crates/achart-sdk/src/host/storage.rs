@@ -41,12 +41,19 @@
 //! # node.check_cache();
 //! ```
 //!
+//! A source that caches the older rows it loads keeps them in a [`RangeCache`], which lists the
+//! ranges of times it stored and leaves the encoding of their rows to the plugin (ADR 0057).
+//!
 //! [`ErrorKind::TooLarge`]: super::ErrorKind::TooLarge
 //! [`ErrorKind::Denied`]: super::ErrorKind::Denied
 
 use achart_abi::HostRequest;
 
 use super::{HostError, Token, start};
+
+mod range_cache;
+
+pub use range_cache::{CacheError, CachedRange, CachedRead, RangeCache, join_ranges};
 
 /// Reads the value stored under `key`, which is `None` if the key holds nothing.
 ///

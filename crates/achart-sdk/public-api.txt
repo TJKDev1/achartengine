@@ -167,8 +167,88 @@ pub fn achart_sdk::host::service::call(&str, &[u8]) -> core::result::Result<acha
 pub fn achart_sdk::host::service::respond(u64, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::service::serve(&str) -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
+pub enum achart_sdk::host::storage::CacheError
+pub achart_sdk::host::storage::CacheError::Host(achart_abi::host_call::HostError)
+pub achart_sdk::host::storage::CacheError::Join(achart_core::dataset::EditError)
+pub achart_sdk::host::storage::CacheError::Lost(core::ops::range::Range<achart_core::column::Timestamp>)
+pub achart_sdk::host::storage::CacheError::NotKeyedByTime
+pub achart_sdk::host::storage::CacheError::NothingToJoin
+impl core::clone::Clone for achart_sdk::host::storage::CacheError
+pub fn achart_sdk::host::storage::CacheError::clone(&self) -> Self
+impl core::cmp::Eq for achart_sdk::host::storage::CacheError
+impl core::cmp::PartialEq for achart_sdk::host::storage::CacheError
+pub fn achart_sdk::host::storage::CacheError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_sdk::host::storage::CacheError
+impl core::fmt::Debug for achart_sdk::host::storage::CacheError
+pub fn achart_sdk::host::storage::CacheError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_sdk::host::storage::CacheError
+pub fn achart_sdk::host::storage::CacheError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_sdk::host::storage::CacheError
+impl core::marker::Forget for achart_sdk::host::storage::CacheError
+impl core::marker::Freeze for achart_sdk::host::storage::CacheError
+impl core::marker::Move for achart_sdk::host::storage::CacheError
+impl core::marker::Send for achart_sdk::host::storage::CacheError
+impl core::marker::Sync for achart_sdk::host::storage::CacheError
+impl core::marker::Unpin for achart_sdk::host::storage::CacheError
+impl core::marker::UnsafeUnpin for achart_sdk::host::storage::CacheError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::storage::CacheError
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::storage::CacheError
+pub struct achart_sdk::host::storage::CachedRange
+pub achart_sdk::host::storage::CachedRange::bytes: alloc::vec::Vec<u8>
+pub achart_sdk::host::storage::CachedRange::range: core::ops::range::Range<achart_core::column::Timestamp>
+impl core::clone::Clone for achart_sdk::host::storage::CachedRange
+pub fn achart_sdk::host::storage::CachedRange::clone(&self) -> Self
+impl core::cmp::Eq for achart_sdk::host::storage::CachedRange
+impl core::cmp::PartialEq for achart_sdk::host::storage::CachedRange
+pub fn achart_sdk::host::storage::CachedRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_sdk::host::storage::CachedRange
+pub fn achart_sdk::host::storage::CachedRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_sdk::host::storage::CachedRange
+impl core::marker::Forget for achart_sdk::host::storage::CachedRange
+impl core::marker::Freeze for achart_sdk::host::storage::CachedRange
+impl core::marker::Move for achart_sdk::host::storage::CachedRange
+impl core::marker::Send for achart_sdk::host::storage::CachedRange
+impl core::marker::Sync for achart_sdk::host::storage::CachedRange
+impl core::marker::Unpin for achart_sdk::host::storage::CachedRange
+impl core::marker::UnsafeUnpin for achart_sdk::host::storage::CachedRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::storage::CachedRange
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::storage::CachedRange
+pub struct achart_sdk::host::storage::CachedRead
+impl achart_sdk::host::storage::CachedRead
+pub fn achart_sdk::host::storage::CachedRead::take(&mut self) -> core::result::Result<core::option::Option<alloc::vec::Vec<achart_sdk::host::storage::CachedRange>>, achart_sdk::host::storage::CacheError>
+impl core::fmt::Debug for achart_sdk::host::storage::CachedRead
+pub fn achart_sdk::host::storage::CachedRead::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::host::storage::CachedRead
+impl core::marker::Freeze for achart_sdk::host::storage::CachedRead
+impl core::marker::Move for achart_sdk::host::storage::CachedRead
+impl core::marker::Send for achart_sdk::host::storage::CachedRead
+impl core::marker::Sync for achart_sdk::host::storage::CachedRead
+impl core::marker::Unpin for achart_sdk::host::storage::CachedRead
+impl core::marker::UnsafeUnpin for achart_sdk::host::storage::CachedRead
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::storage::CachedRead
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::storage::CachedRead
+pub struct achart_sdk::host::storage::RangeCache
+impl achart_sdk::host::storage::RangeCache
+pub fn achart_sdk::host::storage::RangeCache::forget(&mut self, core::ops::range::Range<achart_core::column::Timestamp>)
+pub fn achart_sdk::host::storage::RangeCache::is_ready(&self) -> bool
+pub fn achart_sdk::host::storage::RangeCache::open(&str) -> core::result::Result<Self, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::RangeCache::poll(&mut self) -> core::result::Result<(), achart_sdk::host::storage::CacheError>
+pub fn achart_sdk::host::storage::RangeCache::read(&self, core::ops::range::Range<achart_core::column::Timestamp>) -> core::result::Result<core::option::Option<achart_sdk::host::storage::CachedRead>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::RangeCache::store(&mut self, core::ops::range::Range<achart_core::column::Timestamp>, &[u8])
+impl core::fmt::Debug for achart_sdk::host::storage::RangeCache
+pub fn achart_sdk::host::storage::RangeCache::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::host::storage::RangeCache
+impl core::marker::Freeze for achart_sdk::host::storage::RangeCache
+impl core::marker::Move for achart_sdk::host::storage::RangeCache
+impl core::marker::Send for achart_sdk::host::storage::RangeCache
+impl core::marker::Sync for achart_sdk::host::storage::RangeCache
+impl core::marker::Unpin for achart_sdk::host::storage::RangeCache
+impl core::marker::UnsafeUnpin for achart_sdk::host::storage::RangeCache
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::storage::RangeCache
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::storage::RangeCache
 pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::storage::join_ranges(alloc::vec::Vec<(core::ops::range::Range<achart_core::column::Timestamp>, achart_core::dataset::Dataset)>) -> core::result::Result<achart_core::dataset::Dataset, achart_sdk::host::storage::CacheError>
 pub fn achart_sdk::host::storage::keys() -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<alloc::string::String>>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::set(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub struct achart_sdk::host::Token<T>

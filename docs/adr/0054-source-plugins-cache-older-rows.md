@@ -1,6 +1,6 @@
 # 0054: Source plugins load older rows and cache them in their store
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0057](0057-a-range-cache-in-the-sdk.md)
 - Date: 2026-12-10
 - Issue: #191
 - Amends: [ADR 0036](0036-load-older-rows.md)
@@ -120,5 +120,5 @@ remembers it and answers in a later update, when the rows arrive, as the test pl
 
 ## Open questions
 
-- **A cache in the SDK.** Options 1 and 3 above. Proposed: option 3, designed in #240, once a
-  first-party source plugin fetches its history.
+- **A cache in the SDK.** Options 1 and 3 above. Settled by
+  [ADR 0057](0057-a-range-cache-in-the-sdk.md): option 3, as `RangeCache`.
