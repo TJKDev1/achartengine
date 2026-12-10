@@ -22,6 +22,37 @@ impl core::marker::Unpin for achart_view::AxisSide
 impl core::marker::UnsafeUnpin for achart_view::AxisSide
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisSide
 impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisSide
+pub enum achart_view::ChartLayoutError
+pub achart_view::ChartLayoutError::DuplicateChart(achart_view::ChartId)
+pub achart_view::ChartLayoutError::DuplicateSplit(achart_view::SplitId)
+pub achart_view::ChartLayoutError::InvalidShare
+pub achart_view::ChartLayoutError::InvalidSize
+pub achart_view::ChartLayoutError::LastChart
+pub achart_view::ChartLayoutError::LonelySplit(achart_view::SplitId)
+pub achart_view::ChartLayoutError::NoSuchChart(achart_view::ChartId)
+pub achart_view::ChartLayoutError::NoSuchDivider(achart_view::Divider)
+pub achart_view::ChartLayoutError::OutOfIds
+impl core::clone::Clone for achart_view::ChartLayoutError
+pub fn achart_view::ChartLayoutError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ChartLayoutError
+impl core::cmp::PartialEq for achart_view::ChartLayoutError
+pub fn achart_view::ChartLayoutError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::ChartLayoutError
+impl core::fmt::Debug for achart_view::ChartLayoutError
+pub fn achart_view::ChartLayoutError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::ChartLayoutError
+pub fn achart_view::ChartLayoutError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ChartLayoutError
+impl core::marker::StructuralPartialEq for achart_view::ChartLayoutError
+impl core::marker::Forget for achart_view::ChartLayoutError
+impl core::marker::Freeze for achart_view::ChartLayoutError
+impl core::marker::Move for achart_view::ChartLayoutError
+impl core::marker::Send for achart_view::ChartLayoutError
+impl core::marker::Sync for achart_view::ChartLayoutError
+impl core::marker::Unpin for achart_view::ChartLayoutError
+impl core::marker::UnsafeUnpin for achart_view::ChartLayoutError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartLayoutError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartLayoutError
 pub enum achart_view::Clock
 pub achart_view::Clock::TwelveHour
 pub achart_view::Clock::TwelveHour::am: alloc::string::String
@@ -90,6 +121,27 @@ impl core::marker::Unpin for achart_view::DateOrder
 impl core::marker::UnsafeUnpin for achart_view::DateOrder
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::DateOrder
 impl core::panic::unwind_safe::UnwindSafe for achart_view::DateOrder
+pub enum achart_view::Direction
+pub achart_view::Direction::LeftToRight
+pub achart_view::Direction::TopToBottom
+impl core::clone::Clone for achart_view::Direction
+pub fn achart_view::Direction::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Direction
+impl core::cmp::PartialEq for achart_view::Direction
+pub fn achart_view::Direction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Direction
+pub fn achart_view::Direction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Direction
+impl core::marker::StructuralPartialEq for achart_view::Direction
+impl core::marker::Forget for achart_view::Direction
+impl core::marker::Freeze for achart_view::Direction
+impl core::marker::Move for achart_view::Direction
+impl core::marker::Send for achart_view::Direction
+impl core::marker::Sync for achart_view::Direction
+impl core::marker::Unpin for achart_view::Direction
+impl core::marker::UnsafeUnpin for achart_view::Direction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Direction
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Direction
 pub enum achart_view::Grouping
 pub achart_view::Grouping::Indian
 pub achart_view::Grouping::None
@@ -142,6 +194,27 @@ impl core::marker::Unpin for achart_view::LayoutError
 impl core::marker::UnsafeUnpin for achart_view::LayoutError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LayoutError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::LayoutError
+pub enum achart_view::LayoutNode
+pub achart_view::LayoutNode::Chart
+pub achart_view::LayoutNode::Chart::chart: achart_view::Chart
+pub achart_view::LayoutNode::Chart::id: achart_view::ChartId
+pub achart_view::LayoutNode::Split(achart_view::Split)
+impl core::clone::Clone for achart_view::LayoutNode
+pub fn achart_view::LayoutNode::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::LayoutNode
+pub fn achart_view::LayoutNode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::LayoutNode
+pub fn achart_view::LayoutNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::LayoutNode
+impl core::marker::Forget for achart_view::LayoutNode
+impl core::marker::Freeze for achart_view::LayoutNode
+impl core::marker::Move for achart_view::LayoutNode
+impl core::marker::Send for achart_view::LayoutNode
+impl core::marker::Sync for achart_view::LayoutNode
+impl core::marker::Unpin for achart_view::LayoutNode
+impl core::marker::UnsafeUnpin for achart_view::LayoutNode
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LayoutNode
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LayoutNode
 pub enum achart_view::Notation
 pub achart_view::Notation::Compact
 pub achart_view::Notation::Standard
@@ -165,6 +238,27 @@ impl core::marker::Unpin for achart_view::Notation
 impl core::marker::UnsafeUnpin for achart_view::Notation
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Notation
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Notation
+pub enum achart_view::Place
+pub achart_view::Place::After
+pub achart_view::Place::Before
+impl core::clone::Clone for achart_view::Place
+pub fn achart_view::Place::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Place
+impl core::cmp::PartialEq for achart_view::Place
+pub fn achart_view::Place::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Place
+pub fn achart_view::Place::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Place
+impl core::marker::StructuralPartialEq for achart_view::Place
+impl core::marker::Forget for achart_view::Place
+impl core::marker::Freeze for achart_view::Place
+impl core::marker::Move for achart_view::Place
+impl core::marker::Send for achart_view::Place
+impl core::marker::Sync for achart_view::Place
+impl core::marker::Unpin for achart_view::Place
+impl core::marker::UnsafeUnpin for achart_view::Place
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Place
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Place
 pub enum achart_view::ScaleError
 pub achart_view::ScaleError::EmptyDomain
 pub achart_view::ScaleError::NotFinite
@@ -377,6 +471,28 @@ impl core::marker::Unpin for achart_view::ZoneError
 impl core::marker::UnsafeUnpin for achart_view::ZoneError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneError
+pub struct achart_view::Area
+pub achart_view::Area::x: achart_view::Span
+pub achart_view::Area::y: achart_view::Span
+impl achart_view::Area
+pub fn achart_view::Area::contains(&self, f64, f64) -> bool
+impl core::clone::Clone for achart_view::Area
+pub fn achart_view::Area::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Area
+pub fn achart_view::Area::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Area
+pub fn achart_view::Area::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Area
+impl core::marker::StructuralPartialEq for achart_view::Area
+impl core::marker::Forget for achart_view::Area
+impl core::marker::Freeze for achart_view::Area
+impl core::marker::Move for achart_view::Area
+impl core::marker::Send for achart_view::Area
+impl core::marker::Sync for achart_view::Area
+impl core::marker::Unpin for achart_view::Area
+impl core::marker::UnsafeUnpin for achart_view::Area
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Area
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Area
 pub struct achart_view::AxisId(pub u64)
 impl core::clone::Clone for achart_view::AxisId
 pub fn achart_view::AxisId::clone(&self) -> Self
@@ -429,6 +545,86 @@ impl core::marker::Unpin for achart_view::BandScale
 impl core::marker::UnsafeUnpin for achart_view::BandScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::BandScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::BandScale
+pub struct achart_view::Chart
+pub achart_view::Chart::link: core::option::Option<achart_view::LinkGroup>
+pub achart_view::Chart::panes: achart_view::PaneLayout
+pub achart_view::Chart::symbol: core::option::Option<alloc::string::String>
+pub achart_view::Chart::viewport: achart_view::Viewport
+impl core::clone::Clone for achart_view::Chart
+pub fn achart_view::Chart::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Chart
+pub fn achart_view::Chart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Chart
+pub fn achart_view::Chart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::Chart
+impl core::marker::Forget for achart_view::Chart
+impl core::marker::Freeze for achart_view::Chart
+impl core::marker::Move for achart_view::Chart
+impl core::marker::Send for achart_view::Chart
+impl core::marker::Sync for achart_view::Chart
+impl core::marker::Unpin for achart_view::Chart
+impl core::marker::UnsafeUnpin for achart_view::Chart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Chart
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Chart
+pub struct achart_view::ChartId(pub u64)
+impl core::clone::Clone for achart_view::ChartId
+pub fn achart_view::ChartId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ChartId
+impl core::cmp::Ord for achart_view::ChartId
+pub fn achart_view::ChartId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::ChartId
+pub fn achart_view::ChartId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::ChartId
+pub fn achart_view::ChartId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::ChartId
+pub fn achart_view::ChartId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::ChartId
+pub fn achart_view::ChartId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::ChartId
+impl core::marker::StructuralPartialEq for achart_view::ChartId
+impl core::marker::Forget for achart_view::ChartId
+impl core::marker::Freeze for achart_view::ChartId
+impl core::marker::Move for achart_view::ChartId
+impl core::marker::Send for achart_view::ChartId
+impl core::marker::Sync for achart_view::ChartId
+impl core::marker::Unpin for achart_view::ChartId
+impl core::marker::UnsafeUnpin for achart_view::ChartId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartId
+pub struct achart_view::ChartLayout
+impl achart_view::ChartLayout
+pub fn achart_view::ChartLayout::areas(&self, achart_view::Area) -> alloc::vec::Vec<(achart_view::ChartId, achart_view::Area)>
+pub fn achart_view::ChartLayout::chart(&self, achart_view::ChartId) -> core::option::Option<&achart_view::Chart>
+pub fn achart_view::ChartLayout::chart_at(&self, f64, f64, achart_view::Area) -> core::option::Option<achart_view::ChartId>
+pub fn achart_view::ChartLayout::chart_mut(&mut self, achart_view::ChartId) -> core::option::Option<&mut achart_view::Chart>
+pub fn achart_view::ChartLayout::charts(&self) -> alloc::vec::Vec<(achart_view::ChartId, &achart_view::Chart)>
+pub fn achart_view::ChartLayout::charts_in(&self, achart_view::LinkGroup) -> alloc::vec::Vec<achart_view::ChartId>
+pub fn achart_view::ChartLayout::divider_at(&self, f64, f64, achart_view::Area, f64) -> core::option::Option<achart_view::Divider>
+pub fn achart_view::ChartLayout::dividers(&self, achart_view::Area) -> alloc::vec::Vec<(achart_view::Divider, achart_view::Area)>
+pub fn achart_view::ChartLayout::linked(&self, achart_view::ChartId) -> alloc::vec::Vec<achart_view::ChartId>
+pub fn achart_view::ChartLayout::move_divider(&mut self, achart_view::Divider, f64, achart_view::Area, f64) -> core::result::Result<bool, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::new(achart_view::LayoutNode) -> core::result::Result<Self, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::remove(&mut self, achart_view::ChartId) -> core::result::Result<achart_view::Chart, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::root(&self) -> &achart_view::LayoutNode
+pub fn achart_view::ChartLayout::set_symbol(&mut self, achart_view::ChartId, core::option::Option<&str>) -> core::result::Result<alloc::vec::Vec<(achart_view::ChartId, core::option::Option<alloc::string::String>)>, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::single(achart_view::Chart) -> Self
+pub fn achart_view::ChartLayout::split(&mut self, achart_view::ChartId, achart_view::Direction, achart_view::Place, achart_view::Chart) -> core::result::Result<achart_view::ChartId, achart_view::ChartLayoutError>
+impl core::clone::Clone for achart_view::ChartLayout
+pub fn achart_view::ChartLayout::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::ChartLayout
+pub fn achart_view::ChartLayout::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::ChartLayout
+pub fn achart_view::ChartLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::ChartLayout
+impl core::marker::Forget for achart_view::ChartLayout
+impl core::marker::Freeze for achart_view::ChartLayout
+impl core::marker::Move for achart_view::ChartLayout
+impl core::marker::Send for achart_view::ChartLayout
+impl core::marker::Sync for achart_view::ChartLayout
+impl core::marker::Unpin for achart_view::ChartLayout
+impl core::marker::UnsafeUnpin for achart_view::ChartLayout
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartLayout
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartLayout
 pub struct achart_view::Crosshair
 pub achart_view::Crosshair::row: core::option::Option<usize>
 pub achart_view::Crosshair::row_time: core::option::Option<achart_core::column::Timestamp>
@@ -438,6 +634,7 @@ pub fn achart_view::Crosshair::at(&achart_view::TimeScale, f64, &[achart_core::c
 pub fn achart_view::Crosshair::at_time(&achart_view::TimeScale, achart_core::column::Timestamp, &[achart_core::column::Timestamp], achart_view::Snap) -> core::option::Option<Self>
 pub fn achart_view::Crosshair::labels(&self, &achart_core::dataset::Dataset, &[&str], &achart_view::Locale) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_view::Crosshair::labels_as_of(&self, &achart_core::dataset::Dataset, &[&str], &achart_view::Locale) -> alloc::vec::Vec<alloc::string::String>
+pub fn achart_view::Crosshair::linked(&achart_view::TimeScale, achart_core::column::Timestamp, &[achart_core::column::Timestamp], achart_view::Snap) -> core::option::Option<Self>
 pub fn achart_view::Crosshair::values(&self, &achart_core::dataset::Dataset, &[&str]) -> alloc::vec::Vec<core::option::Option<f64>>
 pub fn achart_view::Crosshair::values_as_of(&self, &achart_core::dataset::Dataset, &[&str]) -> alloc::vec::Vec<core::option::Option<f64>>
 impl core::clone::Clone for achart_view::Crosshair
@@ -458,6 +655,27 @@ impl core::marker::Unpin for achart_view::Crosshair
 impl core::marker::UnsafeUnpin for achart_view::Crosshair
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Crosshair
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Crosshair
+pub struct achart_view::Divider
+pub achart_view::Divider::after: usize
+pub achart_view::Divider::split: achart_view::SplitId
+impl core::clone::Clone for achart_view::Divider
+pub fn achart_view::Divider::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Divider
+impl core::cmp::PartialEq for achart_view::Divider
+pub fn achart_view::Divider::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Divider
+pub fn achart_view::Divider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Divider
+impl core::marker::StructuralPartialEq for achart_view::Divider
+impl core::marker::Forget for achart_view::Divider
+impl core::marker::Freeze for achart_view::Divider
+impl core::marker::Move for achart_view::Divider
+impl core::marker::Send for achart_view::Divider
+impl core::marker::Sync for achart_view::Divider
+impl core::marker::Unpin for achart_view::Divider
+impl core::marker::UnsafeUnpin for achart_view::Divider
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Divider
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Divider
 pub struct achart_view::Extremes
 impl achart_view::Extremes
 pub const fn achart_view::Extremes::add(&mut self, usize, f64)
@@ -545,6 +763,31 @@ impl core::marker::Unpin for achart_view::LinearScale
 impl core::marker::UnsafeUnpin for achart_view::LinearScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LinearScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::LinearScale
+pub struct achart_view::LinkGroup(pub u64)
+impl core::clone::Clone for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::LinkGroup
+impl core::cmp::Ord for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::LinkGroup
+pub fn achart_view::LinkGroup::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::LinkGroup
+impl core::marker::StructuralPartialEq for achart_view::LinkGroup
+impl core::marker::Forget for achart_view::LinkGroup
+impl core::marker::Freeze for achart_view::LinkGroup
+impl core::marker::Move for achart_view::LinkGroup
+impl core::marker::Send for achart_view::LinkGroup
+impl core::marker::Sync for achart_view::LinkGroup
+impl core::marker::Unpin for achart_view::LinkGroup
+impl core::marker::UnsafeUnpin for achart_view::LinkGroup
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LinkGroup
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LinkGroup
 pub struct achart_view::Locale
 pub achart_view::Locale::clock: achart_view::Clock
 pub achart_view::Locale::compact_suffixes: [alloc::string::String; 4]
@@ -892,6 +1135,70 @@ impl core::marker::Unpin for achart_view::Span
 impl core::marker::UnsafeUnpin for achart_view::Span
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Span
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Span
+pub struct achart_view::Split
+pub achart_view::Split::children: alloc::vec::Vec<achart_view::SplitChild>
+pub achart_view::Split::direction: achart_view::Direction
+pub achart_view::Split::id: achart_view::SplitId
+impl core::clone::Clone for achart_view::Split
+pub fn achart_view::Split::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Split
+pub fn achart_view::Split::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Split
+pub fn achart_view::Split::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::Split
+impl core::marker::Forget for achart_view::Split
+impl core::marker::Freeze for achart_view::Split
+impl core::marker::Move for achart_view::Split
+impl core::marker::Send for achart_view::Split
+impl core::marker::Sync for achart_view::Split
+impl core::marker::Unpin for achart_view::Split
+impl core::marker::UnsafeUnpin for achart_view::Split
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Split
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Split
+pub struct achart_view::SplitChild
+pub achart_view::SplitChild::node: achart_view::LayoutNode
+pub achart_view::SplitChild::share: f64
+impl core::clone::Clone for achart_view::SplitChild
+pub fn achart_view::SplitChild::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::SplitChild
+pub fn achart_view::SplitChild::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::SplitChild
+pub fn achart_view::SplitChild::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::SplitChild
+impl core::marker::Forget for achart_view::SplitChild
+impl core::marker::Freeze for achart_view::SplitChild
+impl core::marker::Move for achart_view::SplitChild
+impl core::marker::Send for achart_view::SplitChild
+impl core::marker::Sync for achart_view::SplitChild
+impl core::marker::Unpin for achart_view::SplitChild
+impl core::marker::UnsafeUnpin for achart_view::SplitChild
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::SplitChild
+impl core::panic::unwind_safe::UnwindSafe for achart_view::SplitChild
+pub struct achart_view::SplitId(pub u64)
+impl core::clone::Clone for achart_view::SplitId
+pub fn achart_view::SplitId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::SplitId
+impl core::cmp::Ord for achart_view::SplitId
+pub fn achart_view::SplitId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::SplitId
+pub fn achart_view::SplitId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::SplitId
+pub fn achart_view::SplitId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::SplitId
+pub fn achart_view::SplitId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::SplitId
+pub fn achart_view::SplitId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::SplitId
+impl core::marker::StructuralPartialEq for achart_view::SplitId
+impl core::marker::Forget for achart_view::SplitId
+impl core::marker::Freeze for achart_view::SplitId
+impl core::marker::Move for achart_view::SplitId
+impl core::marker::Send for achart_view::SplitId
+impl core::marker::Sync for achart_view::SplitId
+impl core::marker::Unpin for achart_view::SplitId
+impl core::marker::UnsafeUnpin for achart_view::SplitId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::SplitId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::SplitId
 pub struct achart_view::Tick<T>
 pub achart_view::Tick::label: alloc::string::String
 pub achart_view::Tick::value: T

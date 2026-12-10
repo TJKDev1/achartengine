@@ -4,7 +4,8 @@
 //! axis shows, among them the [`SessionScale`] that leaves out the closed time between
 //! [`Sessions`], the [`Viewport`], which says which keys are visible and fits the y range to
 //! them, the [`PaneLayout`], which stacks the chart's panes and gives each y-axis its pixels,
-//! the [`Crosshair`], which finds the row under the cursor and its values, and
+//! the [`ChartLayout`], which splits a window into charts and links their crosshairs and
+//! symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
 //! few marks per column. A [`Locale`] writes the numbers and times that tick labels and
 //! tooltips show, and [`hit_test`] finds the series row, drawing or handle under a point.
@@ -19,6 +20,7 @@ mod crosshair;
 mod detail;
 mod format;
 mod hit;
+mod layout;
 mod panes;
 mod scale;
 mod session;
@@ -32,6 +34,10 @@ pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
 pub use hit::{Hit, HitShape, SeriesId, Shape, Target, hit_test};
+pub use layout::{
+    Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
+    Place, Split, SplitChild, SplitId,
+};
 pub use panes::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,

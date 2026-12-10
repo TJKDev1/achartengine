@@ -83,6 +83,40 @@ impl Crosshair {
         Some(Self::near(x, cursor, times, snap))
     }
 
+    /// The crosshair a chart shows at `time` when it follows the crosshair of another chart in
+    /// its link group (ADR 0051), over this chart's dataset keyed by `times`.
+    ///
+    /// The row is the last visible one at or before `time`, the as-of rule of
+    /// [`values_as_of`](Self::values_as_of), so a daily chart linked to an hourly one stays on
+    /// the day that holds the hour instead of jumping to the next day after noon, and never
+    /// shows a value from after `time`. With [`Snap::ToRow`] the line sits on that row's key,
+    /// and with [`Snap::Free`] or without such a row it sits at `time`.
+    ///
+    /// Returns `None` if `time` is outside `x`'s range, ends included: this chart doesn't show
+    /// that moment, so it draws no crosshair.
+    #[must_use]
+    pub fn linked(x: &TimeScale, time: Timestamp, times: &[Timestamp], snap: Snap) -> Option<Self> {
+        if !domain(x).contains(&time) {
+            return None;
+        }
+        let rows = visible_rows(x, times);
+        let visible = times.get(rows.clone())?;
+        let row = visible
+            .partition_point(|&key| key <= time)
+            .checked_sub(1)
+            .map(|row| rows.start + row);
+        let row_time = row.and_then(|row| times.get(row)).copied();
+        let line = match (snap, row_time) {
+            (Snap::ToRow, Some(key)) => key,
+            (Snap::ToRow | Snap::Free, _) => time,
+        };
+        Some(Self {
+            time: line,
+            row,
+            row_time,
+        })
+    }
+
     /// The value of each of `columns` in `dataset` at the crosshair's row, in the same order.
     ///
     /// `dataset` must be the one whose key the crosshair was built from. A value is `None` when
@@ -294,6 +328,74 @@ mod tests {
         for (cursor, expected, case) in cases {
             assert_eq!(at(&keys, cursor, Snap::ToRow), Some(expected), "{case}");
         }
+    }
+
+    fn linked(keys: &[i64], time: i64, snap: Snap) -> Option<(i64, Option<usize>, Option<i64>)> {
+        Crosshair::linked(&axis(), Timestamp(time), &times(keys), snap)
+            .map(|hair| (hair.time.0, hair.row, hair.row_time.map(|key| key.0)))
+    }
+
+    #[test]
+    fn a_linked_crosshair_takes_the_last_row_at_or_before_the_time() {
+        // Daily rows at 0, 24, 48 and 72 hours, followed from an hourly chart.
+        let keys = [-24, 0, 24, 48, 48, 72, 120];
+        // (time, expected time, row and row time, case)
+        let cases = [
+            (36, (24, Some(2), Some(24)), "after noon stays on the day"),
+            (24, (24, Some(2), Some(24)), "on a row"),
+            (47, (24, Some(2), Some(24)), "just before the next row"),
+            (
+                48,
+                (48, Some(4), Some(48)),
+                "the last of two rows with one key",
+            ),
+            (100, (72, Some(5), Some(72)), "past the last visible row"),
+            (
+                0,
+                (0, Some(1), Some(0)),
+                "the first visible row, at the edge",
+            ),
+        ];
+        for (time, expected, case) in cases {
+            assert_eq!(linked(&keys, time, Snap::ToRow), Some(expected), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_linked_crosshair_without_a_row_sits_at_the_time() {
+        let cases = [
+            (&[][..], 40, "no rows"),
+            (&[50, 60][..], 40, "only rows after the time"),
+            (&[-5, 105][..], 40, "rows only off screen"),
+        ];
+        for (keys, time, case) in cases {
+            assert_eq!(
+                linked(keys, time, Snap::ToRow),
+                Some((time, None, None)),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_free_linked_crosshair_keeps_the_time() {
+        assert_eq!(
+            linked(&[10, 20], 17, Snap::Free),
+            Some((17, Some(0), Some(10))),
+            "the row is still as of the time"
+        );
+    }
+
+    #[test]
+    fn a_linked_crosshair_outside_the_range_is_none() {
+        for (time, case) in [(-1, "before"), (101, "after")] {
+            assert_eq!(linked(&[10], time, Snap::ToRow), None, "{case}");
+        }
+        assert_eq!(
+            linked(&[100], 100, Snap::ToRow),
+            Some((100, Some(0), Some(100))),
+            "the end is inside"
+        );
     }
 
     #[test]
