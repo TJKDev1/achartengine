@@ -7,11 +7,11 @@ use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Times
 use achart_indicators::Sma;
 
 use achart_host::manifest::{Manifest, Role};
-use achart_host::{Grants, HostServices, read_manifest};
+use achart_host::{Grants, HostServices, Limits, read_manifest};
 
 use crate::testing::{
-    Logs, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, workspace_dir,
+    Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
+    plugin_node_in, plugin_tool, start_limits, workspace_dir,
 };
 
 #[test]
@@ -19,6 +19,26 @@ fn a_test_store_holds_1_mib() {
     // The counter test plugin, in another package, is what stores into it, so cargo-mutants
     // wouldn't run a test that notices a wrong quota.
     assert_eq!(TEST_STORAGE_QUOTA, 1_048_576, "as its docs say");
+}
+
+#[test]
+fn a_plugin_starts_with_its_start_fuel_and_64_mib() {
+    // Every plugin in the tests starts this way, but none grows its memory far or runs a long
+    // start function, so cargo-mutants wouldn't run a test that notices other limits.
+    let limits = Limits {
+        fuel: START_FUEL,
+        memory_bytes: 64 * 1024 * 1024,
+        deadline_ticks: None,
+    };
+    assert_eq!(start_limits(), limits, "as its docs say");
+}
+
+#[test]
+fn plugin_tool_refuses_a_plugin_without_the_tool_role() {
+    let Err(error) = plugin_tool(&sma_wasm(), FUEL) else {
+        panic!("the SMA is a compute plugin");
+    };
+    assert_eq!(error, "`achart.sma` isn't a tool plugin");
 }
 
 #[test]

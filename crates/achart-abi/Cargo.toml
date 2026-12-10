@@ -16,4 +16,9 @@ workspace = true
 
 [dependencies]
 achart-core = { path = "../achart-core", version = "0.0.0" }
+# The tool role's messages carry draw commands, hit shapes and scales, encoded as the tools
+# crate hands them to the editor (ADR 0048).
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+achart-tools = { path = "../achart-tools", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }
 rmp = { version = "0.8.15", default-features = false }

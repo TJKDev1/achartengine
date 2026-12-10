@@ -43,7 +43,10 @@ mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 use history::{History, InverseEdit};
-use run::{Failure, Inbox, Plan, Update, holds_history, input_datasets, plan, resets};
+use run::{
+    Failure, Inbox, Key, Plan, Update, appends_history, feedback_brings_history, input_datasets,
+    keeps_live_rows, key_at, plan, resets,
+};
 pub use saved::{LoadError, Loaded, MAX_LOADED_ID, SavedGraph, SavedNode, Unbuilt, Unconnected};
 use wiring::{Built, Ports, Signature};
 pub use wiring::{Connection, Edge};
@@ -87,9 +90,16 @@ pub trait Node: fmt::Debug {
     /// an append of no rows or a revise of no rows with no rows: the graph checks those, then
     /// drops them.
     ///
-    /// An append means new rows at the live end. After an input's reset or revise the graph
-    /// passes each append the node returns on as a revise at the end of the output, since its
-    /// rows may come from older data (ADR 0037).
+    /// An append means new rows at the live end. After a change that carries history, on an
+    /// input or earlier on the node's own outputs in the same update, the graph passes each
+    /// append the node returns on as a revise at the end of the output, since its rows may come
+    /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
+    /// one that did, if it's a revise that rewrites a row older than the output's first live
+    /// row or puts an older row in its place, or if it's an append dated at or before the last
+    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
+    /// has no row to date by, so its bound is the time of the step in which it last started
+    /// over (ADR 0047). The first live row is the first of the rows at the end of the output
+    /// that came as appends that carried no history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -302,7 +312,7 @@ pub struct Graph {
     /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
     /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<Connection>,
-    // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -311,6 +321,14 @@ pub struct Graph {
     ports: Vec<Ports>,
     /// One entry per output port: its dataset, or `None` until the node's first reset.
     outputs: Vec<Vec<Option<Dataset>>>,
+    /// One entry per output port: its first live row, the first of the rows at the end of its
+    /// dataset that came as appends that carried no history, or the row count if none did
+    /// (ADR 0044). It starts at 0, which is right for the empty dataset the port's first reset
+    /// replaces, and that reset sets it.
+    first_live_row: Vec<Vec<usize>>,
+    /// The time of the step in which each node last started over, or `None` until it has. A
+    /// node with no inputs dates its history by it (ADR 0047).
+    started_at: Vec<Option<Timestamp>>,
     /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
     /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
     read: Vec<Licence>,
@@ -497,7 +515,8 @@ impl Graph {
     ///
     /// Fails like [`connect`](Self::connect), except that the cycle is in the other direction:
     /// `from`'s node already runs before `to`'s, or the two are the same node. Then fails with
-    /// [`ConnectError::NoEmptyDataset`] if the declared schema has no column of its key's
+    /// [`ConnectError::NotKeyedByTime`] if the declared schema's key isn't a timestamp, and
+    /// with [`ConnectError::NoEmptyDataset`] if the schema has no column of its key's
     /// type, or two columns of one name, so there's no empty dataset to read.
     pub fn connect_feedback(
         &mut self,
@@ -737,6 +756,9 @@ impl Graph {
 
     /// Drops the changes input `port` holds for the next step, once nothing feeds it over the
     /// edge that brought them.
+    ///
+    /// Its flag in [`Inbox::next_step_history`] can stay: the port is unconnected, so the node
+    /// waits and drops it, or it's connected again and the node starts over.
     fn drop_next_step(&mut self, port: InputPort) {
         if let Some(changes) = self
             .inboxes
@@ -773,6 +795,8 @@ impl Graph {
         self.nodes.push(None);
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
+        self.first_live_row.push(Vec::new());
+        self.started_at.push(None);
         self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
@@ -787,14 +811,26 @@ impl Graph {
     /// The slot's connections must already be removed, from both ends. Every list has the
     /// slot, since `insert` pushes to all of them.
     fn reset_slot(&mut self, id: NodeId, node: Option<Built>) {
-        let (Some(slot), Some(ports), Some(outputs), Some(read), Some(inbox), Some(rng)) = (
+        let (
+            Some(slot),
+            Some(ports),
+            Some(outputs),
+            Some(first_live_row),
+            Some(started_at),
+            Some(read),
+            Some(inbox),
+            Some(rng),
+        ) = (
             self.nodes.get_mut(id.0),
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
+            self.first_live_row.get_mut(id.0),
+            self.started_at.get_mut(id.0),
             self.read.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
-        ) else {
+        )
+        else {
             return;
         };
         let (node, new_ports) = match node {
@@ -806,6 +842,8 @@ impl Graph {
         };
         *ports = new_ports;
         *outputs = vec![None; ports.outputs.len()];
+        *first_live_row = vec![0; ports.outputs.len()];
+        *started_at = None;
         *read = Licence::default();
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
@@ -1147,6 +1185,9 @@ impl Graph {
                     from_history,
                 } => (result, starting_over, from_history),
             };
+            if starting_over && let Some(started) = self.started_at.get_mut(id.0) {
+                *started = Some(now);
+            }
             let published = match &result {
                 Ok(produced) => self.publish(id, produced, starting_over, from_history),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
@@ -1220,7 +1261,8 @@ impl Graph {
         } else {
             taken.queued
         };
-        let from_history = holds_history(ports, id, &datasets, &sent);
+        let from_history =
+            taken.from_history || feedback_brings_history(ports, id, &datasets, &sent);
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
@@ -1255,7 +1297,8 @@ impl Graph {
     /// Applies what node `id` returned to its outputs, and queues it for their consumers.
     /// `starting_over` says whether the node got resets, and so must answer with them.
     ///
-    /// `from_history` says whether an input got a reset or a revise. Each append the node
+    /// `from_history` says whether a change on the inputs carries history (see
+    /// [`publish_change`](Self::publish_change)). Each append the node
     /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
     ///
     /// The answer to resets is checked on every port before any is published, so a node that
@@ -1286,15 +1329,16 @@ impl Graph {
             }
         }
         let mut published_some = false;
+        // Once one of the node's changes carries history of its own, so do the rest, since a
+        // node can return older rows and then an append on the same port.
+        let mut own_history = false;
+        let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
-                let change = if from_history {
-                    self.append_as_revise(output, change)
-                } else {
-                    change.clone()
-                };
-                self.publish_change(output, &change)
+                own_history |= appends_history(change, &history_ends);
+                own_history = self
+                    .publish_change(output, change, from_history, own_history)
                     .map_err(|error| Failure {
                         error,
                         published_some,
@@ -1310,7 +1354,26 @@ impl Graph {
     ///
     /// A change that alters nothing, such as an append of no rows, is still checked but not
     /// queued, so it doesn't wake the consumers (#74).
-    fn publish_change(&mut self, output: OutputPort, change: &Change) -> Result<(), RunError> {
+    ///
+    /// Returns whether the change carries history of its own ([`Carries`]). It does if
+    /// `own_history` is set, because an earlier change of the node's did, or if it doesn't keep
+    /// the output's live rows ([`keeps_live_rows`]), unless it alters nothing. It carries
+    /// history over a forward edge if it carries its own or `from_history` is set, because the
+    /// node's inputs did. If it carries history there, an append goes on as a revise of no rows
+    /// at the end, the consumers send their appends on as revises, and the output has no live
+    /// rows until its next append (ADR 0044).
+    fn publish_change(
+        &mut self,
+        output: OutputPort,
+        returned: &Change,
+        from_history: bool,
+        own_history: bool,
+    ) -> Result<bool, RunError> {
+        let change = if from_history || own_history {
+            &self.append_as_revise(output, returned)
+        } else {
+            returned
+        };
         if let (Change::Reset(dataset), Some(declared)) =
             (change, wiring::output_schema(&self.ports, output))
         {
@@ -1324,11 +1387,90 @@ impl Graph {
                 .satisfies(declared)
                 .map_err(|mismatch| RunError::OutputMismatch { output, mismatch })?;
         }
+        // Read before the change applies, since a revise can replace this row.
+        let first_live = self.first_live_row(output);
+        let first_live_key = self
+            .output(output)
+            .and_then(|dataset| key_at(dataset, first_live));
         self.apply_to_output(output, change)?;
-        if !change.changes_nothing() {
-            self.queue_for_consumers(output, change);
+        if change.changes_nothing() {
+            return Ok(own_history);
         }
-        Ok(())
+        // `returned`, not `change`: an append sent on as a revise keeps the live rows, as the
+        // append would. Its history is the inputs', which `from_history` holds.
+        let own = own_history
+            || !self.output(output).is_some_and(|dataset| {
+                keeps_live_rows(returned, dataset, first_live, first_live_key)
+            });
+        let history = Carries {
+            own,
+            forward: from_history || own,
+        };
+        if history.forward {
+            self.drop_live_rows(output);
+        }
+        self.queue_for_consumers(output, change, history);
+        Ok(own)
+    }
+
+    /// The keys that bound node `id`'s history. An append whose first row is dated at or before
+    /// a bound of its own key type carries history ([`appends_history`]).
+    ///
+    /// A node with inputs has one bound per input that has history: the key of the row just
+    /// before the input's first live row. If the input has no live rows, the bound is the row
+    /// before its last, because a forming bar that came as history is still the live end
+    /// (ADR 0044). Every bound is kept, not only the latest, since keys of different types can't
+    /// be compared with each other.
+    ///
+    /// The bounds are needed because a node can date a row by one input while it reacts to a
+    /// live change on another. A strategy that looks up the hour forming on a second input does
+    /// this for the minutes of that hour that came as history. The output's live rows can't
+    /// show that, so the node's appends are checked against the bounds.
+    ///
+    /// A source has no inputs. Its one bound is the time of the step in which it last started
+    /// over (ADR 0047). Rows dated then or before were history when it started, even if they
+    /// arrive later, as bars do when a source fetches them over a host call after answering
+    /// with an empty reset.
+    fn history_ends(&self, id: NodeId) -> Vec<Key> {
+        let Some(ports) = self.ports.get(id.0) else {
+            return Vec::new();
+        };
+        if ports.inputs.is_empty() {
+            let started = self.started_at.get(id.0).copied().flatten();
+            return started.map(Key::Timestamp).into_iter().collect();
+        }
+        ports
+            .sources
+            .iter()
+            .flatten()
+            .filter_map(|&source| {
+                let dataset = self.output(source.from)?;
+                let live_end = dataset.row_count().checked_sub(1)?;
+                let first_live = self.first_live_row(source.from).min(live_end);
+                key_at(dataset, first_live.checked_sub(1)?)
+            })
+            .collect()
+    }
+
+    /// `output`'s first live row (ADR 0044), or 0 if there's no such port.
+    fn first_live_row(&self, output: OutputPort) -> usize {
+        self.first_live_row
+            .get(output.node.0)
+            .and_then(|ports| ports.get(output.port))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Leaves `output` with no live rows, after a change that carries history.
+    fn drop_live_rows(&mut self, output: OutputPort) {
+        let rows = self.output(output).map_or(0, Dataset::row_count);
+        if let Some(first) = self
+            .first_live_row
+            .get_mut(output.node.0)
+            .and_then(|ports| ports.get_mut(output.port))
+        {
+            *first = rows;
+        }
     }
 
     /// `change`, with an append turned into a revise of no rows at the end of `output`, which
@@ -1381,8 +1523,9 @@ impl Graph {
     }
 
     /// Queues `change` for each input `output` feeds: for this step over a forward edge, and
-    /// for the next over a feedback edge.
-    fn queue_for_consumers(&mut self, output: OutputPort, change: &Change) {
+    /// for the next over a feedback edge. `history` says whether it carries history, for each
+    /// kind of edge ([`publish_change`](Self::publish_change)).
+    fn queue_for_consumers(&mut self, output: OutputPort, change: &Change, history: Carries) {
         let consumers = self
             .ports
             .get(output.node.0)
@@ -1395,12 +1538,21 @@ impl Graph {
             let Some(connection) = wiring::connection_into(&self.ports, consumer) else {
                 continue;
             };
-            let queue = match connection.edge {
-                Edge::Forward => &mut inbox.changes,
-                Edge::Feedback => &mut inbox.next_step,
+            let (queue, carries, flag) = match connection.edge {
+                Edge::Forward => (
+                    &mut inbox.changes,
+                    history.forward,
+                    Some(&mut inbox.inputs_carry_history),
+                ),
+                Edge::Feedback => (
+                    &mut inbox.next_step,
+                    history.own,
+                    inbox.next_step_history.get_mut(consumer.port),
+                ),
             };
-            if let Some(queued) = queue.get_mut(consumer.port) {
+            if let (Some(queued), Some(flag)) = (queue.get_mut(consumer.port), flag) {
                 queued.push(change.clone());
+                *flag |= carries;
             }
         }
     }
@@ -1415,6 +1567,24 @@ impl Graph {
     fn is_journaled(&self, id: NodeId) -> bool {
         self.ports.get(id.0).is_some_and(|ports| ports.journaled)
     }
+}
+
+/// Whether a change carries history, for each kind of edge it goes over (ADR 0044).
+#[derive(Clone, Copy, Debug)]
+struct Carries {
+    /// The change carries history of its own making: it's a reset, it doesn't keep its output's
+    /// live rows, it's an append dated in its node's inputs' history, or it comes after a change
+    /// of the node's own that carried history. This is what counts over a feedback edge, along
+    /// with any change that does more than add rows at the end ([`feedback_brings_history`]).
+    own: bool,
+    /// The change carries history over a forward edge: it carries its own, or the node's inputs
+    /// carried history.
+    ///
+    /// Over a feedback edge the inputs' history doesn't count, since it would go round the loop:
+    /// a strategy whose orders came with history makes its broker's fills carry it, they would
+    /// make the strategy's next orders carry it, and so on, so no live order would pass again
+    /// (ADR 0042).
+    forward: bool,
 }
 
 /// A node a restart builds again.
@@ -1553,3 +1723,9 @@ mod saved_tests;
 
 #[cfg(test)]
 mod derive_tests;
+
+#[cfg(test)]
+mod live_tests;
+
+#[cfg(test)]
+mod feedback_live_tests;

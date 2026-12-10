@@ -5,12 +5,17 @@ pub use achart_host::KeyForm
 pub use achart_host::LogLevel
 pub use achart_host::MacAlgorithm
 pub use achart_host::MessagePart
+pub use achart_host::Needed
+pub use achart_host::Provided
 pub use achart_host::SecretPlace
 pub use achart_host::SecretUse
+pub use achart_host::Services
 pub use achart_host::Signature
 pub use achart_host::SignatureEncoding
 pub use achart_host::SocketEvent
 pub use achart_host::SocketMessage
+pub use achart_host::Version
+pub use achart_host::VersionRange
 pub use achart_host::manifest
 pub use achart_host::settings_schema
 pub enum achart_host::ArmState
@@ -34,6 +39,27 @@ impl core::marker::Unpin for achart_host::ArmState
 impl core::marker::UnsafeUnpin for achart_host::ArmState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ArmState
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ArmState
+pub enum achart_host::NeedProblem
+pub achart_host::NeedProblem::Incompatible
+pub achart_host::NeedProblem::Incompatible::offered: alloc::vec::Vec<achart_host::Provider>
+pub achart_host::NeedProblem::Missing
+impl core::clone::Clone for achart_host::NeedProblem
+pub fn achart_host::NeedProblem::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::NeedProblem
+impl core::cmp::PartialEq for achart_host::NeedProblem
+pub fn achart_host::NeedProblem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::NeedProblem
+pub fn achart_host::NeedProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::NeedProblem
+impl core::marker::Forget for achart_host::NeedProblem
+impl core::marker::Freeze for achart_host::NeedProblem
+impl core::marker::Move for achart_host::NeedProblem
+impl core::marker::Send for achart_host::NeedProblem
+impl core::marker::Sync for achart_host::NeedProblem
+impl core::marker::Unpin for achart_host::NeedProblem
+impl core::marker::UnsafeUnpin for achart_host::NeedProblem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NeedProblem
+impl core::panic::unwind_safe::UnwindSafe for achart_host::NeedProblem
 pub enum achart_host::PluginError
 pub achart_host::PluginError::Abi(alloc::string::String)
 pub achart_host::PluginError::DeadlineExceeded
@@ -163,9 +189,13 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_host::StorageCall
 pub struct achart_host::Bus(_)
 impl achart_host::Bus
 pub fn achart_host::Bus::deliver(&self)
+pub fn achart_host::Bus::dependents(&self, &str) -> alloc::vec::Vec<achart_host::Dependent>
+pub fn achart_host::Bus::install_services(&self, &str, achart_abi::services::Services) -> alloc::vec::Vec<achart_host::UnmetNeed>
 pub fn achart_host::Bus::listen(&self, &str) -> achart_host::Listener
 pub fn achart_host::Bus::new() -> Self
 pub fn achart_host::Bus::publish(&self, &str, alloc::vec::Vec<u8>) -> core::result::Result<(), achart_host::BusFull>
+pub fn achart_host::Bus::remove_services(&self, &str)
+pub fn achart_host::Bus::unmet_needs(&self) -> alloc::vec::Vec<achart_host::UnmetNeed>
 impl core::clone::Clone for achart_host::Bus
 pub fn achart_host::Bus::clone(&self) -> Self
 impl core::default::Default for achart_host::Bus
@@ -319,6 +349,27 @@ impl core::marker::Unpin for achart_host::Delivered
 impl core::marker::UnsafeUnpin for achart_host::Delivered
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Delivered
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Delivered
+pub struct achart_host::Dependent
+pub achart_host::Dependent::fallback: core::option::Option<achart_host::Provider>
+pub achart_host::Dependent::need: achart_abi::services::Needed
+pub achart_host::Dependent::plugin: alloc::string::String
+impl core::clone::Clone for achart_host::Dependent
+pub fn achart_host::Dependent::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Dependent
+impl core::cmp::PartialEq for achart_host::Dependent
+pub fn achart_host::Dependent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Dependent
+pub fn achart_host::Dependent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Dependent
+impl core::marker::Forget for achart_host::Dependent
+impl core::marker::Freeze for achart_host::Dependent
+impl core::marker::Move for achart_host::Dependent
+impl core::marker::Send for achart_host::Dependent
+impl core::marker::Sync for achart_host::Dependent
+impl core::marker::Unpin for achart_host::Dependent
+impl core::marker::UnsafeUnpin for achart_host::Dependent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Dependent
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Dependent
 pub struct achart_host::FormEntry<'a>
 pub achart_host::FormEntry::columns: alloc::vec::Vec<&'a str>
 pub achart_host::FormEntry::field: &'a achart_abi::settings_schema::Field
@@ -392,6 +443,7 @@ pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) ->
 pub fn achart_host::HostServices::with_bus(self, achart_host::Bus) -> Self
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
 pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
+pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
 pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -609,6 +661,45 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::Ref
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::PluginTool<P>
+impl<P: achart_host::Plugin> achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::new(P, impl core::convert::Into<alloc::string::String>, u64) -> Self
+impl<P: achart_host::Plugin> achart_tools::Tool for achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::create(&self, achart_draw::Point, &achart_tools::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::drag(&self, &[u8], achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::draw(&self, &[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<achart_tools::Drawn, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::kind(&self) -> &str
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginTool<P>
+impl<P> !core::marker::Freeze for achart_host::PluginTool<P>
+impl<P> core::marker::Move for achart_host::PluginTool<P>
+impl<P> core::marker::Send for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Send
+impl<P> !core::marker::Sync for achart_host::PluginTool<P>
+impl<P> core::marker::Unpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginTool<P>
+impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::panic::unwind_safe::UnwindSafe
+pub struct achart_host::Provider
+pub achart_host::Provider::plugin: alloc::string::String
+pub achart_host::Provider::version: achart_abi::services::version::Version
+impl core::clone::Clone for achart_host::Provider
+pub fn achart_host::Provider::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Provider
+impl core::cmp::PartialEq for achart_host::Provider
+pub fn achart_host::Provider::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Provider
+pub fn achart_host::Provider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Provider
+impl core::marker::Forget for achart_host::Provider
+impl core::marker::Freeze for achart_host::Provider
+impl core::marker::Move for achart_host::Provider
+impl core::marker::Send for achart_host::Provider
+impl core::marker::Sync for achart_host::Provider
+impl core::marker::Unpin for achart_host::Provider
+impl core::marker::UnsafeUnpin for achart_host::Provider
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Provider
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Provider
 pub struct achart_host::Region
 pub achart_host::Region::len: u32
 pub achart_host::Region::ptr: u32
@@ -801,6 +892,29 @@ impl core::marker::Unpin for achart_host::StreamEnded
 impl core::marker::UnsafeUnpin for achart_host::StreamEnded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StreamEnded
 impl core::panic::unwind_safe::UnwindSafe for achart_host::StreamEnded
+pub struct achart_host::UnmetNeed
+pub achart_host::UnmetNeed::need: achart_abi::services::Needed
+pub achart_host::UnmetNeed::plugin: alloc::string::String
+pub achart_host::UnmetNeed::problem: achart_host::NeedProblem
+impl core::clone::Clone for achart_host::UnmetNeed
+pub fn achart_host::UnmetNeed::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::UnmetNeed
+impl core::cmp::PartialEq for achart_host::UnmetNeed
+pub fn achart_host::UnmetNeed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::UnmetNeed
+pub fn achart_host::UnmetNeed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::UnmetNeed
+pub fn achart_host::UnmetNeed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::UnmetNeed
+impl core::marker::Forget for achart_host::UnmetNeed
+impl core::marker::Freeze for achart_host::UnmetNeed
+impl core::marker::Move for achart_host::UnmetNeed
+impl core::marker::Send for achart_host::UnmetNeed
+impl core::marker::Sync for achart_host::UnmetNeed
+impl core::marker::Unpin for achart_host::UnmetNeed
+impl core::marker::UnsafeUnpin for achart_host::UnmetNeed
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::UnmetNeed
+impl core::panic::unwind_safe::UnwindSafe for achart_host::UnmetNeed
 pub struct achart_host::Url
 impl achart_host::Url
 pub fn achart_host::Url::host(&self) -> &str
@@ -858,6 +972,7 @@ pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_SUBSCRIPTIONS_PER_NODE: usize
+pub const achart_host::MAX_UNANSWERED_REQUESTS: usize
 pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize
 pub const achart_host::RESERVED_HEADERS: [&str; 11]
@@ -900,6 +1015,7 @@ pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema,
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>
+pub fn achart_host::read_services(&[u8]) -> core::result::Result<achart_abi::services::Services, achart_host::PluginError>
 pub fn achart_host::read_settings_schema(&[u8]) -> core::result::Result<core::option::Option<achart_abi::settings_schema::SettingsSchema>, achart_host::PluginError>
 pub fn achart_host::reload(&mut achart_core::graph::Graph, &str, &str, &mut dyn achart_core::description::NodeFactory) -> core::result::Result<alloc::vec::Vec<achart_core::graph::NodeId>, achart_host::ReloadError>
 pub type achart_host::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>

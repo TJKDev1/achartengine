@@ -6,7 +6,8 @@
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
 //! checks what the plugin logs, stores or fetches makes the node with [`plugin_node_in`]
 //! instead, which runs it in a [`TestHost`]. The test plugins under `plugins/` and
-//! `crates/achart-host-wasmtime/test-plugins` do this.
+//! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
+//! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -23,6 +24,8 @@ use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
     Timestamp,
 };
+/// The tool [`plugin_tool`] returns.
+pub use achart_host::PluginTool;
 /// The permissions a [`TestHost`]'s user approves.
 pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
@@ -34,9 +37,14 @@ pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
+/// Reads the services a plugin provides and needs, and what the bus reports about them
+/// (ADR 0046).
+pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services};
 use achart_host::{
     Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
 };
+
+use crate::WasmtimePlugin;
 /// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
 /// [`ReloadError`] says which node it couldn't build.
 pub use achart_host::{ReloadError, reload};
@@ -143,13 +151,15 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 ///
 /// The harness reads the plugin's manifest first, as a host does (ADR 0012), and grants the
 /// plugin every permission it asks for. If the plugin declares a settings schema, the harness
-/// checks `settings` against it before it starts the plugin (ADR 0040).
+/// checks `settings` against it before it starts the plugin (ADR 0040). It installs the
+/// plugin's services on the host's bus, as an app does when it loads a plugin, without
+/// refusing a plugin whose needs no plugin meets yet (ADR 0046).
 ///
 /// # Errors
 ///
 /// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
-/// settings schema is invalid or the settings don't fit it, if wasmtime can't load or start the
-/// module, or if the plugin's Init fails.
+/// settings schema or the services are invalid, if the settings don't fit the schema, if
+/// wasmtime can't load or start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
 }
@@ -170,8 +180,9 @@ pub struct TestHost {
     /// The secrets the plugins may use, which a test sets before it runs them, as in
     /// `TestHost { secrets: Rc::new(secrets), ..TestHost::default() }`.
     pub secrets: Rc<CannedSecrets>,
-    /// The bus the plugins publish and subscribe on. A test that runs the nodes in a graph
-    /// calls [`Bus::deliver`] after each step, as an app does.
+    /// The bus the plugins publish and subscribe on, and call each other's services over. A
+    /// test that runs the nodes in a graph calls [`Bus::deliver`] after each step, as an app
+    /// does.
     pub bus: Bus,
     /// The permissions the user approved, or `None` to approve every one a plugin asks for.
     /// A plugin that asks for `user-hosts` gets the hosts of a `net` approval here.
@@ -213,8 +224,18 @@ pub fn plugin_node_in(
         .into_iter()
         .find(|role| manifest.roles.contains(role))
         .ok_or_else(|| NodeError {
-            message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
+            message: if manifest.roles.contains(&Role::Tool) {
+                format!(
+                    "`{}` is a tool plugin; run it with `plugin_tool`",
+                    manifest.id
+                )
+            } else {
+                format!("`{}` is neither a compute nor a sink plugin", manifest.id)
+            },
         })?;
+    let services = read_services(wasm).map_err(|error| node_error(&error))?;
+    // A test asks the bus about unmet needs when it wants to know.
+    let _unmet = host.bus.install_services(&manifest.id, services.clone());
     let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
     let grants = Grants::new(&manifest, approved);
     let services = HostServices::new(host.logs.clone(), grants)
@@ -224,7 +245,8 @@ pub fn plugin_node_in(
         )
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
         .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
-        .with_bus(host.bus.clone());
+        .with_bus(host.bus.clone())
+        .with_services(&manifest.id, services);
     node_without_manifest(wasm, role, settings, fuel, services)
 }
 
@@ -239,17 +261,46 @@ fn node_without_manifest(
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
-    let limits = Limits {
-        fuel: START_FUEL,
-        memory_bytes: 64 << 20,
-        deadline_ticks: None,
-    };
     let link = services.link();
     let plugin = runtime
-        .instantiate(&module, limits, services)
+        .instantiate(&module, start_limits(), services)
         .map_err(|error| node_error(&error))?;
     let node = PluginNode::new(plugin, role, settings, fuel, link.clone())?;
     Ok((Box::new(node), link))
+}
+
+/// Runs the tool plugin in `wasm` as a [`PluginTool`] whose kind is the plugin's id, giving each
+/// call `fuel`. Its host calls are answered with nothing granted, since a tool asks for no
+/// permissions.
+///
+/// # Errors
+///
+/// If the manifest can't be read or lacks the `tool` role, or the module can't be loaded or
+/// started.
+pub fn plugin_tool(
+    wasm: &[u8],
+    fuel: u64,
+) -> Result<PluginTool<WasmtimePlugin<HostServices>>, String> {
+    let manifest = read_manifest(wasm).map_err(|error| error.to_string())?;
+    if !manifest.roles.contains(&Role::Tool) {
+        return Err(format!("`{}` isn't a tool plugin", manifest.id));
+    }
+    let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
+    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let module = runtime.load(wasm).map_err(|error| error.to_string())?;
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| error.to_string())?;
+    Ok(PluginTool::new(plugin, manifest.id, fuel))
+}
+
+/// The limits a plugin starts with: [`START_FUEL`] for its start function, and 64 MiB of memory.
+fn start_limits() -> Limits {
+    Limits {
+        fuel: START_FUEL,
+        memory_bytes: 64 << 20,
+        deadline_ticks: None,
+    }
 }
 
 fn node_error(error: &PluginError) -> NodeError {

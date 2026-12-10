@@ -16,6 +16,19 @@
 //!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
 //!   and the host keeps its declared schemas (ADR 0043).
 //!
+//! A tool plugin, which makes one kind of drawing, answers three other requests instead, the
+//! calls of `achart_tools::Tool` (ADR 0038, ADR 0048):
+//!
+//! - **Create**, with the pixel the user pressed and the plot's [`Frame`](achart_tools::Frame).
+//!   The plugin answers with the new drawing's state and the part the pointer drags,
+//!   [`Response::Created`].
+//! - **Drag**, with a drawing's state, the part grabbed, the pointer's move and the frame. The
+//!   plugin answers with the new state, [`Response::Dragged`].
+//! - **Draw**, with a drawing's state, the frame and whether it is selected. The plugin answers
+//!   with draw commands and the shapes of the drawing's parts, [`Response::Drawn`].
+//!
+//! A tool answers [`Response::Error`] when it can't, such as for a state that isn't its own.
+//!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
 //!
@@ -29,7 +42,9 @@
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes. A plugin may also declare the
 //! settings its node takes, in another section that the [`settings_schema`] module describes
-//! (ADR 0040), so the host can check a node's settings and an app can show a form for them.
+//! (ADR 0040), so the host can check a node's settings and an app can show a form for them,
+//! and the services it provides to other plugins and needs from them, in a third that the
+//! [`services`] module describes (ADR 0046).
 //!
 //! # Layout
 //!
@@ -39,18 +54,43 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
-//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` |
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool |
 //! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
+//! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
 //! | Update request | `[1, now, starting_over: bool, rng, inputs: [changes, ...], results: [result, ...]]` |
 //! | `OutputsFor` request | `[2, inputs: [schema, ...]]` |
+//! | Create request | `[3, at: point, frame]` |
+//! | Drag request | `[4, state: bin, drag, frame]` |
+//! | Draw request | `[5, state: bin, frame, look]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
 //! | Error response | `[2, message: str]` |
 //! | Outputs response | `[3, outputs: [schema, ...]]` |
+//! | Created response | `[4, state: bin, dragging: part]` |
+//! | Dragged response | `[5, state: bin]` |
+//! | Drawn response | `[6, commands: [command, ...], parts: [[part, shape], ...]]` |
+//! | Frame | `[[start, end, pixels: span], [scale, domain: span, pixels: span]]`; scale `0` linear, `1` log |
+//! | Span | `[start: f64, end: f64]` |
+//! | Drag | `[part, from: point, to: point]` |
+//! | Part | `[0]` the body, or `[1, handle]` |
+//! | Look | `0` plain, `1` selected |
+//! | Point | `[x: f32, y: f32]`, in pixels |
+//! | Rect | `[x: f32, y: f32, width: f32, height: f32]` |
+//! | Paint | `[0, 0xRRGGBBAA]` a colour, or `[1, name: str]` a colour token, such as `color.drawing` |
+//! | Length | `[0, pixels: f32]`, or `[1, name: str]` a length token, such as `width.drawing` |
+//! | Stroke | `[color: paint, width: length]` |
+//! | Fill rects command | `[0, color: paint, [rect, ...]]` |
+//! | Fill triangles command | `[1, color: paint, [[point, point, point], ...]]` |
+//! | Segments command | `[2, stroke, [[point, point], ...]]` |
+//! | Polyline command | `[3, stroke, [point, ...]]` |
+//! | Text command | `[4, origin: point, content: str, size: length, color: paint]` |
+//! | Disc shape | `[0, center: point, radius: f32]` |
+//! | Segment shape | `[1, [point, point]]` |
+//! | Rect shape | `[2, rect]` |
 //! | Changes | `[change, ...]` |
 //! | Reset | `[0, dataset]` |
 //! | Append | `[1, dataset]` |
@@ -76,6 +116,9 @@
 //! | Event stream host call | `[9, url: str, headers: [[name: str, value: str], ...], secrets]` |
 //! | Publish host call | `[10, topic: str, message: bin]` |
 //! | Subscribe host call | `[11, topic: str]` |
+//! | Service call | `[12, service: str, request: bin]` |
+//! | Serve host call | `[13, service: str]` |
+//! | Respond host call | `[14, request, response: bin]` |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -105,7 +148,8 @@
 //!
 //! Decoding reads bytes the other side wrote, so it returns an error instead of panicking and
 //! never reserves room for values the input claims but lacks. It also turns every NaN into the
-//! same NaN, so plugins can't make runs differ through NaN bit patterns (ADR 0005).
+//! same NaN, so plugins can't make runs differ through NaN bit patterns (ADR 0005). A token name
+//! the build doesn't know, from a plugin built against a newer engine, doesn't decode (ADR 0048).
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -120,18 +164,24 @@ mod host_call;
 pub mod manifest;
 mod message;
 mod read;
+pub mod services;
 mod settings;
 pub mod settings_schema;
 pub mod tags;
+mod tool;
 mod write;
 
 pub use host_call::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
-    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse, Signature,
-    SignatureEncoding, SocketEvent, SocketMessage,
+    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse,
+    ServiceRequest, Signature, SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
-pub use message::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
+pub use message::{
+    ABI_VERSION, Request, Response, encode_create, encode_drag, encode_draw, encode_init,
+    encode_outputs_for, encode_update,
+};
+pub use services::Services;
 pub use settings::{Setting, SettingError, Settings};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
 

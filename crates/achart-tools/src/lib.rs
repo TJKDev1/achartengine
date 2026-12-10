@@ -7,7 +7,8 @@
 //! A [`Tool`] is one kind of drawing. Given a drawing's state, it can make a new state at a
 //! pointer position, move a part of it, and draw it. Drawing returns commands and the shapes a
 //! hit-test searches, each tagged with the [`Part`] it stands for. A tool keeps nothing between
-//! calls, so the same calls can cross the plugin ABI later.
+//! calls, so the same calls cross the plugin ABI: `achart-host`'s `PluginTool` runs a tool
+//! plugin as a `Tool` (ADR 0048).
 //!
 //! The [`Editor`] turns input events into those calls. It hit-tests a press against the
 //! drawings, selects the one hit, keeps a draft of the drawing being created or dragged, and
@@ -226,6 +227,9 @@ pub enum ToolError {
     NoSuchPart(Part),
     /// No tool of this kind was given to the editor.
     UnknownTool(String),
+    /// A tool plugin couldn't answer: the plugin's own error, such as a state it can't read,
+    /// or why the call failed, such as a trap or running out of fuel (ADR 0048).
+    Plugin(String),
 }
 
 impl fmt::Display for ToolError {
@@ -239,6 +243,7 @@ impl fmt::Display for ToolError {
                 write!(f, "the drawing has no handle {handle}")
             }
             Self::UnknownTool(kind) => write!(f, "there is no {kind} tool"),
+            Self::Plugin(message) => write!(f, "the tool plugin failed: {message}"),
         }
     }
 }

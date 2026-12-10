@@ -4,7 +4,7 @@ use achart_abi::{CallResult, CallValue};
 
 use super::{
     ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, net,
-    results, storage,
+    results, service, storage,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -398,4 +398,64 @@ fn natively_bus_calls_fail() {
     };
     assert_eq!(bus::publish_alert(&alert), Err(no_host.clone()));
     assert_eq!(bus::subscribe("alert").unwrap_err(), no_host);
+}
+
+fn serving(id: u64) -> service::Serving {
+    results::wait_for(id, results::Kind::Subscription);
+    service::Serving::waiting_for(id)
+}
+
+#[test]
+fn serving_reads_requests_until_a_failure() {
+    let mut greeting = serving(30);
+    assert!(greeting.next_request().is_none(), "nothing arrived yet");
+    let request = service::ServiceRequest {
+        id: 4,
+        request: b"visitor".to_vec(),
+    };
+    results::arrive(vec![ok(30, &request)]).unwrap();
+    assert_eq!(greeting.next_request(), Some(Ok(request)));
+    assert!(!greeting.has_ended());
+    results::arrive(vec![CallResult {
+        id: 30,
+        outcome: Err(failed("fell behind")),
+    }])
+    .unwrap();
+    assert_eq!(greeting.next_request(), Some(Err(failed("fell behind"))));
+    assert!(greeting.has_ended());
+    assert_eq!(greeting.next_request(), None, "nothing after the failure");
+}
+
+#[test]
+fn a_request_that_doesnt_decode_is_malformed_and_ends_the_serving() {
+    let mut greeting = serving(31);
+    results::arrive(vec![ok(31, &vec![1_u8])]).unwrap();
+    assert_eq!(
+        greeting
+            .next_request()
+            .map(|request| request.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed))
+    );
+    assert!(greeting.has_ended());
+    assert_eq!(greeting.next_request(), None);
+}
+
+#[test]
+fn a_dropped_serving_throws_its_requests_away() {
+    // Natively the host can't be told to forget the call, so its requests still come.
+    drop(serving(32));
+    let request = service::ServiceRequest {
+        id: 5,
+        request: b"visitor".to_vec(),
+    };
+    results::arrive(vec![ok(32, &request)]).unwrap();
+    assert_eq!(results::take_event(32), None, "thrown away as they arrive");
+}
+
+#[test]
+fn natively_service_calls_fail() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    assert_eq!(service::call("greeting", b"").unwrap_err(), no_host);
+    assert_eq!(service::serve("greeting").unwrap_err(), no_host);
+    assert_eq!(service::respond(0, b""), Err(no_host));
 }

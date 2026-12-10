@@ -1,6 +1,8 @@
 //! The compute role's messages.
 
 use achart_core::{Change, Rng, Schema, Timestamp};
+use achart_draw::Point;
+use achart_tools::{Created, Drag, Drawn, Frame, Look};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,6 +10,10 @@ use crate::data::{read_port_changes, read_schema, write_port_changes, write_sche
 use crate::host_call::{CallResult, read_results, write_results};
 use crate::manifest::Orders;
 use crate::read::Reader;
+use crate::tool::{
+    read_created, read_drag, read_drawn, read_frame, read_look, read_point, write_bin,
+    write_created, write_drag, write_drawn, write_frame, write_look, write_point,
+};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -15,19 +21,26 @@ use crate::{DecodeError, TooLarge};
 /// built for. It changes whenever the layout does, until the ABI is published (DESIGN §6.5).
 ///
 /// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
-/// for [`Request::OutputsFor`] (ADR 0043). Changing a message a plugin already answers does.
+/// for [`Request::OutputsFor`] (ADR 0043), or when only a plugin of a new role gets it, as for
+/// the tool role's (ADR 0048). Changing a message a plugin already answers does.
 pub const ABI_VERSION: u32 = 9;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
 const UPDATE: u64 = 1;
 const OUTPUTS_FOR: u64 = 2;
+const CREATE: u64 = 3;
+const DRAG: u64 = 4;
+const DRAW: u64 = 5;
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
 const CHANGES: u64 = 1;
 const ERROR: u64 = 2;
 const OUTPUTS: u64 = 3;
+const CREATED: u64 = 4;
+const DRAGGED: u64 = 5;
+const DRAWN: u64 = 6;
 
 /// A message from the host to a plugin.
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +77,34 @@ pub enum Request {
         /// The schema of the output feeding each input port, in port order.
         inputs: Vec<Schema>,
     },
+    /// Asks a tool for a new drawing where the user pressed, as
+    /// [`Tool::create`](achart_tools::Tool::create) does (ADR 0048).
+    Create {
+        /// Where the user pressed, in pixels.
+        at: Point,
+        /// The scales of the plot.
+        frame: Frame,
+    },
+    /// Asks a tool for a drawing's state with a part moved, as
+    /// [`Tool::drag`](achart_tools::Tool::drag) does.
+    Drag {
+        /// The drawing's state.
+        state: Vec<u8>,
+        /// The part and the pointer's move.
+        drag: Drag,
+        /// The scales of the plot.
+        frame: Frame,
+    },
+    /// Asks a tool for the commands and shapes of a drawing, as
+    /// [`Tool::draw`](achart_tools::Tool::draw) does.
+    Draw {
+        /// The drawing's state.
+        state: Vec<u8>,
+        /// The scales of the plot.
+        frame: Frame,
+        /// Whether the drawing is selected.
+        look: Look,
+    },
 }
 
 impl Request {
@@ -87,6 +128,9 @@ impl Request {
                 results,
             } => encode_update_of(*now, *starting_over, rng, inputs, results),
             Self::OutputsFor { inputs } => encode_outputs_for(inputs),
+            Self::Create { at, frame } => encode_create(*at, frame),
+            Self::Drag { state, drag, frame } => encode_drag(state, drag, frame),
+            Self::Draw { state, frame, look } => encode_draw(state, frame, *look),
         }
     }
 
@@ -98,7 +142,7 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 2")?;
+        let tag = reader.uint("a request's tag: 0 to 5")?;
         let request = match (tag, fields) {
             (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
@@ -115,9 +159,23 @@ impl Request {
             (OUTPUTS_FOR, 2) => Self::OutputsFor {
                 inputs: read_schemas(&mut reader)?,
             },
+            (CREATE, 3) => Self::Create {
+                at: read_point(&mut reader)?,
+                frame: read_frame(&mut reader)?,
+            },
+            (DRAG, 4) => Self::Drag {
+                state: reader.bin("a drawing's state: a bin")?.to_vec(),
+                drag: read_drag(&mut reader)?,
+                frame: read_frame(&mut reader)?,
+            },
+            (DRAW, 4) => Self::Draw {
+                state: reader.bin("a drawing's state: a bin")?.to_vec(),
+                frame: read_frame(&mut reader)?,
+                look: read_look(&mut reader)?,
+            },
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 2, with its fields",
+                    expected: "a request: tag 0 to 5, with its fields",
                     at: 0,
                 });
             }
@@ -214,6 +272,51 @@ pub fn encode_outputs_for(inputs: &[Schema]) -> Result<Vec<u8>, TooLarge> {
     writer.finish()
 }
 
+/// Encodes a Create request.
+///
+/// # Errors
+///
+/// Never in practice: a Create holds no list or string. [`TooLarge`] keeps it in line with
+/// the other encoders.
+pub fn encode_create(at: Point, frame: &Frame) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(3);
+    writer.uint(CREATE);
+    write_point(&mut writer, at);
+    write_frame(&mut writer, frame);
+    writer.finish()
+}
+
+/// Encodes a Drag request for a drawing's state, without copying it into a [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the state is longer than `u32::MAX` bytes.
+pub fn encode_drag(state: &[u8], drag: &Drag, frame: &Frame) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(4);
+    writer.uint(DRAG);
+    write_bin(&mut writer, state);
+    write_drag(&mut writer, drag);
+    write_frame(&mut writer, frame);
+    writer.finish()
+}
+
+/// Encodes a Draw request for a drawing's state, without copying it into a [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the state is longer than `u32::MAX` bytes.
+pub fn encode_draw(state: &[u8], frame: &Frame, look: Look) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(4);
+    writer.uint(DRAW);
+    write_bin(&mut writer, state);
+    write_frame(&mut writer, frame);
+    write_look(&mut writer, look);
+    writer.finish()
+}
+
 /// Writes a generator's state as an array of its four words.
 fn write_rng(writer: &mut Writer, rng: &Rng) {
     let state = rng.state();
@@ -269,6 +372,12 @@ pub enum Response {
     Error(String),
     /// The answer to [`Request::OutputsFor`]: one schema per output port.
     Outputs(Vec<Schema>),
+    /// The answer to [`Request::Create`]: the new drawing and the part the pointer drags.
+    Created(Created),
+    /// The answer to [`Request::Drag`]: the drawing's new state.
+    Dragged(Vec<u8>),
+    /// The answer to [`Request::Draw`]: the drawing's commands and the shapes of its parts.
+    Drawn(Drawn),
 }
 
 impl Response {
@@ -302,6 +411,21 @@ impl Response {
                 writer.uint(OUTPUTS);
                 write_schemas(&mut writer, outputs);
             }
+            Self::Created(created) => {
+                writer.array(3);
+                writer.uint(CREATED);
+                write_created(&mut writer, created);
+            }
+            Self::Dragged(state) => {
+                writer.array(2);
+                writer.uint(DRAGGED);
+                write_bin(&mut writer, state);
+            }
+            Self::Drawn(drawn) => {
+                writer.array(3);
+                writer.uint(DRAWN);
+                write_drawn(&mut writer, drawn);
+            }
         }
         writer.finish()
     }
@@ -314,7 +438,7 @@ impl Response {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a response: an array")?;
-        let tag = reader.uint("a response's tag: 0 to 3")?;
+        let tag = reader.uint("a response's tag: 0 to 6")?;
         let response = match (tag, fields) {
             (PORTS, 3) => Self::Ports {
                 inputs: read_schemas(&mut reader)?,
@@ -326,9 +450,12 @@ impl Response {
             },
             (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
             (OUTPUTS, 2) => Self::Outputs(read_schemas(&mut reader)?),
+            (CREATED, 3) => Self::Created(read_created(&mut reader)?),
+            (DRAGGED, 2) => Self::Dragged(reader.bin("a drawing's state: a bin")?.to_vec()),
+            (DRAWN, 3) => Self::Drawn(read_drawn(&mut reader)?),
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a response: tag 0 to 3, with its fields",
+                    expected: "a response: tag 0 to 6, with its fields",
                     at: 0,
                 });
             }

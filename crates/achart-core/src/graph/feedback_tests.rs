@@ -454,6 +454,52 @@ fn a_feedback_edge_from_an_output_with_no_empty_dataset_is_refused() {
     graph.connect(from, counter.input(1)).unwrap();
 }
 
+/// Declares an output keyed by a sequence number, as a broker that numbers its fills might.
+#[derive(Debug)]
+struct Numbered;
+
+impl Node for Numbered {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Schema {
+            columns: vec![ColumnSpec::new("fill", ColumnType::I64)],
+            key: Some(ColumnType::I64),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![Vec::new()])
+    }
+}
+
+#[test]
+fn a_feedback_edge_from_an_output_not_keyed_by_time_is_refused() {
+    // Nothing would date the fills, so fills worked out from history could go round the loop
+    // as new rows (ADR 0047).
+    let seen = Rc::default();
+    let mut nodes = factory(Rc::clone(&seen));
+    let mut graph = Graph::new();
+    let counter = graph
+        .add_described(describe("counter"), &mut nodes)
+        .unwrap();
+    let numbered = graph.add_node(Box::new(Numbered), describe("numbered"));
+    let from = numbered.output(0);
+    assert_eq!(
+        graph.connect_feedback(from, counter.input(1)),
+        Err(ConnectError::NotKeyedByTime { from })
+    );
+    // A forward edge from the same output is still allowed.
+    graph.connect(from, counter.input(1)).unwrap();
+}
+
 #[test]
 fn only_new_rows_at_the_end_dont_count_as_history_over_a_feedback_edge() {
     use super::run::only_new_rows;

@@ -276,10 +276,11 @@ fn the_layout_is_fixed() {
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 to 2, with its fields";
-    let expected_response = "a response: tag 0 to 3, with its fields";
+    let expected_request = "a request: tag 0 to 5, with its fields";
+    let expected_response = "a response: tag 0 to 6, with its fields";
     for bytes in [
-        &[0x92, 3, 0x90][..],   // tag 3
+        &[0x92, 6, 0x90][..],   // tag 6
+        &[0x92, 3, 0x90],       // a create of 2 fields
         &[0x93, 2, 0x90, 0x90], // outputs for of 3 fields
         &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],          // an init of 2 fields
@@ -294,7 +295,8 @@ fn unknown_messages_are_refused() {
         );
     }
     for bytes in [
-        &[0x92, 4, 0x90][..],   // tag 4
+        &[0x92, 7, 0x90][..],   // tag 7
+        &[0x92, 6, 0x90],       // drawn of 2 fields
         &[0x93, 3, 0x90, 0x90], // outputs of 3 fields
         &[0x93, 2, 0, 0],       // an error of 3 fields
         &[0x92, 0, 0x90],       // ports of 2 fields

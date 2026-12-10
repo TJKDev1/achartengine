@@ -9,6 +9,11 @@ use crate::DecodeError;
 /// The MessagePack marker of `nil`.
 const NIL: u8 = 0xc0;
 
+/// The error for a value at byte `at` that isn't `expected`.
+pub(crate) fn malformed(expected: &'static str, at: usize) -> DecodeError {
+    DecodeError::Malformed { expected, at }
+}
+
 /// A message being read, from the front.
 pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
@@ -93,6 +98,12 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn f64(&mut self, expected: &'static str) -> Result<f64, DecodeError> {
         self.rmp(expected, decode::read_f64)
+    }
+
+    /// An `f32`, with every NaN turned into the same NaN, as the crate does for `f64`s.
+    pub(crate) fn f32(&mut self, expected: &'static str) -> Result<f32, DecodeError> {
+        let value = self.rmp(expected, decode::read_f32)?;
+        Ok(if value.is_nan() { f32::NAN } else { value })
     }
 
     pub(crate) fn bool(&mut self, expected: &'static str) -> Result<bool, DecodeError> {

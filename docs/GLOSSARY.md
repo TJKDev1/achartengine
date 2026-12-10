@@ -103,6 +103,12 @@ node is added ([§6.2](DESIGN.md#62-graph)).
 the graph's seed and the node's id, so adding a node doesn't change what the others draw
 ([§7](DESIGN.md#7-determinism-d8)).
 
+**Service contract**: a name and a semver version for the requests and answers one plugin sends
+another over the bus. A plugin's `achart.services` section lists the services it provides, with
+their versions, and those it needs, with ranges such as `^1.2`, and the bus sends each request
+to the installed plugin with the highest version the range takes
+([§6.4](DESIGN.md#64-bus), [ADR 0046](adr/0046-service-contracts.md)).
+
 **Settings schema**: the settings a plugin's node takes, each with a type, a default, limits and
 a label, in groups a form shows as sections. It is stored in the module's `achart.settings`
 section, and the host checks a node's settings against it before it builds the node
@@ -135,7 +141,9 @@ the current theme when it draws, so changing the theme restyles every plugin wit
 
 **Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps
 no state: the host's editor runs the gestures and asks the tool to create, drag and draw a
-drawing's state ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md)).
+drawing's state. A tool plugin answers those calls as the Create, Drag and Draw messages
+([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md),
+[ADR 0048](adr/0048-tool-plugins.md)).
 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record

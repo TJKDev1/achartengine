@@ -5,6 +5,7 @@ use core::fmt::Debug;
 
 use super::CallValue;
 use crate::DecodeError;
+use crate::ServiceRequest;
 
 fn round_trip<T: CallValue + PartialEq + Debug>(value: &T) {
     let bytes = value.encode().unwrap();
@@ -21,6 +22,14 @@ fn values_round_trip() {
     round_trip(&vec![0_u8, 255]);
     round_trip(&Vec::<String>::new());
     round_trip(&vec![String::from("a"), String::new(), String::from("ünï")]);
+    round_trip(&ServiceRequest {
+        id: 0,
+        request: Vec::new(),
+    });
+    round_trip(&ServiceRequest {
+        id: u64::MAX,
+        request: vec![0x91, 1],
+    });
 }
 
 #[test]
@@ -41,6 +50,35 @@ fn the_layout_is_fixed() {
         vec![String::from("k")].encode().unwrap(),
         [0x91, 0xa1, b'k'],
         "keys are an array of str"
+    );
+    assert_eq!(
+        ServiceRequest {
+            id: 2,
+            request: vec![7],
+        }
+        .encode()
+        .unwrap(),
+        [0x92, 2, 0xc4, 1, 7],
+        "a service request is [id, request: bin]"
+    );
+}
+
+#[test]
+fn a_malformed_service_request_is_refused() {
+    for (bytes, expected, at) in [
+        (&[0x91, 0][..], "a service request: an array of 2", 0),
+        (&[0x92, 0xa0, 0xc4, 0], "a request's id: an integer", 1),
+        (&[0x92, 0, 0xa0], "a request: a bin", 2),
+    ] {
+        assert_eq!(
+            ServiceRequest::decode(bytes),
+            Err(DecodeError::Malformed { expected, at }),
+            "{expected}"
+        );
+    }
+    assert_eq!(
+        ServiceRequest::decode(&[0x92, 0, 0xc4, 0, 0xc0]),
+        Err(DecodeError::TrailingBytes { at: 4 })
     );
 }
 

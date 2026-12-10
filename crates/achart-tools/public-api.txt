@@ -67,6 +67,7 @@ pub achart_tools::ToolError::Malformed
 pub achart_tools::ToolError::Malformed::at: usize
 pub achart_tools::ToolError::Malformed::expected: &'static str
 pub achart_tools::ToolError::NoSuchPart(achart_tools::Part)
+pub achart_tools::ToolError::Plugin(alloc::string::String)
 pub achart_tools::ToolError::UnknownTool(alloc::string::String)
 impl core::clone::Clone for achart_tools::ToolError
 pub fn achart_tools::ToolError::clone(&self) -> Self

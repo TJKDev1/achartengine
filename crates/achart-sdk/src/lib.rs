@@ -42,6 +42,10 @@
 //! A sink, whose node has inputs and no outputs, is exported the same way with [`sink_plugin!`]
 //! (ADR 0029).
 //!
+//! A tool plugin makes one kind of drawing, such as a trendline. It is a
+//! [`Tool`](achart_tools::Tool), which [`tool_plugin!`] exports, and the host's editor calls it
+//! as it calls a native tool (ADR 0038, ADR 0048).
+//!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`], which
 //! answers requests the way the exports do.
@@ -74,6 +78,7 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 pub mod host;
+mod tool;
 
 pub use achart_abi::manifest::Orders;
 /// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as
@@ -81,6 +86,7 @@ pub use achart_abi::manifest::Orders;
 pub use achart_abi::manifest::StaticPermission as Permission;
 pub use achart_abi::{Setting, SettingError, Settings};
 pub use compute::ComputePlugin;
+pub use tool::answer_tool;
 
 /// The settings schema a plugin declares in [`compute_plugin!`], so the host can check a
 /// node's settings before Init and an app can show a form for them (ADR 0040).
@@ -118,8 +124,40 @@ pub mod settings_schema {
     pub use achart_abi::settings_schema::StaticSettingsSchema as SettingsSchema;
 }
 
+/// The services a plugin provides to other plugins and needs from them, which it declares in
+/// [`compute_plugin!`] so the host can match them before it runs anything (ADR 0046). Its
+/// [`host::service`] calls send the requests and answer them.
+///
+/// ```
+/// use achart_sdk::services::{Needed, Provided, Services};
+///
+/// const SERVICES: Services = Services {
+///     provides: &[Provided { name: "symbols.search", version: "1.2.0" }],
+///     needs: &[Needed { name: "calendar", range: "^0.3" }],
+/// };
+/// assert_eq!(SERVICES.check(), Ok(()));
+/// ```
+pub mod services {
+    /// A service the plugin needs, by name, and the versions of its contract it can talk to,
+    /// as a range with Cargo's rules, such as `"^1.2"`.
+    pub use achart_abi::services::StaticNeeded as Needed;
+    /// A service the plugin provides, by name, and the version of its contract it implements,
+    /// such as `"1.2.0"`.
+    pub use achart_abi::services::StaticProvided as Provided;
+    /// The services a plugin provides and needs. The SDK writes them into the module at
+    /// compile time, where the host reads them as `achart_host::Services`.
+    pub use achart_abi::services::StaticServices as Services;
+}
+
 /// The engine's core, which a plugin builds its nodes from.
 pub use achart_core as core;
+/// Draw commands and theme tokens, which a tool plugin draws with.
+pub use achart_draw as draw;
+/// Drawing tools: the [`Tool`](achart_tools::Tool) trait a tool plugin implements, and the
+/// frame, parts and shapes its calls take and return.
+pub use achart_tools as tools;
+/// Scales and hit shapes, which a tool plugin's frame and parts are made of.
+pub use achart_view as view;
 
 /// Items that [`compute_plugin!`]'s expansion uses. They aren't part of the SDK's API: a
 /// plugin declares its manifest through the macro, not with these types.
@@ -216,15 +254,46 @@ pub mod __private {
 /// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
 /// ```
 ///
+/// `services = SERVICES` is optional too, and goes after `settings` and before `permissions`.
+/// `SERVICES` is the plugin's [`services::Services`]: those it provides to other plugins and
+/// those it needs from them, with versions. The macro writes them into the module's
+/// `achart.services` section, where the host reads them to match each need with a provider
+/// (ADR 0046). A plugin without it provides and needs nothing. A version that doesn't parse
+/// doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Needed, Services};
+/// # #[derive(Debug)]
+/// # struct Caller;
+/// # impl Recompute for Caller {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn caller(_: &Settings) -> Result<Recomputed<Caller>, String> {
+/// #     Ok(Recomputed::new(Caller))
+/// # }
+/// const SERVICES: Services = Services {
+///     provides: &[],
+///     needs: &[Needed { name: "greeting", range: "^1.x" }],
+/// };
+/// achart_sdk::compute_plugin!(caller, id = "example.caller", services = SERVICES);
+/// ```
+///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
-/// target is wasm32, and checks the manifest and the schema on every target. Use it once per
-/// plugin.
+/// target is wasm32, and checks the manifest, the schema and the services on every target. Use
+/// it once per plugin.
 #[macro_export]
 macro_rules! compute_plugin {
     (
         $make:path,
         id = $id:literal
         $(, settings = $settings:expr)?
+        $(, services = $services:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -233,6 +302,7 @@ macro_rules! compute_plugin {
             $make,
             $id,
             [$($settings)?],
+            [$($services)?],
             [$($($permission),*)?]
         );
     };
@@ -268,6 +338,7 @@ macro_rules! sink_plugin {
         $make:path,
         id = $id:literal
         $(, settings = $settings:expr)?
+        $(, services = $services:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -276,22 +347,82 @@ macro_rules! sink_plugin {
             $make,
             $id,
             [$($settings)?],
+            [$($services)?],
             [$($($permission),*)?]
         );
     };
 }
 
-/// What [`compute_plugin!`] and [`sink_plugin!`] expand to, with the plugin's role.
+/// Exports a tool plugin and writes its manifest. `tool` is an expression whose value is an
+/// [`achart_tools::Tool`]. It is evaluated for every call, so make it a unit struct or a
+/// constant, which cost nothing to build.
+///
+/// ```
+/// use achart_sdk::draw::Point;
+/// use achart_sdk::tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError};
+///
+/// /// A drawing with nothing to draw, to keep the example short.
+/// struct Nothing;
+///
+/// impl Tool for Nothing {
+///     fn kind(&self) -> &str {
+///         "nothing"
+///     }
+///
+///     fn create(&self, _at: Point, _frame: &Frame) -> Result<Created, ToolError> {
+///         Ok(Created { state: Vec::new(), dragging: Part::Body })
+///     }
+///
+///     fn drag(&self, state: &[u8], _drag: Drag, _frame: &Frame) -> Result<Vec<u8>, ToolError> {
+///         Ok(state.to_vec())
+///     }
+///
+///     fn draw(&self, _state: &[u8], _frame: &Frame, _look: Look) -> Result<Drawn, ToolError> {
+///         Ok(Drawn::default())
+///     }
+/// }
+///
+/// achart_sdk::tool_plugin!(Nothing, id = "example.nothing");
+/// ```
+///
+/// `id` follows the rule of [`compute_plugin!`]. A tool takes no settings, services or
+/// permissions: each call is a function of the drawing's state and the frame, and the host
+/// keeps the state (ADR 0048). The host gives the tool's drawings the plugin's id as their
+/// kind, so [`Tool::kind`](achart_tools::Tool::kind) stays on the native side.
+///
+/// The macro writes the manifest with the `tool` role into the module's `achart.manifest`
+/// section, and defines the ABI's `alloc`, `free` and `call` exports when the target is
+/// wasm32. `call` answers each request with [`answer_tool`]. Use it once per plugin.
+#[macro_export]
+macro_rules! tool_plugin {
+    ($tool:expr, id = $id:literal $(,)?) => {
+        $crate::__export_manifest!(Tool, $id, []);
+
+        // Elsewhere only the plugin's tests would use the tool, so this keeps it from looking
+        // unused. The closure never runs.
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: fn() = || {
+            let _tool = $tool;
+        };
+
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            $crate::__export_buffers!();
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
+                // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
+                unsafe { $crate::export::call_tool(ptr, len, &$tool) }
+            }
+        };
+    };
+}
+
+/// The manifest section of a plugin of `role`, checked on every target.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __export_plugin {
-    (
-        $role:ident,
-        $make:path,
-        $id:literal,
-        [$($settings:expr)?],
-        [$($permission:expr),*]
-    ) => {
+macro_rules! __export_manifest {
+    ($role:ident, $id:literal, [$($permission:expr),*]) => {
         const _: () = {
             const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
                 id: $id,
@@ -313,6 +444,40 @@ macro_rules! __export_plugin {
                 Err(message) => panic!("{}", message),
             };
         };
+    };
+}
+
+/// The `alloc` and `free` exports every plugin has.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_buffers {
+    () => {
+        #[unsafe(no_mangle)]
+        extern "C" fn alloc(len: u32) -> u32 {
+            $crate::export::alloc(len)
+        }
+
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn free(ptr: u32, len: u32) {
+            // SAFETY: the host frees only buffers that `alloc` gave it, once.
+            unsafe { $crate::export::free(ptr, len) }
+        }
+    };
+}
+
+/// What [`compute_plugin!`] and [`sink_plugin!`] expand to, with the plugin's role.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_plugin {
+    (
+        $role:ident,
+        $make:path,
+        $id:literal,
+        [$($settings:expr)?],
+        [$($services:expr)?],
+        [$($permission:expr),*]
+    ) => {
+        $crate::__export_manifest!($role, $id, [$($permission),*]);
 
         $(
             const _: () = {
@@ -335,6 +500,26 @@ macro_rules! __export_plugin {
             };
         )?
 
+        $(
+            const _: () = {
+                // Another name than the plugin's own, as for the settings schema.
+                const __ACHART_SERVICES: $crate::services::Services = $services;
+
+                // Checked on every target, as the manifest is.
+                const _: () = if let Err(message) = __ACHART_SERVICES.check() {
+                    panic!("{}", message)
+                };
+
+                #[cfg(target_arch = "wasm32")]
+                #[unsafe(link_section = "achart.services")]
+                #[used]
+                static SECTION: [u8; __ACHART_SERVICES.encoded_len()] = match __ACHART_SERVICES.encode() {
+                    Ok(bytes) => bytes,
+                    Err(message) => panic!("{}", message),
+                };
+            };
+        )?
+
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
         // unused.
         #[cfg(not(target_arch = "wasm32"))]
@@ -348,16 +533,7 @@ macro_rules! __export_plugin {
                 $crate::ComputePlugin::new($make)
             }
 
-            #[unsafe(no_mangle)]
-            extern "C" fn alloc(len: u32) -> u32 {
-                $crate::export::alloc(len)
-            }
-
-            #[unsafe(no_mangle)]
-            unsafe extern "C" fn free(ptr: u32, len: u32) {
-                // SAFETY: the host frees only buffers that `alloc` gave it, once.
-                unsafe { $crate::export::free(ptr, len) }
-            }
+            $crate::__export_buffers!();
 
             #[unsafe(no_mangle)]
             unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {

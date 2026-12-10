@@ -122,6 +122,8 @@ pub achart_core::ConnectError::NoSuchInput
 pub achart_core::ConnectError::NoSuchInput::input: achart_core::InputPort
 pub achart_core::ConnectError::NoSuchOutput
 pub achart_core::ConnectError::NoSuchOutput::output: achart_core::OutputPort
+pub achart_core::ConnectError::NotKeyedByTime
+pub achart_core::ConnectError::NotKeyedByTime::from: achart_core::OutputPort
 impl core::clone::Clone for achart_core::ConnectError
 pub fn achart_core::ConnectError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::ConnectError

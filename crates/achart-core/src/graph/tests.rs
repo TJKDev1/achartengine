@@ -57,7 +57,7 @@ pub(super) fn bars(closes: &[f64]) -> Dataset {
 }
 
 /// One bar at time `t`.
-fn bar(t: i64, close: f64) -> Dataset {
+pub(super) fn bar(t: i64, close: f64) -> Dataset {
     bars_at(&[Timestamp(t)], &[close])
 }
 
@@ -254,14 +254,14 @@ impl Node for Difference {
 
 /// Passes its input's changes on unchanged and records them. Fails while `fail` is set.
 #[derive(Debug, Default)]
-struct Probe {
+pub(super) struct Probe {
     seen: Rc<RefCell<Vec<Vec<Change>>>>,
     fail: Rc<Cell<bool>>,
 }
 
 /// Adds a [`Probe`] to `graph`. Returns its id, and a handle to read what it saw and make it
 /// fail.
-fn add_probe(graph: &mut Graph) -> (NodeId, Probe) {
+pub(super) fn add_probe(graph: &mut Graph) -> (NodeId, Probe) {
     let probe = Probe::default();
     let handle = Probe {
         seen: Rc::clone(&probe.seen),
@@ -272,7 +272,7 @@ fn add_probe(graph: &mut Graph) -> (NodeId, Probe) {
 
 impl Probe {
     /// The changes it got, one list per update.
-    fn seen(&self) -> Vec<Vec<Change>> {
+    pub(super) fn seen(&self) -> Vec<Vec<Change>> {
         self.seen.borrow().clone()
     }
 }
@@ -1322,6 +1322,20 @@ fn connect_error_messages() {
                 to: NodeId(0).input(0),
             },
             "feeding output 0 of node 2 into input 0 of node 0 would make a cycle",
+        ),
+        (
+            ConnectError::NoEmptyDataset {
+                from: node.output(0),
+            },
+            "output 0 of node 2 can't feed a feedback edge: its schema can't describe an empty \
+             dataset to read before its first reset",
+        ),
+        (
+            ConnectError::NotKeyedByTime {
+                from: node.output(0),
+            },
+            "output 0 of node 2 can't feed a feedback edge: it isn't keyed by time, so the graph \
+             can't tell its history from new rows",
         ),
     ];
     for (error, message) in cases {
