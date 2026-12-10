@@ -84,8 +84,8 @@ impl TopicMessage for Alert {
 pub const CROSSHAIR: &str = "crosshair.1";
 
 /// Where the crosshair is, published on [`CROSSHAIR`] whenever the pointer moves over a chart,
-/// so the charts in its link group and panels can follow it (#60, ADR 0051). Nothing journals
-/// it (ADR 0052).
+/// so the charts in its link group and panels can follow it (#60, ADR 0051). The journal
+/// doesn't record it (ADR 0052).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crosshair {
     /// Who moved it, such as a window's id or a plugin's, so a window can skip its own.
@@ -103,7 +103,7 @@ pub struct CrosshairAt {
     /// The time under the pointer.
     pub time: Timestamp,
     /// The price under the pointer, or `None` where the plot has no price, such as over the
-    /// time axis. A chart of another symbol shows the time alone.
+    /// time axis. A linked chart of another symbol follows the time alone.
     pub price: Option<f64>,
 }
 

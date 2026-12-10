@@ -70,7 +70,7 @@ struct Marker {
     crosshairs: Messages<Crosshair>,
     /// Where the crosshair is, as time and price, if it's over a chart's prices.
     crosshair: Option<(Timestamp, f64)>,
-    /// The marks, sorted by time, at most one a time.
+    /// The marks, sorted by time, one mark per time.
     marks: Vec<(Timestamp, f64)>,
 }
 
@@ -87,35 +87,7 @@ impl Marker {
     /// Runs `invocation`, and returns whether the marks changed.
     fn run(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
         match invocation.command.as_str() {
-            "mark" => {
-                let point = invocation
-                    .point
-                    .map(|point| (point.time, point.price))
-                    .or(self.crosshair);
-                let Some((time, price)) = point else {
-                    return Ok(false);
-                };
-                match self
-                    .marks
-                    .binary_search_by(|&(marked, _)| marked.cmp(&time))
-                {
-                    Ok(slot) => {
-                        if let Some(mark) = self.marks.get_mut(slot) {
-                            *mark = (time, price);
-                        }
-                    }
-                    Err(slot) => self.marks.insert(slot, (time, price)),
-                }
-                let selection = Selection {
-                    source: ID.into(),
-                    selected: Selected::Rows {
-                        from: time,
-                        to: time,
-                    },
-                };
-                bus::publish_message(&selection).map_err(node_error)?;
-                Ok(true)
-            }
+            "mark" => self.mark(invocation),
             "clear" => {
                 let had_marks = !self.marks.is_empty();
                 self.marks.clear();
@@ -125,6 +97,38 @@ impl Marker {
                 message: format!("no command `{other}`"),
             }),
         }
+    }
+
+    /// Marks the point a chart's menu gives, or else the crosshair, and selects the mark's
+    /// row. Returns whether the marks changed.
+    fn mark(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
+        let point = invocation
+            .point
+            .map(|point| (point.time, point.price))
+            .or(self.crosshair);
+        let Some((time, price)) = point else {
+            return Ok(false);
+        };
+        match self
+            .marks
+            .binary_search_by(|&(marked, _)| marked.cmp(&time))
+        {
+            Ok(slot) => {
+                if let Some(mark) = self.marks.get_mut(slot) {
+                    *mark = (time, price);
+                }
+            }
+            Err(slot) => self.marks.insert(slot, (time, price)),
+        }
+        let selection = Selection {
+            source: ID.into(),
+            selected: Selected::Rows {
+                from: time,
+                to: time,
+            },
+        };
+        bus::publish_message(&selection).map_err(node_error)?;
+        Ok(true)
     }
 
     /// The marks as a dataset.

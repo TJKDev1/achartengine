@@ -111,7 +111,7 @@ const NAMED_KEYS: [NamedKey; 18] = [
     NamedKey::Meta,
 ];
 
-/// The key's number in the section.
+/// The key's number in the section: its place in [`NAMED_KEYS`], which a test checks.
 pub(super) const fn named_key_tag(key: NamedKey) -> u64 {
     match key {
         NamedKey::Enter => 0,
@@ -141,16 +141,17 @@ fn named_key_from_tag(tag: u64) -> Option<NamedKey> {
         .find(|&key| named_key_tag(key) == tag)
 }
 
-/// Whether `character` is one character that a chord may name: not an upper-case ASCII letter,
-/// which a chord writes as the lower-case letter with Shift, and not a space or a control
-/// character, which have no character to type or are named keys, such as Space and Enter.
+/// Whether `character` is one character a chord can name. Upper-case ASCII letters are out,
+/// since a chord writes them as the lower-case letter with Shift. So are spaces and control
+/// characters, which are named keys, such as Space and Enter, or type nothing.
 pub(super) const fn valid_character(character: &str) -> bool {
     let (first, second) = match character.as_bytes() {
         [first] => (*first, None),
         [first, second, ..] => (*first, Some(*second)),
         [] => return false,
     };
-    // The length of a UTF-8 character from its first byte. `character` is a str, so the
+    // A `const fn` has no `chars`, so this reads the bytes. The length of a UTF-8 character
+    // from its first byte. `character` is a str, so the
     // bytes after the first are a valid continuation.
     let len = match first {
         0x00..=0x7f => 1,
@@ -160,9 +161,9 @@ pub(super) const fn valid_character(character: &str) -> bool {
     };
     // U+0000 to U+0020 and U+007F in one byte, and U+0080 to U+00A0 as 0xc2 then 0x80 to 0xa0:
     // the controls, the space and the no-break space.
-    let blank = matches!(first, 0x00..=0x20 | 0x7f)
+    let space_or_control = matches!(first, 0x00..=0x20 | 0x7f)
         || (first == 0xc2 && matches!(second, Some(0x80..=0xa0)));
-    character.len() == len && !first.is_ascii_uppercase() && !blank
+    character.len() == len && !first.is_ascii_uppercase() && !space_or_control
 }
 
 #[cfg(test)]

@@ -8,9 +8,9 @@
 
 DESIGN §6.4 lists what the bus carries: commands, keybindings, context-menu entries, selection,
 crosshair sync and services. [ADR 0029](0029-bus-and-sinks.md) built publish and subscribe with
-one topic, `alert`, and [ADR 0046](0046-service-contracts.md) built services. The rest had no
-messages, and §6.4 asks for messages in the versioned format of the roles, which `alert` isn't:
-ADR 0046 left topics without versions.
+one topic, `alert`, and [ADR 0046](0046-service-contracts.md) built services. Commands,
+keybindings, menu entries, selection and crosshair sync have no messages yet. §6.4 also asks for
+messages versioned as the roles' are, and topics have no versions.
 
 Two issues wait on this. #60 links the crosshair and the symbol across charts, and
 [ADR 0051](0051-chart-layouts-and-link-groups.md) says what its messages carry: a chart's link group
@@ -63,13 +63,13 @@ How a topic gets a version:
 
 What the journal records of the bus:
 
-1. **What the bus changes in the graph, where it enters.** No message is recorded. A node that
-   receives anything from the bus, a message, a request, an answer or an invocation, is
-   journaled already, since each takes a permission or a declared service (ADR 0029, 0046), or
-   here a declared command, so the journal records the changes it returned. The app's
-   reactions, such as adding a node when the user runs a command or waking a node a message
-   reached, are host edits, which the journal records. A replay gives the same outputs without
-   a bus, and a crosshair the app moves itself costs the journal nothing.
+1. **What the bus changes in the graph, where it enters, and no message.** A node that receives
+   anything from the bus is journaled already. A message, request, answer or invocation reaches
+   it through a permission, a declared service or, here, a declared command (ADR 0029, 0046), so
+   the journal holds the changes the node returned. The app's reactions, such as adding a node
+   when the user runs a command or waking a node a message reached, are host edits, which the
+   journal records too. A replay gives the same outputs without a bus, and a crosshair the app
+   moves itself costs the journal nothing.
 2. **Every message the bus delivers**, which a replay delivers again so that the nodes
    receiving them can run. `achart-core` would have to know the bus, and the journaled nodes
    that publish don't run in a replay, so the replay would mix recorded messages with new
@@ -109,14 +109,16 @@ each item to its recipients in the order they subscribed or started handling.
 | Key | `[0, named]`, a number for each `achart_draw::input::NamedKey` that `achart_abi::commands` lists, or `[1, character: str]` |
 | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
 
-A command's id follows the id rule of ADR 0012 and appears once. A title is 1 to 64 bytes. A
-character key is one character as the keyboard layout types it without Shift, such as `k`, and
-not a space or a control character, which are named keys or type nothing. A
-keybinding or menu entry names a command the plugin declares, a chord appears once, and a
-context and command appear together once. Each list holds at most 64 entries, since the host
-reads the section from a module the user hasn't approved yet. `achart-abi` has `Commands` and
-the static form a plugin declares, and the decoder and the SDK's `const` check apply the same
-rules. A keybinding is the plugin's default: which chord runs a command, and which of two
+A command's id follows the id rule of ADR 0012 and appears once, and its title is 1 to 64 bytes.
+Each list holds at most 64 entries, since the host reads the section from a module the user
+hasn't approved yet.
+
+A keybinding or menu entry names a command the plugin declares, a chord appears once, and a
+context and command appear together once. A character key is one character as the keyboard
+layout types it without Shift, such as `k`: never an upper-case ASCII letter, since Shift is a
+modifier, and never a space or a control character, which are named keys or type nothing.
+`achart-abi` has `Commands` and the static form a plugin declares, and the decoder and the SDK's
+`const` check apply the same rules. A keybinding is the plugin's default: which chord runs a command, and which of two
 plugins wins a chord, is the app's to decide and the user's to change (#61).
 
 **Invoking.** `Bus::install_commands` records a plugin's commands, from `read_commands`, and
@@ -152,15 +154,13 @@ answers it as unknown, which no plugin built before it makes.
 
 ## Consequences
 
-- The test plugin `achart-test-plugin-marker` declares a command with a keybinding and a menu
-  entry, follows the crosshair and marks where it is when the command runs. Its test runs it
-  over wasmtime: the app lists the command, moves the crosshair, invokes the command and gets
-  the row and a selection, and a replay of the journal without a bus gives the same outputs.
+- A test plugin, `achart-test-plugin-marker`, runs all of it over wasmtime, including a replay
+  of the journal without a bus.
 - A plugin's reaction to the crosshair is journaled as any bus message's is, so a plugin that
   only draws from the crosshair still records its changes. A panel that keeps the crosshair
   out of its outputs records nothing.
-- Plugins can't invoke commands, and keybindings are listed but not matched: the app compares
-  a `KeyEvent` with each chord, as #61 decides.
+- Plugins can't invoke commands (#241), and keybindings are listed but not matched: the app
+  compares a `KeyEvent` with each chord, as #61 decides.
 - The crosshair and the symbol carry the link group of ADR 0051 from their first version, so
   linked charts in two windows (#131) need no `crosshair.2`. A selection carries none: a list of
   trades follows whichever chart selected rows.

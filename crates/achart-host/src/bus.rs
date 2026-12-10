@@ -230,7 +230,8 @@ impl Bus {
     /// (see [`HostServices`](crate::HostServices)).
     ///
     /// It also hands each queued request to the first node that serves it, and each answer to
-    /// its caller. A request whose provider has no such node fails.
+    /// its caller. A request whose provider has no such node fails. Each invocation goes to
+    /// the nodes it's for that handle commands.
     pub fn deliver(&self) {
         let mut topics = self.0.borrow_mut();
         let Topics {
@@ -244,6 +245,8 @@ impl Bus {
         *queued_bytes = 0;
         for queued in queued.drain(..) {
             match queued {
+                // Each `retain` hands the item to every recipient it's for, and drops one whose
+                // node is gone or whose call failed now, which `receive` reports as false.
                 Queued::Message { topic, delivered } => subscribers.retain(|subscriber| {
                     subscriber.topic != topic || subscriber.to.receive(&delivered)
                 }),
@@ -291,8 +294,9 @@ impl Bus {
     }
 
     /// Queues `invocation` of a command of `plugin` for every node of the plugin that handles
-    /// commands, in the order they started, at the next [`deliver`](Self::deliver). A node
-    /// that the invocation reaches has results, and the app wakes it. If no node handles the
+    /// commands, in the order they started, at the next [`deliver`](Self::deliver). Each node
+    /// it reaches gets it as a result of its handle-commands call, and the app wakes the node
+    /// to read it. If no node handles the
     /// command at that delivery, the invocation goes nowhere and nothing reports it.
     ///
     /// # Errors
@@ -328,7 +332,8 @@ impl Bus {
         if !topics.commands.offers(plugin, &invocation.command) {
             return Err(InvokeError::UnknownCommand);
         }
-        // An id is at most 64 bytes, so the invocation is far below `u32::MAX`.
+        // An id is at most 64 bytes, so the invocation is far below `u32::MAX` and this error
+        // can't happen. `Full` stands in for it rather than a variant no caller would see.
         let encoded = invocation
             .encode()
             .map_err(|_too_large| InvokeError::Full)?;

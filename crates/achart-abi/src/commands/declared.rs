@@ -1,4 +1,7 @@
 //! The commands as a plugin declares them, which the SDK encodes in `const`.
+//!
+//! A `const fn` can't use iterators, `?` or `==` on strs, so the checks walk slices with
+//! `while let [first, rest @ ..]` and return errors by hand.
 
 use achart_draw::input::{Modifiers, NamedKey};
 

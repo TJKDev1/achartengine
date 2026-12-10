@@ -12,7 +12,7 @@
 //!
 //! The engine's topics each have a message type that implements [`TopicMessage`], such as
 //! [`Crosshair`] on [`CROSSHAIR`], [`SymbolChange`] on [`SYMBOL`] and [`Selection`] on
-//! [`SELECTION`], which charts and panels share (ADR 0052). [`publish_message`] encodes one and publishes it on its topic, and
+//! [`SELECTION`], the topics charts and panels share (ADR 0052). [`publish_message`] encodes one and publishes it on its topic, and
 //! [`subscribe_to`] decodes each message of the topic as it arrives.
 //!
 //! A sink that tells the user when a row arrives:

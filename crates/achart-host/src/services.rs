@@ -347,9 +347,9 @@ impl HostServices {
         self
     }
 
-    /// The same services, letting the plugin `plugin` take the commands it offers, as
-    /// `commands` says, when the app runs them (ADR 0052). A plugin that offers any command is
-    /// journaled, since the app runs them from outside the graph. Call it before
+    /// The same services, with the plugin's id, `plugin`, and the commands it offers, so its
+    /// handle-commands call takes them when the app runs them (ADR 0052). A plugin that offers
+    /// any command is journaled, since the app runs them from outside the graph. Call it before
     /// [`link`](Self::link).
     #[must_use]
     pub fn with_commands(mut self, plugin: &str, commands: Commands) -> Self {
@@ -1018,7 +1018,8 @@ impl HostServices {
         Ok(id)
     }
 
-    /// Drops the handle-commands call if the node has taken its last result: it failed.
+    /// Drops the handle-commands call once its stream has failed and the node has read the
+    /// failure.
     fn forget_finished_handling(&mut self) {
         let inbox = self.link.inbox();
         self.handling = self.handling.filter(|&id| inbox.knows_stream(id));
