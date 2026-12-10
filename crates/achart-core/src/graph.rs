@@ -1220,7 +1220,9 @@ impl Graph {
                 *started = Some(now);
             }
             let published = match &result {
-                Ok(produced) => self.publish(id, now, produced, starting_over, from_history),
+                Ok(produced) => self
+                    .check_answer(id, produced, starting_over)
+                    .and_then(|()| self.publish(id, now, produced, from_history)),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
                     node: id,
                     error: error.clone(),
@@ -1325,22 +1327,16 @@ impl Graph {
         }
     }
 
-    /// Applies what node `id` returned to its outputs, and queues it for their consumers.
-    /// `starting_over` says whether the node got resets, and so must answer with them.
+    /// Checks that what node `id` returned has one list of changes per output port, and, when
+    /// `starting_over` says the node got resets, that each list it changes starts with a reset.
     ///
-    /// `from_history` says whether a change on the inputs carries history (see
-    /// [`publish_change`](Self::publish_change)). Each append the node
-    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
-    ///
-    /// The answer to resets is checked on every port before any is published, so a node that
-    /// gets it wrong leaves all its outputs as they were.
-    fn publish(
-        &mut self,
+    /// Every port is checked before any is published, so a node that gets it wrong leaves all
+    /// its outputs as they were.
+    fn check_answer(
+        &self,
         id: NodeId,
-        now: Timestamp,
         produced: &[Vec<Change>],
         starting_over: bool,
-        from_history: bool,
     ) -> Result<(), Failure> {
         let expected = self.ports.get(id.0).map_or(0, |ports| ports.outputs.len());
         if produced.len() != expected {
@@ -1360,6 +1356,22 @@ impl Graph {
                 }));
             }
         }
+        Ok(())
+    }
+
+    /// Applies what node `id` returned in the step at `now` to its outputs, and queues it for
+    /// their consumers. [`check_answer`](Self::check_answer) has checked it.
+    ///
+    /// `from_history` says whether a change on the inputs carries history (see
+    /// [`publish_change`](Self::publish_change)). Each append the node
+    /// returns then goes on as a revise at the end of the output (see [`Node::update`]).
+    fn publish(
+        &mut self,
+        id: NodeId,
+        now: Timestamp,
+        produced: &[Vec<Change>],
+        from_history: bool,
+    ) -> Result<(), Failure> {
         let mut published_some = false;
         // A source that brings late rows on one port, such as after a reconnect, may bring rows
         // of the same gap on its other ports, dated in its window, so every change it returns
