@@ -1,8 +1,8 @@
 # Contributing to AChartEngine
 
-Thanks for helping. [docs/DESIGN.md](docs/DESIGN.md) is the source of truth for architecture.
+Thanks for helping. [DESIGN.md](DESIGN.md) is the source of truth for architecture.
 Read it before proposing structural changes. Larger decisions are recorded as ADRs in
-[docs/adr/](docs/adr/).
+[docs/adr/](adr/README.md).
 
 ## Setup
 
@@ -11,6 +11,7 @@ rustup show            # installs the pinned toolchain from rust-toolchain.toml
 cargo install --locked lefthook cargo-deny git-cliff cargo-mutants cargo-shear typos-cli taplo-cli zizmor wasmtime-cli cargo-public-api
 rustup toolchain install nightly-2026-11-25 --profile minimal   # cargo-public-api needs rustdoc JSON
 lefthook install       # git hooks: fmt on commit, message check, clippy+tests on push
+cargo install --locked mdbook lychee   # for the docs site only
 ```
 
 ## Everyday commands
@@ -27,7 +28,8 @@ lefthook install       # git hooks: fmt on commit, message check, clippy+tests o
 | Dependencies | `cargo deny check` |
 | Crate layering | `bash scripts/check-layering.sh` |
 | Public API snapshots | `bash scripts/public-api.sh` (commit the changed `public-api.txt`) |
-| Padding words ([STYLE](docs/STYLE.md)) | `bash scripts/check-prose.sh` |
+| Padding words ([STYLE](STYLE.md)) | `bash scripts/check-prose.sh` |
+| Docs site and its links | `bash scripts/check-book.sh` (builds into `target/book`) |
 | Spelling, TOML, workflows | `typos`, `taplo fmt --check`, `zizmor .github/workflows`, `actionlint` |
 
 ## Code rules
@@ -48,7 +50,7 @@ rejects any warning. In short:
 - **Errors:** libraries use `thiserror` with typed errors; binaries and tests may use `anyhow`.
 - **Keep it simple.** Pick the clever solution only when the simple one clearly fails a
   requirement, and leave a comment explaining why.
-- **Readability.** Code, comments, docs and commit messages follow [docs/STYLE.md](docs/STYLE.md).
+- **Readability.** Code, comments, docs and commit messages follow [docs/STYLE.md](STYLE.md).
   Clippy limits function length, arguments and nesting.
 
 ### Determinism
@@ -103,15 +105,15 @@ regression test in the crate's own tests.
 
 - **Small changes** go straight to `main`. Every push must pass the pre-push hook and CI.
 - **Larger changes** go through a pull request, so CI and a review run *before* the code lands
-  ([ADR 0003](docs/adr/0003-pr-flow.md)). A change is larger if it does any of:
+  ([ADR 0003](adr/0003-pr-flow.md)). A change is larger if it does any of:
   - adds a crate, or a dependency to an existing crate;
   - changes the plugin ABI, a public API or the architecture (anything DESIGN.md or an ADR
     describes);
   - touches more than about 300 lines, not counting lockfiles and snapshots.
 
   The PR needs green CI and two reviews by a model that did not write the change: `/code-review`
-  for correctness, and `/readability-review` against [STYLE](docs/STYLE.md)
-  ([ADR 0004](docs/adr/0004-readability.md)). Fix what they find, then squash-merge with a
+  for correctness, and `/readability-review` against [STYLE](STYLE.md)
+  ([ADR 0004](adr/0004-readability.md)). Fix what they find, then squash-merge with a
   Conventional Commit title.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), and the
   `commit-msg` hook checks them:

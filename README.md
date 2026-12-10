@@ -39,13 +39,15 @@ panels, headless PNG export, Python bindings, and plugin signing.
 The app built on the engine lives in [achart-app](https://github.com/TJKDev1/achart-app) and has
 no release either.
 
-[docs/DESIGN.md](docs/DESIGN.md) describes the architecture, [CHANGELOG.md](CHANGELOG.md) lists
-the changes, and the [milestones](https://github.com/TJKDev1/achartengine/milestones) and
+The [docs site](https://tjkdev1.github.io/achartengine/) has the design, the decision records
+and the API reference. [docs/DESIGN.md](docs/DESIGN.md) describes the architecture,
+[CHANGELOG.md](CHANGELOG.md) lists the changes, and the
+[milestones](https://github.com/TJKDev1/achartengine/milestones) and
 [issues](https://github.com/TJKDev1/achartengine/issues) track current goals.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Short version: `lefthook install`, keep clippy happy,
+See [CONTRIBUTING.md](docs/CONTRIBUTING.md). Short version: `lefthook install`, keep clippy happy,
 and use Conventional Commits.
 
 ## License
