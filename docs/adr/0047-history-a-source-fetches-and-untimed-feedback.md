@@ -1,6 +1,6 @@
 # 0047: History a source fetches late, and feedback edges keyed by time
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0050](0050-rows-a-source-brings-in-late.md) (a source's rows dated more than its live window before the step carry history, so a backfill after a reconnect does too)
 - Date: 2026-12-10
 - Issue: #215, #216
 - Amends: [ADR 0044](0044-live-rows-after-a-revise.md), [ADR 0042](0042-feedback-edges.md)

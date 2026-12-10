@@ -28,7 +28,8 @@ fn schema() -> Schema {
     }
 }
 
-/// A source that outputs one row at the step's time, and can say it's journaled.
+/// A source that outputs one row at the step's time, and can say it's journaled. Its live
+/// window is 7 when it is journaled and 0 otherwise.
 #[derive(Debug)]
 struct Clockwork {
     journaled: bool,
@@ -63,6 +64,10 @@ impl Node for Clockwork {
 
     fn journaled(&self) -> bool {
         self.journaled
+    }
+
+    fn live_window(&self) -> u64 {
+        if self.journaled { 7 } else { 0 }
     }
 }
 
@@ -146,6 +151,8 @@ fn metered_shows_the_graph_the_node_it_wraps() {
         assert_eq!(node.inputs(), [], "inputs");
         assert_eq!(node.outputs(), [schema()], "outputs");
         assert_eq!(node.journaled(), journaled, "journaled");
+        let window = if journaled { 7 } else { 0 };
+        assert_eq!(node.live_window(), window, "live window");
     }
 }
 

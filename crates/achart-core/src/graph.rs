@@ -142,8 +142,9 @@ pub trait Node: fmt::Debug {
     /// The graph compares the first new row of each append, update of the last row and revise
     /// a source returns with [`Context::now`], the time the host gave the step. A row dated
     /// more than the window before it arrived late, such as a bar a source fetches after a
-    /// reconnect, so the change carries history and no strategy behind the source can send an
-    /// order on it to a live broker.
+    /// reconnect. The change then carries history, and so does every other change the source
+    /// returns in that update, on any port, so no strategy behind it can send an order on those
+    /// rows to a live broker.
     ///
     /// The window must cover how old a live row can be when the step that brings it runs: for
     /// bars dated when they open, the bar's length, plus how late the feed delivers and how long
@@ -151,6 +152,10 @@ pub trait Node: fmt::Debug {
     /// stepped every 100 ms, needs at least 61.1 seconds. The default is 0, for a source that
     /// dates each row at the step's time as `RandomWalk` does: anything older carries history.
     /// Rows keyed by something other than a time have nothing to compare with.
+    ///
+    /// The graph trusts the window: one wider than the source's rows need lets rows that late
+    /// pass, and `u64::MAX` turns the check off. The host must step with its clock's time in a
+    /// live session, since the window is measured from it.
     fn live_window(&self) -> u64 {
         0
     }
@@ -1356,16 +1361,22 @@ impl Graph {
             }
         }
         let mut published_some = false;
+        // A source that brings late rows on one port, such as after a reconnect, may bring rows
+        // of the same gap on its other ports, dated in its window, so every change it returns
+        // then carries history (ADR 0050).
+        let stale_before = self.stale_before(id, now);
+        let brings_late_rows = produced
+            .iter()
+            .flatten()
+            .any(|change| brings_stale_rows(change, stale_before));
         // Once one of the node's changes carries history of its own, so do the rest, since a
         // node can return older rows and then an append on the same port.
-        let mut own_history = false;
+        let mut own_history = brings_late_rows;
         let history_ends = self.history_ends(id);
-        let stale_before = self.stale_before(id, now);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
-                own_history |= appends_history(change, &history_ends)
-                    || brings_stale_rows(change, stale_before);
+                own_history |= appends_history(change, &history_ends);
                 own_history = self
                     .publish_change(output, change, from_history, own_history)
                     .map_err(|error| Failure {

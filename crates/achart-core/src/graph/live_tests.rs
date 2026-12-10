@@ -813,3 +813,56 @@ fn a_source_change_older_than_its_window_holds_back_the_appends_after_it() {
         "an append dated at its step: {seen:?}"
     );
 }
+
+/// A source with two outputs that sends what `batches` holds next on each update, one list of
+/// changes per output.
+#[derive(Debug)]
+struct TwoPorts(VecDeque<Vec<Vec<Change>>>);
+
+impl Node for TwoPorts {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_output(), bars_output()]
+    }
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(self.0.pop_front().unwrap_or_else(|| vec![Vec::new(); 2]))
+    }
+}
+
+#[test]
+fn a_late_row_on_one_port_of_a_source_holds_back_its_other_ports() {
+    // At 20 the source appends a bar dated then on port 0 and a late one on port 1. The tick
+    // reads only port 0, which comes first, so only the late row can hold its append back.
+    let reset = || vec![Change::Reset(bars_at_times(&[1, 2, 3]))];
+    let source = TwoPorts(VecDeque::from([
+        vec![reset(), reset()],
+        vec![
+            vec![Change::Append(bar(20, 1.0))],
+            vec![Change::Append(bar(5, 1.0))],
+        ],
+    ]));
+    let mut graph = Graph::with_seed(1);
+    let source = graph.add_node(Box::new(source), describe("node"));
+    let tick = graph.add_node(Box::<Tick>::default(), describe("node"));
+    let (probe, seen) = add_probe(&mut graph);
+    graph.connect(source.output(0), tick.input(0)).unwrap();
+    graph.connect(tick.output(0), probe.input(0)).unwrap();
+    for now in [3, 20] {
+        graph.wake(source);
+        graph.step(Timestamp(now)).unwrap();
+    }
+    let seen = seen.seen();
+    assert!(
+        matches!(
+            seen.get(1).map(Vec::as_slice),
+            Some([Change::Revise { .. }])
+        ),
+        "the tick's append went on as {seen:?}"
+    );
+}
