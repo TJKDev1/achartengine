@@ -19,7 +19,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   ADR 0030).
 - **ABI:** columns carry a validity bitmap for missing values (#145, ADR 0015) and metadata
   for display and export (#153). Schemas carry tags, and `Init` carries the plugin's order
-  grant. `ABI_VERSION` is now 9, so plugins built against an older SDK must be rebuilt.
+  grant. The Update request carries the time the host asked a source to load older rows from
+  (#191, ADR 0054). `ABI_VERSION` is now 10, so plugins built against an older SDK must be
+  rebuilt.
+- **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
+  over and its generator (#191).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
   `HostEdit` has `Restart` and `Reserve` variants (#157, #196), so exhaustive matches on it
   need new arms.
@@ -53,6 +57,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** undo and redo of host edits (#154), and restarting a node with everything
   downstream (#157).
 - **core:** output schemas derived from the inputs (#188).
+- **core:** `Dataset::rows_before`, which drops the rows of a fetch a source has already sent,
+  and `Context::with_load_older`, which hands a plugin node the host's request for older rows
+  (#191, ADR 0054).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur
@@ -77,6 +84,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   forms (#205), and the manifest in a custom section of the module (#133, ADR 0012).
 - **Plugins:** host calls as plain Rust functions (#142) for logging, storage (#168), HTTP
   (#170), WebSocket (#173), server-sent events (#174) and secrets (#175, ADR 0026).
+- **Plugins:** a plugin source loads older rows when the host asks, and can keep them in its
+  store so a restart reads them back instead of fetching them (#191, ADR 0054).
 - **Plugins:** each node's fuel and time metered, and plugins reloaded while running (#194).
 - **Data plugins:** CSV and seeded random-walk sources (#81), and a recomputed SMA and an
   incremental EMA, also built as plugins (#82, #115).

@@ -748,6 +748,7 @@ pub fn achart_core::Context<'_>::rng(&mut self) -> &mut achart_core::Rng
 pub fn achart_core::Context<'_>::starting_over(&self) -> bool
 impl<'a> achart_core::Context<'a>
 pub fn achart_core::Context<'a>::new(achart_core::Timestamp, &'a mut achart_core::Rng, bool) -> Self
+pub fn achart_core::Context<'a>::with_load_older(self, achart_core::Timestamp) -> Self
 pub fn achart_core::Context<'a>::with_read_licence(self, achart_core::Licence) -> Self
 impl<'a> core::fmt::Debug for achart_core::Context<'a>
 pub fn achart_core::Context<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -771,6 +772,7 @@ pub fn achart_core::Dataset::licence(&self) -> achart_core::Licence
 pub fn achart_core::Dataset::new(alloc::vec::Vec<achart_core::Column>, core::option::Option<&str>) -> core::result::Result<Self, achart_core::DatasetError>
 pub fn achart_core::Dataset::replace(&mut self, core::ops::range::Range<usize>, &Self) -> core::result::Result<(), achart_core::EditError>
 pub fn achart_core::Dataset::row_count(&self) -> usize
+pub fn achart_core::Dataset::rows_before(&self, achart_core::Timestamp) -> core::option::Option<Self>
 pub fn achart_core::Dataset::schema(&self) -> achart_core::Schema
 pub fn achart_core::Dataset::update_last(&mut self, &Self) -> core::result::Result<(), achart_core::EditError>
 impl core::clone::Clone for achart_core::Dataset

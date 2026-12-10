@@ -255,3 +255,47 @@ fn error_messages() {
         assert_eq!(error.to_string(), message, "message for {error:?}");
     }
 }
+
+#[test]
+fn rows_before_keeps_the_rows_keyed_before_the_first_row_sent() {
+    let fetched = bars(&[1, 2, 3, 3, 4]);
+    for (first, expected, case) in [
+        (
+            3,
+            bars(&[1, 2]),
+            "drops the rows at and after the first key",
+        ),
+        (
+            0,
+            bars(&[]),
+            "a fetch entirely after the first key adds nothing",
+        ),
+        (1, bars(&[]), "a row at the first key is already sent"),
+        (
+            5,
+            bars(&[1, 2, 3, 3, 4]),
+            "a fetch entirely before keeps every row",
+        ),
+    ] {
+        assert_eq!(
+            fetched.rows_before(Timestamp(first)),
+            Some(expected),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn rows_before_needs_a_time_key() {
+    let unkeyed = Dataset::new(
+        vec![Column::new("close", ColumnValues::F64(vec![1.0]))],
+        None,
+    );
+    let by_price = Dataset::new(
+        vec![Column::new("price", ColumnValues::F64(vec![1.0, 2.0]))],
+        Some("price"),
+    );
+    for (dataset, case) in [(unkeyed, "no key"), (by_price, "keyed by price")] {
+        assert_eq!(dataset.unwrap().rows_before(Timestamp(2)), None, "{case}");
+    }
+}

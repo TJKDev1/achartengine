@@ -48,6 +48,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     let update = Request::Update {
         now: Timestamp(-60_000),
         starting_over: true,
+        load_older: Some(Timestamp(-120_000)),
         rng: Rng::new(3),
         inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0])?)], Vec::new()],
         results: Vec::new(),
@@ -55,6 +56,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     let revise = Request::Update {
         now: Timestamp(i64::MAX),
         starting_over: false,
+        load_older: None,
         rng: Rng::new(4),
         inputs: vec![vec![
             Change::Revise {

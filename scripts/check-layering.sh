@@ -49,11 +49,13 @@ declare -A allowed=(
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
   # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
-  # that provide and call a service, and one that offers commands and follows the crosshair.
+  # that provide and call a service, one that offers commands and follows the crosshair, and
+  # a source that caches the older bars it fetches.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
+  [achart-test-plugin-history]="achart-sdk"
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-marker]="achart-sdk"
@@ -97,6 +99,7 @@ declare -A forbidden=(
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"
+  [achart-test-plugin-history]="$engine_forbidden"
   [achart-test-plugin-listener]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"

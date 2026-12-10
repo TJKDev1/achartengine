@@ -95,6 +95,33 @@ fn update_at_time_7(
 }
 
 #[test]
+fn update_carries_the_time_the_host_asked_older_rows_from() {
+    let answer = Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+    };
+    let mut node = node_answering(&[ports(), answer]).unwrap();
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(7), &mut rng, false).with_load_older(Timestamp(3));
+    let changes = [Change::Reset(bars(&[]))];
+    let input = Input {
+        dataset: &bars(&[]),
+        changes: &changes,
+    };
+    node.update(&mut context, &[input]).unwrap();
+    assert!(
+        matches!(
+            requests(&node).get(1),
+            Some(Request::Update {
+                load_older: Some(Timestamp(3)),
+                ..
+            })
+        ),
+        "the request carries the time from the context"
+    );
+}
+
+#[test]
 fn the_node_has_the_ports_the_plugin_answers_init_with() {
     let node = node_answering(&[ports()]).unwrap();
     assert_eq!(node.inputs(), [schema("close")], "inputs");
@@ -165,6 +192,7 @@ fn updates_send_the_changes_and_return_the_plugins() {
     let update_request = Request::Update {
         now: Timestamp(7),
         starting_over: false,
+        load_older: None,
         rng: Rng::new(1),
         inputs: vec![input],
         results: Vec::new(),

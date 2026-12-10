@@ -61,13 +61,19 @@ impl ComputePlugin {
             Request::Update {
                 now,
                 starting_over,
+                load_older,
                 rng,
                 inputs,
                 results,
             } => {
                 // Before the node updates, so its tokens can take the results that just came.
                 crate::host::results::arrive(results)?;
-                self.update(now, starting_over, rng, &inputs)
+                let step = Step {
+                    now,
+                    starting_over,
+                    load_older,
+                };
+                self.update(&step, rng, &inputs)
             }
             Request::OutputsFor { inputs } => {
                 let node = self.node.as_ref().ok_or("OutputsFor came before Init")?;
@@ -110,8 +116,7 @@ impl ComputePlugin {
     /// the node's changes and the generator after the node drew from it.
     fn update(
         &mut self,
-        now: Timestamp,
-        starting_over: bool,
+        step: &Step,
         mut rng: Rng,
         changes_per_input: &[Vec<Change>],
     ) -> Result<Response, String> {
@@ -140,12 +145,22 @@ impl ComputePlugin {
                 changes: port_changes,
             });
         }
-        let mut context = Context::new(now, &mut rng, starting_over);
+        let mut context = Context::new(step.now, &mut rng, step.starting_over);
+        if let Some(from) = step.load_older {
+            context = context.with_load_older(from);
+        }
         let outputs = node
             .update(&mut context, &node_inputs)
             .map_err(|error| error.message)?;
         Ok(Response::Changes { outputs, rng })
     }
+}
+
+/// What an Update request says about the step, which the node reads from its [`Context`].
+struct Step {
+    now: Timestamp,
+    starting_over: bool,
+    load_older: Option<Timestamp>,
 }
 
 impl fmt::Debug for ComputePlugin {

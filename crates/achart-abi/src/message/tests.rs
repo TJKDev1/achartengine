@@ -2,7 +2,7 @@ use super::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, enc
 use crate::manifest::Orders;
 use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Rng, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Rng, Schema, Timestamp,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -42,6 +42,7 @@ fn requests() -> [Request; 7] {
         Request::Update {
             now: Timestamp(-60_000),
             starting_over: true,
+            load_older: Some(Timestamp(-120_000)),
             rng: Rng::new(3),
             inputs: vec![vec![Change::Reset(closes(&[1.0, 2.0]))], Vec::new()],
             results: vec![
@@ -61,6 +62,7 @@ fn requests() -> [Request; 7] {
         Request::Update {
             now: Timestamp(i64::MAX),
             starting_over: false,
+            load_older: None,
             rng: Rng::from_state([u64::MAX, 0, 1, 0]).unwrap(),
             inputs: Vec::new(),
             results: Vec::new(),
@@ -143,6 +145,7 @@ fn the_borrowing_encoders_match_the_requests() {
     let update = Request::Update {
         now: Timestamp(9),
         starting_over: false,
+        load_older: Some(Timestamp(4)),
         rng: Rng::new(6),
         inputs: vec![changes.to_vec(), Vec::new()],
         results: vec![CallResult {
@@ -154,14 +157,10 @@ fn the_borrowing_encoders_match_the_requests() {
         id: 2,
         outcome: Ok(Vec::new()),
     }];
+    let mut rng = Rng::new(6);
+    let mut context = Context::new(Timestamp(9), &mut rng, false).with_load_older(Timestamp(4));
     assert_eq!(
-        encode_update(
-            Timestamp(9),
-            false,
-            &Rng::new(6),
-            &[&changes, &[]],
-            &results
-        ),
+        encode_update(&mut context, &[&changes, &[]], &results),
         update.encode()
     );
 
@@ -193,6 +192,56 @@ fn the_init_layout_is_fixed() {
 }
 
 #[test]
+fn a_request_for_older_rows_is_an_integer_after_starting_over() {
+    let update = |load_older| Request::Update {
+        now: Timestamp(1),
+        starting_over: false,
+        load_older,
+        rng: Rng::from_state([1, 2, 3, 4]).unwrap(),
+        inputs: Vec::new(),
+        results: Vec::new(),
+    };
+    let rng_and_rest = [0x94, 1, 2, 3, 4, 0x90, 0x90];
+    for (load_older, encoded, case) in [
+        (None, vec![0xc0], "no request is nil"),
+        (Some(Timestamp(-2)), vec![0xfe], "a time is an integer"),
+        (
+            Some(Timestamp(200)),
+            vec![0xcc, 200],
+            "a time past a fixint",
+        ),
+    ] {
+        let mut expected = vec![0x97, 1, 1, 0xc2];
+        expected.extend(encoded);
+        expected.extend(rng_and_rest);
+        assert_eq!(update(load_older).encode().unwrap(), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_request_for_older_rows_that_isnt_a_time_is_refused() {
+    let mut bytes = Request::Update {
+        now: Timestamp(1),
+        starting_over: false,
+        load_older: None,
+        rng: Rng::new(1),
+        inputs: Vec::new(),
+        results: Vec::new(),
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(bytes.get(4), Some(&0xc0), "the nil request");
+    bytes[4] = 0xc3;
+    assert_eq!(
+        Request::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "the time to load older rows from: nil or an integer",
+            at: 4,
+        })
+    );
+}
+
+#[test]
 fn a_schemas_tags_follow_its_key() {
     let tagged = Response::Ports {
         inputs: Vec::new(),
@@ -216,6 +265,7 @@ fn the_layout_is_fixed() {
     let update = Request::Update {
         now: Timestamp(-1),
         starting_over: true,
+        load_older: None,
         rng: rng.clone(),
         inputs: vec![Vec::new()],
         results: vec![
@@ -235,13 +285,15 @@ fn the_layout_is_fixed() {
     assert_eq!(
         update.encode().unwrap(),
         [
-            0x96, 1, 0xff, 0xc3, 0x94, 1, 2, 3, 0xcc, 0x80, 0x91, 0x90, // as before results
-            0x92, 0x93, 5, 0, 0xc4, 1, 0xab, // a value
+            0x97, 1, 0xff, 0xc3, 0xc0, // Update, the time, starting over, no older rows
+            0x94, 1, 2, 3, 0xcc, 0x80, // the generator
+            0x91, 0x90, // one input with no changes
+            0x92, 0x93, 5, 0, 0xc4, 1, 0xab, // results: a value
             0x94, 6, 1, 2, 0xa2, b'n', b'o', // a failure, too large
         ]
     );
-    let error = Response::Error("no".into());
-    assert_eq!(error.encode().unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
+    let error = Response::Error("no".into()).encode();
+    assert_eq!(error.unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
     let ports = Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
@@ -267,11 +319,8 @@ fn the_layout_is_fixed() {
         outputs_for.encode().unwrap(),
         [0x92, 2, 0x91, 0x93, 0x90, 0xc0, 0x90]
     );
-    let outputs = Response::Outputs(vec![keyless]);
-    assert_eq!(
-        outputs.encode().unwrap(),
-        [0x92, 3, 0x91, 0x93, 0x90, 0xc0, 0x90]
-    );
+    let outputs = Response::Outputs(vec![keyless]).encode();
+    assert_eq!(outputs.unwrap(), [0x92, 3, 0x91, 0x93, 0x90, 0xc0, 0x90]);
 }
 
 #[test]
@@ -285,6 +334,8 @@ fn unknown_messages_are_refused() {
         &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],          // an init of 2 fields
         &[0x93, 0, 9, 0xc4, 0], // an init of 3 fields, as before ABI version 9
+        // An update of 6 fields, as before ABI version 10
+        &[0x96, 1, 0, 0xc2, 0x94, 1, 2, 3, 4, 0x90, 0x90],
     ] {
         assert!(
             matches!(
@@ -388,6 +439,7 @@ fn a_call_result_with_an_unknown_outcome_is_refused() {
     let mut bytes = Request::Update {
         now: Timestamp(0),
         starting_over: false,
+        load_older: None,
         rng: Rng::new(1),
         inputs: Vec::new(),
         results: vec![CallResult {
@@ -415,6 +467,7 @@ fn a_call_result_with_the_other_outcomes_fields_is_refused() {
     let update = |outcome| Request::Update {
         now: Timestamp(0),
         starting_over: false,
+        load_older: None,
         rng: Rng::new(1),
         inputs: Vec::new(),
         results: vec![CallResult { id: 3, outcome }],
@@ -451,6 +504,7 @@ fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
     let mut bytes = Request::Update {
         now: Timestamp(0),
         starting_over: false,
+        load_older: None,
         rng: Rng::new(1),
         inputs: Vec::new(),
         results: Vec::new(),

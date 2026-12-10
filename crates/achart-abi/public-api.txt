@@ -1559,6 +1559,7 @@ pub achart_abi::Request::OutputsFor
 pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
 pub achart_abi::Request::Update::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
+pub achart_abi::Request::Update::load_older: core::option::Option<achart_core::column::Timestamp>
 pub achart_abi::Request::Update::now: achart_core::column::Timestamp
 pub achart_abi::Request::Update::results: alloc::vec::Vec<achart_abi::CallResult>
 pub achart_abi::Request::Update::rng: achart_core::rng::Rng
@@ -2119,4 +2120,4 @@ pub fn achart_abi::encode_drag(&[u8], &achart_tools::Drag, &achart_tools::Frame)
 pub fn achart_abi::encode_draw(&[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
-pub fn achart_abi::encode_update(achart_core::column::Timestamp, bool, &achart_core::rng::Rng, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_update(&mut achart_core::graph::Context<'_>, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

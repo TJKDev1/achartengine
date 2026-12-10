@@ -1,6 +1,6 @@
 //! The compute role's messages.
 
-use achart_core::{Change, Rng, Schema, Timestamp};
+use achart_core::{Change, Context, Rng, Schema, Timestamp};
 use achart_draw::Point;
 use achart_tools::{Created, Drag, Drawn, Frame, Look};
 use alloc::string::String;
@@ -23,7 +23,7 @@ use crate::{DecodeError, TooLarge};
 /// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
 /// for [`Request::OutputsFor`] (ADR 0043), or when only a plugin of a new role gets it, as for
 /// the tool role's (ADR 0048). Changing a message a plugin already answers does.
-pub const ABI_VERSION: u32 = 9;
+pub const ABI_VERSION: u32 = 10;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -62,6 +62,9 @@ pub enum Request {
         /// Whether the node starts over, as [`Context::starting_over`](achart_core::Context)
         /// says.
         starting_over: bool,
+        /// The time the host asked the node to load older rows from, as
+        /// [`Context::load_older`](achart_core::Context::load_older) says (ADR 0036, ADR 0054).
+        load_older: Option<Timestamp>,
         /// The node's random number generator. The plugin draws from it and sends it back in
         /// [`Response::Changes`].
         rng: Rng,
@@ -123,10 +126,19 @@ impl Request {
             Self::Update {
                 now,
                 starting_over,
+                load_older,
                 rng,
                 inputs,
                 results,
-            } => encode_update_of(*now, *starting_over, rng, inputs, results),
+            } => {
+                let head = UpdateHead {
+                    now: *now,
+                    starting_over: *starting_over,
+                    load_older: *load_older,
+                    rng,
+                };
+                encode_update_of(&head, inputs, results)
+            }
             Self::OutputsFor { inputs } => encode_outputs_for(inputs),
             Self::Create { at, frame } => encode_create(*at, frame),
             Self::Drag { state, drag, frame } => encode_drag(state, drag, frame),
@@ -149,9 +161,10 @@ impl Request {
                 settings: reader.bin("settings: a bin")?.to_vec(),
                 orders: read_granted_orders(&mut reader)?,
             },
-            (UPDATE, 6) => Self::Update {
+            (UPDATE, 7) => Self::Update {
                 now: Timestamp(reader.int("a time: an integer")?),
                 starting_over: reader.bool("whether the node starts over: a bool")?,
+                load_older: read_load_older(&mut reader)?,
                 rng: read_rng(&mut reader)?,
                 inputs: read_port_changes(&mut reader)?,
                 results: read_results(&mut reader)?,
@@ -223,39 +236,67 @@ fn read_granted_orders(reader: &mut Reader<'_>) -> Result<Option<Orders>, Decode
     Ok(Some(if live { Orders::Live } else { Orders::Paper }))
 }
 
-/// Encodes an Update request from the changes the graph holds, without copying them into a
-/// [`Request`] first.
+/// Encodes an Update request from the context the graph updates a node with and the changes it
+/// holds, without copying them into a [`Request`] first. The context is borrowed mutably only
+/// because its generator is.
 ///
 /// # Errors
 ///
 /// [`TooLarge`] if a length doesn't fit in a `u32`.
 pub fn encode_update(
-    now: Timestamp,
-    starting_over: bool,
-    rng: &Rng,
+    context: &mut Context<'_>,
     inputs: &[&[Change]],
     results: &[CallResult],
 ) -> Result<Vec<u8>, TooLarge> {
-    encode_update_of(now, starting_over, rng, inputs, results)
+    let now = context.now();
+    let starting_over = context.starting_over();
+    let load_older = context.load_older();
+    let head = UpdateHead {
+        now,
+        starting_over,
+        load_older,
+        rng: context.rng(),
+    };
+    encode_update_of(&head, inputs, results)
+}
+
+/// The fields of an Update request before its inputs.
+struct UpdateHead<'a> {
+    now: Timestamp,
+    starting_over: bool,
+    load_older: Option<Timestamp>,
+    rng: &'a Rng,
 }
 
 /// [`encode_update`] for changes held either way, borrowed or in a [`Request`].
 fn encode_update_of<C: AsRef<[Change]>>(
-    now: Timestamp,
-    starting_over: bool,
-    rng: &Rng,
+    head: &UpdateHead<'_>,
     inputs: &[C],
     results: &[CallResult],
 ) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
-    writer.array(6);
+    writer.array(7);
     writer.uint(UPDATE);
-    writer.int(now.0);
-    writer.bool(starting_over);
-    write_rng(&mut writer, rng);
+    writer.int(head.now.0);
+    writer.bool(head.starting_over);
+    match head.load_older {
+        Some(from) => writer.int(from.0),
+        None => writer.nil(),
+    }
+    write_rng(&mut writer, head.rng);
     write_port_changes(&mut writer, inputs);
     write_results(&mut writer, results);
     writer.finish()
+}
+
+/// Update's request for older rows: nil, or the time to load back to.
+fn read_load_older(reader: &mut Reader<'_>) -> Result<Option<Timestamp>, DecodeError> {
+    if reader.nil() {
+        return Ok(None);
+    }
+    Ok(Some(Timestamp(reader.int(
+        "the time to load older rows from: nil or an integer",
+    )?)))
 }
 
 /// Encodes an `OutputsFor` request for the schemas feeding a node's inputs, without copying them
