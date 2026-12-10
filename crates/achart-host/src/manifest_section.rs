@@ -1,8 +1,10 @@
-//! Reads a plugin's manifest (ADR 0012), settings schema (ADR 0040) and services (ADR 0046) from
-//! its module before anything runs.
+//! Reads a plugin's manifest (ADR 0012), settings schema (ADR 0040), services (ADR 0046) and
+//! commands (ADR 0052) from its module before anything runs.
 
 use achart_abi::manifest::SECTION;
-use achart_abi::{Manifest, Services, SettingsSchema, services, settings_schema};
+use achart_abi::{
+    Commands, Manifest, Services, SettingsSchema, commands, services, settings_schema,
+};
 use alloc::format;
 use alloc::string::ToString;
 
@@ -71,11 +73,33 @@ pub fn read_services(wasm: &[u8]) -> Result<Services, PluginError> {
         .map_err(|error| PluginError::InvalidModule(format!("invalid services: {error}")))
 }
 
+/// Reads the commands the plugin offers the app, with their keybindings and menu entries, from
+/// the module `wasm`, without compiling or running it. A plugin that declares none offers
+/// nothing (ADR 0052).
+///
+/// The commands' layout belongs to the ABI version, so this reads the manifest too and refuses
+/// a plugin [`read_manifest`] refuses.
+///
+/// # Errors
+///
+/// As [`read_manifest`], and [`PluginError::InvalidModule`] if the module has two
+/// `achart.commands` sections or the commands don't decode.
+pub fn read_commands(wasm: &[u8]) -> Result<Commands, PluginError> {
+    let sections = read_sections(wasm)?;
+    decode_manifest(sections.manifest)?;
+    let Some(payload) = sections.commands.payload(commands::SECTION)? else {
+        return Ok(Commands::default());
+    };
+    Commands::decode(payload)
+        .map_err(|error| PluginError::InvalidModule(format!("invalid commands: {error}")))
+}
+
 /// The payloads of the custom sections the host reads.
 struct Sections<'a> {
     manifest: &'a [u8],
     settings: Optional<'a>,
     services: Optional<'a>,
+    commands: Optional<'a>,
 }
 
 /// A section a module may leave out.
@@ -106,14 +130,17 @@ impl<'a> Optional<'a> {
     }
 }
 
-/// Finds the manifest, the settings schema and the services among the module's sections.
+/// Finds the manifest, the settings schema, the services and the commands among the module's
+/// sections.
 fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
     let invalid = |message: &str| PluginError::InvalidModule(message.into());
     let mut rest = wasm
         .strip_prefix(&HEADER)
         .ok_or_else(|| invalid("not a WebAssembly module"))?;
     let mut manifest = None;
-    let (mut settings, mut services) = (Optional::default(), Optional::default());
+    let mut settings = Optional::default();
+    let mut services = Optional::default();
+    let mut commands = Optional::default();
     while let Some((&id, after_id)) = rest.split_first() {
         let (size, after_size) = read_u32(after_id)
             .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
@@ -136,12 +163,16 @@ fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
         if name == services::SECTION.as_bytes() {
             services.add(payload);
         }
+        if name == commands::SECTION.as_bytes() {
+            commands.add(payload);
+        }
     }
     let manifest = manifest.ok_or_else(|| invalid("the module has no achart.manifest section"))?;
     Ok(Sections {
         manifest,
         settings,
         services,
+        commands,
     })
 }
 

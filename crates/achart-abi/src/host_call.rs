@@ -26,6 +26,9 @@
 //! result is the answer. That plugin gets the request as a [`ServiceRequest`] result of its
 //! [`HostRequest::Serve`] call, and answers it with [`HostRequest::Respond`] (ADR 0046).
 //!
+//! [`HostRequest::HandleCommands`] takes the commands the app runs, whose call gets an
+//! [`Invocation`](crate::commands::Invocation) result for each (ADR 0052).
+//!
 //! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
@@ -71,6 +74,7 @@ const SUBSCRIBE: u64 = 11;
 const CALL_SERVICE: u64 = 12;
 const SERVE: u64 = 13;
 const RESPOND: u64 = 14;
+const HANDLE_COMMANDS: u64 = 15;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -220,6 +224,12 @@ pub enum HostRequest<'a> {
         /// The answer, bytes in the layout the service's contract defines.
         response: &'a [u8],
     },
+    /// Takes the commands the app runs from those the plugin declares in its
+    /// `achart.commands` section. The host answers [`HostResponse::Pending`], and the call gets
+    /// a result for each command the app runs on the node, whose value is an
+    /// [`Invocation`](crate::commands::Invocation), until the plugin forgets the call or a
+    /// failed result ends it (ADR 0052).
+    HandleCommands,
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -295,10 +305,7 @@ impl<'a> HostRequest<'a> {
                 writer.uint(STORAGE_DELETE);
                 writer.str(key);
             }
-            Self::StorageKeys => {
-                writer.array(1);
-                writer.uint(STORAGE_KEYS);
-            }
+            Self::StorageKeys => write_bare(&mut writer, STORAGE_KEYS),
             Self::Forget { id } => {
                 writer.array(2);
                 writer.uint(FORGET);
@@ -325,6 +332,7 @@ impl<'a> HostRequest<'a> {
             Self::Respond { request, response } => {
                 service::write_respond(&mut writer, RESPOND, *request, response);
             }
+            Self::HandleCommands => write_bare(&mut writer, HANDLE_COMMANDS),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -351,7 +359,8 @@ impl<'a> HostRequest<'a> {
             | Self::Subscribe { .. }
             | Self::CallService { .. }
             | Self::Serve { .. }
-            | Self::Respond { .. } => None,
+            | Self::Respond { .. }
+            | Self::HandleCommands => None,
         }
     }
 
@@ -433,8 +442,7 @@ impl<'a> HostRequest<'a> {
                 check_fields(fields, 4, "an event stream call: an array of 4")?;
                 read_event_stream(reader)?
             }
-            PUBLISH => read_publish(reader, fields)?,
-            SUBSCRIBE => read_subscribe(reader, fields)?,
+            PUBLISH | SUBSCRIBE | HANDLE_COMMANDS => read_bus(reader, tag, fields)?,
             CALL_SERVICE | SERVE | RESPOND => service::read(reader, tag, fields)?,
             tag => return Err(Unread::Unknown(tag)),
         })
@@ -561,6 +569,12 @@ fn read_connect<'a>(reader: &mut Reader<'a>) -> Result<HostRequest<'a>, DecodeEr
     })
 }
 
+/// Writes a call that is only its tag.
+fn write_bare(writer: &mut Writer, tag: u64) {
+    writer.array(1);
+    writer.uint(tag);
+}
+
 fn write_publish(writer: &mut Writer, topic: &str, message: &[u8]) {
     writer.array(3);
     writer.uint(PUBLISH);
@@ -575,27 +589,33 @@ fn write_subscribe(writer: &mut Writer, topic: &str) {
     writer.str(topic);
 }
 
-/// Reads a publish call of `fields` fields, after its tag.
-fn read_publish<'a>(
+/// Reads the bus call with tag `tag` and `fields` fields, after its tag: a publish, a
+/// subscribe or a handle-commands call.
+fn read_bus<'a>(
     reader: &mut Reader<'a>,
+    tag: u64,
     fields: usize,
 ) -> Result<HostRequest<'a>, DecodeError> {
-    check_fields(fields, 3, "a publish call: an array of 3")?;
-    Ok(HostRequest::Publish {
-        topic: reader.str("a topic: a str")?,
-        message: reader.bin("a message: a bin")?,
-    })
-}
-
-/// Reads a subscribe call of `fields` fields, after its tag.
-fn read_subscribe<'a>(
-    reader: &mut Reader<'a>,
-    fields: usize,
-) -> Result<HostRequest<'a>, DecodeError> {
-    check_fields(fields, 2, "a subscribe call: an array of 2")?;
-    Ok(HostRequest::Subscribe {
-        topic: reader.str("a topic: a str")?,
-    })
+    match tag {
+        PUBLISH => {
+            check_fields(fields, 3, "a publish call: an array of 3")?;
+            Ok(HostRequest::Publish {
+                topic: reader.str("a topic: a str")?,
+                message: reader.bin("a message: a bin")?,
+            })
+        }
+        SUBSCRIBE => {
+            check_fields(fields, 2, "a subscribe call: an array of 2")?;
+            Ok(HostRequest::Subscribe {
+                topic: reader.str("a topic: a str")?,
+            })
+        }
+        // HANDLE_COMMANDS, the only other tag `HostRequest::read` passes.
+        _ => {
+            check_fields(fields, 1, "a handle commands call: an array of 1")?;
+            Ok(HostRequest::HandleCommands)
+        }
+    }
 }
 
 fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {

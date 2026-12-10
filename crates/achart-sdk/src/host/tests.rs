@@ -3,8 +3,8 @@ use core::marker::PhantomData;
 use achart_abi::{CallResult, CallValue};
 
 use super::{
-    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, net,
-    results, service, storage,
+    ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, command,
+    net, results, service, storage,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -398,6 +398,96 @@ fn natively_bus_calls_fail() {
     };
     assert_eq!(bus::publish_alert(&alert), Err(no_host.clone()));
     assert_eq!(bus::subscribe("alert").unwrap_err(), no_host);
+    let crosshair = bus::Crosshair {
+        source: "pane".into(),
+        at: None,
+    };
+    assert_eq!(bus::publish_message(&crosshair), Err(no_host.clone()));
+    assert_eq!(
+        bus::subscribe_to::<bus::Crosshair>().unwrap_err(),
+        no_host.clone()
+    );
+    assert_eq!(command::handle().unwrap_err(), no_host);
+}
+
+/// The decoded messages of subscribe call `id`.
+fn messages<M: bus::TopicMessage>(id: u64) -> bus::Messages<M> {
+    results::wait_for(id, results::Kind::Subscription);
+    bus::Messages::of(bus::Subscription::waiting_for(id))
+}
+
+#[test]
+fn messages_decode_each_and_skip_one_that_doesnt() {
+    let mut crosshairs = messages::<bus::Crosshair>(23);
+    let moved = bus::Crosshair {
+        source: "pane".into(),
+        at: Some(bus::CrosshairAt {
+            time: achart_core::Timestamp(4),
+            price: Some(1.5),
+        }),
+    };
+    results::arrive(vec![
+        ok(23, &vec![0xc0_u8]),
+        ok(23, &bus::TopicMessage::encode(&moved).unwrap()),
+    ])
+    .unwrap();
+    assert_eq!(
+        crosshairs.next_message(),
+        Some(Err(HostError {
+            kind: ErrorKind::Malformed,
+            message: "couldn't decode a message on crosshair.1: expected a crosshair: an array \
+                      of 2 at byte 0"
+                .into(),
+        }))
+    );
+    assert!(!crosshairs.has_ended(), "another publisher's mistake");
+    assert_eq!(crosshairs.next_message(), Some(Ok(moved)));
+    assert_eq!(crosshairs.next_message(), None);
+    results::arrive(vec![CallResult {
+        id: 23,
+        outcome: Err(failed("fell behind")),
+    }])
+    .unwrap();
+    assert_eq!(crosshairs.next_message(), Some(Err(failed("fell behind"))));
+    assert!(crosshairs.has_ended());
+}
+
+fn handling(id: u64) -> command::Handling {
+    results::wait_for(id, results::Kind::Subscription);
+    command::Handling::waiting_for(id)
+}
+
+#[test]
+fn handling_reads_invocations_until_a_failure() {
+    let mut commands = handling(40);
+    assert!(commands.next_invocation().is_none(), "nothing arrived yet");
+    let mark = command::Invocation {
+        command: "mark".into(),
+        point: Some(command::ChartPoint {
+            time: achart_core::Timestamp(2),
+            price: 10.0,
+        }),
+    };
+    results::arrive(vec![ok(40, &mark)]).unwrap();
+    assert_eq!(commands.next_invocation(), Some(Ok(mark)));
+    assert!(!commands.has_ended());
+    results::arrive(vec![ok(40, &())]).unwrap();
+    assert_eq!(
+        commands
+            .next_invocation()
+            .map(|invocation| invocation.map_err(|error| error.kind)),
+        Some(Err(ErrorKind::Malformed)),
+        "one that doesn't decode came from a broken host"
+    );
+    assert!(commands.has_ended());
+    assert_eq!(commands.next_invocation(), None);
+}
+
+#[test]
+fn a_dropped_handling_throws_its_invocations_away() {
+    drop(handling(41));
+    results::arrive(vec![ok(41, &vec![1_u8])]).unwrap();
+    assert_eq!(results::take_event(41), None);
 }
 
 fn serving(id: u64) -> service::Serving {

@@ -15,7 +15,7 @@ use achart_sdk::core::{
     LicenceRule, Node, NodeDescription, NodeError, NodeId, Recompute, Recomputed, Schema,
     Timestamp,
 };
-use achart_sdk::host::bus::{ALERT, Alert};
+use achart_sdk::host::bus::{ALERT, Alert, TopicMessage};
 use achart_sdk::host::{HttpMethod, LogLevel};
 use achart_sources::RandomWalk;
 use achart_trading::MaCross;

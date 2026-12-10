@@ -13,7 +13,8 @@
 //! (ADR 0025), and so do a [`bus::Subscription`]'s messages from [`bus::subscribe`]
 //! (ADR 0029). A call to another plugin's service from [`service::call`] returns a token whose
 //! result is the answer, and the requests to a service the plugin serves arrive through a
-//! [`service::Serving`] (ADR 0046). There's no async: the node keeps the token, connection or
+//! [`service::Serving`] (ADR 0046). The commands the app runs arrive through a
+//! [`command::Handling`] from [`command::handle`] (ADR 0052). There's no async: the node keeps the token, connection or
 //! stream and checks it each update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
@@ -32,6 +33,7 @@ pub use achart_abi::{
 };
 
 pub mod bus;
+pub mod command;
 pub mod net;
 pub(crate) mod results;
 pub mod service;

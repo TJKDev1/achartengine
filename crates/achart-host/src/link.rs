@@ -198,6 +198,11 @@ impl WeakInbox {
     pub(crate) fn upgrade(&self) -> Option<Inbox> {
         self.0.upgrade().map(Inbox)
     }
+
+    /// Whether `self` and `other` are handles to the same inbox.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -414,6 +419,38 @@ impl Inbox {
         message: &[u8],
         licence: Licence,
     ) -> Result<(), StreamEnded> {
+        self.push_counted(id, message.len(), licence, || {
+            message.to_vec().encode().map_err(|_too_large| HostError {
+                kind: ErrorKind::TooLarge,
+                message: "the message is longer than 4 GiB".into(),
+            })
+        })
+    }
+
+    /// Queues `invocation`, an encoded [`Invocation`](achart_abi::commands::Invocation), for
+    /// handle-commands call `id`, whose stream [`open_stream`](Self::open_stream) opened
+    /// (ADR 0052). Invocations come from the app, so they add no licence, and count against the
+    /// limits a subscription's messages do.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamEnded`] if the call's stream has ended, before this invocation or because it
+    /// failed now.
+    pub(crate) fn push_invocation(&self, id: u64, invocation: &[u8]) -> Result<(), StreamEnded> {
+        self.push_counted(id, invocation.len(), Licence::default(), || {
+            Ok(invocation.to_vec())
+        })
+    }
+
+    /// Queues the value `encode` gives, of `len` bytes, for stream `id`, counting it against
+    /// the node's unread limits, past which it fails the stream instead.
+    fn push_counted(
+        &self,
+        id: u64,
+        len: usize,
+        licence: Licence,
+        encode: impl FnOnce() -> Result<Vec<u8>, HostError>,
+    ) -> Result<(), StreamEnded> {
         let mut results = self.0.borrow_mut();
         let budget = unread_budget(&results.streams);
         let stream = results
@@ -421,14 +458,9 @@ impl Inbox {
             .get_mut(&id)
             .filter(|stream| !stream.ended)
             .ok_or(StreamEnded)?;
-        let outcome = count_unread(stream, budget, message.len()).and_then(|()| {
-            message.to_vec().encode().map_err(|_too_large| HostError {
-                kind: ErrorKind::TooLarge,
-                message: "the message is longer than 4 GiB".into(),
-            })
-        });
+        let outcome = count_unread(stream, budget, len).and_then(|()| encode());
         let failed = outcome.is_err();
-        // The failure is the last result the subscription gets.
+        // The failure is the last result the stream gets.
         stream.ended = failed;
         if !failed {
             results.received = results.received.and(licence);
@@ -575,7 +607,8 @@ impl Inbox {
         }
     }
 
-    /// Whether serve call `id` takes requests: its stream is there and hasn't ended.
+    /// Whether serve call `id` takes requests, or handle-commands call `id` takes invocations:
+    /// its stream is there and hasn't ended.
     pub(crate) fn is_serving(&self, id: u64) -> bool {
         self.0
             .borrow()

@@ -26,6 +26,10 @@
 //! the plugins that need one before it's removed, and sends each request to the provider it
 //! picked (ADR 0046).
 //!
+//! [`read_commands`] reads the commands a plugin offers the app, with their keybindings and
+//! context-menu entries. The app installs them on the [`Bus`], lists them, and invokes them on
+//! the plugin's nodes (ADR 0052).
+//!
 //! The host doesn't execute WASM itself: a [`Runtime`] backend does, so this crate has no
 //! wasmtime dependency and builds for `wasm32` (ADR 0005). `achart-host-wasmtime` is the native
 //! backend.
@@ -58,8 +62,16 @@ mod storage;
 mod test_runtime;
 mod tool;
 
+/// The commands a plugin offers, which [`read_commands`] returns, and what reaches its nodes
+/// when the app runs one (ADR 0052).
+pub use achart_abi::Commands;
 /// The level of a [`LogLine`].
 pub use achart_abi::LogLevel;
+/// The messages of the topics the engine defines (ADR 0029, ADR 0052).
+pub use achart_abi::bus as topics;
+pub use achart_abi::commands::{
+    ChartPoint, Chord, ChordKey, Command, Invocation, Keybinding, MenuContext, MenuEntry,
+};
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
 /// The services a plugin provides and needs, which [`read_services`] returns (ADR 0046).
@@ -76,13 +88,13 @@ pub use achart_abi::{
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
 pub use bus::{
-    Bus, BusFull, Delivered, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
-    MAX_UNANSWERED_REQUESTS,
+    Bus, BusFull, Delivered, InvokeError, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
+    MAX_UNANSWERED_REQUESTS, PluginCommands,
 };
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::{ArmState, NodeLink};
-pub use manifest_section::{read_manifest, read_services, read_settings_schema};
+pub use manifest_section::{read_commands, read_manifest, read_services, read_settings_schema};
 pub use memory::{Region, copy_in, copy_out};
 pub use meter::{Clock, Meter, Metered, Usage};
 pub use net::{

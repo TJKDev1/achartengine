@@ -1,12 +1,13 @@
+use achart_abi::commands::{StaticCommand, StaticCommands};
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
 use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
-use achart_abi::{Manifest, Services, SettingsSchema};
+use achart_abi::{Commands, Manifest, Services, SettingsSchema};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{HEADER, read_manifest, read_services, read_settings_schema, read_u32};
+use super::{HEADER, read_commands, read_manifest, read_services, read_settings_schema, read_u32};
 use crate::PluginError;
 
 const SMA: StaticManifest = StaticManifest {
@@ -295,5 +296,60 @@ fn services_that_dont_decode_say_why() {
     assert_eq!(
         invalid_services(&wasm),
         "invalid services: expected services: an array of 2 at byte 0"
+    );
+}
+
+const MARKER: StaticCommands = StaticCommands {
+    commands: &[StaticCommand {
+        id: "mark",
+        title: "Mark",
+    }],
+    keybindings: &[],
+    menu: &[],
+};
+
+fn marker_bytes() -> Vec<u8> {
+    MARKER
+        .encode::<{ MARKER.encoded_len() }>()
+        .unwrap()
+        .to_vec()
+}
+
+fn invalid_commands(wasm: &[u8]) -> String {
+    match read_commands(wasm) {
+        Err(PluginError::InvalidModule(message)) => message,
+        other => panic!("expected an invalid module, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_commands_are_read_beside_the_other_sections() {
+    let wasm = module(&[
+        custom("achart.commands", &marker_bytes()),
+        custom("achart.services", &greeter_bytes()),
+        custom("achart.manifest", &sma_bytes()),
+    ]);
+    assert_eq!(read_commands(&wasm), Ok(MARKER.to_commands().unwrap()));
+    assert_eq!(read_services(&wasm), Ok(GREETER.to_services().unwrap()));
+    let without = module(&[custom("achart.manifest", &sma_bytes())]);
+    assert_eq!(read_commands(&without), Ok(Commands::default()));
+}
+
+#[test]
+fn commands_need_a_manifest_and_one_section_that_decodes() {
+    let commands = custom("achart.commands", &marker_bytes());
+    let message = invalid_commands(&module(core::slice::from_ref(&commands)));
+    assert!(message.contains("no achart.manifest"), "{message}");
+    let manifest = custom("achart.manifest", &sma_bytes());
+    let twice = module(&[manifest.clone(), commands.clone(), commands]);
+    assert_eq!(
+        invalid_commands(&twice),
+        "the module has two achart.commands sections"
+    );
+    assert_eq!(read_services(&twice), Ok(Services::default()), "unaffected");
+    let broken = module(&[manifest, custom("achart.commands", &[0x90])]);
+    assert_eq!(
+        invalid_commands(&broken),
+        "invalid commands: expected commands: an array of 3 at byte 0"
     );
 }

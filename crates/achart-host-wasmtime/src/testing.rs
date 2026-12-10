@@ -37,6 +37,11 @@ pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
     MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
 };
+/// Reads the commands a plugin offers, and what the app sends when it runs one, and the
+/// messages of the engine's topics (ADR 0052).
+pub use achart_host::{
+    ChartPoint, Commands, Invocation, InvokeError, PluginCommands, read_commands, topics,
+};
 /// Reads the services a plugin provides and needs, and what the bus reports about them
 /// (ADR 0046).
 pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services};
@@ -153,12 +158,12 @@ fn workspace_dir(cargo: &str, dir: &str) -> Result<PathBuf, String> {
 /// plugin every permission it asks for. If the plugin declares a settings schema, the harness
 /// checks `settings` against it before it starts the plugin (ADR 0040). It installs the
 /// plugin's services on the host's bus, as an app does when it loads a plugin, without
-/// refusing a plugin whose needs no plugin meets yet (ADR 0046).
+/// refusing a plugin whose needs no plugin meets yet (ADR 0046), and its commands (ADR 0052).
 ///
 /// # Errors
 ///
 /// If the manifest is missing, invalid or has neither the compute nor the sink role, if the
-/// settings schema or the services are invalid, if the settings don't fit the schema, if
+/// settings schema, the services or the commands are invalid, if the settings don't fit the schema, if
 /// wasmtime can't load or start the module, or if the plugin's Init fails.
 pub fn plugin_node(wasm: &[u8], settings: &[u8], fuel: u64) -> Result<Box<dyn Node>, NodeError> {
     plugin_node_in(&TestHost::default(), wasm, settings, fuel).map(|(node, _link)| node)
@@ -236,6 +241,8 @@ pub fn plugin_node_in(
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     // A test asks the bus about unmet needs when it wants to know.
     let _unmet = host.bus.install_services(&manifest.id, services.clone());
+    let commands = read_commands(wasm).map_err(|error| node_error(&error))?;
+    host.bus.install_commands(&manifest.id, commands.clone());
     let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
     let grants = Grants::new(&manifest, approved);
     let services = HostServices::new(host.logs.clone(), grants)
@@ -246,7 +253,8 @@ pub fn plugin_node_in(
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
         .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
         .with_bus(host.bus.clone())
-        .with_services(&manifest.id, services);
+        .with_services(&manifest.id, services)
+        .with_commands(&manifest.id, commands);
     node_without_manifest(wasm, role, settings, fuel, services)
 }
 

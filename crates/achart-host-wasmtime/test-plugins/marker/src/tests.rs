@@ -1,0 +1,241 @@
+use achart_host_wasmtime::testing::topics::{
+    CROSSHAIR, Crosshair, CrosshairAt, SELECTION, Selected, Selection, TopicMessage,
+};
+use achart_host_wasmtime::testing::{
+    ChartPoint, Invocation, InvokeError, NodeLink, PluginCommands, TestHost, plugin_node_in,
+    read_commands,
+};
+use achart_sdk::Settings;
+use achart_sdk::core::{ColumnValues, Graph, Node, NodeDescription, NodeError, NodeId, Timestamp};
+
+const FUEL: u64 = 10_000_000;
+const ID: &str = "test.marker";
+
+/// The marker running in a graph, with the app's side of the bus.
+struct Run {
+    host: TestHost,
+    graph: Graph,
+    node: NodeId,
+    link: NodeLink,
+    now: i64,
+}
+
+impl Run {
+    fn new() -> Self {
+        let host = TestHost::default();
+        let mut graph = Graph::with_seed(1);
+        let (node, link) = build(&host).unwrap();
+        assert!(node.journaled(), "a plugin with commands is journaled");
+        let node = graph.add_node(node, description());
+        let mut run = Self {
+            host,
+            graph,
+            node,
+            link,
+            now: 0,
+        };
+        run.step();
+        run
+    }
+
+    /// Delivers the bus, wakes the node if anything reached it, and runs a step, as an app
+    /// does after the user moves the pointer or runs a command.
+    fn step(&mut self) {
+        self.host.bus.deliver();
+        if self.link.has_results() {
+            self.graph.wake(self.node);
+        }
+        self.graph.step(Timestamp(self.now)).unwrap();
+        self.now += 1;
+        self.host.bus.deliver();
+    }
+
+    fn move_crosshair(&self, at: CrosshairAt) {
+        let crosshair = Crosshair {
+            source: "pane.1".into(),
+            at: Some(at),
+        };
+        self.host
+            .bus
+            .publish(CROSSHAIR, crosshair.encode().unwrap())
+            .unwrap();
+    }
+
+    /// The marks the node outputs, as time and price.
+    fn marks(&self) -> Vec<(i64, f64)> {
+        let Some(output) = self.graph.output(self.node.output(0)) else {
+            return Vec::new();
+        };
+        let (Some(ColumnValues::Timestamp(times)), Some(ColumnValues::F64(prices))) = (
+            output.column("time").map(|column| &column.values),
+            output.column("price").map(|column| &column.values),
+        ) else {
+            panic!("the marks are a time and a price column");
+        };
+        times
+            .iter()
+            .zip(prices)
+            .map(|(time, &price)| (time.0, price))
+            .collect()
+    }
+}
+
+fn build(host: &TestHost) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    plugin_node_in(host, &wasm, &Settings::new().encode().unwrap(), FUEL)
+}
+
+fn description() -> NodeDescription {
+    NodeDescription {
+        kind: ID.into(),
+        settings: Settings::new().encode().unwrap(),
+    }
+}
+
+fn invocation(command: &str, point: Option<(i64, f64)>) -> Invocation {
+    Invocation {
+        command: command.into(),
+        point: point.map(|(time, price)| ChartPoint {
+            time: Timestamp(time),
+            price,
+        }),
+    }
+}
+
+fn at(time: i64, price: Option<f64>) -> CrosshairAt {
+    CrosshairAt {
+        time: Timestamp(time),
+        price,
+    }
+}
+
+#[test]
+fn the_app_lists_the_markers_commands() {
+    let run = Run::new();
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let commands = read_commands(&wasm).unwrap();
+    assert_eq!(commands.commands.len(), 2, "mark and clear");
+    assert_eq!(commands.keybindings.len(), 2);
+    assert_eq!(commands.menu.len(), 2);
+    assert_eq!(
+        run.host.bus.commands(),
+        [PluginCommands {
+            plugin: ID.into(),
+            commands,
+        }],
+        "installed when the node was built, as an app does at load"
+    );
+}
+
+#[test]
+fn a_command_marks_where_the_crosshair_is_and_selects_it() {
+    let mut run = Run::new();
+    let selections = run.host.bus.listen(SELECTION);
+    run.move_crosshair(at(100, Some(42.5)));
+    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.step();
+    assert_eq!(
+        run.marks(),
+        [(100, 42.5)],
+        "the crosshair, which came first"
+    );
+    let selected: Vec<Selection> = selections
+        .take()
+        .into_iter()
+        .map(|delivered| Selection::decode(&delivered.message).unwrap())
+        .collect();
+    assert_eq!(
+        selected,
+        [Selection {
+            source: ID.into(),
+            selected: Selected::Rows {
+                from: Timestamp(100),
+                to: Timestamp(100),
+            },
+        }],
+        "delivered after the step"
+    );
+
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", Some((50, 7.0))))
+        .unwrap();
+    run.step();
+    assert_eq!(
+        run.marks(),
+        [(50, 7.0), (100, 42.5)],
+        "a chart menu's point wins over the crosshair"
+    );
+
+    run.move_crosshair(at(200, None));
+    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.step();
+    assert_eq!(
+        run.marks(),
+        [(50, 7.0), (100, 42.5)],
+        "over the time axis there's no price to mark"
+    );
+}
+
+#[test]
+fn a_command_from_the_nodes_menu_reaches_that_node() {
+    let mut run = Run::new();
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", Some((1, 1.0))))
+        .unwrap();
+    run.step();
+    let (other, other_link) = build(&run.host).unwrap();
+    let other = run.graph.add_node(other, description());
+    run.step();
+    run.host
+        .bus
+        .invoke_node(ID, &other_link, &invocation("clear", None))
+        .unwrap();
+    run.step();
+    assert_eq!(run.marks(), [(1, 1.0)], "the first node keeps its mark");
+    assert!(
+        run.graph.output(other.output(0)).is_none(),
+        "the other had none to clear"
+    );
+    run.host
+        .bus
+        .invoke_node(ID, &run.link, &invocation("clear", None))
+        .unwrap();
+    run.step();
+    assert_eq!(run.marks(), []);
+    assert_eq!(
+        run.host.bus.invoke(ID, &invocation("delete", None)),
+        Err(InvokeError::UnknownCommand)
+    );
+}
+
+#[test]
+fn a_replay_gives_the_same_marks_without_the_bus() {
+    let mut run = Run::new();
+    run.move_crosshair(at(10, Some(3.0)));
+    run.step();
+    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.step();
+    run.move_crosshair(at(20, Some(4.0)));
+    run.step();
+    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.step();
+    assert_eq!(run.marks(), [(10, 3.0), (20, 4.0)]);
+
+    // A host whose bus never delivers: the marks come from the journal.
+    let replay_host = TestHost::default();
+    let mut factory = |description: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        assert_eq!(description.kind, ID);
+        build(&replay_host).map(|(node, _link)| node)
+    };
+    let mut replayed = Graph::with_seed(1);
+    for step in &run.graph.journal().steps {
+        replayed.replay(step, &mut factory).unwrap();
+    }
+    assert_eq!(replayed.outputs_hash(), run.graph.outputs_hash());
+    assert_eq!(
+        replayed.output(run.node.output(0)),
+        run.graph.output(run.node.output(0))
+    );
+}

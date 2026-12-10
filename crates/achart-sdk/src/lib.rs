@@ -149,6 +149,47 @@ pub mod services {
     pub use achart_abi::services::StaticServices as Services;
 }
 
+/// The commands a plugin offers the app, with the keybindings it suggests for them and the
+/// context menus they go in, which it declares in [`compute_plugin!`] so the app can list them
+/// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app
+/// runs.
+///
+/// ```
+/// use achart_sdk::commands::{
+///     Chord, Command, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers,
+/// };
+///
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command { id: "mark", title: "Mark the crosshair" }],
+///     keybindings: &[Keybinding {
+///         chord: Chord { modifiers: Modifiers::CONTROL, key: Key::Character("m") },
+///         command: "mark",
+///     }],
+///     menu: &[MenuEntry { context: MenuContext::Chart, command: "mark" }],
+/// };
+/// assert_eq!(COMMANDS.check(), Ok(()));
+/// ```
+pub mod commands {
+    /// Which context menu an entry goes in.
+    pub use achart_abi::commands::MenuContext;
+    /// The keys of a keybinding: a key, with the modifiers held.
+    pub use achart_abi::commands::StaticChord as Chord;
+    /// A command: an id the plugin picks and a title the app shows.
+    pub use achart_abi::commands::StaticCommand as Command;
+    /// The commands a plugin offers, with their keybindings and menu entries. The SDK writes
+    /// them into the module at compile time, where the host reads them as
+    /// `achart_host::Commands`.
+    pub use achart_abi::commands::StaticCommands as Commands;
+    /// The key of a [`Chord`]: a named key, or the character a key types without Shift.
+    pub use achart_abi::commands::StaticKey as Key;
+    /// The chord a plugin suggests for one of its commands.
+    pub use achart_abi::commands::StaticKeybinding as Keybinding;
+    /// A command in a context menu.
+    pub use achart_abi::commands::StaticMenuEntry as MenuEntry;
+    /// The modifier keys of a [`Chord`], and the named keys of a [`Key`].
+    pub use achart_draw::input::{Modifiers, NamedKey};
+}
+
 /// The engine's core, which a plugin builds its nodes from.
 pub use achart_core as core;
 /// Draw commands and theme tokens, which a tool plugin draws with.
@@ -284,9 +325,42 @@ pub mod __private {
 /// achart_sdk::compute_plugin!(caller, id = "example.caller", services = SERVICES);
 /// ```
 ///
+/// `commands = COMMANDS` is optional too, and goes after `services` and before `permissions`.
+/// `COMMANDS` is the plugin's [`commands::Commands`]: the commands it offers the app, with the
+/// keybindings it suggests and the context menus they go in. The macro writes them into the
+/// module's `achart.commands` section, where the app reads them to list them (ADR 0052). A
+/// keybinding that names a command the plugin doesn't declare doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::commands::{Chord, Command, Commands, Key, Keybinding, Modifiers};
+/// # #[derive(Debug)]
+/// # struct Marker;
+/// # impl Recompute for Marker {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
+/// #     Ok(Recomputed::new(Marker))
+/// # }
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command { id: "mark", title: "Mark" }],
+///     keybindings: &[Keybinding {
+///         chord: Chord { modifiers: Modifiers::CONTROL, key: Key::Character("m") },
+///         command: "clear",
+///     }],
+///     menu: &[],
+/// };
+/// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
+/// ```
+///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
-/// target is wasm32, and checks the manifest, the schema and the services on every target. Use
-/// it once per plugin.
+/// target is wasm32, and checks the manifest, the schema, the services and the commands on
+/// every target. Use it once per plugin.
 #[macro_export]
 macro_rules! compute_plugin {
     (
@@ -294,6 +368,7 @@ macro_rules! compute_plugin {
         id = $id:literal
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
+        $(, commands = $commands:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -303,6 +378,7 @@ macro_rules! compute_plugin {
             $id,
             [$($settings)?],
             [$($services)?],
+            [$($commands)?],
             [$($($permission),*)?]
         );
     };
@@ -339,6 +415,7 @@ macro_rules! sink_plugin {
         id = $id:literal
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
+        $(, commands = $commands:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -348,6 +425,7 @@ macro_rules! sink_plugin {
             $id,
             [$($settings)?],
             [$($services)?],
+            [$($commands)?],
             [$($($permission),*)?]
         );
     };
@@ -475,6 +553,7 @@ macro_rules! __export_plugin {
         $id:literal,
         [$($settings:expr)?],
         [$($services:expr)?],
+        [$($commands:expr)?],
         [$($permission:expr),*]
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
@@ -514,6 +593,26 @@ macro_rules! __export_plugin {
                 #[unsafe(link_section = "achart.services")]
                 #[used]
                 static SECTION: [u8; __ACHART_SERVICES.encoded_len()] = match __ACHART_SERVICES.encode() {
+                    Ok(bytes) => bytes,
+                    Err(message) => panic!("{}", message),
+                };
+            };
+        )?
+
+        $(
+            const _: () = {
+                // Another name than the plugin's own, as for the settings schema.
+                const __ACHART_COMMANDS: $crate::commands::Commands = $commands;
+
+                // Checked on every target, as the manifest is.
+                const _: () = if let Err(message) = __ACHART_COMMANDS.check() {
+                    panic!("{}", message)
+                };
+
+                #[cfg(target_arch = "wasm32")]
+                #[unsafe(link_section = "achart.commands")]
+                #[used]
+                static SECTION: [u8; __ACHART_COMMANDS.encoded_len()] = match __ACHART_COMMANDS.encode() {
                     Ok(bytes) => bytes,
                     Err(message) => panic!("{}", message),
                 };

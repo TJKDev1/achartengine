@@ -1,0 +1,373 @@
+use achart_abi::commands::{
+    ChartPoint, Invocation, MenuContext, StaticCommand, StaticCommands, StaticMenuEntry,
+};
+use achart_abi::manifest::{Manifest, Permission, Role};
+use achart_abi::{
+    CallResult, CallValue, Commands, ErrorKind, HostError, HostRequest, HostResponse,
+};
+use achart_core::{Licence, Timestamp};
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::{HostServices, Logs};
+use crate::test_runtime::{TestPlugin, TestRuntime};
+use crate::{
+    Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_SOCKET_EVENTS, NodeLink,
+    Plugin, PluginCommands, Region, Runtime, copy_in, copy_out,
+};
+
+const MARKER: &str = "test.marker";
+const OTHER: &str = "test.other";
+
+/// What a marker offers: `mark`, in a chart's menu, and `clear`.
+fn marker_commands() -> Commands {
+    StaticCommands {
+        commands: &[
+            StaticCommand {
+                id: "mark",
+                title: "Mark",
+            },
+            StaticCommand {
+                id: "clear",
+                title: "Clear",
+            },
+        ],
+        keybindings: &[],
+        menu: &[StaticMenuEntry {
+            context: MenuContext::Chart,
+            command: "mark",
+        }],
+    }
+    .to_commands()
+    .unwrap()
+}
+
+/// A node of `plugin` offering `commands`, granted `permissions`, on `bus` if there is one,
+/// and its link.
+fn node_on(
+    bus: Option<&Bus>,
+    plugin: &str,
+    commands: Commands,
+    permissions: &[Permission],
+) -> (TestPlugin<HostServices>, NodeLink) {
+    let manifest = Manifest {
+        id: plugin.into(),
+        version: "1.0.0".into(),
+        roles: vec![Role::Compute],
+        permissions: permissions.to_vec(),
+    };
+    let mut host = HostServices::new(Logs::new(), Grants::new(&manifest, permissions))
+        .with_commands(plugin, commands);
+    if let Some(bus) = bus {
+        host = host.with_bus(bus.clone());
+    }
+    let link = host.link();
+    link.read_licence().set(Some(Licence::default()));
+    let limits = Limits {
+        fuel: 1_000_000,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let plugin = TestRuntime.instantiate(&(), limits, host).unwrap();
+    (plugin, link)
+}
+
+/// A marker node on `bus`, handling its commands with call 0.
+fn handling_marker(bus: &Bus) -> (TestPlugin<HostServices>, NodeLink) {
+    let (mut node, link) = node_on(Some(bus), MARKER, marker_commands(), &[]);
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 0 }
+    );
+    (node, link)
+}
+
+fn call(plugin: &mut TestPlugin<HostServices>, request: &HostRequest<'_>) -> HostResponse {
+    let region = copy_in(plugin, &request.encode().unwrap()).unwrap();
+    let results = plugin
+        .call("ask_host", &[region.ptr.into(), region.len.into()])
+        .unwrap();
+    let answer = copy_out(plugin, Region::unpack(results[0])).unwrap();
+    HostResponse::decode(&answer).unwrap()
+}
+
+fn refused(kind: ErrorKind, message: &str) -> HostResponse {
+    HostResponse::Error(HostError {
+        kind,
+        message: message.into(),
+    })
+}
+
+fn invocation(command: &str, point: Option<(i64, f64)>) -> Invocation {
+    Invocation {
+        command: command.into(),
+        point: point.map(|(time, price)| ChartPoint {
+            time: Timestamp(time),
+            price,
+        }),
+    }
+}
+
+/// The result of handle-commands call `id` that carries `invocation`.
+fn invoked(id: u64, invocation: &Invocation) -> CallResult {
+    CallResult {
+        id,
+        outcome: Ok(invocation.encode().unwrap()),
+    }
+}
+
+#[test]
+fn the_app_lists_the_installed_commands_by_plugin_id() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    bus.install_commands("test.empty", Commands::default());
+    bus.install_commands("test.alpha", marker_commands());
+    let listed = |bus: &Bus| -> Vec<String> {
+        bus.commands()
+            .into_iter()
+            .map(|listed| listed.plugin)
+            .collect()
+    };
+    assert_eq!(
+        listed(&bus),
+        ["test.alpha", MARKER],
+        "in id order, without a plugin that offers none"
+    );
+    assert_eq!(
+        bus.commands().first(),
+        Some(&PluginCommands {
+            plugin: "test.alpha".into(),
+            commands: marker_commands(),
+        })
+    );
+    bus.install_commands("test.alpha", Commands::default());
+    assert_eq!(listed(&bus), [MARKER], "installing none forgets them");
+    bus.remove_commands(MARKER);
+    assert_eq!(listed(&bus), Vec::<String>::new());
+}
+
+#[test]
+fn an_invocation_reaches_every_handling_node_of_its_plugin_at_the_delivery() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    bus.install_commands(OTHER, marker_commands());
+    let (_first, first) = handling_marker(&bus);
+    let (_second, second) = handling_marker(&bus);
+    let (mut other, other_link) = node_on(Some(&bus), OTHER, marker_commands(), &[]);
+    assert_eq!(
+        call(&mut other, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 0 }
+    );
+    let mark = invocation("mark", Some((5, 101.5)));
+    let clear = invocation("clear", None);
+
+    bus.invoke(MARKER, &mark).unwrap();
+    bus.invoke(MARKER, &clear).unwrap();
+    assert!(!first.has_results(), "nothing before the delivery");
+    bus.deliver();
+    for link in [&first, &second] {
+        assert_eq!(
+            link.take_results(),
+            [invoked(0, &mark), invoked(0, &clear)],
+            "in the order the app ran them"
+        );
+    }
+    assert!(!other_link.has_results(), "another plugin's node gets none");
+}
+
+#[test]
+fn invoke_node_reaches_only_that_node() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_first, first) = handling_marker(&bus);
+    let (_second, second) = handling_marker(&bus);
+    let clear = invocation("clear", None);
+    bus.invoke_node(MARKER, &second, &clear).unwrap();
+    bus.deliver();
+    assert!(!first.has_results());
+    assert_eq!(second.take_results(), [invoked(0, &clear)]);
+}
+
+#[test]
+fn the_bus_refuses_a_command_the_plugin_doesnt_offer() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_node, link) = handling_marker(&bus);
+    assert_eq!(
+        bus.invoke(MARKER, &invocation("delete", None)),
+        Err(InvokeError::UnknownCommand)
+    );
+    assert_eq!(
+        bus.invoke(OTHER, &invocation("mark", None)),
+        Err(InvokeError::UnknownCommand),
+        "a plugin that isn't installed"
+    );
+    assert_eq!(
+        bus.invoke_node(MARKER, &link, &invocation("delete", None)),
+        Err(InvokeError::UnknownCommand)
+    );
+    bus.deliver();
+    assert!(!link.has_results());
+}
+
+#[test]
+fn an_invocation_waits_in_the_bus_queue() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    for _ in 0..MAX_QUEUED_BUS_MESSAGES {
+        bus.publish("alert", Vec::new()).unwrap();
+    }
+    assert_eq!(
+        bus.invoke(MARKER, &invocation("mark", None)),
+        Err(InvokeError::Full)
+    );
+    bus.deliver();
+    assert_eq!(bus.invoke(MARKER, &invocation("mark", None)), Ok(()));
+}
+
+#[test]
+fn invocations_and_messages_arrive_in_the_order_they_were_sent() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let permission = Permission::Bus {
+        publish: Vec::new(),
+        subscribe: vec!["crosshair.1".into()],
+    };
+    let (mut node, link) = node_on(Some(&bus), MARKER, marker_commands(), &[permission]);
+    assert_eq!(
+        call(
+            &mut node,
+            &HostRequest::Subscribe {
+                topic: "crosshair.1"
+            }
+        ),
+        HostResponse::Pending { id: 0 }
+    );
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 1 }
+    );
+    let mark = invocation("mark", None);
+    bus.publish("crosshair.1", vec![1]).unwrap();
+    bus.invoke(MARKER, &mark).unwrap();
+    bus.publish("crosshair.1", vec![2]).unwrap();
+    bus.deliver();
+    let message = |bytes: Vec<u8>| CallResult {
+        id: 0,
+        outcome: Ok(bytes.encode().unwrap()),
+    };
+    assert_eq!(
+        link.take_results(),
+        [message(vec![1]), invoked(1, &mark), message(vec![2])]
+    );
+}
+
+#[test]
+fn handling_commands_needs_commands_and_a_bus_and_happens_once() {
+    let bus = Bus::new();
+    let (mut without, _link) = node_on(Some(&bus), MARKER, Commands::default(), &[]);
+    assert_eq!(
+        call(&mut without, &HostRequest::HandleCommands),
+        refused(
+            ErrorKind::Denied,
+            "the plugin's commands section declares no command"
+        )
+    );
+    let (mut no_bus, _link) = node_on(None, MARKER, marker_commands(), &[]);
+    assert_eq!(
+        call(&mut no_bus, &HostRequest::HandleCommands),
+        refused(ErrorKind::Failed, "the app gives plugins no bus")
+    );
+    let (mut node, _link) = handling_marker(&bus);
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        refused(
+            ErrorKind::Malformed,
+            "the node already handles its commands"
+        )
+    );
+}
+
+#[test]
+fn forgetting_the_call_stops_the_invocations() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (mut node, link) = handling_marker(&bus);
+    assert_eq!(
+        call(&mut node, &HostRequest::Forget { id: 0 }),
+        HostResponse::Done
+    );
+    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.deliver();
+    assert!(!link.has_results(), "the forgotten call gets nothing");
+    assert_eq!(bus.handler_count(), 0, "and the bus dropped it");
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 1 },
+        "the node may handle them again"
+    );
+    bus.invoke(MARKER, &invocation("clear", None)).unwrap();
+    bus.deliver();
+    assert_eq!(
+        link.take_results(),
+        [invoked(1, &invocation("clear", None))]
+    );
+}
+
+#[test]
+fn a_removed_node_gets_no_invocations() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (node, link) = handling_marker(&bus);
+    drop(node);
+    drop(link);
+    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.deliver();
+    assert_eq!(bus.handler_count(), 0);
+}
+
+#[test]
+fn a_node_that_falls_behind_loses_its_handling() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (mut node, link) = handling_marker(&bus);
+    let mark = invocation("mark", None);
+    // The bus holds as many in its queue as a node may hold unread, so the last arrives in
+    // a second delivery, before the node takes the others.
+    for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
+        bus.invoke(MARKER, &mark).unwrap();
+    }
+    bus.deliver();
+    bus.invoke(MARKER, &mark).unwrap();
+    bus.deliver();
+    let results = link.take_results();
+    assert_eq!(results.len(), MAX_UNREAD_SOCKET_EVENTS + 1);
+    assert!(
+        matches!(
+            results.last(),
+            Some(CallResult {
+                outcome: Err(HostError {
+                    kind: ErrorKind::TooLarge,
+                    ..
+                }),
+                ..
+            })
+        ),
+        "the last one fails the call: {:?}",
+        results.last()
+    );
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 1 },
+        "the failed call no longer counts as handling"
+    );
+}
+
+#[test]
+fn a_plugin_that_offers_commands_is_journaled() {
+    let (_node, with) = node_on(None, MARKER, marker_commands(), &[]);
+    assert!(with.journaled());
+    let (_node, without) = node_on(None, MARKER, Commands::default(), &[]);
+    assert!(!without.journaled());
+}

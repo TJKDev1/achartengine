@@ -1,0 +1,106 @@
+//! The commands the app runs, of those the plugin offers (ADR 0052).
+//!
+//! The plugin declares its commands in `compute_plugin!` with `commands = COMMANDS`, and the
+//! app lists them, binds them to keys and puts them in menus. When the user runs one, it
+//! reaches every node of the plugin that called [`handle`], or one node from that node's own
+//! menu, as an [`Invocation`] after the step. The host wakes the node then.
+//!
+//! A node calls [`handle`] once, when it's built, keeps the [`Handling`], and acts on the
+//! invocations it brings in each update:
+//!
+//! ```
+//! use achart_sdk::host::command::{self, Handling};
+//!
+//! struct Marker {
+//!     commands: Option<Handling>,
+//!     marks: usize,
+//! }
+//!
+//! impl Marker {
+//!     fn new() -> Self {
+//!         // Natively there's no host, so the node runs without commands.
+//!         Self { commands: command::handle().ok(), marks: 0 }
+//!     }
+//!
+//!     /// Called in each update.
+//!     fn run_commands(&mut self) {
+//!         let Some(commands) = &mut self.commands else { return };
+//!         while let Some(Ok(invocation)) = commands.next_invocation() {
+//!             if invocation.command == "mark" {
+//!                 self.marks += 1;
+//!             }
+//!         }
+//!     }
+//! }
+//! # Marker::new().run_commands();
+//! ```
+//!
+//! What a node does with an invocation is journaled with its changes, so a replay gives the
+//! same outputs without the app running the command again.
+
+pub use achart_abi::commands::{ChartPoint, Invocation};
+use achart_abi::{CallValue, HostRequest};
+
+use super::{HostError, abandon, malformed, results, start_pending};
+
+/// Starts taking the commands the app runs. Keep the [`Handling`] in the node and read its
+/// invocations in each update; dropping it stops them.
+///
+/// # Errors
+///
+/// Why the host refused the call, such as [`ErrorKind::Denied`](super::ErrorKind::Denied) if
+/// the plugin declares no command, or [`ErrorKind::Malformed`](super::ErrorKind::Malformed) if
+/// the node already handles them.
+pub fn handle() -> Result<Handling, HostError> {
+    let id = start_pending(&HostRequest::HandleCommands, results::Kind::Subscription)?;
+    Ok(Handling::waiting_for(id))
+}
+
+/// The commands the app runs on the node, from [`handle`].
+#[must_use = "the invocations arrive through it, and dropping it stops them"]
+#[derive(Debug)]
+pub struct Handling {
+    id: u64,
+    /// Whether [`next_invocation`](Self::next_invocation) has returned the failure that ended
+    /// it.
+    ended: bool,
+}
+
+impl Handling {
+    /// The handling of handle-commands call `id`, which the host answered Pending.
+    pub(super) fn waiting_for(id: u64) -> Self {
+        Self { id, ended: false }
+    }
+
+    /// The oldest invocation that has arrived and hasn't been read, or `None` if there's none
+    /// now. A failure, such as [`ErrorKind::TooLarge`](super::ErrorKind::TooLarge) when the
+    /// node fell behind, ends the handling, and it returns `None` for good after it.
+    pub fn next_invocation(&mut self) -> Option<Result<Invocation, HostError>> {
+        if self.ended {
+            return None;
+        }
+        let invocation = results::take_event(self.id)?.and_then(|bytes| {
+            Invocation::decode(&bytes)
+                .map_err(|error| malformed(format!("couldn't decode the invocation: {error}")))
+        });
+        if invocation.is_err() {
+            self.ended = true;
+            // An invocation that doesn't decode ends the handling here, so stop the host
+            // sending more. After the host's own failure this does nothing.
+            abandon(self.id, results::Kind::Subscription);
+        }
+        Some(invocation)
+    }
+
+    /// Whether a failure has ended the handling.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.ended
+    }
+}
+
+impl Drop for Handling {
+    fn drop(&mut self) {
+        abandon(self.id, results::Kind::Subscription);
+    }
+}

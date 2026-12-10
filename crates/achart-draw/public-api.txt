@@ -222,6 +222,12 @@ pub achart_draw::input::Modifiers::alt: bool
 pub achart_draw::input::Modifiers::control: bool
 pub achart_draw::input::Modifiers::meta: bool
 pub achart_draw::input::Modifiers::shift: bool
+impl achart_draw::input::Modifiers
+pub const achart_draw::input::Modifiers::ALT: Self
+pub const achart_draw::input::Modifiers::CONTROL: Self
+pub const achart_draw::input::Modifiers::META: Self
+pub const achart_draw::input::Modifiers::NONE: Self
+pub const achart_draw::input::Modifiers::SHIFT: Self
 impl core::clone::Clone for achart_draw::input::Modifiers
 pub fn achart_draw::input::Modifiers::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::input::Modifiers

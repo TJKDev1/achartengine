@@ -1,9 +1,33 @@
 pub mod achart_abi
 pub mod achart_abi::bus
+pub enum achart_abi::bus::Selected
+pub achart_abi::bus::Selected::Nothing
+pub achart_abi::bus::Selected::Rows
+pub achart_abi::bus::Selected::Rows::from: achart_core::column::Timestamp
+pub achart_abi::bus::Selected::Rows::to: achart_core::column::Timestamp
+pub achart_abi::bus::Selected::Symbol(alloc::string::String)
+impl core::clone::Clone for achart_abi::bus::Selected
+pub fn achart_abi::bus::Selected::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::bus::Selected
+impl core::cmp::PartialEq for achart_abi::bus::Selected
+pub fn achart_abi::bus::Selected::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::Selected
+pub fn achart_abi::bus::Selected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::Selected
+impl core::marker::Forget for achart_abi::bus::Selected
+impl core::marker::Freeze for achart_abi::bus::Selected
+impl core::marker::Move for achart_abi::bus::Selected
+impl core::marker::Send for achart_abi::bus::Selected
+impl core::marker::Sync for achart_abi::bus::Selected
+impl core::marker::Unpin for achart_abi::bus::Selected
+impl core::marker::UnsafeUnpin for achart_abi::bus::Selected
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Selected
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Selected
 pub struct achart_abi::bus::Alert
 pub achart_abi::bus::Alert::text: alloc::string::String
 pub achart_abi::bus::Alert::time: achart_core::column::Timestamp
-impl achart_abi::bus::Alert
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Alert
+pub const achart_abi::bus::Alert::TOPIC: &'static str
 pub fn achart_abi::bus::Alert::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::bus::Alert::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl core::clone::Clone for achart_abi::bus::Alert
@@ -23,7 +47,418 @@ impl core::marker::Unpin for achart_abi::bus::Alert
 impl core::marker::UnsafeUnpin for achart_abi::bus::Alert
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Alert
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Alert
+pub struct achart_abi::bus::Crosshair
+pub achart_abi::bus::Crosshair::at: core::option::Option<achart_abi::bus::CrosshairAt>
+pub achart_abi::bus::Crosshair::source: alloc::string::String
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Crosshair
+pub const achart_abi::bus::Crosshair::TOPIC: &'static str
+pub fn achart_abi::bus::Crosshair::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Crosshair::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::bus::Crosshair
+pub fn achart_abi::bus::Crosshair::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::bus::Crosshair
+pub fn achart_abi::bus::Crosshair::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::Crosshair
+pub fn achart_abi::bus::Crosshair::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::Crosshair
+impl core::marker::Forget for achart_abi::bus::Crosshair
+impl core::marker::Freeze for achart_abi::bus::Crosshair
+impl core::marker::Move for achart_abi::bus::Crosshair
+impl core::marker::Send for achart_abi::bus::Crosshair
+impl core::marker::Sync for achart_abi::bus::Crosshair
+impl core::marker::Unpin for achart_abi::bus::Crosshair
+impl core::marker::UnsafeUnpin for achart_abi::bus::Crosshair
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Crosshair
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Crosshair
+pub struct achart_abi::bus::CrosshairAt
+pub achart_abi::bus::CrosshairAt::price: core::option::Option<f64>
+pub achart_abi::bus::CrosshairAt::time: achart_core::column::Timestamp
+impl core::clone::Clone for achart_abi::bus::CrosshairAt
+pub fn achart_abi::bus::CrosshairAt::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::bus::CrosshairAt
+pub fn achart_abi::bus::CrosshairAt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::CrosshairAt
+pub fn achart_abi::bus::CrosshairAt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::bus::CrosshairAt
+impl core::marker::StructuralPartialEq for achart_abi::bus::CrosshairAt
+impl core::marker::Forget for achart_abi::bus::CrosshairAt
+impl core::marker::Freeze for achart_abi::bus::CrosshairAt
+impl core::marker::Move for achart_abi::bus::CrosshairAt
+impl core::marker::Send for achart_abi::bus::CrosshairAt
+impl core::marker::Sync for achart_abi::bus::CrosshairAt
+impl core::marker::Unpin for achart_abi::bus::CrosshairAt
+impl core::marker::UnsafeUnpin for achart_abi::bus::CrosshairAt
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::CrosshairAt
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::CrosshairAt
+pub struct achart_abi::bus::Selection
+pub achart_abi::bus::Selection::selected: achart_abi::bus::Selected
+pub achart_abi::bus::Selection::source: alloc::string::String
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Selection
+pub const achart_abi::bus::Selection::TOPIC: &'static str
+pub fn achart_abi::bus::Selection::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Selection::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::bus::Selection
+pub fn achart_abi::bus::Selection::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::bus::Selection
+impl core::cmp::PartialEq for achart_abi::bus::Selection
+pub fn achart_abi::bus::Selection::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::bus::Selection
+pub fn achart_abi::bus::Selection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::bus::Selection
+impl core::marker::Forget for achart_abi::bus::Selection
+impl core::marker::Freeze for achart_abi::bus::Selection
+impl core::marker::Move for achart_abi::bus::Selection
+impl core::marker::Send for achart_abi::bus::Selection
+impl core::marker::Sync for achart_abi::bus::Selection
+impl core::marker::Unpin for achart_abi::bus::Selection
+impl core::marker::UnsafeUnpin for achart_abi::bus::Selection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::bus::Selection
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::bus::Selection
 pub const achart_abi::bus::ALERT: &str
+pub const achart_abi::bus::CROSSHAIR: &str
+pub const achart_abi::bus::SELECTION: &str
+pub trait achart_abi::bus::TopicMessage: core::marker::Sized
+pub const achart_abi::bus::TopicMessage::TOPIC: &'static str
+pub fn achart_abi::bus::TopicMessage::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::TopicMessage::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Alert
+pub const achart_abi::bus::Alert::TOPIC: &'static str
+pub fn achart_abi::bus::Alert::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Alert::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Crosshair
+pub const achart_abi::bus::Crosshair::TOPIC: &'static str
+pub fn achart_abi::bus::Crosshair::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Crosshair::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::bus::TopicMessage for achart_abi::bus::Selection
+pub const achart_abi::bus::Selection::TOPIC: &'static str
+pub fn achart_abi::bus::Selection::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::bus::Selection::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub mod achart_abi::commands
+pub enum achart_abi::commands::ChordKey
+pub achart_abi::commands::ChordKey::Character(alloc::string::String)
+pub achart_abi::commands::ChordKey::Named(achart_draw::input::NamedKey)
+impl core::clone::Clone for achart_abi::commands::ChordKey
+pub fn achart_abi::commands::ChordKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::ChordKey
+impl core::cmp::PartialEq for achart_abi::commands::ChordKey
+pub fn achart_abi::commands::ChordKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::ChordKey
+pub fn achart_abi::commands::ChordKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::ChordKey
+impl core::marker::Forget for achart_abi::commands::ChordKey
+impl core::marker::Freeze for achart_abi::commands::ChordKey
+impl core::marker::Move for achart_abi::commands::ChordKey
+impl core::marker::Send for achart_abi::commands::ChordKey
+impl core::marker::Sync for achart_abi::commands::ChordKey
+impl core::marker::Unpin for achart_abi::commands::ChordKey
+impl core::marker::UnsafeUnpin for achart_abi::commands::ChordKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::ChordKey
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::ChordKey
+pub enum achart_abi::commands::MenuContext
+pub achart_abi::commands::MenuContext::Chart
+pub achart_abi::commands::MenuContext::Node
+impl core::clone::Clone for achart_abi::commands::MenuContext
+pub fn achart_abi::commands::MenuContext::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::MenuContext
+impl core::cmp::PartialEq for achart_abi::commands::MenuContext
+pub fn achart_abi::commands::MenuContext::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::MenuContext
+pub fn achart_abi::commands::MenuContext::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::MenuContext
+impl core::marker::StructuralPartialEq for achart_abi::commands::MenuContext
+impl core::marker::Forget for achart_abi::commands::MenuContext
+impl core::marker::Freeze for achart_abi::commands::MenuContext
+impl core::marker::Move for achart_abi::commands::MenuContext
+impl core::marker::Send for achart_abi::commands::MenuContext
+impl core::marker::Sync for achart_abi::commands::MenuContext
+impl core::marker::Unpin for achart_abi::commands::MenuContext
+impl core::marker::UnsafeUnpin for achart_abi::commands::MenuContext
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::MenuContext
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::MenuContext
+pub enum achart_abi::commands::StaticKey
+pub achart_abi::commands::StaticKey::Character(&'static str)
+pub achart_abi::commands::StaticKey::Named(achart_draw::input::NamedKey)
+impl core::clone::Clone for achart_abi::commands::StaticKey
+pub fn achart_abi::commands::StaticKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticKey
+impl core::cmp::PartialEq for achart_abi::commands::StaticKey
+pub fn achart_abi::commands::StaticKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticKey
+pub fn achart_abi::commands::StaticKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticKey
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticKey
+impl core::marker::Forget for achart_abi::commands::StaticKey
+impl core::marker::Freeze for achart_abi::commands::StaticKey
+impl core::marker::Move for achart_abi::commands::StaticKey
+impl core::marker::Send for achart_abi::commands::StaticKey
+impl core::marker::Sync for achart_abi::commands::StaticKey
+impl core::marker::Unpin for achart_abi::commands::StaticKey
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticKey
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticKey
+pub struct achart_abi::commands::ChartPoint
+pub achart_abi::commands::ChartPoint::price: f64
+pub achart_abi::commands::ChartPoint::time: achart_core::column::Timestamp
+impl core::clone::Clone for achart_abi::commands::ChartPoint
+pub fn achart_abi::commands::ChartPoint::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::commands::ChartPoint
+pub fn achart_abi::commands::ChartPoint::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::ChartPoint
+pub fn achart_abi::commands::ChartPoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::ChartPoint
+impl core::marker::StructuralPartialEq for achart_abi::commands::ChartPoint
+impl core::marker::Forget for achart_abi::commands::ChartPoint
+impl core::marker::Freeze for achart_abi::commands::ChartPoint
+impl core::marker::Move for achart_abi::commands::ChartPoint
+impl core::marker::Send for achart_abi::commands::ChartPoint
+impl core::marker::Sync for achart_abi::commands::ChartPoint
+impl core::marker::Unpin for achart_abi::commands::ChartPoint
+impl core::marker::UnsafeUnpin for achart_abi::commands::ChartPoint
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::ChartPoint
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::ChartPoint
+pub struct achart_abi::commands::Chord
+pub achart_abi::commands::Chord::key: achart_abi::commands::ChordKey
+pub achart_abi::commands::Chord::modifiers: achart_draw::input::Modifiers
+impl core::clone::Clone for achart_abi::commands::Chord
+pub fn achart_abi::commands::Chord::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Chord
+impl core::cmp::PartialEq for achart_abi::commands::Chord
+pub fn achart_abi::commands::Chord::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::Chord
+pub fn achart_abi::commands::Chord::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Chord
+impl core::marker::Forget for achart_abi::commands::Chord
+impl core::marker::Freeze for achart_abi::commands::Chord
+impl core::marker::Move for achart_abi::commands::Chord
+impl core::marker::Send for achart_abi::commands::Chord
+impl core::marker::Sync for achart_abi::commands::Chord
+impl core::marker::Unpin for achart_abi::commands::Chord
+impl core::marker::UnsafeUnpin for achart_abi::commands::Chord
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Chord
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Chord
+pub struct achart_abi::commands::Command
+pub achart_abi::commands::Command::id: alloc::string::String
+pub achart_abi::commands::Command::title: alloc::string::String
+impl core::clone::Clone for achart_abi::commands::Command
+pub fn achart_abi::commands::Command::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Command
+impl core::cmp::PartialEq for achart_abi::commands::Command
+pub fn achart_abi::commands::Command::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::Command
+pub fn achart_abi::commands::Command::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Command
+impl core::marker::Forget for achart_abi::commands::Command
+impl core::marker::Freeze for achart_abi::commands::Command
+impl core::marker::Move for achart_abi::commands::Command
+impl core::marker::Send for achart_abi::commands::Command
+impl core::marker::Sync for achart_abi::commands::Command
+impl core::marker::Unpin for achart_abi::commands::Command
+impl core::marker::UnsafeUnpin for achart_abi::commands::Command
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Command
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Command
+pub struct achart_abi::commands::Commands
+pub achart_abi::commands::Commands::commands: alloc::vec::Vec<achart_abi::commands::Command>
+pub achart_abi::commands::Commands::keybindings: alloc::vec::Vec<achart_abi::commands::Keybinding>
+pub achart_abi::commands::Commands::menu: alloc::vec::Vec<achart_abi::commands::MenuEntry>
+impl achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::command(&self, &str) -> core::option::Option<&achart_abi::commands::Command>
+pub fn achart_abi::commands::Commands::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::commands::Commands::is_empty(&self) -> bool
+impl core::clone::Clone for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Commands
+impl core::cmp::PartialEq for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::default() -> Self
+impl core::fmt::Debug for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Commands
+impl core::marker::Forget for achart_abi::commands::Commands
+impl core::marker::Freeze for achart_abi::commands::Commands
+impl core::marker::Move for achart_abi::commands::Commands
+impl core::marker::Send for achart_abi::commands::Commands
+impl core::marker::Sync for achart_abi::commands::Commands
+impl core::marker::Unpin for achart_abi::commands::Commands
+impl core::marker::UnsafeUnpin for achart_abi::commands::Commands
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Commands
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Commands
+pub struct achart_abi::commands::Invocation
+pub achart_abi::commands::Invocation::command: alloc::string::String
+pub achart_abi::commands::Invocation::point: core::option::Option<achart_abi::commands::ChartPoint>
+impl achart_abi::CallValue for achart_abi::commands::Invocation
+pub fn achart_abi::commands::Invocation::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::commands::Invocation::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::commands::Invocation
+pub fn achart_abi::commands::Invocation::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::commands::Invocation
+pub fn achart_abi::commands::Invocation::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::Invocation
+pub fn achart_abi::commands::Invocation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Invocation
+impl core::marker::Forget for achart_abi::commands::Invocation
+impl core::marker::Freeze for achart_abi::commands::Invocation
+impl core::marker::Move for achart_abi::commands::Invocation
+impl core::marker::Send for achart_abi::commands::Invocation
+impl core::marker::Sync for achart_abi::commands::Invocation
+impl core::marker::Unpin for achart_abi::commands::Invocation
+impl core::marker::UnsafeUnpin for achart_abi::commands::Invocation
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Invocation
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Invocation
+pub struct achart_abi::commands::Keybinding
+pub achart_abi::commands::Keybinding::chord: achart_abi::commands::Chord
+pub achart_abi::commands::Keybinding::command: alloc::string::String
+impl core::clone::Clone for achart_abi::commands::Keybinding
+pub fn achart_abi::commands::Keybinding::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Keybinding
+impl core::cmp::PartialEq for achart_abi::commands::Keybinding
+pub fn achart_abi::commands::Keybinding::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::Keybinding
+pub fn achart_abi::commands::Keybinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Keybinding
+impl core::marker::Forget for achart_abi::commands::Keybinding
+impl core::marker::Freeze for achart_abi::commands::Keybinding
+impl core::marker::Move for achart_abi::commands::Keybinding
+impl core::marker::Send for achart_abi::commands::Keybinding
+impl core::marker::Sync for achart_abi::commands::Keybinding
+impl core::marker::Unpin for achart_abi::commands::Keybinding
+impl core::marker::UnsafeUnpin for achart_abi::commands::Keybinding
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Keybinding
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Keybinding
+pub struct achart_abi::commands::MenuEntry
+pub achart_abi::commands::MenuEntry::command: alloc::string::String
+pub achart_abi::commands::MenuEntry::context: achart_abi::commands::MenuContext
+impl core::clone::Clone for achart_abi::commands::MenuEntry
+pub fn achart_abi::commands::MenuEntry::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::MenuEntry
+impl core::cmp::PartialEq for achart_abi::commands::MenuEntry
+pub fn achart_abi::commands::MenuEntry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::MenuEntry
+pub fn achart_abi::commands::MenuEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::MenuEntry
+impl core::marker::Forget for achart_abi::commands::MenuEntry
+impl core::marker::Freeze for achart_abi::commands::MenuEntry
+impl core::marker::Move for achart_abi::commands::MenuEntry
+impl core::marker::Send for achart_abi::commands::MenuEntry
+impl core::marker::Sync for achart_abi::commands::MenuEntry
+impl core::marker::Unpin for achart_abi::commands::MenuEntry
+impl core::marker::UnsafeUnpin for achart_abi::commands::MenuEntry
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::MenuEntry
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::MenuEntry
+pub struct achart_abi::commands::StaticChord
+pub achart_abi::commands::StaticChord::key: achart_abi::commands::StaticKey
+pub achart_abi::commands::StaticChord::modifiers: achart_draw::input::Modifiers
+impl core::clone::Clone for achart_abi::commands::StaticChord
+pub fn achart_abi::commands::StaticChord::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticChord
+impl core::cmp::PartialEq for achart_abi::commands::StaticChord
+pub fn achart_abi::commands::StaticChord::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticChord
+pub fn achart_abi::commands::StaticChord::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticChord
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticChord
+impl core::marker::Forget for achart_abi::commands::StaticChord
+impl core::marker::Freeze for achart_abi::commands::StaticChord
+impl core::marker::Move for achart_abi::commands::StaticChord
+impl core::marker::Send for achart_abi::commands::StaticChord
+impl core::marker::Sync for achart_abi::commands::StaticChord
+impl core::marker::Unpin for achart_abi::commands::StaticChord
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticChord
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticChord
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticChord
+pub struct achart_abi::commands::StaticCommand
+pub achart_abi::commands::StaticCommand::id: &'static str
+pub achart_abi::commands::StaticCommand::title: &'static str
+impl core::clone::Clone for achart_abi::commands::StaticCommand
+pub fn achart_abi::commands::StaticCommand::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticCommand
+impl core::cmp::PartialEq for achart_abi::commands::StaticCommand
+pub fn achart_abi::commands::StaticCommand::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticCommand
+pub fn achart_abi::commands::StaticCommand::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticCommand
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticCommand
+impl core::marker::Forget for achart_abi::commands::StaticCommand
+impl core::marker::Freeze for achart_abi::commands::StaticCommand
+impl core::marker::Move for achart_abi::commands::StaticCommand
+impl core::marker::Send for achart_abi::commands::StaticCommand
+impl core::marker::Sync for achart_abi::commands::StaticCommand
+impl core::marker::Unpin for achart_abi::commands::StaticCommand
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticCommand
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticCommand
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticCommand
+pub struct achart_abi::commands::StaticCommands
+pub achart_abi::commands::StaticCommands::commands: &'static [achart_abi::commands::StaticCommand]
+pub achart_abi::commands::StaticCommands::keybindings: &'static [achart_abi::commands::StaticKeybinding]
+pub achart_abi::commands::StaticCommands::menu: &'static [achart_abi::commands::StaticMenuEntry]
+impl achart_abi::commands::StaticCommands
+pub const fn achart_abi::commands::StaticCommands::check(&self) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::commands::StaticCommands::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
+pub const fn achart_abi::commands::StaticCommands::encoded_len(&self) -> usize
+pub fn achart_abi::commands::StaticCommands::to_commands(self) -> core::option::Option<achart_abi::commands::Commands>
+impl core::clone::Clone for achart_abi::commands::StaticCommands
+pub fn achart_abi::commands::StaticCommands::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticCommands
+impl core::cmp::PartialEq for achart_abi::commands::StaticCommands
+pub fn achart_abi::commands::StaticCommands::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticCommands
+pub fn achart_abi::commands::StaticCommands::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticCommands
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticCommands
+impl core::marker::Forget for achart_abi::commands::StaticCommands
+impl core::marker::Freeze for achart_abi::commands::StaticCommands
+impl core::marker::Move for achart_abi::commands::StaticCommands
+impl core::marker::Send for achart_abi::commands::StaticCommands
+impl core::marker::Sync for achart_abi::commands::StaticCommands
+impl core::marker::Unpin for achart_abi::commands::StaticCommands
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticCommands
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticCommands
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticCommands
+pub struct achart_abi::commands::StaticKeybinding
+pub achart_abi::commands::StaticKeybinding::chord: achart_abi::commands::StaticChord
+pub achart_abi::commands::StaticKeybinding::command: &'static str
+impl core::clone::Clone for achart_abi::commands::StaticKeybinding
+pub fn achart_abi::commands::StaticKeybinding::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticKeybinding
+impl core::cmp::PartialEq for achart_abi::commands::StaticKeybinding
+pub fn achart_abi::commands::StaticKeybinding::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticKeybinding
+pub fn achart_abi::commands::StaticKeybinding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticKeybinding
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticKeybinding
+impl core::marker::Forget for achart_abi::commands::StaticKeybinding
+impl core::marker::Freeze for achart_abi::commands::StaticKeybinding
+impl core::marker::Move for achart_abi::commands::StaticKeybinding
+impl core::marker::Send for achart_abi::commands::StaticKeybinding
+impl core::marker::Sync for achart_abi::commands::StaticKeybinding
+impl core::marker::Unpin for achart_abi::commands::StaticKeybinding
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticKeybinding
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticKeybinding
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticKeybinding
+pub struct achart_abi::commands::StaticMenuEntry
+pub achart_abi::commands::StaticMenuEntry::command: &'static str
+pub achart_abi::commands::StaticMenuEntry::context: achart_abi::commands::MenuContext
+impl core::clone::Clone for achart_abi::commands::StaticMenuEntry
+pub fn achart_abi::commands::StaticMenuEntry::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::StaticMenuEntry
+impl core::cmp::PartialEq for achart_abi::commands::StaticMenuEntry
+pub fn achart_abi::commands::StaticMenuEntry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::commands::StaticMenuEntry
+pub fn achart_abi::commands::StaticMenuEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::StaticMenuEntry
+impl core::marker::StructuralPartialEq for achart_abi::commands::StaticMenuEntry
+impl core::marker::Forget for achart_abi::commands::StaticMenuEntry
+impl core::marker::Freeze for achart_abi::commands::StaticMenuEntry
+impl core::marker::Move for achart_abi::commands::StaticMenuEntry
+impl core::marker::Send for achart_abi::commands::StaticMenuEntry
+impl core::marker::Sync for achart_abi::commands::StaticMenuEntry
+impl core::marker::Unpin for achart_abi::commands::StaticMenuEntry
+impl core::marker::UnsafeUnpin for achart_abi::commands::StaticMenuEntry
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::StaticMenuEntry
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticMenuEntry
+pub const achart_abi::commands::MAX_COMMANDS: usize
+pub const achart_abi::commands::MAX_TITLE_BYTES: usize
+pub const achart_abi::commands::SECTION: &str
 pub mod achart_abi::manifest
 pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)
@@ -848,6 +1283,7 @@ pub achart_abi::HostRequest::EventStream::secrets: alloc::vec::Vec<achart_abi::S
 pub achart_abi::HostRequest::EventStream::url: &'a str
 pub achart_abi::HostRequest::Forget
 pub achart_abi::HostRequest::Forget::id: u64
+pub achart_abi::HostRequest::HandleCommands
 pub achart_abi::HostRequest::Http
 pub achart_abi::HostRequest::Http::body: &'a [u8]
 pub achart_abi::HostRequest::Http::headers: alloc::vec::Vec<(&'a str, &'a str)>
@@ -1322,6 +1758,33 @@ impl core::marker::Unpin for achart_abi::CallResult
 impl core::marker::UnsafeUnpin for achart_abi::CallResult
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::CallResult
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::CallResult
+pub struct achart_abi::Commands
+pub achart_abi::Commands::commands: alloc::vec::Vec<achart_abi::commands::Command>
+pub achart_abi::Commands::keybindings: alloc::vec::Vec<achart_abi::commands::Keybinding>
+pub achart_abi::Commands::menu: alloc::vec::Vec<achart_abi::commands::MenuEntry>
+impl achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::command(&self, &str) -> core::option::Option<&achart_abi::commands::Command>
+pub fn achart_abi::commands::Commands::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::commands::Commands::is_empty(&self) -> bool
+impl core::clone::Clone for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Commands
+impl core::cmp::PartialEq for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::default() -> Self
+impl core::fmt::Debug for achart_abi::commands::Commands
+pub fn achart_abi::commands::Commands::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::commands::Commands
+impl core::marker::Forget for achart_abi::commands::Commands
+impl core::marker::Freeze for achart_abi::commands::Commands
+impl core::marker::Move for achart_abi::commands::Commands
+impl core::marker::Send for achart_abi::commands::Commands
+impl core::marker::Sync for achart_abi::commands::Commands
+impl core::marker::Unpin for achart_abi::commands::Commands
+impl core::marker::UnsafeUnpin for achart_abi::commands::Commands
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Commands
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Commands
 pub struct achart_abi::HostError
 pub achart_abi::HostError::kind: achart_abi::ErrorKind
 pub achart_abi::HostError::message: alloc::string::String
@@ -1609,6 +2072,9 @@ pub fn achart_abi::ServiceRequest::encode(&self) -> core::result::Result<alloc::
 impl achart_abi::CallValue for achart_abi::SocketEvent
 pub fn achart_abi::SocketEvent::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::commands::Invocation
+pub fn achart_abi::commands::Invocation::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::commands::Invocation::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

@@ -189,6 +189,36 @@ pub struct Modifiers {
     pub meta: bool,
 }
 
+impl Modifiers {
+    /// No modifier held.
+    pub const NONE: Self = Self {
+        shift: false,
+        control: false,
+        alt: false,
+        meta: false,
+    };
+    /// Shift alone.
+    pub const SHIFT: Self = Self {
+        shift: true,
+        ..Self::NONE
+    };
+    /// Control alone. Control+Shift is `Modifiers { shift: true, ..Modifiers::CONTROL }`.
+    pub const CONTROL: Self = Self {
+        control: true,
+        ..Self::NONE
+    };
+    /// Alt alone.
+    pub const ALT: Self = Self {
+        alt: true,
+        ..Self::NONE
+    };
+    /// The Windows, Command or Super key alone.
+    pub const META: Self = Self {
+        meta: true,
+        ..Self::NONE
+    };
+}
+
 /// A touch event for one finger.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchEvent {

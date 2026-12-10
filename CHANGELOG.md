@@ -39,6 +39,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **workspace:** `Workspace` has a `layout` field, a `ChartLayout`, in place of `viewport` and
   `panes`, and `ReadError` has a `Layout` variant. `workspace.json` is format version 4; files
   of versions 1 to 3 open as a layout of their one chart (#60, ADR 0051).
+- **abi, host:** `HostRequest` has a `HandleCommands` variant, so exhaustive matches on it need
+  a new arm. `Alert`'s `encode` and `decode` come from the new `TopicMessage` trait, which a
+  caller imports (#117, ADR 0052).
 
 ### Added
 
@@ -81,6 +84,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   times (#148) and bar replay (#178). Indicators and transforms skip missing values (#147).
 - **Trading:** an MA-cross strategy and a backtest broker (#176).
 - **Bus and sinks:** the bus, sink plugins and an alert sink (#182, ADR 0029).
+- **Bus:** plugins offer commands, with keybindings and context-menu entries, in an
+  `achart.commands` section. The app lists them with `Bus::commands` and runs one with
+  `Bus::invoke` or `Bus::invoke_node`, and the SDK takes them with `host::command::handle`.
+  `crosshair.1` and `selection.1` are shared topics with typed messages, which the SDK
+  publishes and reads with `bus::publish_message` and `bus::subscribe_to`. What the bus changes
+  in the graph is journaled where it enters, so a replay needs no bus (#117, ADR 0052).
 - **Workspaces:** `achart-workspace` saves a graph into `workspace.json`, and the graph is
   rebuilt from it (#196, ADR 0035).
 
