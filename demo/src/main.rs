@@ -6,7 +6,9 @@
 //! Plugins keep their stores under the data folder, `target/demo-data` by default.
 //!
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press
-//! Home to see every bar again.
+//! Home to see every bar again. N opens another window on the same graph, and M moves the
+//! chart last clicked into another window, beside its charts. Every chart is in one link
+//! group, so the crosshair of one shows in all of them.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -14,10 +16,12 @@ use std::time::Duration;
 use std::{env, fs};
 
 use achart_core::{NodeId, Timestamp};
+use achart_desktop::achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
 use achart_desktop::{
-    App, ChartView, DesktopError, FileStorage, Host, PhysicalSize, Plot, WindowOptions, run,
+    Beside, ChartView, DesktopError, FileStorage, Host, MultiWindowApp, PhysicalSize, Plot,
+    WindowKey, WindowOptions, Windows, run_windows,
 };
-use achart_draw::input::Input;
+use achart_draw::input::{Input, Key, KeyState};
 use achart_draw::theme::{ColorToken, LengthToken, Theme};
 use achart_draw::{Command, Length, Paint, Stroke};
 use achart_host::{read_manifest, read_settings_schema};
@@ -50,16 +54,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     host.graph_mut().connect(walk.output(0), sma.input(0))?;
 
-    let chart = ChartView::new(vec![
+    let mut windows = Windows::new(host.bus());
+    let plots = vec![
         plot(walk, "close", ColorToken::Line),
         plot(sma, "sma", ColorToken::Neutral),
-    ]);
+    ];
+    let linked = Chart {
+        // The view shows every bar until the user moves it, so this range isn't drawn.
+        viewport: Viewport::new(Timestamp(0), Timestamp(1))?,
+        panes: PaneLayout::default(),
+        link: Some(LinkGroup(1)),
+        symbol: None,
+    };
+    windows.open(ChartView::new(plots.clone()), linked.clone());
     let options = WindowOptions {
-        title: format!("AChartEngine demo: random walk, SMA {AVERAGE_BARS}"),
+        title: String::new(),
         step_every: Duration::from_millis(250),
         theme: Theme::default(),
     };
-    run(host, Demo { walk, chart }, options)?;
+    let demo = Demo {
+        walk,
+        windows,
+        plots,
+        linked,
+    };
+    run_windows(host, demo, options)?;
     Ok(())
 }
 
@@ -95,13 +114,48 @@ fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
     }
 }
 
-/// The walk, which makes a bar each time it's woken, and the chart.
+/// The walk, which makes a bar each time it's woken, and the windows of charts of it.
 struct Demo {
     walk: NodeId,
-    chart: ChartView,
+    windows: Windows,
+    /// What each chart draws.
+    plots: Vec<Plot>,
+    /// Each chart's link group.
+    linked: Chart,
 }
 
-impl App for Demo {
+impl Demo {
+    /// Moves the chart last clicked in `from` into the window after it, or the first, beside
+    /// that window's first chart.
+    fn move_focused_chart(&mut self, from: WindowKey) {
+        let keys = self.windows.keys();
+        let to = keys
+            .iter()
+            .find(|&&key| key > from)
+            .or_else(|| keys.first())
+            .copied();
+        let (Some(to), Some(window)) = (to, self.windows.window(from)) else {
+            return;
+        };
+        let chart = window.focus();
+        let next_to = self
+            .windows
+            .window(to)
+            .and_then(|window| window.layout().charts().first().map(|&(id, _)| id));
+        let Some(next_to) = next_to else {
+            return;
+        };
+        let beside = Beside {
+            next_to,
+            direction: Direction::LeftToRight,
+            place: Place::After,
+        };
+        // With one window open, `to` is `from` and the move is refused, which changes nothing.
+        let _same = self.windows.move_chart(from, chart, to, beside);
+    }
+}
+
+impl MultiWindowApp for Demo {
     fn before_step(&mut self, host: &mut Host, _now: Timestamp) -> Result<(), DesktopError> {
         host.graph_mut().wake(self.walk);
         // The demo saves no journal, so it drops each step's to keep memory flat.
@@ -109,16 +163,66 @@ impl App for Demo {
         Ok(())
     }
 
+    fn windows(&self) -> Vec<(WindowKey, String)> {
+        self.windows
+            .keys()
+            .into_iter()
+            .map(|key| {
+                let title = format!(
+                    "AChartEngine demo {}: random walk, SMA {AVERAGE_BARS}",
+                    key.0
+                );
+                (key, title)
+            })
+            .collect()
+    }
+
     fn input(
         &mut self,
         host: &mut Host,
+        window: WindowKey,
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError> {
-        self.chart.input(host.graph(), input, size)
+        if let Input::Key(event) = input
+            && event.state == KeyState::Pressed
+        {
+            match &event.key {
+                Key::Character(text) if text == "n" => {
+                    let view = ChartView::new(self.plots.clone());
+                    self.windows.open(view, self.linked.clone());
+                    return Ok(true);
+                }
+                Key::Character(text) if text == "m" => {
+                    self.move_focused_chart(window);
+                    return Ok(true);
+                }
+                Key::Character(_) | Key::Named(_) | Key::Other => {}
+            }
+        }
+        self.windows.input(host.graph(), window, input, size)
     }
 
-    fn draw(&mut self, host: &Host, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
-        self.chart.draw(host.graph(), size)
+    fn delivered(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+        // The demo's charts have no symbol, so no sources follow one.
+        let (changed, _symbols) = self.windows.receive();
+        Ok(changed)
+    }
+
+    fn draw(
+        &mut self,
+        host: &Host,
+        window: WindowKey,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError> {
+        self.windows.draw(host.graph(), window, size)
+    }
+
+    fn close_requested(&mut self, window: WindowKey) {
+        self.windows.close(window);
+    }
+
+    fn focused(&mut self, window: WindowKey, focused: bool) {
+        self.windows.set_focused(window, focused);
     }
 }
