@@ -97,7 +97,8 @@ a native tool.
 - A tool can't use a gesture the editor doesn't run, such as a path placed by many clicks,
   until the editor learns it.
 - Snapping to bar values (DESIGN §9) fits in the editor or a tool's `drag` later.
-- The `tool` role's ABI messages and SDK export are follow-up work (#198).
+- The `tool` role's ABI messages and SDK export came with #198, in
+  [ADR 0048](0048-tool-plugins.md).
 
 ## Amendment: the trendline's colour (#212)
 

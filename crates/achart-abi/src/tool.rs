@@ -2,7 +2,8 @@
 //!
 //! A tool plugin answers the three calls of `achart_tools::Tool` (ADR 0038). The requests and
 //! responses that carry them are in the `message` module; this module writes and reads what
-//! they hold, each value as the tools crate hands it to the editor.
+//! they hold, each value as the tools crate hands it to the editor. Each `write_` function is
+//! followed by the `read_` function that reads what it wrote.
 
 use achart_core::Timestamp;
 use achart_draw::theme::{ColorToken, LengthToken};
@@ -12,7 +13,7 @@ use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
 use alloc::vec::Vec;
 
 use crate::DecodeError;
-use crate::read::Reader;
+use crate::read::{Reader, malformed};
 use crate::write::Writer;
 
 /// The tags of [`Command`]'s variants.
@@ -27,7 +28,7 @@ const DISC: u64 = 0;
 const SEGMENT: u64 = 1;
 const RECT: u64 = 2;
 
-/// The tags of a value or a token, for [`Paint`] and [`Length`].
+/// The tags of the two forms of a [`Paint`] or a [`Length`]: a value, or a theme token's name.
 const VALUE: u64 = 0;
 const TOKEN: u64 = 1;
 
@@ -68,10 +69,8 @@ pub(crate) fn read_frame(reader: &mut Reader<'_>) -> Result<Frame, DecodeError> 
     let start = Timestamp(reader.int("a time scale's start: an integer")?);
     let end = Timestamp(reader.int("a time scale's end: an integer")?);
     let pixels = read_span(reader)?;
-    let time = TimeScale::new(start, end, pixels).map_err(|_invalid| DecodeError::Malformed {
-        expected: "a time scale: distinct times and finite pixels",
-        at,
-    })?;
+    let time = TimeScale::new(start, end, pixels)
+        .map_err(|_invalid| malformed("a time scale: distinct times and finite pixels", at))?;
     Ok(Frame {
         time,
         value: read_y_scale(reader)?,
@@ -85,22 +84,12 @@ fn read_y_scale(reader: &mut Reader<'_>) -> Result<YScale, DecodeError> {
     let tag = reader.uint(EXPECTED)?;
     let domain = read_span(reader)?;
     let pixels = read_span(reader)?;
-    let malformed = |_invalid| DecodeError::Malformed {
-        expected: EXPECTED,
-        at,
+    let scale = match tag {
+        LINEAR => LinearScale::new(domain, pixels).map(YScale::Linear),
+        LOG => LogScale::new(domain, pixels).map(YScale::Log),
+        _ => return Err(malformed(EXPECTED, at)),
     };
-    match tag {
-        LINEAR => LinearScale::new(domain, pixels)
-            .map(YScale::Linear)
-            .map_err(malformed),
-        LOG => LogScale::new(domain, pixels)
-            .map(YScale::Log)
-            .map_err(malformed),
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
-    }
+    scale.map_err(|_invalid| malformed(EXPECTED, at))
 }
 
 fn write_span(writer: &mut Writer, span: Span) {
@@ -146,15 +135,11 @@ pub(crate) fn read_look(reader: &mut Reader<'_>) -> Result<Look, DecodeError> {
     match reader.uint(EXPECTED)? {
         PLAIN => Ok(Look::Plain),
         SELECTED => Ok(Look::Selected),
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 
-/// Writes what `create` made as its two fields, `state: bin, dragging: part`, for the caller's
-/// array.
+/// Writes `state: bin, dragging: part` into the caller's array.
 pub(crate) fn write_created(writer: &mut Writer, created: &Created) {
     write_bin(writer, &created.state);
     write_part(writer, created.dragging);
@@ -167,37 +152,38 @@ pub(crate) fn read_created(reader: &mut Reader<'_>) -> Result<Created, DecodeErr
     })
 }
 
-/// Writes what `draw` drew as its two fields, `commands: [command, ...], parts: [[part,
-/// shape], ...]`, for the caller's array.
+/// Writes `commands: [command, ...], parts: [part shape, ...]` into the caller's array.
 pub(crate) fn write_drawn(writer: &mut Writer, drawn: &Drawn) {
     writer.array(drawn.commands.len());
     for command in &drawn.commands {
         write_command(writer, command);
     }
     writer.array(drawn.parts.len());
-    for part in &drawn.parts {
-        writer.array(2);
-        write_part(writer, part.part);
-        write_shape(writer, part.shape);
+    for &part in &drawn.parts {
+        write_part_shape(writer, part);
     }
 }
 
 pub(crate) fn read_drawn(reader: &mut Reader<'_>) -> Result<Drawn, DecodeError> {
-    let len = reader.array("draw commands: an array")?;
-    let mut commands = reader.vec_for(len);
-    for _ in 0..len {
-        commands.push(read_command(reader)?);
-    }
-    let len = reader.array("a drawing's parts: an array")?;
-    let mut parts = reader.vec_for(len);
-    for _ in 0..len {
-        reader.fields(2, "a part's shape: [part, shape]")?;
-        parts.push(PartShape {
-            part: read_part(reader)?,
-            shape: read_shape(reader)?,
-        });
-    }
-    Ok(Drawn { commands, parts })
+    Ok(Drawn {
+        commands: read_list(reader, "draw commands: an array", read_command)?,
+        parts: read_list(reader, "a drawing's parts: an array", read_part_shape)?,
+    })
+}
+
+/// Writes a part's shape as `[part, shape]`.
+fn write_part_shape(writer: &mut Writer, part: PartShape) {
+    writer.array(2);
+    write_part(writer, part.part);
+    write_shape(writer, part.shape);
+}
+
+fn read_part_shape(reader: &mut Reader<'_>) -> Result<PartShape, DecodeError> {
+    reader.fields(2, "a part's shape: [part, shape]")?;
+    Ok(PartShape {
+        part: read_part(reader)?,
+        shape: read_shape(reader)?,
+    })
 }
 
 /// Writes a drawing's state as a `bin`.
@@ -229,16 +215,10 @@ fn read_part(reader: &mut Reader<'_>) -> Result<Part, DecodeError> {
         (BODY, 1) => Ok(Part::Body),
         (HANDLE, 2) => {
             let handle = reader.uint(EXPECTED)?;
-            let handle = usize::try_from(handle).map_err(|_overflow| DecodeError::Malformed {
-                expected: EXPECTED,
-                at,
-            })?;
+            let handle = usize::try_from(handle).map_err(|_overflow| malformed(EXPECTED, at))?;
             Ok(Part::Handle(handle))
         }
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 
@@ -321,10 +301,7 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
             size: read_length(reader)?,
             color: read_paint(reader)?,
         }),
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 
@@ -375,10 +352,7 @@ fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
         }),
         (SEGMENT, 2) => Ok(Shape::Segment(read_points(reader)?)),
         (RECT, 2) => Ok(Shape::Rect(read_rect(reader)?)),
-        _ => Err(DecodeError::Malformed {
-            expected: EXPECTED,
-            at,
-        }),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 
@@ -401,21 +375,18 @@ fn write_paint(writer: &mut Writer, paint: Paint) {
 fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
     const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA] or [1, a colour token's name]";
     let at = reader.at();
-    let malformed = || DecodeError::Malformed {
-        expected: EXPECTED,
-        at,
-    };
     reader.fields(2, EXPECTED)?;
     match reader.uint(EXPECTED)? {
         VALUE => {
-            let rgba = u32::try_from(reader.uint(EXPECTED)?).map_err(|_overflow| malformed())?;
+            let rgba = u32::try_from(reader.uint(EXPECTED)?)
+                .map_err(|_overflow| malformed(EXPECTED, at))?;
             let [r, g, b, a] = rgba.to_be_bytes();
             Ok(Paint::Color(Color { r, g, b, a }))
         }
         TOKEN => ColorToken::from_name(reader.str(EXPECTED)?)
             .map(Paint::Token)
-            .ok_or_else(malformed),
-        _ => Err(malformed()),
+            .ok_or(malformed(EXPECTED, at)),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 
@@ -438,17 +409,13 @@ fn write_length(writer: &mut Writer, length: Length) {
 fn read_length(reader: &mut Reader<'_>) -> Result<Length, DecodeError> {
     const EXPECTED: &str = "a length: [0, pixels: f32] or [1, a length token's name]";
     let at = reader.at();
-    let malformed = || DecodeError::Malformed {
-        expected: EXPECTED,
-        at,
-    };
     reader.fields(2, EXPECTED)?;
     match reader.uint(EXPECTED)? {
         VALUE => Ok(Length::Pixels(reader.f32(EXPECTED)?)),
         TOKEN => LengthToken::from_name(reader.str(EXPECTED)?)
             .map(Length::Token)
-            .ok_or_else(malformed),
-        _ => Err(malformed()),
+            .ok_or(malformed(EXPECTED, at)),
+        _ => Err(malformed(EXPECTED, at)),
     }
 }
 

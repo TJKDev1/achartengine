@@ -8,29 +8,25 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use crate::Plugin;
-use crate::node::exchange;
+use crate::node::call_export;
+use crate::{Plugin, PluginError};
 
-/// A [`Tool`] that a WASM plugin with the `tool` role answers, using the tool messages from
-/// `achart-abi`.
+/// A [`Tool`] that a WASM plugin with the `tool` role answers (ADR 0048).
 ///
-/// Each of [`Tool::create`], [`Tool::drag`] and [`Tool::draw`] is one request to the plugin's
-/// `call` export, as for a [`PluginNode`](crate::PluginNode), and each starts with the same
-/// `fuel`, so a plugin that loops stops at the same point every time.
+/// Each call is one request to the plugin's `call` export and starts with the same `fuel`, so a
+/// plugin that loops stops at the same point every time.
 ///
-/// The plugin's own error, such as for a state it can't read, comes back as
-/// [`ToolError::Plugin`] and leaves the tool working. A failed call, such as a trap, running out
-/// of fuel or an answer that doesn't decode, can leave the plugin's memory half changed, so the
-/// tool remembers it and fails every later call with it. The editor then reports the drawings
-/// of this kind as failed, and the app can load the plugin again.
+/// The plugin's own error, and an answer that doesn't decode, such as one naming a theme token
+/// this host doesn't know, come back as [`ToolError::Plugin`] and leave the tool working. A
+/// failed call (a trap or running out of fuel) may leave the plugin's memory half changed, so
+/// every later call fails with the same error.
 #[derive(Debug)]
 pub struct PluginTool<P> {
     /// In a cell, because the calls of [`Tool`] take `&self`.
     plugin: RefCell<P>,
     kind: String,
-    /// Fuel for each call.
     fuel: u64,
-    /// Why a call failed, if one did.
+    /// The error of the call that failed, after which the plugin isn't called again.
     broken: RefCell<Option<String>>,
 }
 
@@ -50,20 +46,29 @@ impl<P: Plugin> PluginTool<P> {
     }
 
     /// Sends `request` and returns the plugin's answer, or why there is none.
-    fn ask(&self, request: Result<Vec<u8>, TooLarge>) -> Result<Response, ToolError> {
+    fn ask(&self, request: &[u8]) -> Result<Response, ToolError> {
         if let Some(why) = self.broken.borrow().as_ref() {
             return Err(ToolError::Plugin(why.clone()));
         }
-        let request = request.map_err(|error| ToolError::Plugin(error.to_string()))?;
-        let (response, _spent) = exchange(&mut *self.plugin.borrow_mut(), self.fuel, &request);
-        match response {
+        let answer = self.call(request).map_err(|error| {
+            let why = error.to_string();
+            *self.broken.borrow_mut() = Some(why.clone());
+            ToolError::Plugin(why)
+        })?;
+        match Response::decode(&answer) {
             Ok(Response::Error(message)) => Err(ToolError::Plugin(message)),
             Ok(response) => Ok(response),
-            Err(error) => {
-                *self.broken.borrow_mut() = Some(error.message.clone());
-                Err(ToolError::Plugin(error.message))
-            }
+            Err(error) => Err(ToolError::Plugin(format!(
+                "couldn't decode the plugin's answer: {error}"
+            ))),
         }
+    }
+
+    /// Runs `request` through the plugin's `call` export on a fresh tank of fuel.
+    fn call(&self, request: &[u8]) -> Result<Vec<u8>, PluginError> {
+        let plugin = &mut *self.plugin.borrow_mut();
+        plugin.set_fuel(self.fuel)?;
+        call_export(plugin, request)
     }
 }
 
@@ -73,7 +78,7 @@ impl<P: Plugin> Tool for PluginTool<P> {
     }
 
     fn create(&self, at: Point, frame: &Frame) -> Result<Created, ToolError> {
-        let response = self.ask(encode_create(at, frame))?;
+        let response = self.ask(&encode_create(at, frame).map_err(too_large)?)?;
         if let Response::Created(created) = response {
             Ok(created)
         } else {
@@ -82,7 +87,7 @@ impl<P: Plugin> Tool for PluginTool<P> {
     }
 
     fn drag(&self, state: &[u8], drag: Drag, frame: &Frame) -> Result<Vec<u8>, ToolError> {
-        let response = self.ask(encode_drag(state, &drag, frame))?;
+        let response = self.ask(&encode_drag(state, &drag, frame).map_err(too_large)?)?;
         if let Response::Dragged(state) = response {
             Ok(state)
         } else {
@@ -91,13 +96,18 @@ impl<P: Plugin> Tool for PluginTool<P> {
     }
 
     fn draw(&self, state: &[u8], frame: &Frame, look: Look) -> Result<Drawn, ToolError> {
-        let response = self.ask(encode_draw(state, frame, look))?;
+        let response = self.ask(&encode_draw(state, frame, look).map_err(too_large)?)?;
         if let Response::Drawn(drawn) = response {
             Ok(drawn)
         } else {
             Err(wrong_answer("Draw", &response))
         }
     }
+}
+
+/// The error for a request that can't be encoded: a state over 4 GiB.
+fn too_large(error: TooLarge) -> ToolError {
+    ToolError::Plugin(error.to_string())
 }
 
 /// The error for an answer of the wrong kind to `request`.

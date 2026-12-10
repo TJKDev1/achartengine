@@ -162,21 +162,32 @@ fn a_failed_call_breaks_the_tool_for_good() {
 }
 
 #[test]
-fn an_answer_that_doesnt_decode_breaks_the_tool() {
+fn an_answer_that_doesnt_decode_is_an_error_that_leaves_the_tool_working() {
     let mut plugin = TestPlugin::new();
-    plugin.responses = [vec![0xc1], vec![0x90]].into();
+    // An answer naming a token this host doesn't know: Dragged, then 0xc1, which is no
+    // MessagePack value.
+    plugin.responses = [
+        vec![0x92, 5, 0xc1],
+        Response::Dragged(vec![9]).encode().unwrap(),
+    ]
+    .into();
     let tool = PluginTool::new(plugin, "example.line", FUEL);
-    let Err(ToolError::Plugin(message)) = tool.create(Point::new(0.0, 0.0), &frame()) else {
+    let drag = Drag {
+        part: Part::Body,
+        from: Point::new(0.0, 0.0),
+        to: Point::new(1.0, 1.0),
+    };
+    let Err(ToolError::Plugin(message)) = tool.drag(&[], drag, &frame()) else {
         panic!("an answer that doesn't decode fails");
     };
     assert!(
-        message.starts_with("couldn't decode the plugin's response"),
+        message.starts_with("couldn't decode the plugin's answer: expected"),
         "{message}"
     );
     assert_eq!(
-        tool.create(Point::new(0.0, 0.0), &frame()),
-        Err(ToolError::Plugin(message)),
-        "the tool stays broken"
+        tool.drag(&[], drag, &frame()),
+        Ok(vec![9]),
+        "the next call reaches the plugin"
     );
 }
 

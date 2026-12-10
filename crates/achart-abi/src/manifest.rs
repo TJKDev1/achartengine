@@ -12,7 +12,7 @@ use core::{fmt, mem};
 use crate::DecodeError;
 use crate::const_write::ConstWriter;
 use crate::message::{ABI_VERSION, read_abi_version};
-use crate::read::Reader;
+use crate::read::{Reader, malformed};
 
 /// The name of the custom section that holds the manifest.
 pub const SECTION: &str = "achart.manifest";
@@ -169,10 +169,6 @@ impl Manifest {
         reader.end()?;
         Ok(manifest)
     }
-}
-
-fn malformed(expected: &'static str, at: usize) -> DecodeError {
-    DecodeError::Malformed { expected, at }
 }
 
 fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {

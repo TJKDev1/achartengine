@@ -98,9 +98,10 @@ re-exports `achart-draw`, `achart-tools` and `achart-view` as `draw`, `tools` an
 **The host.** `PluginTool` runs a plugin as a `Tool` the editor calls as it calls a native one.
 Its kind is the plugin's id, which the app passes, so two plugins' drawings never share a kind.
 Each call sets the same fuel, as a `PluginNode`'s requests do, so a tool that loops stops at the
-same point every time. A plugin's error leaves the tool working; a failed call (a trap,
-running out of fuel or an answer that doesn't decode) may leave the plugin's memory half
-changed, so the tool fails every later call with it, and the app loads the plugin again.
+same point every time. A plugin's error leaves the tool working, and so does an answer that
+doesn't decode, such as one with an unknown token, since the plugin finished its call. A
+failed call (a trap or running out of fuel) may leave the plugin's memory half changed, so the
+tool fails every later call with it, and the app loads the plugin again.
 
 **Layering.** `achart-abi` may depend on `achart-draw`, `achart-view` and `achart-tools`,
 `achart-host` on `achart-draw` and `achart-tools`, and `achart-sdk` on all three. The view and

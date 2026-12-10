@@ -1,4 +1,4 @@
-use achart_host_wasmtime::testing::plugin_tool;
+use achart_host_wasmtime::testing::{plugin_node, plugin_tool};
 use achart_sdk::core::Timestamp;
 use achart_sdk::draw::{Color, Point};
 use achart_sdk::tools::{
@@ -66,9 +66,24 @@ fn plugin() -> impl Tool {
     plugin_tool(&wasm, FUEL).unwrap()
 }
 
+/// `drawn` as text, which writes each float in full and tells 0.0 from -0.0, as `==` doesn't.
+fn exact_text(drawn: &Drawn) -> String {
+    format!("{drawn:?}")
+}
+
 #[test]
 fn the_plugin_is_a_tool_named_by_its_id() {
     assert_eq!(plugin().kind(), "achart.trendline");
+}
+
+#[test]
+fn the_plugin_isnt_a_node() {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let error = plugin_node(&wasm, &[], FUEL).unwrap_err();
+    assert_eq!(
+        error.message,
+        "`achart.trendline` is a tool plugin; run it with `plugin_tool`"
+    );
 }
 
 #[test]
@@ -131,19 +146,14 @@ fn draw_draws_what_the_native_trendline_draws_to_the_bit() {
                 let native = Trendline.draw(&state, frame, look).unwrap();
                 let from_plugin = plugin.draw(&state, frame, look).unwrap();
                 assert_eq!(
-                    bits(&from_plugin),
-                    bits(&native),
+                    exact_text(&from_plugin),
+                    exact_text(&native),
                     "frame {index}, {line:?}, {look:?}"
                 );
                 assert!(!native.commands.is_empty(), "the line draws something");
             }
         }
     }
-}
-
-/// `drawn` as text, which writes each float in full and tells 0.0 from -0.0, as `==` doesn't.
-fn bits(drawn: &Drawn) -> String {
-    format!("{drawn:?}")
 }
 
 #[test]

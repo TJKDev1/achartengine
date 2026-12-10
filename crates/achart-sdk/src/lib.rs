@@ -354,7 +354,8 @@ macro_rules! sink_plugin {
 }
 
 /// Exports a tool plugin and writes its manifest. `tool` is an expression whose value is an
-/// [`achart_tools::Tool`], such as a unit struct.
+/// [`achart_tools::Tool`]. It is evaluated for every call, so make it a unit struct or a
+/// constant, which cost nothing to build.
 ///
 /// ```
 /// use achart_sdk::draw::Point;

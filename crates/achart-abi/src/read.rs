@@ -9,6 +9,11 @@ use crate::DecodeError;
 /// The MessagePack marker of `nil`.
 const NIL: u8 = 0xc0;
 
+/// The error for a value at byte `at` that isn't `expected`.
+pub(crate) fn malformed(expected: &'static str, at: usize) -> DecodeError {
+    DecodeError::Malformed { expected, at }
+}
+
 /// A message being read, from the front.
 pub(crate) struct Reader<'a> {
     bytes: &'a [u8],

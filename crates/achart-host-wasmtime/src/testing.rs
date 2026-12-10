@@ -224,7 +224,14 @@ pub fn plugin_node_in(
         .into_iter()
         .find(|role| manifest.roles.contains(role))
         .ok_or_else(|| NodeError {
-            message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
+            message: if manifest.roles.contains(&Role::Tool) {
+                format!(
+                    "`{}` is a tool plugin; run it with `plugin_tool`",
+                    manifest.id
+                )
+            } else {
+                format!("`{}` is neither a compute nor a sink plugin", manifest.id)
+            },
         })?;
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     // A test asks the bus about unmet needs when it wants to know.

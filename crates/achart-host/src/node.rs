@@ -91,6 +91,7 @@ impl<P: Plugin> PluginNode<P> {
         fuel: u64,
         link: NodeLink,
     ) -> Result<Self, NodeError> {
+        // A match, so a new role must be placed on one side or the other.
         match role {
             Role::Compute | Role::Sink => {}
             Role::Tool => {
@@ -376,7 +377,7 @@ fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
 ///
 /// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
 /// the plugin's gauge then still shows what the previous request left.
-pub(crate) fn exchange(
+fn exchange(
     plugin: &mut dyn Plugin,
     fuel: u64,
     request: &[u8],
@@ -395,7 +396,7 @@ pub(crate) fn exchange(
 }
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.
-fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec<u8>, PluginError> {
+pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec<u8>, PluginError> {
     let request = copy_in(plugin, request)?;
     let results = plugin.call("call", &[request.ptr.into(), request.len.into()])?;
     let [response] = results[..] else {
