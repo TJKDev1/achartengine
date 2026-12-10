@@ -1,7 +1,8 @@
 //! Workspace format of AChartEngine: what goes in a workspace's `workspace.json` (ADR 0010).
 //!
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
-//! (drawings included), the viewport and the panes. [`Workspace::to_json`] writes it, and
+//! (drawings included) and the window's [`ChartLayout`]: its charts, each with a viewport and
+//! panes. [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -13,11 +14,11 @@
 //!
 //! # Format
 //!
-//! Version 3 looks like this:
+//! Version 4 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 3,
+//!   "version": 4,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -71,24 +72,64 @@
 //!     ],
 //!     "redo": []
 //!   },
-//!   "viewport": {
-//!     "start": 0,
-//!     "end": 86400000000000,
-//!     "y": "auto"
-//!   },
-//!   "panes": [
-//!     {
-//!       "id": 0,
-//!       "height": 1.0,
-//!       "axes": [
-//!         {
-//!           "id": 0,
-//!           "side": "right",
-//!           "y": "auto"
+//!   "layout": {
+//!     "split": 1,
+//!     "direction": "left-to-right",
+//!     "children": [
+//!       {
+//!         "share": 2.0,
+//!         "node": {
+//!           "chart": 0,
+//!           "viewport": {
+//!             "start": 0,
+//!             "end": 86400000000000,
+//!             "y": "auto"
+//!           },
+//!           "panes": [
+//!             {
+//!               "id": 0,
+//!               "height": 1.0,
+//!               "axes": [
+//!                 {
+//!                   "id": 1,
+//!                   "side": "right",
+//!                   "y": "auto"
+//!                 }
+//!               ]
+//!             }
+//!           ],
+//!           "link": 1,
+//!           "symbol": "BTC-USD"
 //!         }
-//!       ]
-//!     }
-//!   ],
+//!       },
+//!       {
+//!         "share": 1.0,
+//!         "node": {
+//!           "chart": 2,
+//!           "viewport": {
+//!             "start": 0,
+//!             "end": 604800000000000,
+//!             "y": "auto"
+//!           },
+//!           "panes": [
+//!             {
+//!               "id": 0,
+//!               "height": 1.0,
+//!               "axes": [
+//!                 {
+//!                   "id": 1,
+//!                   "side": "right",
+//!                   "y": "auto"
+//!                 }
+//!               ]
+//!             }
+//!           ],
+//!           "link": 1,
+//!           "symbol": "BTC-USD"
+//!         }
+//!       }
+//!     ]
+//!   },
 //!   "drawings": [
 //!     {
 //!       "tool": "trendline",
@@ -105,7 +146,14 @@
 //!   encoding are kept byte for byte as `settings_msgpack`, in hex.
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
-//! - `viewport` and `panes` are `null` in a workspace without a chart, such as a headless run.
+//! - `layout` is the window's [`ChartLayout`] (ADR 0051): a chart, with `chart` its id, or a
+//!   split, with `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
+//!   `children`, each a `share` and a `node`. A chart has its viewport and panes, its `link`
+//!   group and its `symbol`, either `null` when it has none. `layout` is `null` in a workspace
+//!   without a chart, such as a headless run. Version 3 has a top-level `viewport` and `panes`
+//!   for its one chart in place of `layout`, and differs from version 4 in nothing else. A
+//!   version 1 to 3 file opens as a layout of that chart with id 0, the default panes if `panes`
+//!   is `null` and no link group or symbol, or with no layout if `viewport` is `null`.
 //! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
 //!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
 //!   connections are all forward edges.
@@ -134,7 +182,7 @@ use alloc::string::String;
 use core::fmt;
 
 use achart_core::SavedGraph;
-use achart_view::{LayoutError, PaneLayout, Viewport, ViewportError};
+use achart_view::{ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
 
@@ -143,17 +191,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 3;
+pub const FORMAT_VERSION: u64 = 4;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     /// The graph, as [`Graph::save`](achart_core::Graph::save) gives it, with its drawings.
     pub graph: SavedGraph,
-    /// Which keys the chart shows. `None` without a chart.
-    pub viewport: Option<Viewport>,
-    /// The chart's panes and their y-axes. `None` without a chart.
-    pub panes: Option<PaneLayout>,
+    /// The window's charts, with their viewports, panes and link groups. `None` without a
+    /// chart.
+    pub layout: Option<ChartLayout>,
 }
 
 /// Why [`Workspace::from_json`] couldn't read a workspace.
@@ -173,10 +220,12 @@ pub enum ReadError {
         /// What should be there.
         expected: &'static str,
     },
-    /// The viewport's range is empty.
+    /// A viewport's range is empty.
     Viewport(ViewportError),
-    /// The panes break a rule of [`PaneLayout::new`].
+    /// A chart's panes break a rule of [`PaneLayout::new`](achart_view::PaneLayout::new).
     Panes(LayoutError),
+    /// The layout breaks a rule of [`ChartLayout::new`].
+    Layout(ChartLayoutError),
 }
 
 impl fmt::Display for ReadError {
@@ -191,6 +240,7 @@ impl fmt::Display for ReadError {
             Self::Field { path, expected } => write!(f, "{path} must be {expected}"),
             Self::Viewport(error) => write!(f, "viewport: {error}"),
             Self::Panes(error) => write!(f, "panes: {error}"),
+            Self::Layout(error) => write!(f, "layout: {error}"),
         }
     }
 }

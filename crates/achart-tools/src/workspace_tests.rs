@@ -52,8 +52,7 @@ fn trendline(state: TrendlineState) -> Drawing {
 fn through_json(graph: &Graph) -> Graph {
     let workspace = Workspace {
         graph: graph.save(),
-        viewport: None,
-        panes: None,
+        layout: None,
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     let mut no_nodes = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {

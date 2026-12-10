@@ -3,6 +3,7 @@ pub enum achart_workspace::ReadError
 pub achart_workspace::ReadError::Field
 pub achart_workspace::ReadError::Field::expected: &'static str
 pub achart_workspace::ReadError::Field::path: alloc::string::String
+pub achart_workspace::ReadError::Layout(achart_view::layout::ChartLayoutError)
 pub achart_workspace::ReadError::Panes(achart_view::panes::LayoutError)
 pub achart_workspace::ReadError::Syntax(achart_workspace::SyntaxError)
 pub achart_workspace::ReadError::UnknownVersion
@@ -53,8 +54,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SyntaxError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SyntaxError
 pub struct achart_workspace::Workspace
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
-pub achart_workspace::Workspace::panes: core::option::Option<achart_view::panes::PaneLayout>
-pub achart_workspace::Workspace::viewport: core::option::Option<achart_view::viewport::Viewport>
+pub achart_workspace::Workspace::layout: core::option::Option<achart_view::layout::ChartLayout>
 impl achart_workspace::Workspace
 pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<Self, achart_workspace::ReadError>
 pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String

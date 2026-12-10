@@ -57,4 +57,5 @@
   - [0048: Tool plugins speak three new messages, and keep ABI version 9](adr/0048-tool-plugins.md)
   - [0049: Resting orders, stops and cancels](adr/0049-resting-orders-stops-and-cancels.md)
   - [0050: Rows a source brings in late carry history](adr/0050-rows-a-source-brings-in-late.md)
+  - [0051: Several charts in a window, linked by group](adr/0051-chart-layouts-and-link-groups.md)
   - [Template](adr/0000-template.md)

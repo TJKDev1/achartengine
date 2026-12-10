@@ -10,7 +10,10 @@ use achart_abi::{Setting, Settings};
 use achart_core::{
     Connection, Drawing, DrawingId, Edge, NodeId, SavedEdit, SavedHistory, SavedNode,
 };
-use achart_view::{AxisSide, Pane, PaneLayout, Span, Viewport, YAxis, YRange};
+use achart_view::{
+    AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split, Viewport,
+    YAxis, YRange,
+};
 
 use crate::json::Json;
 use crate::{FORMAT_VERSION, Workspace};
@@ -27,10 +30,12 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
         ),
         ("history", history(&graph.history)),
         (
-            "viewport",
-            workspace.viewport.as_ref().map_or(Json::Null, viewport),
+            "layout",
+            workspace
+                .layout
+                .as_ref()
+                .map_or(Json::Null, |layout| layout_node(layout.root())),
         ),
-        ("panes", workspace.panes.as_ref().map_or(Json::Null, panes)),
         (
             "drawings",
             Json::Array(graph.drawings.iter().map(drawing).collect()),
@@ -157,6 +162,55 @@ fn text(value: &str) -> Json {
 
 fn port(node: NodeId, port: usize) -> Json {
     object([("node", number(node.index())), ("port", number(port))])
+}
+
+/// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`.
+fn layout_node(node: &LayoutNode) -> Json {
+    match node {
+        LayoutNode::Chart { id, chart: state } => chart(*id, state),
+        LayoutNode::Split(one) => split(one),
+    }
+}
+
+fn chart(id: ChartId, chart: &Chart) -> Json {
+    object([
+        ("chart", number(id.0)),
+        ("viewport", viewport(&chart.viewport)),
+        ("panes", panes(&chart.panes)),
+        (
+            "link",
+            chart.link.map_or(Json::Null, |group| number(group.0)),
+        ),
+        (
+            "symbol",
+            chart
+                .symbol
+                .as_ref()
+                .map_or(Json::Null, |symbol| text(symbol)),
+        ),
+    ])
+}
+
+fn split(split: &Split) -> Json {
+    let direction = match split.direction {
+        Direction::LeftToRight => "left-to-right",
+        Direction::TopToBottom => "top-to-bottom",
+    };
+    let children = split
+        .children
+        .iter()
+        .map(|child| {
+            object([
+                ("share", float(child.share)),
+                ("node", layout_node(&child.node)),
+            ])
+        })
+        .collect();
+    object([
+        ("split", number(split.id.0)),
+        ("direction", text(direction)),
+        ("children", Json::Array(children)),
+    ])
 }
 
 fn viewport(viewport: &Viewport) -> Json {
