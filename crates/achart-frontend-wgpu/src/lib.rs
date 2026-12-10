@@ -22,7 +22,7 @@ mod renderer;
 mod text;
 
 pub use input::InputTranslator;
-pub use renderer::WindowRenderer;
+pub use renderer::{Gpu, WindowRenderer};
 
 use core::fmt;
 

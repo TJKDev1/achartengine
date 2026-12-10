@@ -43,6 +43,20 @@ fn fragment(corner: Corner) -> @location(0) vec4<f32> {
 }
 ";
 
+/// The GPU the renderers draw with: wgpu's instance, the adapter it picked and the device it
+/// opened. Cloning it is cheap, and every clone names the same device.
+///
+/// One device serves every window of an app: [`WindowRenderer::with_gpu`] draws a further
+/// window with the GPU of the first, so the windows share the device and its memory, and the
+/// GPU opens once.
+#[derive(Clone, Debug)]
+pub struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
 /// Draws draw lists into one window.
 ///
 /// Colours in a draw list are sRGB bytes, so the renderer draws into a surface format that
@@ -50,13 +64,13 @@ fn fragment(corner: Corner) -> @location(0) vec4<f32> {
 #[derive(Debug)]
 pub struct WindowRenderer {
     surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    gpu: Gpu,
     config: wgpu::SurfaceConfiguration,
     /// The format the pipeline writes: the surface's format without sRGB encoding.
     view_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    /// Lays out text, and holds the glyph atlas the GPU's copy is made from.
+    /// Lays out text, and holds the glyph atlas the GPU's copy is made from. Each window has
+    /// its own, since each lays out its own frames.
     text: Text,
     /// The GPU's copy of the glyph atlas, made again when the atlas grows.
     atlas_texture: wgpu::Texture,
@@ -82,6 +96,39 @@ impl WindowRenderer {
         pollster::block_on(Self::new_async(window, width, height))
     }
 
+    /// Prepares to draw into `window`, of `width` by `height` pixels, with the GPU another
+    /// renderer opened, which [`gpu`](Self::gpu) gives. The window must be on the same display
+    /// as that renderer's.
+    ///
+    /// # Errors
+    ///
+    /// If wgpu can't make a surface for the window, the GPU's adapter can't draw to it, or the
+    /// built-in font doesn't load.
+    pub fn with_gpu<W>(
+        gpu: &Gpu,
+        window: Arc<W>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RendererError>
+    where
+        W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
+    {
+        let surface = gpu
+            .instance
+            .create_surface(window)
+            .map_err(RendererError::CreateSurface)?;
+        if !gpu.adapter.is_surface_supported(&surface) {
+            return Err(RendererError::UnsupportedSurface);
+        }
+        Self::on_surface(gpu.clone(), surface, width, height)
+    }
+
+    /// The GPU this renderer draws with, for [`with_gpu`](Self::with_gpu).
+    #[must_use]
+    pub fn gpu(&self) -> Gpu {
+        self.gpu.clone()
+    }
+
     async fn new_async<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
@@ -103,20 +150,37 @@ impl WindowRenderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .map_err(RendererError::NoDevice)?;
-        let mut config = surface
-            .get_default_config(&adapter, width, height)
-            .ok_or(RendererError::UnsupportedSurface)?;
-        let view_format = plain_format(&mut config, &surface.get_capabilities(&adapter).formats);
-        let max_atlas_size = largest_size(device.limits().max_texture_dimension_2d);
-        let text = Text::new(max_atlas_size).ok_or(RendererError::FontUnreadable)?;
-        let atlas_texture = create_atlas(&device, text.atlas().size());
-        let bind_group_layout = create_bind_group_layout(&device);
-        let bind_group = create_bind_group(&device, &bind_group_layout, &atlas_texture);
-        let pipeline = create_pipeline(&device, &bind_group_layout, view_format);
-        let renderer = Self {
-            surface,
+        let gpu = Gpu {
+            instance,
+            adapter,
             device,
             queue,
+        };
+        Self::on_surface(gpu, surface, width, height)
+    }
+
+    /// Sets up the pipeline and the glyph atlas to draw into `surface` with `gpu`.
+    fn on_surface(
+        gpu: Gpu,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RendererError> {
+        let device = &gpu.device;
+        let mut config = surface
+            .get_default_config(&gpu.adapter, width, height)
+            .ok_or(RendererError::UnsupportedSurface)?;
+        let formats = surface.get_capabilities(&gpu.adapter).formats;
+        let view_format = plain_format(&mut config, &formats);
+        let max_atlas_size = largest_size(device.limits().max_texture_dimension_2d);
+        let text = Text::new(max_atlas_size).ok_or(RendererError::FontUnreadable)?;
+        let atlas_texture = create_atlas(device, text.atlas().size());
+        let bind_group_layout = create_bind_group_layout(device);
+        let bind_group = create_bind_group(device, &bind_group_layout, &atlas_texture);
+        let pipeline = create_pipeline(device, &bind_group_layout, view_format);
+        let renderer = Self {
+            surface,
+            gpu,
             config,
             view_format,
             pipeline,
@@ -161,7 +225,7 @@ impl WindowRenderer {
         });
         let background = theme.color(ColorToken::Background);
         self.submit(&view, background, &mesh::to_bytes(&vertices), count);
-        self.queue.present(frame);
+        self.gpu.queue.present(frame);
         if suboptimal {
             self.configure();
         }
@@ -185,9 +249,12 @@ impl WindowRenderer {
         if size == self.atlas_texture.width() {
             return;
         }
-        self.atlas_texture = create_atlas(&self.device, size);
-        self.bind_group =
-            create_bind_group(&self.device, &self.bind_group_layout, &self.atlas_texture);
+        self.atlas_texture = create_atlas(&self.gpu.device, size);
+        self.bind_group = create_bind_group(
+            &self.gpu.device,
+            &self.bind_group_layout,
+            &self.atlas_texture,
+        );
     }
 
     /// Copies the rows of the atlas that changed since the last frame to the GPU.
@@ -203,7 +270,7 @@ impl WindowRenderer {
         let Some(coverage) = atlas.coverage().get(bytes) else {
             return;
         };
-        self.queue.write_texture(
+        self.gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas_texture,
                 mip_level: 0,
@@ -233,7 +300,7 @@ impl WindowRenderer {
         let bytes = vertices
             .checked_mul(mesh::VERTEX_SIZE)
             .and_then(|bytes| u64::try_from(bytes).ok());
-        let fits = bytes.is_some_and(|bytes| bytes <= self.device.limits().max_buffer_size);
+        let fits = bytes.is_some_and(|bytes| bytes <= self.gpu.device.limits().max_buffer_size);
         match u32::try_from(vertices) {
             Ok(count) if fits => Ok(count),
             Ok(_) | Err(_) => Err(RendererError::DrawListTooLarge),
@@ -268,10 +335,12 @@ impl WindowRenderer {
     /// from `bytes`, and sends it to the GPU.
     fn submit(&self, view: &wgpu::TextureView, background: Color, bytes: &[u8], count: u32) {
         let mut encoder = self
+            .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let buffer = (count > 0).then(|| {
-            self.device
+            self.gpu
+                .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some(LABEL),
                     contents: bytes,
@@ -300,7 +369,7 @@ impl WindowRenderer {
                 pass.draw(0..count, 0..1);
             }
         }
-        self.queue.submit([encoder.finish()]);
+        self.gpu.queue.submit([encoder.finish()]);
     }
 
     /// A surface with no area can't be configured, so a minimised window waits until it has one.
@@ -311,7 +380,7 @@ impl WindowRenderer {
     /// Applies the configuration to the surface, unless the window has no area.
     fn configure(&self) {
         if self.has_area() {
-            self.surface.configure(&self.device, &self.config);
+            self.surface.configure(&self.gpu.device, &self.config);
         }
     }
 }
