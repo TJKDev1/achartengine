@@ -61,7 +61,7 @@ pub trait App {
 }
 
 /// What an app with several windows on one host does: which windows are open, what each does
-/// with its input and draws, and what it does when the bus delivers (ADR 0056).
+/// with its input and draws, and what it does when the bus delivers (ADR 0058).
 ///
 /// [`Windows`](crate::Windows) keeps the windows' charts, so an app built on it passes most of
 /// these on to it.
@@ -73,9 +73,9 @@ pub trait MultiWindowApp {
     /// Whatever stops the app; [`run_windows`] returns it.
     fn before_step(&mut self, host: &mut Host, now: Timestamp) -> Result<(), DesktopError>;
 
-    /// The windows that should be open, each with its title. After each event the loop opens
-    /// the ones it hasn't and closes the ones no longer listed, and once the list is empty it
-    /// stops.
+    /// The windows that should be open, each with its title. After each window event and each
+    /// step the loop opens the ones it hasn't and closes the ones no longer listed, and once
+    /// the list is empty it stops.
     fn windows(&self) -> Vec<(WindowKey, String)>;
 
     /// Acts on `input` in the window `window`, of `size`, and says whether the windows should
@@ -363,6 +363,8 @@ impl<A: MultiWindowApp> Runner<A> {
             self.delivered()?;
             self.redraw_all();
             self.next_step = Some(now + self.options.step_every);
+            // The app may open or close windows as it steps, with no window event to follow.
+            self.sync_windows(event_loop)?;
         }
         if let Some(next) = self.next_step {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
