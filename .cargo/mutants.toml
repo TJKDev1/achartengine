@@ -43,9 +43,13 @@ exclude_re = [
   # wall clock. The demo is the check for it. `step_time`, which decides a step's time, is
   # tested in `achart-desktop/src/tests.rs`.
   'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|replace run ->)',
+  # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
+  # `notches >= 0.0` pick the same factor for every scroll that reaches them.
+  'achart-desktop/src/chart\.rs:.* replace > with >= in ChartView::wheel',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
 # without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
 # The `candles` example is the check for the rest.
-exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs"]
+# The demo is a binary with no tests: running it is the check for it.
+exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs", "demo/**"]

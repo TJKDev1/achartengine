@@ -412,6 +412,30 @@ fn the_crosshair_hides_over_the_margins() {
 }
 
 #[test]
+fn the_crosshair_shows_on_the_edges_of_the_plot() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    // The plot runs from the top margin to the bottom one, both edges included.
+    for y in [24.0, 124.0] {
+        assert!(
+            (f64::from(y) - MARGIN).abs() < f64::EPSILON
+                || (f64::from(y) - (f64::from(SIZE.height) - MARGIN)).abs() < f64::EPSILON,
+            "y {y} is on an edge of the plot"
+        );
+        chart
+            .input(&graph, &pointer(PointerAction::Moved, 70.0, y), SIZE)
+            .unwrap();
+        let commands = chart.draw(&graph, SIZE).unwrap();
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, Command::Segments { .. })),
+            "a crosshair at y {y}"
+        );
+    }
+}
+
+#[test]
 fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
     let (graph, rows) = graph(10, true);
     let mut chart = ChartView::new(vec![plot(rows, "close")]);
