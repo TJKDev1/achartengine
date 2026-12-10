@@ -30,6 +30,7 @@ cargo install --locked mdbook@0.5.4 lychee@0.24.2   # the docs site, at the vers
 | Public API snapshots | `bash scripts/public-api.sh` (commit the changed `public-api.txt`) |
 | Padding words ([STYLE](STYLE.md)) | `bash scripts/check-prose.sh` |
 | Docs site and its links | `bash scripts/check-book.sh` (builds into `target/book`) |
+| WASM size budget | `bash scripts/check-wasm-size.sh` |
 | Spelling, TOML, workflows | `typos`, `taplo fmt --check`, `zizmor .github/workflows`, `actionlint` |
 
 ## Code rules

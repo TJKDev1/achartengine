@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Checks that the SMA plugin's release build stays under a size budget, gzipped. The plugin
+# carries the core, the ABI and the SDK, so this catches code size creeping into them while
+# it's still easy to take out. A web build of the engine depends on the core staying small.
+#
+# When a change grows the plugin for a good reason, raise the budget in the same commit and say
+# why in the message.
+#
+# Usage: scripts/check-wasm-size.sh   (needs cargo and gzip)
+set -euo pipefail
+
+budget=82000
+wasm=target/wasm32-unknown-unknown/release/achart_plugin_sma.wasm
+
+cargo build -p achart-plugin-sma --release --target wasm32-unknown-unknown --locked
+size=$(gzip -9c "$wasm" | wc -c | tr -d ' ')
+
+echo "achart-plugin-sma: $size bytes gzipped (budget $budget)"
+if [ "$size" -gt "$budget" ]; then
+    echo "error: over the size budget by $((size - budget)) bytes" >&2
+    exit 1
+fi
