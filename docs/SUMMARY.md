@@ -61,4 +61,5 @@
   - [0052: Commands, keybindings, menu entries and the shared topics](adr/0052-commands-and-shared-topics.md)
   - [0053: What the desktop host may depend on](adr/0053-desktop-host-layering.md)
   - [0054: Source plugins load older rows and cache them in their store](adr/0054-source-plugins-cache-older-rows.md)
+  - [0055: Several windows on one host](adr/0055-several-windows-on-one-host.md)
   - [Template](adr/0000-template.md)

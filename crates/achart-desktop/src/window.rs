@@ -1,5 +1,6 @@
-//! The window and winit's event loop, which tick the host and draw the app.
+//! The windows and winit's event loop, which tick the host and draw the app.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -7,7 +8,7 @@ use achart_core::Timestamp;
 use achart_draw::Command;
 use achart_draw::input::Input;
 use achart_draw::theme::Theme;
-use achart_frontend_wgpu::{InputTranslator, WindowRenderer};
+use achart_frontend_wgpu::{Gpu, InputTranslator, WindowRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{StartCause, WindowEvent};
@@ -16,6 +17,7 @@ use winit::window::{Window, WindowId};
 
 use crate::DesktopError;
 use crate::host::Host;
+use crate::windows::WindowKey;
 
 /// What an app on the desktop host does in its window: which sources to wake before each step,
 /// what to do with input, and what to draw.
@@ -58,10 +60,81 @@ pub trait App {
     }
 }
 
-/// How [`run`] sets up the window and how often it steps the graph.
+/// What an app with several windows on one host does: which windows are open, what each does
+/// with its input and draws, and what it does when the bus delivers (ADR 0055).
+///
+/// [`Windows`](crate::Windows) keeps the windows' charts, so an app built on it passes most of
+/// these on to it.
+pub trait MultiWindowApp {
+    /// Runs before each step at `now`, as [`App::before_step`] does.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn before_step(&mut self, host: &mut Host, now: Timestamp) -> Result<(), DesktopError>;
+
+    /// The windows that should be open, each with its title. After each event the loop opens
+    /// the ones it hasn't and closes the ones no longer listed, and once the list is empty it
+    /// stops.
+    fn windows(&self) -> Vec<(WindowKey, String)>;
+
+    /// Acts on `input` in the window `window`, of `size`, and says whether the windows should
+    /// draw again.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn input(
+        &mut self,
+        host: &mut Host,
+        window: WindowKey,
+        input: &Input,
+        size: PhysicalSize<u32>,
+    ) -> Result<bool, DesktopError>;
+
+    /// Runs after the bus delivered, at the end of each step and after each input, so what one
+    /// window published reaches the others before they draw. Says whether the windows should
+    /// draw again.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError>;
+
+    /// The draw list for the window `window`, of `size`.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn draw(
+        &mut self,
+        host: &Host,
+        window: WindowKey,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError>;
+
+    /// The user asked to close the window `window`. It closes once [`windows`](Self::windows)
+    /// no longer lists it.
+    fn close_requested(&mut self, window: WindowKey);
+
+    /// The window `window` got the keyboard, or lost it.
+    fn focused(&mut self, window: WindowKey, focused: bool);
+
+    /// Called when a step fails, as [`App::step_failed`] is.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
+        Err(error)
+    }
+}
+
+/// How [`run`] and [`run_windows`] set up the windows and how often they step the graph.
 #[derive(Clone, Debug)]
 pub struct WindowOptions {
-    /// The window's title.
+    /// The title of the window [`run`] opens. [`run_windows`] takes each window's title from
+    /// the app.
     pub title: String,
     /// How long from one step to the next.
     pub step_every: Duration,
@@ -82,11 +155,35 @@ pub struct WindowOptions {
 /// [`DesktopError::Renderer`] if the window can't be opened or drawn, and the first error the
 /// app returns.
 pub fn run(host: Host, app: impl App, options: WindowOptions) -> Result<(), DesktopError> {
+    let app = OneWindow {
+        title: options.title.clone(),
+        app,
+        open: true,
+    };
+    run_windows(host, app, options)
+}
+
+/// Runs `app` on `host` in the windows it lists, until it lists none.
+///
+/// It steps as [`run`] does. Each window's input goes through its own [`InputTranslator`] to
+/// the app, with the window's key, and after it the bus delivers, so a crosshair one window
+/// published reaches the others at once. Every window draws with one GPU device.
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_windows(
+    host: Host,
+    app: impl MultiWindowApp,
+    options: WindowOptions,
+) -> Result<(), DesktopError> {
     let mut runner = Runner {
         host,
         app,
         options,
-        shown: None,
+        shown: BTreeMap::new(),
+        gpu: None,
+        started: false,
         next_step: None,
         last_step: None,
         failure: None,
@@ -106,34 +203,150 @@ pub fn step_time(wall: i64, last: Option<Timestamp>) -> Timestamp {
     }
 }
 
-/// The window and what draws into it.
+/// The windows to open and those to close, so that the ones `shown` become the ones `wanted`.
+pub(crate) fn windows_to_change(
+    shown: &[WindowKey],
+    wanted: &[WindowKey],
+) -> (Vec<WindowKey>, Vec<WindowKey>) {
+    let open = wanted
+        .iter()
+        .filter(|key| !shown.contains(key))
+        .copied()
+        .collect();
+    let close = shown
+        .iter()
+        .filter(|key| !wanted.contains(key))
+        .copied()
+        .collect();
+    (open, close)
+}
+
+/// An [`App`] of one window, for [`run`].
+struct OneWindow<A> {
+    title: String,
+    app: A,
+    /// Whether the window is open, until the user closes it.
+    open: bool,
+}
+
+/// The key of the one window of [`OneWindow`].
+const ONLY: WindowKey = WindowKey(0);
+
+impl<A: App> MultiWindowApp for OneWindow<A> {
+    fn before_step(&mut self, host: &mut Host, now: Timestamp) -> Result<(), DesktopError> {
+        self.app.before_step(host, now)
+    }
+
+    fn windows(&self) -> Vec<(WindowKey, String)> {
+        if self.open {
+            vec![(ONLY, self.title.clone())]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn input(
+        &mut self,
+        host: &mut Host,
+        _: WindowKey,
+        input: &Input,
+        size: PhysicalSize<u32>,
+    ) -> Result<bool, DesktopError> {
+        self.app.input(host, input, size)
+    }
+
+    fn delivered(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    fn draw(
+        &mut self,
+        host: &Host,
+        _: WindowKey,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError> {
+        self.app.draw(host, size)
+    }
+
+    fn close_requested(&mut self, _: WindowKey) {
+        self.open = false;
+    }
+
+    fn focused(&mut self, _: WindowKey, _: bool) {}
+
+    fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
+        self.app.step_failed(error)
+    }
+}
+
+/// A window and what draws into it.
 struct Shown {
     window: Arc<Window>,
     renderer: WindowRenderer,
     input: InputTranslator,
 }
 
-/// winit's handler: the host, the app, and the window once it's open.
+/// winit's handler: the host, the app, and the windows that are open.
 struct Runner<A> {
     host: Host,
     app: A,
     options: WindowOptions,
-    shown: Option<Shown>,
+    shown: BTreeMap<WindowKey, Shown>,
+    /// The GPU the first window opened, which every later window draws with.
+    gpu: Option<Gpu>,
+    /// Whether the loop may open windows, which it can once winit has resumed it.
+    started: bool,
     /// When the next step is due, once the loop has started.
     next_step: Option<Instant>,
     /// The time of the latest step.
     last_step: Option<Timestamp>,
     /// What stopped the app. winit's handlers can't return errors, so the first is kept here,
-    /// the loop exits, and `run` returns it.
+    /// the loop exits, and `run_windows` returns it.
     failure: Option<DesktopError>,
 }
 
-impl<A: App> Runner<A> {
-    fn open_window(&self, event_loop: &ActiveEventLoop) -> Result<Shown, DesktopError> {
-        let attributes = Window::default_attributes().with_title(self.options.title.clone());
+impl<A: MultiWindowApp> Runner<A> {
+    /// Opens and closes windows to match the app's list, and stops the loop once it's empty.
+    fn sync_windows(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
+        if !self.started {
+            return Ok(());
+        }
+        let wanted = self.app.windows();
+        let wanted_keys: Vec<WindowKey> = wanted.iter().map(|&(key, _)| key).collect();
+        let shown_keys: Vec<WindowKey> = self.shown.keys().copied().collect();
+        let (open, close) = windows_to_change(&shown_keys, &wanted_keys);
+        for key in close {
+            self.shown.remove(&key);
+        }
+        for (key, title) in wanted {
+            if open.contains(&key) {
+                let shown = self.open_window(event_loop, title)?;
+                self.shown.insert(key, shown);
+            }
+        }
+        if self.shown.is_empty() {
+            event_loop.exit();
+        }
+        Ok(())
+    }
+
+    fn open_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        title: String,
+    ) -> Result<Shown, DesktopError> {
+        let attributes = Window::default_attributes().with_title(title);
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
-        let renderer = WindowRenderer::new(Arc::clone(&window), size.width, size.height)?;
+        let renderer = match &self.gpu {
+            Some(gpu) => {
+                WindowRenderer::with_gpu(gpu, Arc::clone(&window), size.width, size.height)?
+            }
+            None => WindowRenderer::new(Arc::clone(&window), size.width, size.height)?,
+        };
+        if self.gpu.is_none() {
+            self.gpu = Some(renderer.gpu());
+        }
         Ok(Shown {
             window,
             renderer,
@@ -147,9 +360,8 @@ impl<A: App> Runner<A> {
         let due = self.next_step.is_none_or(|next| next <= now);
         if due {
             self.step()?;
-            if let Some(shown) = &self.shown {
-                shown.window.request_redraw();
-            }
+            self.delivered()?;
+            self.redraw_all();
             self.next_step = Some(now + self.options.step_every);
         }
         if let Some(next) = self.next_step {
@@ -168,25 +380,76 @@ impl<A: App> Runner<A> {
         }
     }
 
-    fn input(&mut self, input: &Input) -> Result<(), DesktopError> {
-        let Some(shown) = &self.shown else {
-            return Ok(());
-        };
-        if self
-            .app
-            .input(&mut self.host, input, shown.window.inner_size())?
-        {
-            shown.window.request_redraw();
+    /// Lets the app read what the bus delivered, and draws again if that changed a window.
+    fn delivered(&mut self) -> Result<(), DesktopError> {
+        if self.app.delivered(&mut self.host)? {
+            self.redraw_all();
         }
         Ok(())
     }
 
-    fn redraw(&mut self) -> Result<(), DesktopError> {
-        let Some(shown) = &mut self.shown else {
+    fn input(&mut self, key: WindowKey, input: &Input) -> Result<(), DesktopError> {
+        let Some(shown) = self.shown.get(&key) else {
             return Ok(());
         };
-        let commands = self.app.draw(&self.host, shown.window.inner_size())?;
+        let size = shown.window.inner_size();
+        if self.app.input(&mut self.host, key, input, size)? {
+            self.redraw_all();
+        }
+        // What the input published, such as a crosshair, reaches the other windows now
+        // instead of after the next step.
+        self.host.bus().deliver();
+        self.delivered()
+    }
+
+    /// Asks every window to draw again. A linked crosshair can change any of them, and an app
+    /// has a few windows, so the loop doesn't track which.
+    fn redraw_all(&self) {
+        for shown in self.shown.values() {
+            shown.window.request_redraw();
+        }
+    }
+
+    fn redraw(&mut self, key: WindowKey) -> Result<(), DesktopError> {
+        let Some(shown) = self.shown.get_mut(&key) else {
+            return Ok(());
+        };
+        let commands = self.app.draw(&self.host, key, shown.window.inner_size())?;
         shown.renderer.draw(&self.options.theme, &commands)?;
+        Ok(())
+    }
+
+    fn key_of(&self, id: WindowId) -> Option<WindowKey> {
+        self.shown
+            .iter()
+            .find(|(_, shown)| shown.window.id() == id)
+            .map(|(&key, _)| key)
+    }
+
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "the host acts on a few of winit's window events; input goes through the translator"
+    )]
+    fn on_window_event(&mut self, key: WindowKey, event: &WindowEvent) -> Result<(), DesktopError> {
+        let input = self
+            .shown
+            .get_mut(&key)
+            .and_then(|shown| shown.input.translate(event));
+        if let Some(input) = input {
+            self.input(key, &input)?;
+        }
+        match *event {
+            WindowEvent::CloseRequested => self.app.close_requested(key),
+            WindowEvent::Focused(focused) => self.app.focused(key, focused),
+            WindowEvent::Resized(size) => {
+                if let Some(shown) = self.shown.get_mut(&key) {
+                    shown.renderer.resize(size.width, size.height);
+                    shown.window.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => self.redraw(key)?,
+            _ => {}
+        }
         Ok(())
     }
 
@@ -198,7 +461,7 @@ impl<A: App> Runner<A> {
     }
 }
 
-impl<A: App> ApplicationHandler for Runner<A> {
+impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
         // and doesn't step it.
@@ -212,43 +475,24 @@ impl<A: App> ApplicationHandler for Runner<A> {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.shown.is_some() {
-            return;
-        }
-        match self.open_window(event_loop) {
-            Ok(shown) => self.shown = Some(shown),
-            Err(failure) => self.fail(event_loop, failure),
+        self.started = true;
+        if let Err(failure) = self.sync_windows(event_loop) {
+            self.fail(event_loop, failure);
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "the host acts on three of winit's window events; input goes through the translator"
-    )]
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let input = self
-            .shown
-            .as_mut()
-            .and_then(|shown| shown.input.translate(&event));
-        if let Some(input) = input
-            && let Err(failure) = self.input(&input)
-        {
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(key) = self.key_of(window_id) else {
+            return;
+        };
+        let handled = self.on_window_event(key, &event);
+        if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
-        }
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                if let Some(shown) = &mut self.shown {
-                    shown.renderer.resize(size.width, size.height);
-                    shown.window.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                if let Err(failure) = self.redraw() {
-                    self.fail(event_loop, failure);
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -273,3 +517,6 @@ fn wall_clock_nanos() -> i64 {
 fn monotonic_now() -> Instant {
     Instant::now()
 }
+
+#[cfg(test)]
+mod tests;

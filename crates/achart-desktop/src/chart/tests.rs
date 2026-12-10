@@ -66,7 +66,7 @@ impl Node for Rows {
 }
 
 /// A graph with a [`Rows`] source of `count` rows, stepped once if `stepped`.
-fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
+pub(crate) fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     let mut graph = Graph::new();
     let description = NodeDescription {
         kind: "rows".into(),
@@ -79,7 +79,7 @@ fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     (graph, rows)
 }
 
-fn plot(node: NodeId, column: &str) -> Plot {
+pub(crate) fn plot(node: NodeId, column: &str) -> Plot {
     Plot {
         port: node.output(0),
         column: column.into(),
@@ -87,7 +87,7 @@ fn plot(node: NodeId, column: &str) -> Plot {
     }
 }
 
-fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
+pub(crate) fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     Input::Pointer(PointerEvent {
         action,
         point: Point::new(x, y),
@@ -95,7 +95,7 @@ fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     })
 }
 
-fn wheel(y: f32, at: f32) -> Input {
+pub(crate) fn wheel(y: f32, at: f32) -> Input {
     wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
 }
 
@@ -107,7 +107,7 @@ fn wheel_by(delta: WheelDelta, at: f32) -> Input {
     })
 }
 
-fn key(key: Key, state: KeyState) -> Input {
+pub(crate) fn key(key: Key, state: KeyState) -> Input {
     Input::Key(KeyEvent {
         key,
         state,
@@ -116,7 +116,7 @@ fn key(key: Key, state: KeyState) -> Input {
 }
 
 /// The range a viewport shows, in nanoseconds.
-fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
+pub(crate) fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
     viewport.map(|viewport| (viewport.start().0, viewport.end().0))
 }
 

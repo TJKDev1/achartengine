@@ -13,17 +13,27 @@
 //! such an app can show: lines of datasets in the graph, which the user pans, zooms and reads
 //! with a crosshair.
 //!
+//! [`run_windows`] runs a [`MultiWindowApp`] in several windows on the one host, all drawn with
+//! one GPU device. [`Windows`] keeps such an app's windows: the charts each lays out, which
+//! chart has the keyboard, charts moving between windows, and linked charts following each
+//! other's crosshair and symbol across windows through the bus.
+//!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
 mod chart;
 mod host;
 mod storage;
 mod window;
+mod windows;
 
+/// The view crate, whose layout types [`Windows`] takes: a window's [`ChartLayout`](achart_view::ChartLayout)
+/// and each chart's [`Chart`](achart_view::Chart) and [`LinkGroup`](achart_view::LinkGroup).
+pub use achart_view;
 pub use chart::{ChartView, Plot};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 pub use storage::FileStorage;
-pub use window::{App, WindowOptions, run, step_time};
+pub use window::{App, MultiWindowApp, WindowOptions, run, run_windows, step_time};
+pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] and [`ChartView`] take.
 pub use winit::dpi::PhysicalSize;
 

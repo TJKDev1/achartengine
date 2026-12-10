@@ -10,7 +10,7 @@ use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
-use achart_view::{Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
+use achart_view::{Area, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
 use winit::dpi::PhysicalSize;
 
 use crate::DesktopError;
@@ -22,7 +22,7 @@ const ZOOM_STEP: f64 = 1.25;
 /// The pixels of a touchpad's scroll that zoom as much as one notch of a wheel. A browser
 /// scrolls about 100 pixels a notch.
 const PIXELS_PER_NOTCH: f64 = 100.0;
-/// Where the legend's baseline starts.
+/// Where the legend's baseline starts, from the chart's top-left corner.
 const LEGEND_ORIGIN: Point = Point::new(24.0, 17.0);
 const LEGEND_SIZE: Length = Length::Token(LengthToken::SmallTextSize);
 const LEGEND_COLOR: Paint = Paint::Token(ColorToken::Text);
@@ -61,6 +61,9 @@ pub struct ChartView {
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
     dragged_to: Option<Point>,
+    /// The time of the crosshair of a chart this one is linked to, which it shows while the
+    /// pointer isn't over it.
+    followed: Option<Timestamp>,
 }
 
 impl ChartView {
@@ -72,6 +75,7 @@ impl ChartView {
             viewport: None,
             pointer: None,
             dragged_to: None,
+            followed: None,
         }
     }
 
@@ -81,8 +85,8 @@ impl ChartView {
         self.viewport
     }
 
-    /// Acts on `input` in a window of `size`, and says whether the chart changed, so the
-    /// window should draw it again.
+    /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
+    /// changed, so the window should draw it again.
     ///
     /// # Errors
     ///
@@ -94,15 +98,31 @@ impl ChartView {
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError> {
+        self.input_in(graph, input, window_area(size))
+    }
+
+    /// Acts on `input` for the chart drawn in `area` of a window, as [`input`](Self::input)
+    /// does. The input's points are in the window's pixels.
+    ///
+    /// # Errors
+    ///
+    /// As [`input`](Self::input).
+    pub fn input_in(
+        &mut self,
+        graph: &Graph,
+        input: &Input,
+        area: Area,
+    ) -> Result<bool, DesktopError> {
         match input {
-            Input::Pointer(event) => self.pointer_event(graph, event, size),
-            Input::Wheel(event) => self.wheel(graph, event, size),
+            Input::Pointer(event) => self.pointer_event(graph, event, area),
+            Input::Wheel(event) => self.wheel(graph, event, area),
             Input::Key(event) => Ok(self.key(event)),
             Input::Touch(_) => Ok(false),
         }
     }
 
-    /// The draw list for a window of `size`: each plot's line, the crosshair and the legend.
+    /// The draw list for a window of `size` that the chart fills: each plot's line, the
+    /// crosshair and the legend.
     ///
     /// A plot whose output has no dataset yet draws nothing. A window too small for the margins,
     /// or with no visible values, gets the legend alone.
@@ -116,26 +136,77 @@ impl ChartView {
         graph: &Graph,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
+        self.draw_in(graph, window_area(size))
+    }
+
+    /// The draw list for the chart in `area` of a window, as [`draw`](Self::draw) gives it.
+    ///
+    /// While the pointer is elsewhere and the chart [follows](Self::follow) a time, it draws
+    /// a vertical line on its last row at or before that time, and its legend reads that row.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, DesktopError> {
         let mut commands = Vec::new();
         let mut crosshair = None;
-        if let Some((x, y)) = self.scales(graph, size)? {
+        if let Some((x, y)) = self.scales(graph, area)? {
             for (plot, dataset) in self.datasets(graph) {
                 commands.extend(line(dataset, &plot.column, &x, &y, plot.stroke)?);
             }
-            crosshair = self.crosshair(graph, &x, size)?;
-            if let (Some(crosshair), Some(pointer)) = (crosshair, self.pointer) {
-                commands.push(crosshair_lines(&x, crosshair.time, pointer, size));
+            crosshair = self.crosshair(graph, &x, area)?;
+            if let Some(crosshair) = crosshair {
+                commands.push(crosshair_lines(&x, crosshair.time, self.pointer, area));
             }
         }
-        commands.push(self.legend(graph, crosshair.map(|crosshair| crosshair.time))?);
+        commands.push(self.legend(graph, area, crosshair.map(|crosshair| crosshair.time))?);
         Ok(commands)
+    }
+
+    /// The time of the crosshair under the pointer, when the chart is drawn in `area`, or
+    /// `None` while the pointer is off the plot. Charts linked to this one
+    /// [follow](Self::follow) it.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn crosshair_time(
+        &self,
+        graph: &Graph,
+        area: Area,
+    ) -> Result<Option<Timestamp>, DesktopError> {
+        if self.pointer.is_none() {
+            return Ok(None);
+        }
+        let Some((x, _)) = self.scales(graph, area)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .crosshair(graph, &x, area)?
+            .map(|crosshair| crosshair.time))
+    }
+
+    /// Follows the crosshair of a linked chart at `time`, or stops following with `None`, and
+    /// says whether that changed anything.
+    pub fn follow(&mut self, time: Option<Timestamp>) -> bool {
+        let changed = self.followed != time;
+        self.followed = time;
+        changed
+    }
+
+    /// Forgets where the pointer is and the crosshair it follows, as when the chart moves to
+    /// another window.
+    pub(crate) fn forget_pointer(&mut self) {
+        self.pointer = None;
+        self.dragged_to = None;
+        self.followed = None;
     }
 
     fn pointer_event(
         &mut self,
         graph: &Graph,
         event: &PointerEvent,
-        size: PhysicalSize<u32>,
+        area: Area,
     ) -> Result<bool, DesktopError> {
         match event.action {
             PointerAction::Pressed(Button::Primary) => {
@@ -150,7 +221,7 @@ impl ChartView {
                 self.pointer = Some(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph, from, event.point, size)?;
+                    self.pan(graph, from, event.point, area)?;
                 }
                 Ok(true)
             }
@@ -169,12 +240,12 @@ impl ChartView {
         graph: &Graph,
         from: Point,
         to: Point,
-        size: PhysicalSize<u32>,
+        area: Area,
     ) -> Result<(), DesktopError> {
         let Some(mut viewport) = self.current_viewport(graph)? else {
             return Ok(());
         };
-        let Some(x) = x_scale(&viewport, size)? else {
+        let Some(x) = x_scale(&viewport, area)? else {
             return Ok(());
         };
         let by = x.time_at(f64::from(from.x)).0 - x.time_at(f64::from(to.x)).0;
@@ -187,7 +258,7 @@ impl ChartView {
         &mut self,
         graph: &Graph,
         event: &WheelEvent,
-        size: PhysicalSize<u32>,
+        area: Area,
     ) -> Result<bool, DesktopError> {
         // A touchpad reports many small scrolls in one gesture, so each zooms by its size.
         let notches = match event.delta {
@@ -204,7 +275,7 @@ impl ChartView {
         let Some(mut viewport) = self.current_viewport(graph)? else {
             return Ok(false);
         };
-        let Some(x) = x_scale(&viewport, size)? else {
+        let Some(x) = x_scale(&viewport, area)? else {
             return Ok(false);
         };
         let anchor = x.time_at(f64::from(event.point.x));
@@ -225,23 +296,23 @@ impl ChartView {
         home
     }
 
-    /// The scales for a window of `size`, or `None` if the window is too small for the margins
+    /// The scales for the chart in `area`, or `None` if the area is too small for the margins
     /// or nothing is visible.
     fn scales(
         &self,
         graph: &Graph,
-        size: PhysicalSize<u32>,
+        area: Area,
     ) -> Result<Option<(TimeScale, LinearScale)>, DesktopError> {
         let Some(viewport) = self.current_viewport(graph)? else {
             return Ok(None);
         };
-        let Some(x) = x_scale(&viewport, size)? else {
+        let Some(x) = x_scale(&viewport, area)? else {
             return Ok(None);
         };
         let Some(values) = self.visible_values(graph, &viewport)? else {
             return Ok(None);
         };
-        let pixels = Span::new(f64::from(size.height) - MARGIN, MARGIN);
+        let pixels = Span::new(area.y.max() - MARGIN, area.y.min() + MARGIN);
         // Values so far apart that their distance overflows can't be scaled. Only a broken
         // plugin makes them, and the window shows the legend alone instead of closing.
         Ok(LinearScale::new(values, pixels).ok().map(|y| (x, y)))
@@ -296,28 +367,38 @@ impl ChartView {
     }
 
     /// The crosshair under the pointer, on the nearest row of the first plot with data, or
-    /// `None` while the pointer is over a margin.
+    /// `None` while the pointer is over a margin. Without a pointer it's the crosshair the
+    /// chart [follows](Self::follow), if that time is in view.
     fn crosshair(
         &self,
         graph: &Graph,
         x: &TimeScale,
-        size: PhysicalSize<u32>,
+        area: Area,
     ) -> Result<Option<Crosshair>, DesktopError> {
-        let (Some(pointer), Some((_, dataset))) = (self.pointer, self.datasets(graph).next())
-        else {
+        let Some((_, dataset)) = self.datasets(graph).next() else {
             return Ok(None);
         };
+        let times = time_key(dataset)?;
+        let Some(pointer) = self.pointer else {
+            return Ok(self
+                .followed
+                .and_then(|time| Crosshair::linked(x, time, times, Snap::ToRow)));
+        };
         let y = f64::from(pointer.y);
-        if y < MARGIN || y > f64::from(size.height) - MARGIN {
+        if y < area.y.min() + MARGIN || y > area.y.max() - MARGIN {
             return Ok(None);
         }
-        let times = time_key(dataset)?;
         Ok(Crosshair::at(x, f64::from(pointer.x), times, Snap::ToRow))
     }
 
     /// Each plot's column name and its value at the crosshair's time, or its last value if
     /// there is no crosshair, on one line of text.
-    fn legend(&self, graph: &Graph, at: Option<Timestamp>) -> Result<Command, DesktopError> {
+    fn legend(
+        &self,
+        graph: &Graph,
+        area: Area,
+        at: Option<Timestamp>,
+    ) -> Result<Command, DesktopError> {
         let mut parts = Vec::new();
         for plot in &self.plots {
             let value = match graph.output(plot.port) {
@@ -330,7 +411,7 @@ impl ChartView {
             });
         }
         Ok(Command::Text {
-            origin: LEGEND_ORIGIN,
+            origin: legend_origin(area),
             content: parts.join("    "),
             size: LEGEND_SIZE,
             color: LEGEND_COLOR,
@@ -365,44 +446,64 @@ fn value_at(
         .filter(|value| value.is_finite()))
 }
 
-/// The time scale of `viewport` across a window of `size`, or `None` if the window is too
-/// small for the margins.
-fn x_scale(
-    viewport: &Viewport,
-    size: PhysicalSize<u32>,
-) -> Result<Option<TimeScale>, DesktopError> {
-    let (width, height) = (f64::from(size.width), f64::from(size.height));
-    if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
-        return Ok(None);
+/// The area of a whole window of `size`.
+pub(crate) fn window_area(size: PhysicalSize<u32>) -> Area {
+    Area {
+        x: Span::new(0.0, f64::from(size.width)),
+        y: Span::new(0.0, f64::from(size.height)),
     }
-    Ok(Some(viewport.x_scale(Span::new(MARGIN, width - MARGIN))?))
 }
 
-/// A vertical line at `time` and a horizontal one through `pointer`, across the plot.
+/// The time scale of `viewport` across the chart in `area`, or `None` if the area is too
+/// small for the margins.
+fn x_scale(viewport: &Viewport, area: Area) -> Result<Option<TimeScale>, DesktopError> {
+    let (left, right) = (area.x.min(), area.x.max());
+    let (top, bottom) = (area.y.min(), area.y.max());
+    if right - left <= 2.0 * MARGIN || bottom - top <= 2.0 * MARGIN {
+        return Ok(None);
+    }
+    Ok(Some(
+        viewport.x_scale(Span::new(left + MARGIN, right - MARGIN))?,
+    ))
+}
+
+/// Where the legend of the chart in `area` starts.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
-fn crosshair_lines(
-    x: &TimeScale,
-    time: Timestamp,
-    pointer: Point,
-    size: PhysicalSize<u32>,
-) -> Command {
-    let (right, bottom) = (
-        (f64::from(size.width) - MARGIN) as f32,
-        (f64::from(size.height) - MARGIN) as f32,
+fn legend_origin(area: Area) -> Point {
+    Point::new(
+        LEGEND_ORIGIN.x + area.x.min() as f32,
+        LEGEND_ORIGIN.y + area.y.min() as f32,
+    )
+}
+
+/// A vertical line at `time` across the plot in `area`, and a horizontal one through
+/// `pointer` if the pointer is over the chart.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn crosshair_lines(x: &TimeScale, time: Timestamp, pointer: Option<Point>, area: Area) -> Command {
+    let (left, right) = (
+        (area.x.min() + MARGIN) as f32,
+        (area.x.max() - MARGIN) as f32,
     );
-    let (left, top) = (MARGIN as f32, MARGIN as f32);
+    let (top, bottom) = (
+        (area.y.min() + MARGIN) as f32,
+        (area.y.max() - MARGIN) as f32,
+    );
     let at = x.pixel_of(time) as f32;
+    let mut segments = vec![[Point::new(at, top), Point::new(at, bottom)]];
+    if let Some(pointer) = pointer {
+        segments.push([Point::new(left, pointer.y), Point::new(right, pointer.y)]);
+    }
     Command::Segments {
         stroke: CROSSHAIR_STROKE,
-        segments: vec![
-            [Point::new(at, top), Point::new(at, bottom)],
-            [Point::new(left, pointer.y), Point::new(right, pointer.y)],
-        ],
+        segments,
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
