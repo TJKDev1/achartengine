@@ -595,7 +595,7 @@ fn read_bus<'a>(
     reader: &mut Reader<'a>,
     tag: u64,
     fields: usize,
-) -> Result<HostRequest<'a>, DecodeError> {
+) -> Result<HostRequest<'a>, Unread> {
     match tag {
         PUBLISH => {
             check_fields(fields, 3, "a publish call: an array of 3")?;
@@ -610,11 +610,11 @@ fn read_bus<'a>(
                 topic: reader.str("a topic: a str")?,
             })
         }
-        // HANDLE_COMMANDS, the only other tag `HostRequest::read` passes.
-        _ => {
+        HANDLE_COMMANDS => {
             check_fields(fields, 1, "a handle commands call: an array of 1")?;
             Ok(HostRequest::HandleCommands)
         }
+        tag => Err(Unread::Unknown(tag)),
     }
 }
 
