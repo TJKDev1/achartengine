@@ -36,6 +36,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **draw, tools:** `ColorToken` and `LengthToken` have tokens for drawings, so exhaustive
   matches on them need new arms. `Trendline` has no `stroke` field and draws with those tokens,
   and `TrendlineState` has a `color` field for a colour the user picked (#212, ADR 0038, 0039).
+- **workspace:** `Workspace` has a `layout` field, a `ChartLayout`, in place of `viewport` and
+  `panes`, and `ReadError` has a `Layout` variant. `workspace.json` is format version 4; files
+  of versions 1 to 3 open as a layout of their one chart (#60, ADR 0051).
 
 ### Added
 
@@ -56,6 +59,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **view:** a crosshair that reads every dataset under the cursor (#139, #151), and hit-testing
   of input events from the frontend (#195).
 - **view:** level of detail for large datasets (#149).
+- **view:** several charts in a window as a tree of resizable splits, with each chart's area,
+  hit-testing of charts and dividers, and link groups whose charts follow each other's symbol
+  and crosshair (#60, ADR 0051).
 - **series:** draw commands, and candle, line, OHLC bar, histogram, area, baseline, marker and
   volume profile series (#83, #101, #143, #146).
 - **frontend-wgpu:** draw lists rendered with wgpu (#85), and text with harfrust, skrifa and a
