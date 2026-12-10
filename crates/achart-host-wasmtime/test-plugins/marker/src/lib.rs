@@ -1,0 +1,207 @@
+//! A compute plugin for `achart-host-wasmtime`'s tests, which marks the crosshair when the app
+//! runs its command (ADR 0052).
+//!
+//! It offers two commands: `mark`, bound to Control+M and in a chart's context menu, and
+//! `clear`, bound to Escape and in its node's menu. It follows the crosshair on `crosshair.1`.
+//! `mark` adds a row at the point the menu gives, or else where the crosshair is, and
+//! publishes that row's time as the selection on `selection.1`; with neither it does nothing.
+//! `clear` removes the marks. Each change resets its one output, `price` keyed by time. It has
+//! no settings and no inputs, so it updates only when it's woken, as the app does when a
+//! message or a command arrives.
+
+use achart_sdk::Settings;
+use achart_sdk::commands::{
+    Chord, Command, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers, NamedKey,
+};
+use achart_sdk::core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Schema, Timestamp,
+};
+use achart_sdk::host::HostError;
+use achart_sdk::host::bus::{self, Crosshair, Messages, Selected, Selection};
+use achart_sdk::host::command::{self, Handling, Invocation};
+
+/// The plugin's id, which it publishes its selections as.
+const ID: &str = "test.marker";
+
+const COMMANDS: Commands = Commands {
+    commands: &[
+        Command {
+            id: "mark",
+            title: "Mark the crosshair",
+        },
+        Command {
+            id: "clear",
+            title: "Clear the marks",
+        },
+    ],
+    keybindings: &[
+        Keybinding {
+            chord: Chord {
+                modifiers: Modifiers::CONTROL,
+                key: Key::Character("m"),
+            },
+            command: "mark",
+        },
+        Keybinding {
+            chord: Chord {
+                modifiers: Modifiers::NONE,
+                key: Key::Named(NamedKey::Escape),
+            },
+            command: "clear",
+        },
+    ],
+    menu: &[
+        MenuEntry {
+            context: MenuContext::Chart,
+            command: "mark",
+        },
+        MenuEntry {
+            context: MenuContext::Node,
+            command: "clear",
+        },
+    ],
+};
+
+/// Marks the crosshair on command.
+#[derive(Debug)]
+struct Marker {
+    commands: Handling,
+    crosshairs: Messages<Crosshair>,
+    /// Where the crosshair is, as time and price, if it's over a chart's prices.
+    crosshair: Option<(Timestamp, f64)>,
+    /// The marks, sorted by time, one mark per time.
+    marks: Vec<(Timestamp, f64)>,
+}
+
+impl Marker {
+    /// Follows the crosshair messages that arrived since the last update.
+    fn follow_crosshair(&mut self) -> Result<(), NodeError> {
+        while let Some(crosshair) = self.crosshairs.next_message() {
+            let crosshair = crosshair.map_err(node_error)?;
+            self.crosshair = crosshair.at.and_then(|at| Some((at.time, at.price?)));
+        }
+        Ok(())
+    }
+
+    /// Runs `invocation`, and returns whether the marks changed.
+    fn run(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
+        match invocation.command.as_str() {
+            "mark" => self.mark(invocation),
+            "clear" => {
+                let had_marks = !self.marks.is_empty();
+                self.marks.clear();
+                Ok(had_marks)
+            }
+            other => Err(NodeError {
+                message: format!("no command `{other}`"),
+            }),
+        }
+    }
+
+    /// Marks the point a chart's menu gives, or else the crosshair, and selects the mark's
+    /// row. Returns whether the marks changed.
+    fn mark(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
+        let point = invocation
+            .point
+            .map(|point| (point.time, point.price))
+            .or(self.crosshair);
+        let Some((time, price)) = point else {
+            return Ok(false);
+        };
+        match self
+            .marks
+            .binary_search_by(|&(marked, _)| marked.cmp(&time))
+        {
+            Ok(slot) => {
+                if let Some(mark) = self.marks.get_mut(slot) {
+                    *mark = (time, price);
+                }
+            }
+            Err(slot) => self.marks.insert(slot, (time, price)),
+        }
+        let selection = Selection {
+            source: ID.into(),
+            selected: Selected::Rows {
+                from: time,
+                to: time,
+            },
+        };
+        bus::publish_message(&selection).map_err(node_error)?;
+        Ok(true)
+    }
+
+    /// The marks as a dataset.
+    fn dataset(&self) -> Result<Dataset, NodeError> {
+        let (times, prices) = self.marks.iter().copied().unzip();
+        Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(times)),
+                Column::new("price", ColumnValues::F64(prices)),
+            ],
+            Some("time"),
+        )
+        .map_err(|error| NodeError {
+            message: error.to_string(),
+        })
+    }
+}
+
+impl Node for Marker {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Schema {
+            columns: vec![ColumnSpec::new("price", ColumnType::F64)],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.follow_crosshair()?;
+        let mut changed = false;
+        while let Some(invocation) = self.commands.next_invocation() {
+            changed |= self.run(&invocation.map_err(node_error)?)?;
+        }
+        if !changed {
+            return Ok(vec![Vec::new()]);
+        }
+        Ok(vec![vec![Change::Reset(self.dataset()?)]])
+    }
+}
+
+fn node_error(error: HostError) -> NodeError {
+    NodeError {
+        message: error.message,
+    }
+}
+
+/// Starts taking commands and following the crosshair.
+fn marker(_settings: &Settings) -> Result<Marker, String> {
+    Ok(Marker {
+        commands: command::handle().map_err(|error| error.message)?,
+        crosshairs: bus::subscribe_to().map_err(|error| error.message)?,
+        crosshair: None,
+        marks: Vec::new(),
+    })
+}
+
+achart_sdk::compute_plugin!(
+    marker,
+    id = "test.marker",
+    commands = COMMANDS,
+    permissions = [achart_sdk::Permission::Bus {
+        publish: &[bus::SELECTION],
+        subscribe: &[bus::CROSSHAIR],
+    }]
+);
+
+#[cfg(test)]
+mod tests;

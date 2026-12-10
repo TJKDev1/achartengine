@@ -8,6 +8,16 @@ pub use achart_sdk::core
 pub use achart_sdk::draw
 pub use achart_sdk::tools
 pub use achart_sdk::view
+pub mod achart_sdk::commands
+pub use achart_sdk::commands::Chord
+pub use achart_sdk::commands::Command
+pub use achart_sdk::commands::Commands
+pub use achart_sdk::commands::Key
+pub use achart_sdk::commands::Keybinding
+pub use achart_sdk::commands::MenuContext
+pub use achart_sdk::commands::MenuEntry
+pub use achart_sdk::commands::Modifiers
+pub use achart_sdk::commands::NamedKey
 pub mod achart_sdk::host
 pub use achart_sdk::host::ErrorKind
 pub use achart_sdk::host::HostError
@@ -25,6 +35,30 @@ pub use achart_sdk::host::SocketEvent
 pub mod achart_sdk::host::bus
 pub use achart_sdk::host::bus::ALERT
 pub use achart_sdk::host::bus::Alert
+pub use achart_sdk::host::bus::CROSSHAIR
+pub use achart_sdk::host::bus::Crosshair
+pub use achart_sdk::host::bus::CrosshairAt
+pub use achart_sdk::host::bus::SELECTION
+pub use achart_sdk::host::bus::SYMBOL
+pub use achart_sdk::host::bus::Selected
+pub use achart_sdk::host::bus::Selection
+pub use achart_sdk::host::bus::SymbolChange
+pub use achart_sdk::host::bus::TopicMessage
+pub struct achart_sdk::host::bus::Messages<M>
+impl<M: achart_abi::bus::TopicMessage> achart_sdk::host::bus::Messages<M>
+pub fn achart_sdk::host::bus::Messages<M>::has_ended(&self) -> bool
+pub fn achart_sdk::host::bus::Messages<M>::next_message(&mut self) -> core::option::Option<core::result::Result<M, achart_abi::host_call::HostError>>
+impl<M: core::fmt::Debug> core::fmt::Debug for achart_sdk::host::bus::Messages<M>
+pub fn achart_sdk::host::bus::Messages<M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<M> core::marker::Forget for achart_sdk::host::bus::Messages<M>
+impl<M> core::marker::Freeze for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::marker::Freeze
+impl<M> core::marker::Move for achart_sdk::host::bus::Messages<M>
+impl<M> core::marker::Send for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::marker::Send
+impl<M> core::marker::Sync for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::marker::Sync
+impl<M> core::marker::Unpin for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::marker::Unpin
+impl<M> core::marker::UnsafeUnpin for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::marker::UnsafeUnpin
+impl<M> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::panic::unwind_safe::RefUnwindSafe
+impl<M> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::bus::Messages<M> where core::marker::PhantomData<fn() -> M>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_sdk::host::bus::Subscription
 impl achart_sdk::host::bus::Subscription
 pub fn achart_sdk::host::bus::Subscription::has_ended(&self) -> bool
@@ -44,7 +78,30 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::bus::Subscrip
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::bus::Subscription
 pub fn achart_sdk::host::bus::publish(&str, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::bus::publish_alert(&achart_abi::bus::Alert) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::publish_message<M: achart_abi::bus::TopicMessage>(&M) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::bus::subscribe(&str) -> core::result::Result<achart_sdk::host::bus::Subscription, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::bus::subscribe_to<M: achart_abi::bus::TopicMessage>() -> core::result::Result<achart_sdk::host::bus::Messages<M>, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::command
+pub use achart_sdk::host::command::ChartPoint
+pub use achart_sdk::host::command::Invocation
+pub struct achart_sdk::host::command::Handling
+impl achart_sdk::host::command::Handling
+pub fn achart_sdk::host::command::Handling::has_ended(&self) -> bool
+pub fn achart_sdk::host::command::Handling::next_invocation(&mut self) -> core::option::Option<core::result::Result<achart_abi::commands::Invocation, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::command::Handling
+pub fn achart_sdk::host::command::Handling::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::command::Handling
+pub fn achart_sdk::host::command::Handling::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::command::Handling
+impl core::marker::Freeze for achart_sdk::host::command::Handling
+impl core::marker::Move for achart_sdk::host::command::Handling
+impl core::marker::Send for achart_sdk::host::command::Handling
+impl core::marker::Sync for achart_sdk::host::command::Handling
+impl core::marker::Unpin for achart_sdk::host::command::Handling
+impl core::marker::UnsafeUnpin for achart_sdk::host::command::Handling
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::command::Handling
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::command::Handling
+pub fn achart_sdk::host::command::handle() -> core::result::Result<achart_sdk::host::command::Handling, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::net
 pub struct achart_sdk::host::net::Connection
 impl achart_sdk::host::net::Connection

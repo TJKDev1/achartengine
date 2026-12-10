@@ -2,8 +2,8 @@
 
 use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::{
-    ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse, Services,
-    SocketMessage,
+    Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
+    Services, SocketMessage,
 };
 use achart_core::{Licence, LicenceRule};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -161,6 +161,14 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// of each message the node receives joins its read record, so the checks above refuse the
 /// node's network calls while a message it got forbids redistribution (ADR 0029).
 ///
+/// # Commands
+///
+/// The commands a plugin offers are those [`with_commands`](Self::with_commands) gives
+/// (ADR 0052). A handle-commands call ([`HostRequest::HandleCommands`]) is refused as Denied if
+/// the plugin offers none, Failed if the app gave plugins no [`Bus`], and Malformed if the node
+/// already handles them. Its results are the invocations the app sends the node, which count
+/// against the node's unread limits as messages do, and forgetting the call ends them.
+///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
 /// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
@@ -182,6 +190,11 @@ pub struct HostServices {
     /// The plugin's serve calls whose stream hasn't ended, or whose last result the node
     /// hasn't taken, with the service each serves.
     serves: BTreeMap<u64, String>,
+    /// The commands the plugin offers (ADR 0052).
+    commands: Commands,
+    /// The plugin's handle-commands call, while its stream hasn't ended or the node hasn't
+    /// taken its last result.
+    handling: Option<u64>,
     /// The connections and event streams the plugin opened and hasn't closed, by the id of
     /// their call. "Socket" here, as in [`SocketId`] and [`MAX_SOCKETS_PER_NODE`], covers both.
     /// One whose stream has ended stays until the node has taken its last events, so a send
@@ -275,6 +288,8 @@ impl HostServices {
             plugin: String::new(),
             services: Services::default(),
             serves: BTreeMap::new(),
+            commands: Commands::default(),
+            handling: None,
             sockets: BTreeMap::new(),
             next_id: 0,
         }
@@ -332,6 +347,20 @@ impl HostServices {
         self
     }
 
+    /// The same services, with the plugin's id, `plugin`, and the commands it offers, so its
+    /// handle-commands call takes them when the app runs them (ADR 0052). A plugin that offers
+    /// any command is journaled, since the app runs them from outside the graph. Call it before
+    /// [`link`](Self::link).
+    #[must_use]
+    pub fn with_commands(mut self, plugin: &str, commands: Commands) -> Self {
+        if !commands.is_empty() {
+            self.link.make_journaled();
+        }
+        self.plugin = plugin.into();
+        self.commands = commands;
+        self
+    }
+
     /// The permissions these services allow.
     #[must_use]
     pub fn grants(&self) -> &Grants {
@@ -383,10 +412,7 @@ impl HostServices {
         let uses = call.secrets().unwrap_or_default();
         match *call {
             // Logging and forgetting need no permission.
-            HostRequest::Log { level, message } => {
-                self.logs.push(level, message);
-                HostResponse::Done
-            }
+            HostRequest::Log { level, message } => self.log(level, message),
             HostRequest::Forget { id } => self.forget(id),
             HostRequest::StorageGet { key } => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Get {
@@ -439,7 +465,8 @@ impl HostServices {
             | HostRequest::Subscribe { .. }
             | HostRequest::CallService { .. }
             | HostRequest::Serve { .. }
-            | HostRequest::Respond { .. } => self.answer_bus_call(call),
+            | HostRequest::Respond { .. }
+            | HostRequest::HandleCommands => self.answer_bus_call(call),
         }
     }
 
@@ -457,6 +484,7 @@ impl HostServices {
             HostRequest::Respond { request, response } => {
                 done_or_refused(self.respond(request, response))
             }
+            HostRequest::HandleCommands => pending_or_refused(self.handle_commands()),
             HostRequest::Log { .. }
             | HostRequest::StorageGet { .. }
             | HostRequest::StorageSet { .. }
@@ -473,12 +501,19 @@ impl HostServices {
         }
     }
 
+    /// Adds `message` to the node's log.
+    fn log(&self, level: LogLevel, message: &str) -> HostResponse {
+        self.logs.push(level, message);
+        HostResponse::Done
+    }
+
     /// Throws away call `id`'s results, closing its connection if it opened one and ending its
     /// subscription if it subscribed.
     fn forget(&mut self, id: u64) -> HostResponse {
         self.forget_finished_sockets();
         self.forget_finished_subscriptions();
         self.forget_finished_serves();
+        self.forget_finished_handling();
         if self.sockets.contains_key(&id) {
             self.close(id);
             HostResponse::Done
@@ -490,6 +525,11 @@ impl HostServices {
         } else if self.serves.remove(&id).is_some() {
             // The bus drops the server at its next delivery, as it does a subscriber.
             self.link.inbox().end_serve(id);
+            HostResponse::Done
+        } else if self.handling == Some(id) {
+            // The bus drops the handler at its next delivery, as it does a server.
+            self.handling = None;
+            self.link.inbox().end_stream(id);
             HostResponse::Done
         } else if self.link.inbox().forget(id) {
             HostResponse::Done
@@ -952,6 +992,39 @@ impl HostServices {
         Ok(())
     }
 
+    /// Starts taking the commands the app runs and returns the call's id, or says why the host
+    /// refuses to.
+    fn handle_commands(&mut self) -> Result<u64, HostError> {
+        if self.commands.is_empty() {
+            return Err(HostError {
+                kind: ErrorKind::Denied,
+                message: "the plugin's commands section declares no command".into(),
+            });
+        }
+        let bus = self.bus.clone().ok_or_else(no_bus)?;
+        self.forget_finished_handling();
+        if self.handling.is_some() {
+            return Err(HostError {
+                kind: ErrorKind::Malformed,
+                message: "the node already handles its commands".into(),
+            });
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let inbox = self.link.inbox();
+        inbox.open_stream(id);
+        bus.add_handler(&self.plugin, inbox, id);
+        self.handling = Some(id);
+        Ok(id)
+    }
+
+    /// Drops the handle-commands call once its stream has failed and the node has read the
+    /// failure.
+    fn forget_finished_handling(&mut self) {
+        let inbox = self.link.inbox();
+        self.handling = self.handling.filter(|&id| inbox.knows_stream(id));
+    }
+
     /// Drops the serve calls whose last result the node has taken: one that failed.
     fn forget_finished_serves(&mut self) {
         let inbox = self.link.inbox();
@@ -1248,3 +1321,6 @@ mod bus_tests;
 
 #[cfg(test)]
 mod service_tests;
+
+#[cfg(test)]
+mod command_tests;

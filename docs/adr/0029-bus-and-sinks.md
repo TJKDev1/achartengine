@@ -148,4 +148,5 @@ and the plugin tests call it after each step.
   pair of topics per service. Proposed: the first, with #98. Settled so by
   [ADR 0046](0046-service-contracts.md).
 - **Topics the engine defines.** `alert` is the only one. Commands, keybindings, selection and
-  crosshair sync come with the frontend's input (#113) and #98.
+  crosshair sync come with the frontend's input (#113) and #98. Settled by
+  [ADR 0052](0052-commands-and-shared-topics.md).

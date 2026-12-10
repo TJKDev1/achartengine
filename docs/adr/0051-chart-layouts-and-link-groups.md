@@ -111,11 +111,12 @@ the last visible one at or before the time, the as-of rule `values_as_of` alread
 daily chart above stays on the day of 14:00. Outside the chart's visible range it gives `None`,
 and the chart draws no crosshair.
 
-**On the bus.** The crosshair topic of #117 carries the link group and the crosshair's time,
-`None` when the cursor leaves the chart. A window that gets one calls `charts_in` for the group
-and `Crosshair::linked` for each of its charts in it, with the chart's own x scale and key. A
-symbol change carries the group and the symbol, and the window calls `set_symbol` on one of its
-charts in the group. A window skips the messages it published itself. Within one window the app
+**On the bus.** The crosshair topic of #117, `crosshair.1`
+([ADR 0052](0052-commands-and-shared-topics.md)), carries the link group and the crosshair's time,
+`None` when the cursor leaves the chart. A window that gets one calls `charts_in` for the group and
+`Crosshair::linked` for each of its charts in it, with the chart's own x scale and key. A symbol
+change on `symbol.1` carries the group and the symbol, and the window calls `set_symbol` on one of
+its charts in the group. A window skips the messages it published itself. Within one window the app
 calls the same functions directly, without the bus.
 
 **Format.** Version 4 replaces `viewport` and `panes` with `layout`: `null` without a chart, or

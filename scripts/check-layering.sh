@@ -48,14 +48,15 @@ declare -A allowed=(
   [achart-plugin-trendline]="achart-tools achart-sdk"
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
-  # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, and two
-  # that provide and call a service.
+  # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
+  # that provide and call a service, and one that offers commands and follows the crosshair.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
+  [achart-test-plugin-marker]="achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
   [achart-test-plugin-visitor]="achart-sdk"
   # The code of the "your first plugin" guide (docs/guide/first-plugin.md): a plugin built with

@@ -10,6 +10,11 @@
 //! whose licence forbids redistribution, the host refuses its network calls, as if it had read
 //! those rows itself.
 //!
+//! The engine's topics each have a message type that implements [`TopicMessage`], such as
+//! [`Crosshair`] on [`CROSSHAIR`], [`SymbolChange`] on [`SYMBOL`] and [`Selection`] on
+//! [`SELECTION`], the topics charts and panels share (ADR 0052). [`publish_message`] encodes one and publishes it on its topic, and
+//! [`subscribe_to`] decodes each message of the topic as it arrives.
+//!
 //! A sink that tells the user when a row arrives:
 //!
 //! ```
@@ -24,7 +29,12 @@
 //! # tell(Timestamp(0), "BTC crossed 100,000");
 //! ```
 
-pub use achart_abi::bus::{ALERT, Alert};
+use core::marker::PhantomData;
+
+pub use achart_abi::bus::{
+    ALERT, Alert, CROSSHAIR, Crosshair, CrosshairAt, SELECTION, SYMBOL, Selected, Selection,
+    SymbolChange, TopicMessage,
+};
 use achart_abi::{CallValue, HostRequest};
 
 use super::{ErrorKind, HostError, abandon, finish, malformed, results, start_pending};
@@ -43,13 +53,71 @@ pub fn publish(topic: &str, message: &[u8]) -> Result<(), HostError> {
 ///
 /// # Errors
 ///
-/// As [`publish`], or [`ErrorKind::TooLarge`] if the text is longer than 4 GiB.
+/// As [`publish_message`].
 pub fn publish_alert(alert: &Alert) -> Result<(), HostError> {
-    let message = alert.encode().map_err(|_too_large| HostError {
+    publish_message(alert)
+}
+
+/// Publishes `message` on its topic, [`TopicMessage::TOPIC`].
+///
+/// # Errors
+///
+/// As [`publish`], or [`ErrorKind::TooLarge`] if a str in the message is longer than 4 GiB.
+pub fn publish_message<M: TopicMessage>(message: &M) -> Result<(), HostError> {
+    let bytes = message.encode().map_err(|_too_large| HostError {
         kind: ErrorKind::TooLarge,
-        message: "the alert is longer than 4 GiB".into(),
+        message: "the message is longer than 4 GiB".into(),
     })?;
-    publish(ALERT, &message)
+    publish(M::TOPIC, &bytes)
+}
+
+/// Subscribes to the topic of `M`, whose messages [`Messages`] decodes.
+///
+/// # Errors
+///
+/// As [`subscribe`].
+pub fn subscribe_to<M: TopicMessage>() -> Result<Messages<M>, HostError> {
+    Ok(Messages::of(subscribe(M::TOPIC)?))
+}
+
+/// The messages published on a topic of the engine, decoded, from [`subscribe_to`].
+#[must_use = "the messages arrive through it, and dropping it unsubscribes"]
+#[derive(Debug)]
+pub struct Messages<M> {
+    subscription: Subscription,
+    message: PhantomData<fn() -> M>,
+}
+
+impl<M: TopicMessage> Messages<M> {
+    /// The messages of `subscription`, decoded as `M`s.
+    pub(super) fn of(subscription: Subscription) -> Self {
+        Self {
+            subscription,
+            message: PhantomData,
+        }
+    }
+
+    /// The oldest message that has arrived and hasn't been read, or `None` if there's none
+    /// now. A message that doesn't decode is [`ErrorKind::Malformed`], and the next one may
+    /// still decode, since another plugin published it. A failure of the subscription ends it,
+    /// as it does a [`Subscription`].
+    pub fn next_message(&mut self) -> Option<Result<M, HostError>> {
+        let message = self.subscription.next_message()?;
+        Some(message.and_then(|bytes| {
+            M::decode(&bytes).map_err(|error| {
+                malformed(format!(
+                    "couldn't decode a message on {}: {error}",
+                    M::TOPIC
+                ))
+            })
+        }))
+    }
+
+    /// Whether a failure has ended the subscription.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.subscription.has_ended()
+    }
 }
 
 /// Subscribes to `topic`. Keep the [`Subscription`] in the node and read its messages in each

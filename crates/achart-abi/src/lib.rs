@@ -36,15 +36,17 @@
 //! through its `achart::host_call` import, and the host answers with a [`HostResponse`]
 //! (ADR 0014).
 //!
-//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029), and the
-//! [`tags`] module the port tags the host knows (ADR 0031).
+//! The [`bus`] module holds the messages of the topics the engine defines (ADR 0029,
+//! ADR 0052), and the [`tags`] module the port tags the host knows (ADR 0031).
 //!
 //! Before any of that, the host reads the plugin's [`Manifest`] from a custom section of its
 //! module (ADR 0012), which the [`manifest`] module describes. A plugin may also declare the
 //! settings its node takes, in another section that the [`settings_schema`] module describes
 //! (ADR 0040), so the host can check a node's settings and an app can show a form for them,
-//! and the services it provides to other plugins and needs from them, in a third that the
-//! [`services`] module describes (ADR 0046).
+//! the services it provides to other plugins and needs from them, in a third that the
+//! [`services`] module describes (ADR 0046), and the commands it offers the app, with their
+//! keybindings and menu entries, in a fourth that the [`commands`] module describes
+//! (ADR 0052).
 //!
 //! # Layout
 //!
@@ -57,6 +59,7 @@
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool |
 //! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
+//! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |
@@ -119,6 +122,7 @@
 //! | Service call | `[12, service: str, request: bin]` |
 //! | Serve host call | `[13, service: str]` |
 //! | Respond host call | `[14, request, response: bin]` |
+//! | Handle commands host call | `[15]` |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -158,6 +162,7 @@
 extern crate alloc;
 
 pub mod bus;
+pub mod commands;
 mod const_write;
 mod data;
 mod host_call;
@@ -171,6 +176,7 @@ pub mod tags;
 mod tool;
 mod write;
 
+pub use commands::Commands;
 pub use host_call::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
     HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse,

@@ -1,8 +1,12 @@
-//! The bus that plugins and the app publish and subscribe on (DESIGN §6.4, ADR 0029), and that
-//! carries requests to the services plugins provide (ADR 0046).
+//! The bus that plugins and the app publish and subscribe on (DESIGN §6.4, ADR 0029), that
+//! carries requests to the services plugins provide (ADR 0046), and that takes the commands the
+//! app runs to the plugins that offer them (ADR 0052).
 
+mod commands;
+
+use achart_abi::commands::Invocation;
 use achart_abi::services::Needed;
-use achart_abi::{ErrorKind, HostError, Services};
+use achart_abi::{CallValue, Commands, ErrorKind, HostError, Services};
 use achart_core::{Licence, LicenceRule};
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -12,8 +16,12 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
+use crate::NodeLink;
 use crate::link::{Caller, Inbox, WeakInbox};
 use crate::service_registry::{Dependent, ServiceRegistry, UnmetNeed};
+
+use commands::{CommandRegistry, Handler};
+pub use commands::{InvokeError, PluginCommands};
 
 /// How many messages the bus holds between two deliveries. A publish past it is refused, so a
 /// plugin that publishes in a loop can't fill the host's memory. A [`Listener`] keeps as many.
@@ -70,6 +78,15 @@ pub(crate) const UNKNOWN_LICENCE: Licence = Licence {
 /// request reaches the first node of that plugin that serves the service, at the next
 /// delivery, and its answer reaches the caller at the delivery after the provider sends it. A
 /// request and an answer carry the licence of what their sender held, as a message does.
+///
+/// # Commands
+///
+/// The app installs each plugin's commands, with their keybindings and menu entries, from
+/// [`read_commands`](crate::read_commands), with [`install_commands`](Self::install_commands),
+/// and lists them with [`commands`](Self::commands) (ADR 0052). When the user runs one,
+/// [`invoke`](Self::invoke) queues it for every node of the plugin that handles commands, and
+/// [`invoke_node`](Self::invoke_node) for one node. It reaches them at the next delivery, in
+/// the order of the queue, as messages do.
 #[derive(Clone, Debug, Default)]
 pub struct Bus(Rc<RefCell<Topics>>);
 
@@ -84,6 +101,9 @@ struct Topics {
     /// The nodes that serve a service, in the order they started.
     servers: Vec<Server>,
     registry: ServiceRegistry,
+    /// The nodes that handle commands, in the order they started.
+    handlers: Vec<Handler>,
+    commands: CommandRegistry,
 }
 
 /// What waits for the next delivery.
@@ -102,6 +122,13 @@ enum Queued {
     Answer {
         caller: Caller,
         delivered: Delivered,
+    },
+    /// A command the app ran, encoded as an [`Invocation`], for the nodes of `plugin` that
+    /// handle commands, or only for the one whose inbox is `node`.
+    Invocation {
+        plugin: String,
+        node: Option<WeakInbox>,
+        invocation: Vec<u8>,
     },
 }
 
@@ -203,7 +230,8 @@ impl Bus {
     /// (see [`HostServices`](crate::HostServices)).
     ///
     /// It also hands each queued request to the first node that serves it, and each answer to
-    /// its caller. A request whose provider has no such node fails.
+    /// its caller. A request whose provider has no such node fails. Each invocation goes to
+    /// the nodes it's for that handle commands.
     pub fn deliver(&self) {
         let mut topics = self.0.borrow_mut();
         let Topics {
@@ -211,11 +239,14 @@ impl Bus {
             queued_bytes,
             subscribers,
             servers,
+            handlers,
             ..
         } = &mut *topics;
         *queued_bytes = 0;
         for queued in queued.drain(..) {
             match queued {
+                // Each `retain` hands the item to every recipient it's for, and drops one whose
+                // node is gone or whose call failed now, which `receive` reports as false.
                 Queued::Message { topic, delivered } => subscribers.retain(|subscriber| {
                     subscriber.topic != topic || subscriber.to.receive(&delivered)
                 }),
@@ -228,10 +259,91 @@ impl Bus {
                 Queued::Answer { caller, delivered } => {
                     caller.answer(Ok(&delivered.message), delivered.licence);
                 }
+                Queued::Invocation {
+                    plugin,
+                    node,
+                    invocation,
+                } => handlers.retain(|handler| {
+                    !handler.takes(&plugin, node.as_ref()) || handler.receive(&invocation)
+                }),
             }
         }
         subscribers.retain(|subscriber| subscriber.to.is_alive());
         servers.retain(Server::is_serving);
+        handlers.retain(Handler::is_handling);
+    }
+
+    /// Records the commands `plugin` offers, with their keybindings and menu entries, in place
+    /// of those it had. Call it when the app loads a plugin, with what
+    /// [`read_commands`](crate::read_commands) read.
+    pub fn install_commands(&self, plugin: &str, commands: Commands) {
+        self.0.borrow_mut().commands.install(plugin, commands);
+    }
+
+    /// Forgets the commands of `plugin`, when the app removes it. The invocations already
+    /// queued still reach its nodes.
+    pub fn remove_commands(&self, plugin: &str) {
+        self.0.borrow_mut().commands.remove(plugin);
+    }
+
+    /// The commands of every installed plugin that offers some, in the byte order of their
+    /// ids, so a settings screen lists them the same way whatever order the app loaded them in.
+    #[must_use]
+    pub fn commands(&self) -> Vec<PluginCommands> {
+        self.0.borrow().commands.list()
+    }
+
+    /// Queues `invocation` of a command of `plugin` for every node of the plugin that handles
+    /// commands, in the order they started, at the next [`deliver`](Self::deliver). Each node
+    /// it reaches gets it as a result of its handle-commands call, and the app wakes the node
+    /// to read it. If no node handles the
+    /// command at that delivery, the invocation goes nowhere and nothing reports it.
+    ///
+    /// # Errors
+    ///
+    /// [`InvokeError::UnknownCommand`] if the installed commands of `plugin` don't include the
+    /// invocation's command, and [`InvokeError::Full`] if the bus is full.
+    pub fn invoke(&self, plugin: &str, invocation: &Invocation) -> Result<(), InvokeError> {
+        self.queue_invocation(plugin, None, invocation)
+    }
+
+    /// Queues `invocation` of a command of `plugin` for the node whose link is `node`, as a
+    /// menu entry on that node does, if it handles commands.
+    ///
+    /// # Errors
+    ///
+    /// As [`invoke`](Self::invoke).
+    pub fn invoke_node(
+        &self,
+        plugin: &str,
+        node: &NodeLink,
+        invocation: &Invocation,
+    ) -> Result<(), InvokeError> {
+        self.queue_invocation(plugin, Some(node.inbox().downgrade()), invocation)
+    }
+
+    fn queue_invocation(
+        &self,
+        plugin: &str,
+        node: Option<WeakInbox>,
+        invocation: &Invocation,
+    ) -> Result<(), InvokeError> {
+        let mut topics = self.0.borrow_mut();
+        if !topics.commands.offers(plugin, &invocation.command) {
+            return Err(InvokeError::UnknownCommand);
+        }
+        // An id is at most 64 bytes, so the invocation is far below `u32::MAX` and this error
+        // can't happen. `Full` stands in for it rather than a variant no caller would see.
+        let encoded = invocation
+            .encode()
+            .map_err(|_too_large| InvokeError::Full)?;
+        topics
+            .enqueue(Queued::Invocation {
+                plugin: plugin.into(),
+                node,
+                invocation: encoded,
+            })
+            .map_err(|BusFull| InvokeError::Full)
     }
 
     /// Records the services `plugin` provides and needs, in place of those it had, and
@@ -341,6 +453,22 @@ impl Bus {
         });
     }
 
+    /// Records that handle-commands call `id` of the node with `inbox`, a node of `plugin`,
+    /// takes the commands the app runs.
+    pub(crate) fn add_handler(&self, plugin: &str, inbox: &Inbox, id: u64) {
+        let mut topics = self.0.borrow_mut();
+        // As for servers, a plugin that handles and forgets in a loop would otherwise pile up
+        // handlers until the next delivery.
+        topics.handlers.retain(Handler::is_handling);
+        topics.handlers.push(Handler::new(plugin, inbox, id));
+    }
+
+    /// How many handle-commands calls the bus holds, for tests.
+    #[cfg(test)]
+    pub(crate) fn handler_count(&self) -> usize {
+        self.0.borrow().handlers.len()
+    }
+
     /// Subscribes call `id` of the node whose inbox is `inbox` to `topic`.
     pub(crate) fn subscribe(&self, topic: &str, inbox: &Inbox, id: u64) {
         self.0.borrow_mut().subscribers.push(Subscriber {
@@ -360,6 +488,7 @@ impl Topics {
             Queued::Message { delivered, .. }
             | Queued::Request { delivered, .. }
             | Queued::Answer { delivered, .. } => delivered.message.len(),
+            Queued::Invocation { invocation, .. } => invocation.len(),
         };
         let bytes = self.queued_bytes.saturating_add(len);
         if self.queued.len() >= MAX_QUEUED_BUS_MESSAGES || bytes > MAX_QUEUED_BUS_BYTES {

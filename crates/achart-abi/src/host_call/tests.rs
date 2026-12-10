@@ -423,7 +423,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 15, 0, 0xa0][..], 15), // tag 15, with a log's fields
+        (&[0x93, 16, 0, 0xa0][..], 16), // tag 16, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -624,6 +624,18 @@ fn the_service_layouts_are_fixed() {
     for request in [call, serve, respond] {
         assert_eq!(request.secrets(), None, "{request:?} carries no secrets");
     }
+}
+
+#[test]
+fn the_handle_commands_layout_is_fixed() {
+    let handle = HostRequest::HandleCommands;
+    assert_eq!(handle.encode().unwrap(), [0x91, 15]);
+    assert_eq!(HostRequest::decode(&[0x91, 15]), Ok(handle.clone()));
+    assert_eq!(handle.secrets(), None, "it carries no secrets");
+    assert_malformed(&[(
+        &[0x92, 15, 0],
+        "a handle commands call: an array of 1 at byte 0",
+    )]);
 }
 
 #[test]

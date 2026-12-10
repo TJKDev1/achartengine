@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::{CALL_SERVICE, HostRequest, SERVE, check_fields};
+use super::{CALL_SERVICE, HostRequest, RESPOND, SERVE, Unread, check_fields};
 use crate::read::Reader;
 use crate::write::Writer;
 use crate::{CallValue, DecodeError, TooLarge};
@@ -66,7 +66,7 @@ pub(super) fn read<'a>(
     reader: &mut Reader<'a>,
     tag: u64,
     fields: usize,
-) -> Result<HostRequest<'a>, DecodeError> {
+) -> Result<HostRequest<'a>, Unread> {
     match tag {
         CALL_SERVICE => {
             check_fields(fields, 3, "a service call: an array of 3")?;
@@ -81,13 +81,13 @@ pub(super) fn read<'a>(
                 service: reader.str("a service: a str")?,
             })
         }
-        // RESPOND, the only other tag `HostRequest::read` passes.
-        _ => {
+        RESPOND => {
             check_fields(fields, 3, "a respond call: an array of 3")?;
             Ok(HostRequest::Respond {
                 request: reader.uint("a request's id: an integer")?,
                 response: reader.bin("a response: a bin")?,
             })
         }
+        tag => Err(Unread::Unknown(tag)),
     }
 }
