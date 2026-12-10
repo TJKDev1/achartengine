@@ -169,6 +169,8 @@ pub enum ChartLayoutError {
     /// Every id has been handed out. An id is below `u64::MAX`, so the layout always has a next
     /// one to give.
     OutOfIds,
+    /// A chart would be inside more than [`ChartLayout::MAX_DEPTH`] splits.
+    TooDeep,
 }
 
 impl fmt::Display for ChartLayoutError {
@@ -192,6 +194,11 @@ impl fmt::Display for ChartLayoutError {
             }) => write!(f, "split {id} has no divider after child {after}"),
             Self::LastChart => write!(f, "a window needs at least one chart"),
             Self::OutOfIds => write!(f, "every id has been handed out"),
+            Self::TooDeep => write!(
+                f,
+                "a chart can be inside at most {} splits",
+                ChartLayout::MAX_DEPTH
+            ),
         }
     }
 }
@@ -199,6 +206,11 @@ impl fmt::Display for ChartLayoutError {
 impl core::error::Error for ChartLayoutError {}
 
 impl ChartLayout {
+    /// The most splits a chart can be inside. `workspace.json` nests three levels deeper for
+    /// each split and its reader stops at 64 levels (ADR 0035), so a layout 19 splits deep
+    /// would save but not open again.
+    pub const MAX_DEPTH: usize = 16;
+
     /// A layout of one chart, which gets id 0.
     #[must_use]
     pub fn single(chart: Chart) -> Self {
@@ -218,15 +230,15 @@ impl ChartLayout {
     /// [`ChartLayoutError::LonelySplit`] if a split has fewer than two children,
     /// [`ChartLayoutError::InvalidShare`] if a share isn't finite and above zero or a split's
     /// shares add up to infinity, [`ChartLayoutError::DuplicateChart`] or
-    /// [`ChartLayoutError::DuplicateSplit`] if an id is used twice, and
-    /// [`ChartLayoutError::OutOfIds`] if an id is `u64::MAX`.
+    /// [`ChartLayoutError::DuplicateSplit`] if an id is used twice,
+    /// [`ChartLayoutError::OutOfIds`] if an id is `u64::MAX`, and
+    /// [`ChartLayoutError::TooDeep`] if a chart is inside more than
+    /// [`MAX_DEPTH`](Self::MAX_DEPTH) splits.
     pub fn new(root: LayoutNode) -> Result<Self, ChartLayoutError> {
         let mut ids = Ids::default();
-        ids.check(&root)?;
-        Ok(Self {
-            root,
-            next_id: ids.next,
-        })
+        ids.check(&root, 0)?;
+        let next_id = ids.finish()?;
+        Ok(Self { root, next_id })
     }
 
     /// The tree of splits and charts.
@@ -268,8 +280,11 @@ impl ChartLayout {
     ///
     /// # Errors
     ///
-    /// [`ChartLayoutError::NoSuchChart`] if no chart has the id, and
-    /// [`ChartLayoutError::OutOfIds`] if every id has been handed out.
+    /// [`ChartLayoutError::NoSuchChart`] if no chart has the id,
+    /// [`ChartLayoutError::OutOfIds`] if every id has been handed out,
+    /// [`ChartLayoutError::TooDeep`] if the new split would put the charts inside more than
+    /// [`MAX_DEPTH`](Self::MAX_DEPTH) splits, and [`ChartLayoutError::InvalidShare`] if
+    /// `next_to`'s share is too small to halve.
     pub fn split(
         &mut self,
         next_to: ChartId,
@@ -300,7 +315,7 @@ impl ChartLayout {
                 Added::Split
             }
             LayoutNode::Chart { .. } => Added::Nothing,
-            LayoutNode::Split(split) => split.add(insert),
+            LayoutNode::Split(split) => split.add(insert, 1)?,
         };
         match added {
             Added::Nothing => return Err(ChartLayoutError::NoSuchChart(next_to)),
@@ -362,13 +377,10 @@ impl ChartLayout {
     /// Outer splits come before the splits inside them.
     #[must_use]
     pub fn dividers(&self, window: Area) -> Vec<(Divider, Area)> {
-        let mut dividers = Vec::new();
-        self.root.visit_areas(window, &mut |node, area| {
-            if let LayoutNode::Split(split) = node {
-                dividers.extend(split.divider_lines(area));
-            }
-        });
-        dividers
+        self.divider_lines(window)
+            .into_iter()
+            .map(|(divider, _, line)| (divider, line))
+            .collect()
     }
 
     /// The divider within `tolerance` pixels of the point (`x`, `y`), for the app to start a
@@ -377,10 +389,10 @@ impl ChartLayout {
     /// it. Returns `None` if the point is NaN.
     #[must_use]
     pub fn divider_at(&self, x: f64, y: f64, window: Area, tolerance: f64) -> Option<Divider> {
-        self.dividers(window)
+        self.divider_lines(window)
             .into_iter()
-            .filter_map(|(divider, line)| {
-                let distance = distance_to_line(line, x, y)?;
+            .filter_map(|(divider, direction, line)| {
+                let distance = distance_to_line(line, direction, x, y)?;
                 (distance <= tolerance).then_some((divider, distance))
             })
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
@@ -421,6 +433,17 @@ impl ChartLayout {
         let split = self.root.split_mut(divider.split).ok_or(missing)?;
         let pixels = split.direction.span(area);
         split.move_divider(divider.after, by, pixels, min_size)
+    }
+
+    /// [`dividers`](Self::dividers), with the direction of each one's split.
+    fn divider_lines(&self, window: Area) -> Vec<(Divider, Direction, Area)> {
+        let mut dividers = Vec::new();
+        self.root.visit_areas(window, &mut |node, area| {
+            if let LayoutNode::Split(split) = node {
+                dividers.extend(split.divider_lines(area));
+            }
+        });
+        dividers
     }
 
     /// The charts in `group`, in the order of [`charts`](Self::charts).
@@ -545,37 +568,44 @@ enum Added {
 }
 
 impl Split {
-    /// Adds the new chart beside the chart named `insert.next_to`, somewhere under this split.
-    fn add(&mut self, insert: Insert) -> Added {
+    /// Adds the new chart beside the chart named `insert.next_to`, somewhere under this split,
+    /// which is inside `depth` splits counting itself.
+    fn add(&mut self, insert: Insert, depth: usize) -> Result<Added, ChartLayoutError> {
         let next_to = insert.next_to;
         let index = self
             .children
             .iter()
             .position(|child| matches!(child.node, LayoutNode::Chart { id, .. } if id == next_to));
         let Some(index) = index else {
-            return self.add_below(insert);
+            return self.add_below(insert, depth);
         };
         let same_direction = self.direction == insert.direction;
         let Some(child) = self.children.get_mut(index) else {
-            return Added::Nothing;
+            return Ok(Added::Nothing);
         };
         if !same_direction {
+            if depth >= ChartLayout::MAX_DEPTH {
+                return Err(ChartLayoutError::TooDeep);
+            }
             insert.pair(&mut child.node);
-            return Added::Split;
+            return Ok(Added::Split);
         }
-        child.share /= 2.0;
+        let share = child.share / 2.0;
+        if share <= 0.0 {
+            return Err(ChartLayoutError::InvalidShare);
+        }
+        child.share = share;
         let at = match insert.place {
             Place::Before => index,
             Place::After => index.saturating_add(1),
         };
-        let share = child.share;
         let node = insert.new;
         self.children.insert(at, SplitChild { share, node });
-        Added::Chart
+        Ok(Added::Chart)
     }
 
     /// [`add`](Self::add) for a chart in one of this split's child splits.
-    fn add_below(&mut self, insert: Insert) -> Added {
+    fn add_below(&mut self, insert: Insert, depth: usize) -> Result<Added, ChartLayoutError> {
         // The new chart moves into the one child split that holds the chart, so find that
         // child first.
         let holder = self
@@ -586,8 +616,8 @@ impl Split {
                 LayoutNode::Split(_) | LayoutNode::Chart { .. } => None,
             });
         match holder {
-            Some(split) => split.add(insert),
-            None => Added::Nothing,
+            Some(split) => split.add(insert, depth.saturating_add(1)),
+            None => Ok(Added::Nothing),
         }
     }
 
@@ -646,7 +676,7 @@ impl Split {
     }
 
     /// The line of each divider of this split when it takes up `area`.
-    fn divider_lines(&self, area: Area) -> Vec<(Divider, Area)> {
+    fn divider_lines(&self, area: Area) -> Vec<(Divider, Direction, Area)> {
         let areas = self.child_areas(area);
         areas
             .iter()
@@ -659,7 +689,7 @@ impl Split {
                     split: self.id,
                     after,
                 };
-                (divider, line)
+                (divider, self.direction, line)
             })
             .collect()
     }
@@ -693,6 +723,13 @@ impl Split {
         }
         let first_pixels = (first.share * pixels_per_share + by).clamp(min_size, highest);
         let new_first = first_pixels / pixels_per_share;
+        // Taken from the pair's total rather than from pixels, so the pair keeps its share of
+        // the split however many times the divider is dragged.
+        let new_second = pair_share - new_first;
+        // A `min_size` far below a pixel can round a share to zero, which breaks the invariant.
+        if new_first <= 0.0 || new_second <= 0.0 {
+            return Ok(false);
+        }
         #[expect(
             clippy::float_cmp,
             reason = "any change at all is a move the app may want to take back"
@@ -701,9 +738,7 @@ impl Split {
             return Ok(false);
         }
         first.share = new_first;
-        // Taken from the pair's total rather than from pixels, so the pair keeps its share of
-        // the split however many times the divider is dragged.
-        second.share = pair_share - new_first;
+        second.share = new_second;
         Ok(true)
     }
 }
@@ -788,16 +823,13 @@ fn collapse(node: &mut LayoutNode) {
     }
 }
 
-/// How far the point (`x`, `y`) is from `line`, an area with no width or no height. `None` if
-/// the point is past either end of the line or NaN.
-fn distance_to_line(line: Area, x: f64, y: f64) -> Option<f64> {
+/// How far the point (`x`, `y`) is from `line`, the line of a divider in a split of
+/// `direction`. `None` if the point is past either end of the line or NaN.
+fn distance_to_line(line: Area, direction: Direction, x: f64, y: f64) -> Option<f64> {
     let within = |span: Span, at: f64| (span.min()..=span.max()).contains(&at);
-    #[expect(clippy::float_cmp, reason = "a divider's line has exactly equal ends")]
-    let vertical = line.x.start == line.x.end;
-    if vertical {
-        within(line.y, y).then(|| (x - line.x.start).abs())
-    } else {
-        within(line.x, x).then(|| (y - line.y.start).abs())
+    match direction {
+        Direction::LeftToRight => within(line.y, y).then(|| (x - line.x.start).abs()),
+        Direction::TopToBottom => within(line.x, x).then(|| (y - line.y.start).abs()),
     }
     .filter(|distance| !distance.is_nan())
 }
@@ -812,12 +844,10 @@ struct Ids {
 }
 
 impl Ids {
-    fn check(&mut self, node: &LayoutNode) -> Result<(), ChartLayoutError> {
+    /// Checks `node`, which is inside `depth` splits, and collects its ids.
+    fn check(&mut self, node: &LayoutNode, depth: usize) -> Result<(), ChartLayoutError> {
         match node {
             LayoutNode::Chart { id, .. } => {
-                if self.charts.contains(id) {
-                    return Err(ChartLayoutError::DuplicateChart(*id));
-                }
                 self.charts.push(*id);
                 self.use_id(id.0)
             }
@@ -825,8 +855,8 @@ impl Ids {
                 if split.children.len() < 2 {
                     return Err(ChartLayoutError::LonelySplit(split.id));
                 }
-                if self.splits.contains(&split.id) {
-                    return Err(ChartLayoutError::DuplicateSplit(split.id));
+                if depth >= ChartLayout::MAX_DEPTH {
+                    return Err(ChartLayoutError::TooDeep);
                 }
                 self.splits.push(split.id);
                 self.use_id(split.id.0)?;
@@ -834,9 +864,24 @@ impl Ids {
                 split
                     .children
                     .iter()
-                    .try_for_each(|child| self.check(&child.node))
+                    .try_for_each(|child| self.check(&child.node, depth.saturating_add(1)))
             }
         }
+    }
+
+    /// The first id to hand out, once no id turns out to be used twice. The ids are sorted
+    /// rather than searched one by one, since `ChartLayout::new` reads files a user may have
+    /// edited, and a split of many charts would take quadratic time.
+    fn finish(mut self) -> Result<u64, ChartLayoutError> {
+        self.charts.sort_unstable();
+        self.splits.sort_unstable();
+        if let Some(id) = first_repeat(&self.charts) {
+            return Err(ChartLayoutError::DuplicateChart(id));
+        }
+        if let Some(id) = first_repeat(&self.splits) {
+            return Err(ChartLayoutError::DuplicateSplit(id));
+        }
+        Ok(self.next)
     }
 
     fn use_id(&mut self, id: u64) -> Result<(), ChartLayoutError> {
@@ -846,6 +891,14 @@ impl Ids {
         self.next = self.next.max(id.saturating_add(1));
         Ok(())
     }
+}
+
+/// The first id of sorted `ids` that appears twice.
+fn first_repeat<T: Copy + PartialEq>(ids: &[T]) -> Option<T> {
+    ids.windows(2).find_map(|pair| match pair {
+        [a, b] if a == b => Some(*a),
+        _ => None,
+    })
 }
 
 fn check_shares(children: &[SplitChild]) -> Result<(), ChartLayoutError> {

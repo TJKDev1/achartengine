@@ -32,6 +32,7 @@ pub achart_view::ChartLayoutError::LonelySplit(achart_view::SplitId)
 pub achart_view::ChartLayoutError::NoSuchChart(achart_view::ChartId)
 pub achart_view::ChartLayoutError::NoSuchDivider(achart_view::Divider)
 pub achart_view::ChartLayoutError::OutOfIds
+pub achart_view::ChartLayoutError::TooDeep
 impl core::clone::Clone for achart_view::ChartLayoutError
 pub fn achart_view::ChartLayoutError::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::ChartLayoutError
@@ -593,6 +594,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartId
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartId
 pub struct achart_view::ChartLayout
 impl achart_view::ChartLayout
+pub const achart_view::ChartLayout::MAX_DEPTH: usize
 pub fn achart_view::ChartLayout::areas(&self, achart_view::Area) -> alloc::vec::Vec<(achart_view::ChartId, achart_view::Area)>
 pub fn achart_view::ChartLayout::chart(&self, achart_view::ChartId) -> core::option::Option<&achart_view::Chart>
 pub fn achart_view::ChartLayout::chart_at(&self, f64, f64, achart_view::Area) -> core::option::Option<achart_view::ChartId>

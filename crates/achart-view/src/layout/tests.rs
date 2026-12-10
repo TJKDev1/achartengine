@@ -694,6 +694,10 @@ fn errors_read_as_sentences() {
             ChartLayoutError::LastChart,
             "a window needs at least one chart",
         ),
+        (
+            ChartLayoutError::TooDeep,
+            "a chart can be inside at most 16 splits",
+        ),
     ];
     for (error, expected) in cases {
         assert_eq!(alloc::format!("{error}"), expected);
@@ -762,4 +766,93 @@ fn a_chart_in_the_second_of_two_inner_splits_is_found() {
         })
         .collect();
     assert_eq!(sizes, [2, 3], "the new chart joined the second column");
+}
+
+/// Chart 0 inside `depth` splits that alternate direction, with charts 1 and up beside it.
+fn deep(depth: u64) -> LayoutNode {
+    (0..depth).fold(leaf(0), |inner, level| {
+        let direction = if level % 2 == 0 {
+            Direction::LeftToRight
+        } else {
+            Direction::TopToBottom
+        };
+        let beside = leaf(level + 1);
+        split(
+            100 + level,
+            direction,
+            vec![child(1.0, inner), child(1.0, beside)],
+        )
+    })
+}
+
+#[test]
+fn a_layout_nests_at_most_max_depth_splits() {
+    let max = u64::try_from(ChartLayout::MAX_DEPTH).unwrap();
+    assert_eq!(
+        ChartLayout::new(deep(max + 1)),
+        Err(ChartLayoutError::TooDeep),
+        "new refuses a deeper tree"
+    );
+    // The innermost split, around chart 0, runs left to right.
+    let mut layout = ChartLayout::new(deep(max)).unwrap();
+    let before = layout.clone();
+    assert_eq!(
+        layout.split(ChartId(0), Direction::TopToBottom, Place::After, plain()),
+        Err(ChartLayoutError::TooDeep),
+        "a new split would be one too deep"
+    );
+    assert_eq!(layout, before, "nothing changed");
+    assert!(
+        layout
+            .split(ChartId(0), Direction::LeftToRight, Place::After, plain())
+            .is_ok(),
+        "joining the innermost split adds no depth"
+    );
+}
+
+#[test]
+fn a_tiny_minimum_size_never_leaves_a_share_of_zero() {
+    let mut layout = ChartLayout::new(two((1.0, leaf(0)), (1e20, leaf(1)))).unwrap();
+    let divider = Divider {
+        split: SplitId(5),
+        after: 0,
+    };
+    let moved = layout.move_divider(divider, 1e9, window(), 1e-300);
+    assert_eq!(moved, Ok(false), "the second share would round to zero");
+    let LayoutNode::Split(root) = layout.root() else {
+        panic!("the root is a chart");
+    };
+    assert!(root.children.iter().all(|one| one.share > 0.0));
+}
+
+#[test]
+fn a_share_too_small_to_halve_is_an_error() {
+    let mut layout = ChartLayout::new(two((f64::from_bits(1), leaf(0)), (1.0, leaf(1)))).unwrap();
+    let before = layout.clone();
+    assert_eq!(
+        layout.split(ChartId(0), Direction::LeftToRight, Place::After, plain()),
+        Err(ChartLayoutError::InvalidShare)
+    );
+    assert_eq!(layout, before, "nothing changed");
+}
+
+#[test]
+fn a_divider_in_a_window_of_no_width_is_hit_along_y() {
+    let layout = ChartLayout::new(split(
+        5,
+        Direction::TopToBottom,
+        vec![child(1.0, leaf(0)), child(1.0, leaf(1))],
+    ))
+    .unwrap();
+    let flat = area((10.0, 10.0), (0.0, 100.0));
+    let expected = Divider {
+        split: SplitId(5),
+        after: 0,
+    };
+    assert_eq!(
+        layout.divider_at(10.0, 51.0, flat, 2.0),
+        Some(expected),
+        "a pixel below the line"
+    );
+    assert_eq!(layout.divider_at(10.0, 60.0, flat, 2.0), None, "too far");
 }
