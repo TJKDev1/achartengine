@@ -15,8 +15,10 @@ declare -A allowed=(
   [achart-core]=""
   # The view: scales, the viewport, layout and hit-testing (ADR 0013); hit shapes use draw points.
   [achart-view]="achart-core achart-draw"
-  [achart-abi]="achart-core"
-  [achart-host]="achart-core achart-abi"
+  # The tool role's messages carry frames, draw commands and hit shapes (ADR 0048).
+  [achart-abi]="achart-core achart-draw achart-view achart-tools"
+  # `PluginTool` runs a tool plugin as a `Tool` of achart-tools (ADR 0048).
+  [achart-host]="achart-core achart-abi achart-draw achart-tools"
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
@@ -27,8 +29,9 @@ declare -A allowed=(
   # workspace.json: the saved graph from core, settings from the ABI, viewport and panes from
   # the view (ADR 0035).
   [achart-workspace]="achart-core achart-abi achart-view"
-  # The plugin side of the ABI: plugins link it instead of the host.
-  [achart-sdk]="achart-core achart-abi"
+  # The plugin side of the ABI: plugins link it instead of the host. A tool plugin implements
+  # achart-tools' `Tool` and draws with achart-draw (ADR 0048).
+  [achart-sdk]="achart-core achart-abi achart-draw achart-view achart-tools"
   # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
   # as dev-dependencies; the test plugins below may build them as plugins.
   [achart-sources]="achart-core"
@@ -41,6 +44,8 @@ declare -A allowed=(
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
   [achart-plugin-alert]="achart-sdk"
+  # achart-tools' trendline as a tool plugin (ADR 0048).
+  [achart-plugin-trendline]="achart-tools achart-sdk"
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
   # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, and two
@@ -76,6 +81,7 @@ declare -A forbidden=(
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
+  [achart-plugin-trendline]="$engine_forbidden"
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"

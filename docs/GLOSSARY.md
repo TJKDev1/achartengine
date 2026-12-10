@@ -141,7 +141,9 @@ the current theme when it draws, so changing the theme restyles every plugin wit
 
 **Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps
 no state: the host's editor runs the gestures and asks the tool to create, drag and draw a
-drawing's state ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md)).
+drawing's state. A tool plugin answers those calls as the Create, Drag and Draw messages
+([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md),
+[ADR 0048](adr/0048-tool-plugins.md)).
 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record

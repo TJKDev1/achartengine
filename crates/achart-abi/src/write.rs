@@ -47,6 +47,10 @@ impl Writer {
         ignore_infallible_value(&encode::write_f64(&mut self.bytes, value));
     }
 
+    pub(crate) fn f32(&mut self, value: f32) {
+        ignore_infallible_value(&encode::write_f32(&mut self.bytes, value));
+    }
+
     pub(crate) fn uint(&mut self, value: u64) {
         ignore_infallible_value(&encode::write_uint(&mut self.bytes, value));
     }

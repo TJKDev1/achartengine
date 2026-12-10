@@ -92,6 +92,10 @@ fn errors_explain_themselves() {
             ToolError::UnknownTool(String::from("fibonacci")),
             "there is no fibonacci tool",
         ),
+        (
+            ToolError::Plugin(String::from("plugin ran out of fuel")),
+            "the tool plugin failed: plugin ran out of fuel",
+        ),
     ];
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");

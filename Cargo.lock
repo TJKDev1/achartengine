@@ -7,6 +7,9 @@ name = "achart-abi"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+ "achart-draw",
+ "achart-tools",
+ "achart-view",
  "rmp",
 ]
 
@@ -45,6 +48,9 @@ version = "0.0.0"
 dependencies = [
  "achart-abi",
  "achart-core",
+ "achart-draw",
+ "achart-tools",
+ "achart-view",
  "hmac",
  "sha2 0.11.3",
 ]
@@ -112,11 +118,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-plugin-trendline"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+ "achart-tools",
+]
+
+[[package]]
 name = "achart-sdk"
 version = "0.0.0"
 dependencies = [
  "achart-abi",
  "achart-core",
+ "achart-draw",
+ "achart-tools",
+ "achart-view",
 ]
 
 [[package]]

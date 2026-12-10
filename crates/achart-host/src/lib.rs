@@ -14,6 +14,9 @@
 //! the node's latest update, and [`reload`] builds a plugin's nodes again from a new module
 //! (ADR 0034).
 //!
+//! [`PluginTool`] runs a plugin with the `tool` role as a drawing tool that the editor of
+//! `achart-tools` calls like a native one (ADR 0048).
+//!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
 //! describes a form for them that an app draws with its own widgets (ADR 0040).
@@ -53,6 +56,7 @@ mod socket;
 mod storage;
 #[cfg(test)]
 mod test_runtime;
+mod tool;
 
 /// The level of a [`LogLine`].
 pub use achart_abi::LogLevel;
@@ -100,3 +104,4 @@ pub use socket::{
     SocketId, SocketRequest, StreamEnded,
 };
 pub use storage::{Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, StorageBackend, StorageCall};
+pub use tool::PluginTool;

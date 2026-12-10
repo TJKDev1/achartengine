@@ -15,7 +15,10 @@ cargo-fuzz = true
 [dependencies]
 achart-abi = { path = "../crates/achart-abi" }
 achart-core = { path = "../crates/achart-core" }
+achart-draw = { path = "../crates/achart-draw" }
 achart-host = { path = "../crates/achart-host" }
+achart-tools = { path = "../crates/achart-tools" }
+achart-view = { path = "../crates/achart-view" }
 libfuzzer-sys = "0.4.13"
 
 [[bin]]

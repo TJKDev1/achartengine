@@ -384,7 +384,11 @@ fn an_update_carries_the_results_that_arrived_once() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { results, .. } => Some(results),
-            Request::Init { .. } | Request::OutputsFor { .. } => None,
+            Request::Init { .. }
+            | Request::OutputsFor { .. }
+            | Request::Create { .. }
+            | Request::Drag { .. }
+            | Request::Draw { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -589,7 +593,11 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } | Request::OutputsFor { .. } => None,
+            Request::Init { .. }
+            | Request::OutputsFor { .. }
+            | Request::Create { .. }
+            | Request::Drag { .. }
+            | Request::Draw { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -757,7 +765,11 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } | Request::OutputsFor { .. } => None,
+            Request::Init { .. }
+            | Request::OutputsFor { .. }
+            | Request::Create { .. }
+            | Request::Drag { .. }
+            | Request::Draw { .. } => None,
         })
         .collect()
 }
@@ -1292,7 +1304,11 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. } | Request::OutputsFor { .. } => None,
+            Request::Init { .. }
+            | Request::OutputsFor { .. }
+            | Request::Create { .. }
+            | Request::Drag { .. }
+            | Request::Draw { .. } => None,
         })
         .collect();
     assert_eq!(

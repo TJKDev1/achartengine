@@ -73,6 +73,9 @@ impl ComputePlugin {
                 let node = self.node.as_ref().ok_or("OutputsFor came before Init")?;
                 Ok(Response::Outputs(node.outputs_for(&inputs)))
             }
+            Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
+                Err("a compute plugin doesn't answer the tool messages".into())
+            }
         }
     }
 

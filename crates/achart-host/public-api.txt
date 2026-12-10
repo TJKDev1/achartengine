@@ -661,6 +661,25 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::Ref
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::PluginTool<P>
+impl<P: achart_host::Plugin> achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::new(P, impl core::convert::Into<alloc::string::String>, u64) -> Self
+impl<P: achart_host::Plugin> achart_tools::Tool for achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::create(&self, achart_draw::Point, &achart_tools::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::drag(&self, &[u8], achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::draw(&self, &[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<achart_tools::Drawn, achart_tools::ToolError>
+pub fn achart_host::PluginTool<P>::kind(&self) -> &str
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginTool<P>
+pub fn achart_host::PluginTool<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginTool<P>
+impl<P> !core::marker::Freeze for achart_host::PluginTool<P>
+impl<P> core::marker::Move for achart_host::PluginTool<P>
+impl<P> core::marker::Send for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Send
+impl<P> !core::marker::Sync for achart_host::PluginTool<P>
+impl<P> core::marker::Unpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginTool<P>
+impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::Provider
 pub achart_host::Provider::plugin: alloc::string::String
 pub achart_host::Provider::version: achart_abi::services::version::Version

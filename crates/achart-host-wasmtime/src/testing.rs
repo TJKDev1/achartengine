@@ -6,7 +6,8 @@
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
 //! checks what the plugin logs, stores or fetches makes the node with [`plugin_node_in`]
 //! instead, which runs it in a [`TestHost`]. The test plugins under `plugins/` and
-//! `crates/achart-host-wasmtime/test-plugins` do this.
+//! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
+//! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -23,6 +24,8 @@ use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
     Timestamp,
 };
+/// The tool [`plugin_tool`] returns.
+pub use achart_host::PluginTool;
 /// The permissions a [`TestHost`]'s user approves.
 pub use achart_host::manifest::Permission;
 use achart_host::manifest::Role;
@@ -40,6 +43,8 @@ pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services
 use achart_host::{
     Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
 };
+
+use crate::WasmtimePlugin;
 /// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
 /// [`ReloadError`] says which node it couldn't build.
 pub use achart_host::{ReloadError, reload};
@@ -219,7 +224,14 @@ pub fn plugin_node_in(
         .into_iter()
         .find(|role| manifest.roles.contains(role))
         .ok_or_else(|| NodeError {
-            message: format!("`{}` is neither a compute nor a sink plugin", manifest.id),
+            message: if manifest.roles.contains(&Role::Tool) {
+                format!(
+                    "`{}` is a tool plugin; run it with `plugin_tool`",
+                    manifest.id
+                )
+            } else {
+                format!("`{}` is neither a compute nor a sink plugin", manifest.id)
+            },
         })?;
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     // A test asks the bus about unmet needs when it wants to know.
@@ -249,17 +261,46 @@ fn node_without_manifest(
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
-    let limits = Limits {
-        fuel: START_FUEL,
-        memory_bytes: 64 << 20,
-        deadline_ticks: None,
-    };
     let link = services.link();
     let plugin = runtime
-        .instantiate(&module, limits, services)
+        .instantiate(&module, start_limits(), services)
         .map_err(|error| node_error(&error))?;
     let node = PluginNode::new(plugin, role, settings, fuel, link.clone())?;
     Ok((Box::new(node), link))
+}
+
+/// Runs the tool plugin in `wasm` as a [`PluginTool`] whose kind is the plugin's id, giving each
+/// call `fuel`. Its host calls are answered with nothing granted, since a tool asks for no
+/// permissions.
+///
+/// # Errors
+///
+/// If the manifest can't be read or lacks the `tool` role, or the module can't be loaded or
+/// started.
+pub fn plugin_tool(
+    wasm: &[u8],
+    fuel: u64,
+) -> Result<PluginTool<WasmtimePlugin<HostServices>>, String> {
+    let manifest = read_manifest(wasm).map_err(|error| error.to_string())?;
+    if !manifest.roles.contains(&Role::Tool) {
+        return Err(format!("`{}` isn't a tool plugin", manifest.id));
+    }
+    let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
+    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let module = runtime.load(wasm).map_err(|error| error.to_string())?;
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| error.to_string())?;
+    Ok(PluginTool::new(plugin, manifest.id, fuel))
+}
+
+/// The limits a plugin starts with: [`START_FUEL`] for its start function, and 64 MiB of memory.
+fn start_limits() -> Limits {
+    Limits {
+        fuel: START_FUEL,
+        memory_bytes: 64 << 20,
+        deadline_ticks: None,
+    }
 }
 
 fn node_error(error: &PluginError) -> NodeError {

@@ -187,7 +187,11 @@ fn orders_passed(broker: &Broker) -> Vec<i64> {
         .iter()
         .filter_map(|request| match Request::decode(request).unwrap() {
             Request::Update { inputs, .. } => Some(inputs),
-            Request::Init { .. } | Request::OutputsFor { .. } => None,
+            Request::Init { .. }
+            | Request::OutputsFor { .. }
+            | Request::Create { .. }
+            | Request::Drag { .. }
+            | Request::Draw { .. } => None,
         })
         .flatten()
         .flatten()
