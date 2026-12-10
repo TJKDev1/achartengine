@@ -361,9 +361,23 @@ fn undo_and_redo_restart_the_same_nodes_again() {
         .steps
         .iter()
         .flat_map(|step| &step.edits)
-        .filter(|edit| matches!(edit, HostEdit::Restart { .. }))
+        .filter(|edit| !matches!(edit, HostEdit::Add { .. } | HostEdit::Connect { .. }))
+        .filter(|edit| !matches!(edit, HostEdit::Wake { .. }))
         .collect();
-    assert_eq!(edits.len(), 3, "the restart, its undo and its redo");
+    let restart = HostEdit::Restart { node: chain.first };
+    assert_eq!(
+        edits,
+        [
+            &restart,
+            &HostEdit::Undo {
+                edits: vec![restart.clone()]
+            },
+            &HostEdit::Redo {
+                edits: vec![restart.clone()]
+            },
+        ],
+        "the restart, its undo and its redo"
+    );
 }
 
 #[test]

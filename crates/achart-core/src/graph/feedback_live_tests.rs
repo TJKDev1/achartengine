@@ -137,6 +137,46 @@ impl Node for OnBars {
     }
 }
 
+/// An [`OnBars`] that, starting over, sends its order for the last bar as an append after the
+/// reset of the others. The graph passes that append on as a revise, since the node is starting
+/// over (ADR 0037), so a gate that has seen orders up to that bar mustn't pass it.
+#[derive(Debug)]
+struct AppendsLastOnStart;
+
+impl Node for AppendsLastOnStart {
+    fn inputs(&self) -> Vec<Schema> {
+        OnBars.inputs()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        OnBars.outputs()
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let orders = OnBars.update(context, inputs)?;
+        if !context.starting_over() {
+            return Ok(orders);
+        }
+        let [bars, fills] = inputs else {
+            panic!("AppendsLastOnStart has two inputs, got {}", inputs.len());
+        };
+        let quantity = f64::from(u32::try_from(fills.dataset.row_count()).unwrap()) + 1.0;
+        let times = time_column(bars.dataset);
+        let Some((last, older)) = times.split_last() else {
+            return Ok(orders);
+        };
+        let quantities = vec![quantity; older.len()];
+        Ok(vec![vec![
+            Change::Reset(bars_at(older, &quantities)),
+            Change::Append(bar(last.0, quantity)),
+        ]])
+    }
+}
+
 /// Orders at the time of its second-to-last fill whenever that's later than its last order: a
 /// strategy that dates its orders by its fills, and so can date one in the fills' history.
 #[derive(Debug, Default)]
@@ -283,8 +323,8 @@ impl Node for Broker {
     }
 }
 
-/// Builds `clock`, `fetching`, `on-bars`, `echo` and `broker` nodes. Every broker answers as
-/// `answers` says and records into `passed`.
+/// Builds `clock`, `fetching`, `on-bars`, `appends-last`, `echo` and `broker` nodes. Every
+/// broker answers as `answers` says and records into `passed`.
 fn factory(
     answers: Answers,
     passed: Rc<RefCell<Vec<i64>>>,
@@ -295,6 +335,7 @@ fn factory(
             pages: fetched_pages(),
         })),
         "on-bars" => Ok(Box::new(OnBars)),
+        "appends-last" => Ok(Box::new(AppendsLastOnStart)),
         "echo" => Ok(Box::<EchoFills>::default()),
         "broker" => Ok(Box::new(Broker {
             answers: answers.clone(),
@@ -564,4 +605,43 @@ fn a_replay_holds_back_the_same_fetched_bars() {
         replayed.replay(step, &mut nodes).unwrap();
     }
     assert_eq!(*passed.borrow(), [13, 14, 15]);
+}
+
+#[test]
+fn undoing_a_feedback_disconnect_after_a_reload_keeps_history_from_the_armed_gate() {
+    let mut reloaded = Loop::new("appends-last", filling());
+    reloaded.step(1..=3);
+    let mut nodes = reloaded.nodes();
+    reloaded.graph.disconnect(reloaded.strategy.input(1));
+    assert!(reloaded.graph.undo(&mut nodes).unwrap());
+    // The redo now holds the disconnect, and the save keeps it.
+    let loaded = Graph::load(&reloaded.graph.save(), &mut nodes).unwrap();
+    assert!(!loaded.history_dropped, "the history fits");
+    reloaded.graph = loaded.graph;
+    reloaded.step(4..=7);
+    // The loaded loop starts over as a new one does, and its gate has seen the order at 7.
+    assert_eq!(reloaded.passed(), [3, 6, 7]);
+    assert!(reloaded.graph.redo(&mut nodes).unwrap());
+    reloaded.step([8]);
+    assert!(reloaded.graph.undo(&mut nodes).unwrap());
+    reloaded.step(9..=11);
+    // The undo starts the strategy over in step 9. It resends its orders for bars 1 to 8 as a
+    // reset and the order at 9 as an append, which the graph passes on as a revise, so the gate
+    // that saw the order at 7 doesn't pass it. The broker isn't rewired, so it stays live and
+    // the order at 10 passes.
+    assert_eq!(reloaded.passed(), [3, 6, 7, 10, 11]);
+
+    let passed = Rc::default();
+    let mut replay_nodes = factory(reloaded.answers.clone(), Rc::clone(&passed));
+    let mut replayed = Graph::with_seed(reloaded.graph.journal().seed);
+    for step in &reloaded.graph.journal().steps {
+        replayed.replay(step, &mut replay_nodes).unwrap();
+    }
+    assert_eq!(
+        *passed.borrow(),
+        [6, 7, 10, 11],
+        "the replay passes the orders the loaded graph passed"
+    );
+    assert_eq!(replayed.can_undo(), reloaded.graph.can_undo());
+    assert_eq!(replayed.can_redo(), reloaded.graph.can_redo());
 }

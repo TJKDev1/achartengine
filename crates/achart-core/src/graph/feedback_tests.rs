@@ -1,7 +1,9 @@
 //! Tests of feedback edges, which hand a node's changes to another one step later (ADR 0042).
 
 use super::replay_tests::{RandomWalk, bar, bars_schema, describe};
-use super::{ConnectError, Connection, Context, Edge, Graph, Input, Node, NodeError, NodeId};
+use super::{
+    ConnectError, Connection, Context, Edge, Graph, Input, Node, NodeError, NodeId, SavedEdit,
+};
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -325,16 +327,20 @@ fn undo_puts_a_feedback_edge_back_as_one() {
     };
     fed.graph.remove(fed.mirror);
     assert_eq!(fed.graph.undo(&mut nodes), Ok(true));
-    assert_eq!(
-        fed.graph.edits.last(),
-        Some(&feedback),
+    assert!(
+        matches!(
+            fed.graph.edits.last(),
+            Some(HostEdit::Undo { edits }) if edits.last() == Some(&feedback)
+        ),
         "undoing the remove connects the mirror's feedback edge again"
     );
     fed.graph.disconnect(fed.counter.input(1));
     assert_eq!(fed.graph.undo(&mut nodes), Ok(true));
-    assert_eq!(
-        fed.graph.edits.last(),
-        Some(&feedback),
+    assert!(
+        matches!(
+            fed.graph.edits.last(),
+            Some(HostEdit::Undo { edits }) if edits.last() == Some(&feedback)
+        ),
         "undoing the disconnect connects it again as feedback"
     );
     assert_eq!(fed.graph.order(), [fed.walk, fed.counter, fed.mirror]);
@@ -553,4 +559,40 @@ fn only_new_rows_at_the_end_dont_count_as_history_over_a_feedback_edge() {
     for (changes, expected, case) in cases {
         assert_eq!(only_new_rows(&changes, 4), expected, "{case}");
     }
+}
+
+#[test]
+fn undo_after_a_reload_takes_back_a_feedback_connection() {
+    let mut fed = Loop::new();
+    let mut nodes = factory(Rc::clone(&fed.seen));
+    let wired = fed.graph.save().connections;
+    fed.graph.disconnect(fed.counter.input(1));
+    let saved = fed.graph.save();
+    assert_eq!(
+        saved.history.undo.last(),
+        Some(&vec![SavedEdit::Connect(Connection::feedback(
+            fed.mirror.output(0),
+            fed.counter.input(1),
+        ))]),
+        "the history keeps the edge's kind"
+    );
+    let loaded = Graph::load(&saved, &mut nodes).unwrap();
+    assert!(!loaded.history_dropped, "the history fits");
+    let mut reloaded = loaded.graph;
+    assert_eq!(reloaded.undo(&mut nodes), Ok(true), "the disconnect");
+    assert_eq!(
+        reloaded.save().connections,
+        wired,
+        "the feedback edge is back"
+    );
+    assert_eq!(reloaded.redo(&mut nodes), Ok(true), "the disconnect again");
+    assert_eq!(reloaded.undo(&mut nodes), Ok(true), "and back");
+
+    reloaded.wake(fed.walk);
+    reloaded.step(Timestamp(10)).unwrap();
+    let mut replayed = Graph::with_seed(reloaded.journal().seed);
+    for step in &reloaded.journal().steps {
+        replayed.replay(step, &mut nodes).unwrap();
+    }
+    assert_eq!(replayed.save(), reloaded.save(), "a replay ends the same");
 }

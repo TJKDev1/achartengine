@@ -54,7 +54,10 @@ or an add, change or remove of a drawing. The journal records them, and undo tak
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each
 journaled node (a source, a broker, or a plugin with any permission) returned, so a replay feeds
-those results back and runs every other node again ([§7](DESIGN.md#7-determinism-d8)).
+those results back and runs every other node again. It also marks where groups of edits start and
+end, the edits each undo and redo made, and the undo history a load set, so a replay rebuilds the
+history ([§7](DESIGN.md#7-determinism-d8),
+[ADR 0045](adr/0045-undo-history-across-reload-and-replay.md)).
 
 **Key**: the column a dataset is ordered by, often time. It must be an `f64`, `i64` or timestamp
 column in ascending order, with no NaN or missing values ([§5](DESIGN.md#5-data-model)).

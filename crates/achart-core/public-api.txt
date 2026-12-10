@@ -264,6 +264,7 @@ pub achart_core::HostEdit::Add::node: achart_core::NodeId
 pub achart_core::HostEdit::AddDrawing
 pub achart_core::HostEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::HostEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::HostEdit::BeginGroup
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
 pub achart_core::HostEdit::Connect::to: achart_core::InputPort
@@ -272,9 +273,12 @@ pub achart_core::HostEdit::ConnectFeedback::from: achart_core::OutputPort
 pub achart_core::HostEdit::ConnectFeedback::to: achart_core::InputPort
 pub achart_core::HostEdit::Disconnect
 pub achart_core::HostEdit::Disconnect::input: achart_core::InputPort
+pub achart_core::HostEdit::EndGroup
 pub achart_core::HostEdit::LoadOlder
 pub achart_core::HostEdit::LoadOlder::from: achart_core::Timestamp
 pub achart_core::HostEdit::LoadOlder::node: achart_core::NodeId
+pub achart_core::HostEdit::Redo
+pub achart_core::HostEdit::Redo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Remove
 pub achart_core::HostEdit::Remove::node: achart_core::NodeId
 pub achart_core::HostEdit::RemoveDrawing
@@ -292,6 +296,10 @@ pub achart_core::HostEdit::Restore::node: achart_core::NodeId
 pub achart_core::HostEdit::SetDrawing
 pub achart_core::HostEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::SetDrawing::state: alloc::vec::Vec<u8>
+pub achart_core::HostEdit::SetHistory
+pub achart_core::HostEdit::SetHistory::history: achart_core::SavedHistory
+pub achart_core::HostEdit::Undo
+pub achart_core::HostEdit::Undo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Wake
 pub achart_core::HostEdit::Wake::node: achart_core::NodeId
 impl core::clone::Clone for achart_core::HostEdit
@@ -505,6 +513,44 @@ impl core::marker::Unpin for achart_core::RunError
 impl core::marker::UnsafeUnpin for achart_core::RunError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RunError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::RunError
+pub enum achart_core::SavedEdit
+pub achart_core::SavedEdit::AddDrawing
+pub achart_core::SavedEdit::AddDrawing::drawing: achart_core::Drawing
+pub achart_core::SavedEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::Connect(achart_core::Connection)
+pub achart_core::SavedEdit::Disconnect
+pub achart_core::SavedEdit::Disconnect::input: achart_core::InputPort
+pub achart_core::SavedEdit::Remove
+pub achart_core::SavedEdit::Remove::node: achart_core::NodeId
+pub achart_core::SavedEdit::RemoveDrawing
+pub achart_core::SavedEdit::RemoveDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::Replace
+pub achart_core::SavedEdit::Replace::node: achart_core::SavedNode
+pub achart_core::SavedEdit::Restart
+pub achart_core::SavedEdit::Restart::node: achart_core::NodeId
+pub achart_core::SavedEdit::Restart::nodes: alloc::vec::Vec<achart_core::SavedNode>
+pub achart_core::SavedEdit::Restore
+pub achart_core::SavedEdit::Restore::node: achart_core::SavedNode
+pub achart_core::SavedEdit::SetDrawing
+pub achart_core::SavedEdit::SetDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::SetDrawing::state: alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_core::SavedEdit
+pub fn achart_core::SavedEdit::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedEdit
+impl core::cmp::PartialEq for achart_core::SavedEdit
+pub fn achart_core::SavedEdit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::SavedEdit
+pub fn achart_core::SavedEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedEdit
+impl core::marker::Forget for achart_core::SavedEdit
+impl core::marker::Freeze for achart_core::SavedEdit
+impl core::marker::Move for achart_core::SavedEdit
+impl core::marker::Send for achart_core::SavedEdit
+impl core::marker::Sync for achart_core::SavedEdit
+impl core::marker::Unpin for achart_core::SavedEdit
+impl core::marker::UnsafeUnpin for achart_core::SavedEdit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedEdit
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedEdit
 pub enum achart_core::SchemaMismatch
 pub achart_core::SchemaMismatch::ColumnType
 pub achart_core::SchemaMismatch::ColumnType::column: alloc::string::String
@@ -983,6 +1029,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Licence
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Licence
 pub struct achart_core::Loaded
 pub achart_core::Loaded::graph: achart_core::Graph
+pub achart_core::Loaded::history_dropped: bool
 pub achart_core::Loaded::unbuilt: alloc::vec::Vec<achart_core::Unbuilt>
 pub achart_core::Loaded::unconnected: alloc::vec::Vec<achart_core::Unconnected>
 impl core::fmt::Debug for achart_core::Loaded
@@ -1149,6 +1196,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
 pub struct achart_core::SavedGraph
 pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
 pub achart_core::SavedGraph::drawings: alloc::vec::Vec<achart_core::Drawing>
+pub achart_core::SavedGraph::history: achart_core::SavedHistory
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedGraph::seed: u64
 impl achart_core::SavedGraph
@@ -1172,6 +1220,28 @@ impl core::marker::Unpin for achart_core::SavedGraph
 impl core::marker::UnsafeUnpin for achart_core::SavedGraph
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedGraph
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedGraph
+pub struct achart_core::SavedHistory
+pub achart_core::SavedHistory::redo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
+pub achart_core::SavedHistory::undo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
+impl core::clone::Clone for achart_core::SavedHistory
+pub fn achart_core::SavedHistory::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedHistory
+impl core::cmp::PartialEq for achart_core::SavedHistory
+pub fn achart_core::SavedHistory::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::SavedHistory
+pub fn achart_core::SavedHistory::default() -> Self
+impl core::fmt::Debug for achart_core::SavedHistory
+pub fn achart_core::SavedHistory::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedHistory
+impl core::marker::Forget for achart_core::SavedHistory
+impl core::marker::Freeze for achart_core::SavedHistory
+impl core::marker::Move for achart_core::SavedHistory
+impl core::marker::Send for achart_core::SavedHistory
+impl core::marker::Sync for achart_core::SavedHistory
+impl core::marker::Unpin for achart_core::SavedHistory
+impl core::marker::UnsafeUnpin for achart_core::SavedHistory
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedHistory
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedHistory
 pub struct achart_core::SavedNode
 pub achart_core::SavedNode::description: achart_core::NodeDescription
 pub achart_core::SavedNode::id: achart_core::NodeId

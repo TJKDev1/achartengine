@@ -67,7 +67,7 @@ fn through_json(graph: &Graph) -> Graph {
 #[test]
 fn a_trendline_survives_workspace_json() {
     let (graph, [rising, falling]) = chart();
-    let loaded = through_json(&graph);
+    let mut loaded = through_json(&graph);
     let lines: Vec<(DrawingId, TrendlineState)> = loaded
         .drawings()
         .filter(|(_, drawing)| drawing.tool == Trendline::KIND)
@@ -78,7 +78,20 @@ fn a_trendline_survives_workspace_json() {
         vec![(DrawingId(0), rising), (DrawingId(2), falling)],
         "both lines, exactly, in their order"
     );
-    assert!(!loaded.can_undo(), "loading isn't an edit to undo");
+    let mut no_nodes = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Err(NodeError {
+            message: "the chart has no nodes".to_owned(),
+        })
+    };
+    // Bounded, so a history that never empties fails instead of hanging.
+    let undone = (0..10)
+        .take_while(|_| loaded.undo(&mut no_nodes).unwrap())
+        .count();
+    assert_eq!(
+        undone, 3,
+        "the three adds made before the save, and not the load"
+    );
+    assert_eq!(loaded.drawings().count(), 0, "undone");
 }
 
 #[test]

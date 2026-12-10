@@ -104,7 +104,7 @@ pub use drawing::{Drawing, DrawingId};
 pub use graph::{
     ConnectError, Connection, Context, Edge, Graph, Input, InputPort, LoadError, Loaded,
     MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError,
-    RunError, SavedGraph, SavedNode, Unbuilt, Unconnected, UndoError,
+    RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt, Unconnected, UndoError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
