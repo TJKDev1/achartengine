@@ -80,6 +80,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Fixed
 
+- **core:** a strategy behind a source that starts over and then appends the bars it fetched no
+  longer orders on them at an armed live broker. The graph treats a source's append dated at or
+  before the step it started on as history (#215, ADR 0047).
+- **core:** `Graph::connect_feedback` refuses an output not keyed by time with
+  `ConnectError::NotKeyedByTime`, since nothing could date the history it sends round the loop
+  (#216, ADR 0047). `ConnectError` has a new variant.
 - **core:** consumers are no longer woken for changes that alter nothing.
 - **core:** a string column reuses dictionary entries that no row uses. A feed with a new label
   on every tick used to fill the dictionary until edits failed (#90).

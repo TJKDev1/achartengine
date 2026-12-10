@@ -96,9 +96,10 @@ pub trait Node: fmt::Debug {
     /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
     /// one that did, if it's a revise that rewrites a row older than the output's first live
     /// row or puts an older row in its place, or if it's an append dated at or before the last
-    /// row that came as history on one of the node's inputs (ADR 0044). The first live row is
-    /// the first of the rows at the end of the output that came as appends that carried no
-    /// history.
+    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
+    /// has no row to date by, so its bound is the time of the step in which it last started
+    /// over (ADR 0047). The first live row is the first of the rows at the end of the output
+    /// that came as appends that carried no history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -311,7 +312,7 @@ pub struct Graph {
     /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
     /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<Connection>,
-    // These six run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -325,6 +326,9 @@ pub struct Graph {
     /// (ADR 0044). It starts at 0, which is right for the empty dataset the port's first reset
     /// replaces, and that reset sets it.
     first_live_row: Vec<Vec<usize>>,
+    /// The time of the step in which each node last started over, or `None` until it has. A
+    /// node with no inputs dates its history by it (ADR 0047).
+    started_at: Vec<Option<Timestamp>>,
     /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
     /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
     read: Vec<Licence>,
@@ -511,7 +515,8 @@ impl Graph {
     ///
     /// Fails like [`connect`](Self::connect), except that the cycle is in the other direction:
     /// `from`'s node already runs before `to`'s, or the two are the same node. Then fails with
-    /// [`ConnectError::NoEmptyDataset`] if the declared schema has no column of its key's
+    /// [`ConnectError::NotKeyedByTime`] if the declared schema's key isn't a timestamp, and
+    /// with [`ConnectError::NoEmptyDataset`] if the schema has no column of its key's
     /// type, or two columns of one name, so there's no empty dataset to read.
     pub fn connect_feedback(
         &mut self,
@@ -791,6 +796,7 @@ impl Graph {
         self.ports.push(Ports::default());
         self.outputs.push(Vec::new());
         self.first_live_row.push(Vec::new());
+        self.started_at.push(None);
         self.read.push(Licence::default());
         self.inboxes.push(Inbox::new(0));
         self.rngs.push(Rng::new(0));
@@ -810,6 +816,7 @@ impl Graph {
             Some(ports),
             Some(outputs),
             Some(first_live_row),
+            Some(started_at),
             Some(read),
             Some(inbox),
             Some(rng),
@@ -818,6 +825,7 @@ impl Graph {
             self.ports.get_mut(id.0),
             self.outputs.get_mut(id.0),
             self.first_live_row.get_mut(id.0),
+            self.started_at.get_mut(id.0),
             self.read.get_mut(id.0),
             self.inboxes.get_mut(id.0),
             self.rngs.get_mut(id.0),
@@ -835,6 +843,7 @@ impl Graph {
         *ports = new_ports;
         *outputs = vec![None; ports.outputs.len()];
         *first_live_row = vec![0; ports.outputs.len()];
+        *started_at = None;
         *read = Licence::default();
         *inbox = if node.is_some() {
             Inbox::new(ports.inputs.len())
@@ -1176,6 +1185,9 @@ impl Graph {
                     from_history,
                 } => (result, starting_over, from_history),
             };
+            if starting_over && let Some(started) = self.started_at.get_mut(id.0) {
+                *started = Some(now);
+            }
             let published = match &result {
                 Ok(produced) => self.publish(id, produced, starting_over, from_history),
                 Err(error) => Err(Failure::before_publishing(RunError::Node {
@@ -1320,11 +1332,11 @@ impl Graph {
         // Once one of the node's changes carries history of its own, so do the rest, since a
         // node can return older rows and then an append on the same port.
         let mut own_history = false;
-        let history_end = self.history_end(id);
+        let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
             for change in changes {
-                own_history |= appends_history(change, history_end);
+                own_history |= appends_history(change, &history_ends);
                 own_history = self
                     .publish_change(output, change, from_history, own_history)
                     .map_err(|error| Failure {
@@ -1401,31 +1413,43 @@ impl Graph {
         Ok(own)
     }
 
-    /// The key of the last row that came as history on node `id`'s inputs, the latest across
-    /// them, or `None` if no input has such a row (ADR 0044). On each input it's the row just
-    /// before the first live one. An input with no live rows ends its history just before its
-    /// last row, since a forming bar that came as history is still the live end.
+    /// The keys that bound node `id`'s history. An append whose first row is dated at or before
+    /// a bound of its own key type carries history ([`appends_history`]).
     ///
-    /// A node with several inputs can date a row by one input while it reacts to a live change
-    /// on another, as a strategy that looks up the hour forming on a second input does for
-    /// the minutes of that hour that came as history. Each output's live rows can't show it,
-    /// so the node's appends are held to this bound.
-    fn history_end(&self, id: NodeId) -> Option<Key> {
-        let sources = self.ports.get(id.0)?.sources.iter().flatten();
-        sources
+    /// A node with inputs has one bound per input that has history: the key of the row just
+    /// before the input's first live row. If the input has no live rows, the bound is the row
+    /// before its last, because a forming bar that came as history is still the live end
+    /// (ADR 0044). Every bound is kept, not only the latest, since keys of different types can't
+    /// be compared with each other.
+    ///
+    /// The bounds are needed because a node can date a row by one input while it reacts to a
+    /// live change on another. A strategy that looks up the hour forming on a second input does
+    /// this for the minutes of that hour that came as history. The output's live rows can't
+    /// show that, so the node's appends are checked against the bounds.
+    ///
+    /// A source has no inputs. Its one bound is the time of the step in which it last started
+    /// over (ADR 0047). Rows dated then or before were history when it started, even if they
+    /// arrive later, as bars do when a source fetches them over a host call after answering
+    /// with an empty reset.
+    fn history_ends(&self, id: NodeId) -> Vec<Key> {
+        let Some(ports) = self.ports.get(id.0) else {
+            return Vec::new();
+        };
+        if ports.inputs.is_empty() {
+            let started = self.started_at.get(id.0).copied().flatten();
+            return started.map(Key::Timestamp).into_iter().collect();
+        }
+        ports
+            .sources
+            .iter()
+            .flatten()
             .filter_map(|&source| {
                 let dataset = self.output(source.from)?;
                 let live_end = dataset.row_count().checked_sub(1)?;
                 let first_live = self.first_live_row(source.from).min(live_end);
                 key_at(dataset, first_live.checked_sub(1)?)
             })
-            .reduce(|latest, key| {
-                if latest.is_at_or_after(key) {
-                    latest
-                } else {
-                    key
-                }
-            })
+            .collect()
     }
 
     /// `output`'s first live row (ADR 0044), or 0 if there's no such port.

@@ -647,3 +647,35 @@ fn a_replay_holds_back_the_same_appends() {
         "the replay sent the same changes"
     );
 }
+
+#[test]
+fn an_append_is_held_to_every_bound_of_its_own_key_type() {
+    use super::run::appends_history;
+    let at_five = Change::Append(bar(5, 1.0));
+    let cases: [(&[Key], bool, &str); 5] = [
+        (&[], false, "no bound"),
+        (
+            &[Key::Timestamp(Timestamp(4))],
+            false,
+            "a bound before the row",
+        ),
+        (&[Key::Timestamp(Timestamp(5))], true, "a bound at the row"),
+        (&[Key::I64(9)], false, "a bound of another type"),
+        // A bound of another type after the time bound used to hide it (ADR 0047).
+        (
+            &[Key::Timestamp(Timestamp(6)), Key::I64(1)],
+            true,
+            "a time bound after the row, and one of another type",
+        ),
+    ];
+    for (ends, expected, case) in cases {
+        assert_eq!(appends_history(&at_five, ends), expected, "{case}");
+    }
+    assert!(
+        !appends_history(
+            &Change::UpdateLast(bar(5, 1.0)),
+            &[Key::Timestamp(Timestamp(9))]
+        ),
+        "only an append is dated"
+    );
+}

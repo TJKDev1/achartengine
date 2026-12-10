@@ -1,6 +1,6 @@
 # 0042: Feedback edges hand a broker's fills back one step later
 
-- Status: accepted, amended by [ADR 0044](0044-live-rows-after-a-revise.md) (the Safety rule in terms of live rows) and [ADR 0049](0049-resting-orders-stops-and-cancels.md) (resting orders)
+- Status: accepted, amended by [ADR 0044](0044-live-rows-after-a-revise.md) (the Safety rule in terms of live rows), [ADR 0047](0047-history-a-source-fetches-and-untimed-feedback.md) (the source's output must be keyed by time) and [ADR 0049](0049-resting-orders-stops-and-cancels.md) (resting orders)
 - Date: 2026-12-09
 - Issue: #177
 - Amends: [ADR 0037](0037-history-never-arrives-as-an-append.md)
