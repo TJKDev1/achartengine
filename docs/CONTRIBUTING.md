@@ -11,7 +11,7 @@ rustup show            # installs the pinned toolchain from rust-toolchain.toml
 cargo install --locked lefthook cargo-deny git-cliff cargo-mutants cargo-shear typos-cli taplo-cli zizmor wasmtime-cli cargo-public-api
 rustup toolchain install nightly-2026-11-25 --profile minimal   # cargo-public-api needs rustdoc JSON
 lefthook install       # git hooks: fmt on commit, message check, clippy+tests on push
-cargo install --locked mdbook lychee   # for the docs site only
+cargo install --locked mdbook@0.5.4 lychee@0.24.2   # the docs site, at the versions CI uses
 ```
 
 ## Everyday commands

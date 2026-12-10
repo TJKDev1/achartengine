@@ -9,8 +9,8 @@ language = "en"
 build-dir = "../target/book"
 # Fail on a chapter in SUMMARY.md whose file is missing instead of creating an empty one.
 create-missing = false
-# Without the default `index` preprocessor a README.md stays README.html, so the links to it
-# from other pages resolve on GitHub and on the site alike.
+# The default `index` preprocessor is off: it renames README.md to index.html, which breaks the
+# links to README.md that work on GitHub.
 use-default-preprocessors = false
 
 [preprocessor.links]

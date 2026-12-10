@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the mdBook and lychee releases that CI builds the docs site with, on x86_64 Linux, and
-# fails if a download doesn't match its pinned SHA-256. To update one, change its version and
-# take the new checksum from the release page.
+# fails if a download doesn't match its pinned SHA-256. Dependabot doesn't see these pins. To
+# update one, change its version here and in CONTRIBUTING, and take the new checksum from the
+# release page.
 #
 # Usage: scripts/install-book-tools.sh DIR   (DIR must be on PATH, for example ~/.cargo/bin)
 set -euo pipefail

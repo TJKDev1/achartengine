@@ -39,11 +39,10 @@ panels, headless PNG export, Python bindings, and plugin signing.
 The app built on the engine lives in [achart-app](https://github.com/TJKDev1/achart-app) and has
 no release either.
 
-The [docs site](https://tjkdev1.github.io/achartengine/) has the design, the decision records
-and the API reference. [docs/DESIGN.md](docs/DESIGN.md) describes the architecture,
+Read the [docs site](https://tjkdev1.github.io/achartengine/) for the
+[design](docs/DESIGN.md), the decision records and the API reference.
 [CHANGELOG.md](CHANGELOG.md) lists the changes, and the
-[milestones](https://github.com/TJKDev1/achartengine/milestones) and
-[issues](https://github.com/TJKDev1/achartengine/issues) track current goals.
+[milestones](https://github.com/TJKDev1/achartengine/milestones) and [issues](https://github.com/TJKDev1/achartengine/issues) track current goals.
 
 ## Contributing
 
