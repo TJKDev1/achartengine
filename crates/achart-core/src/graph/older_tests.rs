@@ -2,7 +2,9 @@
 
 use super::replay_tests::describe;
 use super::tests::{Scale, bars_at, close_column, time_column};
-use super::{Connection, Context, Graph, Input, Node, NodeError, NodeId, SavedGraph, SavedNode};
+use super::{
+    Connection, Context, Graph, Input, Node, NodeError, NodeId, SavedGraph, SavedHistory, SavedNode,
+};
 use crate::change::Change;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -257,6 +259,7 @@ fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
         ],
         connections: vec![Connection::forward(NodeId(0).output(0), NodeId(2).input(0))],
         drawings: Vec::new(),
+        history: SavedHistory::default(),
     };
     let mut graph = Graph::load(&saved, &mut factory(Asked::default()))
         .unwrap()

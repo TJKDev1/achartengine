@@ -8,7 +8,7 @@ exclude_re = [
   # Sources, and the visitor test plugin, have no inputs, so replacing `inputs` with `vec![]`
   # returns the same empty list and no test can tell. Add a node here only when its `inputs` is
   # `Vec::new()`.
-  "<impl Node for (Counter|CsvBars|Fetcher|Listener|Logger|RandomWalk|Script|Visitor)>::inputs",
+  "<impl Node for (Bars|Counter|CsvBars|Fetcher|Listener|Logger|RandomWalk|Script|Visitor)>::inputs",
   # Sinks, and the visitor test plugin, have no outputs, so replacing `outputs` with `vec![]` is
   # the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|Visitor)>::outputs",

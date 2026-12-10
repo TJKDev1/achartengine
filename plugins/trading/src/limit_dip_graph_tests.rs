@@ -1,10 +1,11 @@
-//! A strategy that reads its own fills (ADR 0042): `LimitDip` trades a random walk through a
-//! backtest broker whose fills reach it over a feedback edge. It reacts to fills and refusals,
-//! runs the same every time on the same seed, replays from its journal, and given the whole
-//! history at once settles on the orders it places bar by bar.
+//! A strategy that reads its own fills (ADR 0042, ADR 0049): `LimitDip` trades a random walk
+//! through a backtest broker whose fills reach it over a feedback edge. It rests buys, cancels
+//! the stale ones, protects what it holds with a stop-loss and takes its profit, runs the same
+//! every time on the same seed, replays from its journal, and given the whole history at once
+//! settles on the orders it places bar by bar.
 
 use crate::test_support::{describe, times, timestamps, values};
-use crate::{BacktestBroker, LimitDip};
+use crate::{BacktestBroker, LimitDip, LimitDipSettings};
 use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Recomputed,
     Schema, Timestamp,
@@ -18,14 +19,19 @@ use alloc::vec::Vec;
 const STEPS: i64 = 300;
 /// A minute, in nanoseconds.
 const MINUTE: i64 = 60_000_000_000;
-const DIP: f64 = 0.005;
-const TARGET: f64 = 0.005;
+const SETTINGS: LimitDipSettings = LimitDipSettings {
+    dip: 0.005,
+    target: 0.01,
+    stop_loss: 0.01,
+    patience: 3,
+    quantity: 1.0,
+};
 
 /// The nodes of the backtest, by the kind in their descriptions.
 fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     let node: Box<dyn Node> = match description.kind.as_str() {
         "random_walk" => Box::new(RandomWalk::new(100.0, 0.02).unwrap()),
-        "limit_dip" => Box::new(Recomputed::new(LimitDip::new(DIP, TARGET, 1.0).unwrap())),
+        "limit_dip" => Box::new(Recomputed::new(LimitDip::new(SETTINGS).unwrap())),
         "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
         other => {
             return Err(NodeError {
@@ -124,65 +130,141 @@ impl Backtest {
         self.graph.output(node.output(port)).unwrap()
     }
 
-    /// The orders as `(time, quantity, limit)`.
-    fn orders(&self) -> Vec<(i64, f64, f64)> {
+    /// The order rows as `(time, quantity, limit, stop, cancels)`.
+    fn orders(&self) -> Vec<OrderRow> {
         let orders = self.output(self.strategy, 0);
-        let quantities = values(orders, "quantity").into_iter().map(Option::unwrap);
-        let limits = values(orders, "limit").into_iter().map(Option::unwrap);
+        let cancels = orders.column("cancels").unwrap();
+        let cancelled = timestamps(orders, "cancels")
+            .into_iter()
+            .enumerate()
+            .map(|(row, order)| cancels.is_valid(row).then_some(order));
+        let prices = values(orders, "limit")
+            .into_iter()
+            .zip(values(orders, "stop"));
         times(orders)
             .into_iter()
-            .zip(quantities.zip(limits))
-            .map(|(time, (quantity, limit))| (time, quantity, limit))
+            .zip(values(orders, "quantity"))
+            .zip(prices.zip(cancelled))
+            .map(|((time, quantity), ((limit, stop), cancels))| OrderRow {
+                time,
+                quantity,
+                limit,
+                stop,
+                cancels,
+            })
             .collect()
     }
 
-    /// The broker's answers as `(time, order, quantity, price)`.
-    fn answers(&self) -> Vec<(i64, i64, f64, Option<f64>)> {
+    /// The broker's rows.
+    fn answers(&self) -> Vec<Answer> {
         let fills = self.output(self.broker, 0);
         let quantities = values(fills, "quantity").into_iter().map(Option::unwrap);
+        let remaining = values(fills, "remaining").into_iter().map(Option::unwrap);
         times(fills)
             .into_iter()
             .zip(timestamps(fills, "order"))
             .zip(quantities.zip(values(fills, "price")))
-            .map(|((time, order), (quantity, price))| (time, order, quantity, price))
+            .zip(remaining)
+            .map(|(((time, order), (quantity, price)), remaining)| Answer {
+                time,
+                order,
+                quantity,
+                price,
+                remaining,
+            })
             .collect()
     }
 }
 
+/// A row of the strategy's orders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OrderRow {
+    time: i64,
+    quantity: Option<f64>,
+    limit: Option<f64>,
+    stop: Option<f64>,
+    cancels: Option<i64>,
+}
+
+/// A row of the broker's fills.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Answer {
+    time: i64,
+    order: i64,
+    quantity: f64,
+    price: Option<f64>,
+    remaining: f64,
+}
+
+impl Answer {
+    /// Whether the row sells, filling an order of `orders` that `kind` picks.
+    fn sells_by(&self, orders: &[OrderRow], kind: fn(&OrderRow) -> bool) -> bool {
+        self.quantity < 0.0
+            && orders
+                .iter()
+                .any(|order| order.time == self.order && kind(order))
+    }
+}
+
 #[test]
-fn the_strategy_reacts_to_its_fills_and_refusals() {
+fn the_strategy_rests_cancels_and_stops_its_losses() {
     let backtest = Backtest::walk(7).run();
     let orders = backtest.orders();
     let answers = backtest.answers();
-    let refusals = answers.iter().filter(|answer| answer.2 == 0.0).count();
-    let fills = answers.len() - refusals;
+    let count = |what: fn(&OrderRow) -> bool| orders.iter().filter(|row| what(row)).count();
+    let cancels = count(|row| row.cancels.is_some());
+    let stops = count(|row| row.stop.is_some());
+    let stopped_out = answers
+        .iter()
+        .filter(|answer| answer.sells_by(&orders, |order| order.stop.is_some()))
+        .count();
+    let profits = answers
+        .iter()
+        .filter(|answer| answer.sells_by(&orders, |order| order.limit.is_some()))
+        .count();
+    let rested = answers
+        .iter()
+        .filter(|answer| answer.remaining != 0.0)
+        .count();
     assert!(
-        refusals >= 3 && fills >= 3,
-        "the walk should give both: {refusals} refusals, {fills} fills"
+        cancels >= 3 && stops >= 3 && stopped_out >= 2 && rested >= 3 && profits >= 2,
+        "the walk should give each: {cancels} cancels, {stops} stops, {stopped_out} stopped out, \
+         {rested} rests, {profits} profits taken"
     );
-    for pair in orders.windows(2).zip(&answers) {
-        let ([before, after], &(answered, order, quantity, price)) = pair else {
-            panic!("windows of two");
+    let positions = values(backtest.output(backtest.broker, 1), "position");
+    assert!(
+        positions.iter().flatten().all(|&held| held >= 0.0),
+        "it never sells more than it holds"
+    );
+}
+
+#[test]
+fn each_order_waits_for_the_last_to_close_and_each_cancel_names_it() {
+    let backtest = Backtest::walk(7).run();
+    let orders = backtest.orders();
+    let answers = backtest.answers();
+    for (row, order) in orders.iter().enumerate().skip(1) {
+        let closed_before = |time: i64| {
+            answers.iter().any(|answer| {
+                answer.order == time && answer.remaining == 0.0 && answer.time < order.time
+            })
         };
-        assert_eq!(order, before.0, "the broker answers the orders in turn");
-        assert!(
-            after.0 > answered,
-            "{after:?} comes after the answer to {before:?} at {answered}"
-        );
-        match price {
-            Some(paid) if quantity > 0.0 => assert_eq!(
-                (after.1, after.2),
-                (-quantity, paid * (1.0 + TARGET)),
-                "a filled buy is sold at the target"
-            ),
-            Some(_) => assert!(
-                after.1 > 0.0,
-                "a filled sell is followed by a buy: {after:?}"
-            ),
-            None => assert_eq!(
-                after.1 > 0.0,
-                before.1 > 0.0,
-                "a refused order is placed again on the same side: {before:?} then {after:?}"
+        let last_placed = orders[..row]
+            .iter()
+            .rev()
+            .find(|row| row.cancels.is_none())
+            .expect("the first row places an order");
+        match order.cancels {
+            Some(cancelled) => {
+                assert_eq!(
+                    cancelled, last_placed.time,
+                    "{order:?} cancels the order out"
+                );
+                assert!(!closed_before(cancelled), "{order:?}: it was still out");
+            }
+            None => assert!(
+                closed_before(last_placed.time),
+                "{order:?} comes after {last_placed:?} closed"
             ),
         }
     }
@@ -224,7 +306,9 @@ fn history_in_one_step_settles_on_the_bar_by_bar_orders() {
     let stepped = Backtest::walk(7).run();
     let mut at_once = Backtest::history(stepped.output(stepped.bars, 0));
     let mut steps = 0;
-    // Each step adds one order, so the bound is the number of orders and a few more.
+    // The broker answers an order in the step after the strategy placed it, and the strategy
+    // places its next order only once the last one closed, so the bound is the number of
+    // orders and a few more.
     for minute in 1..=STEPS {
         at_once.graph.step(Timestamp(minute)).unwrap();
         steps += 1;
@@ -233,9 +317,14 @@ fn history_in_one_step_settles_on_the_bar_by_bar_orders() {
         }
     }
     assert!(!at_once.graph.feedback_waiting(), "it settled");
+    let placed = stepped
+        .orders()
+        .iter()
+        .filter(|row| row.cancels.is_none())
+        .count();
     assert!(
-        steps > stepped.orders().len(),
-        "one order a step: {steps} steps"
+        steps > placed,
+        "a step at least for each of {placed} orders placed: {steps} steps"
     );
     assert_eq!(at_once.orders(), stepped.orders());
     assert_eq!(at_once.answers(), stepped.answers());

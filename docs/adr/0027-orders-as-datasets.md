@@ -1,6 +1,6 @@
 # 0027: Orders pass from strategy to broker as datasets
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0049](0049-resting-orders-stops-and-cancels.md) (the orders and fills schemas)
 - Date: 2026-12-04
 - Issue: #19
 

@@ -9,8 +9,9 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing, Graph, Input,
-    Node, NodeDescription, NodeError, NodeId, SavedGraph, SavedNode, Schema, Timestamp,
+    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing, DrawingId,
+    Graph, Input, Node, NodeDescription, NodeError, NodeId, SavedEdit, SavedGraph, SavedHistory,
+    SavedNode, Schema, Timestamp,
 };
 use achart_view::{
     AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, Span, Viewport, ViewportError, YAxis,
@@ -261,6 +262,288 @@ fn version_2_still_opens() {
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
+/// A node of kind `kind` in the version 3 fixture.
+fn fixture_node(id: usize, kind: &str, settings: &Settings) -> SavedNode {
+    SavedNode {
+        id: NodeId::from_index(id),
+        description: describe(kind, settings),
+    }
+}
+
+/// The fixture's node with settings that aren't a map.
+fn fixture_pass() -> SavedNode {
+    SavedNode {
+        id: NodeId::from_index(2),
+        description: NodeDescription {
+            kind: String::from("pass"),
+            settings: Vec::new(),
+        },
+    }
+}
+
+/// A forward connection between the first ports of `from` and `to`.
+fn wire(from: usize, to: usize) -> Connection {
+    Connection::forward(
+        NodeId::from_index(from).output(0),
+        NodeId::from_index(to).input(0),
+    )
+}
+
+fn trendline(state: Vec<u8>) -> Drawing {
+    Drawing {
+        tool: String::from("trendline"),
+        state,
+    }
+}
+
+/// The history in `fixtures/version-3.json`: an edit of each kind.
+fn fixture_history() -> SavedHistory {
+    let noise = fixture_node(0, "noise", &Settings::new().with("scale", 2.5));
+    SavedHistory {
+        undo: vec![
+            vec![SavedEdit::Remove {
+                node: NodeId::from_index(2),
+            }],
+            vec![
+                SavedEdit::Restore {
+                    node: fixture_node(1, "noise", &Settings::new()),
+                },
+                SavedEdit::Connect(wire(1, 2)),
+                SavedEdit::Connect(Connection::feedback(
+                    NodeId::from_index(2).output(0),
+                    NodeId::from_index(1).input(0),
+                )),
+            ],
+            vec![
+                SavedEdit::Restart {
+                    node: NodeId::from_index(0),
+                    nodes: vec![noise, fixture_pass()],
+                },
+                SavedEdit::Replace {
+                    node: fixture_node(2, "pass", &Settings::new().with("label", "x")),
+                },
+                SavedEdit::Disconnect {
+                    input: NodeId::from_index(2).input(0),
+                },
+            ],
+            vec![
+                SavedEdit::AddDrawing {
+                    id: DrawingId(1),
+                    drawing: trendline(vec![0x92, 0xcd, 0x03, 0xe8]),
+                },
+                SavedEdit::SetDrawing {
+                    id: DrawingId(0),
+                    state: vec![0x92, 0xcd, 0x07, 0xd0],
+                },
+            ],
+        ],
+        redo: vec![vec![
+            SavedEdit::Remove {
+                node: NodeId::from_index(1),
+            },
+            SavedEdit::RemoveDrawing { id: DrawingId(1) },
+        ]],
+    }
+}
+
+#[test]
+fn version_3_still_opens() {
+    // This file is frozen: a later format version must still read it to the same workspace.
+    let text = include_str!("../fixtures/version-3.json");
+    let expected = Workspace {
+        graph: SavedGraph {
+            seed: 3,
+            nodes: vec![
+                fixture_node(0, "noise", &Settings::new().with("scale", 2.5)),
+                fixture_pass(),
+            ],
+            connections: vec![wire(0, 2)],
+            drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
+            history: fixture_history(),
+        },
+        viewport: None,
+        panes: None,
+    };
+    assert_eq!(Workspace::from_json(text), Ok(expected));
+}
+
+#[test]
+fn versions_1_and_2_open_with_no_history() {
+    for (version, text) in [
+        (1, include_str!("../fixtures/version-1.json")),
+        (2, include_str!("../fixtures/version-2.json")),
+    ] {
+        let read = Workspace::from_json(text).unwrap();
+        assert_eq!(
+            read.graph.history,
+            SavedHistory::default(),
+            "version {version}"
+        );
+        let loaded = Graph::load(&read.graph, &mut factory).unwrap();
+        assert!(!loaded.history_dropped, "version {version}: none to drop");
+        assert!(
+            !loaded.graph.can_undo() && !loaded.graph.can_redo(),
+            "version {version}: nothing to undo or redo"
+        );
+    }
+}
+
+#[test]
+fn version_2_ignores_a_history() {
+    // A version 2 file has no history, so one a hand put there doesn't count.
+    let text = r#"{"version": 2, "seed": 0, "nodes": [], "connections": [], "drawings": [],
+        "history": {"undo": [[{"edit": "remove", "node": 0}]], "redo": []}}"#;
+    let read = Workspace::from_json(text).unwrap();
+    assert_eq!(read.graph.history, SavedHistory::default());
+}
+
+#[test]
+fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
+    let (mut graph, workspace) = saved_chart();
+    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let loaded = Graph::load(&read.graph, &mut factory).unwrap();
+    assert!(!loaded.history_dropped, "the history fits");
+    let mut reopened = loaded.graph;
+    // Bounded, so a history that never empties fails instead of hanging.
+    for step in 0..10 {
+        let undone = graph.undo(&mut factory).unwrap();
+        assert_eq!(reopened.undo(&mut factory), Ok(undone), "undo {step}");
+        let (saved, reopened_saved) = (graph.save(), reopened.save());
+        assert_eq!(
+            (saved.nodes, saved.connections, saved.drawings),
+            (
+                reopened_saved.nodes,
+                reopened_saved.connections,
+                reopened_saved.drawings
+            ),
+            "the same graph after undo {step}"
+        );
+        if !undone {
+            assert_eq!(step, 6, "three adds, a remove, a connect and a drawing");
+            break;
+        }
+    }
+    assert!(reopened.can_redo(), "every step can be redone");
+}
+
+/// A version 3 workspace with `history` as its history.
+fn with_history(history: &str) -> String {
+    format!(
+        r#"{{"version": 3, "seed": 0, "nodes": [], "connections": [], "drawings": [],
+        "history": {history}}}"#
+    )
+}
+
+/// What an error about the kind of a history's edit expects.
+const EDIT_KINDS: &str = "one of remove, restore, replace, restart, connect, disconnect, \
+    add-drawing, set-drawing and remove-drawing";
+
+/// Histories that are wrong, with the path and the expectation of the error they give.
+const BAD_HISTORIES: &[(&str, &str, &str)] = &[
+    ("[]", "history", "an object"),
+    (r#"{"undo": []}"#, "history.redo", "an array"),
+    (
+        r#"{"undo": [{}], "redo": []}"#,
+        "history.undo[0]",
+        "an array of edits",
+    ),
+    (
+        r#"{"undo": [[{"edit": "add"}]], "redo": []}"#,
+        "history.undo[0][0].edit",
+        EDIT_KINDS,
+    ),
+    (
+        r#"{"undo": [[{"node": 1}]], "redo": []}"#,
+        "history.undo[0][0].edit",
+        EDIT_KINDS,
+    ),
+    (
+        r#"{"undo": [], "redo": [[{"edit": "remove", "node": -1}]]}"#,
+        "history.redo[0][0].node",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restore", "id": 1}]], "redo": []}"#,
+        "history.undo[0][0].kind",
+        "a string",
+    ),
+    (
+        r#"{"undo": [[{"edit": "replace", "kind": "k", "settings": {}}]], "redo": []}"#,
+        "history.undo[0][0].id",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restart", "node": 0, "nodes": [{"id": 0}]}]], "redo": []}"#,
+        "history.undo[0][0].nodes[0].kind",
+        "a string",
+    ),
+    (
+        r#"{"undo": [[{"edit": "restart", "nodes": []}]], "redo": []}"#,
+        "history.undo[0][0].node",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "connect", "from": {"node": 0, "port": 0}}]], "redo": []}"#,
+        "history.undo[0][0].to",
+        "a port",
+    ),
+    (
+        r#"{"undo": [[{"edit": "connect", "from": {"node": 0, "port": 0},
+            "to": {"node": 1, "port": 0}, "edge": "back"}]], "redo": []}"#,
+        "history.undo[0][0].edge",
+        r#""forward" or "feedback""#,
+    ),
+    (
+        r#"{"undo": [[{"edit": "disconnect", "input": 3}]], "redo": []}"#,
+        "history.undo[0][0].input",
+        "a port",
+    ),
+    (
+        r#"{"undo": [[{"edit": "add-drawing", "tool": "t", "state": ""}]], "redo": []}"#,
+        "history.undo[0][0].id",
+        "an unsigned integer",
+    ),
+    (
+        r#"{"undo": [[{"edit": "add-drawing", "id": 0, "state": ""}]], "redo": []}"#,
+        "history.undo[0][0].tool",
+        "a string",
+    ),
+    (
+        r#"{"undo": [[{"edit": "set-drawing", "id": 0, "state": "0"}]], "redo": []}"#,
+        "history.undo[0][0].state",
+        "a string of hex digits",
+    ),
+    (
+        r#"{"undo": [[{"edit": "remove-drawing", "id": -1}]], "redo": []}"#,
+        "history.undo[0][0].id",
+        "an unsigned integer",
+    ),
+];
+
+#[test]
+fn a_bad_history_is_reported_with_its_path() {
+    for &(history, path, expected) in BAD_HISTORIES {
+        let text = with_history(history);
+        assert_eq!(
+            Workspace::from_json(&text),
+            Err(ReadError::Field {
+                path: String::from(path),
+                expected,
+            }),
+            "{text}"
+        );
+    }
+    let missing = r#"{"version": 3, "seed": 0, "nodes": [], "connections": [], "drawings": []}"#;
+    assert_eq!(
+        Workspace::from_json(missing),
+        Err(ReadError::Field {
+            path: String::from("history"),
+            expected: "an object",
+        }),
+        "version 3 has a history"
+    );
+}
+
 #[test]
 fn version_1_has_only_forward_edges() {
     // Version 1 ignores members it doesn't know, so an `edge` there changes nothing.
@@ -320,6 +603,7 @@ fn version_1_still_opens() {
                 tool: String::from("trendline"),
                 state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
             }],
+            history: SavedHistory::default(),
         },
         viewport: Some(viewport),
         panes: Some(layout()),
@@ -329,7 +613,7 @@ fn version_1_still_opens() {
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r#"{
-  "version": 2,
+  "version": 3,
   "seed": 7,
   "nodes": [
     {
@@ -373,6 +657,73 @@ const WRITTEN: &str = r#"{
       "edge": "feedback"
     }
   ],
+  "history": {
+    "undo": [
+      [
+        {
+          "edit": "replace",
+          "id": 2,
+          "kind": "raw",
+          "settings_msgpack": "0aff"
+        },
+        {
+          "edit": "disconnect",
+          "input": {
+            "node": 2,
+            "port": 3
+          }
+        },
+        {
+          "edit": "connect",
+          "from": {
+            "node": 2,
+            "port": 0
+          },
+          "to": {
+            "node": 1,
+            "port": 0
+          },
+          "edge": "feedback"
+        }
+      ],
+      [
+        {
+          "edit": "add-drawing",
+          "id": 1,
+          "tool": "trendline",
+          "state": "92ff"
+        },
+        {
+          "edit": "set-drawing",
+          "id": 0,
+          "state": "01"
+        }
+      ]
+    ],
+    "redo": [
+      [
+        {
+          "edit": "remove",
+          "node": 1
+        },
+        {
+          "edit": "restart",
+          "node": 1,
+          "nodes": [
+            {
+              "id": 1,
+              "kind": "raw",
+              "settings_msgpack": "0aff"
+            }
+          ]
+        },
+        {
+          "edit": "remove-drawing",
+          "id": 1
+        }
+      ]
+    ]
+  },
   "viewport": {
     "start": 1,
     "end": 2,
@@ -399,6 +750,58 @@ const WRITTEN: &str = r#"{
   "drawings": []
 }
 "#;
+
+/// The history [`writes_the_current_format`] writes: an edit of each kind but a restore, which
+/// is written as a replace is.
+fn written_history() -> SavedHistory {
+    let raw = SavedNode {
+        id: NodeId::from_index(2),
+        description: NodeDescription {
+            kind: String::from("raw"),
+            settings: vec![0x0a, 0xff],
+        },
+    };
+    SavedHistory {
+        undo: vec![
+            vec![
+                SavedEdit::Replace { node: raw.clone() },
+                SavedEdit::Disconnect {
+                    input: NodeId::from_index(2).input(3),
+                },
+                SavedEdit::Connect(Connection::feedback(
+                    NodeId::from_index(2).output(0),
+                    NodeId::from_index(1).input(0),
+                )),
+            ],
+            vec![
+                SavedEdit::AddDrawing {
+                    id: DrawingId(1),
+                    drawing: Drawing {
+                        tool: String::from("trendline"),
+                        state: vec![0x92, 0xff],
+                    },
+                },
+                SavedEdit::SetDrawing {
+                    id: DrawingId(0),
+                    state: vec![0x01],
+                },
+            ],
+        ],
+        redo: vec![vec![
+            SavedEdit::Remove {
+                node: NodeId::from_index(1),
+            },
+            SavedEdit::Restart {
+                node: NodeId::from_index(1),
+                nodes: vec![SavedNode {
+                    id: NodeId::from_index(1),
+                    ..raw
+                }],
+            },
+            SavedEdit::RemoveDrawing { id: DrawingId(1) },
+        ]],
+    }
+}
 
 #[test]
 fn writes_the_current_format() {
@@ -436,6 +839,7 @@ fn writes_the_current_format() {
                 ),
             ],
             drawings: Vec::new(),
+            history: written_history(),
         },
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: Some(
@@ -476,6 +880,7 @@ fn settings_keep_their_types_and_bits() {
             }],
             connections: Vec::new(),
             drawings: Vec::new(),
+            history: SavedHistory::default(),
         },
         viewport: None,
         panes: None,
@@ -512,6 +917,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 }],
                 connections: Vec::new(),
                 drawings: Vec::new(),
+                history: SavedHistory::default(),
             },
             viewport: None,
             panes: None,
@@ -523,12 +929,13 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
 }
 
 /// A workspace of the current version that the error cases below change one part of.
-const BASE: &str = r#"{"version": 2, "seed": 0,
+const BASE: &str = r#"{"version": 3, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
     "viewport": {"start": 0, "end": 1, "y": "auto"},
     "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 0, "side": "left", "y": "auto"}]}],
-    "drawings": [{"tool": "t", "state": ""}]}"#;
+    "drawings": [{"tool": "t", "state": ""}],
+    "history": {"undo": [], "redo": []}}"#;
 
 /// [`BASE`] with its first `part` replaced by `by`.
 fn with(part: &str, by: &str) -> String {
@@ -550,8 +957,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 2"#,
-        by: r#""version": "2""#,
+        part: r#""version": 3"#,
+        by: r#""version": "3""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -925,7 +1332,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 2",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 3",
         ),
         (
             ReadError::Field {

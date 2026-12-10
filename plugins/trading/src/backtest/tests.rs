@@ -1,7 +1,7 @@
 use super::BacktestBroker;
 use crate::test_support::{
-    Bar, bars_from, bars_with_range, limit_orders_from, orders_from, recompute, times, timestamps,
-    values,
+    Bar, bars_from, bars_with_range, integers, limit_orders_from, orders_from, recompute, times,
+    timestamps, values,
 };
 use crate::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 use achart_core::{
@@ -115,9 +115,9 @@ fn a_bar_without_an_open_fills_nothing() {
         ]);
         let (fills, positions) = run(&bars, &orders_from(&[(10, Some(1.0))]));
         assert_eq!(
-            fill_rows(&fills),
-            [(30, 1.0, 104.0)],
-            "{case} open: the order waits for 30"
+            answers(&fills),
+            [(20, 10, 0.0, None), (30, 10, 1.0, Some(104.0))],
+            "{case} open: the order rests at 20 and fills at 30"
         );
         assert_eq!(
             values(&positions, "position"),
@@ -224,6 +224,7 @@ fn the_outputs_keep_the_inputs_metadata() {
     let meta = |dataset: &Dataset, name| dataset.column(name).unwrap().meta.clone();
     assert_eq!(meta(&fills, "price"), price, "a fill price is an open");
     assert_eq!(meta(&fills, "quantity"), lots);
+    assert_eq!(meta(&fills, "remaining"), lots);
     assert_eq!(meta(&positions, "position"), lots);
     assert_eq!(
         meta(&positions, "pnl"),
@@ -312,6 +313,7 @@ fn each_answer_names_the_order_it_answers() {
         answers(&fills),
         [(10, 5, 1.0, Some(100.0)), (20, 15, -1.0, Some(102.0))]
     );
+    assert_eq!(integers(&fills, "id"), [0, 1], "the ids of the orders");
 }
 
 /// A bar at 10, then one at 20 that opens at 102 and trades from `low` to `high`.
@@ -419,13 +421,17 @@ fn a_bar_with_only_an_open_fills_market_orders() {
     let (fills, _) = run(&bars_with_range(&rows), &orders);
     assert_eq!(
         answers(&fills),
-        [(20, 10, 1.0, Some(102.0)), (40, 20, 1.0, Some(104.0))],
+        [
+            (20, 10, 1.0, Some(102.0)),
+            (30, 20, 0.0, None),
+            (40, 20, 1.0, Some(104.0))
+        ],
         "the bar at 20 has an open, and the one at 30 has none"
     );
 }
 
 #[test]
-fn a_bar_without_a_range_answers_no_limit_order() {
+fn a_bar_without_a_range_trades_only_market_orders() {
     for (low, high, case) in [
         (None, Some(105.0), "no low"),
         (Some(99.0), None, "no high"),
@@ -458,8 +464,12 @@ fn a_bar_without_a_range_answers_no_limit_order() {
         let (fills, _) = run(&bars_with_range(&rows), &orders);
         assert_eq!(
             answers(&fills),
-            [(30, 10, 1.0, Some(100.0)), (30, 10, 1.0, Some(104.0))],
-            "{case}: the market order waits with the limit order before it"
+            [
+                (20, 10, 0.0, None),
+                (20, 10, 1.0, Some(102.0)),
+                (30, 10, 1.0, Some(100.0))
+            ],
+            "{case}: the limit order rests to 30, and the market order after it fills at 20"
         );
     }
 }

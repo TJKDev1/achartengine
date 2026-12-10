@@ -3,6 +3,7 @@
 [Introduction](README.md)
 
 - [Design](DESIGN.md)
+- [Your first plugin](guide/first-plugin.md)
 - [Glossary](GLOSSARY.md)
 - [Style](STYLE.md)
 - [Contributing](CONTRIBUTING.md)
@@ -50,7 +51,9 @@
   - [0042: Feedback edges hand a broker's fills back one step later](adr/0042-feedback-edges.md)
   - [0043: Plugins derive their output schemas](adr/0043-plugins-derive-output-schemas.md)
   - [0044: A revise of live rows keeps appends live](adr/0044-live-rows-after-a-revise.md)
+  - [0045: The undo history survives a reload and a replay](adr/0045-undo-history-across-reload-and-replay.md)
   - [0046: Versioned service contracts between plugins](adr/0046-service-contracts.md)
   - [0047: History a source fetches late, and feedback edges keyed by time](adr/0047-history-a-source-fetches-and-untimed-feedback.md)
   - [0048: Tool plugins speak three new messages, and keep ABI version 9](adr/0048-tool-plugins.md)
+  - [0049: Resting orders, stops and cancels](adr/0049-resting-orders-stops-and-cancels.md)
   - [Template](adr/0000-template.md)

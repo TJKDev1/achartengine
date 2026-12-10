@@ -13,11 +13,11 @@
 //!
 //! # Format
 //!
-//! Version 2 looks like this:
+//! Version 3 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 2,
+//!   "version": 3,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -48,6 +48,29 @@
 //!       }
 //!     }
 //!   ],
+//!   "history": {
+//!     "undo": [
+//!       [
+//!         {
+//!           "edit": "restore",
+//!           "id": 1,
+//!           "kind": "sma",
+//!           "settings": {
+//!             "column": "close",
+//!             "period": 10
+//!           }
+//!         }
+//!       ],
+//!       [
+//!         {
+//!           "edit": "set-drawing",
+//!           "id": 0,
+//!           "state": "92cd03e8cd07d0"
+//!         }
+//!       ]
+//!     ],
+//!     "redo": []
+//!   },
 //!   "viewport": {
 //!     "start": 0,
 //!     "end": 86400000000000,
@@ -89,6 +112,15 @@
 //! - `drawings` are the graph's drawings in the order they are drawn (ADR 0038). A drawing's
 //!   state is its tool's MessagePack bytes, in hex, which the engine keeps without reading, as
 //!   it does a node's settings. A drawing's id isn't written: a load numbers the drawings again.
+//! - `history` is the undo history (ADR 0045): the steps to undo and to redo, the latest last,
+//!   each a list of the edits that take it back or make it again. An edit's `edit` member is
+//!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
+//!   `node`, and `nodes` to build again), `connect` (with a connection's members, `edge`
+//!   included), `disconnect` (with `input`), `add-drawing` (with `id` and a drawing's members),
+//!   `set-drawing` (with `id` and `state`) or `remove-drawing` (with `id`). A drawing's `id` is
+//!   the number a load gives it: the drawings in `drawings` are numbered from 0, and one only
+//!   the history names comes after them. History is all version 3 adds to version 2, and
+//!   versions 1 and 2 open with an empty history.
 
 #![no_std]
 
@@ -111,7 +143,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 2;
+pub const FORMAT_VERSION: u64 = 3;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]

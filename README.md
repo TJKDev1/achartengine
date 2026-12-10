@@ -31,7 +31,9 @@ There is no release and nothing on crates.io yet, so build from this repository.
 - **Workspaces:** a graph saves into `workspace.json` and is rebuilt from it.
 
 To open a chart of a random walk with a moving average, run
-`cargo run -p achart-frontend-wgpu --example candles`.
+`cargo run -p achart-frontend-wgpu --example candles`. To write a plugin of your own,
+[your first plugin](docs/guide/first-plugin.md) takes you from an empty folder to a moving
+average running in a graph.
 
 Not done yet: the desktop host (`achart-desktop`) and its demo, the widget library for plugin
 panels, headless PNG export, Python bindings, and plugin signing.

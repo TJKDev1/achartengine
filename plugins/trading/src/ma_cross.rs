@@ -1,17 +1,15 @@
 //! A strategy that trades the crossings of a fast and a slow moving average (DESIGN §10, T8).
 
 use achart_core::{
-    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, NodeError,
-    Recompute, Schema, Timestamp,
+    ColumnMeta, ColumnSpec, ColumnType, Context, Dataset, NodeError, Recompute, Schema, Timestamp,
 };
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::datasets::{
-    F64Column, f64_column, keyed_by_time, optional_f64, time_key, wrong_input_count,
-};
+use crate::datasets::{F64Column, f64_column, time_key, wrong_input_count};
+use crate::order_rows::{NewOrder, OrderRows};
 use crate::schemas::orders_schema;
 
 /// Buys when a fast average crosses above a slow one, and sells what it bought when it crosses
@@ -27,9 +25,9 @@ use crate::schemas::orders_schema;
 /// skipped. The first comparison is no crossing, so the strategy waits for one instead of
 /// buying into a trend that is already under way.
 ///
-/// It places market orders and doesn't read its fills. It assumes each order fills, as a
-/// backtest broker's market orders do. [`LimitDip`](crate::LimitDip) reads its fills over a
-/// feedback edge (ADR 0042).
+/// It places market orders for one bar, each with id 0, and doesn't read its fills. It assumes
+/// each order fills, as a backtest broker's market orders do. [`LimitDip`](crate::LimitDip)
+/// reads its fills over a feedback edge (ADR 0042).
 ///
 /// It works out every order again on each update. Wrap it in a
 /// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the new
@@ -55,10 +53,10 @@ impl MaCross {
         })
     }
 
-    /// The orders for the averages: their times, and their signed quantities.
-    fn orders(&self, fast: Line<'_>, slow: Line<'_>) -> (Vec<Timestamp>, Vec<f64>) {
-        let mut times = Vec::new();
-        let mut quantities = Vec::new();
+    /// The market orders for the averages.
+    fn orders(&self, fast: Line<'_>, slow: Line<'_>) -> OrderRows {
+        let mut orders = OrderRows::default();
+        let mut buy_or_sell = |time, quantity| orders.place(NewOrder::market(time, quantity));
         let mut was_above = None;
         let mut long = false;
         // A longer average starts later, so walk the slow one's rows and look the fast one up.
@@ -74,17 +72,15 @@ impl MaCross {
             let crossed_up = was_above == Some(false) && above;
             let crossed_down = was_above == Some(true) && !above;
             if crossed_up && !long {
-                times.push(time);
-                quantities.push(self.quantity);
+                buy_or_sell(time, self.quantity);
                 long = true;
             } else if crossed_down && long {
-                times.push(time);
-                quantities.push(-self.quantity);
+                buy_or_sell(time, -self.quantity);
                 long = false;
             }
             was_above = Some(above);
         }
-        (times, quantities)
+        orders
     }
 }
 
@@ -107,14 +103,9 @@ impl Recompute for MaCross {
         };
         let fast = Line::read(fast, &self.fast, "fast average")?;
         let slow = Line::read(slow, &self.slow, "slow average")?;
-        let (times, quantities) = self.orders(fast, slow);
-        let no_limits = vec![None; times.len()];
-        let columns = vec![
-            Column::new("time", ColumnValues::Timestamp(times)),
-            Column::new("quantity", ColumnValues::F64(quantities)),
-            optional_f64("limit", &no_limits, ColumnMeta::default()),
-        ];
-        Ok(vec![keyed_by_time(columns, "orders")?])
+        Ok(vec![
+            self.orders(fast, slow).dataset(&ColumnMeta::default())?,
+        ])
     }
 }
 

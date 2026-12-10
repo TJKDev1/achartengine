@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, Drawing, Edge, InputPort, NodeDescription, NodeId, OutputPort, SavedGraph,
-    SavedNode, Timestamp,
+    Connection, Drawing, DrawingId, Edge, InputPort, NodeDescription, NodeId, OutputPort,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, Timestamp,
 };
 use achart_view::{AxisId, AxisSide, Pane, PaneId, PaneLayout, Span, Viewport, YAxis, YRange};
 
@@ -24,8 +24,23 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     match version {
         1 => read(&root, connection_1),
         2 => read(&root, connection_2),
+        3 => version_3(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
+}
+
+/// Version 3 is version 2 with the undo history (ADR 0045).
+fn version_3(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let mut workspace = read(root, connection_2)?;
+    let path = root.path("history");
+    let Some(json) = root.get("history") else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an object",
+        });
+    };
+    workspace.graph.history = history(json, path)?;
+    Ok(workspace)
 }
 
 /// A workspace of version 1 or 2, which differ only in how they read a connection.
@@ -41,6 +56,7 @@ fn read(
         nodes: root.items("nodes", node)?,
         connections: root.items("connections", connection)?,
         drawings: root.items("drawings", drawing)?,
+        history: SavedHistory::default(),
     };
     let viewport = match root.get("viewport") {
         None | Some(Json::Null) => None,
@@ -213,6 +229,83 @@ fn y_range(json: &Json) -> Option<YRange> {
             _ => None,
         },
         Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Array(_) => None,
+    }
+}
+
+fn history(json: &Json, path: String) -> Result<SavedHistory, ReadError> {
+    let history = Object::new(json, path)?;
+    Ok(SavedHistory {
+        undo: history.items("undo", step)?,
+        redo: history.items("redo", step)?,
+    })
+}
+
+/// A step of the undo history: an array of edits.
+fn step(json: &Json, path: String) -> Result<Vec<SavedEdit>, ReadError> {
+    let Json::Array(edits) = json else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an array of edits",
+        });
+    };
+    edits
+        .iter()
+        .enumerate()
+        .map(|(i, edit)| saved_edit(edit, format!("{path}[{i}]")))
+        .collect()
+}
+
+/// The kinds of edit a step of the undo history holds, as an error names them.
+const EDIT_KINDS: &str = "one of remove, restore, replace, restart, connect, disconnect, \
+    add-drawing, set-drawing and remove-drawing";
+
+/// An edit of the undo history: an object whose `edit` member names the kind of edit, with
+/// that kind's members beside it.
+fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
+    let edit = Object::new(json, path.clone())?;
+    let node_id = |name: &str| {
+        edit.field(name, "an unsigned integer", as_usize)
+            .map(NodeId::from_index)
+    };
+    let drawing_id = || {
+        edit.field("id", "an unsigned integer", as_u64)
+            .map(DrawingId)
+    };
+    let kind = edit.field("edit", EDIT_KINDS, as_string)?;
+    match kind.as_str() {
+        "remove" => Ok(SavedEdit::Remove {
+            node: node_id("node")?,
+        }),
+        "restore" => Ok(SavedEdit::Restore {
+            node: node(json, path)?,
+        }),
+        "replace" => Ok(SavedEdit::Replace {
+            node: node(json, path)?,
+        }),
+        "restart" => Ok(SavedEdit::Restart {
+            node: node_id("node")?,
+            nodes: edit.items("nodes", node)?,
+        }),
+        "connect" => Ok(SavedEdit::Connect(connection_2(json, path)?)),
+        "disconnect" => {
+            let (input_node, input_port) = edit.field("input", "a port", port)?;
+            Ok(SavedEdit::Disconnect {
+                input: NodeId::from_index(input_node).input(input_port),
+            })
+        }
+        "add-drawing" => Ok(SavedEdit::AddDrawing {
+            id: drawing_id()?,
+            drawing: drawing(json, path)?,
+        }),
+        "set-drawing" => Ok(SavedEdit::SetDrawing {
+            id: drawing_id()?,
+            state: edit.field("state", "a string of hex digits", as_hex)?,
+        }),
+        "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
+        _ => Err(ReadError::Field {
+            path: edit.path("edit"),
+            expected: EDIT_KINDS,
+        }),
     }
 }
 

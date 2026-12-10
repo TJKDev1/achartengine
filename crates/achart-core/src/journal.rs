@@ -8,7 +8,7 @@ use crate::change::Change;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
-use crate::graph::{InputPort, NodeError, NodeId, OutputPort};
+use crate::graph::{InputPort, NodeError, NodeId, OutputPort, SavedHistory};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
 /// host's edits, the time and the results of its [journaled](crate::Node::journaled) nodes.
@@ -37,6 +37,10 @@ pub struct JournalStep {
 }
 
 /// Something the host did to the graph between steps. Only edits that succeeded are recorded.
+///
+/// Besides the edits that change the graph, the journal marks what the undo history needs to be
+/// built again the same way: where groups start and end, which edits an undo or a redo made, and
+/// where the history was set or cleared (ADR 0045).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEdit {
     /// [`Graph::add_node`](crate::Graph::add_node) or
@@ -130,11 +134,64 @@ pub enum HostEdit {
         from: Timestamp,
     },
     /// [`Graph::load`](crate::Graph::load) left id `node` empty: its node was removed before
-    /// the graph was saved, or the factory couldn't build it.
+    /// the graph was saved, the factory couldn't build it, or the loaded undo history puts it
+    /// back.
     Reserve {
         /// The id left empty.
         node: NodeId,
     },
+    /// [`Graph::begin_group`](crate::Graph::begin_group) started a group.
+    BeginGroup,
+    /// [`Graph::end_group`](crate::Graph::end_group) ended the latest group started.
+    EndGroup,
+    /// [`Graph::undo`](crate::Graph::undo) took back the latest step by making `edits`.
+    Undo {
+        /// The edits the undo made, in order. None of them is an `Add`, a `Wake`, a `Reserve`
+        /// or one of these markers.
+        edits: Vec<HostEdit>,
+    },
+    /// [`Graph::redo`](crate::Graph::redo) made the latest undone step again by making `edits`.
+    Redo {
+        /// The edits the redo made, in order, of the same kinds as an `Undo`'s.
+        edits: Vec<HostEdit>,
+    },
+    /// The undo history was replaced by `history`. A [load](crate::Graph::load) sets the
+    /// history the graph was saved with, or an empty one if it dropped it, and an undo that
+    /// finds the history doesn't match the graph sets an empty one.
+    SetHistory {
+        /// The history, which is empty when it was cleared.
+        history: SavedHistory,
+    },
+}
+
+impl HostEdit {
+    /// Whether an undo or a redo can make this edit: whether it is one of the edits that take
+    /// another back. An undo never adds a node or reserves an id, a wake and a request for
+    /// older rows have nothing to take back, and the marks of the undo history are no edits of
+    /// the graph.
+    pub(crate) fn is_undoable(&self) -> bool {
+        match self {
+            Self::Replace { .. }
+            | Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Restart { .. }
+            | Self::Connect { .. }
+            | Self::ConnectFeedback { .. }
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. } => true,
+            Self::Add { .. }
+            | Self::Wake { .. }
+            | Self::LoadOlder { .. }
+            | Self::Reserve { .. }
+            | Self::BeginGroup
+            | Self::EndGroup
+            | Self::Undo { .. }
+            | Self::Redo { .. }
+            | Self::SetHistory { .. } => false,
+        }
+    }
 }
 
 impl fmt::Display for HostEdit {
@@ -166,6 +223,16 @@ impl fmt::Display for HostEdit {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }
             Self::Reserve { node } => write!(f, "leave {node} empty"),
+            Self::BeginGroup => write!(f, "start a group of edits"),
+            Self::EndGroup => write!(f, "end a group of edits"),
+            Self::Undo { .. } => write!(f, "undo the latest step"),
+            Self::Redo { .. } => write!(f, "redo the latest step undone"),
+            Self::SetHistory { history } => write!(
+                f,
+                "set the undo history to {} steps to undo and {} to redo",
+                history.undo.len(),
+                history.redo.len()
+            ),
         }
     }
 }

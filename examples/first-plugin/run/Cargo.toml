@@ -1,0 +1,28 @@
+[package]
+name = "achart-example-run"
+description = "The program of the \"your first plugin\" guide: runs the plugin in a graph."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+# The guide's code, built by CI so it can't go stale (docs/guide/first-plugin.md).
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-core = { path = "../../../crates/achart-core", version = "0.0.0" }
+achart-host = { path = "../../../crates/achart-host", version = "0.0.0" }
+achart-host-wasmtime = { path = "../../../crates/achart-host-wasmtime", version = "0.0.0" }
+
+[dev-dependencies]
+# Builds the guide's plugin for wasm32 for the test that runs this program on it.
+achart-host-wasmtime = { path = "../../../crates/achart-host-wasmtime", version = "0.0.0", features = [
+  "testing",
+] }

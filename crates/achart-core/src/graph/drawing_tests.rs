@@ -188,9 +188,11 @@ fn the_journal_records_drawing_edits_and_a_replay_repeats_them() {
                 state: vec![4],
             },
             HostEdit::RemoveDrawing { id: DrawingId(0) },
-            HostEdit::AddDrawing {
-                id: DrawingId(0),
-                drawing: line(&[4]),
+            HostEdit::Undo {
+                edits: vec![HostEdit::AddDrawing {
+                    id: DrawingId(0),
+                    drawing: line(&[4]),
+                }],
             },
         ],
         "every edit, the undo's too"
@@ -198,9 +200,10 @@ fn the_journal_records_drawing_edits_and_a_replay_repeats_them() {
     let (replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
     assert_eq!(results, vec![Ok(())], "the replay applies every edit");
     assert_eq!(states(&replayed), states(&graph), "the same drawings");
-    assert!(
-        !replayed.can_undo(),
-        "a replay's edits stay out of the history"
+    assert_eq!(
+        replayed.save().history,
+        graph.save().history,
+        "a replay builds the same history"
     );
 }
 

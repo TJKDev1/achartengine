@@ -4,7 +4,7 @@ use super::replay_tests::describe;
 use super::tests::{bars_output, needs_close};
 use super::{
     ConnectError, Connection, Context, Graph, Input, Node, NodeError, NodeId, RunError, SavedGraph,
-    SavedNode, Unconnected,
+    SavedHistory, SavedNode, Unconnected,
 };
 use crate::change::Change;
 use crate::column::{Column, ColumnType, ColumnValues, Timestamp};
@@ -670,6 +670,7 @@ fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
             })
             .collect(),
         drawings: Vec::new(),
+        history: SavedHistory::default(),
     }
 }
 
