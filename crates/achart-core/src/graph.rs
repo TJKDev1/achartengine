@@ -96,11 +96,10 @@ pub trait Node: fmt::Debug {
     /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
     /// one that did, if it's a revise that rewrites a row older than the output's first live
     /// row or puts an older row in its place, or if it's an append dated at or before the last
-    /// row that came as history on one of the node's inputs (ADR 0044). For a node with no
-    /// inputs, that bound is the time of the step in which it last started over, so the older
-    /// rows a source fetches after answering with an empty reset carry history (ADR 0047). The
-    /// first live row is the first of the rows at the end of the output that came as appends
-    /// that carried no history.
+    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
+    /// has no row to date by, so its bound is the time of the step in which it last started
+    /// over (ADR 0047). The first live row is the first of the rows at the end of the output
+    /// that came as appends that carried no history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
     /// in place of the changes, when it is new, when one of its inputs was rewired, when it
@@ -313,7 +312,7 @@ pub struct Graph {
     /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
     /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<Connection>,
-    // These seven run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
+    // These run in parallel: entry `i` of each belongs to node `i`. They are kept apart so
     // `step` can borrow one node mutably while it reads every node's ports and outputs.
     /// The nodes, in the order they were added. `None` for a removed node, whose other entries
     /// are empty: no ports, no outputs and an inbox that is never due.
@@ -517,7 +516,7 @@ impl Graph {
     /// Fails like [`connect`](Self::connect), except that the cycle is in the other direction:
     /// `from`'s node already runs before `to`'s, or the two are the same node. Then fails with
     /// [`ConnectError::NotKeyedByTime`] if the declared schema's key isn't a timestamp, and
-    /// [`ConnectError::NoEmptyDataset`] if it has no column of its key's
+    /// with [`ConnectError::NoEmptyDataset`] if the schema has no column of its key's
     /// type, or two columns of one name, so there's no empty dataset to read.
     pub fn connect_feedback(
         &mut self,
@@ -1414,22 +1413,24 @@ impl Graph {
         Ok(own)
     }
 
-    /// The keys that bound node `id`'s history: an append dated at or before one of the same
-    /// type carries history ([`appends_history`]).
+    /// The keys that bound node `id`'s history. An append whose first row is dated at or before
+    /// a bound of its own key type carries history ([`appends_history`]).
     ///
-    /// For a node with inputs, they are the key of the last row that came as history on each
-    /// input that has one (ADR 0044): the row just before the first live one, or, on an input
-    /// with no live rows, the row before its last, since a forming bar that came as history is
-    /// still the live end. A node with several inputs can date a row by one input while it
-    /// reacts to a live change on another, as a strategy that looks up the hour forming on a
-    /// second input does for the minutes of that hour that came as history. Each output's live
-    /// rows can't show it, so the node's appends are held to these bounds. Every input's bound
-    /// counts, since inputs keyed by different types can't be compared with each other.
+    /// A node with inputs has one bound per input that has history: the key of the row just
+    /// before the input's first live row. If the input has no live rows, the bound is the row
+    /// before its last, because a forming bar that came as history is still the live end
+    /// (ADR 0044). Every bound is kept, not only the latest, since keys of different types can't
+    /// be compared with each other.
     ///
-    /// A source has no inputs, and its bound is the time of the step in which it last started
-    /// over (ADR 0047). Rows dated then or before were history when it started, even when they
-    /// arrive later, such as bars it fetches over a host call after answering with an empty
-    /// reset.
+    /// The bounds are needed because a node can date a row by one input while it reacts to a
+    /// live change on another. A strategy that looks up the hour forming on a second input does
+    /// this for the minutes of that hour that came as history. The output's live rows can't
+    /// show that, so the node's appends are checked against the bounds.
+    ///
+    /// A source has no inputs. Its one bound is the time of the step in which it last started
+    /// over (ADR 0047). Rows dated then or before were history when it started, even if they
+    /// arrive later, as bars do when a source fetches them over a host call after answering
+    /// with an empty reset.
     fn history_ends(&self, id: NodeId) -> Vec<Key> {
         let Some(ports) = self.ports.get(id.0) else {
             return Vec::new();

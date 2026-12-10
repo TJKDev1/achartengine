@@ -84,9 +84,8 @@ impl Node for Fetching {
     }
 }
 
-/// The pages a [`Fetching`] source gets: older bars in steps 11 and 12, the last of them dated
-/// at 10, for a source started then, and the same again in steps 21 and 22 for one started at
-/// 20.
+/// The pages a [`Fetching`] source gets. A source started at 10 gets pages in steps 11 and 12,
+/// ending at bar 10; one started at 20 gets pages in steps 21 and 22, ending at bar 20.
 fn fetched_pages() -> Vec<(i64, Vec<i64>)> {
     vec![
         (11, vec![1, 2, 3]),
@@ -284,8 +283,8 @@ impl Node for Broker {
     }
 }
 
-/// Builds `clock`, `fetching`, `on-bars`, `echo` and `broker` nodes. Every broker answers as `answers`
-/// says and records into `passed`.
+/// Builds `clock`, `fetching`, `on-bars`, `echo` and `broker` nodes. Every broker answers as
+/// `answers` says and records into `passed`.
 fn factory(
     answers: Answers,
     passed: Rc<RefCell<Vec<i64>>>,
@@ -527,9 +526,9 @@ fn a_replay_of_a_loop_passes_the_same_orders() {
 
 #[test]
 fn bars_a_source_fetches_after_starting_over_never_pass_as_orders() {
-    // The strategy is past the history its fills' reset brings by step 12, so only the source's
-    // start time holds back the orders on the second page (ADR 0047). The source's appends go on
-    // as revises, and the strategy orders only on appended bars, so it makes none for them.
+    // By step 12 the strategy is past the history its fills' reset brings, so only the source's
+    // start time holds back the page appended then (ADR 0047): the graph sends it on as a
+    // revise, and the strategy orders only on appended bars.
     let mut fetched = Loop::fed_by("fetching", "on-bars", filling());
     fetched.step(10..=15);
     let bars = fetched.graph.output(fetched.source.output(0)).unwrap();
@@ -547,9 +546,9 @@ fn a_source_restart_holds_back_the_bars_it_fetches_again() {
     fetched.step(10..=13);
     let mut nodes = fetched.nodes();
     fetched.graph.restart(fetched.source, &mut nodes).unwrap();
-    // The restart builds the strategy and the broker again too. The source's second page, at
-    // 22, comes after the step its fills' reset holds back, and is dated after the time the
-    // source first started, so only the time it started again holds it back.
+    // The restart rebuilds the strategy and the broker too. Page two arrives in step 22, after
+    // the step the fills' reset holds back, and is dated after the first start (10), so only
+    // the second start (20) holds it back.
     fetched.step(20..=24);
     assert_eq!(fetched.passed(), [13, 23, 24]);
 }

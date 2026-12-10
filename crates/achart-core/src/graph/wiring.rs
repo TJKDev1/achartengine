@@ -195,8 +195,8 @@ pub(super) fn connect(ports: &mut [Ports], connection: Connection) -> Result<(),
     if reaches(ports, later, earlier) {
         return Err(ConnectError::Cycle { from, to });
     }
-    // The graph dates a change fed back by its key to tell whether it carries history, so an
-    // output keyed by anything but time could pass history round the loop (ADR 0047).
+    // The graph dates rows fed back by their time to tell history from new rows, so any other
+    // key could pass history round the loop (ADR 0047).
     if edge == Edge::Feedback && produced.key != Some(ColumnType::Timestamp) {
         return Err(ConnectError::NotKeyedByTime { from });
     }

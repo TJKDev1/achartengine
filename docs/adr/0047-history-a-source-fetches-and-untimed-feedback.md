@@ -58,7 +58,8 @@ For a feedback edge:
 
 ## Decision
 
-Option 1 for both.
+Option 1 for both: date a source's appends by the time it started over, and refuse a
+feedback edge from an output not keyed by time.
 
 **A source's start time.** The graph records, for each node, the time of the step in which it
 last started over: when it was new, replaced, restarted, rebuilt on load, or retried after a
@@ -90,12 +91,13 @@ row.
 ## Consequences
 
 A strategy behind a source that fetches its history and appends it sends no orders on those
-bars, and sends them on the bars after. `graph/feedback_live_tests.rs` shows it for a source
-that appends two pages and then live bars, for a restart of the source, after which the same
-rows hold back again, and for a replay. A test in `graph/feedback_tests.rs` shows a feedback edge
-from a sequence-keyed output refused, and `graph/live_tests.rs` checks the bounds by key type.
+bars, and sends them on the bars after. The graph keeps one more `Option<Timestamp>` per node
+for it.
 
-A source still has to date its rows by real time for the check to work. A source whose rows are
+A source still has to date its rows by real time for the check to work, at the time each bar
+opens. One that dates a bar at its close, or whose clock lags the host's, has its first live
+bars dated at or before the step it started on, and they count as history too: the error mutes
+rows and never passes history. A source whose rows are
 keyed by something else, or with no key, has nothing to compare with, and its appends stay live
 as before; no source does that today. A source that runs through a long reconnect without
 starting over and appends the bars it missed sends them as live rows, since they are dated after
@@ -111,4 +113,7 @@ that keeps rows back and releases them as an append is still trusted, as ADR 004
 A plugin whose fills or other outputs fed back are keyed by a sequence number has to key them by
 time. No built-in broker or strategy has such an output. `ConnectError` has a new variant.
 
-Each node costs the graph one more `Option<Timestamp>`.
+`graph/feedback_live_tests.rs` shows the source's bound for a source that appends two pages and
+then live bars, for a restart of the source, after which the same rows hold back again, and for
+a replay. A test in `graph/feedback_tests.rs` shows a feedback edge from a sequence-keyed output
+refused, and `graph/live_tests.rs` checks the bounds by key type.

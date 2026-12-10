@@ -496,6 +496,7 @@ fn a_feedback_edge_from_an_output_not_keyed_by_time_is_refused() {
         graph.connect_feedback(from, counter.input(1)),
         Err(ConnectError::NotKeyedByTime { from })
     );
+    // A forward edge from the same output is still allowed.
     graph.connect(from, counter.input(1)).unwrap();
 }
 
