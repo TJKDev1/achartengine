@@ -1323,6 +1323,20 @@ fn connect_error_messages() {
             },
             "feeding output 0 of node 2 into input 0 of node 0 would make a cycle",
         ),
+        (
+            ConnectError::NoEmptyDataset {
+                from: node.output(0),
+            },
+            "output 0 of node 2 can't feed a feedback edge: its schema can't describe an empty \
+             dataset to read before its first reset",
+        ),
+        (
+            ConnectError::NotKeyedByTime {
+                from: node.output(0),
+            },
+            "output 0 of node 2 can't feed a feedback edge: it isn't keyed by time, so the graph \
+             can't tell its history from new rows",
+        ),
     ];
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");

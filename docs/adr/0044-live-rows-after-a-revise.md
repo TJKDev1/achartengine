@@ -1,6 +1,6 @@
 # 0044: A revise of live rows keeps appends live
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0047](0047-history-a-source-fetches-and-untimed-feedback.md) (a source's appends dated by its start time, feedback edges keyed by time, every input's bound)
 - Date: 2026-12-09
 - Issue: #199
 - Amends: [ADR 0037](0037-history-never-arrives-as-an-append.md), [ADR 0042](0042-feedback-edges.md)
@@ -142,6 +142,12 @@ feedback edge, so does a node that adds rows worked out from its inputs' history
 an output keyed by something other than time, since nothing dates them; ADR 0042 let those
 through too. No native node does either. A plugin with `orders: live` is
 trusted with its orders anyway (ADR 0031).
+
+ADR 0047 closes two of these gaps. A source has no inputs to date its appends by, so a source
+that fetches its history and appends it got past the rule, and a data source isn't granted
+`orders: live`. Its appends are now dated by the time it started over. A feedback edge from an
+output not keyed by time is refused. It also holds an append to the bound of every input, since
+one latest bound across keys of different types could lose the time bound.
 
 Each output port costs the graph one more `usize`, and each change a comparison of two keys.
 Each update of a node with inputs reads one key from each of them.

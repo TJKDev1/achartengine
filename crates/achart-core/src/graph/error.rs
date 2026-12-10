@@ -53,6 +53,12 @@ pub enum ConnectError {
         /// The output port.
         from: OutputPort,
     },
+    /// A feedback edge needs an output keyed by time, since the graph tells whether a change
+    /// fed back carries history by its rows' dates (ADR 0047).
+    NotKeyedByTime {
+        /// The output port.
+        from: OutputPort,
+    },
 }
 
 impl fmt::Display for ConnectError {
@@ -71,6 +77,11 @@ impl fmt::Display for ConnectError {
                 f,
                 "{from} can't feed a feedback edge: its schema can't describe an empty dataset \
                  to read before its first reset"
+            ),
+            Self::NotKeyedByTime { from } => write!(
+                f,
+                "{from} can't feed a feedback edge: it isn't keyed by time, so the graph can't \
+                 tell its history from new rows"
             ),
         }
     }

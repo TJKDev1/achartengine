@@ -15,6 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{ConnectError, InputPort, Node, NodeId, OutputPort};
+use crate::column::ColumnType;
 use crate::dataset::Dataset;
 use crate::description::NodeDescription;
 use crate::schema::Schema;
@@ -193,6 +194,11 @@ pub(super) fn connect(ports: &mut [Ports], connection: Connection) -> Result<(),
     let (earlier, later) = run_order(edge, from.node, to.node);
     if reaches(ports, later, earlier) {
         return Err(ConnectError::Cycle { from, to });
+    }
+    // The graph dates a change fed back by its key to tell whether it carries history, so an
+    // output keyed by anything but time could pass history round the loop (ADR 0047).
+    if edge == Edge::Feedback && produced.key != Some(ColumnType::Timestamp) {
+        return Err(ConnectError::NotKeyedByTime { from });
     }
     if edge == Edge::Feedback && empty_output(ports, from).is_none() {
         return Err(ConnectError::NoEmptyDataset { from });
