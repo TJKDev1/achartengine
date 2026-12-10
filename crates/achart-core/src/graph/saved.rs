@@ -364,8 +364,13 @@ impl Graph {
             self.set_history(SavedHistory::default());
             return *history != SavedHistory::default();
         }
-        let highest = history.node_ids().max();
-        while highest.is_some_and(|top| self.nodes.len() <= top.0) {
+        // Counted before reserving rather than looped on the slot count, so the loop has a
+        // bound: `history_fits` caps the ids at `MAX_LOADED_ID`.
+        let missing = history
+            .node_ids()
+            .max()
+            .map_or(0, |top| (top.0 + 1).saturating_sub(self.nodes.len()));
+        for _ in 0..missing {
             self.reserve();
         }
         self.set_history(history.clone());
