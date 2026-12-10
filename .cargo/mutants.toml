@@ -39,6 +39,10 @@ exclude_re = [
   # no test can tell `translate` returning `Some` for every event from the real one.
   'achart-frontend-wgpu/src/input\.rs:.* delete match arm WindowEvent::(CursorMoved|CursorLeft|MouseInput|MouseWheel|KeyboardInput|Touch)',
   'achart-frontend-wgpu/src/input\.rs:.* (replace match guard|replace InputTranslator::translate -> Option<Input> with Some)',
+  # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
+  # wall clock. The demo is the check for it. `step_time`, which decides a step's time, is
+  # tested in `achart-desktop/src/tests.rs`.
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|replace run ->)',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run

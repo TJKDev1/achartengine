@@ -1,0 +1,537 @@
+use achart_core::{
+    Change, Column, ColumnValues, Context, Dataset, Graph, Input as NodeInput, Node,
+    NodeDescription, NodeError, NodeId, Schema, Timestamp,
+};
+use achart_draw::input::{
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
+    WheelDelta, WheelEvent,
+};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_view::{Span, Viewport};
+use winit::dpi::PhysicalSize;
+
+use super::{ChartView, MARGIN, Plot};
+
+/// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
+/// from the first row to the last.
+const SIZE: PhysicalSize<u32> = PhysicalSize::new(248, 148);
+const STROKE: Stroke = Stroke {
+    color: Paint::Token(ColorToken::Line),
+    width: Length::Token(LengthToken::LineWidth),
+};
+
+/// A source of `count` rows at 0, 10, 20, … ns, whose `close` is 1, 2, 3, … and whose `half` is
+/// half of it. It sends them all in its first update.
+#[derive(Debug)]
+struct Rows {
+    count: i32,
+}
+
+impl Rows {
+    fn dataset(&self) -> Dataset {
+        let times = (0..self.count)
+            .map(|row| Timestamp(i64::from(row) * 10))
+            .collect();
+        let closes: Vec<f64> = (1..=self.count).map(f64::from).collect();
+        let halves = closes.iter().map(|close| close / 2.0).collect();
+        Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(times)),
+                Column::new("close", ColumnValues::F64(closes)),
+                Column::new("half", ColumnValues::F64(halves)),
+            ],
+            Some("time"),
+        )
+        .unwrap()
+    }
+}
+
+impl Node for Rows {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![self.dataset().schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![vec![Change::Reset(self.dataset())]])
+    }
+}
+
+/// A graph with a [`Rows`] source of `count` rows, stepped once if `stepped`.
+fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
+    let mut graph = Graph::new();
+    let description = NodeDescription {
+        kind: "rows".into(),
+        settings: Vec::new(),
+    };
+    let rows = graph.add_node(Box::new(Rows { count }), description);
+    if stepped {
+        graph.step(Timestamp(0)).unwrap();
+    }
+    (graph, rows)
+}
+
+fn plot(node: NodeId, column: &str) -> Plot {
+    Plot {
+        port: node.output(0),
+        column: column.into(),
+        stroke: STROKE,
+    }
+}
+
+fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
+    Input::Pointer(PointerEvent {
+        action,
+        point: Point::new(x, y),
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn wheel(y: f32, at: f32) -> Input {
+    wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
+}
+
+fn wheel_by(delta: WheelDelta, at: f32) -> Input {
+    Input::Wheel(WheelEvent {
+        point: Point::new(at, 50.0),
+        delta,
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn key(key: Key, state: KeyState) -> Input {
+    Input::Key(KeyEvent {
+        key,
+        state,
+        modifiers: Modifiers::default(),
+    })
+}
+
+/// The range a viewport shows, in nanoseconds.
+fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
+    viewport.map(|viewport| (viewport.start().0, viewport.end().0))
+}
+
+/// The text of the legend, the last command.
+fn legend(commands: &[Command]) -> &str {
+    match commands.last() {
+        Some(Command::Text { content, .. }) => content,
+        other => panic!("the last command is {other:?}"),
+    }
+}
+
+#[test]
+fn a_chart_without_data_draws_the_legend_alone() {
+    let (graph, rows) = graph(10, false);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(legend(&commands), "close -", "no value yet");
+}
+
+#[test]
+fn a_chart_draws_each_plot_and_their_last_values() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "close"), plot(rows, "half")]);
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    let lines: Vec<&Vec<Point>> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Polyline { points, .. } => Some(points),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect();
+    assert_eq!(lines.len(), 2, "one line a plot");
+    // Every row shows: the first at the left of the plot and the last at the right. The y axis
+    // fits both plots, from the lowest half (0.5) at the bottom to the highest close (10) at
+    // the top.
+    assert_eq!(
+        lines[0].first(),
+        Some(&Point::new(24.0, 124.0 - 100.0 * 0.5 / 9.5)),
+        "close's first row"
+    );
+    assert_eq!(
+        lines[0].last(),
+        Some(&Point::new(224.0, 24.0)),
+        "close's last row"
+    );
+    assert_eq!(
+        lines[1].first(),
+        Some(&Point::new(24.0, 124.0)),
+        "half's first row"
+    );
+    assert_eq!(
+        legend(&commands),
+        "close 10.00    half 5.00",
+        "the last values"
+    );
+}
+
+#[test]
+fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    for size in [PhysicalSize::new(48, 148), PhysicalSize::new(248, 48)] {
+        let commands = chart.draw(&graph, size).unwrap();
+        assert_eq!(commands.len(), 1, "{size:?}: {commands:?}");
+    }
+    assert!(
+        (MARGIN - 24.0).abs() < f64::EPSILON,
+        "the margins the sizes above are made for"
+    );
+}
+
+#[test]
+fn the_wheel_zooms_around_the_pointer() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    assert_eq!(chart.viewport(), None, "every row shows at first");
+    // Pixel 124 is the middle of the plot, at 45 ns.
+    assert!(
+        chart.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap(),
+        "zoomed in"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((9, 81)),
+        "a range 1.25 times narrower"
+    );
+    assert!(
+        chart.input(&graph, &wheel(-1.0, 124.0), SIZE).unwrap(),
+        "zoomed out"
+    );
+    assert_eq!(range(chart.viewport()), Some((0, 90)), "back to every row");
+    // At the left edge, the first row stays where it is.
+    assert!(
+        chart.input(&graph, &wheel(-1.0, 24.0), SIZE).unwrap(),
+        "zoomed out"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((0, 113)),
+        "wider to the right: 112.5 ns, rounded"
+    );
+    assert!(
+        !chart.input(&graph, &wheel(0.0, 24.0), SIZE).unwrap(),
+        "no scroll"
+    );
+}
+
+#[test]
+fn a_touchpad_zooms_by_how_far_it_scrolls() {
+    let (graph, rows) = graph(10, true);
+    let pixels = |y| wheel_by(WheelDelta::Pixels { x: 0.0, y }, 124.0);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    assert!(
+        chart.input(&graph, &pixels(100.0), SIZE).unwrap(),
+        "zoomed in"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((9, 81)),
+        "100 pixels zoom as far as a notch"
+    );
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    assert!(
+        chart.input(&graph, &pixels(10.0), SIZE).unwrap(),
+        "zoomed in"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((1, 89)),
+        "10 pixels zoom a tenth as far: 1.025 times narrower"
+    );
+    for y in [f32::NAN, f32::INFINITY] {
+        assert!(!chart.input(&graph, &pixels(y), SIZE).unwrap(), "{y}");
+    }
+    assert_eq!(range(chart.viewport()), Some((1, 89)), "unchanged");
+}
+
+#[test]
+fn dragging_pans_and_home_shows_every_row_again() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
+    assert!(
+        !chart.input(&graph, &pressed, SIZE).unwrap(),
+        "a press draws nothing new"
+    );
+    // 200 pixels are 90 ns, so 20 pixels to the right is 9 ns earlier.
+    let moved = pointer(PointerAction::Moved, 144.0, 50.0);
+    assert!(chart.input(&graph, &moved, SIZE).unwrap(), "a drag");
+    assert_eq!(range(chart.viewport()), Some((-9, 81)), "panned earlier");
+    let released = pointer(PointerAction::Released(Button::Primary), 144.0, 50.0);
+    assert!(!chart.input(&graph, &released, SIZE).unwrap(), "a release");
+    let moved = pointer(PointerAction::Moved, 184.0, 50.0);
+    assert!(
+        chart.input(&graph, &moved, SIZE).unwrap(),
+        "the crosshair moved"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((-9, 81)),
+        "no pan without the button"
+    );
+
+    let secondary = pointer(PointerAction::Pressed(Button::Secondary), 124.0, 50.0);
+    assert!(
+        !chart.input(&graph, &secondary, SIZE).unwrap(),
+        "another button"
+    );
+    let moved = pointer(PointerAction::Moved, 24.0, 50.0);
+    chart.input(&graph, &moved, SIZE).unwrap();
+    assert_eq!(
+        range(chart.viewport()),
+        Some((-9, 81)),
+        "only the primary button drags"
+    );
+
+    let released_home = key(Key::Named(NamedKey::Home), KeyState::Released);
+    assert!(
+        !chart.input(&graph, &released_home, SIZE).unwrap(),
+        "a release of Home"
+    );
+    let other = key(Key::Named(NamedKey::End), KeyState::Pressed);
+    assert!(!chart.input(&graph, &other, SIZE).unwrap(), "another key");
+    assert!(chart.viewport().is_some(), "still panned");
+    let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
+    assert!(chart.input(&graph, &home, SIZE).unwrap(), "Home");
+    assert_eq!(chart.viewport(), None, "every row again");
+}
+
+#[test]
+fn leaving_the_window_ends_a_drag() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
+    chart.input(&graph, &pressed, SIZE).unwrap();
+    assert!(
+        chart
+            .input(&graph, &pointer(PointerAction::Left, 0.0, 0.0), SIZE)
+            .unwrap(),
+        "left"
+    );
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 144.0, 50.0), SIZE)
+        .unwrap();
+    assert_eq!(chart.viewport(), None, "no drag after the pointer left");
+}
+
+#[test]
+fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close"), plot(rows, "half")]);
+    // Pixel 70 is at 20.7 ns, nearest the row at 20 ns, pixel 68.4.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    let crosshair = commands.iter().find_map(|command| match command {
+        Command::Segments { stroke, segments } => Some((stroke, segments)),
+        Command::FillRects { .. }
+        | Command::FillTriangles { .. }
+        | Command::Polyline { .. }
+        | Command::Text { .. } => None,
+    });
+    let at = 24.0 + 200.0 * 20.0 / 90.0;
+    assert_eq!(
+        crosshair,
+        Some((
+            &super::CROSSHAIR_STROKE,
+            &vec![
+                [Point::new(at, 24.0), Point::new(at, 124.0)],
+                [Point::new(24.0, 60.0), Point::new(224.0, 60.0)],
+            ]
+        )),
+        "a line on the row and one through the pointer"
+    );
+    assert_eq!(
+        legend(&commands),
+        "close 3.00    half 1.50",
+        "the row's values"
+    );
+
+    chart
+        .input(&graph, &pointer(PointerAction::Left, 0.0, 0.0), SIZE)
+        .unwrap();
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, Command::Segments { .. })),
+        "no crosshair once the pointer left"
+    );
+    assert_eq!(
+        legend(&commands),
+        "close 10.00    half 5.00",
+        "the last values again"
+    );
+}
+
+#[test]
+fn the_crosshair_hides_over_the_margins() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 10.0, 60.0), SIZE)
+        .unwrap();
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| matches!(command, Command::Segments { .. })),
+        "no crosshair over the margin"
+    );
+    assert_eq!(legend(&commands), "close 10.00", "the last value");
+
+    // Over the legend, in the top margin, and in the bottom one.
+    for y in [17.0, 130.0] {
+        chart
+            .input(&graph, &pointer(PointerAction::Moved, 70.0, y), SIZE)
+            .unwrap();
+        let commands = chart.draw(&graph, SIZE).unwrap();
+        assert!(
+            !commands
+                .iter()
+                .any(|command| matches!(command, Command::Segments { .. })),
+            "no crosshair at y {y}"
+        );
+        assert_eq!(legend(&commands), "close 10.00", "the last value at y {y}");
+    }
+}
+
+#[test]
+fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
+    let (graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    chart
+        .input(
+            &graph,
+            &pointer(PointerAction::Pressed(Button::Primary), 224.0, 50.0),
+            SIZE,
+        )
+        .unwrap();
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 24.0, 50.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        range(chart.viewport()),
+        Some((90, 180)),
+        "the last row at the left edge"
+    );
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 0.0, 50.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        range(chart.viewport()),
+        Some((101, 191)),
+        "past the last row"
+    );
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert_eq!(commands.len(), 1, "the legend alone: {commands:?}");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 224.0, 50.0), SIZE)
+        .unwrap();
+    assert_eq!(range(chart.viewport()), Some((0, 90)), "dragged back");
+}
+
+/// A source of two rows whose `close` is the lowest and the highest finite `f64`.
+#[derive(Debug)]
+struct Extremes;
+
+impl Extremes {
+    fn dataset() -> Dataset {
+        Dataset::new(
+            vec![
+                Column::new(
+                    "time",
+                    ColumnValues::Timestamp(vec![Timestamp(0), Timestamp(10)]),
+                ),
+                Column::new("close", ColumnValues::F64(vec![f64::MIN, f64::MAX])),
+            ],
+            Some("time"),
+        )
+        .unwrap()
+    }
+}
+
+impl Node for Extremes {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Self::dataset().schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![vec![Change::Reset(Self::dataset())]])
+    }
+}
+
+#[test]
+fn values_too_far_apart_to_scale_draw_the_legend_alone() {
+    let mut graph = Graph::new();
+    let description = NodeDescription {
+        kind: "extremes".into(),
+        settings: Vec::new(),
+    };
+    let node = graph.add_node(Box::new(Extremes), description);
+    graph.step(Timestamp(0)).unwrap();
+    let chart = ChartView::new(vec![plot(node, "close")]);
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert_eq!(commands.len(), 1, "the legend alone: {commands:?}");
+}
+
+#[test]
+fn a_plot_of_a_missing_column_fails_to_draw() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "volume")]);
+    let error = chart.draw(&graph, SIZE).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "can't plot: the dataset has no f64 column `volume`"
+    );
+}
+
+#[test]
+fn every_row_shows_until_the_user_moves_the_view() {
+    let (graph, rows) = graph(10, true);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    let viewport = chart.current_viewport(&graph).unwrap().unwrap();
+    assert_eq!(range(Some(viewport)), Some((0, 90)), "every row");
+    assert_eq!(
+        chart.visible_values(&graph, &viewport).unwrap(),
+        Some(Span::new(1.0, 10.0)),
+        "the closes"
+    );
+}
+
+#[test]
+fn one_row_gets_a_nanosecond_of_room() {
+    let (graph, rows) = graph(1, true);
+    let chart = ChartView::new(vec![plot(rows, "close")]);
+    let viewport = chart.current_viewport(&graph).unwrap();
+    assert_eq!(
+        range(viewport),
+        Some((0, 1)),
+        "the row's time and a nanosecond after"
+    );
+    let commands = chart.draw(&graph, SIZE).unwrap();
+    assert_eq!(legend(&commands), "close 1.00", "the row's value");
+}

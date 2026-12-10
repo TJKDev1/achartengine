@@ -1,0 +1,23 @@
+[package]
+name = "achart-demo"
+description = "A small app on achart-desktop: a random walk and its moving average, as plugins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+# Shows that the desktop host works, and is unpolished on purpose (ADR 0023).
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-core = { path = "../crates/achart-core", version = "0.0.0" }
+achart-desktop = { path = "../crates/achart-desktop", version = "0.0.0" }
+achart-draw = { path = "../crates/achart-draw", version = "0.0.0" }
+achart-host = { path = "../crates/achart-host", version = "0.0.0" }

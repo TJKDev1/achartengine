@@ -128,6 +128,14 @@ The crate's `input` module holds the events going the other way, from a frontend
 - It also takes the commands the plugin offers, as `commands = COMMANDS`, and writes them into the module's `achart.commands` section. `achart_sdk::host::command::handle` takes the commands the app runs, and `achart_sdk::host::bus` publishes and reads the engine's topics as typed messages, such as the crosshair (ADR 0052).
 - Host calls are ordinary functions in `achart_sdk::host`, so a plugin never touches `host_call`, pointers or MessagePack. Today that's `log(level, message)`, which does nothing natively. An I/O function will return a typed token at once, and the SDK will pass the result with its token to the plugin's node before its next update, without async (ADR 0014, #127).
 
+### 4.7 Desktop host (`achart-desktop`)
+- The native host that every desktop app on the engine shares ([ADR 0023](adr/0023-open-app-and-desktop-host.md)). It may depend on the engine's runtime crates and the frontend, and not on market crates or plugins ([ADR 0053](adr/0053-desktop-host-layering.md)). Like the frontend, it is native only.
+- `Host` holds the graph, the plugins it loaded on wasmtime, the bus they share and the I/O behind their host calls. The app loads each plugin's module once with the permissions the user approved, and adds nodes that run it; a node's description names the plugin and holds its settings, which `check_settings` checks first. `Host::step` wakes each node whose `NodeLink` has results, steps the graph and then calls `Bus::deliver` (§6.4).
+- `FileStorage` is its `StorageBackend`: each plugin's store is one file, `<folder>/<plugin id>/store`, under a folder the app passes in, such as a workspace's `plugins/` (ADR 0010). It reads a store on first use, keeps it in memory, and writes the whole store to a file beside it that it renames over the old one on each set or delete, so a crash leaves the old store or the new one. A quota bounds each store. The HTTP, WebSocket, server-sent event and keychain backends come later.
+- `run` opens a window and drives an `App` from winit's event loop. At a fixed interval the app wakes its sources, the host steps at the wall clock's time, which `step_time` keeps from going back, and the window draws again. The frontend's `InputTranslator` turns window events into input events for the app.
+- `ChartView` is a plain chart of lines from the graph's outputs. Dragging pans the viewport, the wheel zooms around the pointer, Home shows every row again, and a crosshair follows the pointer with each line's value in a legend. Like the viewport (§4.1), it is app state the journal doesn't record.
+- Workspaces (#56), plugin installs and grants (#59), layouts (#60), settings (#61), several windows (#131) and the trust screens build on it. `demo/` runs it with the random-walk test plugin and the SMA plugin, unpolished on purpose.
+
 ## 5. Data model
 
 - A **dataset** is a set of named, typed **columns** of equal length: `f64`, `i64`, timestamp, string-dictionary, bool. One column may be the **key** (often time). It must be an `f64`, `i64` or timestamp column in ascending order. Equal neighbours are allowed because ticks can share a timestamp, but NaN is not. A dataset checks this when it is built, so the rest of the engine can rely on it.
@@ -369,8 +377,9 @@ crates/
                           deletes drawings from input events (T6, ADR 0038)
   achart-series/          generic series (lines, area, baseline, histogram) and the helpers other
                           series use to read datasets (T4, ADR 0030)
-  achart-desktop/         native host for desktop apps: windows, wasmtime, real I/O,
-                          workspaces, plugin installs and the trust screens (ADR 0023)
+  achart-desktop/         native host for desktop apps: the window and event loop, plugins on
+                          wasmtime, a file store per plugin and a plain chart; later workspaces,
+                          plugin installs and the trust screens (ADR 0023, ADR 0053)
   achart-workspace/       workspace.json: a saved graph with its drawings and the chart layout, as
                           JSON text with a format version (ADR 0035, ADR 0051)
   achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
@@ -395,7 +404,7 @@ plugins/                  first-party plugins, and the native crates they're bui
 examples/
   first-plugin/           the code of the "your first plugin" guide: a plugin, and a program
                           that runs it in a graph with the wasmtime host
-demo/                     demo app: achart-desktop with a plain shell and the example plugins
+demo/                     demo app: achart-desktop with the random-walk and SMA plugins on a plain chart
 ```
 
 Our app lives in `TJKDev1/achart-app` and ChartScript in a repo of its own; both depend on

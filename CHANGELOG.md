@@ -93,6 +93,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   changes is journaled where it enters the graph, so a replay needs no bus (#117, ADR 0052).
 - **Workspaces:** `achart-workspace` saves a graph into `workspace.json`, and the graph is
   rebuilt from it (#196, ADR 0035).
+- **Desktop host:** `achart-desktop` opens a window and steps a graph of wasmtime plugins from
+  winit's event loop, keeps each plugin's store in a file, and has a chart the user pans, zooms
+  and reads with a crosshair. `demo/` runs it with the random-walk and SMA plugins (#230,
+  ADR 0053).
 
 ### Fixed
 

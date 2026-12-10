@@ -1,0 +1,43 @@
+[package]
+name = "achart-desktop"
+description = "Native desktop host of AChartEngine: a window, plugins on wasmtime, and real I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# What it may depend on, and why, is ADR 0053.
+[dependencies]
+# A storage backend answers with the ABI's `HostError`.
+achart-abi = { path = "../achart-abi", version = "0.0.0" }
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+achart-frontend-wgpu = { path = "../achart-frontend-wgpu", version = "0.0.0" }
+achart-host = { path = "../achart-host", version = "0.0.0" }
+achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0" }
+achart-series = { path = "../achart-series", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }
+# The window. The version is the frontend's, so the input translator reads this winit's events.
+# `rwh_06` gives the window the handles wgpu takes. Wayland gets winit's title bars without
+# text, because the text needs ttf-parser, which is unmaintained (cargo deny).
+winit = { version = "0.30.13", default-features = false, features = [
+  "rwh_06",
+  "x11",
+  "wayland",
+  "wayland-dlopen",
+  "wayland-csd-adwaita-notitle",
+] }
+
+[dev-dependencies]
+# Builds the test plugins for wasm32, for the tests that run them in a host.
+achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0", features = [
+  "testing",
+] }
