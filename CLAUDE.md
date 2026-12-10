@@ -14,6 +14,7 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Hygiene: `typos`, `taplo fmt --check`, `zizmor .github/workflows` (actions are pinned to SHAs)
 - Public API: `bash scripts/public-api.sh` rewrites each library's `public-api.txt` in `crates/` and `plugins/`; commit the diff
 - Prose: `bash scripts/check-prose.sh` (padding words in docs, comments and commit messages)
+- Docs site: `bash scripts/check-book.sh` builds `docs/` with mdBook and checks its links
 - Mutation tests: `cargo mutants --in-diff <(git diff HEAD)`
 
 Hooks: rustfmt runs after every Edit/Write, an edit that adds a dependency to a `Cargo.toml`
@@ -22,8 +23,8 @@ files changed. Fix what it reports; never silence it.
 
 ## Rules
 
-- The lints are strict and denied (see `CONTRIBUTING.md`). No `unwrap`/`expect`/`panic` in library
-  code. Suppress a lint only with `#[expect(lint, reason = "...")]`, never `#[allow]`.
+- The lints are strict and denied (see `docs/CONTRIBUTING.md`). No `unwrap`/`expect`/`panic` in
+  library code. Suppress a lint only with `#[expect(lint, reason = "...")]`, never `#[allow]`.
 - Determinism: no wall clock, sleep, env vars, std float transcendentals (use `libm`) or std
   `HashMap`/`HashSet` in engine code. clippy.toml enforces this.
 - `achart-core` is `#![no_std]` + `alloc` (ADR 0002): no I/O, no threads, no OS APIs. Import from

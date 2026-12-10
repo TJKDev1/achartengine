@@ -52,9 +52,8 @@ Async I/O). The SDK turns the request ids into something a plugin author doesn't
 
 ### wasmtime (#5)
 
-The code and the full table are in
-[`spikes/wasmtime-abi`](../../spikes/wasmtime-abi/README.md). It meets every criterion except the
-`wasm32` build:
+The code and the full table are in [`spikes/wasmtime-abi`][wasmtime-spike]. It meets every
+criterion except the `wasm32` build:
 
 - SMA(20) over 1M rows runs in wasm with output bit-identical to the native version.
 - A plugin with the `storage` permission can store a value through `host_call`; without it the
@@ -73,9 +72,8 @@ pointer handling that an SDK would hide. wasmtime brings 86 crates and an 11 MB 
 
 ### Extism (#6)
 
-The code and a side-by-side table are in
-[`spikes/extism-abi`](../../spikes/extism-abi/README.md). It meets the same criteria and also
-fails `wasm32`, because Extism runs on wasmtime. The differences:
+The code and a side-by-side table are in [`spikes/extism-abi`][extism-spike]. It meets the same
+criteria and also fails `wasm32`, because Extism runs on wasmtime. The differences:
 
 - It doesn't fit ADR 0005's trait. Extism exports take no arguments, and neither the host nor a
   host function can reach plugin memory: every input and output is copied through the memory of
@@ -105,3 +103,6 @@ instead of running the plugin longer, so the session still replays exactly (D8).
 Hand-written MessagePack is more code than `rmp-serde`, but it keeps `ace-host` `no_std` and the
 wire format under our control. `ace-host` must fuzz the decoder (#33), since it reads bytes a
 plugin wrote.
+
+[wasmtime-spike]: https://github.com/TJKDev1/achartengine/blob/main/spikes/wasmtime-abi/README.md
+[extism-spike]: https://github.com/TJKDev1/achartengine/blob/main/spikes/extism-abi/README.md

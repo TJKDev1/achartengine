@@ -72,4 +72,4 @@ checks the manifest against the rules above, so a plugin that breaks them doesn'
 
 The manifest's layout is part of the ABI: changing it changes `ABI_VERSION`.
 
-[`ABI_VERSION`]: ../../crates/achart-abi/src/message.rs
+[`ABI_VERSION`]: https://github.com/TJKDev1/achartengine/blob/main/crates/achart-abi/src/message.rs

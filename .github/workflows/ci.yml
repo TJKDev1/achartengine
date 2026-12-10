@@ -101,6 +101,16 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: cargo doc --workspace --no-deps --all-features --locked
 
+  # The docs site (docs/book.toml): a missing chapter or a broken internal link fails.
+  book:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-book-tools.sh "$HOME/.cargo/bin"
+      - run: bash scripts/check-book.sh
+
   deny:
     runs-on: ubuntu-latest
     steps:
