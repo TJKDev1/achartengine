@@ -355,6 +355,7 @@ impl core::marker::UnsafeUnpin for achart_view::Snap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Snap
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Snap
 pub enum achart_view::Target
+pub achart_view::Target::Control(achart_view::ControlId)
 pub achart_view::Target::Drawing(achart_core::drawing::DrawingId)
 pub achart_view::Target::Handle
 pub achart_view::Target::Handle::drawing: achart_core::drawing::DrawingId
@@ -627,6 +628,31 @@ impl core::marker::Unpin for achart_view::ChartLayout
 impl core::marker::UnsafeUnpin for achart_view::ChartLayout
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartLayout
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartLayout
+pub struct achart_view::ControlId(pub u64)
+impl core::clone::Clone for achart_view::ControlId
+pub fn achart_view::ControlId::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ControlId
+impl core::cmp::Ord for achart_view::ControlId
+pub fn achart_view::ControlId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_view::ControlId
+pub fn achart_view::ControlId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_view::ControlId
+pub fn achart_view::ControlId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_view::ControlId
+pub fn achart_view::ControlId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_view::ControlId
+pub fn achart_view::ControlId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_view::ControlId
+impl core::marker::StructuralPartialEq for achart_view::ControlId
+impl core::marker::Forget for achart_view::ControlId
+impl core::marker::Freeze for achart_view::ControlId
+impl core::marker::Move for achart_view::ControlId
+impl core::marker::Send for achart_view::ControlId
+impl core::marker::Sync for achart_view::ControlId
+impl core::marker::Unpin for achart_view::ControlId
+impl core::marker::UnsafeUnpin for achart_view::ControlId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ControlId
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ControlId
 pub struct achart_view::Crosshair
 pub achart_view::Crosshair::row: core::option::Option<usize>
 pub achart_view::Crosshair::row_time: core::option::Option<achart_core::column::Timestamp>

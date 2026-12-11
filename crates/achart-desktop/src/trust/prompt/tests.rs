@@ -1,0 +1,770 @@
+use achart_abi::manifest::{StaticManifest, StaticPermission};
+use achart_draw::input::{
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
+    WheelDelta, WheelEvent,
+};
+use achart_draw::theme::ColorToken;
+use achart_draw::theme::Theme;
+use achart_draw::{Command, Paint, Point};
+use achart_host::Grants;
+use achart_host::manifest::{Orders, Permission};
+use achart_view::ControlId;
+
+use super::super::layout::tests::{all_tokens, center_of, texts};
+use super::{
+    APPROVE, BACK, CONFIRM_LIVE, Choice, Decision, PAPER_ONLY, PermissionPrompt, PromptStage,
+    Purpose, REFUSE, toggle_id,
+};
+use crate::PhysicalSize;
+use crate::grants_file::Approval;
+use crate::install::fixtures::{FEED_1, FEED_2, HOOK, PLAIN, TRADER, encoded, plugin};
+use crate::install::{InstalledPlugin, Replaces};
+
+fn strs(items: &[&str]) -> Vec<String> {
+    items.iter().map(|&item| item.into()).collect()
+}
+
+fn window() -> PhysicalSize<u32> {
+    PhysicalSize::new(800, 900)
+}
+
+fn fresh(manifest: &[u8]) -> PermissionPrompt {
+    PermissionPrompt::install(&plugin(manifest), Replaces::Nothing, None)
+}
+
+fn choices(prompt: &PermissionPrompt) -> Vec<Choice> {
+    prompt.items().iter().map(|item| item.choice).collect()
+}
+
+fn press(point: Point) -> Input {
+    Input::Pointer(PointerEvent {
+        action: PointerAction::Pressed(Button::Primary),
+        point,
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn key(key: NamedKey, state: KeyState) -> Input {
+    Input::Key(KeyEvent {
+        key: Key::Named(key),
+        unmodified: Key::Named(key),
+        state,
+        modifiers: Modifiers::default(),
+    })
+}
+
+/// Clicks the centre of control `id` as the prompt draws it, and says whether it changed.
+fn click(prompt: &mut PermissionPrompt, id: ControlId) -> bool {
+    let theme = Theme::default();
+    let point = center_of(&prompt.draw(&theme, window()), id);
+    prompt.input(&press(point), &theme, window())
+}
+
+#[test]
+fn a_first_prompt_allows_everything_but_live_orders() {
+    let prompt = fresh(&encoded!(FEED_2));
+    assert_eq!(prompt.plugin(), "test.feed", "the id");
+    assert_eq!(prompt.version(), "1.1.0", "the version");
+    assert_eq!(
+        prompt.purpose(),
+        &Purpose::Install(Replaces::Nothing),
+        "why"
+    );
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Allow, Choice::PaperOnly],
+        "the choices"
+    );
+    assert!(
+        prompt.items().iter().all(|item| !item.new),
+        "nothing is new on a first install"
+    );
+    assert_eq!(prompt.stage(), &PromptStage::Review, "the stage");
+    assert_eq!(prompt.decision(), None, "no decision yet");
+}
+
+#[test]
+fn an_upgrade_starts_from_the_old_choices_and_marks_what_is_new() {
+    let previous = Approval {
+        asked: plugin(&encoded!(FEED_1)).manifest().permissions.clone(),
+        approved: vec![Permission::Orders(Orders::Paper)],
+    };
+    let replaces = Replaces::OtherVersion {
+        previous: "1.0.0".into(),
+        older: false,
+    };
+    let prompt = PermissionPrompt::install(&plugin(&encoded!(FEED_2)), replaces, Some(&previous));
+    let new: Vec<bool> = prompt.items().iter().map(|item| item.new).collect();
+    assert_eq!(
+        new,
+        [true, false, true],
+        "the new host and live orders are new"
+    );
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Refuse, Choice::PaperOnly],
+        "new ones start allowed, storage stays refused, live starts as paper"
+    );
+    let shown = texts(&prompt.draw(&Theme::default(), window())).join("\n");
+    assert!(shown.contains("This replaces version 1.0.0."), "{shown}");
+    assert!(shown.contains("New: Connect to these servers"), "{shown}");
+    assert!(!shown.contains("older"), "{shown}");
+
+    let paper_before = Approval {
+        asked: vec![Permission::Orders(Orders::Live)],
+        approved: vec![Permission::Orders(Orders::Paper)],
+    };
+    let prompt = PermissionPrompt::install(
+        &plugin(&encoded!(TRADER)),
+        Replaces::SameVersion,
+        Some(&paper_before),
+    );
+    assert_eq!(
+        choices(&prompt),
+        [Choice::PaperOnly],
+        "paper only stays paper only"
+    );
+    let live_before = Approval {
+        asked: vec![Permission::Orders(Orders::Live)],
+        approved: vec![Permission::Orders(Orders::Live)],
+    };
+    let prompt = PermissionPrompt::install(
+        &plugin(&encoded!(TRADER)),
+        Replaces::SameVersion,
+        Some(&live_before),
+    );
+    assert_eq!(choices(&prompt), [Choice::Allow], "live stays live");
+}
+
+#[test]
+fn each_install_says_what_it_replaces() {
+    let cases = [
+        (Replaces::Nothing, None, "a new plugin"),
+        (
+            Replaces::SameVersion,
+            Some("This installs the same version again."),
+            "the same",
+        ),
+        (
+            Replaces::OtherVersion {
+                previous: "3.0.0".into(),
+                older: true,
+            },
+            Some("The new version is older than the installed one."),
+            "older",
+        ),
+        (
+            Replaces::Unreadable,
+            Some("This replaces an installed copy that no longer loads."),
+            "unreadable",
+        ),
+    ];
+    for (replaces, line, case) in cases {
+        let prompt = PermissionPrompt::install(&plugin(&encoded!(PLAIN)), replaces, None);
+        let screen = prompt.draw(&Theme::default(), window());
+        let shown = texts(&screen);
+        assert_eq!(
+            shown.first(),
+            Some(&"Install test.plain 1.0.0?"),
+            "{case}: the heading"
+        );
+        if let Some(line) = line {
+            assert!(shown.contains(&line), "{case}: {shown:?}");
+        }
+        assert!(shown.contains(&"It asks for no permissions."), "{case}");
+        assert!(
+            shown.contains(&"Install") && shown.contains(&"Don't install"),
+            "{case}"
+        );
+        assert!(all_tokens(&screen), "{case}: every colour is a token");
+    }
+}
+
+#[test]
+fn a_review_starts_from_the_approval_and_saves() {
+    let file = plugin(&encoded!(FEED_1));
+    let installed = InstalledPlugin {
+        approval: Some(Approval {
+            asked: file.manifest().permissions.clone(),
+            approved: vec![Permission::Storage],
+        }),
+        file,
+    };
+    let mut prompt = PermissionPrompt::review(&installed);
+    assert_eq!(prompt.purpose(), &Purpose::Review, "why");
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Refuse, Choice::Allow, Choice::Refuse],
+        "the user's choices"
+    );
+    let drawn = prompt.draw(&Theme::default(), window());
+    let shown = texts(&drawn);
+    assert_eq!(
+        shown.first(),
+        Some(&"Permissions of test.feed 1.0.0"),
+        "the heading"
+    );
+    assert!(
+        shown.contains(&"Save") && shown.contains(&"Cancel"),
+        "{shown:?}"
+    );
+    assert!(click(&mut prompt, REFUSE), "cancel");
+    assert_eq!(
+        prompt.decision(),
+        Some(&Decision::Refused),
+        "a cancelled review"
+    );
+}
+
+#[test]
+fn toggling_cycles_through_the_choices() {
+    let mut prompt = fresh(&encoded!(TRADER));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        assert!(prompt.toggle(0), "a toggle changes the choice");
+        seen.push(prompt.items().first().unwrap().choice);
+    }
+    assert_eq!(
+        seen,
+        [Choice::Refuse, Choice::Allow, Choice::PaperOnly],
+        "live orders"
+    );
+
+    let mut prompt = fresh(&encoded!(FEED_1));
+    assert!(prompt.toggle(1), "storage");
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Refuse, Choice::Allow],
+        "refused"
+    );
+    assert!(prompt.toggle(1), "storage again");
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Allow, Choice::Allow],
+        "allowed"
+    );
+    assert!(!prompt.toggle(3), "no such item");
+    assert!(
+        !prompt.choose(1, Choice::PaperOnly),
+        "paper only isn't a choice for storage"
+    );
+    assert!(!prompt.choose(1, Choice::Allow), "the same choice");
+    assert!(!prompt.choose(9, Choice::Refuse), "no such item");
+    assert!(prompt.choose(2, Choice::Refuse), "paper orders");
+}
+
+#[test]
+fn an_approval_holds_what_the_user_allowed() {
+    let mut prompt = fresh(&encoded!(FEED_2));
+    assert_eq!(
+        prompt.approval(),
+        Approval {
+            asked: prompt
+                .items()
+                .iter()
+                .map(|item| item.permission.clone())
+                .collect(),
+            approved: vec![
+                Permission::Net(strs(&["api.example.com", "stream.example.com:8443"])),
+                Permission::Storage,
+                Permission::Orders(Orders::Paper),
+            ],
+        },
+        "the first choices"
+    );
+    prompt.choose(0, Choice::Refuse);
+    prompt.choose(2, Choice::Allow);
+    assert_eq!(
+        prompt.approval().approved,
+        [Permission::Storage, Permission::Orders(Orders::Live)],
+        "no hosts, live orders"
+    );
+    prompt.choose(2, Choice::Refuse);
+    assert_eq!(
+        prompt.approval().approved,
+        [Permission::Storage],
+        "no orders"
+    );
+}
+
+#[test]
+fn the_hosts_a_user_names_become_net_grants() {
+    let mut prompt = fresh(&encoded!(HOOK));
+    assert_eq!(
+        prompt.set_user_hosts(strs(&["hooks.example.com", "bad host"])),
+        Err("bad host".into()),
+        "a host with a space"
+    );
+    assert!(prompt.user_hosts().is_empty(), "nothing changed");
+    let drawn = prompt.draw(&Theme::default(), window());
+    let shown = texts(&drawn);
+    assert!(
+        shown.contains(&"You haven't named any servers yet."),
+        "{shown:?}"
+    );
+
+    prompt
+        .set_user_hosts(strs(&[
+            "hooks.example.com",
+            "localhost:9000",
+            "hooks.example.com",
+        ]))
+        .unwrap();
+    let approval = prompt.approval();
+    assert_eq!(
+        approval.approved,
+        [
+            Permission::Net(strs(&["hooks.example.com", "localhost:9000"])),
+            Permission::UserHosts,
+            Permission::Bus {
+                publish: Vec::new(),
+                subscribe: strs(&["alerts"]),
+            },
+        ],
+        "each host once"
+    );
+    let manifest = plugin(&encoded!(HOOK)).manifest().clone();
+    assert_eq!(
+        Grants::new(&manifest, &approval.approved)
+            .permissions()
+            .first(),
+        Some(&Permission::Net(strs(&[
+            "hooks.example.com",
+            "localhost:9000"
+        ]))),
+        "the host grants them"
+    );
+    let drawn = prompt.draw(&Theme::default(), window());
+    let shown = texts(&drawn);
+    assert!(
+        shown.contains(&"localhost, port 9000: a program on this computer"),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn the_hosts_named_before_come_back_and_a_refusal_drops_them() {
+    let mut prompt = fresh(&encoded!(HOOK));
+    prompt
+        .set_user_hosts(strs(&["hooks.example.com", "localhost:9000"]))
+        .unwrap();
+    let approval = prompt.approval();
+    let review = PermissionPrompt::install(
+        &plugin(&encoded!(HOOK)),
+        Replaces::SameVersion,
+        Some(&approval),
+    );
+    assert_eq!(
+        review.user_hosts(),
+        strs(&["hooks.example.com", "localhost:9000"]),
+        "the hosts named before"
+    );
+    prompt.choose(0, Choice::Refuse);
+    assert!(
+        !prompt
+            .approval()
+            .approved
+            .iter()
+            .any(|permission| matches!(permission, Permission::Net(_))),
+        "refused user hosts grant none"
+    );
+}
+
+#[test]
+fn a_refused_net_stays_refused_when_the_user_named_hosts() {
+    const BOTH: StaticManifest = StaticManifest {
+        permissions: &[
+            StaticPermission::Net(&["a.com"]),
+            StaticPermission::UserHosts,
+        ],
+        ..HOOK
+    };
+    let previous = |approved| Approval {
+        asked: vec![Permission::Net(strs(&["a.com"])), Permission::UserHosts],
+        approved,
+    };
+    let cases = [
+        (
+            vec![Permission::Net(strs(&["mine.com"])), Permission::UserHosts],
+            [Choice::Refuse, Choice::Allow],
+            "only the user's hosts",
+        ),
+        (
+            vec![
+                Permission::Net(strs(&["a.com", "mine.com"])),
+                Permission::UserHosts,
+            ],
+            [Choice::Allow, Choice::Allow],
+            "both",
+        ),
+        (
+            vec![Permission::Net(strs(&["a.com"]))],
+            [Choice::Allow, Choice::Refuse],
+            "only the manifest's",
+        ),
+    ];
+    for (approved, expected, case) in cases {
+        let prompt = PermissionPrompt::install(
+            &plugin(&encoded!(BOTH)),
+            Replaces::SameVersion,
+            Some(&previous(approved)),
+        );
+        assert_eq!(choices(&prompt), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_refused_net_and_a_named_manifest_host_read_back_as_they_were() {
+    const TWO_HOSTS: StaticManifest = StaticManifest {
+        permissions: &[
+            StaticPermission::Net(&["a.com", "c.com"]),
+            StaticPermission::UserHosts,
+        ],
+        ..HOOK
+    };
+    let file = plugin(&encoded!(TWO_HOSTS));
+    let mut prompt = PermissionPrompt::install(&file, Replaces::Nothing, None);
+    prompt.choose(0, Choice::Refuse);
+    prompt.set_user_hosts(strs(&["a.com"])).unwrap();
+    let approval = prompt.approval();
+    assert_eq!(
+        approval.grants(file.manifest()).permissions(),
+        [Permission::Net(strs(&["a.com"]))],
+        "only the host the user named"
+    );
+
+    let review = PermissionPrompt::install(&file, Replaces::SameVersion, Some(&approval));
+    assert_eq!(
+        choices(&review),
+        [Choice::Refuse, Choice::Allow],
+        "net stays refused"
+    );
+    assert_eq!(
+        review.user_hosts(),
+        strs(&["a.com"]),
+        "the named host stays"
+    );
+    assert_eq!(review.approval(), approval, "saving changes nothing");
+}
+
+#[test]
+fn hosts_named_before_leave_out_the_manifests_own() {
+    let previous = Approval {
+        asked: vec![Permission::Net(strs(&["a.com"])), Permission::UserHosts],
+        approved: vec![
+            Permission::Net(strs(&["a.com", "mine.com"])),
+            Permission::UserHosts,
+        ],
+    };
+    let prompt = PermissionPrompt::install(
+        &plugin(&encoded!(HOOK)),
+        Replaces::SameVersion,
+        Some(&previous),
+    );
+    assert_eq!(prompt.user_hosts(), strs(&["mine.com"]), "the user's own");
+    let without = Approval {
+        asked: vec![Permission::Net(strs(&["a.com"]))],
+        approved: vec![Permission::Net(strs(&["a.com", "mine.com"]))],
+    };
+    let prompt = PermissionPrompt::install(
+        &plugin(&encoded!(HOOK)),
+        Replaces::SameVersion,
+        Some(&without),
+    );
+    assert!(prompt.user_hosts().is_empty(), "no user hosts asked before");
+}
+
+#[test]
+fn approving_without_live_orders_decides_at_once() {
+    let mut prompt = fresh(&encoded!(FEED_2));
+    assert!(click(&mut prompt, APPROVE), "approve");
+    let Some(Decision::Approved(approval)) = prompt.decision() else {
+        panic!("expected an approval, got {:?}", prompt.stage());
+    };
+    assert!(
+        approval
+            .approved
+            .contains(&Permission::Orders(Orders::Paper)),
+        "paper orders"
+    );
+    assert!(
+        prompt.draw(&Theme::default(), window()).commands.is_empty(),
+        "nothing to draw"
+    );
+    assert!(!prompt.toggle(0), "choices are fixed once decided");
+    prompt.refuse();
+    assert!(
+        matches!(prompt.decision(), Some(Decision::Approved(_))),
+        "refuse after deciding"
+    );
+}
+
+#[test]
+fn live_orders_need_a_second_confirmation() {
+    let mut prompt = fresh(&encoded!(TRADER));
+    prompt.choose(0, Choice::Allow);
+    assert!(click(&mut prompt, APPROVE), "approve");
+    assert_eq!(prompt.stage(), &PromptStage::ConfirmLive, "asks again");
+    let screen = prompt.draw(&Theme::default(), window());
+    let shown = texts(&screen);
+    assert_eq!(
+        shown.first(),
+        Some(&"Allow test.trader to trade with real money?"),
+        "{shown:?}"
+    );
+    assert!(all_tokens(&screen), "every colour is a token");
+    assert!(
+        !prompt.choose(0, Choice::Refuse),
+        "no changes while confirming"
+    );
+    prompt.approve();
+    assert_eq!(
+        prompt.stage(),
+        &PromptStage::ConfirmLive,
+        "approve again does nothing"
+    );
+
+    assert!(click(&mut prompt, BACK), "back");
+    assert_eq!(prompt.stage(), &PromptStage::Review, "back to the list");
+    prompt.approve();
+    assert!(click(&mut prompt, CONFIRM_LIVE), "confirm");
+    assert_eq!(
+        prompt.decision(),
+        Some(&Decision::Approved(Approval {
+            asked: vec![Permission::Orders(Orders::Live)],
+            approved: vec![Permission::Orders(Orders::Live)],
+        })),
+        "live orders"
+    );
+
+    let mut prompt = fresh(&encoded!(TRADER));
+    prompt.choose(0, Choice::Allow);
+    prompt.approve();
+    assert!(click(&mut prompt, PAPER_ONLY), "paper only");
+    assert_eq!(
+        prompt.decision(),
+        Some(&Decision::Approved(Approval {
+            asked: vec![Permission::Orders(Orders::Live)],
+            approved: vec![Permission::Orders(Orders::Paper)],
+        })),
+        "paper orders"
+    );
+    assert_eq!(choices(&prompt), [Choice::PaperOnly], "the choice says so");
+}
+
+#[test]
+fn a_double_click_on_install_never_allows_live_orders() {
+    let theme = Theme::default();
+    let mut prompt = fresh(&encoded!(TRADER));
+    prompt.choose(0, Choice::Allow);
+    let rect_of = |screen: &super::Screen, id| {
+        screen
+            .controls
+            .iter()
+            .find(|shape| shape.target == achart_view::Target::Control(id))
+            .map(|shape| shape.shape)
+    };
+    let review = prompt.draw(&theme, window());
+    let Some(achart_view::Shape::Rect(install)) = rect_of(&review, APPROVE) else {
+        panic!("no install button");
+    };
+    prompt.approve();
+    let confirm = prompt.draw(&theme, window());
+    let Some(achart_view::Shape::Rect(live)) = rect_of(&confirm, CONFIRM_LIVE) else {
+        panic!("no live orders button");
+    };
+    let apart = live.x + live.width < install.x
+        || install.x + install.width < live.x
+        || live.y + live.height < install.y
+        || install.y + install.height < live.y;
+    assert!(apart, "{install:?} and {live:?} overlap");
+    // Both corners of the install button, and its centre.
+    for point in [
+        Point::new(install.x, install.y),
+        Point::new(install.x + install.width, install.y + install.height),
+        Point::new(
+            install.x + install.width / 2.0,
+            install.y + install.height / 2.0,
+        ),
+    ] {
+        assert_ne!(
+            confirm.control_at(point),
+            Some(CONFIRM_LIVE),
+            "a second click at {point:?}"
+        );
+    }
+}
+
+#[test]
+fn nothing_changes_while_live_orders_are_confirmed() {
+    let theme = Theme::default();
+    let small = PhysicalSize::new(500, 260);
+    let mut prompt = fresh(&encoded!(FEED_2));
+    prompt.choose(2, Choice::Allow);
+    let wheel = Input::Wheel(WheelEvent {
+        point: Point::new(10.0, 10.0),
+        delta: WheelDelta::Lines { x: 0.0, y: -100.0 },
+        modifiers: Modifiers::default(),
+    });
+    assert!(prompt.input(&wheel, &theme, small), "the list scrolls");
+    let scrolled = prompt.draw(&theme, small);
+    prompt.approve();
+    assert!(
+        !prompt.input(&wheel, &theme, small),
+        "the second screen doesn't scroll"
+    );
+    assert_eq!(
+        prompt.set_user_hosts(strs(&["late.example.com"])),
+        Ok(()),
+        "a valid host"
+    );
+    assert!(prompt.user_hosts().is_empty(), "isn't taken once approved");
+    prompt.back();
+    assert_eq!(
+        prompt.draw(&theme, small),
+        scrolled,
+        "the list kept its place"
+    );
+}
+
+#[test]
+fn confirming_does_nothing_outside_its_stage() {
+    let mut prompt = fresh(&encoded!(TRADER));
+    prompt.confirm_live();
+    prompt.paper_only();
+    prompt.back();
+    assert_eq!(prompt.stage(), &PromptStage::Review, "still reviewing");
+    prompt.approve();
+    assert!(
+        matches!(prompt.decision(), Some(Decision::Approved(approval)) if approval.approved == [Permission::Orders(Orders::Paper)]),
+        "paper only needs no confirmation"
+    );
+}
+
+#[test]
+fn a_click_on_a_row_toggles_it_and_a_miss_does_nothing() {
+    let mut prompt = fresh(&encoded!(FEED_1));
+    assert!(click(&mut prompt, toggle_id(1)), "storage's row");
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Refuse, Choice::Allow],
+        "refused"
+    );
+    let theme = Theme::default();
+    assert!(
+        !prompt.input(&press(Point::new(1.0, 1.0)), &theme, window()),
+        "outside the panel"
+    );
+    let secondary = Input::Pointer(PointerEvent {
+        action: PointerAction::Pressed(Button::Secondary),
+        point: center_of(&prompt.draw(&theme, window()), APPROVE),
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        !prompt.input(&secondary, &theme, window()),
+        "the secondary button"
+    );
+    assert_eq!(prompt.decision(), None, "nothing decided");
+}
+
+#[test]
+fn escape_refuses_or_goes_back_and_enter_does_nothing() {
+    let theme = Theme::default();
+    let mut prompt = fresh(&encoded!(TRADER));
+    assert!(
+        !prompt.input(&key(NamedKey::Enter, KeyState::Pressed), &theme, window()),
+        "enter"
+    );
+    assert!(
+        !prompt.input(&key(NamedKey::Escape, KeyState::Released), &theme, window()),
+        "release"
+    );
+    prompt.choose(0, Choice::Allow);
+    prompt.approve();
+    assert!(
+        prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        "escape"
+    );
+    assert_eq!(prompt.stage(), &PromptStage::Review, "back from confirming");
+    assert!(
+        prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        "again"
+    );
+    assert_eq!(prompt.decision(), Some(&Decision::Refused), "refused");
+    assert!(
+        !prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        "done"
+    );
+}
+
+#[test]
+fn a_long_list_scrolls_with_the_wheel() {
+    let theme = Theme::default();
+    let small = PhysicalSize::new(500, 260);
+    let mut prompt = fresh(&encoded!(FEED_2));
+    let wheel = |y| {
+        Input::Wheel(WheelEvent {
+            point: Point::new(10.0, 10.0),
+            delta: WheelDelta::Lines { x: 0.0, y },
+            modifiers: Modifiers::default(),
+        })
+    };
+    assert!(!prompt.input(&wheel(1.0), &theme, small), "up at the top");
+    assert!(
+        prompt.input(&wheel(-100.0), &theme, small),
+        "down to the end"
+    );
+    let drawn = prompt.draw(&theme, small);
+    let shown = texts(&drawn);
+    assert!(
+        shown.contains(&"Send paper orders") || shown.iter().any(|line| line.contains("orders")),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(&"More below: scroll down"), "at the end");
+    assert!(!prompt.input(&wheel(-1.0), &theme, small), "past the end");
+}
+
+#[test]
+fn each_row_shows_its_choice_in_words_and_a_filled_box_when_on() {
+    let theme = Theme::default();
+    let mut prompt = fresh(&encoded!(FEED_2));
+    prompt.choose(1, Choice::Refuse);
+    let screen = prompt.draw(&theme, window());
+    let shown = texts(&screen);
+    let states: Vec<&str> = shown
+        .iter()
+        .copied()
+        .filter(|line| ["allowed", "paper only", "refused"].contains(line))
+        .collect();
+    assert_eq!(
+        states,
+        ["allowed", "refused", "paper only"],
+        "each row's choice"
+    );
+    let filled = screen
+        .commands
+        .iter()
+        .filter(|command| {
+            matches!(command, Command::FillRects { color, .. }
+                if *color == Paint::Token(ColorToken::Accent))
+        })
+        .count();
+    assert_eq!(filled, 3, "two boxes that are on, and the Install button");
+    assert!(
+        !shown.contains(&"You haven't named any servers yet."),
+        "no user hosts for a plugin that doesn't ask for them"
+    );
+}
+
+#[test]
+fn paper_only_changes_only_live_orders() {
+    let mut prompt = fresh(&encoded!(FEED_2));
+    prompt.choose(2, Choice::Allow);
+    prompt.approve();
+    prompt.paper_only();
+    assert_eq!(
+        choices(&prompt),
+        [Choice::Allow, Choice::Allow, Choice::PaperOnly],
+        "the other choices stay"
+    );
+}

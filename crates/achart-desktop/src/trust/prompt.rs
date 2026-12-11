@@ -1,0 +1,627 @@
+//! The permission prompt: what a plugin asks for, and the user's answer (DESIGN §8, ADR 0059).
+
+use achart_draw::Point;
+use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction};
+use achart_draw::theme::Theme;
+use achart_host::manifest::{Orders, Permission};
+use achart_view::ControlId;
+
+use super::describe::{PermissionText, describe, describe_host};
+use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
+use crate::PhysicalSize;
+use crate::grants_file::{Approval, beyond, valid_host};
+use crate::install::{InstalledPlugin, PluginFile, Replaces};
+
+/// The screen that asks the user which of a plugin's permissions to approve, when they install
+/// it, after an upgrade asks for more, or when they review it in the plugin manager.
+///
+/// The prompt lists each permission the manifest asks for in words, with the user's choice for
+/// it. The user toggles choices, then approves or refuses the plugin. Approving with live orders
+/// allowed asks again on a second screen, where the user confirms live orders or allows paper
+/// orders only (DESIGN §8). The prompt then holds a [`Decision`] for the app to
+/// act on, such as [`PluginFolder::install`](crate::PluginFolder::install) with its approval.
+///
+/// The model is plain state, which an app may draw with its own widgets; [`draw`](Self::draw)
+/// draws it with the theme's tokens, and [`input`](Self::input) acts on a click on what it drew.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PermissionPrompt {
+    plugin: String,
+    version: String,
+    purpose: Purpose,
+    items: Vec<PromptItem>,
+    user_hosts: Vec<String>,
+    stage: PromptStage,
+    /// How far the list has scrolled, in pixels.
+    scroll: f32,
+}
+
+/// A permission the plugin asks for, with the user's choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptItem {
+    /// The permission, as the manifest asks for it.
+    pub permission: Permission,
+    /// The permission in words.
+    pub text: PermissionText,
+    /// What the user chose.
+    pub choice: Choice,
+    /// Whether the plugin asks for this beyond what the user decided on before.
+    pub new: bool,
+}
+
+/// What the user chose for one permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Granted as the plugin asks.
+    Allow,
+    /// Paper orders, for a plugin that asks for live ones. The app then labels the plugin
+    /// "paper only" (ADR 0020).
+    PaperOnly,
+    /// Not granted. The plugin still runs, and the host refuses each call that needs it
+    /// (ADR 0020).
+    Refuse,
+}
+
+/// Why the prompt is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// The user is installing the plugin over whatever [`Replaces`] says is installed.
+    Install(Replaces),
+    /// The user is reviewing an installed plugin's permissions from the plugin manager.
+    /// Refusing keeps what they approved before.
+    Review,
+}
+
+/// Where the user is in the prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PromptStage {
+    /// Reviewing the permissions.
+    Review,
+    /// Approved a plugin with live orders allowed, and asked to confirm them.
+    ConfirmLive,
+    /// Done: the app acts on the decision and closes the prompt.
+    Decided(Decision),
+}
+
+/// The user's answer to a prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// The user approved the plugin with this approval, which may hold fewer permissions than
+    /// the plugin asked for.
+    Approved(Approval),
+    /// The user refused the plugin: an install stops, and a review keeps what the user approved
+    /// before.
+    Refused,
+}
+
+// The prompt's controls. A toggle's id is its item's index after `FIRST_TOGGLE`.
+const APPROVE: ControlId = ControlId(0);
+const REFUSE: ControlId = ControlId(1);
+const CONFIRM_LIVE: ControlId = ControlId(2);
+const PAPER_ONLY: ControlId = ControlId(3);
+const BACK: ControlId = ControlId(4);
+const FIRST_TOGGLE: u64 = 100;
+
+impl PermissionPrompt {
+    /// A prompt for installing `file` in place of what `replaces` says.
+    ///
+    /// Without a `previous` approval each permission starts allowed, except live orders, which
+    /// start as paper only. With one, each permission starts as the user chose before, and one
+    /// that asks for more than it did then starts allowed and is marked
+    /// [`new`](PromptItem::new).
+    #[must_use]
+    pub fn install(file: &PluginFile, replaces: Replaces, previous: Option<&Approval>) -> Self {
+        Self::new(file, Purpose::Install(replaces), previous)
+    }
+
+    /// A prompt for reviewing the installed `plugin`'s permissions, which starts from what the
+    /// user approved before.
+    #[must_use]
+    pub fn review(plugin: &InstalledPlugin) -> Self {
+        Self::new(&plugin.file, Purpose::Review, plugin.approval.as_ref())
+    }
+
+    fn new(file: &PluginFile, purpose: Purpose, previous: Option<&Approval>) -> Self {
+        let manifest = file.manifest();
+        let items = manifest
+            .permissions
+            .iter()
+            .map(|permission| {
+                let new =
+                    previous.is_some_and(|previous| beyond(permission, &previous.asked).is_some());
+                let choice = match previous {
+                    Some(previous) if !new => previous_choice(permission, &previous.approved),
+                    Some(_) | None => first_choice(permission),
+                };
+                PromptItem {
+                    permission: permission.clone(),
+                    text: describe(permission),
+                    choice,
+                    new,
+                }
+            })
+            .collect();
+        Self {
+            plugin: manifest.id.clone(),
+            version: manifest.version.clone(),
+            purpose,
+            items,
+            user_hosts: previous.map(previous_user_hosts).unwrap_or_default(),
+            stage: PromptStage::Review,
+            scroll: 0.0,
+        }
+    }
+
+    /// The plugin's id.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The plugin's version.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Why the prompt is shown.
+    #[must_use]
+    pub fn purpose(&self) -> &Purpose {
+        &self.purpose
+    }
+
+    /// Each permission the plugin asks for, in the manifest's order, with the user's choice.
+    #[must_use]
+    pub fn items(&self) -> &[PromptItem] {
+        &self.items
+    }
+
+    /// The hosts the user named for `user-hosts`.
+    #[must_use]
+    pub fn user_hosts(&self) -> &[String] {
+        &self.user_hosts
+    }
+
+    /// Where the user is in the prompt.
+    #[must_use]
+    pub fn stage(&self) -> &PromptStage {
+        &self.stage
+    }
+
+    /// The user's decision, once they have made it.
+    #[must_use]
+    pub fn decision(&self) -> Option<&Decision> {
+        match &self.stage {
+            PromptStage::Decided(decision) => Some(decision),
+            PromptStage::Review | PromptStage::ConfirmLive => None,
+        }
+    }
+
+    /// Sets the choice for item `index`, and says whether it changed. Paper only is a choice
+    /// only for live orders, and nothing changes once the user approved.
+    pub fn choose(&mut self, index: usize, choice: Choice) -> bool {
+        if self.stage != PromptStage::Review {
+            return false;
+        }
+        let Some(item) = self.items.get_mut(index) else {
+            return false;
+        };
+        let live = item.permission == Permission::Orders(Orders::Live);
+        if item.choice == choice || (choice == Choice::PaperOnly && !live) {
+            return false;
+        }
+        item.choice = choice;
+        true
+    }
+
+    /// Moves item `index` to its next choice: allow, then paper only for live orders, then
+    /// refuse, then allow again.
+    pub fn toggle(&mut self, index: usize) -> bool {
+        let Some(item) = self.items.get(index) else {
+            return false;
+        };
+        let live = item.permission == Permission::Orders(Orders::Live);
+        let next = match (item.choice, live) {
+            (Choice::Allow, true) => Choice::PaperOnly,
+            (Choice::Allow, false) | (Choice::PaperOnly, true | false) => Choice::Refuse,
+            (Choice::Refuse, true | false) => Choice::Allow,
+        };
+        self.choose(index, next)
+    }
+
+    /// Sets the hosts the user names for a plugin that asks for `user-hosts`, which the app
+    /// asks for with its own text field.
+    ///
+    /// Nothing changes once the user has approved, since the second screen doesn't show the
+    /// hosts.
+    ///
+    /// # Errors
+    ///
+    /// The first host that [`valid_host`] refuses, and nothing changes.
+    pub fn set_user_hosts(&mut self, hosts: Vec<String>) -> Result<(), String> {
+        if let Some(host) = hosts.iter().find(|host| !valid_host(host)) {
+            return Err(host.clone());
+        }
+        if self.stage != PromptStage::Review {
+            return Ok(());
+        }
+        self.user_hosts = hosts;
+        Ok(())
+    }
+
+    /// Approves the plugin with the current choices. With live orders allowed, the prompt asks
+    /// the user to confirm them first.
+    pub fn approve(&mut self) {
+        if self.stage != PromptStage::Review {
+            return;
+        }
+        let live = self
+            .items
+            .iter()
+            .any(|item| is_live(item) && item.choice == Choice::Allow);
+        self.stage = if live {
+            PromptStage::ConfirmLive
+        } else {
+            PromptStage::Decided(Decision::Approved(self.approval()))
+        };
+    }
+
+    /// Confirms live orders after [`approve`](Self::approve) asked.
+    pub fn confirm_live(&mut self) {
+        if self.stage == PromptStage::ConfirmLive {
+            self.stage = PromptStage::Decided(Decision::Approved(self.approval()));
+        }
+    }
+
+    /// Allows paper orders only, after [`approve`](Self::approve) asked to confirm live ones,
+    /// and approves the plugin with that.
+    pub fn paper_only(&mut self) {
+        if self.stage != PromptStage::ConfirmLive {
+            return;
+        }
+        for item in &mut self.items {
+            if is_live(item) && item.choice == Choice::Allow {
+                item.choice = Choice::PaperOnly;
+            }
+        }
+        self.stage = PromptStage::Decided(Decision::Approved(self.approval()));
+    }
+
+    /// Goes back from confirming live orders to the list.
+    pub fn back(&mut self) {
+        if self.stage == PromptStage::ConfirmLive {
+            self.stage = PromptStage::Review;
+        }
+    }
+
+    /// Refuses the plugin.
+    pub fn refuse(&mut self) {
+        if self.decision().is_none() {
+            self.stage = PromptStage::Decided(Decision::Refused);
+        }
+    }
+
+    /// The approval the current choices make: `asked` is every permission the manifest asks
+    /// for, and `approved` holds each one the user allowed, with paper orders where they chose
+    /// paper only. The hosts the user named for `user-hosts` join the `net` approval, as
+    /// [`Grants::new`] expects.
+    ///
+    /// [`Grants::new`]: achart_host::Grants::new
+    #[must_use]
+    pub fn approval(&self) -> Approval {
+        let mut approved = Vec::new();
+        let mut hosts: Vec<String> = Vec::new();
+        for item in &self.items {
+            match item.choice {
+                Choice::Refuse => {}
+                Choice::PaperOnly => approved.push(Permission::Orders(Orders::Paper)),
+                Choice::Allow => {
+                    if let Permission::Net(asked) = &item.permission {
+                        hosts.extend(asked.iter().cloned());
+                        continue;
+                    }
+                    if item.permission == Permission::UserHosts {
+                        hosts.extend(self.user_hosts.iter().cloned());
+                    }
+                    approved.push(item.permission.clone());
+                }
+            }
+        }
+        if !hosts.is_empty() {
+            let mut unique: Vec<String> = Vec::with_capacity(hosts.len());
+            for host in hosts {
+                if !unique.contains(&host) {
+                    unique.push(host);
+                }
+            }
+            approved.insert(0, Permission::Net(unique));
+        }
+        Approval {
+            asked: self
+                .items
+                .iter()
+                .map(|item| item.permission.clone())
+                .collect(),
+            approved,
+        }
+    }
+
+    /// Applies `input` to the prompt drawn by [`draw`](Self::draw) with `theme` in a window of
+    /// `size`, and says whether the prompt changed: a click on a control, a wheel that scrolls the
+    /// list, or Escape, which refuses, or goes back from confirming live orders.
+    ///
+    /// Enter doesn't approve: a key the user may press for another window mustn't grant
+    /// anything.
+    pub fn input(&mut self, input: &Input, theme: &Theme, size: PhysicalSize<u32>) -> bool {
+        match input {
+            Input::Pointer(event) => match event.action {
+                PointerAction::Pressed(Button::Primary) => self.click(theme, size, event.point),
+                PointerAction::Pressed(_)
+                | PointerAction::Released(_)
+                | PointerAction::Moved
+                | PointerAction::Left => false,
+            },
+            // Only the list scrolls; the second screen fits without it.
+            Input::Wheel(event) => match self.stage {
+                PromptStage::Review => {
+                    let max = self.draw(theme, size).max_scroll;
+                    scroll_by(&mut self.scroll, event.delta, max)
+                }
+                PromptStage::ConfirmLive | PromptStage::Decided(_) => false,
+            },
+            Input::Key(event) => {
+                let escape =
+                    event.key == Key::Named(NamedKey::Escape) && event.state == KeyState::Pressed;
+                if !escape {
+                    return false;
+                }
+                match self.stage {
+                    PromptStage::Review => self.refuse(),
+                    PromptStage::ConfirmLive => self.back(),
+                    PromptStage::Decided(_) => return false,
+                }
+                true
+            }
+            Input::Touch(_) => false,
+        }
+    }
+
+    /// The prompt in a window of `size`, with the colours and sizes of `theme`'s tokens. A
+    /// decided prompt draws nothing.
+    #[must_use]
+    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
+        match self.stage {
+            PromptStage::Review => self.draw_review(theme, size),
+            PromptStage::ConfirmLive => self.draw_confirm_live(theme, size),
+            PromptStage::Decided(_) => Screen::default(),
+        }
+    }
+
+    fn draw_review(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
+        let mut panel = Panel::new(theme, size, self.scroll);
+        let (heading, (refuse, approve)) = match &self.purpose {
+            Purpose::Install(_) => (
+                format!("Install {} {}?", self.plugin, self.version),
+                ("Don't install", "Install"),
+            ),
+            Purpose::Review => (
+                format!("Permissions of {} {}", self.plugin, self.version),
+                ("Cancel", "Save"),
+            ),
+        };
+        panel.heading(&heading);
+        self.draw_purpose(&mut panel);
+        panel.gap();
+        if self.items.is_empty() {
+            panel.text("It asks for no permissions.", Tone::Normal);
+        } else {
+            panel.text(
+                "It asks to do these things. Click one to change your answer.",
+                Tone::Normal,
+            );
+        }
+        for (index, item) in self.items.iter().enumerate() {
+            panel.gap();
+            let label = if item.new {
+                format!("New: {}", item.text.summary)
+            } else {
+                item.text.summary.clone()
+            };
+            panel.toggle(
+                toggle_id(index),
+                item.choice != Choice::Refuse,
+                &label,
+                choice_words(item.choice),
+            );
+            for detail in &item.text.details {
+                panel.detail(detail);
+            }
+            if item.permission == Permission::UserHosts {
+                self.draw_user_hosts(&mut panel);
+            }
+        }
+        panel.finish(&[
+            (REFUSE, refuse, ButtonKind::Secondary),
+            (APPROVE, approve, ButtonKind::Primary),
+        ])
+    }
+
+    /// What the install replaces, under the heading.
+    fn draw_purpose(&self, panel: &mut Panel<'_>) {
+        match &self.purpose {
+            Purpose::Install(Replaces::Nothing) | Purpose::Review => {}
+            Purpose::Install(Replaces::SameVersion) => {
+                panel.text("This installs the same version again.", Tone::Muted);
+            }
+            Purpose::Install(Replaces::OtherVersion { previous, older }) => {
+                let text = format!("This replaces version {previous}.");
+                panel.text(&text, Tone::Muted);
+                if *older {
+                    panel.text(
+                        "The new version is older than the installed one.",
+                        Tone::Warning,
+                    );
+                }
+            }
+            Purpose::Install(Replaces::Unreadable) => panel.text(
+                "This replaces an installed copy that no longer loads.",
+                Tone::Muted,
+            ),
+        }
+    }
+
+    fn draw_user_hosts(&self, panel: &mut Panel<'_>) {
+        if self.user_hosts.is_empty() {
+            panel.detail("You haven't named any servers yet.");
+        }
+        for host in &self.user_hosts {
+            panel.detail(&describe_host(host));
+        }
+    }
+
+    fn draw_confirm_live(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
+        let mut panel = Panel::new(theme, size, 0.0);
+        panel.heading(&format!("Allow {} to trade with real money?", self.plugin));
+        panel.gap();
+        panel.text(
+            "Live orders go to your broker or exchange and spend real money. A mistake in the \
+             plugin can lose money.",
+            Tone::Warning,
+        );
+        panel.text(
+            "Each broker still passes orders on only while you have armed it.",
+            Tone::Normal,
+        );
+        panel.text(
+            "With paper orders only, the plugin runs and its orders are simulated.",
+            Tone::Normal,
+        );
+        // Paper orders only takes the corner where Install was, and is wider than it, so a
+        // second click of a double-click on Install never allows live orders.
+        panel.finish_unscrolled(&[
+            (CONFIRM_LIVE, "Allow live orders", ButtonKind::Secondary),
+            (BACK, "Back", ButtonKind::Secondary),
+            (PAPER_ONLY, "Paper orders only", ButtonKind::Primary),
+        ])
+    }
+
+    fn click(&mut self, theme: &Theme, size: PhysicalSize<u32>, point: Point) -> bool {
+        let Some(control) = self.draw(theme, size).control_at(point) else {
+            return false;
+        };
+        let before = self.clone();
+        match control {
+            APPROVE => self.approve(),
+            REFUSE => self.refuse(),
+            CONFIRM_LIVE => self.confirm_live(),
+            PAPER_ONLY => self.paper_only(),
+            BACK => self.back(),
+            ControlId(id) => {
+                if let Some(index) = id
+                    .checked_sub(FIRST_TOGGLE)
+                    .and_then(|index| usize::try_from(index).ok())
+                {
+                    self.toggle(index);
+                }
+            }
+        }
+        *self != before
+    }
+}
+
+fn toggle_id(index: usize) -> ControlId {
+    ControlId(FIRST_TOGGLE.saturating_add(u64::try_from(index).unwrap_or(u64::MAX)))
+}
+
+fn choice_words(choice: Choice) -> &'static str {
+    match choice {
+        Choice::Allow => "allowed",
+        Choice::PaperOnly => "paper only",
+        Choice::Refuse => "refused",
+    }
+}
+
+fn is_live(item: &PromptItem) -> bool {
+    item.permission == Permission::Orders(Orders::Live)
+}
+
+/// The choice a first prompt starts with: allowed, but live orders as paper only.
+fn first_choice(permission: &Permission) -> Choice {
+    if *permission == Permission::Orders(Orders::Live) {
+        Choice::PaperOnly
+    } else {
+        Choice::Allow
+    }
+}
+
+/// The choice the user made before for `permission`, from what they `approved`.
+fn previous_choice(permission: &Permission, approved: &[Permission]) -> Choice {
+    let approved_of_kind = approved
+        .iter()
+        .find(|other| core::mem::discriminant(*other) == core::mem::discriminant(permission));
+    let Some(approved) = approved_of_kind else {
+        return Choice::Refuse;
+    };
+    if let (Permission::Net(asked), Permission::Net(hosts)) = (permission, approved)
+        && !all_in(asked, hosts)
+    {
+        return Choice::Refuse;
+    }
+    if *permission == Permission::Orders(Orders::Live)
+        && *approved == Permission::Orders(Orders::Paper)
+    {
+        Choice::PaperOnly
+    } else {
+        Choice::Allow
+    }
+}
+
+/// Whether every host in `asked` is in `approved`.
+///
+/// The `net` approval holds the manifest's hosts when the user allowed `net`, and the hosts the
+/// user named for `user-hosts`, which may include some of the manifest's. So `net` was allowed
+/// only if all of the manifest's hosts are there. A user who named every one of them gets the
+/// same grants either way.
+fn all_in(asked: &[String], approved: &[String]) -> bool {
+    asked.iter().all(|host| approved.contains(host))
+}
+
+/// The hosts the user named before, for a plugin that asked for `user-hosts`: every host in the
+/// `net` approval if they refused `net`, and otherwise those the manifest's `net` didn't ask for.
+fn previous_user_hosts(previous: &Approval) -> Vec<String> {
+    if !previous.asked.contains(&Permission::UserHosts) {
+        return Vec::new();
+    }
+    let asked: &[String] = previous
+        .asked
+        .iter()
+        .find_map(|permission| {
+            if let Permission::Net(hosts) = permission {
+                Some(hosts.as_slice())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    previous
+        .approved
+        .iter()
+        .find_map(|permission| {
+            if let Permission::Net(hosts) = permission {
+                Some(hosts)
+            } else {
+                None
+            }
+        })
+        .map(|hosts| {
+            let net_allowed = all_in(asked, hosts);
+            hosts
+                .iter()
+                .filter(|host| !(net_allowed && asked.contains(host)))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

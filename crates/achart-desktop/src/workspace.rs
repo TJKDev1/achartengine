@@ -11,7 +11,7 @@ use achart_view::ChartLayout;
 use achart_workspace::{ReadError, Workspace};
 
 use crate::Host;
-use crate::storage::{STORE_FILE, names_a_store, write_synced};
+use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
 
 /// The file in a workspace's folder that holds the graph and the layout.
 pub const WORKSPACE_FILE: &str = "workspace.json";
@@ -204,7 +204,7 @@ fn plugins_with_stores(folder: &Path) -> Result<Vec<String>, WorkspaceError> {
                 .is_ok_and(|store| store.file_type().is_file())
         };
         if let Some(name) = entry.file_name().to_str()
-            && names_a_store(name)
+            && names_a_plugin(name)
             && is_folder
             && has_store()
         {

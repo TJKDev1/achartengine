@@ -65,6 +65,7 @@
   - [0056: Keybindings, preferences and the theme in the desktop host](adr/0056-keymap-and-preferences.md)
   - [0057: A range cache in the SDK](adr/0057-a-range-cache-in-the-sdk.md)
   - [0058: Several windows on one host](adr/0058-several-windows-on-one-host.md)
+  - [0059: Installing plugins and keeping the user's grants](adr/0059-plugin-installs-and-grants.md)
   - [0060: A theme is a stack of layers, and tokens can derive from knobs](adr/0060-theme-layers-and-knobs.md)
   - [0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens](adr/0061-theme-roles-surfaces-fonts-dashes.md)
   - [Template](adr/0000-template.md)

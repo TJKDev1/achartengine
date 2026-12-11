@@ -1,12 +1,15 @@
 //! A random walk and its moving average, both plugins, on a plain chart.
 //!
-//! Usage: `achart-demo [plugin folder] [data folder]`. The plugin folder holds the wasm32
-//! builds of `achart-test-plugin-random-walk` and `achart-plugin-sma`, and defaults to
-//! `target/wasm32-unknown-unknown/release`; `demo/run.sh` builds them and starts the demo.
-//! The data folder, `target/demo-data` by default, is a workspace: Ctrl+S saves the graph there,
-//! and the demo opens it on start if it was saved before. Plugins keep their stores in it. The
-//! chart's range isn't saved: the walk dates each bar at the time it makes it, so a range from
-//! an earlier run would show none of this run's bars.
+//! Usage: `achart-demo [--install <plugin.wasm>] [plugin folder] [data folder]`. The plugin
+//! folder holds the wasm32 builds of `achart-test-plugin-random-walk` and `achart-plugin-sma`,
+//! and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh` builds them and
+//! starts the demo. The data folder, `target/demo-data` by default, is a workspace: Ctrl+S saves
+//! the graph there, and the demo opens it on start if it was saved before. Plugins keep their
+//! stores in it. The chart's range isn't saved: the walk dates each bar at the time it makes it,
+//! so a range from an earlier run would show none of this run's bars.
+//!
+//! With `--install`, the demo shows the permission prompt for the plugin over every window, and
+//! installs it into `installed/` under the data folder if you approve it.
 //!
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press
 //! Home to see every bar again. N opens another window on the same graph, and M moves the
@@ -18,19 +21,21 @@
 //! one of its commands runs it.
 
 use std::error::Error;
+use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs};
 
 use achart_core::{NodeId, Timestamp};
 use achart_desktop::{
-    APPEARANCE, Beside, ChartView, DesktopError, FileStorage, Host, Keymap, MultiWindowApp, Owner,
-    PLUGINS_FOLDER, PhysicalSize, Plot, Preferences, THEME_SETTING, WORKSPACE_FILE, WindowKey,
-    WindowOptions, Windows, chord_from_text, palette, run_windows,
+    APPEARANCE, Beside, ChartView, Decision, DesktopError, FileStorage, Host, Keymap,
+    MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, Plot, PluginFile,
+    PluginFolder, Preferences, THEME_SETTING, WORKSPACE_FILE, WindowKey, WindowOptions, Windows,
+    chord_from_text, palette, run_windows,
 };
 use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
-use achart_draw::{Command, Length, Paint, Stroke};
+use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
 use achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
@@ -39,6 +44,8 @@ use achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
 const SEED: u64 = 7;
 /// How many bytes each plugin may keep in its store: 1 MiB.
 const STORE_QUOTA: usize = 1 << 20;
+/// How far the status line sits from the window's bottom left corner, in pixels.
+const STATUS_MARGIN: f32 = 8.0;
 /// The demo's own settings: the theme.
 const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
     groups: &[APPEARANCE],
@@ -53,7 +60,8 @@ const NEW_WINDOW: &str = "new-window";
 const MOVE_CHART: &str = "move-chart";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    let install_path = install_arg(&mut args)?;
     let plugins = PathBuf::from(
         args.next()
             .unwrap_or_else(|| "target/wasm32-unknown-unknown/release".into()),
@@ -80,6 +88,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         symbol: None,
     };
     windows.open(ChartView::new(plots.clone()), linked.clone());
+    let installs = PluginFolder::new(data.join("installed"));
+    let install = install_path
+        .map(|path| Install::start(&installs, &path))
+        .transpose()?;
     let settings = SETTINGS.to_schema();
     let palette = palette(&preferences.app(&settings));
     let theme = Theme::new(palette);
@@ -101,6 +113,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         settings,
         palette,
         theme,
+        installs,
+        install,
+        status: None,
     };
     run_windows(host, demo, options)?;
     Ok(())
@@ -128,6 +143,19 @@ fn open_graph(
     let sma = add_node(host, preferences, &sma_plugin)?;
     host.graph_mut().connect(walk.output(0), sma.input(0))?;
     Ok((walk, sma))
+}
+
+/// The path after `--install`, if `args` start with it.
+fn install_arg(
+    args: &mut Peekable<impl Iterator<Item = String>>,
+) -> Result<Option<PathBuf>, &'static str> {
+    if args.next_if(|arg| arg == "--install").is_none() {
+        return Ok(None);
+    }
+    let path = args
+        .next()
+        .ok_or("--install needs the path of a .wasm file")?;
+    Ok(Some(PathBuf::from(path)))
 }
 
 /// A plugin the demo loaded: its id, and the schema of the settings its nodes take.
@@ -240,7 +268,8 @@ fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
 }
 
 /// The walk, which makes a bar each time it's woken, the windows of charts of it, the
-/// workspace's folder, and what the keys and the preferences decide.
+/// workspace's folder, what the keys and the preferences decide, and the permission prompt of
+/// a plugin being installed.
 struct Demo {
     walk: NodeId,
     windows: Windows,
@@ -256,7 +285,31 @@ struct Demo {
     settings: SettingsSchema,
     /// The palette the user picked, which `theme` draws with.
     palette: Palette,
+    /// The windows' theme, which the prompt lays out with too.
     theme: Theme,
+    installs: PluginFolder,
+    install: Option<Install>,
+    /// What became of the install, shown at the bottom of each window.
+    status: Option<String>,
+}
+
+/// A plugin being installed, and its prompt.
+struct Install {
+    file: PluginFile,
+    prompt: PermissionPrompt,
+}
+
+impl Install {
+    /// Reads the plugin at `path` and starts its prompt from the approval of any installed
+    /// plugin with the same id.
+    fn start(installs: &PluginFolder, path: &Path) -> Result<Self, Box<dyn Error>> {
+        let file = PluginFile::read(path)?;
+        let replaces = installs.replaces(&file)?;
+        // A damaged grants file starts the prompt afresh, and the install writes over it.
+        let previous = installs.approval(&file.manifest().id).ok().flatten();
+        let prompt = PermissionPrompt::install(&file, replaces, previous.as_ref());
+        Ok(Self { file, prompt })
+    }
 }
 
 impl Demo {
@@ -304,6 +357,26 @@ impl Demo {
             Err(error) => format!("couldn't save the workspace: {error}"),
         };
         report(&message);
+    }
+
+    /// Once the user has decided, closes the prompt, installs the plugin if they approved it,
+    /// and shows the result in the status line.
+    fn finish_install(&mut self) {
+        let Some(install) = &self.install else {
+            return;
+        };
+        let id = &install.file.manifest().id;
+        match install.prompt.decision() {
+            None => return,
+            Some(Decision::Approved(approval)) => {
+                self.status = Some(match self.installs.install(&install.file, approval) {
+                    Ok(()) => format!("Installed {id} into {}", self.installs.folder().display()),
+                    Err(error) => format!("Couldn't install {id}: {error}"),
+                });
+            }
+            Some(Decision::Refused) => self.status = Some(format!("{id} wasn't installed")),
+        }
+        self.install = None;
     }
 
     /// Moves the chart last clicked in `from` into the window after it, or the first, beside
@@ -365,6 +438,13 @@ impl MultiWindowApp for Demo {
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError> {
+        // The prompt covers every window and takes their events while it's open, so the charts
+        // can't be used around it.
+        if let Some(install) = &mut self.install {
+            let changed = install.prompt.input(input, &self.theme, size);
+            self.finish_install();
+            return Ok(changed);
+        }
         if let Input::Key(key) = input {
             // A plugin's command is on the bus now, and reaches its nodes at the next step.
             match self.keymap.press(key, host.bus()) {
@@ -400,7 +480,22 @@ impl MultiWindowApp for Demo {
         window: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        self.windows.draw(host.graph(), window, size)
+        let mut commands = self.windows.draw(host.graph(), window, size)?;
+        if let Some(install) = &self.install {
+            commands.extend(install.prompt.draw(&self.theme, size).commands);
+        }
+        if let Some(status) = &self.status {
+            // Window heights are far below where `f32` loses whole pixels.
+            #[expect(clippy::cast_precision_loss, reason = "window heights fit in f32")]
+            let bottom = size.height as f32;
+            commands.push(Command::Text {
+                origin: Point::new(STATUS_MARGIN, bottom - STATUS_MARGIN),
+                content: status.clone(),
+                size: Length::Token(LengthToken::TextSize),
+                color: Paint::Token(ColorToken::Text),
+            });
+        }
+        Ok(commands)
     }
 
     fn close_requested(&mut self, window: WindowKey) {
