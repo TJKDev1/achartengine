@@ -24,20 +24,32 @@
 //! key press runs, and the theme is an app setting the user switches while the app runs
 //! (ADR 0056).
 //!
+//! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
+//! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
+//! a plugin may do and take their answer, drawn with the theme's tokens (ADR 0059).
+//!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
 mod chart;
+mod grants_file;
 mod host;
+mod install;
 mod keymap;
 mod settings;
 mod storage;
 mod theme;
+mod trust;
 mod window;
 mod windows;
 mod workspace;
 
 pub use chart::{ChartView, Plot};
+pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+pub use install::{
+    InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
+    PluginFolder, Replaces, valid_version,
+};
 pub use keymap::{
     Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, chord_from_text,
     chord_text,
@@ -45,6 +57,11 @@ pub use keymap::{
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;
 pub use theme::{APPEARANCE, THEME_SETTING, palette};
+pub use trust::{
+    Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
+    PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,
+    describe_host,
+};
 pub use window::{App, MultiWindowApp, WindowOptions, run, run_windows, step_time};
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] and [`ChartView`] take.

@@ -1,0 +1,142 @@
+# 0059: Installing plugins and keeping the user's grants
+
+- Status: accepted
+- Date: 2026-12-10
+- Issue: #59
+
+## Context
+
+[ADR 0023](0023-open-app-and-desktop-host.md) puts plugin installs and the trust screens, the
+permission prompt and the plugin manager, in `achart-desktop`. `achart-host` already enforces
+what a plugin may do with `Grants`, built from the manifest and what the user approved
+([ADR 0020](0020-grants-and-typed-refusals.md)), and left keeping the approvals to the app.
+DESIGN §8 says the user approves a plugin's permissions when they install it and may approve
+only some, and that `orders: live` asks for an extra confirmation.
+
+Four things weren't settled: where an installed plugin lives, how its approval is kept, what
+happens when a new version asks for more, and how a click on a trust screen finds its button.
+
+## Options
+
+Where installed plugins live:
+
+1. **A folder per plugin**, `<folder>/<plugin id>/`, holding the module and the approval, under
+   a folder the app passes in. Removing a plugin removes one folder, and a file only ever holds
+   one plugin's data.
+2. **One folder of modules and one file of every approval.** One write changes every plugin's
+   approval, so a damaged file loses them all.
+
+How the approval is kept:
+
+1. **A line-based text file**, one permission a line, written whole to a file beside it and
+   renamed over it, as `FileStorage` writes a store. A user or a support person can read it.
+2. **MessagePack**, as the manifest is. The ABI's encoder for permissions runs only in `const`,
+   so the desktop would need a second encoder or a new dependency.
+
+When an upgrade asks for more:
+
+1. **Keep the old approval and ask again**: the plugin runs with what the user approved before,
+   which `Grants::new` bounds by the new manifest, until the user answers.
+2. **Grant nothing until the user answers.** Safe, but an upgrade that adds one host would stop
+   a plugin that worked.
+3. **Grant the new manifest's permissions.** An upgrade could then widen what the user approved.
+
+How a trust screen hit-tests its buttons:
+
+1. **A `Control` target in `achart-view`'s `hit_test`**, beside series rows, drawings and
+   handles, so a dialog over a chart hit-tests the way the chart does.
+2. **Each screen tests its own rectangles.** No change to the view crate, but a second hit-test
+   for the same pixels.
+
+## Decision
+
+Option 1 for each.
+
+**The folder.** `PluginFolder` installs into a folder the app passes in, such as `plugins` in
+its data folder; the desktop reads no environment variable or platform folder. Each plugin has
+`<folder>/<plugin id>/plugin.wasm` and `<folder>/<plugin id>/grants`. The id must name a folder
+on every platform, the rule `FileStorage` applies to stores. A module copied into another id's
+folder is refused when it's read, so it can't run under that plugin's grants. An install writes
+the module, then the grants, each through a file that is flushed and renamed; a write that fails
+removes its partial file. The grants name the module they were written for, by its length and
+64-bit FNV-1a hash, and grants that name another module grant nothing. So a crash or a failed
+write between the two files can't leave the new module with the old grants, or the old module
+with the new ones: the plugin gets nothing until the user decides again. The hash only tells
+two installs apart. It isn't a defence against tampering, since whoever can write the module
+can write the grants too.
+
+**Reading a plugin.** `PluginFile` reads a module of at most 64 MiB and its manifest, settings
+schema, services and commands without running it, and refuses a module that `achart-host`
+refuses. It also refuses a `net` host that isn't 1 to 259 bytes of lower-case ASCII letters,
+digits, `-`, `.`, `:`, `[` and `]`, or that names a port no URL names it with: 0, one past
+65535, one with a leading zero, or 443 on a host other than this computer, since a URL on
+HTTPS's default port names no port. No request can reach such a host, since `achart-host`
+compares hosts in lower case and without the scheme's default port (ADR 0022), and a host
+holding a line break could show the user one server while naming another. For the same
+reason it refuses a version that isn't 1 to 64 bytes of ASCII letters, digits, `.`, `-` and
+`+`, since the prompt's heading shows it. Wasmtime compiles the module only when the app loads
+it.
+
+**The grants file** is UTF-8 text, at most 1 MiB:
+
+```
+achart-grants 1
+module 48213 5f0c2e7a91d4b8c3
+asked net api.example.com stream.example.com:8443
+asked orders live
+approved net api.example.com
+approved orders paper
+```
+
+The `module` line names the module the grants were written for. `asked` lines are what the
+manifest asked for when the user decided, and `approved` lines are what they allowed, in the
+form `Grants::new` takes. Each line is a permission's name from DESIGN §8 and its list; `bus`
+puts `|` between the topics it publishes and those it subscribes to. A file that breaks the
+format is damaged, and its plugin doesn't load until the user installs it again or removes it.
+
+**Upgrades.** A plugin asks for more when its manifest has a permission, host, secret or topic
+that the `asked` lines don't, or live orders where they had paper. The plugin then keeps the
+grants of its old approval, and the plugin manager lists what is new until the user reviews it.
+A list that asks for nothing is never new. A new version with the same or fewer permissions
+installs without asking. The prompt says whether an install replaces the same version, another
+one, or one that no longer loads, and warns when both versions are semver and the new one is
+older; versions that aren't semver aren't compared. A review saves with
+`PluginFolder::set_approval`, which takes the `PluginFile` the user reviewed, so if another
+install replaced the module since, the saved approval names the old module and grants nothing.
+
+**Removing.** `PluginFolder::remove` refuses while a loaded plugin needs a service only this one
+provides (`Bus::dependents`), and returns the plugins that turn to another provider. The plugin
+manager then asks the user, and `remove_anyway` removes it. The plugin's store stays.
+
+**The screens.** `PermissionPrompt` and `PluginManager` are plain state with a `draw` that
+returns draw commands and the controls' hit shapes, laid out in a panel with fixed rules and
+coloured only with theme tokens. An app can draw the models with its own widgets, and restyle
+the built-in drawing with its theme, but the engine decides what they list. The prompt starts
+each permission allowed, except live orders, which start as paper only. Approving with live
+orders allowed opens a second screen that says they spend real money, where the user confirms
+them, allows paper orders only, or goes back. Paper orders only sits where the approve button
+was, and is wider, so a double-click can't allow live orders. Enter never approves, and a click
+must land inside a control. Text can't be measured in a draw list, so the layout wraps text and
+sizes buttons by an estimate of 0.6 font sizes a character, and a column that doesn't fit
+scrolls with the wheel and says so. A window too small to show each row and button whole at some scroll, or a
+confirmation whose text doesn't fit, shows only a note asking for a larger window, with nothing
+to click, so the user can't approve what they haven't seen.
+
+**Hit-testing.** `achart_view::Target` gains `Control(ControlId)`, which wins over handles,
+drawings and series rows because a control is drawn over the chart.
+
+## Consequences
+
+- An app keeps its installed plugins in a folder it chooses and loads each with
+  `Host::load_plugin`, passing `file.wasm()` and the `approved` list of its `approval`, or an
+  empty list when `approval` is `None`. Removing a plugin's nodes and unloading
+  it from a running `Host`, and loading it again after the user changes its grants, are the
+  app's until the host can unload plugins.
+- A plugin that asks for `user-hosts` needs the app to ask for the hosts with a text field and
+  pass them to `PermissionPrompt::set_user_hosts`.
+- `achart-host`'s grants and the order gate are unchanged: the desktop stores, shows and edits
+  approvals, and the host enforces them.
+- A new permission kind needs a word in the grants file, words for the prompt in `describe`,
+  and an upgrade rule in `Approval::newly_asked`. Each is an exhaustive match, so the compiler
+  points at all three.
+- The grants file has a format version, so a later format can read this one.

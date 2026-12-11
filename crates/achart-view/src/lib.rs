@@ -33,7 +33,7 @@ pub use detail::{Extremes, PixelColumns, pixel_columns};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
-pub use hit::{Hit, HitShape, SeriesId, Shape, Target, hit_test};
+pub use hit::{ControlId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
 pub use layout::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
     Place, Split, SplitChild, SplitId,

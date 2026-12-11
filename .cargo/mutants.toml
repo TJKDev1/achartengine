@@ -62,6 +62,9 @@ exclude_re = [
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-desktop/src/chart\.rs:.* replace > with >= in ChartView::wheel',
+  # Two plugin versions that compare equal are the same string, and `PluginFolder::replaces`
+  # returns `SameVersion` for those before it compares, so `<` and `<=` give the same answer.
+  'achart-desktop/src/install\.rs:.* replace < with <= in PluginFolder::replaces',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
