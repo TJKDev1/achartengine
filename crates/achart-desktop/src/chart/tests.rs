@@ -587,3 +587,13 @@ fn one_row_gets_a_nanosecond_of_room() {
     let commands = chart.draw(&graph, SIZE).unwrap();
     assert_eq!(legend(&commands), "close 1.00", "the row's value");
 }
+
+#[test]
+fn the_app_sets_the_viewport() {
+    let (_graph, rows) = graph(10, true);
+    let mut chart = ChartView::new(vec![plot(rows, "close")]);
+    chart.set_viewport(Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap()));
+    assert_eq!(range(chart.viewport()), Some((20, 40)), "the range set");
+    chart.set_viewport(None);
+    assert_eq!(chart.viewport(), None, "every row again");
+}

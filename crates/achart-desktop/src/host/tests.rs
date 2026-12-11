@@ -14,18 +14,18 @@ use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 
 /// The test plugin or plugin `package`, built for wasm32.
-fn wasm(package: &str) -> Vec<u8> {
+pub(crate) fn wasm(package: &str) -> Vec<u8> {
     build_plugin!(package).unwrap()
 }
 
 /// A host keeping stores under `folder`.
-fn host(folder: &Path) -> Host {
+pub(crate) fn host(folder: &Path) -> Host {
     Host::new(1, FileStorage::new(folder, 1000)).unwrap()
 }
 
 /// Loads `package` into `host` with every permission it asks for, and starts a node of it with
 /// its default settings.
-fn add(host: &mut Host, package: &str) -> NodeId {
+pub(crate) fn add(host: &mut Host, package: &str) -> NodeId {
     let wasm = wasm(package);
     let manifest = read_manifest(&wasm).unwrap();
     let id = host.load_plugin(&wasm, &manifest.permissions).unwrap();
@@ -38,7 +38,7 @@ fn add(host: &mut Host, package: &str) -> NodeId {
 }
 
 /// The settings of a plugin that takes none: an empty map.
-fn no_settings() -> Vec<u8> {
+pub(crate) fn no_settings() -> Vec<u8> {
     Settings::new().encode().unwrap()
 }
 
@@ -47,13 +47,13 @@ fn defaults(schema: &SettingsSchema) -> Vec<u8> {
 }
 
 /// Wakes `node` and steps at `now`, as an app does when a source has new data.
-fn wake_and_step(host: &mut Host, node: NodeId, now: i64) {
+pub(crate) fn wake_and_step(host: &mut Host, node: NodeId, now: i64) {
     assert!(host.graph_mut().wake(node), "the node exists");
     host.step(Timestamp(now)).unwrap();
 }
 
 /// The `i64` column `name` of the dataset on `node`'s first output.
-fn i64s(host: &Host, node: NodeId, name: &str) -> Vec<i64> {
+pub(crate) fn i64s(host: &Host, node: NodeId, name: &str) -> Vec<i64> {
     let ColumnValues::I64(values) = &output(host, node).column(name).unwrap().values else {
         panic!("{name} isn't an i64 column");
     };
@@ -61,14 +61,14 @@ fn i64s(host: &Host, node: NodeId, name: &str) -> Vec<i64> {
 }
 
 /// The `f64` column `name` of the dataset on `node`'s first output.
-fn f64s(host: &Host, node: NodeId, name: &str) -> Vec<f64> {
+pub(crate) fn f64s(host: &Host, node: NodeId, name: &str) -> Vec<f64> {
     let ColumnValues::F64(values) = &output(host, node).column(name).unwrap().values else {
         panic!("{name} isn't an f64 column");
     };
     values.clone()
 }
 
-fn output(host: &Host, node: NodeId) -> &Dataset {
+pub(crate) fn output(host: &Host, node: NodeId) -> &Dataset {
     host.graph().output(node.output(0)).unwrap()
 }
 

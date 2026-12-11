@@ -115,7 +115,11 @@ struct Modules {
 }
 
 impl NodeFactory for Modules {
-    fn build(&mut self, description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
         if !["test.counter#1", "test.counter#2"].contains(&description.kind.as_str()) {
             return Err(NodeError {
                 message: format!("no module for {}", description.kind),

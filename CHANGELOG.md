@@ -46,6 +46,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **abi, host:** `HostRequest` has a `HandleCommands` variant, so exhaustive matches on it need
   a new arm. `Alert`'s `encode` and `decode` come from the new `TopicMessage` trait, which a
   caller has to import (#117, ADR 0052).
+- **core:** `NodeFactory::build` takes the id of the node it builds, so a type that implements
+  the trait needs the new parameter. Closures from a description to a node are still
+  factories (#239, ADR 0055).
 
 ### Added
 
@@ -118,6 +121,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   out each window's charts, moves a chart between windows, and keeps linked charts' crosshair
   and symbol in step across windows over `crosshair.1` and `symbol.1`. `run` and `App` work as
   before. In the demo, N opens a window and M moves a chart (#131, ADR 0058).
+- **Desktop workspaces:** `Host::open_workspace` and `Host::save_workspace` open and save a
+  workspace folder with its plugins' stores, and `Host::undo`, `redo`, `replace`, `restart`,
+  `replay` and `with_factory` rebuild plugin nodes with their links (#56, #239, ADR 0055).
 
 ### Fixed
 

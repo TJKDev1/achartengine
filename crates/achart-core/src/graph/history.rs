@@ -148,7 +148,7 @@ impl Graph {
         direction: Direction,
     ) -> Result<Vec<InverseEdit>, UndoError> {
         let mut built = built.into_iter();
-        let mut next_built = |_: &NodeDescription| {
+        let mut next_built = |_: NodeId, _: &NodeDescription| {
             built.next().ok_or_else(|| NodeError {
                 message: String::from("the step built fewer nodes than it puts in place"),
             })
@@ -170,7 +170,7 @@ impl Graph {
     fn make_step<'a>(
         &mut self,
         edits: &'a [HostEdit],
-        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
         direction: Direction,
     ) -> Result<Vec<InverseEdit>, (&'a HostEdit, ReplayError)> {
         let start = self.edits.len();
@@ -199,7 +199,7 @@ impl Graph {
     pub(super) fn replay_step(
         &mut self,
         edits: &[HostEdit],
-        build: &mut dyn FnMut(&NodeDescription) -> Result<Built, NodeError>,
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
         direction: Direction,
     ) -> Result<(), ReplayError> {
         if let Some(edit) = edits.iter().find(|edit| !edit.is_undoable()) {
@@ -295,23 +295,29 @@ pub(super) enum InverseEdit {
 }
 
 impl InverseEdit {
-    /// The description of each node this edit puts in place, in order, and the ports it has to
-    /// declare.
-    fn rebuilds(&self) -> Vec<(&NodeDescription, Option<&Signature>)> {
+    /// The id and description of each node this edit puts in place, in order, and the ports it
+    /// has to declare.
+    fn rebuilds(&self) -> Vec<(NodeId, &NodeDescription, Option<&Signature>)> {
         match self {
             Self::Restore {
+                node,
                 description,
                 signature,
-                ..
             }
             | Self::Replace {
+                node,
                 description,
                 signature,
-                ..
-            } => vec![(description, signature.as_ref())],
+            } => vec![(*node, description, signature.as_ref())],
             Self::Restart { rebuilds, .. } => rebuilds
                 .iter()
-                .map(|rebuild| (&rebuild.description, rebuild.signature.as_ref()))
+                .map(|rebuild| {
+                    (
+                        rebuild.node,
+                        &rebuild.description,
+                        rebuild.signature.as_ref(),
+                    )
+                })
                 .collect(),
             Self::Remove { .. }
             | Self::Connect(_)
@@ -650,9 +656,9 @@ fn build_nodes(
 ) -> Result<Vec<Built>, UndoError> {
     let mut built = Vec::new();
     for inverse in step {
-        for (description, signature) in inverse.rebuilds() {
+        for (id, description, signature) in inverse.rebuilds() {
             let node = factory
-                .build(description)
+                .build(id, description)
                 .map_err(|error| UndoError::Build {
                     edit: inverse.to_edit(),
                     error,

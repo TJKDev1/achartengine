@@ -1,0 +1,302 @@
+//! Building plugin nodes from their descriptions for the graph's edits, and keeping each node's
+//! link while the graph holds the node (#239, ADR 0055).
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::{Rc, Weak};
+
+use achart_core::Change;
+use achart_core::{
+    Context, Graph, Input, JournalStep, LoadError, Node, NodeDescription, NodeError, NodeFactory,
+    NodeId, ReplaceError, ReplayError, RestartError, SavedGraph, Schema, Unbuilt, Unconnected,
+    UndoError,
+};
+use achart_host::{
+    Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
+    check_settings,
+};
+use achart_host_wasmtime::WasmtimeRuntime;
+
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES};
+use crate::DesktopError;
+use crate::storage::FileStorage;
+
+impl Host {
+    /// Takes back the latest step of the graph's [undo history](Graph::undo), building the
+    /// plugin nodes it puts back with the host's factory. Returns `false` if there is nothing
+    /// to undo.
+    ///
+    /// # Errors
+    ///
+    /// What [`Graph::undo`] reports, such as a node whose plugin is no longer loaded.
+    pub fn undo(&mut self) -> Result<bool, UndoError> {
+        self.with_factory(|graph, factory| graph.undo(factory))
+    }
+
+    /// Makes the latest undone step again, as [`Graph::redo`] does, building plugin nodes with
+    /// the host's factory. Returns `false` if there is nothing to redo.
+    ///
+    /// # Errors
+    ///
+    /// What [`Graph::redo`] reports.
+    pub fn redo(&mut self) -> Result<bool, UndoError> {
+        self.with_factory(|graph, factory| graph.redo(factory))
+    }
+
+    /// Builds a node from `description`, whose kind names a loaded plugin, and puts it in
+    /// `node`'s place, which is how a node's settings change ([`Graph::replace`]).
+    ///
+    /// # Errors
+    ///
+    /// What [`Graph::replace`] reports: no such node, or the plugin isn't loaded, refuses the
+    /// settings or fails to start. The graph is then unchanged.
+    pub fn replace(
+        &mut self,
+        node: NodeId,
+        description: NodeDescription,
+    ) -> Result<(), ReplaceError> {
+        self.with_factory(|graph, factory| graph.replace(node, description, factory))
+    }
+
+    /// Builds `node` and every node downstream of it again from their descriptions, as
+    /// [`Graph::restart`] does.
+    ///
+    /// # Errors
+    ///
+    /// What [`Graph::restart`] reports. The graph is then unchanged.
+    pub fn restart(&mut self, node: NodeId) -> Result<(), RestartError> {
+        self.with_factory(|graph, factory| graph.restart(node, factory))
+    }
+
+    /// Makes the edits of `recorded` and runs its step, as [`Graph::replay`] does, building
+    /// plugin nodes with the host's factory. Unlike [`step`](Self::step), it doesn't deliver
+    /// the bus.
+    ///
+    /// # Errors
+    ///
+    /// What [`Graph::replay`] reports.
+    pub fn replay(&mut self, recorded: &JournalStep) -> Result<(), ReplayError> {
+        self.with_factory(|graph, factory| graph.replay(recorded, factory))
+    }
+
+    /// Runs `edit` on the graph with the host's factory, for the edits that build nodes and
+    /// have no method of their own here, such as [`Graph::add_described`] or a hot reload with
+    /// [`achart_host::reload`]. The factory builds a node of each loaded plugin, and the host
+    /// keeps the link of each node it built that ends up in the graph.
+    pub fn with_factory<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Graph, &mut dyn NodeFactory) -> T,
+    ) -> T {
+        let mut factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            storage: &self.storage,
+            bus: &self.bus,
+            logs: &self.logs,
+            built: Vec::new(),
+        };
+        let result = edit(&mut self.graph, &mut factory);
+        let built = factory.built;
+        keep_links(&mut self.links, built);
+        result
+    }
+
+    /// Builds `saved` with the host's factory and runs it in place of the graph, keeping the
+    /// links of its nodes. Returns what [`Graph::load`] couldn't build and connect, and whether
+    /// it dropped the undo history.
+    pub(crate) fn run_loaded(
+        &mut self,
+        saved: &SavedGraph,
+    ) -> Result<(Vec<Unbuilt>, Vec<Unconnected>, bool), LoadError> {
+        let mut factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            storage: &self.storage,
+            bus: &self.bus,
+            logs: &self.logs,
+            built: Vec::new(),
+        };
+        let loaded = Graph::load(saved, &mut factory)?;
+        let built = factory.built;
+        self.graph = loaded.graph;
+        // The old graph's nodes are gone, and a new node may have an old one's id.
+        self.links.clear();
+        keep_links(&mut self.links, built);
+        Ok((loaded.unbuilt, loaded.unconnected, loaded.history_dropped))
+    }
+
+    /// Starts a node from `description` with the host's factory and returns it, with the link
+    /// the host keeps for it while the graph holds it.
+    pub(super) fn start(
+        &self,
+        description: &NodeDescription,
+    ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
+        let factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            storage: &self.storage,
+            bus: &self.bus,
+            logs: &self.logs,
+            built: Vec::new(),
+        };
+        factory.start(description)
+    }
+}
+
+/// A node's link, and whether the graph still holds the node.
+#[derive(Debug)]
+pub(super) struct Linked {
+    pub(super) link: NodeLink,
+    /// Alive while the node is. The graph drops a node when it's removed, replaced or
+    /// restarted, and an edit drops one it built but couldn't put in place, so the host can
+    /// tell a link it still needs from one it doesn't without knowing what each edit did.
+    alive: Weak<()>,
+}
+
+impl Linked {
+    pub(super) fn is_alive(&self) -> bool {
+        self.alive.strong_count() > 0
+    }
+}
+
+/// Puts the links of the nodes in `built` that are alive into `links`, replacing those of the
+/// nodes they took the place of, and drops every link whose node is gone.
+pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeId, Linked)>) {
+    for (node, linked) in built {
+        if linked.is_alive() {
+            links.insert(node, linked);
+        }
+    }
+    links.retain(|_, linked| linked.is_alive());
+}
+
+/// The host's [`NodeFactory`]: it builds a node of a loaded plugin from a description whose
+/// kind is the plugin's id, and records the link of each node it builds under the node's id.
+struct Factory<'a> {
+    runtime: &'a WasmtimeRuntime,
+    plugins: &'a BTreeMap<String, Loaded>,
+    storage: &'a Rc<RefCell<FileStorage>>,
+    bus: &'a Bus,
+    logs: &'a Logs,
+    built: Vec<(NodeId, Linked)>,
+}
+
+impl NodeFactory for Factory<'_> {
+    fn build(
+        &mut self,
+        node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
+        let (built, linked) = self.start(description).map_err(|error| match error {
+            DesktopError::Node(error) => error,
+            DesktopError::Plugin(_)
+            | DesktopError::NotANode(_)
+            | DesktopError::AlreadyLoaded(_)
+            | DesktopError::UnknownPlugin(_)
+            | DesktopError::Step(_)
+            | DesktopError::Series(_)
+            | DesktopError::Scale(_)
+            | DesktopError::Renderer(_)
+            | DesktopError::EventLoop(_)
+            | DesktopError::Window(_) => NodeError {
+                message: error.to_string(),
+            },
+        })?;
+        self.built.push((node, linked));
+        Ok(built)
+    }
+}
+
+impl Factory<'_> {
+    /// Starts a node from `description`, whose kind names a loaded plugin, and returns it with
+    /// its link.
+    fn start(
+        &self,
+        description: &NodeDescription,
+    ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
+        let loaded = self
+            .plugins
+            .get(&description.kind)
+            .ok_or_else(|| DesktopError::UnknownPlugin(description.kind.clone()))?;
+        if let Some(schema) = &loaded.schema {
+            check_settings(schema, &description.settings)?;
+        }
+        let id = &loaded.manifest.id;
+        let storage: Rc<RefCell<dyn StorageBackend>> =
+            Rc::<RefCell<FileStorage>>::clone(self.storage);
+        let services = HostServices::new(
+            self.logs.clone(),
+            Grants::new(&loaded.manifest, &loaded.approved),
+        )
+        .with_storage(id, storage)
+        .with_bus(self.bus.clone())
+        .with_services(id, loaded.services.clone());
+        let link = services.link();
+        let limits = Limits {
+            // What starting the module may spend. The node then gives each request its own.
+            fuel: FUEL_PER_REQUEST,
+            memory_bytes: MEMORY_BYTES,
+            // Fuel stops a plugin that never returns, at the same point on every machine.
+            deadline_ticks: None,
+        };
+        let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
+        let node = PluginNode::new(
+            plugin,
+            loaded.role,
+            &description.settings,
+            FUEL_PER_REQUEST,
+            link.clone(),
+        )?;
+        let alive = Rc::new(());
+        let linked = Linked {
+            link,
+            alive: Rc::downgrade(&alive),
+        };
+        let tracked = Tracked {
+            node: Box::new(node),
+            _alive: alive,
+        };
+        Ok((Box::new(tracked), linked))
+    }
+}
+
+/// A plugin's node with the token that keeps its [`Linked`] alive. It passes every call on to
+/// the node, so a method `Node` gains needs passing on here too.
+#[derive(Debug)]
+struct Tracked {
+    node: Box<dyn Node>,
+    _alive: Rc<()>,
+}
+
+impl Node for Tracked {
+    fn inputs(&self) -> Vec<Schema> {
+        self.node.inputs()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        self.node.outputs()
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        self.node.outputs_for(inputs)
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.node.update(context, inputs)
+    }
+
+    fn journaled(&self) -> bool {
+        self.node.journaled()
+    }
+
+    fn live_window(&self) -> u64 {
+        self.node.live_window()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,418 @@
+use std::fs;
+use std::path::Path;
+
+use achart_core::{
+    Drawing, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode, Timestamp,
+};
+use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
+use achart_workspace::Workspace;
+
+use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
+use crate::Host;
+use crate::host::tests::{add, f64s, host, i64s, wasm};
+use crate::storage::FileStorage;
+use crate::tests::empty_folder;
+
+/// The plugins of [`Session`], in the order a host loads them.
+const PLUGINS: [&str; 3] = [
+    "achart-test-plugin-random-walk",
+    "achart-plugin-sma",
+    "achart-test-plugin-counter",
+];
+
+/// A walk feeding a 3-bar average, a counter that keeps its count in its store, a 5-bar
+/// average that was removed, so an undo puts it back, and a drawing.
+struct Session {
+    host: Host,
+    walk: NodeId,
+    sma: NodeId,
+    removed: NodeId,
+    counter: NodeId,
+}
+
+impl Session {
+    fn new(stores: &Path) -> Self {
+        let mut host = host(stores);
+        let walk = add(&mut host, PLUGINS[0]);
+        let sma = add_sma(&mut host, 3);
+        host.graph_mut()
+            .connect(walk.output(0), sma.input(0))
+            .unwrap();
+        let removed = add_sma(&mut host, 5);
+        host.graph_mut()
+            .connect(walk.output(0), removed.input(0))
+            .unwrap();
+        let counter = add(&mut host, PLUGINS[2]);
+        host.graph_mut().add_drawing(Drawing {
+            tool: "trendline".into(),
+            state: vec![0x92, 1, 2],
+        });
+        // Last, so it's the step an undo takes back.
+        assert!(host.graph_mut().remove(removed), "the 5-bar average goes");
+        Self {
+            host,
+            walk,
+            sma,
+            removed,
+            counter,
+        }
+    }
+
+    /// Steps five times from `from` on, waking the walk and the counter before each, as the
+    /// demo does.
+    fn run(&mut self, from: i64) {
+        for now in from..from + 5 {
+            self.host.graph_mut().wake(self.walk);
+            self.host.graph_mut().wake(self.counter);
+            self.host.step(Timestamp(now)).unwrap();
+        }
+    }
+
+    /// The bits of the walk's closes and of the average, so a comparison is bit for bit.
+    fn outputs(&self) -> (Vec<u64>, Vec<u64>) {
+        let bits = |values: Vec<f64>| values.iter().map(|value| value.to_bits()).collect();
+        (
+            bits(f64s(&self.host, self.walk, "close")),
+            bits(f64s(&self.host, self.sma, "sma")),
+        )
+    }
+}
+
+/// Loads the SMA plugin if it isn't, and adds an average over `period` bars.
+fn add_sma(host: &mut Host, period: i64) -> NodeId {
+    let wasm = wasm(PLUGINS[1]);
+    if host.manifest("achart.sma").is_none() {
+        host.load_plugin(&wasm, &[]).unwrap();
+    }
+    let schema = achart_host::read_settings_schema(&wasm).unwrap().unwrap();
+    let settings = schema.defaults().with("period", period).encode().unwrap();
+    host.add_node("achart.sma", settings).unwrap()
+}
+
+/// A host with a seed other than [`Session`]'s, keeping stores under `stores`, with `plugins`
+/// loaded with every permission they ask for.
+fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
+    let mut host = Host::new(99, FileStorage::new(stores, 1000)).unwrap();
+    for package in plugins {
+        let wasm = wasm(package);
+        let manifest = achart_host::read_manifest(&wasm).unwrap();
+        host.load_plugin(&wasm, &manifest.permissions).unwrap();
+    }
+    host
+}
+
+fn layout() -> ChartLayout {
+    ChartLayout::single(Chart {
+        viewport: Viewport::new(Timestamp(2), Timestamp(5)).unwrap(),
+        panes: PaneLayout::default(),
+        link: Some(LinkGroup(4)),
+        symbol: Some("walk".into()),
+    })
+}
+
+#[test]
+fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
+    let stores = empty_folder("workspace-stores");
+    let folder = empty_folder("workspace-saved");
+    let mut saved = Session::new(&stores);
+    saved.run(1);
+    let before = saved.outputs();
+    assert_eq!(before.0.len(), 5, "five bars");
+    assert_eq!(
+        i64s(&saved.host, saved.counter, "count"),
+        [5],
+        "five counts"
+    );
+    saved.host.save_workspace(&folder, Some(&layout())).unwrap();
+    let graph = saved.host.graph().save();
+
+    let mut reopened = Session {
+        host: reopening_host(&empty_folder("workspace-other-stores"), &PLUGINS),
+        ..saved
+    };
+    let opened = reopened.host.open_workspace(&folder).unwrap();
+    assert_eq!(opened.layout, Some(layout()), "the layout");
+    assert!(opened.unbuilt.is_empty(), "every node was built");
+    assert!(opened.unconnected.is_empty(), "every connection was made");
+    assert!(!opened.history_dropped, "the history came back");
+    assert_eq!(
+        reopened.host.graph().save(),
+        graph,
+        "the seed, nodes, connections, drawings and history"
+    );
+    assert_eq!(
+        reopened.host.graph().output(reopened.walk.output(0)),
+        None,
+        "the outputs start empty"
+    );
+
+    reopened.run(1);
+    assert_eq!(reopened.outputs(), before, "the same bars and averages");
+    assert_eq!(
+        i64s(&reopened.host, reopened.counter, "count"),
+        [10],
+        "the counter went on from the count in the workspace's store"
+    );
+
+    assert!(reopened.host.undo().unwrap(), "the removal is undone");
+    reopened.host.step(Timestamp(6)).unwrap();
+    assert_eq!(
+        f64s(&reopened.host, reopened.removed, "sma").len(),
+        1,
+        "the 5-bar average is back, fed by the walk"
+    );
+    fs::remove_dir_all(&stores).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn saving_to_another_folder_moves_the_stores_there() {
+    let stores = empty_folder("workspace-move-stores");
+    let folder = empty_folder("workspace-move");
+    let mut session = Session::new(&stores);
+    session.run(1);
+    let stale = folder.join(PLUGINS_FOLDER).join("test.gone");
+    fs::create_dir_all(&stale).unwrap();
+    fs::write(stale.join("store"), b"old").unwrap();
+    session.host.save_workspace(&folder, None).unwrap();
+    assert!(
+        !stale.join("store").exists(),
+        "a store of a plugin with none in the session is deleted"
+    );
+    let counter_store = |folder: &Path| folder.join("test.counter").join("store");
+    let count = fs::read(counter_store(&stores)).unwrap();
+    assert_eq!(
+        fs::read(counter_store(&folder.join(PLUGINS_FOLDER))).unwrap(),
+        count,
+        "the counter's store was copied"
+    );
+    assert!(
+        !folder.join("workspace.json.partial").exists(),
+        "the partial file was renamed"
+    );
+
+    session.run(6);
+    assert_eq!(
+        fs::read(counter_store(&stores)).unwrap(),
+        count,
+        "the old store is left as it was"
+    );
+    session.host.save_workspace(&folder, None).unwrap();
+    session.host.open_workspace(&folder).unwrap();
+    session.run(11);
+    assert_eq!(
+        i64s(&session.host, session.counter, "count"),
+        [15],
+        "the stores in the workspace kept counting"
+    );
+    fs::remove_dir_all(&stores).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn nodes_of_a_plugin_that_isnt_loaded_are_saved_again() {
+    let folder = empty_folder("workspace-unbuilt");
+    let again = empty_folder("workspace-unbuilt-again");
+    let mut session = Session::new(&empty_folder("workspace-unbuilt-stores"));
+    session.host.save_workspace(&folder, None).unwrap();
+    let graph = session.host.graph().save();
+
+    let mut without_sma = reopening_host(&folder.join(PLUGINS_FOLDER), &[PLUGINS[0], PLUGINS[2]]);
+    let opened = without_sma.open_workspace(&folder).unwrap();
+    assert_eq!(opened.unbuilt.len(), 1, "the average wasn't built");
+    assert_eq!(opened.unconnected.len(), 1, "nor connected");
+    assert!(opened.history_dropped, "its history was dropped");
+    without_sma.save_workspace(&again, None).unwrap();
+
+    let mut with_sma = reopening_host(&again.join(PLUGINS_FOLDER), &PLUGINS);
+    let opened = with_sma.open_workspace(&again).unwrap();
+    assert!(opened.unbuilt.is_empty(), "the average is back");
+    assert!(opened.unconnected.is_empty(), "and connected");
+    assert_eq!(
+        with_sma.graph().save(),
+        SavedGraph {
+            history: SavedHistory::default(),
+            ..graph
+        },
+        "the graph without its history"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+    fs::remove_dir_all(&again).unwrap();
+}
+
+#[test]
+fn a_workspace_that_doesnt_open_leaves_the_host_as_it_was() {
+    let stores = empty_folder("workspace-refused-stores");
+    let folder = empty_folder("workspace-refused");
+    let mut host = host(&stores);
+    let walk = add(&mut host, PLUGINS[0]);
+
+    let error = host.open_workspace(&folder).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if path.ends_with(WORKSPACE_FILE)),
+        "{error}"
+    );
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(WORKSPACE_FILE), "{").unwrap();
+    let error = host.open_workspace(&folder).unwrap_err();
+    assert!(matches!(error, WorkspaceError::Read(_)), "{error}");
+
+    let walk_node = |id| SavedNode {
+        id: NodeId::from_index(id),
+        description: NodeDescription {
+            kind: "test.random-walk".into(),
+            settings: host.graph().save().nodes[0].description.settings.clone(),
+        },
+    };
+    let out_of_order = Workspace {
+        graph: SavedGraph {
+            nodes: vec![walk_node(1), walk_node(0)],
+            ..SavedGraph::default()
+        },
+        layout: None,
+    };
+    fs::write(folder.join(WORKSPACE_FILE), out_of_order.to_json()).unwrap();
+    let error = host.open_workspace(&folder).unwrap_err();
+    assert!(matches!(error, WorkspaceError::Load(_)), "{error}");
+    assert_eq!(
+        host.storage.borrow().folder(),
+        stores,
+        "the stores stay where they were"
+    );
+    assert_eq!(
+        host.graph()
+            .descriptions()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        [walk],
+        "the host runs the graph it ran"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn stores_that_cant_be_listed_stop_the_save() {
+    let stores = empty_folder("workspace-file-stores");
+    // A file where the stores' folder should be.
+    fs::write(&stores, b"not a folder").unwrap();
+    let mut host = host(&stores);
+    let folder = empty_folder("workspace-unlisted");
+    let error = host.save_workspace(&folder, None).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if *path == stores),
+        "{error}"
+    );
+    assert!(!folder.join(WORKSPACE_FILE).exists(), "nothing was saved");
+    fs::remove_file(&stores).unwrap();
+}
+
+#[test]
+fn a_save_that_fails_leaves_the_workspace_it_would_replace() {
+    let stores = empty_folder("workspace-failed-stores");
+    let folder = empty_folder("workspace-failed");
+    let mut session = Session::new(&stores);
+    session.run(1);
+    let plugins = folder.join(PLUGINS_FOLDER);
+    let old = [
+        (folder.join(WORKSPACE_FILE), "old workspace"),
+        (plugins.join("test.counter").join("store"), "old count"),
+        (
+            plugins.join("test.gone").join("store"),
+            "a store the session hasn't",
+        ),
+    ];
+    for (path, text) in &old {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    // A folder where the save writes workspace.json first, after every store.
+    fs::create_dir_all(folder.join("workspace.json.partial")).unwrap();
+
+    let error = session.host.save_workspace(&folder, None).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if path.ends_with("workspace.json.partial")),
+        "{error}"
+    );
+    for (path, text) in &old {
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            *text,
+            "{} is as it was",
+            path.display()
+        );
+    }
+    assert!(
+        !plugins.join("test.counter").join("store.partial").exists(),
+        "the copied store's partial file was removed"
+    );
+    assert_eq!(
+        session.host.storage.borrow().folder(),
+        stores,
+        "the stores stay where they were"
+    );
+    fs::remove_dir_all(&stores).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_save_copies_only_the_stores_of_plugin_ids() {
+    let stores = empty_folder("workspace-ids-stores");
+    let folder = empty_folder("workspace-ids");
+    let mut session = Session::new(&stores);
+    session.run(1);
+    let not_a_plugin = |folder: &Path| folder.join("My Files").join("store");
+    fs::create_dir_all(not_a_plugin(&stores).parent().unwrap()).unwrap();
+    fs::write(not_a_plugin(&stores), b"mine").unwrap();
+    let theirs = not_a_plugin(&folder.join(PLUGINS_FOLDER));
+    fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    fs::write(&theirs, b"theirs").unwrap();
+    // A plugin's folder without a store yet, such as one left by a store that was deleted.
+    fs::create_dir_all(stores.join("test.empty")).unwrap();
+
+    session.host.save_workspace(&folder, None).unwrap();
+    assert_eq!(
+        fs::read(&theirs).unwrap(),
+        b"theirs",
+        "a folder that isn't a plugin's is neither replaced nor deleted"
+    );
+    assert!(
+        folder
+            .join(PLUGINS_FOLDER)
+            .join("test.counter")
+            .join("store")
+            .is_file(),
+        "a plugin's store is copied"
+    );
+    assert!(
+        !folder.join(PLUGINS_FOLDER).join("test.empty").exists(),
+        "a plugin's folder without a store isn't"
+    );
+    fs::remove_dir_all(&stores).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn errors_explain_themselves() {
+    let io = WorkspaceError::Io {
+        path: Path::new("w").join(WORKSPACE_FILE),
+        error: std::io::Error::new(std::io::ErrorKind::NotFound, "gone"),
+    };
+    let read = WorkspaceError::Read(Workspace::from_json("{").unwrap_err());
+    let load = WorkspaceError::Load(achart_core::LoadError::IdTooHigh {
+        node: NodeId::from_index(1 << 20),
+    });
+    for (error, message) in [
+        (&io, "workspace.json: gone"),
+        (&read, "workspace.json isn't JSON"),
+        (&load, "can't load the graph: node 1048576 is above"),
+    ] {
+        assert!(
+            error.to_string().contains(message),
+            "{error} says {message}"
+        );
+        assert!(
+            std::error::Error::source(error).is_some(),
+            "{error} has a source"
+        );
+    }
+}
