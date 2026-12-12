@@ -20,15 +20,21 @@ commit-msg:
 
 pre-push:
   # Run one after the other: parallel cargo runs just wait on the build lock.
+  # A push of only docs skips them; CI checks every push anyway.
   piped: true
   jobs:
     - name: clippy
       run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      exclude: &docs ["*.md", "docs/**", "LICENSE*"]
     - name: test
       run: cargo test --workspace --all-features --locked
+      exclude: *docs
     - name: wasm32
       run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators --target wasm32-unknown-unknown --locked
+      exclude: *docs
     - name: layering
       run: bash scripts/check-layering.sh
+      exclude: *docs
     - name: no-std
       run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators --target wasm32v1-none --locked
+      exclude: *docs

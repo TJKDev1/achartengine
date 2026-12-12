@@ -80,7 +80,7 @@ reason = "...")]`.
 - Benchmarks (`criterion`) go in `benches/` and are needed for anything on a hot path.
 - CI runs `cargo mutants` on changed code: it mutates the code and fails if no test catches the
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
-  `.cargo/mutants.toml` (`exclude_re`) with a comment. Run it locally with `cargo mutants --in-diff <(git diff)`.
+  `.cargo/mutants.toml` (`exclude_re`) with a comment. To fix a mutant CI reported, run it locally with `cargo mutants --in-diff <(git diff)`.
   CI splits the mutants across 12 `mutants shard` jobs, and the `mutants` job passes only if
   they all do. A failed shard uploads its `mutants.out-<shard>` artifact, whose `missed.txt`
   lists the mutants that survived. To test a range by hand, run the CI workflow manually with
@@ -108,9 +108,13 @@ regression test in the crate's own tests.
 
 ## Commits and workflow
 
-- **Small changes** go straight to `main`. Every push must pass the pre-push hook and CI.
-- **Larger changes** go through a pull request, so CI and a review run *before* the code lands
-  ([ADR 0003](adr/0003-pr-flow.md)). A change is larger if it does any of:
+- **Every change** goes through a pull request. `main` requires CI's `required` job, which
+  passes when every other job passed or skipped because the change doesn't need it
+  ([ADR 0069](adr/0069-required-ci-on-main.md)). A docs-only change skips the Rust jobs.
+  `gh pr merge --auto --squash` merges the PR as soon as CI passes. A job added to CI must be
+  added to the `required` job's `needs` too.
+- **Larger changes** also need reviews before they merge ([ADR 0003](adr/0003-pr-flow.md)). A
+  change is larger if it does any of:
   - adds a crate, or a dependency to an existing crate;
   - changes the plugin ABI, a public API or the architecture (anything DESIGN.md or an ADR
     describes);
@@ -118,7 +122,7 @@ regression test in the crate's own tests.
 
   The PR needs green CI and two reviews by a model that did not write the change: `/code-review`
   for correctness, and `/readability-review` against [STYLE](STYLE.md)
-  ([ADR 0004](adr/0004-readability.md)). Fix what they find, then squash-merge with a
+  ([ADR 0004](adr/0004-readability.md)). Fix what they find, then turn on auto-merge with a
   Conventional Commit title.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/), and the
   `commit-msg` hook checks them:
