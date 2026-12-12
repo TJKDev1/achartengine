@@ -152,21 +152,28 @@ impl Line {
     }
 }
 
-/// A straight line along which dashes are laid.
+/// A straight line along which dashes are laid, in `f64`: an `f32` is 8 pixels apart at
+/// 100,000,000 pixels, too coarse to place the dashes near the surface of a line that starts that
+/// far off it.
 struct Run {
-    from: Point,
+    /// Where the run starts, in pixels.
+    from: (f64, f64),
     /// The unit vector from `from` toward the line's end.
-    direction: (f32, f32),
+    direction: (f64, f64),
     /// In pixels.
-    length: f32,
+    length: f64,
 }
 
 impl Run {
     /// The point `distance` pixels along the run.
-    fn at(&self, distance: f32) -> Point {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the dashes drawn lie near the surface, where an f32 is exact enough"
+    )]
+    fn at(&self, distance: f64) -> Point {
         Point::new(
-            self.from.x + self.direction.0 * distance,
-            self.from.y + self.direction.1 * distance,
+            (self.from.0 + self.direction.0 * distance) as f32,
+            (self.from.1 + self.direction.1 * distance) as f32,
         )
     }
 }
@@ -243,7 +250,7 @@ impl Mesh<'_> {
             }
             Command::Polyline { stroke, points } => {
                 let line = self.line(*stroke);
-                let mut phase = 0.0;
+                let mut phase = 0.0_f64;
                 for pair in points.windows(2) {
                     if let [from, to] = pair {
                         phase = self.push_line(*from, *to, line, phase);
@@ -350,9 +357,9 @@ impl Mesh<'_> {
             width: self.theme.pixels(stroke.width),
             dash: self.theme.dash(stroke.dash),
         };
-        // Also false for a width or a period that isn't a number.
-        let fine = !(line.period() >= MIN_PERIOD && line.period().is_finite());
-        if fine {
+        // Written as `!(a >= b)` so a width or a period that isn't a number counts as too fine.
+        let too_fine = !(line.period() >= MIN_PERIOD && line.period().is_finite());
+        if too_fine {
             line.dash = DashPattern::SOLID;
         }
         line
@@ -360,14 +367,16 @@ impl Mesh<'_> {
 
     /// Adds the line from `from` to `to`, `phase` pixels into its dash pattern, and returns how
     /// far into the pattern its end is, which is where a polyline's next segment starts.
-    fn push_line(&mut self, from: Point, to: Point, line: Line, phase: f32) -> f32 {
+    fn push_line(&mut self, from: Point, to: Point, line: Line, phase: f64) -> f64 {
         if line.dash.is_solid() {
             self.push_segment(from, to, line);
             return 0.0;
         }
-        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let from = (f64::from(from.x), f64::from(from.y));
+        let (dx, dy) = (f64::from(to.x) - from.0, f64::from(to.y) - from.1);
         let length = (dx * dx + dy * dy).sqrt();
-        // A segment with no length draws nothing below, as no part of it is visible.
+        // A length that isn't finite can't be dashed. A length of 0 gets through, but its
+        // direction is NaN, and `visible` finds none of it on the surface.
         if !length.is_finite() {
             return phase;
         }
@@ -376,10 +385,10 @@ impl Mesh<'_> {
             direction: (dx / length, dy / length),
             length,
         };
-        if let Some(visible) = self.visible(&run, line.width) {
+        if let Some(visible) = self.visible(&run, f64::from(line.width)) {
             self.push_dashes(&run, visible, line, phase);
         }
-        (phase + length) % line.period()
+        (phase + length) % f64::from(line.period())
     }
 
     /// Adds the repeats of the dash pattern that reach between `start` and `end` pixels from the
@@ -388,12 +397,11 @@ impl Mesh<'_> {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
         reason = "the repeats are a whole number that the visible part, at most a few thousand \
                   pixels over a period of at least MIN_PERIOD, keeps small"
     )]
-    fn push_dashes(&mut self, run: &Run, (start, end): (f32, f32), line: Line, phase: f32) {
-        let period = line.period();
+    fn push_dashes(&mut self, run: &Run, (start, end): (f64, f64), line: Line, phase: f64) {
+        let period = f64::from(line.period());
         // The start of the repeat `start` lies in, in pixels from the run's start. The repeats
         // from there cover up to `end` and at most one past it.
         let first = start - (start + phase) % period;
@@ -401,9 +409,9 @@ impl Mesh<'_> {
             .saturating_add(1)
             .min(MAX_REPEATS);
         for repeat in 0..repeats {
-            let mut offset = first + repeat as f32 * period;
+            let mut offset = first + f64::from(repeat) * period;
             for (index, &dash) in line.dash.lengths().iter().enumerate() {
-                let pixels = dash * line.width;
+                let pixels = f64::from(dash * line.width);
                 let drawn = index % 2 == 0;
                 if drawn && pixels == 0.0 && (0.0..run.length).contains(&offset) {
                     self.push_dot(run.at(offset), line);
@@ -422,25 +430,27 @@ impl Mesh<'_> {
     /// The part of `run` that lies inside the current clip, or within `margin` pixels of it, in
     /// pixels from its start, or `None` if none of it does. The clip is the surface when no clip
     /// is around the run.
-    fn visible(&self, run: &Run, margin: f32) -> Option<(f32, f32)> {
-        let (mut start, mut end) = (0.0_f32, run.length);
+    fn visible(&self, run: &Run, margin: f64) -> Option<(f64, f64)> {
+        let (mut start, mut end) = (0.0_f64, run.length);
+        let (clip, offset) = (self.clip, self.offset);
         let axes = [
             (
-                run.from.x + self.offset.x,
+                run.from.0 + f64::from(offset.x),
                 run.direction.0,
-                (self.clip.left, self.clip.right),
+                (clip.left, clip.right),
             ),
             (
-                run.from.y + self.offset.y,
+                run.from.1 + f64::from(offset.y),
                 run.direction.1,
-                (self.clip.top, self.clip.bottom),
+                (clip.top, clip.bottom),
             ),
         ];
-        for (position, direction, (near, far)) in axes {
+        for (position, direction, edges) in axes {
+            let (near, far) = (f64::from(edges.0), f64::from(edges.1));
             // Where the run crosses each edge, in pixels from its start. A run along an axis
             // crosses neither, and the division gives infinities whose signs keep it whole or
             // drop it.
-            let crossing = |edge: f32| (edge - position) / direction;
+            let crossing = |edge: f64| (edge - position) / direction;
             let (low, high) = (crossing(near - margin), crossing(far + margin));
             start = start.max(low.min(high));
             end = end.min(low.max(high));

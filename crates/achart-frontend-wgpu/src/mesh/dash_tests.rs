@@ -319,3 +319,47 @@ fn a_dot_is_a_round_polygon_around_its_centre() {
         .sum();
     assert!((area - 12.0).abs() < 1e-3, "{area}");
 }
+
+#[test]
+fn dashes_far_from_the_start_of_a_line_keep_their_lengths() {
+    // 100,000,000 pixels is 2 more than a whole number of 14 pixel repeats, so x 0 is 2 pixels
+    // into the pattern. An f32 is 8 pixels apart out there, too coarse to lay dashes in.
+    let line = segments(stroke(2.0, &[4.0, 3.0]), &[[(-1.0e8, 64.0), (40.0, 64.0)]]);
+    assert_eq!(
+        spans_x(&draw(&[line])),
+        [(-2.0, 6.0), (12.0, 20.0), (26.0, 34.0)],
+        "8 pixel dashes 6 apart"
+    );
+}
+
+#[test]
+fn a_clip_moves_dashes_and_limits_them() {
+    let dashes = stroke(2.0, &[4.0, 3.0]);
+    let rect = |x: f32, width: f32| achart_draw::Rect {
+        x,
+        y: 0.0,
+        width,
+        height: SIZE,
+    };
+    let moved = Command::Clip {
+        offset: Point::new(1000.0, 0.0),
+        rect: rect(-1000.0, SIZE),
+        commands: vec![segments(dashes, &[[(-1000.0, 64.0), (-960.0, 64.0)]])],
+    };
+    assert_eq!(
+        spans_x(&draw(&[moved])),
+        [(0.0, 8.0), (14.0, 22.0), (28.0, 36.0)],
+        "off the surface in its own pixels, on it once moved"
+    );
+
+    let narrow = Command::Clip {
+        offset: Point::new(0.0, 0.0),
+        rect: rect(0.0, 32.0),
+        commands: vec![segments(dashes, &[[(0.0, 64.0), (SIZE, 64.0)]])],
+    };
+    assert_eq!(
+        spans_x(&draw(&[narrow])),
+        [(0.0, 8.0), (14.0, 22.0), (28.0, 36.0), (42.0, 50.0)],
+        "the dashes within 2 pixels of the clip, and one repeat past them"
+    );
+}
