@@ -4,9 +4,10 @@
 //! folder holds the wasm32 builds of `achart-test-plugin-random-walk` and `achart-plugin-sma`,
 //! and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh` builds them and
 //! starts the demo. The data folder, `target/demo-data` by default, is a workspace: Ctrl+S saves
-//! the graph there, and the demo opens it on start if it was saved before. Plugins keep their
-//! stores in it. The chart's range isn't saved: the walk dates each bar at the time it makes it,
-//! so a range from an earlier run would show none of this run's bars.
+//! the graph and the windows there, and the demo opens them on start if they were saved before.
+//! Plugins keep their stores in it. A chart that showed every bar does so again, and one the
+//! user moved comes back with its range. The walk dates each bar at the time it makes it, so
+//! that range holds the earlier run's bars, and Home shows this run's.
 //!
 //! With `--install`, the demo shows the permission prompt for the plugin over every window, and
 //! installs it into `installed/` under the data folder if you approve it.
@@ -28,17 +29,17 @@ use std::{env, fs};
 
 use achart_core::{NodeId, Timestamp};
 use achart_desktop::{
-    APPEARANCE, Beside, ChartView, Decision, DesktopError, FileStorage, Host, Keymap,
+    APPEARANCE, Beside, ChartView, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
     MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, Plot, PluginFile,
-    PluginFolder, Preferences, THEME_SETTING, WORKSPACE_FILE, WindowKey, WindowOptions, Windows,
-    chord_from_text, palette, run_windows,
+    PluginFolder, Preferences, SavedWindow, THEME_SETTING, WORKSPACE_FILE, WindowKey,
+    WindowOptions, Windows, chord_from_text, palette, run_windows,
 };
 use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
-use achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
+use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
 
 /// The random numbers the walk draws from. Any seed works.
 const SEED: u64 = 7;
@@ -52,7 +53,7 @@ const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
 };
 /// The demo's command that switches between the light and dark themes.
 const TOGGLE_THEME: &str = "toggle-theme";
-/// The demo's command that saves the graph as the workspace.
+/// The demo's command that saves the graph and the windows as the workspace.
 const SAVE: &str = "save";
 /// The demo's command that opens another window on the same graph.
 const NEW_WINDOW: &str = "new-window";
@@ -73,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         SEED,
         FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA),
     )?;
-    let (walk, sma) = open_graph(&mut host, &preferences, &plugins, &data)?;
+    let (walk, sma, saved) = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
     let plots = vec![
@@ -81,13 +82,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         plot(sma, "sma", ColorToken::Neutral),
     ];
     let linked = Chart {
-        // The view shows every bar until the user moves it, so this range isn't drawn.
-        viewport: Viewport::new(Timestamp(0), Timestamp(1))?,
+        viewport: None,
         panes: PaneLayout::default(),
         link: Some(LinkGroup(1)),
         symbol: None,
     };
-    windows.open(ChartView::new(plots.clone()), linked.clone());
+    // Every chart of the demo shows the walk and its average.
+    windows.restore(&saved, |_, _, _| ChartView::new(plots.clone()))?;
+    if saved.is_empty() {
+        windows.open(ChartView::new(plots.clone()), linked.clone());
+    }
     let installs = PluginFolder::new(data.join("installed"));
     let install = install_path
         .map(|path| Install::start(&installs, &path))
@@ -124,26 +128,27 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Loads the plugins in `plugins` and opens the workspace in `data`, or builds the walk and its
 /// average with the settings the preferences give them if none was saved. Returns the walk's
-/// node and the average's.
+/// node, the average's and the saved windows, none if there was no workspace.
 fn open_graph(
     host: &mut Host,
     preferences: &Preferences,
     plugins: &Path,
     data: &Path,
-) -> Result<(NodeId, NodeId), Box<dyn Error>> {
+) -> Result<(NodeId, NodeId, Vec<SavedWindow>), Box<dyn Error>> {
     let walk_plugin = load(host, &plugins.join("achart_test_plugin_random_walk.wasm"))?;
     let sma_plugin = load(host, &plugins.join("achart_plugin_sma.wasm"))?;
     if data.join(WORKSPACE_FILE).is_file() {
-        host.open_workspace(data)?;
+        let opened = host.open_workspace(data)?;
         return Ok((
             node_of(host, &walk_plugin.id)?,
             node_of(host, &sma_plugin.id)?,
+            opened.windows,
         ));
     }
     let walk = add_node(host, preferences, &walk_plugin)?;
     let sma = add_node(host, preferences, &sma_plugin)?;
     host.graph_mut().connect(walk.output(0), sma.input(0))?;
-    Ok((walk, sma))
+    Ok((walk, sma, Vec::new()))
 }
 
 /// The path after `--install`, if `args` start with it.
@@ -350,10 +355,10 @@ impl Demo {
         true
     }
 
-    /// Saves the graph as the workspace.
+    /// Saves the graph and the windows as the workspace.
     fn save(&self, host: &mut Host) {
         // A failed save leaves the old workspace, so the demo reports it and runs on.
-        let message = match host.save_workspace(&self.data, None) {
+        let message = match host.save_workspace(&self.data, &self.windows.saved()) {
             Ok(()) => format!("saved the workspace in {}", self.data.display()),
             Err(error) => format!("couldn't save the workspace: {error}"),
         };
@@ -381,7 +386,7 @@ impl Demo {
     }
 
     /// Moves the chart last clicked in `from` into the window after it, or the first, beside
-    /// that window's first chart.
+    /// that window's first chart, or as its only chart if it holds panels alone.
     fn move_focused_chart(&mut self, from: WindowKey) {
         let keys = self.windows.keys();
         let to = keys
@@ -389,17 +394,17 @@ impl Demo {
             .find(|&&key| key > from)
             .or_else(|| keys.first())
             .copied();
-        let (Some(to), Some(window)) = (to, self.windows.window(from)) else {
+        let chart = self.windows.window(from).and_then(ChartWindow::focus);
+        let (Some(to), Some(chart)) = (to, chart) else {
             return;
         };
-        let chart = window.focus();
         let next_to = self
             .windows
             .window(to)
-            .and_then(|window| window.layout().charts().first().map(|&(id, _)| id));
-        let Some(next_to) = next_to else {
-            return;
-        };
+            .and_then(ChartWindow::layout)
+            .and_then(|layout| layout.charts().first().map(|&(id, _)| id))
+            // A window without charts takes the chart as its only one, beside nothing.
+            .unwrap_or(ChartId(0));
         let beside = Beside {
             next_to,
             direction: Direction::LeftToRight,

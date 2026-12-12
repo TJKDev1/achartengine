@@ -1,12 +1,12 @@
 //! Several windows on one host: which windows are open, the charts each lays out, which chart
 //! has the keyboard, and the crosshair and symbol that linked charts share across windows
-//! (#131, ADR 0058).
+//! (#131, ADR 0058). The windows save into a workspace and open from one (ADR 0066).
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
-use achart_core::{Graph, Timestamp};
+use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Input, PointerAction, PointerEvent};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
@@ -14,6 +14,7 @@ use achart_host::{Bus, Listener};
 use achart_view::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LinkGroup, Place,
 };
+use achart_workspace::{SavedWindow, WindowsError, check_windows};
 use winit::dpi::PhysicalSize;
 
 use crate::DesktopError;
@@ -24,8 +25,9 @@ const DIVIDER_STROKE: Stroke = Stroke {
     width: Length::Token(LengthToken::ThinLineWidth),
 };
 
-/// Names a window of [`Windows`]. Keys aren't handed out again while the `Windows` lives, so
-/// a key of a closed window never names a new one.
+/// Names a window of [`Windows`]. [`Windows::open`] doesn't hand a key out again while the
+/// `Windows` lives, so a key of a closed window never names a window it opens.
+/// [`Windows::restore`] gives each window the key it was saved with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowKey(pub u64);
 
@@ -47,7 +49,8 @@ pub struct Moved {
     /// The chart's id in the window it moved to. Ids belong to a window's layout, so it gets
     /// a new one.
     pub chart: ChartId,
-    /// The window it came from, if that closed because the chart was its only one.
+    /// The window it came from, if that closed because the chart was its only one and it held
+    /// no panel.
     pub closed: Option<WindowKey>,
 }
 
@@ -72,6 +75,8 @@ pub enum WindowError {
     SameWindow(WindowKey),
     /// The window's layout refused the edit, or has no such chart.
     Layout(ChartLayoutError),
+    /// The saved windows break a rule of [`check_windows`].
+    Saved(WindowsError),
 }
 
 impl fmt::Display for WindowError {
@@ -82,6 +87,7 @@ impl fmt::Display for WindowError {
                 write!(f, "window {key} is where the chart is already")
             }
             Self::Layout(error) => write!(f, "{error}"),
+            Self::Saved(error) => write!(f, "{error}"),
         }
     }
 }
@@ -90,6 +96,7 @@ impl std::error::Error for WindowError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Layout(error) => Some(error),
+            Self::Saved(error) => Some(error),
             Self::NoSuchWindow(_) | Self::SameWindow(_) => None,
         }
     }
@@ -116,7 +123,9 @@ impl From<ChartLayoutError> for WindowError {
 /// to the other windows, including what plugins published. Each window publishes as
 /// `window:<key>` and skips its own messages.
 ///
-/// Like the charts, the windows are app state the journal doesn't record (DESIGN §4.1).
+/// [`saved`](Self::saved) gives the windows' layouts for a workspace, and
+/// [`restore`](Self::restore) opens them again. The journal doesn't record the windows or
+/// their charts yet: they become graph state, edits that undo, with #325 (ADR 0062).
 #[derive(Debug)]
 pub struct Windows {
     open: BTreeMap<WindowKey, ChartWindow>,
@@ -132,23 +141,29 @@ pub struct Windows {
 /// One window's charts: their layout and what each draws.
 #[derive(Clone, Debug)]
 pub struct ChartWindow {
-    // Invariant: `views` has a view for each chart of `layout` and no other, and `focus` and
-    // `hovered` name charts of `layout`.
-    /// Where the charts are, and the link group and symbol of each.
-    layout: ChartLayout,
-    /// What each chart plots, and its viewport and pointer.
+    // Invariant: `views` has a view for each chart of `layout` and no other, `focus` and
+    // `hovered` name charts of `layout`, and `focus` is `None` only without a layout. A window
+    // has a layout or a panel.
+    /// Where the charts are, and the viewport, panes, link group and symbol of each, or `None`
+    /// once the last chart of a window with panels moved out (ADR 0062).
+    layout: Option<ChartLayout>,
+    /// What each chart plots, and its pointer.
     views: BTreeMap<ChartId, ChartView>,
     /// The chart keys go to.
-    focus: ChartId,
+    focus: Option<ChartId>,
     /// The chart under the pointer, while the pointer is over the window.
     hovered: Option<ChartId>,
+    /// The node ids of the panels the window was saved with, which it keeps for the next save
+    /// without opening them (#309).
+    panels: Vec<NodeId>,
 }
 
 impl ChartWindow {
-    /// The window's layout, with each chart's link group and symbol.
+    /// The window's layout, with each chart's viewport, panes, link group and symbol, or
+    /// `None` if the window holds only panels.
     #[must_use]
-    pub fn layout(&self) -> &ChartLayout {
-        &self.layout
+    pub fn layout(&self) -> Option<&ChartLayout> {
+        self.layout.as_ref()
     }
 
     /// What the chart `chart` draws.
@@ -157,45 +172,83 @@ impl ChartWindow {
         self.views.get(&chart)
     }
 
-    /// The chart keys go to: the one last clicked, or the first chart.
+    /// The chart keys go to: the one last clicked, or the first chart. `None` if the window
+    /// holds no chart.
     #[must_use]
-    pub fn focus(&self) -> ChartId {
+    pub fn focus(&self) -> Option<ChartId> {
         self.focus
     }
 
-    fn single(view: ChartView, chart: Chart) -> Self {
-        let layout = ChartLayout::single(chart);
-        let id = first_chart(&layout);
+    /// The window's panels, by node id.
+    #[must_use]
+    pub fn panels(&self) -> &[NodeId] {
+        &self.panels
+    }
+
+    /// A window of `layout`'s charts, drawing `views`, which hold a view for each of them, and
+    /// of the panels `panels`.
+    fn new(
+        layout: Option<ChartLayout>,
+        views: BTreeMap<ChartId, ChartView>,
+        panels: Vec<NodeId>,
+    ) -> Self {
+        let focus = layout.as_ref().map(first_chart);
         Self {
             layout,
-            views: BTreeMap::from([(id, view)]),
-            focus: id,
+            views,
+            focus,
             hovered: None,
+            panels,
         }
+    }
+
+    /// The chart `chart`'s viewport, panes, link group and symbol.
+    fn chart(&self, chart: ChartId) -> Option<&Chart> {
+        self.layout.as_ref()?.chart(chart)
     }
 
     /// The chart's area in a window of `size`.
     fn area(&self, chart: ChartId, size: PhysicalSize<u32>) -> Option<Area> {
         self.layout
+            .as_ref()?
             .areas(window_area(size))
             .into_iter()
             .find(|&(id, _)| id == chart)
             .map(|(_, area)| area)
     }
 
-    /// Takes the chart `chart` out of the layout, with its view.
+    /// Takes the chart `chart` out of the layout, with its view. Taking the last chart leaves
+    /// no layout.
     fn take(&mut self, chart: ChartId) -> Result<(Chart, ChartView), WindowError> {
-        let view = self
-            .views
-            .get(&chart)
-            .cloned()
-            .ok_or(ChartLayoutError::NoSuchChart(chart))?;
-        let state = self.layout.remove(chart)?;
+        let missing = ChartLayoutError::NoSuchChart(chart);
+        let view = self.views.get(&chart).cloned().ok_or(missing)?;
+        let layout = self.layout.as_mut().ok_or(missing)?;
+        // `ChartLayout::remove` refuses to take out a layout's last chart.
+        let state = if layout.charts().len() == 1 {
+            let state = layout.chart(chart).cloned().ok_or(missing)?;
+            self.layout = None;
+            state
+        } else {
+            layout.remove(chart)?
+        };
         self.views.remove(&chart);
-        if self.focus == chart {
-            self.focus = first_chart(&self.layout);
+        if self.focus == Some(chart) {
+            self.focus = self.layout.as_ref().map(first_chart);
         }
         Ok((state, view))
+    }
+
+    /// Puts `chart` into the window, beside a chart as `beside` says, or as its only chart if
+    /// it has none, and returns its id there.
+    fn put(&mut self, chart: Chart, beside: Beside) -> Result<ChartId, WindowError> {
+        if let Some(layout) = &mut self.layout {
+            return Ok(layout.split(beside.next_to, beside.direction, beside.place, chart)?);
+        }
+        let layout = ChartLayout::single(chart);
+        let id = first_chart(&layout);
+        self.layout = Some(layout);
+        self.focus = Some(id);
+        Ok(id)
     }
 
     /// Takes the pointer off the chart `chart` if it rests there, as when the chart leaves the
@@ -207,13 +260,26 @@ impl ChartWindow {
         }
         self.hovered = None;
         follow_in_window(self, chart, None);
-        self.layout.chart(chart).and_then(|state| state.link)
+        self.chart(chart).and_then(|state| state.link)
+    }
+
+    /// The time of the crosshair under the pointer on the chart `chart`, drawn in `area`.
+    fn crosshair_time(
+        &self,
+        graph: &Graph,
+        chart: ChartId,
+        area: Area,
+    ) -> Result<Option<Timestamp>, DesktopError> {
+        match (self.views.get(&chart), self.chart(chart)) {
+            (Some(view), Some(state)) => view.crosshair_time(graph, state, area),
+            (None, _) | (_, None) => Ok(None),
+        }
     }
 
     /// The chart under `point` in a window of `size`, with its area.
     fn chart_at(&self, point: Point, size: PhysicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
-        let id = self.layout.chart_at(x, y, window_area(size))?;
+        let id = self.layout.as_ref()?.chart_at(x, y, window_area(size))?;
         Some((id, self.area(id, size)?))
     }
 }
@@ -233,13 +299,81 @@ impl Windows {
     }
 
     /// Opens a window of one chart, which draws `view`, and returns its key. `chart` holds the
-    /// chart's link group and symbol, which linking reads. The view keeps the viewport the
-    /// window draws; the layout's viewport and panes are for when windows are saved (#243).
+    /// range `view` draws, a `None` viewport to show every row, and the link group and symbol
+    /// that linking reads.
+    ///
+    /// Keys count up from 0, or from above the highest key restored, so they stay below the
+    /// 2^53 a workspace saves ([`achart_workspace::MAX_WINDOW_KEY`]): a window a second takes
+    /// 285 million years to get there. Only a hand-edited workspace that restores a key just
+    /// below the bound leaves this few keys, and saving refuses a key at the bound.
     pub fn open(&mut self, view: ChartView, chart: Chart) -> WindowKey {
         let key = WindowKey(self.next_key);
         self.next_key = self.next_key.saturating_add(1);
-        self.open.insert(key, ChartWindow::single(view, chart));
+        let layout = ChartLayout::single(chart);
+        let views = BTreeMap::from([(first_chart(&layout), view)]);
+        self.open
+            .insert(key, ChartWindow::new(Some(layout), views, Vec::new()));
         key
+    }
+
+    /// Each window's key, layout and panels, in the order of their keys, for
+    /// [`Host::save_workspace`](crate::Host::save_workspace).
+    ///
+    /// A layout holds each chart's viewport, panes, link group and symbol. A chart that shows
+    /// every row keeps a `None` viewport while rows come in. What this gives changes with a
+    /// pan, a zoom, Home, a layout edit, or a symbol change, from the user or from a linked
+    /// chart or plugin; never with the pointer, the crosshair or new rows. To tell whether the
+    /// windows changed since a save, keep what this gave then and compare it with what it
+    /// gives now: a chart is a viewport, a few panes and a symbol, so a handful of windows is a
+    /// few kilobytes at most, however large the graph and its data grow (ADR 0066).
+    #[must_use]
+    pub fn saved(&self) -> Vec<SavedWindow> {
+        self.open
+            .iter()
+            .map(|(key, window)| SavedWindow {
+                key: key.0,
+                layout: window.layout.clone(),
+                panels: window.panels.clone(),
+            })
+            .collect()
+    }
+
+    /// Closes every window and opens `windows` in their place, as
+    /// [`Host::open_workspace`](crate::Host::open_workspace) gives them, each with its saved
+    /// key and layout. `view` gives what each chart plots, from its window's key, its id and
+    /// its state. No window has the keyboard until the event loop says which does. Panels don't
+    /// open yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give
+    /// back (#309).
+    ///
+    /// Windows opened later get keys above every saved one.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::Saved`] if the windows break a rule of [`check_windows`], as reading a
+    /// workspace checks. The windows are left as they were.
+    pub fn restore(
+        &mut self,
+        windows: &[SavedWindow],
+        mut view: impl FnMut(WindowKey, ChartId, &Chart) -> ChartView,
+    ) -> Result<(), WindowError> {
+        check_windows(windows).map_err(WindowError::Saved)?;
+        for key in self.keys() {
+            self.close(key);
+        }
+        for window in windows {
+            let key = WindowKey(window.key);
+            let views = window
+                .layout
+                .iter()
+                .flat_map(ChartLayout::charts)
+                .map(|(id, chart)| (id, view(key, id, chart)))
+                .collect();
+            let restored = ChartWindow::new(window.layout.clone(), views, window.panels.clone());
+            self.open.insert(key, restored);
+            // Below 2^53, so adding one can't overflow.
+            self.next_key = self.next_key.max(window.key.saturating_add(1));
+        }
+        Ok(())
     }
 
     /// Closes the window `key`, with its charts, and says whether it was open. If the pointer
@@ -288,8 +422,9 @@ impl Windows {
     }
 
     /// Moves the chart `chart` from the window `from` to the window `to`, beside a chart
-    /// there, with its view and its link group and symbol. If it was the only chart of `from`,
-    /// that window closes, since a window needs a chart to show anything.
+    /// there, with its view and its link group and symbol. In a window with no chart, it
+    /// becomes the only chart, wherever `beside` puts it. If it was the only chart of `from`,
+    /// that window closes, unless it holds a panel (ADR 0062).
     ///
     /// # Errors
     ///
@@ -316,22 +451,15 @@ impl Windows {
             .get(&from)
             .cloned()
             .ok_or(WindowError::NoSuchWindow(from))?;
-        let last = source.layout.charts().len() == 1;
         // The pointer stays over `from`, so the crosshair it drew on the chart goes.
         let left = source.let_go(chart);
-        let (state, mut view) = if last {
-            take_only(&source, chart)?
-        } else {
-            source.take(chart)?
-        };
-        let id = target
-            .layout
-            .split(beside.next_to, beside.direction, beside.place, state)?;
+        let (state, mut view) = source.take(chart)?;
+        let id = target.put(state, beside)?;
         view.forget_pointer();
         target.views.insert(id, view);
         // Both edits worked on copies, so a refusal leaves the windows as they were.
         self.open.insert(to, target);
-        let closed = if last {
+        let closed = if source.layout.is_none() && source.panels.is_empty() {
             self.remove(from);
             Some(from)
         } else {
@@ -368,7 +496,10 @@ impl Windows {
                 view_moved(window, graph, id, input, size)?
             }
             Input::Key(_) | Input::Touch(_) => {
-                view_moved(window, graph, window.focus, input, size)?
+                let Some(focus) = window.focus else {
+                    return Ok(false);
+                };
+                view_moved(window, graph, focus, input, size)?
             }
         };
         for (chart, time) in moves.moved {
@@ -396,8 +527,12 @@ impl Windows {
             .open
             .get_mut(&key)
             .ok_or(WindowError::NoSuchWindow(key))?;
-        let changed = window.layout.set_symbol(chart, Some(symbol))?;
-        let link = window.layout.chart(chart).and_then(|state| state.link);
+        let layout = window
+            .layout
+            .as_mut()
+            .ok_or(ChartLayoutError::NoSuchChart(chart))?;
+        let changed = layout.set_symbol(chart, Some(symbol))?;
+        let link = layout.chart(chart).and_then(|state| state.link);
         if let Some(LinkGroup(group)) = link {
             let message = SymbolChange {
                 source: publisher(key),
@@ -443,18 +578,22 @@ impl Windows {
         key: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        let Some(window) = self.open.get(&key) else {
+        let Some(layout) = self
+            .open
+            .get(&key)
+            .and_then(|window| window.layout.as_ref())
+        else {
             return Ok(Vec::new());
         };
         let whole = window_area(size);
         let mut commands = Vec::new();
-        for (id, area) in window.layout.areas(whole) {
-            if let Some(view) = window.views.get(&id) {
-                commands.extend(view.draw_in(graph, area)?);
+        for (id, area) in layout.areas(whole) {
+            let view = self.open.get(&key).and_then(|window| window.views.get(&id));
+            if let (Some(view), Some(chart)) = (view, layout.chart(id)) {
+                commands.extend(view.draw_in(graph, chart, area)?);
             }
         }
-        let lines: Vec<[Point; 2]> = window
-            .layout
+        let lines: Vec<[Point; 2]> = layout
             .dividers(whole)
             .into_iter()
             .map(|(_, line)| divider_line(line))
@@ -474,7 +613,7 @@ impl Windows {
         let link = self
             .open
             .get(&key)
-            .and_then(|window| window.layout.chart(chart))
+            .and_then(|window| window.chart(chart))
             .and_then(|state| state.link);
         publish_crosshair(&self.bus, key, link, time);
     }
@@ -489,7 +628,8 @@ impl Windows {
             if publisher(key) == crosshair.source {
                 continue;
             }
-            for id in window.layout.charts_in(group) {
+            let linked = window.layout.as_ref().map(|layout| layout.charts_in(group));
+            for id in linked.into_iter().flatten() {
                 if let Some(view) = window.views.get_mut(&id) {
                     changed |= view.follow(time);
                 }
@@ -507,11 +647,14 @@ impl Windows {
             if publisher(key) == change.source {
                 continue;
             }
-            // `set_symbol` sets it on the chart's whole group, so one chart of it is enough.
-            let Some(&first) = window.layout.charts_in(group).first() else {
+            let Some(layout) = window.layout.as_mut() else {
                 continue;
             };
-            if let Ok(changed) = window.layout.set_symbol(first, Some(&change.symbol)) {
+            // `set_symbol` sets it on the chart's whole group, so one chart of it is enough.
+            let Some(&first) = layout.charts_in(group).first() else {
+                continue;
+            };
+            if let Ok(changed) = layout.set_symbol(first, Some(&change.symbol)) {
                 symbols.extend(symbol_changes(key, changed));
             }
         }
@@ -564,22 +707,6 @@ fn first_chart(layout: &ChartLayout) -> ChartId {
     layout.charts().first().map_or(ChartId(0), |&(id, _)| id)
 }
 
-/// A copy of the chart `chart` of a window whose only chart it is, with its view.
-/// `ChartLayout::remove` refuses to take out a layout's last chart.
-fn take_only(window: &ChartWindow, chart: ChartId) -> Result<(Chart, ChartView), WindowError> {
-    let state = window
-        .layout
-        .chart(chart)
-        .cloned()
-        .ok_or(ChartLayoutError::NoSuchChart(chart))?;
-    let view = window
-        .views
-        .get(&chart)
-        .cloned()
-        .ok_or(ChartLayoutError::NoSuchChart(chart))?;
-    Ok((state, view))
-}
-
 /// The crosshairs an input moved: each chart whose crosshair time it set, which charts linked
 /// to it follow, and whether the window should draw again.
 struct CrosshairMoves {
@@ -623,21 +750,18 @@ fn pointer_input(
         return Ok(moves);
     };
     if matches!(event.action, PointerAction::Pressed(_)) {
-        window.focus = id;
+        window.focus = Some(id);
     }
     moves.changed |= view_input(window, graph, id, &Input::Pointer(*event), area)?;
-    let time = match window.views.get(&id) {
-        Some(view) => view.crosshair_time(graph, area)?,
-        None => None,
-    };
+    let time = window.crosshair_time(graph, id, area)?;
     moves.changed |= follow_in_window(window, id, time);
     moves.moved.push((id, time));
     Ok(moves)
 }
 
-/// Hands a wheel or key event to the chart `chart` in a window of `size`. A zoom or Home moves the view
-/// under a resting pointer, so the crosshair of the chart under it may land on another row, and
-/// the charts linked to it follow.
+/// Hands a wheel or key event to the chart `chart` in a window of `size`. A zoom or Home moves
+/// the view under a resting pointer, so the crosshair of the chart under it may land on another
+/// row, and the charts linked to it follow.
 fn view_moved(
     window: &mut ChartWindow,
     graph: &Graph,
@@ -661,10 +785,10 @@ fn view_moved(
     let Some(hovered) = window.hovered else {
         return Ok(moves);
     };
-    let time = match (window.views.get(&hovered), window.area(hovered, size)) {
-        (Some(view), Some(area)) => view.crosshair_time(graph, area)?,
-        (None, _) | (_, None) => return Ok(moves),
+    let Some(area) = window.area(hovered, size) else {
+        return Ok(moves);
     };
+    let time = window.crosshair_time(graph, hovered, area)?;
     moves.changed |= follow_in_window(window, hovered, time);
     moves.moved.push((hovered, time));
     Ok(moves)
@@ -673,7 +797,8 @@ fn view_moved(
 /// Makes the charts linked to `chart` in `window` follow its crosshair at `time`.
 fn follow_in_window(window: &mut ChartWindow, chart: ChartId, time: Option<Timestamp>) -> bool {
     let mut changed = false;
-    for id in window.layout.linked(chart) {
+    let linked = window.layout.as_ref().map(|layout| layout.linked(chart));
+    for id in linked.into_iter().flatten() {
         if let Some(view) = window.views.get_mut(&id) {
             changed |= view.follow(time);
         }
@@ -688,9 +813,13 @@ fn view_input(
     input: &Input,
     area: Area,
 ) -> Result<bool, DesktopError> {
-    match window.views.get_mut(&chart) {
-        Some(view) => view.input_in(graph, input, area),
-        None => Ok(false),
+    let state = window
+        .layout
+        .as_mut()
+        .and_then(|layout| layout.chart_mut(chart));
+    match (window.views.get_mut(&chart), state) {
+        (Some(view), Some(state)) => view.input_in(graph, state, input, area),
+        (None, _) | (_, None) => Ok(false),
     }
 }
 

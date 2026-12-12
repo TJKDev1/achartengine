@@ -4,6 +4,7 @@
 //! the old ones stay, so every workspace written before still opens (ADR 0010). Members the
 //! version doesn't know are ignored.
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,7 +20,7 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{ReadError, Workspace};
+use crate::{ReadError, SavedWindow, Workspace, check_windows};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -29,24 +30,109 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
         2 => old_chart(&root, connection_2, SavedHistory::default()),
         3 => old_chart(&root, connection_2, saved_history(&root)?),
         4 => version_4(&root),
+        5 => version_5(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
 }
 
+/// Version 5 is version 4 with a list of windows, each with its key, layout and panels, in
+/// place of one layout, a chart's viewport that may be `null`, and the shells' states
+/// (ADR 0066). A missing `panels` or `shells` is empty. The windows may come in any order.
+fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let windows = root.items("windows", saved_window)?;
+    check_windows(&windows).map_err(ReadError::Windows)?;
+    let shells = match root.get("shells") {
+        None => BTreeMap::new(),
+        Some(json) => shells(json, root.path("shells"))?,
+    };
+    Ok(Workspace {
+        graph: graph(root, connection_2, saved_history(root)?)?,
+        windows,
+        shells,
+    })
+}
+
+/// The `shells` member: an object of each shell's state in hex, by the shell's id. The parser
+/// refuses an object that names a member twice, so no state is dropped.
+fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadError> {
+    let object = Object::new(json, path)?;
+    object
+        .members
+        .iter()
+        .map(|(id, _)| {
+            Ok((
+                id.clone(),
+                object.field(id, "a string of hex digits", as_hex)?,
+            ))
+        })
+        .collect()
+}
+
+fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
+    let window = Object::new(json, path)?;
+    let key = window.field("window", "an unsigned integer", as_u64)?;
+    let layout = match window.get("layout") {
+        None => {
+            return Err(ReadError::Field {
+                path: window.path("layout"),
+                expected: "a chart, a split or null",
+            });
+        }
+        Some(Json::Null) => None,
+        Some(json) => {
+            let node = layout_node(json, window.path("layout"), Viewports::RangeOrNull)?;
+            Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
+        }
+    };
+    let panels = match window.get("panels") {
+        None => Vec::new(),
+        Some(_) => window.items("panels", panel)?,
+    };
+    Ok(SavedWindow {
+        key,
+        layout,
+        panels,
+    })
+}
+
+/// A panel's node id.
+fn panel(json: &Json, path: String) -> Result<NodeId, ReadError> {
+    as_usize(json)
+        .map(NodeId::from_index)
+        .ok_or(ReadError::Field {
+            path,
+            expected: "an unsigned integer",
+        })
+}
+
 /// Version 4 is version 3 with a layout of charts in place of one chart's viewport and panes
-/// (ADR 0051).
+/// (ADR 0051). It opens as one window with key 0.
 fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
     let layout = match root.get("layout") {
         None | Some(Json::Null) => None,
         Some(json) => {
-            let node = layout_node(json, root.path("layout"))?;
+            let node = layout_node(json, root.path("layout"), Viewports::Range)?;
             Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
         }
     };
     Ok(Workspace {
         graph: graph(root, connection_2, saved_history(root)?)?,
-        layout,
+        windows: first_window(layout),
+        shells: BTreeMap::new(),
     })
+}
+
+/// A list of one window with key 0 holding `layout`, or none without a layout, as a file from
+/// before version 5 opens.
+fn first_window(layout: Option<ChartLayout>) -> Vec<SavedWindow> {
+    layout
+        .map(|layout| SavedWindow {
+            key: 0,
+            layout: Some(layout),
+            panels: Vec::new(),
+        })
+        .into_iter()
+        .collect()
 }
 
 /// A workspace of version 1, 2 or 3, which has one chart's `viewport` and `panes`. They differ
@@ -69,13 +155,17 @@ fn old_chart(
     };
     let layout = viewport.map(|viewport| {
         ChartLayout::single(Chart {
-            viewport,
+            viewport: Some(viewport),
             panes: panes.unwrap_or_default(),
             link: None,
             symbol: None,
         })
     });
-    Ok(Workspace { graph, layout })
+    Ok(Workspace {
+        graph,
+        windows: first_window(layout),
+        shells: BTreeMap::new(),
+    })
 }
 
 /// The members of a workspace's graph, with `history`.
@@ -267,13 +357,22 @@ fn y_range(json: &Json) -> Option<YRange> {
 /// What a node of the layout must be.
 const LAYOUT_NODE: &str = "a chart or a split";
 
+/// What a chart's `viewport` may be in a format version.
+#[derive(Clone, Copy)]
+enum Viewports {
+    /// A range, as version 4 always has.
+    Range,
+    /// A range, or `null` for a chart that shows every row, as version 5 has.
+    RangeOrNull,
+}
+
 /// A node of the layout: an object with a `chart` member for a chart, or a `split` member for a
 /// split. One with both is an error, since reading either would drop the other when it saves.
-fn layout_node(json: &Json, path: String) -> Result<LayoutNode, ReadError> {
+fn layout_node(json: &Json, path: String, viewports: Viewports) -> Result<LayoutNode, ReadError> {
     let node = Object::new(json, path)?;
     match (node.get("chart"), node.get("split")) {
-        (Some(_), None) => chart(&node),
-        (None, Some(_)) => split(&node),
+        (Some(_), None) => chart(&node, viewports),
+        (None, Some(_)) => split(&node, viewports),
         (None, None) | (Some(_), Some(_)) => Err(ReadError::Field {
             path: node.path,
             expected: LAYOUT_NODE,
@@ -281,15 +380,26 @@ fn layout_node(json: &Json, path: String) -> Result<LayoutNode, ReadError> {
     }
 }
 
-fn chart(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
+fn chart(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadError> {
     let id = ChartId(node.field("chart", "an unsigned integer", as_u64)?);
-    let Some(viewport_json) = node.get("viewport") else {
-        return Err(ReadError::Field {
-            path: node.path("viewport"),
-            expected: "an object",
-        });
+    let viewport = match (node.get("viewport"), viewports) {
+        (Some(Json::Null), Viewports::RangeOrNull) => None,
+        (Some(json), Viewports::Range | Viewports::RangeOrNull) => {
+            Some(viewport(json, node.path("viewport"))?)
+        }
+        (None, Viewports::Range) => {
+            return Err(ReadError::Field {
+                path: node.path("viewport"),
+                expected: "an object",
+            });
+        }
+        (None, Viewports::RangeOrNull) => {
+            return Err(ReadError::Field {
+                path: node.path("viewport"),
+                expected: "an object or null",
+            });
+        }
     };
-    let viewport = viewport(viewport_json, node.path("viewport"))?;
     let panes = PaneLayout::new(node.items("panes", pane)?).map_err(ReadError::Panes)?;
     let link = node.optional("link", "an unsigned integer or null", as_u64)?;
     let symbol = node.optional("symbol", "a string or null", as_string)?;
@@ -302,7 +412,7 @@ fn chart(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
     Ok(LayoutNode::Chart { id, chart })
 }
 
-fn split(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
+fn split(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadError> {
     Ok(LayoutNode::Split(Split {
         id: SplitId(node.field("split", "an unsigned integer", as_u64)?),
         direction: node.field(
@@ -310,11 +420,11 @@ fn split(node: &Object<'_>) -> Result<LayoutNode, ReadError> {
             r#""left-to-right" or "top-to-bottom""#,
             direction,
         )?,
-        children: node.items("children", split_child)?,
+        children: node.items("children", |json, path| split_child(json, path, viewports))?,
     }))
 }
 
-fn split_child(json: &Json, path: String) -> Result<SplitChild, ReadError> {
+fn split_child(json: &Json, path: String, viewports: Viewports) -> Result<SplitChild, ReadError> {
     let child = Object::new(json, path)?;
     let share = child.field("share", "a number", as_f64)?;
     let Some(node) = child.get("node") else {
@@ -325,7 +435,7 @@ fn split_child(json: &Json, path: String) -> Result<SplitChild, ReadError> {
     };
     Ok(SplitChild {
         share,
-        node: layout_node(node, child.path("node"))?,
+        node: layout_node(node, child.path("node"), viewports)?,
     })
 }
 

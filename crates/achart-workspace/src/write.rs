@@ -16,10 +16,12 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{FORMAT_VERSION, Workspace};
+use crate::{FORMAT_VERSION, SavedWindow, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
+    let mut windows: Vec<&SavedWindow> = workspace.windows.iter().collect();
+    windows.sort_by_key(|window| window.key);
     object([
         ("version", number(FORMAT_VERSION)),
         ("seed", number(graph.seed)),
@@ -30,15 +32,22 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
         ),
         ("history", history(&graph.history)),
         (
-            "layout",
-            workspace
-                .layout
-                .as_ref()
-                .map_or(Json::Null, |layout| layout_node(layout.root())),
+            "windows",
+            Json::Array(windows.into_iter().map(window).collect()),
         ),
         (
             "drawings",
             Json::Array(graph.drawings.iter().map(drawing).collect()),
+        ),
+        (
+            "shells",
+            Json::Object(
+                workspace
+                    .shells
+                    .iter()
+                    .map(|(id, state)| (id.clone(), Json::Str(hex(state))))
+                    .collect(),
+            ),
         ),
     ])
 }
@@ -164,6 +173,23 @@ fn port(node: NodeId, port: usize) -> Json {
     object([("node", number(node.index())), ("port", number(port))])
 }
 
+fn window(window: &SavedWindow) -> Json {
+    object([
+        ("window", number(window.key)),
+        (
+            "layout",
+            window
+                .layout
+                .as_ref()
+                .map_or(Json::Null, |layout| layout_node(layout.root())),
+        ),
+        (
+            "panels",
+            Json::Array(window.panels.iter().map(|id| number(id.index())).collect()),
+        ),
+    ])
+}
+
 /// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`.
 fn layout_node(node: &LayoutNode) -> Json {
     match node {
@@ -175,7 +201,10 @@ fn layout_node(node: &LayoutNode) -> Json {
 fn chart(id: ChartId, chart: &Chart) -> Json {
     object([
         ("chart", number(id.0)),
-        ("viewport", viewport(&chart.viewport)),
+        (
+            "viewport",
+            chart.viewport.as_ref().map_or(Json::Null, viewport),
+        ),
         ("panes", panes(&chart.panes)),
         (
             "link",
