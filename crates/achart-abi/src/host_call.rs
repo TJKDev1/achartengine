@@ -58,6 +58,11 @@ pub use service::ServiceRequest;
 pub use socket::{SocketEvent, SocketMessage};
 pub use value::CallValue;
 
+/// The largest host call the host reads, in bytes. A longer one would only fill the host's
+/// memory, and a message a plugin sends through a host call, such as a service's answer, has
+/// to fit in one with the call around it.
+pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
+
 // The tags of `HostRequest`'s variants.
 const LOG: u64 = 0;
 const STORAGE_GET: u64 = 1;

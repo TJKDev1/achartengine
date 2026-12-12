@@ -298,3 +298,15 @@ fn each_list_holds_at_most_64_services() {
         }
     }
 }
+
+#[test]
+fn provided_version_gives_the_version_a_service_is_provided_at() {
+    for (name, version) in [
+        ("symbols.search", Some("1.2.0")),
+        ("symbols.icons", Some("0.3.1")),
+        ("calendar", None),
+        ("symbols", None),
+    ] {
+        assert_eq!(SEARCH.provided_version(name), version, "{name}");
+    }
+}

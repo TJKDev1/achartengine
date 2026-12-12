@@ -1,4 +1,5 @@
-//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages.
+//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages, or a
+//! source's catalog behind `InitCatalog` and Update (ADR 0067).
 
 use core::fmt;
 
@@ -13,8 +14,13 @@ type MakeNode = Box<dyn Fn(&Settings) -> Result<Box<dyn Node>, String>>;
 ///
 /// [`compute_plugin!`](crate::compute_plugin) keeps one for the exports. A plugin's tests can
 /// make their own and send it requests encoded with `achart-abi`.
+///
+/// The node is the one Init builds, or the source's catalog that `InitCatalog` builds, which
+/// has no ports and serves the [`catalog`](crate::catalog) contract in its updates.
 pub struct ComputePlugin {
     make: MakeNode,
+    /// Builds the source's catalog from the settings in `InitCatalog`, if the plugin has one.
+    make_catalog: Option<MakeNode>,
     /// The node, once Init has built it.
     node: Option<Box<dyn Node>>,
     /// The plugin's copy of each input, kept by applying the changes. `None` until the input's
@@ -27,12 +33,20 @@ impl ComputePlugin {
     #[must_use]
     pub fn new<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> Self {
         Self {
-            make: Box::new(move |settings| {
-                let node: Box<dyn Node> = Box::new(make(settings)?);
-                Ok(node)
-            }),
+            make: boxed(make),
+            make_catalog: None,
             node: None,
             inputs: Vec::new(),
+        }
+    }
+
+    /// The same plugin, whose catalog `make` builds from the settings in `InitCatalog`. The
+    /// catalog is a node with no ports, which serves the [`catalog`](crate::catalog) contract.
+    #[must_use]
+    pub fn with_catalog<C: Node + 'static>(self, make: fn(&Settings) -> Result<C, String>) -> Self {
+        Self {
+            make_catalog: Some(boxed(make)),
+            ..self
         }
     }
 
@@ -79,6 +93,10 @@ impl ComputePlugin {
                 let node = self.node.as_ref().ok_or("OutputsFor came before Init")?;
                 Ok(Response::Outputs(node.outputs_for(&inputs)))
             }
+            Request::InitCatalog {
+                abi_version,
+                settings,
+            } => self.init_catalog(abi_version, &settings),
             Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
                 Err("a compute plugin doesn't answer the tool messages".into())
             }
@@ -93,15 +111,9 @@ impl ComputePlugin {
         settings: &[u8],
         orders: Option<Orders>,
     ) -> Result<Response, String> {
-        if abi_version != ABI_VERSION {
-            return Err(format!(
-                "built for ABI version {ABI_VERSION}, but the host speaks {abi_version}"
-            ));
-        }
+        check_abi_version(abi_version)?;
         crate::host::set_granted_orders(orders);
-        let settings = Settings::decode(settings)
-            .map_err(|error| format!("couldn't decode the settings: {error}"))?;
-        let node = (self.make)(&settings)?;
+        let node = (self.make)(&decode_settings(settings)?)?;
         let inputs = node.inputs();
         self.inputs = vec![None; inputs.len()];
         let ports = Response::Ports {
@@ -110,6 +122,27 @@ impl ComputePlugin {
         };
         self.node = Some(node);
         Ok(ports)
+    }
+
+    /// Handles `InitCatalog`: builds the source's catalog and answers that it has no ports.
+    fn init_catalog(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
+        check_abi_version(abi_version)?;
+        // A catalog has no orders grant, whatever an earlier Init in this instance said.
+        crate::host::set_granted_orders(None);
+        let make = self
+            .make_catalog
+            .as_ref()
+            .ok_or("the plugin has no catalog")?;
+        let catalog = make(&decode_settings(settings)?)?;
+        if !catalog.inputs().is_empty() || !catalog.outputs().is_empty() {
+            return Err("a catalog has no ports".into());
+        }
+        self.inputs = Vec::new();
+        self.node = Some(catalog);
+        Ok(Response::Ports {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        })
     }
 
     /// Handles Update: applies the changes to the plugin's copy of each input and answers with
@@ -154,6 +187,28 @@ impl ComputePlugin {
             .map_err(|error| error.message)?;
         Ok(Response::Changes { outputs, rng })
     }
+}
+
+/// `make` with the node it builds boxed.
+fn boxed<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> MakeNode {
+    Box::new(move |settings| {
+        let node: Box<dyn Node> = Box::new(make(settings)?);
+        Ok(node)
+    })
+}
+
+fn check_abi_version(abi_version: u32) -> Result<(), String> {
+    if abi_version == ABI_VERSION {
+        Ok(())
+    } else {
+        Err(format!(
+            "built for ABI version {ABI_VERSION}, but the host speaks {abi_version}"
+        ))
+    }
+}
+
+fn decode_settings(settings: &[u8]) -> Result<Settings, String> {
+    Settings::decode(settings).map_err(|error| format!("couldn't decode the settings: {error}"))
 }
 
 /// What an Update request says about the step, which the node reads from its [`Context`].

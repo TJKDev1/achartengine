@@ -43,6 +43,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "catalog_answer"
+path = "fuzz_targets/catalog_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "manifest"
 path = "fuzz_targets/manifest.rs"
 test = false

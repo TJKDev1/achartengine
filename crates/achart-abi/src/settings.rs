@@ -122,6 +122,12 @@ impl Settings {
     /// [`TooLarge`] if a length doesn't fit in a `u32`.
     pub fn encode(&self) -> Result<Vec<u8>, TooLarge> {
         let mut writer = Writer::new();
+        self.write(&mut writer);
+        writer.finish()
+    }
+
+    /// Writes the settings as one map, inside a larger message such as a catalog's entry.
+    pub(crate) fn write(&self, writer: &mut Writer) {
         writer.map(self.values.len());
         for (name, value) in &self.values {
             writer.str(name);
@@ -132,7 +138,6 @@ impl Settings {
                 Setting::Str(value) => writer.str(value),
             }
         }
-        writer.finish()
     }
 
     /// Decodes settings. The names may come in any order, but each only once.
@@ -142,12 +147,19 @@ impl Settings {
     /// A [`DecodeError`] if `bytes` isn't exactly one map of settings.
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
+        let settings = Self::read(&mut reader)?;
+        reader.end()?;
+        Ok(settings)
+    }
+
+    /// Reads one map of settings from inside a larger message.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let len = reader.map("settings: a map")?;
         let mut values = BTreeMap::new();
         for _ in 0..len {
             let at = reader.at();
             let name = reader.str("a setting's name: a str")?;
-            let value = read_setting(&mut reader)?;
+            let value = read_setting(reader)?;
             if values.insert(String::from(name), value).is_some() {
                 return Err(DecodeError::Malformed {
                     expected: "a setting's name: a str not used before",
@@ -155,7 +167,6 @@ impl Settings {
                 });
             }
         }
-        reader.end()?;
         Ok(Self { values })
     }
 }

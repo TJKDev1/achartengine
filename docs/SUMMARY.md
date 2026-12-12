@@ -73,4 +73,5 @@
   - [0064: A shell arranges each window, and the host keeps the content and the trust marks](adr/0064-shell-role.md)
   - [0065: Series live in the graph, and series plugins keep a copy of their rows](adr/0065-series-plugins.md)
   - [0066: Windows in workspace.json, and one viewport for the view and the save](adr/0066-windows-in-workspace-json.md)
+  - [0067: Sources list and search what they can load](adr/0067-sources-list-what-they-can-load.md)
   - [Template](adr/0000-template.md)

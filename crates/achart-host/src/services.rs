@@ -29,9 +29,7 @@ use crate::{
     copy_in, copy_out,
 };
 
-/// The largest host call the host reads, in bytes. A longer one would only fill the host's
-/// memory.
-pub const MAX_HOST_CALL_BYTES: u32 = 64 * 1024;
+pub use achart_abi::MAX_HOST_CALL_BYTES;
 
 /// How many subscriptions one node may hold. A sink or panel usually needs one or two, and each
 /// one is checked against every message on the bus.

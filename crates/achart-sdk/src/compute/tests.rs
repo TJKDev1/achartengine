@@ -1,7 +1,7 @@
 use achart_abi::manifest::Orders;
 use achart_abi::{
-    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_outputs_for,
-    encode_update,
+    ABI_VERSION, CallResult, Request, Response, Settings, encode_init, encode_init_catalog,
+    encode_outputs_for, encode_update,
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -448,4 +448,168 @@ fn the_node_reads_the_time_to_load_older_rows_from() {
             "{case}"
         );
     }
+}
+
+/// A catalog with no ports, whose updates fail with the `market` it was built for, so a test
+/// can tell it ran and what it was built with.
+#[derive(Debug)]
+struct Catalog {
+    market: String,
+}
+
+impl Node for Catalog {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Err(NodeError {
+            message: format!("listing {}", self.market),
+        })
+    }
+}
+
+/// A node with one input and no outputs, which can't be a catalog either.
+#[derive(Debug)]
+struct Watcher;
+
+impl Node for Watcher {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![schema("x")]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(Vec::new())
+    }
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`with_catalog` takes a function that can refuse the settings"
+)]
+fn make_watcher(_settings: &Settings) -> Result<Watcher, String> {
+    Ok(Watcher)
+}
+
+fn make_catalog(settings: &Settings) -> Result<Catalog, String> {
+    Ok(Catalog {
+        market: settings.str("market")?.into(),
+    })
+}
+
+fn init_catalog(settings: &Settings) -> Vec<u8> {
+    encode_init_catalog(&settings.encode().unwrap()).unwrap()
+}
+
+#[test]
+fn init_catalog_builds_the_catalog_and_updates_reach_it() {
+    let mut plugin = ComputePlugin::new(make).with_catalog(make_catalog);
+    assert_eq!(
+        answer(
+            &mut plugin,
+            &init_catalog(&Settings::new().with("market", "spot"))
+        ),
+        Response::Ports {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        },
+        "no ports"
+    );
+    assert_eq!(
+        update(&mut plugin, &Rng::new(1), &[]),
+        error("listing spot"),
+        "the catalog updates, with no inputs"
+    );
+
+    let mut node = ComputePlugin::new(make).with_catalog(make_catalog);
+    answer(&mut node, &init(&Settings::new()));
+    assert_eq!(
+        update(&mut node, &Rng::new(1), &[]),
+        error("the node has 2 inputs, but the update has changes for 0"),
+        "Init still builds the node"
+    );
+}
+
+#[test]
+fn init_catalog_refuses_a_plugin_without_one_and_a_catalog_with_ports() {
+    let other_version = Request::InitCatalog {
+        abi_version: ABI_VERSION + 1,
+        settings: Settings::new().with("market", "spot").encode().unwrap(),
+    };
+    let cases = [
+        (
+            "no catalog",
+            ComputePlugin::new(make),
+            init_catalog(&Settings::new()),
+            "the plugin has no catalog".into(),
+        ),
+        (
+            "a catalog with ports",
+            ComputePlugin::new(make).with_catalog(make),
+            init_catalog(&Settings::new()),
+            "a catalog has no ports".into(),
+        ),
+        (
+            "a catalog with an input",
+            ComputePlugin::new(make).with_catalog(make_watcher),
+            init_catalog(&Settings::new()),
+            "a catalog has no ports".into(),
+        ),
+        (
+            "the catalog's error",
+            ComputePlugin::new(make).with_catalog(make_catalog),
+            init_catalog(&Settings::new()),
+            "the setting `market` is missing".into(),
+        ),
+        (
+            "settings that don't decode",
+            ComputePlugin::new(make).with_catalog(make_catalog),
+            encode_init_catalog(b"").unwrap(),
+            "couldn't decode the settings: expected settings: a map at byte 0".into(),
+        ),
+        (
+            "another ABI version",
+            ComputePlugin::new(make).with_catalog(make_catalog),
+            other_version.encode().unwrap(),
+            format!(
+                "built for ABI version {ABI_VERSION}, but the host speaks {}",
+                ABI_VERSION + 1
+            ),
+        ),
+    ];
+    for (case, mut plugin, request, message) in cases {
+        assert_eq!(answer(&mut plugin, &request), error(&message), "{case}");
+        assert_eq!(
+            update(&mut plugin, &Rng::new(1), &[]),
+            error("Update came before Init"),
+            "{case}: nothing was built"
+        );
+    }
+}
+
+#[test]
+fn a_catalog_has_no_orders_grant() {
+    let mut plugin = ComputePlugin::new(make).with_catalog(make_catalog);
+    let live = encode_init(&Settings::new().encode().unwrap(), Some(Orders::Live)).unwrap();
+    answer(&mut plugin, &live);
+    assert_eq!(crate::host::orders(), Some(Orders::Live), "after Init");
+    let spot = init_catalog(&Settings::new().with("market", "spot"));
+    answer(&mut plugin, &spot);
+    assert_eq!(crate::host::orders(), None, "after InitCatalog");
 }

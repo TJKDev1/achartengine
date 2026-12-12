@@ -416,7 +416,8 @@ fn an_update_carries_the_results_that_arrived_once() {
             | Request::OutputsFor { .. }
             | Request::Create { .. }
             | Request::Drag { .. }
-            | Request::Draw { .. } => None,
+            | Request::Draw { .. }
+            | Request::InitCatalog { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -625,7 +626,8 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
             | Request::OutputsFor { .. }
             | Request::Create { .. }
             | Request::Drag { .. }
-            | Request::Draw { .. } => None,
+            | Request::Draw { .. }
+            | Request::InitCatalog { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -797,7 +799,8 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
             | Request::OutputsFor { .. }
             | Request::Create { .. }
             | Request::Drag { .. }
-            | Request::Draw { .. } => None,
+            | Request::Draw { .. }
+            | Request::InitCatalog { .. } => None,
         })
         .collect()
 }
@@ -1336,7 +1339,8 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
             | Request::OutputsFor { .. }
             | Request::Create { .. }
             | Request::Drag { .. }
-            | Request::Draw { .. } => None,
+            | Request::Draw { .. }
+            | Request::InitCatalog { .. } => None,
         })
         .collect();
     assert_eq!(

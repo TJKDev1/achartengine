@@ -149,6 +149,131 @@ pub mod services {
     pub use achart_abi::services::StaticServices as Services;
 }
 
+/// What a source can load, which its catalog lists and searches for the app (ADR 0067).
+///
+/// A source with a catalog provides [`catalog::SERVICE`] at [`catalog::VERSION`], gives
+/// [`compute_plugin!`] a `catalog` that builds a node with no ports, and in that node's updates
+/// answers each request to the service with a [`catalog::CatalogAnswer`]. The host refuses an
+/// answer as too large while the bus is full, so the catalog keeps it and sends it again in its
+/// next update:
+///
+/// ```
+/// use achart_sdk::Settings;
+/// use achart_sdk::catalog::{self, CatalogAnswer, CatalogRequest, Entry, EntryKind, Page};
+/// use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// use achart_sdk::host::ErrorKind;
+/// use achart_sdk::host::service::{self, Serving};
+/// use achart_sdk::services::{Provided, Services};
+/// use achart_sdk::settings_schema::{Choice, Field, Group, SettingsSchema};
+///
+/// const SETTINGS: SettingsSchema = SettingsSchema {
+///     groups: &[Group {
+///         label: "Market",
+///         fields: &[Field::choice(
+///             "symbol",
+///             "Symbol",
+///             "BTCUSDT",
+///             &[Choice { value: "BTCUSDT", label: "BTC/USDT" }],
+///         )],
+///     }],
+/// };
+///
+/// const SERVICES: Services = Services {
+///     provides: &[Provided { name: catalog::SERVICE, version: catalog::VERSION }],
+///     needs: &[],
+/// };
+///
+/// /// Lists one symbol, whatever the query.
+/// #[derive(Debug)]
+/// struct Symbols {
+///     serving: Option<Serving>,
+///     /// Answers the host refused, by request id, to send again.
+///     refused: Vec<(u64, Vec<u8>)>,
+/// }
+///
+/// impl Symbols {
+///     fn answer(request: &[u8]) -> CatalogAnswer {
+///         match CatalogRequest::decode(request) {
+///             Ok(_query) => CatalogAnswer::Page(Page {
+///                 entries: vec![Entry {
+///                     id: "BTCUSDT".into(),
+///                     title: "BTC/USDT".into(),
+///                     detail: String::new(),
+///                     kind: EntryKind::Symbol("BTCUSDT".into()),
+///                     settings: Settings::new().with("symbol", "BTCUSDT"),
+///                     timeframes: Vec::new(),
+///                 }],
+///                 next: None,
+///             }),
+///             Err(error) => CatalogAnswer::Problem {
+///                 problem: catalog::Problem::Failed,
+///                 message: error.to_string(),
+///             },
+///         }
+///     }
+/// }
+///
+/// impl Node for Symbols {
+///     fn inputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn outputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn update(
+///         &mut self,
+///         _context: &mut Context<'_>,
+///         _inputs: &[Input<'_>],
+///     ) -> Result<Vec<Vec<Change>>, NodeError> {
+///         let mut answers = std::mem::take(&mut self.refused);
+///         if let Some(serving) = &mut self.serving {
+///             while let Some(Ok(request)) = serving.next_request() {
+///                 let answer = Self::answer(&request.request).encode();
+///                 let bytes = answer.map_err(|error| NodeError { message: error.to_string() })?;
+///                 answers.push((request.id, bytes));
+///             }
+///         }
+///         for (id, bytes) in answers {
+///             // Too large means the bus is full until its next delivery. Any other refusal,
+///             // such as for a request the host already failed, would fail again.
+///             if let Err(error) = service::respond(id, &bytes)
+///                 && error.kind == ErrorKind::TooLarge
+///             {
+///                 self.refused.push((id, bytes));
+///             }
+///         }
+///         Ok(Vec::new())
+///     }
+/// }
+///
+/// fn symbols(_settings: &Settings) -> Result<Symbols, String> {
+///     // Natively there's no host, so the catalog runs without serving.
+///     let serving = service::serve(catalog::SERVICE).ok();
+///     Ok(Symbols { serving, refused: Vec::new() })
+/// }
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Node for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn update(&mut self, _: &mut Context<'_>, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Bars, String> { Ok(Bars) }
+///
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.exchange",
+///     settings = SETTINGS,
+///     services = SERVICES,
+///     catalog = symbols,
+/// );
+/// ```
+pub use achart_abi::catalog;
+
 /// The commands a plugin offers the app, with the keybindings it suggests for them and the
 /// context menus they go in, which it declares in [`compute_plugin!`] so the app can list them
 /// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app
@@ -204,7 +329,35 @@ pub use achart_view as view;
 /// plugin declares its manifest through the macro, not with these types.
 #[doc(hidden)]
 pub mod __private {
+    pub use achart_abi::catalog::{
+        Declaration as CatalogDeclaration, check_declaration as check_catalog,
+    };
     pub use achart_abi::manifest::{Role, StaticManifest};
+}
+
+/// The version of `source.catalog` the services list as provided, or `None` with no services.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __catalog_version {
+    () => {
+        None
+    };
+    ($services:expr) => {
+        $services.provided_version($crate::catalog::SERVICE)
+    };
+}
+
+/// `true` if it is given anything, `false` if nothing: whether an optional argument of
+/// [`compute_plugin!`] was given.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __given {
+    () => {
+        false
+    };
+    ($($given:tt)+) => {
+        true
+    };
 }
 
 /// Exports a compute plugin and writes its manifest. `make` builds the plugin's node from its
@@ -358,6 +511,152 @@ pub mod __private {
 /// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
 /// ```
 ///
+/// `catalog = make_catalog` is optional too, and goes after `commands` and before
+/// `permissions`. A source that lists what it can load gives a function
+/// `fn(&Settings) -> Result<C, String>` that builds its catalog, a [`Node`](achart_core::Node)
+/// with no ports that serves the [`catalog`] contract. The host builds the catalog outside the
+/// graph when the app's picker opens on the source (ADR 0067). A plugin with a catalog lists
+/// [`catalog::SERVICE`] as provided in `services`, in a version [`catalog::VERSION`] can talk
+/// to, and has `settings`:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A catalog, its service and a settings schema.
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = CATALOG,
+///     catalog = bars,
+/// );
+/// ```
+///
+/// The same without the schema doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A catalog and its service, without a settings schema.
+/// achart_sdk::compute_plugin!(bars, id = "example.bars", services = CATALOG, catalog = bars);
+/// ```
+///
+/// Nor does the service without a catalog:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // The service without a catalog.
+/// achart_sdk::compute_plugin!(bars, id = "example.bars", settings = SETTINGS, services = CATALOG);
+/// ```
+///
+/// Nor the service in a version the SDK's catalog module doesn't speak:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // Version 0.2 of the contract, which a 0.1 decoder can't read.
+/// const LATER: Services = Services {
+///     provides: &[Provided { name: SERVICE, version: "0.2.0" }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = LATER,
+///     catalog = bars,
+/// );
+/// ```
+///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
 /// target is wasm32, and checks the manifest, the schema, the services and the commands on
 /// every target. Use it once per plugin.
@@ -369,6 +668,7 @@ macro_rules! compute_plugin {
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
+        $(, catalog = $catalog:path)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -379,6 +679,7 @@ macro_rules! compute_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [$($catalog)?],
             [$($($permission),*)?]
         );
     };
@@ -408,6 +709,37 @@ macro_rules! compute_plugin {
 ///     achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
 /// ]);
 /// ```
+///
+/// A sink isn't a source, so one that provides `source.catalog` doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A sink can't have a catalog.
+/// achart_sdk::sink_plugin!(bars, id = "example.sink", settings = SETTINGS, services = CATALOG);
+/// ```
 #[macro_export]
 macro_rules! sink_plugin {
     (
@@ -426,6 +758,7 @@ macro_rules! sink_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [],
             [$($($permission),*)?]
         );
     };
@@ -554,6 +887,7 @@ macro_rules! __export_plugin {
         [$($settings:expr)?],
         [$($services:expr)?],
         [$($commands:expr)?],
+        [$($catalog:path)?],
         [$($permission:expr),*]
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
@@ -619,17 +953,30 @@ macro_rules! __export_plugin {
             };
         )?
 
-        // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
-        // unused.
+        // Checked on every target, as the manifest is.
+        const _: () = if let Err(message) =
+            $crate::__private::check_catalog($crate::__private::CatalogDeclaration {
+                provided: $crate::__catalog_version!($($services)?),
+                catalog: $crate::__given!($($catalog)?),
+                settings: $crate::__given!($($settings)?),
+                sink: matches!($crate::__private::Role::$role, $crate::__private::Role::Sink),
+            })
+        {
+            panic!("{}", message)
+        };
+
+        // Elsewhere only the plugin's tests would use `make` and the catalog, so this keeps
+        // them from looking unused, and checks their types as the wasm32 build does. The
+        // closure never runs.
         #[cfg(not(target_arch = "wasm32"))]
-        const _: () = {
-            let _ = $make;
+        const _: fn() = || {
+            let _plugin = $crate::ComputePlugin::new($make)$(.with_catalog($catalog))?;
         };
 
         #[cfg(target_arch = "wasm32")]
         const _: () = {
             fn make_plugin() -> $crate::ComputePlugin {
-                $crate::ComputePlugin::new($make)
+                $crate::ComputePlugin::new($make)$(.with_catalog($catalog))?
             }
 
             $crate::__export_buffers!();

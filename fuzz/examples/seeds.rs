@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::Path;
 
+use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings};
 use achart_core::{
@@ -21,10 +22,11 @@ type Seeds = Vec<(&'static str, Vec<u8>)>;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let manifests = manifests();
-    let targets: [(&str, Seeds); 6] = [
+    let targets: [(&str, Seeds); 7] = [
         ("request", requests()?),
         ("response", responses()?),
         ("settings", settings()?),
+        ("catalog_answer", catalog_answers()?),
         ("module_manifest", modules(&manifests)),
         ("manifest", manifests),
         ("plugin_memory", plugin_memory()),
@@ -87,6 +89,10 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("update", update.encode()?),
         ("revise", revise.encode()?),
         ("outputs_for", outputs_for.encode()?),
+        (
+            "init_catalog",
+            achart_abi::encode_init_catalog(&sma_settings().encode()?)?,
+        ),
         (
             "create",
             achart_abi::encode_create(Point::new(12.5, 40.0), &linear_frame()?)?,
@@ -232,6 +238,65 @@ fn settings() -> Result<Seeds, Box<dyn std::error::Error>> {
     Ok(vec![
         ("sma", sma_settings().encode()?),
         ("every_type", every_type.encode()?),
+    ])
+}
+
+fn catalog_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
+    let symbol = Entry {
+        id: "binance:BTCUSDT".into(),
+        title: "BTC/USDT".into(),
+        detail: "Spot".into(),
+        kind: EntryKind::Symbol("BTCUSDT".into()),
+        settings: Settings::new().with("symbol", "BTCUSDT"),
+        timeframes: vec![
+            Timeframe {
+                count: 1,
+                unit: TimeUnit::Minutes,
+                settings: Settings::new().with("interval", "1m"),
+            },
+            Timeframe {
+                count: 1,
+                unit: TimeUnit::Months,
+                settings: Settings::new().with("interval", "1M"),
+            },
+        ],
+    };
+    let file = Entry {
+        id: "prices.csv".into(),
+        title: "prices.csv".into(),
+        detail: String::new(),
+        kind: EntryKind::File,
+        settings: Settings::new().with("path", "prices.csv"),
+        timeframes: Vec::new(),
+    };
+    let metric = Entry {
+        id: "tps".into(),
+        title: "Ticks per second".into(),
+        detail: String::new(),
+        kind: EntryKind::Metric,
+        settings: Settings::new().with("scale", 1.5),
+        timeframes: vec![Timeframe {
+            count: 100,
+            unit: TimeUnit::Ticks,
+            settings: Settings::new(),
+        }],
+    };
+    let page = CatalogAnswer::Page(Page {
+        entries: vec![symbol, file, metric],
+        next: Some(b"cursor".to_vec()),
+    });
+    let last = CatalogAnswer::Page(Page {
+        entries: Vec::new(),
+        next: None,
+    });
+    let problem = CatalogAnswer::Problem {
+        problem: Problem::Unavailable,
+        message: "the exchange didn't answer".into(),
+    };
+    Ok(vec![
+        ("page", page.encode()?),
+        ("last_page", last.encode()?),
+        ("problem", problem.encode()?),
     ])
 }
 
