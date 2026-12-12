@@ -149,6 +149,95 @@ pub mod services {
     pub use achart_abi::services::StaticServices as Services;
 }
 
+/// What a source can load, which its catalog lists and searches for the app (ADR 0067).
+///
+/// A source with a catalog provides [`catalog::SERVICE`] at [`catalog::VERSION`], gives
+/// [`compute_plugin!`] a `catalog` that builds a node with no ports, and in that node's updates
+/// answers each request to the service with a [`catalog::CatalogAnswer`]:
+///
+/// ```
+/// use achart_sdk::Settings;
+/// use achart_sdk::catalog::{self, CatalogAnswer, CatalogRequest, Entry, EntryKind, Page};
+/// use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// use achart_sdk::host::service::{self, Serving};
+/// use achart_sdk::services::{Provided, Services};
+///
+/// const SERVICES: Services = Services {
+///     provides: &[Provided { name: catalog::SERVICE, version: catalog::VERSION }],
+///     needs: &[],
+/// };
+///
+/// /// Lists one symbol, whatever the query.
+/// #[derive(Debug)]
+/// struct Symbols {
+///     serving: Option<Serving>,
+/// }
+///
+/// impl Node for Symbols {
+///     fn inputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn outputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn update(
+///         &mut self,
+///         _context: &mut Context<'_>,
+///         _inputs: &[Input<'_>],
+///     ) -> Result<Vec<Vec<Change>>, NodeError> {
+///         let Some(serving) = &mut self.serving else { return Ok(Vec::new()) };
+///         while let Some(Ok(request)) = serving.next_request() {
+///             let answer = match CatalogRequest::decode(&request.request) {
+///                 Ok(_query) => CatalogAnswer::Page(Page {
+///                     entries: vec![Entry {
+///                         id: "BTCUSDT".into(),
+///                         title: "BTC/USDT".into(),
+///                         detail: String::new(),
+///                         kind: EntryKind::Symbol("BTCUSDT".into()),
+///                         settings: Settings::new().with("symbol", "BTCUSDT"),
+///                         timeframes: Vec::new(),
+///                     }],
+///                     next: None,
+///                 }),
+///                 Err(error) => CatalogAnswer::Problem {
+///                     problem: catalog::Problem::Failed,
+///                     message: error.to_string(),
+///                 },
+///             };
+///             let bytes = answer.encode().map_err(|error| NodeError { message: error.to_string() })?;
+///             // A refused answer, such as when the bus is full, may be sent again later.
+///             let _refused = service::respond(request.id, &bytes);
+///         }
+///         Ok(Vec::new())
+///     }
+/// }
+///
+/// fn symbols(_settings: &Settings) -> Result<Symbols, String> {
+///     // Natively there's no host, so the catalog runs without serving.
+///     Ok(Symbols { serving: service::serve(catalog::SERVICE).ok() })
+/// }
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Node for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn update(&mut self, _: &mut Context<'_>, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Bars, String> { Ok(Bars) }
+///
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.exchange",
+///     services = SERVICES,
+///     catalog = symbols,
+/// );
+/// ```
+pub use achart_abi::catalog;
+
 /// The commands a plugin offers the app, with the keybindings it suggests for them and the
 /// context menus they go in, which it declares in [`compute_plugin!`] so the app can list them
 /// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app
@@ -358,6 +447,14 @@ pub mod __private {
 /// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
 /// ```
 ///
+/// `catalog = make_catalog` is optional too, and goes after `commands` and before
+/// `permissions`. A source that lists what it can load gives a function
+/// `fn(&Settings) -> Result<C, String>` that builds its catalog, a [`Node`](achart_core::Node)
+/// with no ports that serves the [`catalog`] contract, and lists
+/// [`catalog::SERVICE`] as provided in `services`. The host builds the catalog with the
+/// settings the user gives a new node of the plugin, outside the graph, when the app lists the
+/// installed sources (ADR 0067).
+///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
 /// target is wasm32, and checks the manifest, the schema, the services and the commands on
 /// every target. Use it once per plugin.
@@ -369,6 +466,7 @@ macro_rules! compute_plugin {
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
+        $(, catalog = $catalog:path)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -379,6 +477,7 @@ macro_rules! compute_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [$($catalog)?],
             [$($($permission),*)?]
         );
     };
@@ -426,6 +525,7 @@ macro_rules! sink_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [],
             [$($($permission),*)?]
         );
     };
@@ -554,6 +654,7 @@ macro_rules! __export_plugin {
         [$($settings:expr)?],
         [$($services:expr)?],
         [$($commands:expr)?],
+        [$($catalog:path)?],
         [$($permission:expr),*]
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
@@ -624,12 +725,13 @@ macro_rules! __export_plugin {
         #[cfg(not(target_arch = "wasm32"))]
         const _: () = {
             let _ = $make;
+            $(let _ = $catalog;)?
         };
 
         #[cfg(target_arch = "wasm32")]
         const _: () = {
             fn make_plugin() -> $crate::ComputePlugin {
-                $crate::ComputePlugin::new($make)
+                $crate::ComputePlugin::new($make)$(.with_catalog($catalog))?
             }
 
             $crate::__export_buffers!();

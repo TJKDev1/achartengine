@@ -32,6 +32,7 @@ const OUTPUTS_FOR: u64 = 2;
 const CREATE: u64 = 3;
 const DRAG: u64 = 4;
 const DRAW: u64 = 5;
+const INIT_CATALOG: u64 = 6;
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
@@ -108,6 +109,17 @@ pub enum Request {
         /// Whether the drawing is selected.
         look: Look,
     },
+    /// Sets the plugin up as a source's catalog, which lists and searches what the source can
+    /// load, rather than as a node of the graph (ADR 0067). The plugin answers with
+    /// [`Response::Ports`] and no ports, then gets Updates as a node does, in which it serves
+    /// the [`catalog`](crate::catalog) contract. A plugin built before this request answers
+    /// [`Response::Error`], as one without a catalog does.
+    InitCatalog {
+        /// The [`ABI_VERSION`] of the host.
+        abi_version: u32,
+        /// The settings the user gives a new node of the plugin, in the encoding of Init.
+        settings: Vec<u8>,
+    },
 }
 
 impl Request {
@@ -143,6 +155,10 @@ impl Request {
             Self::Create { at, frame } => encode_create(*at, frame),
             Self::Drag { state, drag, frame } => encode_drag(state, drag, frame),
             Self::Draw { state, frame, look } => encode_draw(state, frame, *look),
+            Self::InitCatalog {
+                abi_version,
+                settings,
+            } => encode_init_catalog_with(*abi_version, settings),
         }
     }
 
@@ -154,7 +170,7 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 5")?;
+        let tag = reader.uint("a request's tag: 0 to 6")?;
         let request = match (tag, fields) {
             (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
@@ -186,9 +202,13 @@ impl Request {
                 frame: read_frame(&mut reader)?,
                 look: read_look(&mut reader)?,
             },
+            (INIT_CATALOG, 3) => Self::InitCatalog {
+                abi_version: read_abi_version(&mut reader)?,
+                settings: reader.bin("settings: a bin")?.to_vec(),
+            },
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 5, with its fields",
+                    expected: "a request: tag 0 to 6, with its fields",
                     at: 0,
                 });
             }
@@ -223,6 +243,25 @@ fn encode_init_with(
         Some(orders) => writer.bool(matches!(orders, Orders::Live)),
         None => writer.nil(),
     }
+    writer.finish()
+}
+
+/// Encodes an `InitCatalog` request with the current [`ABI_VERSION`], without copying the
+/// settings into a [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
+pub fn encode_init_catalog(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    encode_init_catalog_with(ABI_VERSION, settings)
+}
+
+fn encode_init_catalog_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(3);
+    writer.uint(INIT_CATALOG);
+    writer.uint(abi_version.into());
+    write_bin(&mut writer, settings);
     writer.finish()
 }
 

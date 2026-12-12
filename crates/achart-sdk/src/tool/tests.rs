@@ -1,4 +1,6 @@
-use achart_abi::{Response, encode_create, encode_drag, encode_draw, encode_outputs_for};
+use achart_abi::{
+    Response, encode_create, encode_drag, encode_draw, encode_init_catalog, encode_outputs_for,
+};
 use achart_core::Timestamp;
 use achart_draw::Point;
 use achart_tools::{Drag, Frame, Look, Part, Tool, ToolError, Trendline, YScale};
@@ -87,6 +89,11 @@ fn a_tool_refuses_the_compute_messages_and_bytes_that_dont_decode() {
         answer(&encode_outputs_for(&[]).unwrap()),
         Response::Error("a tool plugin answers only Create, Drag and Draw".into()),
         "outputs for"
+    );
+    assert_eq!(
+        answer(&encode_init_catalog(&[0x80]).unwrap()),
+        Response::Error("a tool plugin answers only Create, Drag and Draw".into()),
+        "a catalog's init"
     );
     let Response::Error(message) = answer(&[0xc1]) else {
         panic!("an error for bytes that aren't a request");

@@ -30,6 +30,11 @@
 //!
 //! A tool answers [`Response::Error`] when it can't, such as for a state that isn't its own.
 //!
+//! A source plugin with a catalog also answers **`InitCatalog`**, with the settings a new node
+//! of the plugin gets, by setting itself up as its catalog instead of a node: it answers with
+//! no ports and gets Updates as a node does, in which it serves the [`catalog`] contract, the
+//! list of what the source can load (ADR 0067).
+//!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
 //!
@@ -69,6 +74,7 @@
 //! | Create request | `[3, at: point, frame]` |
 //! | Drag request | `[4, state: bin, drag, frame]` |
 //! | Draw request | `[5, state: bin, frame, look]` |
+//! | `InitCatalog` request | `[6, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
@@ -163,6 +169,7 @@
 extern crate alloc;
 
 pub mod bus;
+pub mod catalog;
 pub mod commands;
 mod const_write;
 mod data;
@@ -186,7 +193,7 @@ pub use host_call::{
 pub use manifest::{Manifest, ManifestError};
 pub use message::{
     ABI_VERSION, Request, Response, encode_create, encode_drag, encode_draw, encode_init,
-    encode_outputs_for, encode_update,
+    encode_init_catalog, encode_outputs_for, encode_update,
 };
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings};

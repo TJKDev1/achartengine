@@ -62,6 +62,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Chart` it is given, so `Windows::open` shows the chart's viewport. `ChartWindow::layout` and
   `ChartWindow::focus` return an `Option`, and `WindowError` has a `Saved` variant (#243,
   ADR 0066).
+- **abi:** `Request` has an `InitCatalog` variant, so exhaustive matches on it need a new arm
+  (#273, ADR 0067).
 
 ### Added
 
@@ -150,6 +152,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `PermissionPrompt` shows what a plugin asks for and confirms live orders on a second screen,
   and `PluginManager` lists the installed plugins and removes them. `achart-demo --install`
   shows the prompt (#59, ADR 0059).
+- **Source catalogs:** the `source.catalog` service contract, in `achart_abi::catalog`, lets a
+  source list and search what it can load, a page at a time, with the settings that load each
+  entry. A source gives `compute_plugin!` a `catalog`, which the host builds with the new
+  `InitCatalog` request outside the graph. The host doesn't run catalogs yet (#321) (#273,
+  ADR 0067).
 
 ### Fixed
 

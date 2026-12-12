@@ -163,6 +163,236 @@ impl achart_abi::bus::TopicMessage for achart_abi::bus::SymbolChange
 pub const achart_abi::bus::SymbolChange::TOPIC: &'static str
 pub fn achart_abi::bus::SymbolChange::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::bus::SymbolChange::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub mod achart_abi::catalog
+pub enum achart_abi::catalog::CatalogAnswer
+pub achart_abi::catalog::CatalogAnswer::Page(achart_abi::catalog::Page)
+pub achart_abi::catalog::CatalogAnswer::Problem
+pub achart_abi::catalog::CatalogAnswer::Problem::message: alloc::string::String
+pub achart_abi::catalog::CatalogAnswer::Problem::problem: achart_abi::catalog::Problem
+impl achart_abi::catalog::CatalogAnswer
+pub fn achart_abi::catalog::CatalogAnswer::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::catalog::CatalogAnswer::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
+impl core::clone::Clone for achart_abi::catalog::CatalogAnswer
+pub fn achart_abi::catalog::CatalogAnswer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::catalog::CatalogAnswer
+pub fn achart_abi::catalog::CatalogAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::CatalogAnswer
+pub fn achart_abi::catalog::CatalogAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::CatalogAnswer
+impl core::marker::Forget for achart_abi::catalog::CatalogAnswer
+impl core::marker::Freeze for achart_abi::catalog::CatalogAnswer
+impl core::marker::Move for achart_abi::catalog::CatalogAnswer
+impl core::marker::Send for achart_abi::catalog::CatalogAnswer
+impl core::marker::Sync for achart_abi::catalog::CatalogAnswer
+impl core::marker::Unpin for achart_abi::catalog::CatalogAnswer
+impl core::marker::UnsafeUnpin for achart_abi::catalog::CatalogAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::CatalogAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::CatalogAnswer
+pub enum achart_abi::catalog::CatalogError
+pub achart_abi::catalog::CatalogError::CursorTooLong
+pub achart_abi::catalog::CatalogError::EmptySymbol
+pub achart_abi::catalog::CatalogError::EmptyTitle
+pub achart_abi::catalog::CatalogError::EntryTooLarge
+pub achart_abi::catalog::CatalogError::IdOutOfRange
+pub achart_abi::catalog::CatalogError::LimitOutOfRange
+pub achart_abi::catalog::CatalogError::MessageTooLong
+pub achart_abi::catalog::CatalogError::QueryTooLong
+pub achart_abi::catalog::CatalogError::RepeatedId
+pub achart_abi::catalog::CatalogError::RepeatedTimeframe
+pub achart_abi::catalog::CatalogError::TooManyEntries
+pub achart_abi::catalog::CatalogError::TooManyTimeframes
+pub achart_abi::catalog::CatalogError::ZeroCount
+impl core::clone::Clone for achart_abi::catalog::CatalogError
+pub fn achart_abi::catalog::CatalogError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::CatalogError
+impl core::cmp::PartialEq for achart_abi::catalog::CatalogError
+pub fn achart_abi::catalog::CatalogError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::catalog::CatalogError
+impl core::fmt::Debug for achart_abi::catalog::CatalogError
+pub fn achart_abi::catalog::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::catalog::CatalogError
+pub fn achart_abi::catalog::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::catalog::CatalogError
+impl core::marker::StructuralPartialEq for achart_abi::catalog::CatalogError
+impl core::marker::Forget for achart_abi::catalog::CatalogError
+impl core::marker::Freeze for achart_abi::catalog::CatalogError
+impl core::marker::Move for achart_abi::catalog::CatalogError
+impl core::marker::Send for achart_abi::catalog::CatalogError
+impl core::marker::Sync for achart_abi::catalog::CatalogError
+impl core::marker::Unpin for achart_abi::catalog::CatalogError
+impl core::marker::UnsafeUnpin for achart_abi::catalog::CatalogError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::CatalogError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::CatalogError
+pub enum achart_abi::catalog::EntryKind
+pub achart_abi::catalog::EntryKind::File
+pub achart_abi::catalog::EntryKind::Metric
+pub achart_abi::catalog::EntryKind::Symbol(alloc::string::String)
+impl core::clone::Clone for achart_abi::catalog::EntryKind
+pub fn achart_abi::catalog::EntryKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::EntryKind
+impl core::cmp::PartialEq for achart_abi::catalog::EntryKind
+pub fn achart_abi::catalog::EntryKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::EntryKind
+pub fn achart_abi::catalog::EntryKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::EntryKind
+impl core::marker::Forget for achart_abi::catalog::EntryKind
+impl core::marker::Freeze for achart_abi::catalog::EntryKind
+impl core::marker::Move for achart_abi::catalog::EntryKind
+impl core::marker::Send for achart_abi::catalog::EntryKind
+impl core::marker::Sync for achart_abi::catalog::EntryKind
+impl core::marker::Unpin for achart_abi::catalog::EntryKind
+impl core::marker::UnsafeUnpin for achart_abi::catalog::EntryKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::EntryKind
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::EntryKind
+pub enum achart_abi::catalog::Problem
+pub achart_abi::catalog::Problem::Denied
+pub achart_abi::catalog::Problem::Failed
+pub achart_abi::catalog::Problem::Unavailable
+impl core::clone::Clone for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::Problem
+impl core::cmp::PartialEq for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::catalog::Problem
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Problem
+impl core::marker::Forget for achart_abi::catalog::Problem
+impl core::marker::Freeze for achart_abi::catalog::Problem
+impl core::marker::Move for achart_abi::catalog::Problem
+impl core::marker::Send for achart_abi::catalog::Problem
+impl core::marker::Sync for achart_abi::catalog::Problem
+impl core::marker::Unpin for achart_abi::catalog::Problem
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Problem
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Problem
+pub enum achart_abi::catalog::TimeUnit
+pub achart_abi::catalog::TimeUnit::Days
+pub achart_abi::catalog::TimeUnit::Hours
+pub achart_abi::catalog::TimeUnit::Minutes
+pub achart_abi::catalog::TimeUnit::Months
+pub achart_abi::catalog::TimeUnit::Seconds
+pub achart_abi::catalog::TimeUnit::Ticks
+pub achart_abi::catalog::TimeUnit::Weeks
+impl core::clone::Clone for achart_abi::catalog::TimeUnit
+pub fn achart_abi::catalog::TimeUnit::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::TimeUnit
+impl core::cmp::Ord for achart_abi::catalog::TimeUnit
+pub fn achart_abi::catalog::TimeUnit::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_abi::catalog::TimeUnit
+pub fn achart_abi::catalog::TimeUnit::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_abi::catalog::TimeUnit
+pub fn achart_abi::catalog::TimeUnit::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_abi::catalog::TimeUnit
+pub fn achart_abi::catalog::TimeUnit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::catalog::TimeUnit
+impl core::marker::StructuralPartialEq for achart_abi::catalog::TimeUnit
+impl core::marker::Forget for achart_abi::catalog::TimeUnit
+impl core::marker::Freeze for achart_abi::catalog::TimeUnit
+impl core::marker::Move for achart_abi::catalog::TimeUnit
+impl core::marker::Send for achart_abi::catalog::TimeUnit
+impl core::marker::Sync for achart_abi::catalog::TimeUnit
+impl core::marker::Unpin for achart_abi::catalog::TimeUnit
+impl core::marker::UnsafeUnpin for achart_abi::catalog::TimeUnit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::TimeUnit
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::TimeUnit
+pub struct achart_abi::catalog::CatalogRequest
+pub achart_abi::catalog::CatalogRequest::after: core::option::Option<alloc::vec::Vec<u8>>
+pub achart_abi::catalog::CatalogRequest::limit: u32
+pub achart_abi::catalog::CatalogRequest::query: alloc::string::String
+impl achart_abi::catalog::CatalogRequest
+pub fn achart_abi::catalog::CatalogRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::catalog::CatalogRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
+impl core::clone::Clone for achart_abi::catalog::CatalogRequest
+pub fn achart_abi::catalog::CatalogRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::CatalogRequest
+impl core::cmp::PartialEq for achart_abi::catalog::CatalogRequest
+pub fn achart_abi::catalog::CatalogRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::CatalogRequest
+pub fn achart_abi::catalog::CatalogRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::CatalogRequest
+impl core::marker::Forget for achart_abi::catalog::CatalogRequest
+impl core::marker::Freeze for achart_abi::catalog::CatalogRequest
+impl core::marker::Move for achart_abi::catalog::CatalogRequest
+impl core::marker::Send for achart_abi::catalog::CatalogRequest
+impl core::marker::Sync for achart_abi::catalog::CatalogRequest
+impl core::marker::Unpin for achart_abi::catalog::CatalogRequest
+impl core::marker::UnsafeUnpin for achart_abi::catalog::CatalogRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::CatalogRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::CatalogRequest
+pub struct achart_abi::catalog::Entry
+pub achart_abi::catalog::Entry::detail: alloc::string::String
+pub achart_abi::catalog::Entry::id: alloc::string::String
+pub achart_abi::catalog::Entry::kind: achart_abi::catalog::EntryKind
+pub achart_abi::catalog::Entry::settings: achart_abi::Settings
+pub achart_abi::catalog::Entry::timeframes: alloc::vec::Vec<achart_abi::catalog::Timeframe>
+pub achart_abi::catalog::Entry::title: alloc::string::String
+impl achart_abi::catalog::Entry
+pub fn achart_abi::catalog::Entry::node_settings(&self, &achart_abi::Settings, core::option::Option<&achart_abi::catalog::Timeframe>) -> achart_abi::Settings
+impl core::clone::Clone for achart_abi::catalog::Entry
+pub fn achart_abi::catalog::Entry::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::catalog::Entry
+pub fn achart_abi::catalog::Entry::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Entry
+pub fn achart_abi::catalog::Entry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Entry
+impl core::marker::Forget for achart_abi::catalog::Entry
+impl core::marker::Freeze for achart_abi::catalog::Entry
+impl core::marker::Move for achart_abi::catalog::Entry
+impl core::marker::Send for achart_abi::catalog::Entry
+impl core::marker::Sync for achart_abi::catalog::Entry
+impl core::marker::Unpin for achart_abi::catalog::Entry
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Entry
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Entry
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Entry
+pub struct achart_abi::catalog::Page
+pub achart_abi::catalog::Page::entries: alloc::vec::Vec<achart_abi::catalog::Entry>
+pub achart_abi::catalog::Page::next: core::option::Option<alloc::vec::Vec<u8>>
+impl core::clone::Clone for achart_abi::catalog::Page
+pub fn achart_abi::catalog::Page::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::catalog::Page
+pub fn achart_abi::catalog::Page::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Page
+pub fn achart_abi::catalog::Page::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Page
+impl core::marker::Forget for achart_abi::catalog::Page
+impl core::marker::Freeze for achart_abi::catalog::Page
+impl core::marker::Move for achart_abi::catalog::Page
+impl core::marker::Send for achart_abi::catalog::Page
+impl core::marker::Sync for achart_abi::catalog::Page
+impl core::marker::Unpin for achart_abi::catalog::Page
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Page
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Page
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Page
+pub struct achart_abi::catalog::Timeframe
+pub achart_abi::catalog::Timeframe::count: u32
+pub achart_abi::catalog::Timeframe::settings: achart_abi::Settings
+pub achart_abi::catalog::Timeframe::unit: achart_abi::catalog::TimeUnit
+impl core::clone::Clone for achart_abi::catalog::Timeframe
+pub fn achart_abi::catalog::Timeframe::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::catalog::Timeframe
+pub fn achart_abi::catalog::Timeframe::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Timeframe
+pub fn achart_abi::catalog::Timeframe::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Timeframe
+impl core::marker::Forget for achart_abi::catalog::Timeframe
+impl core::marker::Freeze for achart_abi::catalog::Timeframe
+impl core::marker::Move for achart_abi::catalog::Timeframe
+impl core::marker::Send for achart_abi::catalog::Timeframe
+impl core::marker::Sync for achart_abi::catalog::Timeframe
+impl core::marker::Unpin for achart_abi::catalog::Timeframe
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Timeframe
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Timeframe
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Timeframe
+pub const achart_abi::catalog::MAX_CURSOR_BYTES: usize
+pub const achart_abi::catalog::MAX_ENTRY_BYTES: usize
+pub const achart_abi::catalog::MAX_ID_BYTES: usize
+pub const achart_abi::catalog::MAX_MESSAGE_BYTES: usize
+pub const achart_abi::catalog::MAX_PAGE_ENTRIES: u32
+pub const achart_abi::catalog::MAX_QUERY_BYTES: usize
+pub const achart_abi::catalog::MAX_TIMEFRAMES: usize
+pub const achart_abi::catalog::SERVICE: &str
+pub const achart_abi::catalog::VERSION: &str
 pub mod achart_abi::commands
 pub enum achart_abi::commands::ChordKey
 pub achart_abi::commands::ChordKey::Character(alloc::string::String)
@@ -1555,6 +1785,9 @@ pub achart_abi::Request::Init
 pub achart_abi::Request::Init::abi_version: u32
 pub achart_abi::Request::Init::orders: core::option::Option<achart_abi::manifest::Orders>
 pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::InitCatalog
+pub achart_abi::Request::InitCatalog::abi_version: u32
+pub achart_abi::Request::InitCatalog::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::OutputsFor
 pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
@@ -2119,5 +2352,6 @@ pub fn achart_abi::encode_create(achart_draw::Point, &achart_tools::Frame) -> co
 pub fn achart_abi::encode_drag(&[u8], &achart_tools::Drag, &achart_tools::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_draw(&[u8], &achart_tools::Frame, achart_tools::Look) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_init_catalog(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(&mut achart_core::graph::Context<'_>, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

@@ -1,4 +1,7 @@
-use super::{ABI_VERSION, Request, Response, encode_init, encode_outputs_for, encode_update};
+use super::{
+    ABI_VERSION, Request, Response, encode_init, encode_init_catalog, encode_outputs_for,
+    encode_update,
+};
 use crate::manifest::Orders;
 use crate::{CallResult, DecodeError, ErrorKind, HostError};
 use achart_core::{
@@ -22,7 +25,7 @@ fn closes(values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn requests() -> [Request; 7] {
+fn requests() -> [Request; 9] {
     [
         Request::Init {
             abi_version: ABI_VERSION,
@@ -71,6 +74,14 @@ fn requests() -> [Request; 7] {
             inputs: vec![closes(&[]).schema(), tagged_schema()],
         },
         Request::OutputsFor { inputs: Vec::new() },
+        Request::InitCatalog {
+            abi_version: ABI_VERSION,
+            settings: vec![0x81, 0xa1, b'x', 1],
+        },
+        Request::InitCatalog {
+            abi_version: 0,
+            settings: Vec::new(),
+        },
     ]
 }
 
@@ -169,6 +180,12 @@ fn the_borrowing_encoders_match_the_requests() {
         inputs: inputs.to_vec(),
     };
     assert_eq!(encode_outputs_for(&inputs), outputs_for.encode());
+
+    let init_catalog = Request::InitCatalog {
+        abi_version: ABI_VERSION,
+        settings: settings.to_vec(),
+    };
+    assert_eq!(encode_init_catalog(&settings), init_catalog.encode());
 }
 
 #[test]
@@ -189,6 +206,15 @@ fn the_init_layout_is_fixed() {
             "{orders:?}"
         );
     }
+}
+
+#[test]
+fn the_init_catalog_layout_is_fixed() {
+    let init_catalog = Request::InitCatalog {
+        abi_version: 7,
+        settings: vec![0xab],
+    };
+    assert_eq!(init_catalog.encode().unwrap(), [0x93, 6, 7, 0xc4, 1, 0xab]);
 }
 
 #[test]
@@ -325,15 +351,17 @@ fn the_layout_is_fixed() {
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 to 5, with its fields";
+    let expected_request = "a request: tag 0 to 6, with its fields";
     let expected_response = "a response: tag 0 to 6, with its fields";
     for bytes in [
-        &[0x92, 6, 0x90][..],   // tag 6
-        &[0x92, 3, 0x90],       // a create of 2 fields
-        &[0x93, 2, 0x90, 0x90], // outputs for of 3 fields
-        &[0x95, 1, 0, 0, 0, 0], // an update of 5 fields, as before ABI version 4
-        &[0x92, 0, 0],          // an init of 2 fields
-        &[0x93, 0, 9, 0xc4, 0], // an init of 3 fields, as before ABI version 9
+        &[0x92, 7, 0x90][..],         // tag 7
+        &[0x92, 6, 0],                // a catalog init of 2 fields
+        &[0x94, 6, 0, 0xc4, 0, 0xc0], // a catalog init of 4 fields, as Init has
+        &[0x92, 3, 0x90],             // a create of 2 fields
+        &[0x93, 2, 0x90, 0x90],       // outputs for of 3 fields
+        &[0x95, 1, 0, 0, 0, 0],       // an update of 5 fields, as before ABI version 4
+        &[0x92, 0, 0],                // an init of 2 fields
+        &[0x93, 0, 9, 0xc4, 0],       // an init of 3 fields, as before ABI version 9
         // An update of 6 fields, as before ABI version 10
         &[0x96, 1, 0, 0xc2, 0x94, 1, 2, 3, 4, 0x90, 0x90],
     ] {

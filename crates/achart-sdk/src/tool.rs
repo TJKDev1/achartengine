@@ -39,7 +39,10 @@ fn answer(tool: &dyn Tool, request: Request) -> Result<Response, String> {
             .draw(&state, &frame, look)
             .map(Response::Drawn)
             .map_err(|error| error.to_string()),
-        Request::Init { .. } | Request::Update { .. } | Request::OutputsFor { .. } => {
+        Request::Init { .. }
+        | Request::Update { .. }
+        | Request::OutputsFor { .. }
+        | Request::InitCatalog { .. } => {
             Err("a tool plugin answers only Create, Drag and Draw".into())
         }
     }
