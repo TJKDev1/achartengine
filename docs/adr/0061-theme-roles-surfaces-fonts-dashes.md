@@ -85,8 +85,8 @@ still draw a blue of its own inside its panel. To keep the marks meaning what th
 - a plugin's draw command that names a host-only token is refused as an unknown token;
 - no value outside the two may refer to them, in any layer or plugin default, so they can't leak
   into a colour a plugin draws; such a value is dropped with a warning;
-- only trusted layers may set them: the base, the built-in layers, themes the app marks as its own
-  bundled ones, and the user's changes. The workspace and pane layers come from files a user may
+- only trusted layers may set them: the base, the built-in layers, themes and overlays the app marks
+  as its own bundled ones, and the user's changes. The workspace and pane layers come from files a user may
   have been sent, so they don't count, and neither does a theme from a gallery. Their values for
   the two are dropped with a warning;
 - after resolving, the host checks the pair: `color.live` and `color.paper` must each lie at least
