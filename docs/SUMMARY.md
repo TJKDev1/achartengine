@@ -69,4 +69,6 @@
   - [0060: A theme is a stack of layers, and tokens can derive from knobs](adr/0060-theme-layers-and-knobs.md)
   - [0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens](adr/0061-theme-roles-surfaces-fonts-dashes.md)
   - [0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data](adr/0062-layered-settings-presets-and-sharing.md)
+  - [0063: A panel is a graph node that also draws and takes input, and `achart-ui` gives panels their widgets](adr/0063-panel-role-and-achart-ui.md)
+  - [0064: A shell arranges each window, and the host keeps the content and the trust marks](adr/0064-shell-role.md)
   - [Template](adr/0000-template.md)

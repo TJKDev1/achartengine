@@ -1,0 +1,263 @@
+# 0063: A panel is a graph node that also draws and takes input, and `achart-ui` gives panels their widgets
+
+- Status: accepted
+- Date: 2026-12-12
+- Issue: #268
+- Amends: [ADR 0059](0059-plugin-installs-and-grants.md) (the trust screens measure their text)
+
+## Context
+
+DESIGN §6.1 lists a `panel` role, "a UI surface (canvas, optionally `achart-ui`)", and D5 makes a
+canvas of draw commands the base layer with a widget library drawn on top. T7 (#18) proves both
+layers with a watchlist built from widgets and a panel that draws its canvas directly. The ABI's
+`Role` has `Compute`, `Sink` and `Tool` (`crates/achart-abi/src/manifest.rs`), and nothing in the
+engine says what a panel receives, how it draws or how input reaches it. The app's watchlist,
+order ticket and settings pages wait on this (achart-app milestone A1).
+
+What a panel does decides most of the design. A watchlist shows prices from sources and publishes
+the symbol the user clicks on `symbol.1` ([ADR 0052](0052-commands-and-shared-topics.md)). An
+order ticket sends orders, which pass from strategy to broker as datasets on a wire with the
+`orders` tag and the live broker's gate ([ADR 0027](0027-orders-as-datasets.md),
+[ADR 0031](0031-order-ports-and-arming.md)). A replay panel moves the clock. So a panel reads data,
+may write data the graph journals, and answers the user between steps, at the speed of typing.
+
+Several earlier records constrain it:
+
+- [ADR 0009](0009-text-input.md): the plugin keeps and draws its text, the host runs the input
+  method and sends focus, preedit, commit and edit-key events, and the plugin measures its text
+  through a host call. That call doesn't exist yet.
+- [ADR 0033](0033-input-events-and-hit-testing.md): input events are `achart_draw::input`, in the
+  pixels of draw commands.
+- [ADR 0039](0039-theme-tokens.md), [ADR 0060](0060-theme-layers-and-knobs.md) and
+  [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md): draw commands name theme tokens and the
+  host resolves them, a plugin may declare tokens of its own, and a draw list sits on a step of the
+  ladder of surfaces. Colours never reach the plugin, but a panel that lays out controls needs
+  gaps, radii, text sizes and durations before it emits commands (#200).
+- [ADR 0048](0048-tool-plugins.md): a role's messages that no plugin of another role gets leave
+  `ABI_VERSION` alone.
+- DESIGN §7: a node that something outside the graph reaches is journaled, so a replay feeds back
+  what it returned.
+- #132: the widget library emits a semantic tree beside the draw list for screen readers.
+
+The settings a panel takes come from the layered settings of ADR 0062 (#267), decided alongside
+this record. This record needs only two things from it: a node's resolved settings in the map of
+[ADR 0008](0008-settings-replace-the-node.md), which Init already carries, and a description of
+the form to draw for them.
+
+## Options
+
+What a panel is at run time:
+
+1. **A graph node that also answers panel messages.** It speaks the compute messages, so it can
+   have input ports that a watchlist's prices arrive on and output ports such as a ticket's
+   orders, with tags, grants, licences and the order gate as any node has them. Between steps the
+   host sends the same plugin instance draw and input messages. Opening a panel adds a node, and
+   closing it removes one.
+2. **A plugin instance beside the graph,** as a tool is. It would need `read-graph` for every
+   price it shows, a second path for host-call results, and a way to send orders that bypasses
+   the wire the order gate sits on.
+3. **A node that only draws, with input applied in the next step.** Input would wait for the
+   step: 250 ms in the app today, too slow for a text field or a hover.
+
+How a panel draws:
+
+1. **It returns a draw list when the host asks**, for a size and a surface step, and the host
+   translates it to the panel's area, clips it there and draws it on that surface. The host asks
+   again after a step that updated the panel, an input it said changed it, a resize or a theme
+   change.
+2. **It draws into a buffer the host composites.** A texture per panel costs memory and gives up
+   theme tokens, since the colours would be baked in.
+
+Where the input goes:
+
+1. **The host routes each event to one target**: the pointer to the panel under it, or the one
+   that captured it with a press, and keys to the panel with keyboard focus. The panel does its
+   own hit-testing, as `achart-ui` does for its widgets, and says whether it handled the event.
+2. **Every event goes to every panel.** Each panel would see what the user types in another.
+
+How a panel gets the theme's lengths and durations (#200):
+
+1. **A theme message** with the resolved value of every length and duration token, by the names
+   theme files use, sent before the first draw and again when a value changes. The plugin's own
+   tokens of those types are among them, by short name.
+2. **A host call per token.** A call for each gap of each layout, and the plugin would ask for
+   values while drawing that the host knows before it asks.
+3. **In Init.** A theme change would replace the node and run its data again, which #200 rules
+   out.
+
+Where the widget library lives and what it depends on:
+
+1. **A new crate, `achart-ui`, on `achart-draw` alone,** `no_std` and `alloc`. It builds widgets
+   into draw commands, and turns input events into the panel's messages. A native host can draw
+   its own screens with it as well. Text measuring is a trait in `achart-draw`, beside the `Text`
+   command it measures, which the SDK answers with the host call and the frontend with its shaper.
+2. **A module of `achart-sdk`.** Native hosts couldn't use it without linking the plugin SDK, and
+   a panel that draws its canvas directly would build it anyway.
+3. **`achart-ui` on `achart-view` too,** to hit-test controls with `hit_test` and its `Control`
+   target. Widgets hit-test rectangles in a tree they laid out themselves, which needs no search
+   over shapes, and the view would pull `achart-core` into every panel.
+
+How widgets keep their state:
+
+1. **Declarative: the panel builds the tree from its state each time,** and `achart-ui` keeps what
+   only the widgets care about (focus, hover, scroll, the caret) by each widget's key. Input comes
+   back as the panel's own messages, which it applies to its state. DESIGN §4.3 already says
+   "declarative widget tree".
+2. **Retained widgets the panel edits.** The panel and the widgets would each hold a copy of
+   what a row shows, and keeping them equal is the panel author's job.
+
+## Decision
+
+Option 1 in each case.
+
+### The role
+
+`Role::Panel` joins the manifest's roles. A panel is a graph node: its description names the
+plugin and the panel role, and its settings are the node's settings, resolved from ADR 0062's
+layers and checked against its schema before Init as any node's are. It answers Init, Update and
+OutputsFor as a compute plugin does, with whatever ports it declares, none included, as a service
+without ports already does ([ADR 0046](0046-service-contracts.md)). A panel is always journaled,
+because the user reaches it between steps; a replay feeds back the changes it returned and never
+sends it panel messages.
+
+Opening a panel adds its node and closing it removes the node. These are host edits like any
+other, so the journal records them and an undo reopens a panel the user closed, with its settings
+and wires. Hiding a panel, such as a popover the shell shows only when asked
+([ADR 0064](0064-shell-role.md)), keeps its node and state. Data the user edits in a panel, such
+as a watchlist's symbols, goes in the plugin's store, which saves with the workspace
+([ADR 0055](0055-desktop-workspaces-and-node-links.md)), and settings hold only what the settings
+form edits.
+
+### The messages
+
+Between steps the host sends a panel three requests, which only panels get, so `ABI_VERSION` stays
+9 under ADR 0048's rule. Their tags follow the tool's and are settled with the encoder, as ADR 0060
+did for its section.
+
+| Request | Fields | Answer |
+|---------|--------|--------|
+| Theme | the resolved length tokens, each a name and pixels, and the duration tokens, each a name and milliseconds | done |
+| View | the panel's size in pixels, its surface step, and whether it has keyboard focus | the draw list, a title, and the text area or nil |
+| Input | one event | whether the panel handled it, redraw, wake, and the pointer's cursor |
+
+**Theme** carries every engine length and duration token and the plugin's own tokens of those
+types, after the stack for the panel resolves, so a panel's overrides reach it. The host sends it
+before the first View and again whenever one of those values changes, then asks for a View: the
+panel lays out again from the data it has. The SDK keeps the values in a table for the panel and
+`achart-ui`. A name the SDK doesn't know, from a newer engine, is skipped, and a token it expects
+and doesn't get, from an older host, takes the base value the SDK was built with, so neither side
+refuses the other.
+
+**View** answers with draw commands in the panel's own pixels, (0, 0) at its top left, on the
+surface step it was given ([ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md)), plus a short
+title the shell shows on the panel's tab or header, and the text area: the focused text field's
+rectangle and its caret's, or nil when no field has focus. The host fills the panel's surface,
+draws the list translated to the panel's area and clipped to it, and places the input method's
+candidate window by the text area (ADR 0009). A View may make only the log and measure host calls,
+so it has no side effects and the host may ask for one as often as it draws.
+
+**Input** carries one event, in the panel's pixels:
+
+- a pointer, wheel, key or touch event (ADR 0033);
+- a text event of ADR 0009: focus gained or lost, the preedit with its cursor range, or committed
+  text;
+- an accessibility action on a node of the semantic tree, such as activating a button, once #132
+  defines them.
+
+The answer says whether the panel handled the event, whether it needs a View, whether to wake its
+node, and which cursor to show: the arrow, a hand, a text beam, or a resize arrow left-right or
+up-down. During an Input a panel may make any host call its grants allow, as during an Update,
+such as publishing the symbol the user clicked; results arrive in its next Update as they always
+do. A wake is `Graph::wake`, a host edit the journal records, so an order ticket whose Buy button
+was pressed returns the order in the next step's Update, where the gate sees it.
+
+**Text measuring** is a new host call: a string, a size, a font token and a weight, answered at
+once with the advance, the ascent and descent, and the x of each grapheme boundary, for carets and
+hit-testing in text. It is a new answer form beside done, pending and error, with the value in it.
+The host refuses it with a denied error during an Update or an OutputsFor, so a node's outputs
+never depend on the fonts of the machine it runs on (DESIGN §7). It answers during a View or an
+Input, and during the shell's messages.
+
+A panel's errors and failures work as a `PluginNode`'s: each message gets the same fuel, the
+plugin's own error fails that message, and a trap or running out of fuel fails the node. The host
+then draws a notice in the panel's area with the plugin's id and two buttons, restart, which is
+`Graph::restart` of its node, and close.
+
+### Focus and routing
+
+Each window has one keyboard target: a chart, a panel or the shell. A press focuses what it lands
+on, as charts already are (ADR 0058), and the shell can move focus (ADR 0064). A press in a panel
+captures the pointer, so the panel gets the moves and the release outside its area, and a panel
+the pointer leaves gets `PointerAction::Left`. A key goes first to whatever chord the host
+reserves, such as the panic key (achart-app VISION §3), then to the focused panel, and a key the
+panel doesn't handle goes to the `Keymap` ([ADR 0056](0056-keymap-and-preferences.md)). So a text
+field takes the letters a command is bound to, and Ctrl+S still saves from a list. Tab moves focus
+within the panel; moving it between panels is the shell's.
+
+### `achart-ui`
+
+`achart-ui` is a `no_std` crate on `achart-draw` alone. A panel builds a tree of widgets from its
+state, `achart-ui` lays it out with the theme's lengths and the measure trait, and returns the
+draw list, the text area and the semantic tree. For an input event it returns the panel's messages
+that the widgets produced. It keeps focus, hover, scroll and carets itself, by the key the panel
+gives each widget, so a list row keeps its hover when rows above it change.
+
+The first widgets are those #18 and the app's A1 screens need: text, a button, a text field (ADR
+0009's events, selection, and the clipboard through its permission), a checkbox, a segmented
+control, a list that lays out only its visible rows, a table with sortable and resizable columns,
+a menu drawn on `Paint::Surface(1)` inside the panel's area, a scroll area, and rows, columns and
+stacks to lay them out. They draw with ADR 0061's roles: the selected-row and selected-option
+tokens, `color.hover`, `color.focus` with `width.focus` for the focus ring, and the surface
+ladder for menus, so a theme restyles every panel built with them alike. Focus moves in tree
+order with Tab and Shift+Tab.
+
+`achart_draw::text::Measure` measures a run of text. The SDK implements it with the host call, and
+`achart-frontend-wgpu` with its shaper, so `achart-ui` works the same in a plugin and in a native
+host. `achart-desktop` may depend on `achart-ui`, and draws its trust screens and settings forms
+with it. The trust screens then measure their text, in place of ADR 0059's estimate of 0.6 font
+sizes a character; their rules about what they show don't change.
+
+A panel draws no settings form. The host draws it from ADR 0062's form description with these
+widgets, so every plugin's settings look and behave alike.
+
+Each widget emits a node of the semantic tree: a role such as button, list, row, text field,
+table or cell, a name, a value, its states (focused, selected, disabled) and its rectangle. The
+tree crosses as a trailing field of View's answer, which #132 encodes; a host reads it when it is
+there, so panels built before it still load.
+
+### Layering
+
+`achart-ui` may depend on `achart-draw`. `achart-desktop` may add `achart-ui`. The SDK needs no
+`achart-ui`, since the measure trait it implements is `achart-draw`'s, and a panel that uses
+widgets depends on `achart-ui` and `achart-sdk`. The panel messages' types live in a `panel`
+module of `achart-abi`, which already depends on `achart-draw` for commands and events.
+
+## Consequences
+
+- A panel is a node, so everything nodes have works for it unchanged: ports and tags, grants,
+  the licence record, the order gate, the store, journaling, undo and workspaces. Opening and
+  closing a panel take their place in the undo history between the graph edits around them.
+- The host reads a panel's input outside the step and journals only the node's outputs. A panel
+  whose input changes its outputs is replayed from the journal, never re-run, so a replay can't
+  show what its draw list looked like; nothing in the engine compares draw lists of panels.
+- `achart-ui` is linked into each panel, so a panel built with an older version keeps its
+  behaviour and takes the current theme's look. A fix to a widget reaches a panel when it is built
+  again.
+- Draw lists need a translation and a clip in the frontend, which DESIGN §4.2 lists as planned
+  commands.
+- A shell places panels and gives each its area and surface step (ADR 0064). An app without a
+  shell, and the tests, place them through the same model in `achart-desktop`.
+- Implementation issues:
+  - #300: the panel role in `achart-abi` and `achart-host`: `Role::Panel`, the Theme, View and
+    Input messages, and the text-measure call.
+  - #301: `panel_plugin!` in the SDK, `answer_panel` for native tests, and the harness that runs a
+    panel on wasmtime.
+  - #302: `achart_draw::text::Measure`, a draw list translated and clipped to an area in the
+    frontend, and the frontend's measurer.
+  - #303: the `achart-ui` crate with the widgets above, focus and the input method's events.
+  - #304: panels in `achart-desktop` windows: routing, focus, capture, the cursor, the text area,
+    theme lengths, and the notice for a failed panel.
+  - #305: the trust screens and settings forms drawn with `achart-ui`, with measured text.
+  - #200 sends the theme lengths and durations through the Theme message.
+  - #132 encodes the semantic tree and the accessibility actions.
+  - #18, T7, builds the watchlist with `achart-ui` and a raw-canvas panel on these.

@@ -83,6 +83,10 @@ and undo can all rebuild nodes
 and y-axes. The layout is app state the journal doesn't record
 ([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0018](adr/0018-panes-are-app-state.md)).
 
+**Panel**: the plugin role for a UI surface such as a watchlist: a graph node that also draws an
+area the shell gives it and handles the input routed to it, between steps
+([§6.1](DESIGN.md#61-roles), [ADR 0063](adr/0063-panel-role-and-achart-ui.md)).
+
 **Port**: a typed input or output of a graph node, described by a dataset schema. An input lists
 only the columns it reads, the key type it needs and any tags it requires (see **Tags**)
 ([§6.2](DESIGN.md#62-graph)).
@@ -138,7 +142,9 @@ never installs a plugin, runs code or touches the trust screens
 ([§4.7](DESIGN.md#47-desktop-host-achart-desktop), [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md)).
 
 **Shell**: the plugin role that arranges panels and charts into a whole UI, such as a scalper
-layout ([§6.1](DESIGN.md#61-roles)).
+layout. One shell runs for the whole app, outside the graph and with no permissions, and the host
+keeps the windows' charts, panels and trust screens ([§6.1](DESIGN.md#61-roles),
+[ADR 0064](adr/0064-shell-role.md)).
 
 **Sink**: the plugin role for side effects out of the app, such as an alert to Discord or a CSV
 export. It speaks the compute messages, and the host refuses a sink that declares outputs
