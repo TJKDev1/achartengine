@@ -147,12 +147,12 @@ version 11 with the others (#314).
 | Theme | 9 | as a panel's (ADR 0063) | done | 10 |
 | Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
-| Catalog | 13 | the installed panel plugins with their names, and every command with its title and chord | done | 10 |
+| Installed | 13 | the installed panel plugins with their names, and every command with its title and chord | done | 10 |
 | View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
 
-**Catalog** is sent after Start and again when a plugin is installed or removed, or the keymap
+**Installed** is sent after Start and again when a plugin is installed or removed, or the keymap
 changes, so a shell can offer "add panel" and a command palette.
 
 **View** lists the window's charts in the layout's order, each with its id, symbol, timeframe,
@@ -256,7 +256,7 @@ what it changes, is #299's to decide (ADR 0062's share format).
 ### Swapping shells
 
 Changing the shell setting saves the running shell's state into the session's map, stops it, and
-starts the new one with its own state from the map, or nil, then sends it Theme and Catalog. The
+starts the new one with its own state from the map, or nil, then sends it Theme and Installed. The
 windows, charts and panels stay as they are, so the new shell places the same content its own way,
 and switching back restores the old arrangement.
 
@@ -267,7 +267,7 @@ without the bar, and the app places panels itself through the desktop's placemen
 ### A failed shell, and the plain window
 
 A shell fails when it traps, runs out of fuel or past a View's deadline, answers Start, Theme,
-Catalog or View with an error, or gives an answer that doesn't decode. Its error answer to Input
+Installed or View with an error, or gives an answer that doesn't decode. Its error answer to Input
 or Command fails only that message, as a tool's does. Each message gets the same fuel, as every
 plugin call does. Calls a shell made before it trapped in an Input have already taken effect and
 stay; those that were host edits are in the undo history, so the user takes them back with undo. A
