@@ -68,4 +68,5 @@
   - [0059: Installing plugins and keeping the user's grants](adr/0059-plugin-installs-and-grants.md)
   - [0060: A theme is a stack of layers, and tokens can derive from knobs](adr/0060-theme-layers-and-knobs.md)
   - [0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens](adr/0061-theme-roles-surfaces-fonts-dashes.md)
+  - [0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data](adr/0062-layered-settings-presets-and-sharing.md)
   - [Template](adr/0000-template.md)

@@ -1,6 +1,6 @@
 # 0051: Several charts in a window, linked by group
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a chart's symbol, timeframe and window are graph state)
 - Date: 2026-12-10
 - Issue: #60
 - Amends: [ADR 0035](0035-workspace-json.md)

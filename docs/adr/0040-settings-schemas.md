@@ -1,6 +1,6 @@
 # 0040: A plugin's settings schema is a custom section of its module
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (settings versions and steps, presets, form information, colours that name tokens, and a new section layout)
 - Date: 2026-12-09
 - Issue: #96
 
