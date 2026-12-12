@@ -56,6 +56,10 @@ impl Graph {
     pub fn end_group(&mut self) {
         self.history.group_depth = self.history.group_depth.saturating_sub(1);
         if self.history.group_depth == 0 {
+            // Closing a group with edits can push the oldest step past the limit.
+            if !self.history.group.is_empty() {
+                self.revised();
+            }
             self.history.close_group();
         }
         self.edits.push(HostEdit::EndGroup);
@@ -143,9 +147,6 @@ impl Graph {
         };
         let inverse = self.apply_step(&step, built, direction)?;
         self.history.push_inverse(direction, inverse);
-        // The step's edits counted, but moving the step to the other stack changes the save
-        // on its own.
-        self.revised();
         Ok(true)
     }
 

@@ -1,9 +1,8 @@
 //! Tests of the revision that tells a host whether a save would change (#278).
 
-use super::Graph;
-use super::NodeId;
 use super::replay_tests::{RandomWalk, describe, factory};
 use super::undo_tests::chain;
+use super::{Connection, Graph, NodeId, wiring};
 use crate::column::Timestamp;
 use crate::drawing::Drawing;
 use alloc::borrow::ToOwned;
@@ -73,7 +72,7 @@ fn a_redo_and_drawing_edits_change_the_revision() {
 }
 
 #[test]
-fn steps_wakes_and_nothing_to_undo_leave_the_revision() {
+fn steps_wakes_empty_groups_and_nothing_to_redo_leave_the_revision() {
     let (mut graph, [walk, ..]) = chain();
     graph.set_undo_limit(1000);
     let revision = graph.revision();
@@ -89,4 +88,34 @@ fn steps_wakes_and_nothing_to_undo_leave_the_revision() {
     assert_eq!(graph.redo(&mut nodes), Ok(false), "nothing to redo");
     assert_eq!(graph.revision(), revision);
     assert_eq!(graph.save(), saved, "and the save is the same");
+}
+
+#[test]
+fn a_group_that_pushes_out_the_oldest_step_changes_the_revision() {
+    let (mut graph, [walk, _, _, spare]) = chain();
+    // The chain's four adds and two connects fill the history.
+    graph.set_undo_limit(6);
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    let revision = graph.revision();
+    let saved = graph.save();
+    graph.end_group();
+    assert_ne!(graph.save(), saved, "the oldest step went");
+    assert_ne!(graph.revision(), revision);
+}
+
+#[test]
+fn an_undo_that_diverges_and_clears_the_history_changes_the_revision() {
+    let (mut graph, [_, jitter, last, spare]) = chain();
+    graph.remove(jitter);
+    // Wired behind the history's back, so undoing the remove can't connect `last` again.
+    wiring::connect(
+        &mut graph.ports,
+        Connection::forward(spare.output(0), last.input(0)),
+    )
+    .unwrap();
+    let revision = graph.revision();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    assert!(graph.undo(&mut nodes).is_err(), "diverged");
+    assert_ne!(graph.revision(), revision);
 }

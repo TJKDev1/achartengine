@@ -587,14 +587,16 @@ impl Graph {
         Some(connection.from)
     }
 
-    /// A number that changes with every edit to what [`save`](Self::save) returns: nodes,
-    /// connections, descriptions, drawings and the undo history, by an edit, an undo or a redo,
-    /// a load, or a lower [undo limit](Self::set_undo_limit). Steps, wakes and requests for
-    /// older rows leave it alone.
+    /// A number that changes whenever an edit, an undo or redo, an ended group or an
+    /// [undo limit](Self::set_undo_limit) changes what [`save`](Self::save) returns. Steps,
+    /// wakes and [`load_older`](Self::load_older) leave it alone.
     ///
     /// A host that saves only what changed keeps the revision it saved at and compares, instead
-    /// of comparing whole saves. Equal revisions mean an equal save; different ones mean it may
-    /// differ, since an undo and its redo put back what was there and still count.
+    /// of comparing whole saves. Two revisions of one graph that are equal mean an equal save;
+    /// different ones mean it may differ, since an undo and its redo put back what was there
+    /// and still count. Compare revisions of one graph only: a graph that [`load`](Self::load)
+    /// or a replay builds counts from 0 again, so a host takes the revision of the graph it
+    /// opened as its saved one.
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
