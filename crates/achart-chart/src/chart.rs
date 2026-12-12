@@ -59,10 +59,10 @@ pub struct Plot {
 /// chart's viewport is `None`, as a new chart's is, and the viewport's range once the user
 /// moves it (ADR 0066). Dragging with the primary button or one finger pans, the wheel zooms
 /// around the pointer, two fingers zoom around their midpoint, and Home shows every row again,
-/// each by setting the chart's viewport. A crosshair
-/// follows the pointer, snapped to the nearest row of the first plot, and the legend shows each
-/// plot's value there, or its last value while the pointer is outside the chart. It plots every
-/// line in one pane and doesn't read the chart's panes yet (#292).
+/// each by setting the chart's viewport. A crosshair follows the pointer, snapped to the
+/// nearest row of the first plot, and the legend shows each plot's value there, or its last
+/// value while the pointer is outside the chart. It plots every line in one pane and doesn't
+/// read the chart's panes yet (#292).
 ///
 /// The view is app state the journal doesn't record (DESIGN §4.1): it reads the graph and
 /// never changes it.
@@ -73,7 +73,6 @@ pub struct ChartView {
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
     dragged_to: Option<Point>,
-    /// The fingers on the chart.
     fingers: Fingers,
     /// The time of the crosshair of a chart this one is linked to, which it shows while the
     /// pointer isn't over it.
@@ -264,7 +263,8 @@ impl ChartView {
 
     /// Moves `viewport` so the time under the first point is under the second. A move that
     /// lands on the same time leaves it as it was, so a click on a chart that shows every row
-    /// doesn't stop it following new rows.
+    /// doesn't stop it following new rows. A point that isn't finite moves nothing, since the
+    /// scale would read it as the range's start and jump there.
     fn pan(
         &self,
         graph: &Graph,
@@ -272,6 +272,9 @@ impl ChartView {
         [from, to]: [Point; 2],
         area: Area,
     ) -> Result<(), ChartError> {
+        if !(from.x.is_finite() && to.x.is_finite()) {
+            return Ok(());
+        }
         let Some(mut moved) = self.current_viewport(graph, *viewport)? else {
             return Ok(());
         };
@@ -309,8 +312,9 @@ impl ChartView {
     /// far their midpoint moved, so the times under the fingers stay under them.
     ///
     /// The chart zooms its time axis alone, so the factor is the ratio of the horizontal
-    /// distances between the fingers. That keeps the time under each finger under it, which
-    /// the straight distance wouldn't on a slanted pinch.
+    /// distances between the fingers; the straight distance would let the times drift on a
+    /// slanted pinch. A zoom that leaves the range as it was doesn't set the viewport, so a
+    /// finger sliding up or down doesn't stop the chart following new rows.
     fn pinch(
         &self,
         graph: &Graph,
@@ -325,7 +329,9 @@ impl ChartView {
             && let Some(current) = self.current_viewport(graph, *viewport)?
         {
             let factor = f64::from(spread_from) / f64::from(spread_to);
-            if let Some(zoomed) = zoomed(current, factor, middle_from, area)? {
+            if let Some(zoomed) = zoomed(current, factor, middle_from, area)?
+                && zoomed != current
+            {
                 *viewport = Some(zoomed);
             }
         }
@@ -575,7 +581,7 @@ fn zoomed(
         return Ok(None);
     };
     let anchor = x.time_at(f64::from(point.x));
-    // A scroll so large that the factor isn't finite leaves the range as it was.
+    // A factor that isn't finite, as a huge scroll gives, leaves the range as it was.
     Ok(viewport.zoom(factor, anchor).ok().map(|()| viewport))
 }
 

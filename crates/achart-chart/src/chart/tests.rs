@@ -3,7 +3,7 @@ use achart_core::{
     NodeDescription, NodeError, Schema, Timestamp,
 };
 use achart_draw::input::{
-    Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase, WheelDelta,
+    Button, Input, Key, KeyState, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta,
 };
 use achart_draw::{Command, Point, Rect};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
@@ -792,6 +792,61 @@ fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
         assert!(
             shown.is_some_and(|shown| shown.abs_diff(width) <= 1),
             "{name}: {shown:?} ns shown"
+        );
+    }
+}
+
+#[test]
+fn a_pinch_that_moves_nothing_keeps_a_chart_following_new_rows() {
+    let (graph, rows) = graph(10, true).unwrap();
+    let at = |phase, finger, x, y| {
+        Input::Touch(TouchEvent {
+            phase,
+            finger,
+            point: Point::new(x, y),
+        })
+    };
+    let cases = [
+        ("a finger sliding down", 164.0, 80.0),
+        ("a finger at NaN", f32::NAN, f32::NAN),
+        ("a finger at infinity", f32::INFINITY, 50.0),
+    ];
+    for (name, x, y) in cases {
+        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        chart
+            .input(&graph, &at(TouchPhase::Started, 1, 84.0, 50.0), SIZE)
+            .unwrap();
+        chart
+            .input(&graph, &at(TouchPhase::Started, 2, 164.0, 50.0), SIZE)
+            .unwrap();
+        let moved = at(TouchPhase::Moved, 2, x, y);
+        assert!(
+            !chart.input(&graph, &moved, SIZE).unwrap(),
+            "{name} changed the chart"
+        );
+        assert_eq!(chart.viewport(), None, "{name} set a viewport");
+    }
+}
+
+#[test]
+fn a_finger_off_the_screen_pans_nothing() {
+    let (graph, rows) = graph(10, true).unwrap();
+    for x in [f32::NAN, f32::INFINITY] {
+        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        chart
+            .input(&graph, &touch(TouchPhase::Started, 1, 124.0), SIZE)
+            .unwrap();
+        assert!(
+            !chart
+                .input(&graph, &touch(TouchPhase::Moved, 1, x), SIZE)
+                .unwrap(),
+            "a move to {x} panned"
+        );
+        assert!(
+            !chart
+                .input(&graph, &touch(TouchPhase::Moved, 1, 144.0), SIZE)
+                .unwrap(),
+            "the move back from {x} panned"
         );
     }
 }
