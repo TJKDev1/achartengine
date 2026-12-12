@@ -2,7 +2,7 @@
 
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    Change, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing, DrawingId,
-    Graph, Input, Node, NodeDescription, NodeError, NodeId, SavedEdit, SavedGraph, SavedHistory,
-    SavedNode, Schema, Timestamp,
+    Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing,
+    DrawingId, Graph, Input, Node, NodeDescription, NodeError, NodeId, SavedEdit, SavedGraph,
+    SavedHistory, SavedNode, Schema, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
@@ -22,6 +22,7 @@ use achart_view::{
 
 use crate::{
     FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedWindow, SyntaxError, WindowsError, Workspace,
+    fits_format,
 };
 
 /// A source of one `close` per step, drawn from its random numbers.
@@ -416,6 +417,8 @@ fn version_3_still_opens() {
             ],
             connections: vec![wire(0, 2)],
             drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
+            windows: BTreeSet::new(),
+            charts: BTreeMap::new(),
             history: fixture_history(),
         },
         windows: Vec::new(),
@@ -660,6 +663,8 @@ fn version_1_still_opens() {
                 tool: String::from("trendline"),
                 state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
             }],
+            windows: BTreeSet::new(),
+            charts: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: vec![SavedWindow {
@@ -998,6 +1003,8 @@ fn writes_the_current_format() {
                 ),
             ],
             drawings: Vec::new(),
+            windows: BTreeSet::new(),
+            charts: BTreeMap::new(),
             history: written_history(),
         },
         windows: vec![SavedWindow {
@@ -1035,6 +1042,8 @@ fn settings_keep_their_types_and_bits() {
             }],
             connections: Vec::new(),
             drawings: Vec::new(),
+            windows: BTreeSet::new(),
+            charts: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: Vec::new(),
@@ -1072,6 +1081,8 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 }],
                 connections: Vec::new(),
                 drawings: Vec::new(),
+                windows: BTreeSet::new(),
+                charts: BTreeMap::new(),
                 history: SavedHistory::default(),
             },
             windows: Vec::new(),
@@ -2206,5 +2217,47 @@ fn chart_with_fixed_y() -> Chart {
         .unwrap(),
         link: None,
         symbol: None,
+    }
+}
+
+/// BTC hourly in window 4.
+fn btc() -> ChartState {
+    ChartState {
+        symbol: "BTC".to_owned(),
+        timeframe: "1h".to_owned(),
+        window: WindowId(4),
+    }
+}
+
+#[test]
+fn the_format_holds_no_graph_windows_or_charts() {
+    let chart_edits = [
+        SavedEdit::AddWindow { id: WindowId(4) },
+        SavedEdit::RemoveWindow { id: WindowId(4) },
+        SavedEdit::AddChart {
+            id: ChartId(2),
+            chart: btc(),
+        },
+        SavedEdit::SetChart {
+            id: ChartId(2),
+            chart: btc(),
+        },
+        SavedEdit::RemoveChart { id: ChartId(2) },
+    ];
+    let (_, plain) = saved_chart();
+    assert!(fits_format(&plain.graph), "a graph of nodes and drawings");
+    let mut windowed = plain.graph.clone();
+    windowed.windows.insert(WindowId(4));
+    assert!(!fits_format(&windowed), "a window");
+    let mut charted = plain.graph.clone();
+    charted.charts.insert(ChartId(2), btc());
+    assert!(!fits_format(&charted), "a chart");
+    for edit in chart_edits {
+        let mut undone = plain.graph.clone();
+        undone.history.undo.push(vec![edit.clone()]);
+        assert!(!fits_format(&undone), "{edit:?} to undo");
+        let mut redone = plain.graph.clone();
+        redone.history.redo.push(vec![edit.clone()]);
+        assert!(!fits_format(&redone), "{edit:?} to redo");
     }
 }

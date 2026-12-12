@@ -196,7 +196,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{NodeId, SavedGraph};
+use achart_core::{NodeId, SavedEdit, SavedGraph};
 use achart_view::{ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
@@ -298,6 +298,41 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
     Ok(())
 }
 
+/// Whether format version [`FORMAT_VERSION`] holds `graph`: it has no windows or charts, and
+/// its undo history names none. Version 6, the bump of #296, holds them.
+#[must_use]
+pub fn fits_format(graph: &SavedGraph) -> bool {
+    graph.windows.is_empty()
+        && graph.charts.is_empty()
+        && graph
+            .history
+            .undo
+            .iter()
+            .chain(&graph.history.redo)
+            .flatten()
+            .all(|edit| !names_a_chart_or_window(edit))
+}
+
+/// Whether `edit` is an edit of a chart or a window.
+fn names_a_chart_or_window(edit: &SavedEdit) -> bool {
+    match edit {
+        SavedEdit::AddWindow { .. }
+        | SavedEdit::RemoveWindow { .. }
+        | SavedEdit::AddChart { .. }
+        | SavedEdit::SetChart { .. }
+        | SavedEdit::RemoveChart { .. } => true,
+        SavedEdit::Remove { .. }
+        | SavedEdit::Restore { .. }
+        | SavedEdit::Replace { .. }
+        | SavedEdit::Restart { .. }
+        | SavedEdit::Connect(_)
+        | SavedEdit::Disconnect { .. }
+        | SavedEdit::AddDrawing { .. }
+        | SavedEdit::SetDrawing { .. }
+        | SavedEdit::RemoveDrawing { .. } => false,
+    }
+}
+
 /// Why [`Workspace::from_json`] couldn't read a workspace.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReadError {
@@ -349,8 +384,9 @@ impl Workspace {
     /// Writes the workspace as `workspace.json` text, in format version [`FORMAT_VERSION`],
     /// with the windows in the order of their keys.
     ///
-    /// It doesn't check the windows: text from windows that break a rule of [`check_windows`]
-    /// won't read back.
+    /// It doesn't check the windows or the graph: text from windows that break a rule of
+    /// [`check_windows`], or from a graph [`fits_format`] refuses, won't read back. The graph's
+    /// windows and charts are left out.
     #[must_use]
     pub fn to_json(&self) -> String {
         json::write(&write::workspace(self))

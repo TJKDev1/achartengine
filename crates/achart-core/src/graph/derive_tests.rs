@@ -670,6 +670,8 @@ fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
             })
             .collect(),
         drawings: Vec::new(),
+        windows: alloc::collections::BTreeSet::new(),
+        charts: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     }
 }

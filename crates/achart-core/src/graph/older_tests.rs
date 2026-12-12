@@ -259,6 +259,8 @@ fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
         ],
         connections: vec![Connection::forward(NodeId(0).output(0), NodeId(2).input(0))],
         drawings: Vec::new(),
+        windows: alloc::collections::BTreeSet::new(),
+        charts: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let mut graph = Graph::load(&saved, &mut factory(Asked::default()))

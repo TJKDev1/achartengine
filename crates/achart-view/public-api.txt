@@ -1,4 +1,5 @@
 pub mod achart_view
+pub use achart_view::ChartId
 pub use achart_view::DrawingId
 pub enum achart_view::AxisSide
 pub achart_view::AxisSide::Hidden
@@ -23,13 +24,13 @@ impl core::marker::UnsafeUnpin for achart_view::AxisSide
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisSide
 impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisSide
 pub enum achart_view::ChartLayoutError
-pub achart_view::ChartLayoutError::DuplicateChart(achart_view::ChartId)
+pub achart_view::ChartLayoutError::DuplicateChart(achart_core::chart::ChartId)
 pub achart_view::ChartLayoutError::DuplicateSplit(achart_view::SplitId)
 pub achart_view::ChartLayoutError::InvalidShare
 pub achart_view::ChartLayoutError::InvalidSize
 pub achart_view::ChartLayoutError::LastChart
 pub achart_view::ChartLayoutError::LonelySplit(achart_view::SplitId)
-pub achart_view::ChartLayoutError::NoSuchChart(achart_view::ChartId)
+pub achart_view::ChartLayoutError::NoSuchChart(achart_core::chart::ChartId)
 pub achart_view::ChartLayoutError::NoSuchDivider(achart_view::Divider)
 pub achart_view::ChartLayoutError::OutOfIds
 pub achart_view::ChartLayoutError::TooDeep
@@ -198,7 +199,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_view::LayoutError
 pub enum achart_view::LayoutNode
 pub achart_view::LayoutNode::Chart
 pub achart_view::LayoutNode::Chart::chart: achart_view::Chart
-pub achart_view::LayoutNode::Chart::id: achart_view::ChartId
+pub achart_view::LayoutNode::Chart::id: achart_core::chart::ChartId
 pub achart_view::LayoutNode::Split(achart_view::Split)
 impl core::clone::Clone for achart_view::LayoutNode
 pub fn achart_view::LayoutNode::clone(&self) -> Self
@@ -568,50 +569,25 @@ impl core::marker::Unpin for achart_view::Chart
 impl core::marker::UnsafeUnpin for achart_view::Chart
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Chart
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Chart
-pub struct achart_view::ChartId(pub u64)
-impl core::clone::Clone for achart_view::ChartId
-pub fn achart_view::ChartId::clone(&self) -> Self
-impl core::cmp::Eq for achart_view::ChartId
-impl core::cmp::Ord for achart_view::ChartId
-pub fn achart_view::ChartId::cmp(&self, &Self) -> core::cmp::Ordering
-impl core::cmp::PartialEq for achart_view::ChartId
-pub fn achart_view::ChartId::eq(&self, &Self) -> bool
-impl core::cmp::PartialOrd for achart_view::ChartId
-pub fn achart_view::ChartId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
-impl core::fmt::Debug for achart_view::ChartId
-pub fn achart_view::ChartId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::hash::Hash for achart_view::ChartId
-pub fn achart_view::ChartId::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for achart_view::ChartId
-impl core::marker::StructuralPartialEq for achart_view::ChartId
-impl core::marker::Forget for achart_view::ChartId
-impl core::marker::Freeze for achart_view::ChartId
-impl core::marker::Move for achart_view::ChartId
-impl core::marker::Send for achart_view::ChartId
-impl core::marker::Sync for achart_view::ChartId
-impl core::marker::Unpin for achart_view::ChartId
-impl core::marker::UnsafeUnpin for achart_view::ChartId
-impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartId
-impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartId
 pub struct achart_view::ChartLayout
 impl achart_view::ChartLayout
 pub const achart_view::ChartLayout::MAX_DEPTH: usize
-pub fn achart_view::ChartLayout::areas(&self, achart_view::Area) -> alloc::vec::Vec<(achart_view::ChartId, achart_view::Area)>
-pub fn achart_view::ChartLayout::chart(&self, achart_view::ChartId) -> core::option::Option<&achart_view::Chart>
-pub fn achart_view::ChartLayout::chart_at(&self, f64, f64, achart_view::Area) -> core::option::Option<achart_view::ChartId>
-pub fn achart_view::ChartLayout::chart_mut(&mut self, achart_view::ChartId) -> core::option::Option<&mut achart_view::Chart>
-pub fn achart_view::ChartLayout::charts(&self) -> alloc::vec::Vec<(achart_view::ChartId, &achart_view::Chart)>
-pub fn achart_view::ChartLayout::charts_in(&self, achart_view::LinkGroup) -> alloc::vec::Vec<achart_view::ChartId>
+pub fn achart_view::ChartLayout::areas(&self, achart_view::Area) -> alloc::vec::Vec<(achart_core::chart::ChartId, achart_view::Area)>
+pub fn achart_view::ChartLayout::chart(&self, achart_core::chart::ChartId) -> core::option::Option<&achart_view::Chart>
+pub fn achart_view::ChartLayout::chart_at(&self, f64, f64, achart_view::Area) -> core::option::Option<achart_core::chart::ChartId>
+pub fn achart_view::ChartLayout::chart_mut(&mut self, achart_core::chart::ChartId) -> core::option::Option<&mut achart_view::Chart>
+pub fn achart_view::ChartLayout::charts(&self) -> alloc::vec::Vec<(achart_core::chart::ChartId, &achart_view::Chart)>
+pub fn achart_view::ChartLayout::charts_in(&self, achart_view::LinkGroup) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_view::ChartLayout::divider_at(&self, f64, f64, achart_view::Area, f64) -> core::option::Option<achart_view::Divider>
 pub fn achart_view::ChartLayout::dividers(&self, achart_view::Area) -> alloc::vec::Vec<(achart_view::Divider, achart_view::Area)>
-pub fn achart_view::ChartLayout::linked(&self, achart_view::ChartId) -> alloc::vec::Vec<achart_view::ChartId>
+pub fn achart_view::ChartLayout::linked(&self, achart_core::chart::ChartId) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_view::ChartLayout::move_divider(&mut self, achart_view::Divider, f64, achart_view::Area, f64) -> core::result::Result<bool, achart_view::ChartLayoutError>
 pub fn achart_view::ChartLayout::new(achart_view::LayoutNode) -> core::result::Result<Self, achart_view::ChartLayoutError>
-pub fn achart_view::ChartLayout::remove(&mut self, achart_view::ChartId) -> core::result::Result<achart_view::Chart, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::remove(&mut self, achart_core::chart::ChartId) -> core::result::Result<achart_view::Chart, achart_view::ChartLayoutError>
 pub fn achart_view::ChartLayout::root(&self) -> &achart_view::LayoutNode
-pub fn achart_view::ChartLayout::set_symbol(&mut self, achart_view::ChartId, core::option::Option<&str>) -> core::result::Result<alloc::vec::Vec<(achart_view::ChartId, core::option::Option<alloc::string::String>)>, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::set_symbol(&mut self, achart_core::chart::ChartId, core::option::Option<&str>) -> core::result::Result<alloc::vec::Vec<(achart_core::chart::ChartId, core::option::Option<alloc::string::String>)>, achart_view::ChartLayoutError>
 pub fn achart_view::ChartLayout::single(achart_view::Chart) -> Self
-pub fn achart_view::ChartLayout::split(&mut self, achart_view::ChartId, achart_view::Direction, achart_view::Place, achart_view::Chart) -> core::result::Result<achart_view::ChartId, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::split(&mut self, achart_core::chart::ChartId, achart_view::Direction, achart_view::Place, achart_view::Chart) -> core::result::Result<achart_core::chart::ChartId, achart_view::ChartLayoutError>
 impl core::clone::Clone for achart_view::ChartLayout
 pub fn achart_view::ChartLayout::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::ChartLayout

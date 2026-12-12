@@ -12,10 +12,10 @@ use crate::panes::PaneLayout;
 use crate::scale::Span;
 use crate::viewport::Viewport;
 
-/// Names a chart of a [`ChartLayout`]. It stays the same when other charts are split off or
-/// removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ChartId(pub u64);
+// A chart's id is graph state, so it lives in the core (ADR 0062). It stays the same when
+// other charts are split off or removed. Until #357 a layout numbers its own charts, so its ids
+// and the graph's aren't interchangeable yet.
+pub use achart_core::ChartId;
 
 /// Names a split of a [`ChartLayout`], so a [`Divider`] can say which split it divides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

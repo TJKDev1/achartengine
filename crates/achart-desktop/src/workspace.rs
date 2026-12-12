@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::{error, fmt};
 
 use achart_core::{LoadError, Unbuilt, Unconnected};
-use achart_workspace::{ReadError, SavedWindow, WindowsError, Workspace, check_windows};
+use achart_workspace::{
+    FORMAT_VERSION, ReadError, SavedWindow, WindowsError, Workspace, check_windows, fits_format,
+};
 
 use crate::Host;
 use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
@@ -46,11 +48,15 @@ pub enum WorkspaceError {
     },
     /// `workspace.json` isn't a workspace this engine reads.
     Read(ReadError),
-    /// The saved graph's node ids are out of order or too high.
+    /// The saved graph's node ids are out of order or too high, or a chart is in a window it
+    /// doesn't have.
     Load(LoadError),
     /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
+    /// The graph has windows or charts, or its undo history names some, which this format
+    /// version can't hold ([`fits_format`]).
+    ChartsInGraph,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -60,6 +66,11 @@ impl fmt::Display for WorkspaceError {
             Self::Read(error) => write!(f, "{error}"),
             Self::Load(error) => write!(f, "can't load the graph: {error}"),
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
+            Self::ChartsInGraph => write!(
+                f,
+                "can't save the graph's windows and charts in workspace.json format version \
+                 {FORMAT_VERSION}"
+            ),
         }
     }
 }
@@ -71,6 +82,7 @@ impl error::Error for WorkspaceError {
             Self::Read(error) => Some(error),
             Self::Load(error) => Some(error),
             Self::Windows(error) => Some(error),
+            Self::ChartsInGraph => None,
         }
     }
 }
@@ -148,7 +160,8 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`], before
+    /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
+    /// [`WorkspaceError::ChartsInGraph`] if the graph has windows or charts, both before
     /// anything is written, and [`WorkspaceError::Io`] if a file or folder can't be read,
     /// written, renamed or deleted. The host keeps its stores where they were unless every file
     /// was renamed into place.
@@ -158,6 +171,10 @@ impl Host {
         windows: &[SavedWindow],
     ) -> Result<(), WorkspaceError> {
         check_windows(windows).map_err(WorkspaceError::Windows)?;
+        let mut graph = self.graph().save();
+        if !fits_format(&graph) {
+            return Err(WorkspaceError::ChartsInGraph);
+        }
         let plugins = folder.join(PLUGINS_FOLDER);
         let stores = self.storage.borrow().folder().to_path_buf();
         let copied = plugins_with_stores(&stores)?;
@@ -170,7 +187,6 @@ impl Host {
             })?;
             files.push((plugins.join(plugin).join(STORE_FILE), bytes));
         }
-        let mut graph = self.graph().save();
         graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);
         let workspace = Workspace {
             graph,

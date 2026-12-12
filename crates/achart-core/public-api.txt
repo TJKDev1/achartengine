@@ -50,6 +50,31 @@ impl core::marker::Unpin for achart_core::Change
 impl core::marker::UnsafeUnpin for achart_core::Change
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Change
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Change
+pub enum achart_core::ChartError
+pub achart_core::ChartError::IdsExhausted
+pub achart_core::ChartError::NoSuchChart(achart_core::ChartId)
+pub achart_core::ChartError::NoSuchWindow(achart_core::WindowId)
+impl core::clone::Clone for achart_core::ChartError
+pub fn achart_core::ChartError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::ChartError
+impl core::cmp::PartialEq for achart_core::ChartError
+pub fn achart_core::ChartError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::ChartError
+impl core::fmt::Debug for achart_core::ChartError
+pub fn achart_core::ChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::ChartError
+pub fn achart_core::ChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::ChartError
+impl core::marker::StructuralPartialEq for achart_core::ChartError
+impl core::marker::Forget for achart_core::ChartError
+impl core::marker::Freeze for achart_core::ChartError
+impl core::marker::Move for achart_core::ChartError
+impl core::marker::Send for achart_core::ChartError
+impl core::marker::Sync for achart_core::ChartError
+impl core::marker::Unpin for achart_core::ChartError
+impl core::marker::UnsafeUnpin for achart_core::ChartError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ChartError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::ChartError
 pub enum achart_core::ColumnType
 pub achart_core::ColumnType::Bool
 pub achart_core::ColumnType::F64
@@ -261,9 +286,14 @@ pub enum achart_core::HostEdit
 pub achart_core::HostEdit::Add
 pub achart_core::HostEdit::Add::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Add::node: achart_core::NodeId
+pub achart_core::HostEdit::AddChart
+pub achart_core::HostEdit::AddChart::chart: achart_core::ChartState
+pub achart_core::HostEdit::AddChart::id: achart_core::ChartId
 pub achart_core::HostEdit::AddDrawing
 pub achart_core::HostEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::HostEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::HostEdit::AddWindow
+pub achart_core::HostEdit::AddWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::BeginGroup
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
@@ -281,8 +311,12 @@ pub achart_core::HostEdit::Redo
 pub achart_core::HostEdit::Redo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Remove
 pub achart_core::HostEdit::Remove::node: achart_core::NodeId
+pub achart_core::HostEdit::RemoveChart
+pub achart_core::HostEdit::RemoveChart::id: achart_core::ChartId
 pub achart_core::HostEdit::RemoveDrawing
 pub achart_core::HostEdit::RemoveDrawing::id: achart_core::DrawingId
+pub achart_core::HostEdit::RemoveWindow
+pub achart_core::HostEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::Replace
 pub achart_core::HostEdit::Replace::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Replace::node: achart_core::NodeId
@@ -293,6 +327,9 @@ pub achart_core::HostEdit::Restart::node: achart_core::NodeId
 pub achart_core::HostEdit::Restore
 pub achart_core::HostEdit::Restore::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Restore::node: achart_core::NodeId
+pub achart_core::HostEdit::SetChart
+pub achart_core::HostEdit::SetChart::chart: achart_core::ChartState
+pub achart_core::HostEdit::SetChart::id: achart_core::ChartId
 pub achart_core::HostEdit::SetDrawing
 pub achart_core::HostEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::SetDrawing::state: alloc::vec::Vec<u8>
@@ -347,10 +384,17 @@ impl core::marker::UnsafeUnpin for achart_core::LicenceRule
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LicenceRule
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LicenceRule
 pub enum achart_core::LoadError
+pub achart_core::LoadError::ChartIdTooHigh
+pub achart_core::LoadError::ChartIdTooHigh::chart: achart_core::ChartId
 pub achart_core::LoadError::IdTooHigh
 pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
 pub achart_core::LoadError::IdsOutOfOrder
 pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
+pub achart_core::LoadError::NoSuchWindow
+pub achart_core::LoadError::NoSuchWindow::chart: achart_core::ChartId
+pub achart_core::LoadError::NoSuchWindow::window: achart_core::WindowId
+pub achart_core::LoadError::WindowIdTooHigh
+pub achart_core::LoadError::WindowIdTooHigh::window: achart_core::WindowId
 impl core::clone::Clone for achart_core::LoadError
 pub fn achart_core::LoadError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::LoadError
@@ -514,16 +558,25 @@ impl core::marker::UnsafeUnpin for achart_core::RunError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RunError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::RunError
 pub enum achart_core::SavedEdit
+pub achart_core::SavedEdit::AddChart
+pub achart_core::SavedEdit::AddChart::chart: achart_core::ChartState
+pub achart_core::SavedEdit::AddChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::AddDrawing
 pub achart_core::SavedEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::SavedEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::AddWindow
+pub achart_core::SavedEdit::AddWindow::id: achart_core::WindowId
 pub achart_core::SavedEdit::Connect(achart_core::Connection)
 pub achart_core::SavedEdit::Disconnect
 pub achart_core::SavedEdit::Disconnect::input: achart_core::InputPort
 pub achart_core::SavedEdit::Remove
 pub achart_core::SavedEdit::Remove::node: achart_core::NodeId
+pub achart_core::SavedEdit::RemoveChart
+pub achart_core::SavedEdit::RemoveChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::RemoveDrawing
 pub achart_core::SavedEdit::RemoveDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::RemoveWindow
+pub achart_core::SavedEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::SavedEdit::Replace
 pub achart_core::SavedEdit::Replace::node: achart_core::SavedNode
 pub achart_core::SavedEdit::Restart
@@ -531,6 +584,9 @@ pub achart_core::SavedEdit::Restart::node: achart_core::NodeId
 pub achart_core::SavedEdit::Restart::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedEdit::Restore
 pub achart_core::SavedEdit::Restore::node: achart_core::SavedNode
+pub achart_core::SavedEdit::SetChart
+pub achart_core::SavedEdit::SetChart::chart: achart_core::ChartState
+pub achart_core::SavedEdit::SetChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::SetDrawing
 pub achart_core::SavedEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::SavedEdit::SetDrawing::state: alloc::vec::Vec<u8>
@@ -636,6 +692,54 @@ impl core::marker::Unpin for achart_core::Unit
 impl core::marker::UnsafeUnpin for achart_core::Unit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unit
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Unit
+pub struct achart_core::ChartId(pub u64)
+impl core::clone::Clone for achart_core::ChartId
+pub fn achart_core::ChartId::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::ChartId
+impl core::cmp::Ord for achart_core::ChartId
+pub fn achart_core::ChartId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::ChartId
+pub fn achart_core::ChartId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::ChartId
+pub fn achart_core::ChartId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::ChartId
+pub fn achart_core::ChartId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::ChartId
+pub fn achart_core::ChartId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::ChartId
+pub fn achart_core::ChartId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::ChartId
+impl core::marker::StructuralPartialEq for achart_core::ChartId
+impl core::marker::Forget for achart_core::ChartId
+impl core::marker::Freeze for achart_core::ChartId
+impl core::marker::Move for achart_core::ChartId
+impl core::marker::Send for achart_core::ChartId
+impl core::marker::Sync for achart_core::ChartId
+impl core::marker::Unpin for achart_core::ChartId
+impl core::marker::UnsafeUnpin for achart_core::ChartId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ChartId
+impl core::panic::unwind_safe::UnwindSafe for achart_core::ChartId
+pub struct achart_core::ChartState
+pub achart_core::ChartState::symbol: alloc::string::String
+pub achart_core::ChartState::timeframe: alloc::string::String
+pub achart_core::ChartState::window: achart_core::WindowId
+impl core::clone::Clone for achart_core::ChartState
+pub fn achart_core::ChartState::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::ChartState
+impl core::cmp::PartialEq for achart_core::ChartState
+pub fn achart_core::ChartState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::ChartState
+pub fn achart_core::ChartState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::ChartState
+impl core::marker::Forget for achart_core::ChartState
+impl core::marker::Freeze for achart_core::ChartState
+impl core::marker::Move for achart_core::ChartState
+impl core::marker::Send for achart_core::ChartState
+impl core::marker::Sync for achart_core::ChartState
+impl core::marker::Unpin for achart_core::ChartState
+impl core::marker::UnsafeUnpin for achart_core::ChartState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::ChartState
+impl core::panic::unwind_safe::UnwindSafe for achart_core::ChartState
 pub struct achart_core::Column
 pub achart_core::Column::meta: achart_core::ColumnMeta
 pub achart_core::Column::name: alloc::string::String
@@ -839,6 +943,18 @@ impl core::marker::UnsafeUnpin for achart_core::DrawingId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DrawingId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingId
 pub struct achart_core::Graph
+impl achart_core::Graph
+pub fn achart_core::Graph::add_chart(&mut self, achart_core::ChartState) -> core::result::Result<achart_core::ChartId, achart_core::ChartError>
+pub fn achart_core::Graph::add_window(&mut self, achart_core::WindowId) -> bool
+pub fn achart_core::Graph::chart(&self, achart_core::ChartId) -> core::option::Option<&achart_core::ChartState>
+pub fn achart_core::Graph::charts(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::ChartId, &achart_core::ChartState)>
+pub fn achart_core::Graph::has_window(&self, achart_core::WindowId) -> bool
+pub fn achart_core::Graph::move_chart(&mut self, achart_core::ChartId, achart_core::WindowId) -> core::result::Result<(), achart_core::ChartError>
+pub fn achart_core::Graph::remove_chart(&mut self, achart_core::ChartId) -> core::option::Option<achart_core::ChartState>
+pub fn achart_core::Graph::remove_window(&mut self, achart_core::WindowId) -> bool
+pub fn achart_core::Graph::set_chart_symbol(&mut self, achart_core::ChartId, alloc::string::String) -> core::result::Result<(), achart_core::ChartError>
+pub fn achart_core::Graph::set_chart_timeframe(&mut self, achart_core::ChartId, alloc::string::String) -> core::result::Result<(), achart_core::ChartError>
+pub fn achart_core::Graph::windows(&self) -> impl core::iter::traits::iterator::Iterator<Item = achart_core::WindowId>
 impl achart_core::Graph
 pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::NodeError>
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
@@ -1198,11 +1314,13 @@ impl core::marker::UnsafeUnpin for achart_core::Rng
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Rng
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
 pub struct achart_core::SavedGraph
+pub achart_core::SavedGraph::charts: alloc::collections::btree::map::BTreeMap<achart_core::ChartId, achart_core::ChartState>
 pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
 pub achart_core::SavedGraph::drawings: alloc::vec::Vec<achart_core::Drawing>
 pub achart_core::SavedGraph::history: achart_core::SavedHistory
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedGraph::seed: u64
+pub achart_core::SavedGraph::windows: alloc::collections::btree::set::BTreeSet<achart_core::WindowId>
 impl achart_core::SavedGraph
 pub fn achart_core::SavedGraph::keep_unbuilt(&mut self, &[achart_core::Unbuilt], &[achart_core::Unconnected])
 impl core::clone::Clone for achart_core::SavedGraph
@@ -1413,7 +1531,36 @@ impl core::marker::Unpin for achart_core::Validity
 impl core::marker::UnsafeUnpin for achart_core::Validity
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Validity
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Validity
+pub struct achart_core::WindowId(pub u64)
+impl core::clone::Clone for achart_core::WindowId
+pub fn achart_core::WindowId::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::WindowId
+impl core::cmp::Ord for achart_core::WindowId
+pub fn achart_core::WindowId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::WindowId
+pub fn achart_core::WindowId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::WindowId
+pub fn achart_core::WindowId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::WindowId
+pub fn achart_core::WindowId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::WindowId
+pub fn achart_core::WindowId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::WindowId
+pub fn achart_core::WindowId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::WindowId
+impl core::marker::StructuralPartialEq for achart_core::WindowId
+impl core::marker::Forget for achart_core::WindowId
+impl core::marker::Freeze for achart_core::WindowId
+impl core::marker::Move for achart_core::WindowId
+impl core::marker::Send for achart_core::WindowId
+impl core::marker::Sync for achart_core::WindowId
+impl core::marker::Unpin for achart_core::WindowId
+impl core::marker::UnsafeUnpin for achart_core::WindowId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::WindowId
+impl core::panic::unwind_safe::UnwindSafe for achart_core::WindowId
+pub const achart_core::MAX_CHART_ID: u64
 pub const achart_core::MAX_LOADED_ID: usize
+pub const achart_core::MAX_WINDOW_ID: u64
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>

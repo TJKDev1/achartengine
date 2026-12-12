@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::change::Change;
+use crate::chart::{ChartId, ChartState, WindowId};
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
@@ -125,6 +126,40 @@ pub enum HostEdit {
         /// The drawing removed.
         id: DrawingId,
     },
+    /// [`Graph::add_window`](crate::Graph::add_window) added a window, or an undo or a redo put
+    /// a removed one back.
+    AddWindow {
+        /// The window.
+        id: WindowId,
+    },
+    /// [`Graph::remove_window`](crate::Graph::remove_window) removed a window with no charts
+    /// left in it. The removes of its charts come before it.
+    RemoveWindow {
+        /// The window.
+        id: WindowId,
+    },
+    /// [`Graph::add_chart`](crate::Graph::add_chart) added a chart, or an undo or a redo put a
+    /// removed one back.
+    AddChart {
+        /// The chart's id.
+        id: ChartId,
+        /// What the graph keeps of it.
+        chart: ChartState,
+    },
+    /// [`Graph::set_chart_symbol`](crate::Graph::set_chart_symbol),
+    /// [`set_chart_timeframe`](crate::Graph::set_chart_timeframe) or
+    /// [`move_chart`](crate::Graph::move_chart) changed chart `id`.
+    SetChart {
+        /// The chart.
+        id: ChartId,
+        /// Its symbol, timeframe and window after the edit.
+        chart: ChartState,
+    },
+    /// [`Graph::remove_chart`](crate::Graph::remove_chart) removed chart `id`.
+    RemoveChart {
+        /// The chart removed.
+        id: ChartId,
+    },
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
     LoadOlder {
@@ -180,7 +215,12 @@ impl HostEdit {
             | Self::Disconnect { .. }
             | Self::AddDrawing { .. }
             | Self::SetDrawing { .. }
-            | Self::RemoveDrawing { .. } => true,
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => true,
             Self::Add { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
@@ -219,6 +259,19 @@ impl fmt::Display for HostEdit {
             }
             Self::SetDrawing { id, .. } => write!(f, "change the state of {id}"),
             Self::RemoveDrawing { id } => write!(f, "remove {id}"),
+            Self::AddWindow { id } => write!(f, "add {id}"),
+            Self::RemoveWindow { id } => write!(f, "remove {id}"),
+            Self::AddChart { id, chart } => write!(
+                f,
+                "add {id}, showing {} at {} in {}",
+                chart.symbol, chart.timeframe, chart.window
+            ),
+            Self::SetChart { id, chart } => write!(
+                f,
+                "show {} at {} on {} in {}",
+                chart.symbol, chart.timeframe, id, chart.window
+            ),
+            Self::RemoveChart { id } => write!(f, "remove {id}"),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }
