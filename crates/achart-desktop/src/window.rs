@@ -150,7 +150,8 @@ pub struct WindowOptions {
     /// The title of the window [`run`] opens. [`run_windows`] takes each window's title from
     /// the app.
     pub title: String,
-    /// How long from one step to the next.
+    /// How long from one step to the next, unless a feedback edge holds changes, which steps
+    /// again at once.
     pub step_every: Duration,
     /// The theme the draw lists' tokens are resolved with, unless the app picks one with
     /// [`App::theme`] or [`MultiWindowApp::theme`].
@@ -161,7 +162,9 @@ pub struct WindowOptions {
 ///
 /// Every [`step_every`](WindowOptions::step_every), the app's
 /// [`before_step`](App::before_step) runs, then [`Host::step`] at the wall clock's time from
-/// [`step_time`], and the window draws again. Input goes through an [`InputTranslator`] to the
+/// [`step_time`], and the window draws again. While a feedback edge holds changes
+/// ([`Graph::feedback_waiting`](achart_core::Graph::feedback_waiting)), the next step runs at
+/// once instead, so a strategy gets its broker's fills without waiting. Input goes through an [`InputTranslator`] to the
 /// app's [`input`](App::input). Between steps the loop sleeps until the next one or an event.
 ///
 /// # Errors
@@ -215,6 +218,19 @@ pub fn step_time(wall: i64, last: Option<Timestamp>) -> Timestamp {
     match last {
         Some(last) if wall <= last.0 => Timestamp(last.0.saturating_add(1)),
         Some(_) | None => Timestamp(wall),
+    }
+}
+
+/// When the step after one at `now` is due: [`step_every`](WindowOptions::step_every) later,
+/// or at once while a feedback edge holds changes (ADR 0042). A strategy reads its broker's
+/// fills a step after the broker made them, so one that works through loaded history needs a
+/// step for each order, and waiting the interval between them would take minutes. Events
+/// still run between the steps, since the loop wakes for each.
+fn next_step_at(now: Instant, step_every: Duration, feedback_waiting: bool) -> Instant {
+    if feedback_waiting {
+        now
+    } else {
+        now + step_every
     }
 }
 
@@ -381,7 +397,11 @@ impl<A: MultiWindowApp> Runner<A> {
             self.step()?;
             self.delivered()?;
             self.redraw_all();
-            self.next_step = Some(now + self.options.step_every);
+            self.next_step = Some(next_step_at(
+                now,
+                self.options.step_every,
+                self.host.graph().feedback_waiting(),
+            ));
             // The app may open or close windows as it steps, with no window event to follow.
             self.sync_windows(event_loop)?;
         }

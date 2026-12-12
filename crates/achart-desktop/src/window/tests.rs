@@ -1,13 +1,17 @@
 use std::fs;
+use std::time::Duration;
 
-use achart_core::Timestamp;
+use achart_core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input as NodeInput,
+    Node, NodeDescription, NodeError, Schema, Timestamp,
+};
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
 use achart_draw::{Length, Paint, Point};
 use winit::dpi::PhysicalSize;
 
-use super::{MultiWindowApp, ONLY, OneWindow, windows_to_change};
+use super::{MultiWindowApp, ONLY, OneWindow, monotonic_now, next_step_at, windows_to_change};
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileStorage, Host, WindowKey};
 
@@ -117,5 +121,147 @@ fn one_window_passes_everything_to_its_app_until_closed() {
 
     one.close_requested(ONLY);
     assert!(one.windows().is_empty(), "closed");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+/// Orders keyed by time, one row an order.
+fn orders_schema() -> Schema {
+    Schema {
+        columns: vec![
+            ColumnSpec::new("t", ColumnType::Timestamp),
+            ColumnSpec::new("quantity", ColumnType::F64),
+        ],
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+fn order(t: Timestamp) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new("t", ColumnValues::Timestamp(vec![t])),
+            Column::new("quantity", ColumnValues::F64(vec![1.0])),
+        ],
+        Some("t"),
+    )
+    .unwrap()
+}
+
+/// Places an order when it starts, and another each time fills come back, up to `orders`.
+#[derive(Debug)]
+struct Strategy {
+    orders: usize,
+    placed: usize,
+}
+
+impl Node for Strategy {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![Schema::default()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [fills] = inputs else {
+            panic!("Strategy has one input, got {}", inputs.len());
+        };
+        let row = order(context.now());
+        if context.starting_over() {
+            self.placed = 1;
+            return Ok(vec![vec![Change::Reset(row)]]);
+        }
+        if fills.changes.is_empty() || self.placed == self.orders {
+            return Ok(vec![Vec::new()]);
+        }
+        self.placed += 1;
+        Ok(vec![vec![Change::Append(row)]])
+    }
+}
+
+/// Fills every order it gets, in the step it gets it.
+#[derive(Debug)]
+struct Broker;
+
+impl Node for Broker {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders_schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders_schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [orders] = inputs else {
+            panic!("Broker has one input, got {}", inputs.len());
+        };
+        if context.starting_over() {
+            return Ok(vec![vec![Change::Reset(orders.dataset.clone())]]);
+        }
+        Ok(vec![orders.changes.to_vec()])
+    }
+}
+
+#[test]
+fn the_next_step_waits_unless_feedback_is_waiting() {
+    let now = monotonic_now();
+    let every = Duration::from_millis(250);
+    assert_eq!(next_step_at(now, every, false), now + every, "the interval");
+    assert_eq!(next_step_at(now, every, true), now, "at once");
+}
+
+#[test]
+fn a_strategy_gets_its_fills_in_back_to_back_steps() {
+    let folder = empty_folder("feedback-steps");
+    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let describe = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+    };
+    let graph = host.graph_mut();
+    let strategy = graph.add_node(
+        Box::new(Strategy {
+            orders: 4,
+            placed: 0,
+        }),
+        describe("strategy"),
+    );
+    let broker = graph.add_node(Box::new(Broker), describe("broker"));
+    graph.connect(strategy.output(0), broker.input(0)).unwrap();
+    graph
+        .connect_feedback(broker.output(0), strategy.input(0))
+        .unwrap();
+
+    let start = monotonic_now();
+    let every = Duration::from_millis(250);
+    let mut now = start;
+    let mut steps = 0;
+    for t in 1..=20 {
+        host.step(Timestamp(t)).unwrap();
+        steps += 1;
+        let next = next_step_at(now, every, host.graph().feedback_waiting());
+        if next > now {
+            break;
+        }
+        now = next;
+    }
+    assert_eq!(now, start, "every step ran at once");
+    assert_eq!(
+        steps, 5,
+        "a step for each of 4 orders, and one that settles"
+    );
+    let placed = host.graph().output(strategy.output(0)).unwrap().row_count();
+    let filled = host.graph().output(broker.output(0)).unwrap().row_count();
+    assert_eq!((placed, filled), (4, 4), "every order filled");
     let _cleanup = fs::remove_dir_all(&folder);
 }
