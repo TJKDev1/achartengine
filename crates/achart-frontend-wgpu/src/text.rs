@@ -34,7 +34,7 @@ const SUBPIXEL_STEPS: u8 = 4;
 /// The largest size text is drawn at, in pixels per em. Glyphs much larger than this wouldn't
 /// fit even in the largest atlas, and drawing one to find out takes seconds and gigabytes at
 /// the sizes a broken draw list can ask for.
-const MAX_SIZE: f32 = 1024.0;
+pub(crate) const MAX_SIZE: f32 = 1024.0;
 
 /// Inter Regular, ready to shape and draw. `None` only if the file built into the crate isn't a
 /// font, which the tests rule out.
@@ -92,10 +92,22 @@ struct PlacedGlyph {
 
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Shaped {
-    id: u32,
-    x: f32,
-    y: f32,
+pub(crate) struct Shaped {
+    pub(crate) id: u32,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    /// How far the pen moves past it.
+    pub(crate) advance: f32,
+    /// The byte offset in the text of the grapheme, or ligature, the glyph belongs to.
+    pub(crate) cluster: u32,
+}
+
+/// A run of shaped glyphs in visual order, left to right.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ShapedRun {
+    pub(crate) glyphs: Vec<Shaped>,
+    /// Whether the text runs right to left, so its first grapheme is on the right.
+    pub(crate) right_to_left: bool,
 }
 
 impl Text {
@@ -236,6 +248,11 @@ impl Text {
 /// Shapes `content` at `size` pixels per em. Text with no script of its own, such as digits,
 /// runs left to right. Text the shaper rejects gets no glyphs.
 fn shape(font: &Font, content: &str, size: f32) -> Vec<Shaped> {
+    shape_run(font, content, size).glyphs
+}
+
+/// Shapes `content` as [`shape`] does, and says which way it runs.
+pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
     let mut buffer = Buffer::new();
     buffer.push_str(content);
     buffer.guess_segment_properties();
@@ -244,25 +261,33 @@ fn shape(font: &Font, content: &str, size: f32) -> Vec<Shaped> {
     }
     let shaping_font = ShaperFont::new(font);
     if harfrust::shape(&shaping_font, &mut buffer, ShapeOptions::new()).is_err() {
-        return Vec::new();
+        return ShapedRun::default();
     }
+    let right_to_left = buffer.direction() == Direction::RightToLeft;
     // The shaper works in font units, and the font has `units_per_em` of them to the em.
     let scale = size / f32::from(font.units_per_em());
     // Text runs horizontally, so the pen only moves right, and only marks such as accents move
     // off the baseline. Font units grow upward, so a mark's offset up is a negative y.
     let mut pen = 0.0;
     let glyphs = buffer.glyph_infos().iter().zip(buffer.glyph_positions());
-    glyphs
+    let glyphs = glyphs
         .map(|(info, position)| {
+            let advance = font_units(position.x_advance) * scale;
             let shaped = Shaped {
                 id: info.glyph_id,
                 x: pen + font_units(position.x_offset) * scale,
                 y: -font_units(position.y_offset) * scale,
+                advance,
+                cluster: info.cluster,
             };
-            pen += font_units(position.x_advance) * scale;
+            pen += advance;
             shaped
         })
-        .collect()
+        .collect();
+    ShapedRun {
+        glyphs,
+        right_to_left,
+    }
 }
 
 /// The subpixel step nearest below `fraction`, a part of a pixel from 0 up to 1.

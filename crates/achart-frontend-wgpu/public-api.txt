@@ -56,6 +56,22 @@ impl core::marker::Unpin for achart_frontend_wgpu::InputTranslator
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::InputTranslator
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::InputTranslator
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTranslator
+pub struct achart_frontend_wgpu::TextMeasurer
+impl achart_frontend_wgpu::TextMeasurer
+pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
+impl achart_draw::text::Measure for achart_frontend_wgpu::TextMeasurer
+pub fn achart_frontend_wgpu::TextMeasurer::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
+impl core::fmt::Debug for achart_frontend_wgpu::TextMeasurer
+pub fn achart_frontend_wgpu::TextMeasurer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::TextMeasurer
+impl core::marker::Freeze for achart_frontend_wgpu::TextMeasurer
+impl core::marker::Move for achart_frontend_wgpu::TextMeasurer
+impl core::marker::Send for achart_frontend_wgpu::TextMeasurer
+impl core::marker::Sync for achart_frontend_wgpu::TextMeasurer
+impl core::marker::Unpin for achart_frontend_wgpu::TextMeasurer
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextMeasurer
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
 pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>

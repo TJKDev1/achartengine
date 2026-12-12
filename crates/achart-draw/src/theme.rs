@@ -19,11 +19,15 @@ use crate::{Color, Length, Paint};
 mod base;
 mod contrast;
 mod file;
+mod fonts;
+mod lengths;
 mod resolve;
 mod tokens;
 mod value;
 
 pub use file::{FileError, Modes, Problem, ThemeFile};
+pub use fonts::{FontToken, WeightToken};
+pub use lengths::Lengths;
 pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
 pub use value::{Value, ValueError};
 

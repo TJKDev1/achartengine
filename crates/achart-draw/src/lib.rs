@@ -17,6 +17,9 @@
 //!
 //! Frontends send input back in the same pixels, as the events in [`input`].
 //!
+//! Code that lays out text measures it through [`text::Measure`], and a widget tree describes
+//! itself to screen readers in [`semantic`] nodes beside its draw list (ADR 0063).
+//!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002), so the core
 //! and plugins can build draw lists anywhere.
 
@@ -26,13 +29,15 @@ extern crate alloc;
 
 pub mod input;
 mod oklch;
+pub mod semantic;
+pub mod text;
 pub mod theme;
 
 pub use oklch::{Oklab, Oklch};
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use theme::{ColorToken, LengthToken};
+use theme::{ColorToken, FontToken, LengthToken, WeightToken};
 
 /// One thing to draw. Commands draw in order, so later ones cover earlier ones.
 ///
@@ -195,4 +200,86 @@ pub struct Stroke {
     pub color: Paint,
     /// The line width.
     pub width: Length,
+}
+
+/// A font, given as a token the theme resolves to a list of families (ADR 0061).
+///
+/// A plugin can't name a family, so its text never depends on a font being installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Font {
+    /// The theme's font for this token.
+    Token(FontToken),
+}
+
+impl From<FontToken> for Font {
+    fn from(token: FontToken) -> Self {
+        Self::Token(token)
+    }
+}
+
+/// How heavy text is drawn, from 100 (thin) to 900 (black), given as a number or as a token the
+/// theme resolves (ADR 0061).
+///
+/// This is the weight of letters. The thickness of lines is a [`Length`], which the theme's
+/// `knob.weight` scales.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Weight {
+    /// This weight, whatever the theme. 400 is regular and 700 bold.
+    Number(u16),
+    /// The theme's weight for this token.
+    Token(WeightToken),
+}
+
+impl Weight {
+    /// The weight text is drawn at for `number`: rounded to the nearest 100 and clamped to 100
+    /// to 900, as ADR 0061 asks of every weight, literal or derived. A number that isn't one
+    /// draws at 400.
+    ///
+    /// Whatever resolves a weight, from a [`Weight::Number`] or a theme value, passes it
+    /// through this.
+    #[must_use]
+    pub fn resolved(number: f32) -> u16 {
+        if number.is_nan() {
+            return 400;
+        }
+        let hundreds = libm::roundf(number / 100.0).clamp(1.0, 9.0);
+        // Between 1 and 9 after clamping, so the cast is exact.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the value is a whole number from 1 to 9"
+        )]
+        let hundreds = hundreds as u16;
+        hundreds * 100
+    }
+}
+
+impl From<WeightToken> for Weight {
+    fn from(token: WeightToken) -> Self {
+        Self::Token(token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Weight;
+
+    #[test]
+    fn weights_round_to_hundreds_from_100_to_900() {
+        let cases = [
+            (400.0, 400, "a hundred already"),
+            (449.0, 400, "rounded down"),
+            (450.0, 500, "halfway rounds up"),
+            (651.5, 700, "a derived weight"),
+            (40.0, 100, "below the range"),
+            (-300.0, 100, "negative"),
+            (1200.0, 900, "above the range"),
+            (f32::INFINITY, 900, "infinite"),
+            (f32::NEG_INFINITY, 100, "negative infinity"),
+            (f32::NAN, 400, "not a number"),
+        ];
+        for (number, expected, case) in cases {
+            assert_eq!(Weight::resolved(number), expected, "{case}");
+        }
+    }
 }
