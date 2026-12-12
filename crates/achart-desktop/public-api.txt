@@ -1133,13 +1133,14 @@ pub const achart_desktop::THEME_SETTING: &str
 pub const achart_desktop::WORKSPACE_FILE: &str
 pub trait achart_desktop::App
 pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::draw(&mut self, &achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>
 pub trait achart_desktop::MultiWindowApp
 pub fn achart_desktop::MultiWindowApp::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
-pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, achart_desktop::WindowKey)
+pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::draw(&mut self, &achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, achart_desktop::WindowKey, bool)
