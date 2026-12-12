@@ -321,11 +321,14 @@ ADR 0061's list of overlays is text too, the names separated by spaces as `modes
 modes, since the settings schema has no list. A chain reads at most 16 bases below the chosen theme,
 and the host takes at most 16 overlays and reports the rest, so a file can't make the host read
 without end. An overlay, the user's changes and the workspace's are layers alone: their `base` and
-`modes` are ignored. A missing `theme.toml` is no problem, as the user has made no changes; any
-other file the host leaves out, it reports with the reason, such as a missing file, one over 64 KiB
-or one that isn't UTF-8. Reduced motion is a layer above all the others, the window's and the
-chart's included, that sets every duration to 0, which gives the same theme as setting them after
-resolving and shows in `Theme::source` why the durations are 0.
+`modes` are ignored. A missing `theme.toml` is no problem, as the user has made no changes, and a
+workspace kept beside the preferences shares the user's, which is read once. Any other file the
+host leaves out, it reports with the reason, such as a missing file, one over 64 KiB or one that
+isn't UTF-8. Reduced motion is a layer above all the others, the window's and the chart's
+included, that sets every duration to 0, which gives the same theme as setting them after
+resolving and shows in `Theme::source` why the durations are 0. The run loop passes winit's mode
+to the app, when a window opens and on each switch; reading the system's reduced motion needs
+code for each platform, which #373 adds.
 
 ## Consequences
 

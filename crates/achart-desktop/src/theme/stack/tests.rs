@@ -41,12 +41,12 @@ fn names(stack: &ThemeStack) -> Vec<&str> {
         .collect()
 }
 
-fn problem(whose: Whose, problem: FileProblem) -> ThemeProblem {
-    ThemeProblem { whose, problem }
+fn problem(source: ThemeSource, problem: FileProblem) -> ThemeProblem {
+    ThemeProblem { source, problem }
 }
 
-fn theme(name: &str) -> Whose {
-    Whose::Theme(name.to_owned())
+fn theme(name: &str) -> ThemeSource {
+    ThemeSource::Theme(name.to_owned())
 }
 
 /// What kind of problem `problem` is, for problems whose details depend on the system.
@@ -96,6 +96,7 @@ fn a_theme_lies_on_the_themes_it_builds_on() {
                 "base = \"dark\"\ncolor.up = \"#020202\"\ncolor.down = \"#030303\"",
             ),
             ("pale", "base = \"stone\"\nmodes = \"light\""),
+            ("both", "base = \"warm\"\nmodes = \"light dark\""),
         ],
     );
     let light = options(Mode::Light);
@@ -114,6 +115,14 @@ fn a_theme_lies_on_the_themes_it_builds_on() {
     let pale = ThemeStack::build(&appearance("pale", &[], ModeSetting::Dark), &files, light);
     assert_eq!(names(&pale), ["warm", "stone", "pale"]);
     assert_eq!(pale.mode(), Mode::Light, "the top theme's modes win");
+
+    let both = ThemeStack::build(&appearance("both", &[], ModeSetting::Light), &files, light);
+    assert_eq!(names(&both), ["warm", "both"]);
+    assert_eq!(
+        both.mode(),
+        Mode::Light,
+        "a theme for both modes takes the user's over its dark base's"
+    );
 
     let blind = ThemeStack::build(
         &appearance("color-blind", &[], ModeSetting::Dark),
@@ -168,14 +177,14 @@ fn a_theme_whose_base_cant_be_read_lies_on_the_engines_base() {
     assert_eq!(names(&bad), ["bad"]);
     let [
         ThemeProblem {
-            whose,
+            source,
             problem: FileProblem::Invalid(error),
         },
     ] = bad.problems()
     else {
         panic!("one problem: {:?}", bad.problems());
     };
-    assert_eq!(whose, &theme("broken"));
+    assert_eq!(source, &theme("broken"));
     assert_eq!(error.problem, Problem::NeedsQuotes("#000000".to_owned()));
 
     let missing = build("gone");
@@ -254,7 +263,7 @@ fn overlays_lie_on_the_theme_in_order() {
     assert_eq!(names(&stack), ["color-blind", "red-up", "projector"]);
     assert_eq!(stack.mode(), Mode::Dark, "an overlay's modes are ignored");
     assert_eq!(up(&stack.theme()), Color::rgb(255, 0, 0));
-    let overlay = |name: &str| Whose::Overlay(name.to_owned());
+    let overlay = |name: &str| ThemeSource::Overlay(name.to_owned());
     assert_eq!(
         stack.problems(),
         [
@@ -315,6 +324,18 @@ fn the_users_and_the_workspaces_changes_lie_on_top() {
     let theme = stack.theme();
     assert_eq!(up(&theme), Color::rgb(2, 2, 2));
     assert_eq!(theme.color(ColorToken::Down), Color::rgb(3, 3, 3));
+
+    files.workspace = Some(files.user.clone());
+    let shared = ThemeStack::build(
+        &appearance("stone", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        names(&shared),
+        ["stone", "Your changes"],
+        "a workspace beside the preferences shares the user's file"
+    );
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -344,11 +365,11 @@ fn files_that_cant_be_read_are_left_out() {
         options(Mode::Dark),
     );
     assert_eq!(names(&stack), ["fits"], "64 KiB fits");
-    let overlay = |name: &str| Whose::Overlay(name.to_owned());
+    let overlay = |name: &str| ThemeSource::Overlay(name.to_owned());
     let found: Vec<_> = stack
         .problems()
         .iter()
-        .map(|problem| (problem.whose.clone(), kind(&problem.problem)))
+        .map(|problem| (problem.source.clone(), kind(&problem.problem)))
         .collect();
     assert_eq!(
         found,
@@ -358,8 +379,8 @@ fn files_that_cant_be_read_are_left_out() {
             (overlay("folder"), "io"),
             (overlay("con"), "bad name"),
             (overlay("../stone"), "bad name"),
-            (Whose::User, "invalid"),
-            (Whose::Workspace, "io"),
+            (ThemeSource::User, "invalid"),
+            (ThemeSource::Workspace, "io"),
         ],
         "in the order of the stack"
     );
@@ -488,17 +509,17 @@ fn problems_explain_themselves() {
             "theme `stone`: isn't a name a theme file can have",
         ),
         (
-            Whose::Overlay("red-up".into()),
+            ThemeSource::Overlay("red-up".into()),
             FileProblem::Missing,
             "overlay `red-up`: there's no such file",
         ),
         (
-            Whose::User,
+            ThemeSource::User,
             FileProblem::Io(io::ErrorKind::PermissionDenied),
             "your theme changes: couldn't be read: permission denied",
         ),
         (
-            Whose::Workspace,
+            ThemeSource::Workspace,
             FileProblem::TooLarge,
             "the workspace's theme changes: is larger than 65536 bytes",
         ),
@@ -523,12 +544,12 @@ fn problems_explain_themselves() {
             "theme `a`: is more than 16 bases down, so it's left out",
         ),
         (
-            Whose::Overlay("o".into()),
+            ThemeSource::Overlay("o".into()),
             FileProblem::TooManyOverlays,
             "overlay `o`: is past the first 16 overlays, so it's left out",
         ),
     ];
-    for (whose, kind, message) in cases {
-        assert_eq!(problem(whose, kind).to_string(), message);
+    for (source, kind, message) in cases {
+        assert_eq!(problem(source, kind).to_string(), message);
     }
 }

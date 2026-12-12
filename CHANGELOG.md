@@ -247,8 +247,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   form needs. It refuses a panel's style groups (#294).
 - **desktop:** `ThemeStack` builds the theme from the user's choice: the themes the chosen one
   builds on, the theme, the overlays, the user's `theme.toml` and the workspace's. It leaves out
-  a file it can't read and says why, stops motion when the system asks it to, and reads no file in
-  safe mode (#257, ADR 0060).
+  a file it can't read and says why, sets every duration to 0 when the app asks for reduced
+  motion, and reads no file in safe mode (#257, ADR 0060).
+- **desktop:** `App::system_mode_changed` and `MultiWindowApp::system_mode_changed` tell the app
+  which mode the operating system shows, when a window opens and each time it switches, so a
+  theme in the `system` mode follows it (#257).
 
 ### Changed
 

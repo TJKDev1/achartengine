@@ -59,7 +59,7 @@ pub use storage::FileStorage;
 pub use theme::{
     APPEARANCE, Appearance, FileProblem, MAX_BASES, MAX_OVERLAYS, MODE_SETTING, ModeSetting,
     OVERLAYS_SETTING, THEME_FILE, THEME_SETTING, THEMES_FOLDER, ThemeFiles, ThemeOptions,
-    ThemeProblem, ThemeStack, Whose,
+    ThemeProblem, ThemeSource, ThemeStack,
 };
 pub use trust::{
     Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,

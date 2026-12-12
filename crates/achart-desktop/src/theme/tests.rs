@@ -108,6 +108,54 @@ fn the_old_themes_read_as_the_default_in_their_mode() {
 }
 
 #[test]
+fn a_mode_the_user_picked_wins_over_the_old_themes() {
+    let old = |name: &str, mode: &str| {
+        Appearance::from_settings(
+            &Settings::new()
+                .with(THEME_SETTING, name)
+                .with(MODE_SETTING, mode),
+        )
+    };
+    assert_eq!(
+        old("dark", "light"),
+        appearance("default", &[], ModeSetting::Light)
+    );
+    assert_eq!(
+        old("light", "dark"),
+        appearance("default", &[], ModeSetting::Dark)
+    );
+    assert_eq!(
+        old("color-blind", "dark"),
+        appearance("default", &["color-blind"], ModeSetting::Dark)
+    );
+    assert_eq!(
+        old("dark", "system"),
+        appearance("default", &[], ModeSetting::Dark),
+        "system is the default, which a file from before ADR 0060 reads as"
+    );
+}
+
+#[test]
+fn writing_the_appearance_replaces_the_old_theme() {
+    let saved = Settings::new()
+        .with(THEME_SETTING, "dark")
+        .with(MODE_SETTING, "system");
+    let read = Appearance::from_settings(&saved);
+    let written = read.write(saved);
+    assert_eq!(written.str(THEME_SETTING), Ok("default"));
+    assert_eq!(written.str(MODE_SETTING), Ok("dark"));
+    let mut light = Appearance::from_settings(&written);
+    assert_eq!(light, read, "read back as written");
+    light.mode = ModeSetting::Light;
+    let switched = light.write(written);
+    assert_eq!(
+        Appearance::from_settings(&switched).mode,
+        ModeSetting::Light,
+        "the old theme no longer decides the mode"
+    );
+}
+
+#[test]
 fn the_mode_setting_picks_the_mode() {
     for system in Mode::ALL {
         assert_eq!(ModeSetting::Light.mode(system), Mode::Light);

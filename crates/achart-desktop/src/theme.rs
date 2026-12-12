@@ -15,7 +15,7 @@ use achart_host::settings_schema::{StaticChoice, StaticField, StaticGroup};
 
 pub use self::stack::{
     FileProblem, MAX_BASES, MAX_OVERLAYS, THEME_FILE, THEMES_FOLDER, ThemeFiles, ThemeOptions,
-    ThemeProblem, ThemeStack, Whose,
+    ThemeProblem, ThemeSource, ThemeStack,
 };
 
 /// The name of the app setting that holds the theme's name: `default`, or the name of a theme
@@ -91,7 +91,10 @@ impl Appearance {
     ///
     /// Settings saved before ADR 0060 have only `theme`, set to `light`, `dark` or
     /// `color-blind`. They read as the theme `default` in that mode, and `color-blind` as
-    /// `default` with the `color-blind` overlay under the others, in light mode.
+    /// `default` with the `color-blind` overlay under the others, in light mode. A mode of
+    /// `light` or `dark` saved beside such a theme wins over the theme's, as the user picked it
+    /// after; `system`, the default, can't be told from a mode never saved, so it gives way.
+    /// [`write`](Self::write) replaces the old theme, so this happens once.
     #[must_use]
     pub fn from_settings(settings: &Settings) -> Self {
         let mut appearance = Self {
@@ -115,17 +118,20 @@ impl Appearance {
         if let Some(BuiltIn::Light | BuiltIn::Dark | BuiltIn::ColorBlind) = old {
             DEFAULT_THEME.clone_into(&mut appearance.theme);
         }
+        let unpicked = appearance.mode == ModeSetting::System;
         match old {
-            Some(BuiltIn::Light) => appearance.mode = ModeSetting::Light,
-            Some(BuiltIn::Dark) => appearance.mode = ModeSetting::Dark,
+            Some(BuiltIn::Light) if unpicked => appearance.mode = ModeSetting::Light,
+            Some(BuiltIn::Dark) if unpicked => appearance.mode = ModeSetting::Dark,
             Some(BuiltIn::ColorBlind) => {
-                appearance.mode = ModeSetting::Light;
+                if unpicked {
+                    appearance.mode = ModeSetting::Light;
+                }
                 let color_blind = BuiltIn::ColorBlind.name();
                 if !appearance.overlays.iter().any(|name| name == color_blind) {
                     appearance.overlays.insert(0, color_blind.to_owned());
                 }
             }
-            Some(BuiltIn::Default) | None => {}
+            Some(BuiltIn::Light | BuiltIn::Dark | BuiltIn::Default) | None => {}
         }
         appearance
     }

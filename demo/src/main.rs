@@ -12,15 +12,16 @@
 //! With `--install`, the demo shows the permission prompt for the plugin over every window, and
 //! installs it into `installed/` under the data folder if you approve it.
 //!
-//! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press
-//! Home to see every bar again. N opens another window on the same graph, and M moves the
-//! chart last clicked into another window, beside its charts. Every chart is in one link
-//! group, so the crosshair of one shows in all of them. Press T to switch every window between
-//! light and dark mode. The choice is kept in `preferences.toml` in the data folder, which also
-//! holds the settings a new node of each plugin starts with, such as the moving average's period,
-//! and the user's changes to the keybindings. A key that a plugin binds to one of its commands
-//! runs it. The `theme` and `overlays` settings name theme files in a `themes` folder beside it,
-//! and `theme.toml` there holds the user's changes to the theme.
+//! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press Home
+//! to see every bar again. N opens another window on the same graph, and M moves the chart last
+//! clicked into another window, beside its charts. Every chart is in one link group, so the
+//! crosshair of one shows in all of them. The windows follow the system's mode until you press T,
+//! which switches every window between light and dark mode. The choice is kept in
+//! `preferences.toml` in the data folder, which also holds the settings a new node of each plugin
+//! starts with, such as the moving average's period, and the user's changes to the keybindings. A
+//! key that a plugin binds to one of its commands runs it. The `theme` and `overlays` settings name
+//! theme files in a `themes` folder beside it, and `theme.toml` there holds the user's changes to
+//! the theme.
 
 use std::error::Error;
 use std::iter::Peekable;
@@ -98,8 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let install = install_path
         .map(|path| Install::start(&installs, &path))
         .transpose()?;
-    let settings = SETTINGS.to_schema();
-    let (appearance, theme_files, theme) = open_theme(&preferences, &settings, &data);
+    let (settings, appearance, theme_files, theme) = open_theme(&preferences, &data);
     let commands = app_commands()?;
     let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
     let options = WindowOptions {
@@ -120,6 +120,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         appearance,
         theme_files,
         theme,
+        system_mode: SYSTEM_MODE_AT_START,
         installs,
         install,
         status: None,
@@ -172,24 +173,27 @@ struct Loaded {
     schema: SettingsSchema,
 }
 
-/// The appearance `preferences` hold for the app's `settings`, where the theme files are, beside
-/// the preferences and in the workspace in `data`, and the theme they give.
+/// The mode the demo takes the system to show until the first window says.
+const SYSTEM_MODE_AT_START: Mode = Mode::Dark;
+
+/// The demo's settings schema, the appearance `preferences` hold for it, where the theme files
+/// are, beside the preferences and in the workspace in `data`, and the theme they give.
 fn open_theme(
     preferences: &Preferences,
-    settings: &SettingsSchema,
     data: &Path,
-) -> (Appearance, ThemeFiles, Theme) {
-    let appearance = Appearance::from_settings(&preferences.app(settings));
+) -> (SettingsSchema, Appearance, ThemeFiles, Theme) {
+    let settings = SETTINGS.to_schema();
+    let appearance = Appearance::from_settings(&preferences.app(&settings));
     let files = ThemeFiles::beside(preferences.path(), Some(data));
-    let theme = build_theme(&appearance, &files);
-    (appearance, files, theme)
+    let theme = build_theme(&appearance, &files, SYSTEM_MODE_AT_START);
+    (settings, appearance, files, theme)
 }
 
-/// The theme for `appearance` from the theme files in `files`, in dark mode where the user's
-/// mode follows the system's. An app would show the files it left out; the demo prints them.
-fn build_theme(appearance: &Appearance, files: &ThemeFiles) -> Theme {
+/// The theme for `appearance` from the theme files in `files`, where the system shows
+/// `system_mode`. An app would show the files it left out; the demo prints them.
+fn build_theme(appearance: &Appearance, files: &ThemeFiles, system_mode: Mode) -> Theme {
     let options = ThemeOptions {
-        system_mode: Mode::Dark,
+        system_mode,
         ..ThemeOptions::default()
     };
     let stack = ThemeStack::build(appearance, files, options);
@@ -326,6 +330,8 @@ struct Demo {
     theme_files: ThemeFiles,
     /// The windows' theme, which the prompt lays out with too.
     theme: Theme,
+    /// The mode the system shows, which `theme` follows if the user picked `system`.
+    system_mode: Mode,
     installs: PluginFolder,
     install: Option<Install>,
     /// What became of the install, shown at the bottom of each window.
@@ -359,7 +365,7 @@ impl Demo {
             Mode::Light => ModeSetting::Dark,
             Mode::Dark => ModeSetting::Light,
         };
-        self.theme = build_theme(&self.appearance, &self.theme_files);
+        self.theme = build_theme(&self.appearance, &self.theme_files, self.system_mode);
         let settings = self.appearance.write(self.preferences.app(&self.settings));
         if let Err(error) = self.preferences.set_app(&self.settings, settings) {
             report(&format!("couldn't save the theme: {error}"));
@@ -548,5 +554,14 @@ impl MultiWindowApp for Demo {
 
     fn theme(&self) -> Option<&Theme> {
         Some(&self.theme)
+    }
+
+    fn system_mode_changed(&mut self, mode: Mode) -> bool {
+        self.system_mode = mode;
+        if self.appearance.mode != ModeSetting::System {
+            return false;
+        }
+        self.theme = build_theme(&self.appearance, &self.theme_files, mode);
+        true
     }
 }

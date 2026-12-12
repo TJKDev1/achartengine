@@ -58,7 +58,7 @@ exclude_re = [
   # wall clock. The demo is the check for it, and for the defaults of `App`'s methods, which only
   # the loop calls. `step_time`, which decides a step's time, is tested in
   # `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|replace run(_windows)? ->)',
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|replace run(_windows)? ->)',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-chart/src/chart\.rs:.* replace > with >= in ChartView::wheel',

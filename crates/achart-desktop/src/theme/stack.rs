@@ -22,8 +22,8 @@ pub const THEMES_FOLDER: &str = "themes";
 /// changes, in the workspace's folder.
 pub const THEME_FILE: &str = "theme.toml";
 
-/// The most themes a chain reads below the chosen theme. A chain longer than that is surely a
-/// mistake, and the limit bounds what a theme can make the host read.
+/// The most themes a chain reads below the chosen theme. A theme names its own base, so without a
+/// limit a chain of files could keep the host reading; with it, a chain is at most 17 files.
 pub const MAX_BASES: usize = 16;
 
 /// The most overlays the stack takes. The rest are left out and reported.
@@ -90,7 +90,8 @@ impl ThemeStack {
     /// or after [`MAX_BASES`] bases; the theme the chain stopped at lies on the engine's base. A
     /// theme's `modes` fix the mode, and a theme without `modes` takes its base's. The overlays,
     /// the user's changes and the workspace's are layers alone: their `base` and `modes` are
-    /// ignored. A missing user or workspace file is no problem, as the user has made no changes.
+    /// ignored. A missing user or workspace file is no problem, as the user has made no changes,
+    /// and a workspace in the folder of the preferences shares the user's file, which is read once.
     #[must_use]
     pub fn build(appearance: &Appearance, files: &ThemeFiles, options: ThemeOptions) -> Self {
         let chosen = appearance.mode.mode(options.system_mode);
@@ -121,18 +122,18 @@ impl ThemeStack {
             .layers
             .extend(chain.into_iter().rev().map(|file| file.layer));
         for (index, name) in appearance.overlays.iter().enumerate() {
-            let whose = Whose::Overlay(name.clone());
+            let source = ThemeSource::Overlay(name.clone());
             if index >= MAX_OVERLAYS {
-                stack.report(whose, FileProblem::TooManyOverlays);
+                stack.report(source, FileProblem::TooManyOverlays);
             } else if is_color_blind(name) {
                 stack.layers.push(Layer::color_blind());
-            } else if let Some(file) = stack.read_named(whose, name, &files.themes) {
+            } else if let Some(file) = stack.read_named(source, name, &files.themes) {
                 stack.layers.push(file.layer);
             }
         }
-        stack.read_changes(Whose::User, &files.user, "Your changes");
-        if let Some(workspace) = &files.workspace {
-            stack.read_changes(Whose::Workspace, workspace, "This workspace");
+        stack.read_changes(ThemeSource::User, &files.user, "Your changes");
+        if let Some(workspace) = files.workspace.as_ref().filter(|path| **path != files.user) {
+            stack.read_changes(ThemeSource::Workspace, workspace, "This workspace");
         }
         stack
     }
@@ -186,16 +187,16 @@ impl ThemeStack {
             if let Some(builtin) = BuiltIn::from_name(&name) {
                 return (builtin, chain);
             }
-            let whose = Whose::Theme(name.clone());
+            let source = ThemeSource::Theme(name.clone());
             if chain.len() > MAX_BASES {
-                self.report(whose, FileProblem::TooManyBases);
+                self.report(source, FileProblem::TooManyBases);
                 break;
             }
             if !seen.insert(name.clone()) {
-                self.report(whose, FileProblem::Repeated);
+                self.report(source, FileProblem::Repeated);
                 break;
             }
-            let Some(file) = self.read_named(whose, &name, themes) else {
+            let Some(file) = self.read_named(source, &name, themes) else {
                 break;
             };
             name = file
@@ -208,28 +209,28 @@ impl ThemeStack {
     }
 
     /// Reads the theme file called `name` in `themes`, or reports why it couldn't.
-    fn read_named(&mut self, whose: Whose, name: &str, themes: &Path) -> Option<ThemeFile> {
+    fn read_named(&mut self, source: ThemeSource, name: &str, themes: &Path) -> Option<ThemeFile> {
         if BuiltIn::from_name(name).is_some() || !names_a_plugin(name) {
-            self.report(whose, FileProblem::BadName);
+            self.report(source, FileProblem::BadName);
             return None;
         }
         let path = themes.join(format!("{name}.toml"));
         read(&path, name)
-            .map_err(|problem| self.report(whose, problem))
+            .map_err(|problem| self.report(source, problem))
             .ok()
     }
 
     /// Puts the layer in the file at `path` on top, named `name`, unless there's no such file.
-    fn read_changes(&mut self, whose: Whose, path: &Path, name: &str) {
+    fn read_changes(&mut self, source: ThemeSource, path: &Path, name: &str) {
         match read(path, name) {
             Ok(file) => self.layers.push(file.layer),
             Err(FileProblem::Missing) => {}
-            Err(problem) => self.report(whose, problem),
+            Err(problem) => self.report(source, problem),
         }
     }
 
-    fn report(&mut self, whose: Whose, problem: FileProblem) {
-        self.problems.push(ThemeProblem { whose, problem });
+    fn report(&mut self, source: ThemeSource, problem: FileProblem) {
+        self.problems.push(ThemeProblem { source, problem });
     }
 }
 
@@ -269,20 +270,20 @@ fn still() -> Layer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeProblem {
     /// The file.
-    pub whose: Whose,
+    pub source: ThemeSource,
     /// Why it was left out.
     pub problem: FileProblem,
 }
 
 impl fmt::Display for ThemeProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.whose, self.problem)
+        write!(f, "{}: {}", self.source, self.problem)
     }
 }
 
 /// Which file a [`ThemeProblem`] is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Whose {
+pub enum ThemeSource {
     /// The chosen theme, or a theme its chain builds on, by name.
     Theme(String),
     /// An overlay, by name.
@@ -293,7 +294,7 @@ pub enum Whose {
     Workspace,
 }
 
-impl fmt::Display for Whose {
+impl fmt::Display for ThemeSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Theme(name) => write!(f, "theme `{name}`"),
