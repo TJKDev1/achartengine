@@ -335,16 +335,16 @@ fn dashes_far_from_the_start_of_a_line_keep_their_lengths() {
 #[test]
 fn a_clip_moves_dashes_and_limits_them() {
     let dashes = stroke(2.0, &[4.0, 3.0]);
-    let rect = |x: f32, width: f32| achart_draw::Rect {
+    let rect = |x: f32, y: f32, width: f32| achart_draw::Rect {
         x,
-        y: 0.0,
+        y,
         width,
         height: SIZE,
     };
     let moved = Command::Clip {
-        offset: Point::new(1000.0, 0.0),
-        rect: rect(-1000.0, SIZE),
-        commands: vec![segments(dashes, &[[(-1000.0, 64.0), (-960.0, 64.0)]])],
+        offset: Point::new(1000.0, 1000.0),
+        rect: rect(-1000.0, -1000.0, SIZE),
+        commands: vec![segments(dashes, &[[(-1000.0, -936.0), (-960.0, -936.0)]])],
     };
     assert_eq!(
         spans_x(&draw(&[moved])),
@@ -354,7 +354,7 @@ fn a_clip_moves_dashes_and_limits_them() {
 
     let narrow = Command::Clip {
         offset: Point::new(0.0, 0.0),
-        rect: rect(0.0, 32.0),
+        rect: rect(0.0, 0.0, 32.0),
         commands: vec![segments(dashes, &[[(0.0, 64.0), (SIZE, 64.0)]])],
     };
     assert_eq!(

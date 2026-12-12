@@ -366,7 +366,9 @@ impl Mesh<'_> {
     }
 
     /// Adds the line from `from` to `to`, `phase` pixels into its dash pattern, and returns how
-    /// far into the pattern its end is, which is where a polyline's next segment starts.
+    /// far into the pattern its end is, which is where a polyline's next segment starts. That is
+    /// `phase` plus the line's length, not wrapped to one repeat: [`Self::push_dashes`] wraps it,
+    /// and an `f64` holds it exactly enough.
     fn push_line(&mut self, from: Point, to: Point, line: Line, phase: f64) -> f64 {
         if line.dash.is_solid() {
             self.push_segment(from, to, line);
@@ -388,7 +390,7 @@ impl Mesh<'_> {
         if let Some(visible) = self.visible(&run, f64::from(line.width)) {
             self.push_dashes(&run, visible, line, phase);
         }
-        (phase + length) % f64::from(line.period())
+        phase + length
     }
 
     /// Adds the repeats of the dash pattern that reach between `start` and `end` pixels from the
