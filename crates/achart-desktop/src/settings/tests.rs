@@ -44,7 +44,7 @@ fn changes_are_saved_and_read_back() {
     let path = folder.join("nested").join("preferences.toml");
     let (app, sma) = (APP.to_schema(), SMA.to_schema());
     let mut preferences = Preferences::open(&path).unwrap();
-    let light = app.defaults().with("theme", "light");
+    let light = app.defaults().with("mode", "light");
     preferences.set_app(&app, light.clone()).unwrap();
     let period = Settings::new().with("period", 50_i64);
     preferences
@@ -81,9 +81,9 @@ fn settings_that_dont_fit_are_refused_and_nothing_changes() {
         preferences.set_plugin("achart.sma", &sma, too_long),
         Err(PreferencesError::Invalid(_))
     ));
-    let unknown_theme = app.defaults().with("theme", "sepia");
+    let unknown_mode = app.defaults().with("mode", "sepia");
     assert!(matches!(
-        preferences.set_app(&app, unknown_theme),
+        preferences.set_app(&app, unknown_mode),
         Err(PreferencesError::Invalid(_))
     ));
     assert_eq!(preferences, Preferences::empty(&path));
@@ -95,12 +95,12 @@ fn saved_values_that_no_longer_fit_fall_back_to_defaults() {
     let folder = empty_folder("prefs-stale");
     let path = folder.join("preferences.toml");
     fs::create_dir_all(&folder).unwrap();
-    let text = "version = 1\n[app]\ntheme = \"sepia\"\ngrid = false\nold = 1\n\
+    let text = "version = 1\n[app]\nmode = \"sepia\"\ngrid = false\nold = 1\n\
                 [plugin.\"achart.sma\"]\nperiod = \"twenty\"\n";
     fs::write(&path, text).unwrap();
     let preferences = Preferences::open(&path).unwrap();
     let app = preferences.app(&APP.to_schema());
-    assert_eq!(app.get("theme"), Some(&Setting::Str("dark".into())));
+    assert_eq!(app.get("mode"), Some(&Setting::Str("system".into())));
     assert_eq!(app.get("grid"), Some(&Setting::Bool(false)));
     assert_eq!(app.get("old"), None, "unknown settings are dropped");
     assert_eq!(
@@ -266,7 +266,7 @@ fn pages_list_the_app_then_each_plugin_by_id() {
     assert_eq!(
         values,
         [
-            Some(Setting::Str("dark".into())),
+            Some(Setting::Str("default".into())),
             Some(Setting::Int(20)),
             Some(Setting::Int(9)),
         ]

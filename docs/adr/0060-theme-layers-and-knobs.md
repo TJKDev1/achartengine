@@ -137,8 +137,8 @@ A value that can't resolve doesn't break the theme. The resolver works in rounds
    layer, where a value for one mode counts above the same layer's value for both. A tie goes to
    the token whose name comes last in byte order. Then it starts the next round.
 
-Each round that doesn't finish drops at least one value above the base, and the base's values are checked to resolve in both
-modes, so resolution ends and every token has a value.
+Each round that doesn't finish drops at least one value above the base, and the base's values are
+checked to resolve in both modes, so resolution ends and every token has a value.
 
 `Theme::warnings()` lists every value the resolver dropped, with the layer and the token, and
 every engine text or mark colour below the WCAG AA contrast that 0039's palettes meet, with a
@@ -313,6 +313,22 @@ exist (#256), a name
 such as `"plugin/achart.rsi/overbought"` is skipped with a warning like any unknown name. The
 names ADR 0061 changes, such as `color.surface`, keep today's spelling until its tokens arrive in
 #266.
+
+In the desktop host, theme files are `<name>.toml` in a `themes` folder beside the preferences file,
+as ADR 0062 keeps presets beside it, and a theme or overlay name follows the rule for plugin ids, so
+it can't reach outside the folder. The `theme` setting is text, since it names a file the user adds.
+ADR 0061's list of overlays is text too, the names separated by spaces as `modes` separates its
+modes, since the settings schema has no list. A chain reads at most 16 bases below the chosen theme,
+and the host takes at most 16 overlays and reports the rest, so a file can't make the host read
+without end. An overlay, the user's changes and the workspace's are layers alone: their `base` and
+`modes` are ignored. A missing `theme.toml` is no problem, as the user has made no changes, and a
+workspace kept beside the preferences shares the user's, which is read once. Any other file the
+host leaves out, it reports with the reason, such as a missing file, one over 64 KiB or one that
+isn't UTF-8. Reduced motion is a layer above all the others, the window's and the chart's
+included, that sets every duration to 0, which gives the same theme as setting them after
+resolving and shows in `Theme::source` why the durations are 0. The run loop passes winit's mode
+to the app, when a window opens and on each switch; reading the system's reduced motion needs
+code for each platform, which #373 adds.
 
 ## Consequences
 

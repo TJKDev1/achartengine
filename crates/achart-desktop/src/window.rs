@@ -7,13 +7,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use achart_core::Timestamp;
 use achart_draw::Command;
 use achart_draw::input::Input;
-use achart_draw::theme::Theme;
+use achart_draw::theme::{Mode, Theme};
 use achart_frontend_wgpu::{Gpu, InputTranslator, WindowRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Icon, Window, WindowAttributes, WindowId};
+use winit::window::{Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
 use crate::host::Host;
@@ -54,6 +54,14 @@ pub trait App {
     /// redraw. The default, `None`, keeps [`WindowOptions::theme`].
     fn theme(&self) -> Option<&Theme> {
         None
+    }
+
+    /// The operating system shows `mode`: the loop calls this once the window opens, if the
+    /// system says which mode it shows, and again each time it switches. An app whose mode
+    /// follows the system's builds its [`ThemeStack`](crate::ThemeStack) again with it and
+    /// returns `true`, so the window draws again. The default ignores it and returns `false`.
+    fn system_mode_changed(&mut self, _mode: Mode) -> bool {
+        false
     }
 
     /// Runs when the user asks to close the window, and returns whether it closes. An app
@@ -152,6 +160,12 @@ pub trait MultiWindowApp {
         None
     }
 
+    /// The operating system shows `mode`, as [`App::system_mode_changed`] says, for every
+    /// window. Returns whether the windows should draw again.
+    fn system_mode_changed(&mut self, _mode: Mode) -> bool {
+        false
+    }
+
     /// Called when a step fails, as [`App::step_failed`] is.
     ///
     /// # Errors
@@ -246,6 +260,7 @@ pub fn run_windows(
         next_step: None,
         last_step: None,
         failure: None,
+        system_mode: None,
     };
     EventLoop::new()?.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
@@ -273,6 +288,16 @@ fn next_step_at(now: Instant, step_every: Duration, feedback_waiting: bool) -> I
     } else {
         now + step_every
     }
+}
+
+/// The mode the system shows `theme` in, if it's a change from `last`, the mode the app was last
+/// told of. Each window reports a switch, so the loop tells the app once.
+fn system_mode_change(last: Option<Mode>, theme: Option<SystemTheme>) -> Option<Mode> {
+    let mode = match theme? {
+        SystemTheme::Light => Mode::Light,
+        SystemTheme::Dark => Mode::Dark,
+    };
+    (last != Some(mode)).then_some(mode)
 }
 
 /// The attributes of a window titled `title`, with the icon in `options`.
@@ -366,6 +391,10 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         self.app.theme()
     }
 
+    fn system_mode_changed(&mut self, mode: Mode) -> bool {
+        self.app.system_mode_changed(mode)
+    }
+
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
     }
@@ -395,6 +424,8 @@ struct Runner<A> {
     /// What stopped the app. winit's handlers can't return errors, so the first is kept here,
     /// the loop exits, and `run_windows` returns it.
     failure: Option<DesktopError>,
+    /// The mode the app was last told the system shows.
+    system_mode: Option<Mode>,
 }
 
 impl<A: MultiWindowApp> Runner<A> {
@@ -438,6 +469,7 @@ impl<A: MultiWindowApp> Runner<A> {
         if self.gpu.is_none() {
             self.gpu = Some(renderer.gpu());
         }
+        self.system_theme(window.theme());
         Ok(Shown {
             window,
             renderer,
@@ -499,6 +531,16 @@ impl<A: MultiWindowApp> Runner<A> {
         self.delivered()
     }
 
+    /// Tells the app the system shows `theme`, if that's news, and draws again if the app asks.
+    fn system_theme(&mut self, theme: Option<SystemTheme>) {
+        if let Some(mode) = system_mode_change(self.system_mode, theme) {
+            self.system_mode = Some(mode);
+            if self.app.system_mode_changed(mode) {
+                self.redraw_all();
+            }
+        }
+    }
+
     /// Asks every window to draw again. A linked crosshair can change any of them, and an app
     /// has a few windows, so the loop doesn't track which.
     fn redraw_all(&self) {
@@ -550,6 +592,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(key)?,
+            WindowEvent::ThemeChanged(theme) => self.system_theme(Some(theme)),
             _ => {}
         }
         Ok(())

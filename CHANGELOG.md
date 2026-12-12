@@ -75,7 +75,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   picks, where it was dark. `Problem` no longer has `UnknownName`, `BaseInOverrides`,
   `UnknownPalette`, `BadColor`, `BadLength` and `BadMotion`, and has variants for the new
   syntax and for a file over 64 KiB (#255, ADR 0060).
-- **desktop:** `palette` is `chosen_theme`, which returns a `BuiltIn` (#255).
+- **desktop:** `palette` is gone. `APPEARANCE` holds the `theme`, `overlays` and `mode`
+  settings, which `Appearance::from_settings` reads, and the theme is text rather than a choice.
+  A saved `light`, `dark` or `color-blind` theme reads as the built-in theme in that mode, with
+  the `color-blind` overlay for the last (#257, ADR 0060).
 - **abi:** `SettingsSchema` has a settings version, presets and steps, `Group` a role, `Field`
   an importance, help, `when` and whether it is local, and `FieldKind::Int` and
   `FieldKind::F64` a slider and a unit, so code that builds them has to set the new fields. A
@@ -242,6 +245,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **abi:** `SettingsSchema::decode_abi_11` reads ADR 0062's layout of the settings section,
   which ABI version 11 brings (#314): migration steps, built-in presets, and what a generated
   form needs. It refuses a panel's style groups (#294).
+- **desktop:** `ThemeStack` builds the theme from the user's choice: the themes the chosen one
+  builds on, the theme, the overlays, the user's `theme.toml` and the workspace's. It leaves out
+  a file it can't read and says why, sets every duration to 0 when the app asks for reduced
+  motion, and reads no file in safe mode (#257, ADR 0060).
+- **desktop:** `App::system_mode_changed` and `MultiWindowApp::system_mode_changed` tell the app
+  which mode the operating system shows, when a window opens and each time it switches, so a
+  theme in the `system` mode follows it (#257).
 
 ### Changed
 

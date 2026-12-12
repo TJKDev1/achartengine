@@ -10,9 +10,11 @@ use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Font, Length, Paint, Point, Weight};
 use winit::dpi::PhysicalSize;
+use winit::window::Theme as SystemTheme;
 
 use super::{
-    MultiWindowApp, ONLY, OneWindow, attributes, monotonic_now, next_step_at, windows_to_change,
+    MultiWindowApp, ONLY, OneWindow, attributes, monotonic_now, next_step_at, system_mode_change,
+    windows_to_change,
 };
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
@@ -29,6 +31,8 @@ struct Recorder {
     keep_open: bool,
     /// How many times the user asked to close the window.
     close_requests: usize,
+    /// The modes the system showed.
+    system_modes: Vec<Mode>,
 }
 
 const DRAWN: Command = Command::Text {
@@ -72,6 +76,11 @@ impl App for Recorder {
     fn close_requested(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
         self.close_requests += 1;
         Ok(!self.keep_open)
+    }
+
+    fn system_mode_changed(&mut self, mode: Mode) -> bool {
+        self.system_modes.push(mode);
+        self.changed
     }
 }
 
@@ -131,6 +140,11 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     let light = Theme::new(Mode::Light);
     one.app.theme = Some(light.clone());
     assert_eq!(one.theme(), Some(&light), "the app's theme");
+    for (mode, changed) in [(Mode::Light, false), (Mode::Dark, true)] {
+        one.app.changed = changed;
+        assert_eq!(one.system_mode_changed(mode), changed, "{mode:?}");
+    }
+    assert_eq!(one.app.system_modes, vec![Mode::Light, Mode::Dark]);
 
     one.app.keep_open = true;
     one.close_requested(&mut host, ONLY).unwrap();
@@ -311,7 +325,31 @@ fn a_window_closes_by_default() {
     let folder = empty_folder("close-default");
     let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
     assert!(Defaults.close_requested(&mut host).unwrap());
+    assert!(
+        !Defaults.system_mode_changed(Mode::Dark),
+        "the system's mode changes nothing by default"
+    );
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn the_app_hears_of_each_switch_of_the_system_mode_once() {
+    let cases = [
+        ("unknown", None, None, None),
+        ("the first", None, Some(SystemTheme::Dark), Some(Mode::Dark)),
+        ("light", None, Some(SystemTheme::Light), Some(Mode::Light)),
+        (
+            "a switch",
+            Some(Mode::Dark),
+            Some(SystemTheme::Light),
+            Some(Mode::Light),
+        ),
+        ("no switch", Some(Mode::Dark), Some(SystemTheme::Dark), None),
+        ("still unknown", Some(Mode::Light), None, None),
+    ];
+    for (case, last, theme, change) in cases {
+        assert_eq!(system_mode_change(last, theme), change, "{case}");
+    }
 }
 
 #[test]
