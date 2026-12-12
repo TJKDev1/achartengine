@@ -170,7 +170,7 @@ fn the_visible_part_is_measured_where_the_run_lands() {
     );
     assert_eq!(visible(&moved, (0.0, 0.0), SURFACE, 2.0), None, "off it");
     let empty = Bounds {
-        right: -1.0,
+        right: 0.0,
         ..SURFACE
     };
     // The run crosses the clip's edges widened by the margin, so only the clip's own edges
