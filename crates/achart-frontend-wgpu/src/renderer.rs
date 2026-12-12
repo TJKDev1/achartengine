@@ -214,7 +214,7 @@ impl WindowRenderer {
             return Ok(());
         }
         let triangles = self.triangles(commands, theme);
-        let count = self.check_fits(triangles.vertices.len())?;
+        self.check_fits(triangles.vertices.len())?;
         self.copy_atlas();
         let Some((frame, suboptimal)) = self.next_frame()? else {
             return Ok(());
@@ -224,7 +224,7 @@ impl WindowRenderer {
             ..Default::default()
         });
         let background = theme.color(ColorToken::Background);
-        self.submit(&view, background, &triangles, count);
+        self.submit(&view, background, &triangles);
         self.gpu.queue.present(frame);
         if suboptimal {
             self.configure();
@@ -295,15 +295,17 @@ impl WindowRenderer {
         );
     }
 
-    /// The number of vertices as the draw call takes it, if they all fit in one vertex buffer.
-    fn check_fits(&self, vertices: usize) -> Result<u32, RendererError> {
+    /// Checks that `vertices` vertices fit in one vertex buffer, and that a draw call can count
+    /// them.
+    fn check_fits(&self, vertices: usize) -> Result<(), RendererError> {
         let bytes = vertices
             .checked_mul(mesh::VERTEX_SIZE)
             .and_then(|bytes| u64::try_from(bytes).ok());
         let fits = bytes.is_some_and(|bytes| bytes <= self.gpu.device.limits().max_buffer_size);
-        match u32::try_from(vertices) {
-            Ok(count) if fits => Ok(count),
-            Ok(_) | Err(_) => Err(RendererError::DrawListTooLarge),
+        if fits && u32::try_from(vertices).is_ok() {
+            Ok(())
+        } else {
+            Err(RendererError::DrawListTooLarge)
         }
     }
 
@@ -331,21 +333,14 @@ impl WindowRenderer {
         Ok(None)
     }
 
-    /// Records the render pass that clears `view` to `background` and fills the `count` vertices
-    /// of `triangles`, a draw call for each batch with its scissor rectangle, and sends it to the
-    /// GPU.
-    fn submit(
-        &self,
-        view: &wgpu::TextureView,
-        background: Color,
-        triangles: &mesh::Triangles,
-        count: u32,
-    ) {
+    /// Records the render pass that clears `view` to `background` and draws `triangles`, a draw
+    /// call for each batch with its scissor rectangle, and sends it to the GPU.
+    fn submit(&self, view: &wgpu::TextureView, background: Color, triangles: &mesh::Triangles) {
         let mut encoder = self
             .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let buffer = (count > 0).then(|| {
+        let buffer = (!triangles.vertices.is_empty()).then(|| {
             self.gpu
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -300,8 +300,8 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
 }
 
-/// Reads a command inside `clips` clips.
-fn read_command_in(reader: &mut Reader<'_>, clips: usize) -> Result<Command, DecodeError> {
+/// Reads a command that sits inside `depth` clips.
+fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeError> {
     const EXPECTED: &str = "a draw command: tag 0 to 5, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
@@ -329,12 +329,12 @@ fn read_command_in(reader: &mut Reader<'_>, clips: usize) -> Result<Command, Dec
             size: read_length(reader)?,
             color: read_paint(reader)?,
         }),
-        (CLIP, 4) => read_clip(reader, clips + 1),
+        (CLIP, 4) => read_clip(reader, depth + 1),
         _ => Err(malformed(EXPECTED, at)),
     }
 }
 
-/// Reads a clip's fields, the clip being the `depth`th one around its commands.
+/// Reads a clip's fields. `depth` counts this clip and the clips around it.
 fn read_clip(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeError> {
     const EXPECTED: &str = "a clip: at most 32 deep";
     if depth > MAX_CLIP_DEPTH {
