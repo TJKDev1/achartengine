@@ -1,4 +1,4 @@
-# 0061: The engine names the shared theme roles, and adds a ladder of surfaces, fonts and dashes
+# 0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens
 
 - Status: accepted
 - Date: 2026-12-12
@@ -75,42 +75,69 @@ same thing. That includes every token the engine's own code draws, from the char
 screens, and every role a third-party plugin should share with the rest of the interface. Any
 other token belongs to the plugin that draws it, declared under 0060's rules: the size of
 AChart's corner price readout is `"plugin/shell.default/readout-size"`, declared by the app's
-shell. So the engine never holds a name only one app uses, and the app's opinions live in its
-plugins' tokens and in its theme values.
+shell.
 
-Some engine tokens are **host-only**: the colours that mark live and paper trading, and the title
-bar. The engine's host draws them, on the trust screens, the window frame and the title bar, and a
-plugin's draw command that names one is refused as an unknown token, so no plugin can fake those
-marks.
+Two engine tokens are **host-only**: `color.live` and `color.paper`, which mark real-money and
+paper trading. The host draws them outside every plugin's area, on the trust screens, the window
+frame and the title bar, and that placement is what makes the marks trustworthy; a plugin can
+still draw a blue of its own inside its panel. To keep the marks meaning what they say:
+
+- a plugin's draw command that names a host-only token is refused as an unknown token, and a
+  plugin's token default may not refer to one;
+- only the base and the user's own layer may set them. A value for them in any other layer, such
+  as a theme from a gallery, is dropped with a warning;
+- the host checks that `color.live` differs from `color.paper` and from every other colour role by
+  at least 30° of OKLCH hue or a contrast of 3:1, and uses the base's value if the user's
+  doesn't. `color.paper` is a grey on purpose; its dashed outline and label set it apart.
 
 ### The ladder of surfaces
 
 There are five surfaces. `color.background` is step 0, behind the chart. `color.surface-1` holds
 panels, `color.surface-2` menus and popovers, and `color.surface-3` dialogs above those.
 `color.surface-4` is never drawn under a control; it exists so that a control on step 3 has a
-step above it. The base writes each step as a mix from `knob.canvas` toward `knob.ink`, a fixed
-amount further per step times `knob.contrast`, with an amount for each mode fitted to today's
-surface colour in that mode. A theme may set any step itself. In light mode the ladder makes
-raised surfaces a shade darker, where many apps make them white with a shadow; a light theme that
-wants white panels sets `color.surface-1` to white.
+step above it. The base writes step `n` as
+`mix({knob.canvas}, {knob.ink}, n * a * {knob.contrast})`, where `a` is fitted for each mode so
+that step 1 is today's surface colour: about 0.04 in light mode and 0.07 in dark.
 
-A colour value may refer to `{surface}`, the surface the control sits on, or `{surface+n}` for
-`n` from 1 to 4, a step above it; past step 4 it means step 4. Other value types can't, and
-`below()` can't wrap it. A token is **surface-relative** if its value depends on `{surface}`,
-directly or through any chain of references and `below()`, once the resolver has picked the values
-that win. The theme resolves a surface-relative token once for each of steps 0 to 3, and every
-other token once. The five ladder tokens can't be surface-relative: a ladder value that depends on
-`{surface}` is dropped with a warning, as a value of the wrong type is. A cycle counts as a cycle
-if it exists on any step.
+A theme may set any step itself. In light mode the ladder makes raised surfaces a shade darker,
+where many apps make them white with a shadow. A light theme that wants white panels sets
+`color.surface-1` to white and `knob.canvas` a shade darker, so the chart and the panels still
+differ. `Theme::warnings()` reports steps that don't move steadily from the background, or that
+two neighbours can't be told apart.
+
+A colour value may refer to the surface under the control:
+
+```text
+term = ... | "{surface}" | "{surface+" digit "}"
+```
+
+`{surface}` is the surface the control sits on, and `{surface+n}`, for `n` from 1 to 4, a step
+above it; past step 4 it means step 4. Any other form, such as `{surface+5}` or `{surface + 1}`,
+is an unknown reference. A length, font, weight or dash value can't use it, and `below()` can't
+wrap it.
+
+A token is **surface-relative** if its value depends on `{surface}`, directly or through any
+chain of references and `below()`, once the resolver has picked the values that win. The theme
+resolves a surface-relative token once for each of steps 0 to 3, and every other token once. A
+token that isn't surface-relative and refers to one gets its value on step 0.
+
+The five ladder tokens can't depend on `{surface}`. Before it looks for cycles, the resolver drops
+a ladder value that depends on `{surface}` or on a surface-relative token, with a warning, as it
+drops a value of the wrong type. A step's value then never depends on a step, so no cycle runs
+through `{surface}`, and 0060's cycle rule applies unchanged.
 
 A draw list has a step, which the host gives when it draws the list: the step of the surface the
-host placed the panel or chart on. `Paint::Token(token)` resolves a surface-relative token on
-that step, so the same panel draws correctly in a docked pane and in a popover.
+host placed the panel or chart on, which the host fills before it draws the list. The title bar's
+content is drawn on step 1 over `color.chrome`. `Paint::Token(token)` resolves a surface-relative
+token on the list's step, so the same panel draws correctly in a docked pane and in a popover.
 `Paint::Raised(token, n)` resolves it `n` steps higher, for a part of the list that is itself
-raised, such as a menu a panel draws over its own content; the step stops at 3. Plugin tokens may
-be surface-relative too, and their `Paint` variant carries `n` the same way.
-`Theme::paint(paint, step)` resolves a paint on a step, and over the plugin ABI a raised token is
-`[2, name, n]` next to 0048's `[0, rgba]` and `[1, name]`.
+raised, such as a menu a panel draws over its own content; the step stops at 3.
+`Paint::Surface(n)` is the surface itself, `n` steps above the list's, which is how a panel fills
+such a menu. Plugin tokens may be surface-relative too, and their `Paint` variant carries `n` the
+same way.
+
+`Theme::paint(paint, step)` resolves a paint on a step. Over the plugin ABI a raised token is
+`[2, name, n]` and a surface `[3, n]`, next to 0048's `[0, rgba]` and `[1, name]`.
 
 ### Selected and hovered controls
 
@@ -134,28 +161,29 @@ toolbar toggle. The main action of a view is neither and stays a solid `color.ac
 | `weight.selected` | `{weight.strong}` | The text weight of a selected row or option |
 
 Steps of the ladder sit close together, so a selected option stands out by its outline and its
-weight as well as its fill, and a selected row by its mark. Stone draws its chips as
-`color.selected-option = "{surface+1}"` with the default outline, and they stay visible on every
-panel. Swiss fills a selected row with `{color.accent}` and `{color.on-accent}` text, sets the
-selected row's up and down colours to ones readable on the accent, and marks a selected option
-with an underline and no fill or outline. Its settings show eight options at once, and eight
-accent fills looked like eight main buttons.
+weight as well as its fill, and a selected row by its mark. Stone sets `color.track` to
+`{surface}` and `color.selected-option` to `{surface+1}`, so its chips are raised on a flat group
+and stay visible on every panel. Swiss fills a selected row with `{color.accent}` and
+`{color.on-accent}` text, sets the selected row's up and down colours to ones readable on the
+accent, and marks a selected option with an underline and no fill or outline. Its settings show
+eight options at once, and eight accent fills looked like eight main buttons.
 
 ### The rest of the roles
 
 The other tokens of the app's design system map onto the engine as follows. Each new token follows
-existing ones in the base, so a theme that sets none of them looks as it does now. The colours
-whose exact amounts the base fits, rather than the ADR, are marked "fitted"; the contrast test
-checks the result (see Consequences).
+existing ones in the base, so a theme that sets none of them looks as it does now. Where the table
+says "fitted", the base picks the amount, and the contrast test checks the result (see
+Consequences).
 
 | The app's name | The engine's token | In the base |
 |---|---|---|
 | `bg`, `surface`, `surface-raised` | `color.background`, `color.surface-1`, `color.surface-2` | The ladder |
-| `divider` | `color.divider` (new) | Fitted between canvas and ink, distinct from every step |
-| `control-border` | `color.border` | As now; 3:1 on steps 0 to 3 |
+| `divider` | `color.divider` (new, surface-relative) | `mix({surface}, {color.text}, d)`, with `d` fitted so a divider shows on every step |
+| `control-border` | `color.border` | Refitted to reach 3:1 on steps 0 to 4 |
+| `text-muted` | `color.text-muted` | Refitted to reach 4.5:1 on steps 0 to 4 |
 | `scrim` | `color.scrim` (new) | `alpha(#000000, 0.4)` in light mode, `alpha(#000000, 0.6)` in dark |
-| `text-faint` | `color.text-faint` (new) | Fitted between `color.text-muted` and the canvas; 4.5:1 on steps 0 to 3 |
-| `accent-hover` | `color.accent-hover` (new) | Fitted from `color.accent` toward the canvas; `color.on-accent` 4.5:1 on it |
+| `text-faint` | `color.text-faint` (new) | Fitted between `color.text-muted` and the canvas; for disabled controls only, 3:1 on steps 0 to 4 |
+| `accent-hover` | `color.accent-hover` (new) | Fitted from `color.accent` toward `knob.ink`, away from `color.on-accent` |
 | `focus` | `color.focus` (new) | `{color.accent}` |
 | `unchanged` | `color.neutral` | As now |
 | `candle-up-body`, `candle-up-border`, `candle-up-wick`, the same for down | `color.candle-up-body` and the other five, the same names (new) | `{color.up}` for the three up tokens, `{color.down}` for the three down ones |
@@ -163,39 +191,52 @@ checks the result (see Consequences).
 | `axis-text` | `color.axis-text` (new) | `{color.text-muted}` |
 | `last-price` | `color.last-price`, `color.last-price-up`, `color.last-price-down` (new) | `{color.text}`; the up and down tokens `{color.last-price}` |
 | `watermark` | `color.watermark` (new) | `alpha({color.text}, 0.06)` |
-| `series-1` to `series-8` | `color.series-1` to `color.series-8` (new) | `color.series-1` is today's `color.line`, which becomes `{color.series-1}`; the other seven are fitted at 3:1 on steps 0 to 3, and the `color-blind` layer sets all eight from Okabe and Ito's palette |
-| `warning`, `danger`, `info` | `color.warning`, `color.danger`, `color.info` (new) | Fitted at 3:1 on steps 0 to 3 |
+| `series-1` to `series-8` | `color.series-1` to `color.series-8` (new) | `color.series-1` is today's `color.line`, which becomes `{color.series-1}`; the other seven are fitted at 3:1 on steps 0 to 4 with hues at least 30° apart |
+| `warning`, `danger`, `info` | `color.warning`, `color.danger`, `color.info` (new) | Amber, red and cyan, fitted at 3:1 on steps 0 to 4 |
 | `list-rule` | `color.list-rule` (new) | Transparent |
 | `heading-rule`, `heading-rule-color` | `width.heading-rule`, `color.heading-rule` (new) | 0, `{color.divider}` |
-| `chrome` | `color.chrome` (new, host-only) | `{color.surface-1}` |
-| `live`, `paper` | `color.live`, `color.paper` (new, host-only) | A blue that no other role shares, and `{color.text-muted}` |
+| `chrome` | `color.chrome` (new) | `{color.surface-1}` |
+| `live`, `paper` | `color.live`, `color.paper` (new, host-only) | A blue at least 30° of hue from the accent and every series colour, and `{color.text-muted}` |
 | `text-xs` to `text-xl` | `size.text-xs` to `size.text-xl` (new names) | 10, 11, 12, 14 and 16 times `{knob.text-scale}` |
 | `radius-control`, `radius-panel`, `radius-popover` | `radius.small`, `radius.medium`, `radius.large` (new) | 2, 4 and 8 times `{knob.roundness}` |
 | `line-hairline`, `line-series`, `line-drawing` | `width.thin`, `width.line`, `width.drawing` | As now |
 
+Refitting `color.text-muted` and `color.border` so they pass on dialogs makes both a little
+stronger in dark mode than today. `color.text-faint` is only for disabled controls, which WCAG
+exempts from its text contrast; 3:1 keeps them readable anyway.
+
 The five text sizes keep today's three where they were: `size.text-small` becomes
 `size.text-xs`, `size.text` becomes `size.text-md` and `size.text-large` becomes `size.text-xl`,
 at 10, 12 and 16 pixels. The app sets its own five. `color.surface` becomes `color.surface-1`.
-Theme files may use the old names for now: the parser reads them as the new ones and warns.
+Until the next plugin ABI version, theme files may use the old names: the parser reads them as
+the new ones and warns.
 
 `color.last-price-up` and `-down` let a theme colour the last-price tag by the last bar's
-direction, and every other theme leaves them following `color.last-price`. A candle body of
-`#00000000` draws a hollow candle, so the candle series draws its wick in two parts, above and
-below the body, and the border as an outline.
+direction; Print sets them to `{color.up}` and `{color.down}`, and other themes leave them
+following `color.last-price`.
 
-Two of the app's tokens leave the theme. `candle-width` decides where the series puts its bodies,
+The candle series always draws a candle's wick in two parts, above and below the body, and its
+border as an outline inside the body's edge, `width.thin` wide. A body of `#00000000` then draws
+a hollow candle without the series knowing the colour, which 0039 keeps out of a series' output,
+and a filled body looks as it does now.
+
+Four of the app's tokens leave the theme. `candle-width` decides where the series puts its bodies,
 and 0039 keeps such lengths in the series' styles so that a theme change never runs a node; it
-becomes a setting of the candle series. `price-readout` and its font and weight belong to the
-app's shell plugin. `selection` gives way to the selected tokens above, and `shadow-raised` waits
-until draw commands can draw a shadow.
+stays the candle series' `body_fraction` setting. `price-readout` and its font and weight belong
+to the app's shell plugin. `selection` gives way to the selected tokens above, and
+`shadow-raised` waits until draw commands can draw a shadow.
 
-### Fonts
+### Fonts and weights
 
-Two new types join colour, length, duration and number. A **font** is a list of family names in
-order of preference that ends with one of the generic families `ui`, `mono` or `serif`, written as
-one quoted string: `font.ui = "Inter, ui"`. A list may splice in another font token,
-`"Charter, {font.ui}"`. A list without a generic family at the end gets `ui` added. A **weight**
-is a number from 100 to 900; a derived weight rounds to the nearest 100.
+Three new types join colour, length, duration and number: font, weight and dash. A theme file's
+value is read by the type of its token; a value for a plugin's token stays text until the plugin
+loads and says its type.
+
+A **font** is a list of family names in order of preference that ends with one of the generic
+families `ui`, `mono` or `serif`, written as one quoted string: `font.ui = "Inter, ui"`. A list
+may splice in another font token, `"Charter, {font.ui}"`. A list without a generic family at the
+end gets `ui` added. A **weight** is a number from 100 to 900, and every weight, literal or
+derived, rounds to the nearest 100.
 
 | Token | Default |
 |---|---|
@@ -213,23 +254,31 @@ font is `[1, name]` and a weight `[0, number]` or `[1, name]`.
 The frontend matches the list against the fonts the app registered with it, as #87 builds. The app
 registers each font for one of the generic families, which is how the frontend knows which font is
 a serif. The frontend draws each character in the first family in the list that has it, then in
-any registered font, and then as the missing glyph. A family that nobody registered is skipped,
-and the frontend, which knows what was registered, reports it. Digits are drawn with tabular
-figures wherever the font has them, so prices line up in columns. Whether the frontend also finds
-fonts installed on the system is #87's question.
+the registered fonts in the order the app registered them, and then as the missing glyph. A
+family that nobody registered is skipped and appears in the frontend's list of warnings, which the
+app can show next to the theme's. Digits are drawn with tabular figures wherever the font has
+them, so prices line up in columns. Whether the frontend also finds fonts installed on the system
+is #87's question.
 
 ### Dashes
 
-A **dash** is `"none"` for a solid line, or up to four pairs of drawn and skipped lengths, in
-multiples of the line's width, so that dashes keep their shape when `knob.weight` thickens the
-line: `"4 3"`, `"6 2 0 2"`. A list of odd length repeats once to become even, as in SVG. A drawn
-length of 0 is a dot as wide as the line. Up to four pairs keeps a dash a fixed size, so a
-`Stroke` that holds one stays `Copy`. `Stroke` gains a dash, which is a token or a pattern; a
-plugin uses a pattern where the user picked a line style, and may declare dash tokens of its own.
-Across the ABI a dash is `[0, pattern]` or `[1, name]`.
+A **dash** is `"none"` for a solid line, or a list of drawn and skipped lengths, in multiples of
+the line's width, so that dashes keep their shape when `knob.weight` thickens the line: `"4 3"`,
+`"6 2 0 2"`. A list of odd length repeats once to become even, as in SVG, and the result may hold
+at most eight lengths, so an odd list has at most three. A list longer than that, with a negative
+length or with a total of 0, is a value of the wrong type. A dash's ends are square-cut, and a
+drawn length of 0 is a round dot as wide as the line. The limit keeps a dash a fixed size, so a
+`Stroke` that holds one stays `Copy`.
+
+`Stroke` gains a dash, which is a token or a pattern; a plugin uses a pattern where the user
+picked a line style, and may declare dash tokens of its own. Across the ABI a dash is
+`[0, pattern]` or `[1, name]`.
 
 The pattern starts at the first point of a `Polyline` and runs on through its corners, and starts
-again at the first point of each segment of `Segments`.
+again at the first point of each segment of `Segments`. A series line's first point is the first
+bar in view, so its dashes shift while the user pans. Fixing them to the data would need the
+line's length from a bar out of view, which the series doesn't draw, and other charting apps
+shift theirs too.
 
 | Token | Default |
 |---|---|
@@ -239,7 +288,10 @@ again at the first point of each segment of `Segments`.
 | `dash.series-1` to `dash.series-8` | `"none"` |
 
 An indicator that draws its second line in `color.series-2` draws it with `dash.series-2`, so a
-theme like Print tells the lines apart by dash where another theme uses hue.
+theme like Print tells the lines apart by dash where another theme uses hue. The `color-blind`
+layer sets the eight series colours for each mode, keeping the hues of Okabe and Ito's palette at
+lightnesses that reach 3:1, and sets `dash.series-5` to `dash.series-8` to four different
+patterns, so lines stay apart where hues run out.
 
 ### Several overlays
 
@@ -250,23 +302,29 @@ the list has it, and drops the rest.
 ### Who made a theme
 
 A theme file may give `about.name`, `about.author`, `about.version`, `about.description` and
-`about.license`, the last an SPDX expression such as `CC0-1.0`. They are lines like any other,
-usually at the top, and `about.` joins `base` and `modes` among the names that aren't tokens. The
-theme keeps them in `Theme::about` for a theme picker or a gallery, and they change nothing about
-how it draws.
+`about.license`, the last an SPDX expression such as `CC0-1.0`. They go before any `[light]` or
+`[dark]` section, and `about.` joins `base` and `modes` among the names that aren't tokens; any
+other `about.` name is skipped with a warning. The theme keeps them in `Theme::about` for a theme
+picker or a gallery, and they change nothing about how it draws.
 
 ## Consequences
 
-- The engine has about 110 tokens instead of 45. The base writes each new one in terms of the
-  knobs and existing tokens, and the contrast test checks these pairs in both modes, on each of
-  steps 0 to 3: every text colour at 4.5:1, `color.on-accent` on `color.accent` and
-  `color.accent-hover`, each selected text on its selected fill, and `color.border`, the
-  series, status and market colours at 3:1.
-- `Paint` gains `Raised`, `Command::Text` a font and a weight, and `Stroke` a dash. They break
-  every caller that builds them, and the plugin ABI carries them in the same new version as
-  0060's plugin tokens, which tool plugins (0048) that name a renamed token need anyway.
-- The candle series draws hollow-capable candles and takes its body width as a setting.
-- A surface-relative token resolves four times instead of once. The base has three.
+- The engine has 115 tokens instead of 45: 68 colours, 18 lengths, 3 durations, 9 knobs,
+  3 fonts, 3 weights and 11 dashes. The base writes each new one in terms of the knobs and
+  existing tokens.
+- The contrast test checks these pairs in both modes on each of steps 0 to 4, since a selected row
+  or a track in a dialog lies on step 4: every text colour, including the selected row's prices,
+  at 4.5:1, `color.text-faint` at 3:1, `color.on-accent` on `color.accent` and
+  `color.accent-hover` at 4.5:1, each selected text on its selected fill at 4.5:1, and
+  `color.border`, `color.focus`, `color.selected-row-mark`, the series, status and market colours
+  and `color.live` at 3:1.
+- `Paint` gains `Raised` and `Surface`, `Command::Text` a font and a weight, and `Stroke` a dash.
+  They break every caller that builds them. The plugin ABI carries them in the same new version
+  as 0060's plugin tokens. Tool plugins (0048) that name a renamed token need that version
+  anyway, since the host reads the old names only in theme files.
+- The candle series always splits its wicks and draws its border inside the body.
+- A surface-relative token resolves four times instead of once. The base has five: `color.track`,
+  `color.selected-row`, `color.selected-option`, `color.divider` and `color.heading-rule`.
 - #87 builds the font registry, the generic families and the fallback; this ADR only says what a
   theme names.
 - The app's prototype themes move to theme files with the engine's names, and the readout tokens
