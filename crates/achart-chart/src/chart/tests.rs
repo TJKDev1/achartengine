@@ -1,121 +1,22 @@
 use achart_core::{
     Change, Column, ColumnValues, Context, Dataset, Graph, Input as NodeInput, Node,
-    NodeDescription, NodeError, NodeId, Schema, Timestamp,
+    NodeDescription, NodeError, Schema, Timestamp,
 };
-use achart_draw::input::{
-    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
-    WheelDelta, WheelEvent,
-};
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, WheelDelta};
+use achart_draw::{Command, Point};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
-use winit::dpi::PhysicalSize;
+use alloc::boxed::Box;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use super::{ChartView, MARGIN, Plot};
-use crate::DesktopError;
+use crate::testing::{graph, key, plot, pointer, range, wheel, wheel_by};
+use crate::{ChartError, Size};
 
 /// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
 /// from the first row to the last.
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(248, 148);
-const STROKE: Stroke = Stroke {
-    color: Paint::Token(ColorToken::Line),
-    width: Length::Token(LengthToken::LineWidth),
-};
-
-/// A source of `count` rows at 0, 10, 20, … ns, whose `close` is 1, 2, 3, … and whose `half` is
-/// half of it. It sends them all in its first update.
-#[derive(Debug)]
-struct Rows {
-    count: i32,
-}
-
-impl Rows {
-    fn dataset(&self) -> Dataset {
-        let times = (0..self.count)
-            .map(|row| Timestamp(i64::from(row) * 10))
-            .collect();
-        let closes: Vec<f64> = (1..=self.count).map(f64::from).collect();
-        let halves = closes.iter().map(|close| close / 2.0).collect();
-        Dataset::new(
-            vec![
-                Column::new("time", ColumnValues::Timestamp(times)),
-                Column::new("close", ColumnValues::F64(closes)),
-                Column::new("half", ColumnValues::F64(halves)),
-            ],
-            Some("time"),
-        )
-        .unwrap()
-    }
-}
-
-impl Node for Rows {
-    fn inputs(&self) -> Vec<Schema> {
-        Vec::new()
-    }
-
-    fn outputs(&self) -> Vec<Schema> {
-        vec![self.dataset().schema()]
-    }
-
-    fn update(
-        &mut self,
-        _context: &mut Context<'_>,
-        _inputs: &[NodeInput<'_>],
-    ) -> Result<Vec<Vec<Change>>, NodeError> {
-        Ok(vec![vec![Change::Reset(self.dataset())]])
-    }
-}
-
-/// A graph with a [`Rows`] source of `count` rows, stepped once if `stepped`.
-pub(crate) fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
-    let mut graph = Graph::new();
-    let description = NodeDescription {
-        kind: "rows".into(),
-        settings: Vec::new(),
-    };
-    let rows = graph.add_node(Box::new(Rows { count }), description);
-    if stepped {
-        graph.step(Timestamp(0)).unwrap();
-    }
-    (graph, rows)
-}
-
-pub(crate) fn plot(node: NodeId, column: &str) -> Plot {
-    Plot {
-        port: node.output(0),
-        column: column.into(),
-        stroke: STROKE,
-    }
-}
-
-pub(crate) fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
-    Input::Pointer(PointerEvent {
-        action,
-        point: Point::new(x, y),
-        modifiers: Modifiers::default(),
-    })
-}
-
-pub(crate) fn wheel(y: f32, at: f32) -> Input {
-    wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
-}
-
-fn wheel_by(delta: WheelDelta, at: f32) -> Input {
-    Input::Wheel(WheelEvent {
-        point: Point::new(at, 50.0),
-        delta,
-        modifiers: Modifiers::default(),
-    })
-}
-
-pub(crate) fn key(key: Key, state: KeyState) -> Input {
-    Input::Key(KeyEvent {
-        key: key.clone(),
-        unmodified: key,
-        state,
-        modifiers: Modifiers::default(),
-    })
-}
+const SIZE: Size = Size::new(248, 148);
 
 /// A view with the layout's chart it draws, as a window holds them.
 struct ShownChart {
@@ -141,31 +42,21 @@ impl ShownChart {
         self.chart.viewport
     }
 
-    fn input(
-        &mut self,
-        graph: &Graph,
-        input: &Input,
-        size: PhysicalSize<u32>,
-    ) -> Result<bool, DesktopError> {
+    fn input(&mut self, graph: &Graph, input: &Input, size: Size) -> Result<bool, ChartError> {
         self.view.input(graph, &mut self.chart, input, size)
     }
 
-    fn draw(&self, graph: &Graph, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+    fn draw(&self, graph: &Graph, size: Size) -> Result<Vec<Command>, ChartError> {
         self.view.draw(graph, &self.chart, size)
     }
 
-    fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, DesktopError> {
+    fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, ChartError> {
         self.view.draw_in(graph, &self.chart, area)
     }
 
-    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, DesktopError> {
+    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, ChartError> {
         self.view.current_viewport(graph, self.chart.viewport)
     }
-}
-
-/// The range a viewport shows, in nanoseconds.
-pub(crate) fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
-    viewport.map(|viewport| (viewport.start().0, viewport.end().0))
 }
 
 /// The text of the legend, the last command.
@@ -178,7 +69,7 @@ fn legend(commands: &[Command]) -> &str {
 
 #[test]
 fn a_chart_without_data_draws_the_legend_alone() {
-    let (graph, rows) = graph(10, false);
+    let (graph, rows) = graph(10, false).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     let commands = chart.draw(&graph, SIZE).unwrap();
     assert_eq!(commands.len(), 1, "{commands:?}");
@@ -187,7 +78,7 @@ fn a_chart_without_data_draws_the_legend_alone() {
 
 #[test]
 fn a_chart_draws_each_plot_and_their_last_values() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
     let commands = chart.draw(&graph, SIZE).unwrap();
     let lines: Vec<&Vec<Point>> = commands
@@ -228,9 +119,9 @@ fn a_chart_draws_each_plot_and_their_last_values() {
 
 #[test]
 fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
-    for size in [PhysicalSize::new(48, 148), PhysicalSize::new(248, 48)] {
+    for size in [Size::new(48, 148), Size::new(248, 48)] {
         let commands = chart.draw(&graph, size).unwrap();
         assert_eq!(commands.len(), 1, "{size:?}: {commands:?}");
     }
@@ -242,7 +133,7 @@ fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
 
 #[test]
 fn the_wheel_zooms_around_the_pointer() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     assert_eq!(chart.viewport(), None, "every row shows at first");
     // Pixel 124 is the middle of the plot, at 45 ns.
@@ -278,7 +169,7 @@ fn the_wheel_zooms_around_the_pointer() {
 
 #[test]
 fn a_touchpad_zooms_by_how_far_it_scrolls() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let pixels = |y| wheel_by(WheelDelta::Pixels { x: 0.0, y }, 124.0);
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     assert!(
@@ -308,7 +199,7 @@ fn a_touchpad_zooms_by_how_far_it_scrolls() {
 
 #[test]
 fn dragging_pans_and_home_shows_every_row_again() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     assert!(
@@ -360,7 +251,7 @@ fn dragging_pans_and_home_shows_every_row_again() {
 
 #[test]
 fn leaving_the_window_ends_a_drag() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     chart.input(&graph, &pressed, SIZE).unwrap();
@@ -378,7 +269,7 @@ fn leaving_the_window_ends_a_drag() {
 
 #[test]
 fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
     // Pixel 70 is at 20.7 ns, nearest the row at 20 ns, pixel 68.4.
     chart
@@ -429,7 +320,7 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
 
 #[test]
 fn the_crosshair_hides_over_the_margins() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     chart
         .input(&graph, &pointer(PointerAction::Moved, 10.0, 60.0), SIZE)
@@ -461,7 +352,7 @@ fn the_crosshair_hides_over_the_margins() {
 
 #[test]
 fn the_crosshair_shows_on_the_edges_of_the_plot() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     // The plot runs from the top margin to the bottom one, both edges included.
     for y in [24.0, 124.0] {
@@ -485,7 +376,7 @@ fn the_crosshair_shows_on_the_edges_of_the_plot() {
 
 #[test]
 fn a_chart_in_part_of_a_window_draws_there() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     let area = |left: f64, right: f64| Area {
         x: Span::new(left, right),
@@ -513,7 +404,7 @@ fn a_chart_in_part_of_a_window_draws_there() {
 
 #[test]
 fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     chart
         .input(
@@ -600,7 +491,7 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
 
 #[test]
 fn a_plot_of_a_missing_column_fails_to_draw() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "volume")]);
     let error = chart.draw(&graph, SIZE).unwrap_err();
     assert_eq!(
@@ -611,7 +502,7 @@ fn a_plot_of_a_missing_column_fails_to_draw() {
 
 #[test]
 fn every_row_shows_until_the_user_moves_the_view() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     let viewport = chart.current_viewport(&graph).unwrap().unwrap();
     assert_eq!(range(Some(viewport)), Some((0, 90)), "every row");
@@ -624,7 +515,7 @@ fn every_row_shows_until_the_user_moves_the_view() {
 
 #[test]
 fn one_row_gets_a_nanosecond_of_room() {
-    let (graph, rows) = graph(1, true);
+    let (graph, rows) = graph(1, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     let viewport = chart.current_viewport(&graph).unwrap();
     assert_eq!(
@@ -638,7 +529,7 @@ fn one_row_gets_a_nanosecond_of_room() {
 
 #[test]
 fn the_view_shows_and_moves_the_charts_range() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
     let commands = chart.draw(&graph, SIZE).unwrap();
@@ -669,7 +560,7 @@ fn the_view_shows_and_moves_the_charts_range() {
 
 #[test]
 fn a_click_doesnt_stop_a_chart_following_new_rows() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut chart = ShownChart::new(vec![plot(rows, "close")]);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     chart.input(&graph, &pressed, SIZE).unwrap();

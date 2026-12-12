@@ -9,7 +9,7 @@ exclude_re = [
   # Sources, and the visitor test plugin, have no inputs, so replacing `inputs` with `vec![]`
   # returns the same empty list and no test can tell. Add a node here only when its `inputs` is
   # `Vec::new()`.
-  "<impl Node for (Bars|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Script|Visitor)>::inputs",
+  "<impl Node for (Bars|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Visitor)>::inputs",
   # Sinks, and the visitor test plugin, have no outputs, so replacing `outputs` with `vec![]` is
   # the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|Visitor)>::outputs",
@@ -61,7 +61,7 @@ exclude_re = [
   'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|replace run(_windows)? ->)',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
-  'achart-desktop/src/chart\.rs:.* replace > with >= in ChartView::wheel',
+  'achart-chart/src/chart\.rs:.* replace > with >= in ChartView::wheel',
   # Two plugin versions that compare equal are the same string, and `PluginFolder::replaces`
   # returns `SameVersion` for those before it compares, so `<` and `<=` give the same answer.
   'achart-desktop/src/install\.rs:.* replace < with <= in PluginFolder::replaces',

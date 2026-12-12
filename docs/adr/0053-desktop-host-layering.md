@@ -52,6 +52,10 @@ Option 3. Each dependency has a reason:
 `achart-tools` and `achart-workspace` aren't on the list. They come in when the host runs the
 drawing editor and saves workspaces (#56), each with a line added here.
 
+[ADR 0068](0068-lite-web-build.md) moves the plain chart into `achart-chart`, so the web host
+shares it, and the host and the demo depend on that crate. The host no longer needs
+`achart-series`; its tests still build the chart's errors with it.
+
 The demo, `achart-demo`, may depend on `achart-desktop`, `achart-core`, `achart-draw` and
 `achart-host`, with the same forbidden list. It loads its plugins as `.wasm` files, so it
 doesn't depend on them.
