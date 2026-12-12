@@ -217,8 +217,9 @@ The engine has one built-in base, `default`, with a light and a dark mode, and o
 layer, `color-blind`, which sets the data, drawing and accent colours with values for each mode.
 The engine resolves these names, and the host resolves the names of theme files. `base = "light"`
 and `base = "dark"` mean `default` with `modes` set to that mode, and `base = "color-blind"`
-means `default` with the `color-blind` layer on top, in light mode only. Existing theme files keep
-every colour they had, apart from the greys' shift above.
+means `default` with the `color-blind` layer on top, in light mode only. Existing theme files that
+name a base keep every colour they had, apart from the greys' shift above. One without `base`
+builds on `default` and follows the mode the user picks, where 0039 put it on the dark palette.
 
 ### Plugin tokens
 
@@ -302,7 +303,16 @@ light mode's blue at OKLCH lightness 0.66 with the same hue and chroma, which re
 `color.on-accent`; its neutral grey is `#8c8c8c` and its line `{knob.ink}`, as black lines vanish
 on a dark background. The vermilion and the bluish green reach 3:1 in both modes as they are.
 
-Theme files can't be read in this part of #255; `ThemeFile` brings them back in the next.
+In theme files, `modes` is `"light"`, `"dark"` or `"light dark"`, CSS's spelling in
+`color-scheme`. A value without quotes has to be a number. `base` and `modes` go before the first
+section, and a section other than `[light]` and `[dark]`, or one given twice, is an error, as TOML
+refuses a table defined twice. As in TOML, a `#` after a closing quote, a number or a section's
+`]` starts a comment. A file is at most 64 KiB, and it keeps each name it skips once, the first
+100 at most, so a long or repetitive file can't flood `Theme::warnings()`. Until plugin tokens
+exist (#256), a name
+such as `"plugin/achart.rsi/overbought"` is skipped with a warning like any unknown name. The
+names ADR 0061 changes, such as `color.surface`, keep today's spelling until its tokens arrive in
+#266.
 
 ## Consequences
 

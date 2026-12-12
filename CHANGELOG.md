@@ -70,8 +70,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `LengthToken::default_pixels` and `MotionToken::default_millis` are gone, as the base writes
   those values in terms of the knobs. The base's greys moved by less than 0.01 in OKLab (#255,
   ADR 0060).
-- **draw:** `Theme::parse`, `Overrides::parse` and the `Display` of both are gone until
-  `ThemeFile` replaces them (#255).
+- **draw:** `ThemeFile` reads and writes theme files in place of `Theme::parse` and
+  `Overrides::parse`. A file without `base` builds on `default` and follows the mode the user
+  picks, where it was dark. `Problem` no longer has `UnknownName`, `BaseInOverrides`,
+  `UnknownPalette`, `BadColor`, `BadLength` and `BadMotion`, and has variants for the new
+  syntax and for a file over 64 KiB (#255, ADR 0060).
 - **desktop:** `palette` is `chosen_theme`, which returns a `BuiltIn` (#255).
 
 ### Added
@@ -172,6 +175,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   them. `Theme::source` says which layer set a token, and `Theme::warnings` lists the values it
   dropped and the colours below WCAG AA contrast. The built-in `color-blind` layer has colours
   for both modes (#255, ADR 0060).
+- **Theme files** have `[light]` and `[dark]` sections and `modes`, and skip a name they don't
+  know with a warning, so a theme written for a newer app still loads (#255, ADR 0060).
 
 ### Changed
 
