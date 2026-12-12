@@ -76,14 +76,8 @@ impl Color {
     /// ([`Oklch::to_oklab`]), so a NaN lightness gives black and a NaN chroma a grey.
     #[must_use]
     pub fn from_oklch(color: Oklch) -> Self {
-        let linear_at = |chroma| Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
-        // `max` returns 0 for a NaN chroma.
-        let chroma = color.chroma.max(0.0);
-        let mut linear = linear_at(chroma);
-        if !fits(linear) {
-            let start = chroma.min(MAX_SEARCHED_CHROMA);
-            linear = linear_at(largest_fitting_chroma(start, |c| fits(linear_at(c))));
-        }
+        let chroma = srgb_chroma(color);
+        let linear = Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
         let [r, g, b] = linear.map(byte_from_linear);
         Self {
             r,
@@ -101,6 +95,26 @@ impl Color {
 }
 
 impl Oklch {
+    /// This colour brought into sRGB as [`Color::from_oklch`] brings it, but kept in OKLab
+    /// without rounding to bytes, so that a colour computed from it is rounded once, at the end.
+    ///
+    /// Lightness and opacity are clamped to 0 to 1, and a NaN lightness counts as 0.
+    #[must_use]
+    pub fn in_srgb(self) -> Oklab {
+        let lightness = if self.lightness.is_nan() {
+            0.0
+        } else {
+            self.lightness.clamp(0.0, 1.0)
+        };
+        let color = Self { lightness, ..self };
+        Self {
+            chroma: srgb_chroma(color),
+            alpha: self.alpha.clamp(0.0, 1.0),
+            ..color
+        }
+        .to_oklab()
+    }
+
     /// The same colour in OKLab.
     ///
     /// A NaN lightness or chroma counts as 0, as does a hue that isn't finite, so no NaN reaches
@@ -151,6 +165,18 @@ impl Oklab {
         let cone = multiply(&OKLAB_TO_LMS, [self.lightness, self.a, self.b]);
         multiply(&LMS_TO_LINEAR_SRGB, cone.map(|c| c * c * c))
     }
+}
+
+/// The chroma `color` keeps in sRGB: its own if it fits, or else the largest that fits, found by
+/// halving the step 20 times.
+fn srgb_chroma(color: Oklch) -> f64 {
+    let linear_at = |chroma| Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
+    // `max` returns 0 for a NaN chroma.
+    let chroma = color.chroma.max(0.0);
+    if fits(linear_at(chroma)) {
+        return chroma;
+    }
+    largest_fitting_chroma(chroma.min(MAX_SEARCHED_CHROMA), |c| fits(linear_at(c)))
 }
 
 /// Below this chroma, [`Oklab::to_oklch`] calls a colour a grey.

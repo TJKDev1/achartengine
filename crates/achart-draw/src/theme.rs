@@ -13,9 +13,11 @@ use crate::{Color, Length, Paint};
 mod file;
 mod palettes;
 mod tokens;
+mod value;
 
 pub use file::{FileError, Problem};
-pub use tokens::{ColorToken, LengthToken, MotionToken};
+pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
+pub use value::{Value, ValueError};
 
 /// A theme: a palette and the token values that replace the palette's.
 #[derive(Clone, Debug, Default, PartialEq)]

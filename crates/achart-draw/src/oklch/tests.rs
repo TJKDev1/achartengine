@@ -311,3 +311,47 @@ fn parts_that_are_not_numbers_count_as_0() {
     );
     assert_eq!(lab(f64::NAN, 0.0, 0.0), [0.0; 3], "OKLab: a NaN lightness");
 }
+
+#[test]
+fn in_srgb_is_from_oklch_before_rounding() {
+    let colors = [
+        (0.7, 0.4, 150.0, 1.0, "outside sRGB"),
+        (0.62, 0.1, 200.0, 0.3, "inside, see-through"),
+        (1.5, 0.2, 30.0, 1.0, "past white"),
+        (-0.5, 0.2, 30.0, 1.0, "past black"),
+        (0.5, 0.0, 0.0, 2.0, "more than opaque"),
+        (f64::NAN, 0.1, 90.0, -1.0, "no lightness, less than clear"),
+    ];
+    for (lightness, chroma, hue, alpha, case) in colors {
+        let color = Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha,
+        };
+        let lab = color.in_srgb();
+        assert_eq!(Color::from_oklab(lab), Color::from_oklch(color), "{case}");
+        assert!((0.0..=1.0).contains(&lab.lightness), "{case}: {lab:?}");
+        assert!((0.0..=1.0).contains(&lab.alpha), "{case}: {lab:?}");
+        assert!(fits(lab.to_linear_srgb()), "{case}: {lab:?}");
+    }
+    let see_through = Oklch {
+        lightness: 0.6,
+        chroma: 0.1,
+        hue: 200.0,
+        alpha: 0.3,
+    };
+    assert_near(
+        see_through.in_srgb().alpha,
+        0.3,
+        0.0,
+        "opacity isn't rounded",
+    );
+    let kept = see_through.in_srgb().to_oklch();
+    assert_near(
+        kept.chroma,
+        0.1,
+        1e-12,
+        "a colour inside sRGB keeps its chroma",
+    );
+}
