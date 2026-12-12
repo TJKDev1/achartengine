@@ -7,6 +7,7 @@
 //! [`MultiWindowApp::theme`](crate::MultiWindowApp::theme), which every window draws with from its
 //! next frame on. Draw commands carry tokens, so switching redraws without running a node.
 
+pub(crate) mod saved;
 mod stack;
 
 use achart_abi::Settings;

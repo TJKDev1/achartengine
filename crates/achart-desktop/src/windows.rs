@@ -9,7 +9,7 @@ use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::{ChartView, Size};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener};
 use achart_view::{
@@ -18,7 +18,8 @@ use achart_view::{
 use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 use winit::dpi::PhysicalSize;
 
-use crate::DesktopError;
+use crate::theme::saved;
+use crate::{DesktopError, ThemeStack};
 
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
@@ -125,7 +126,12 @@ impl From<ChartLayoutError> for WindowError {
 /// to the other windows, including what plugins published. Each window publishes as
 /// `window:<key>` and skips its own messages.
 ///
-/// [`saved`](Self::saved) gives the windows' layouts for a workspace, and
+/// A window and each of its charts may have a theme layer of its own, which lies on the app's
+/// [`ThemeStack`], the window's under the chart's (ADR 0060). [`set_theme`](Self::set_theme) gives
+/// the stack, [`theme`](Self::theme) the window's theme for its renderer, and
+/// [`draw`](Self::draw) draws a chart with a layer of its own in its own theme.
+///
+/// [`saved`](Self::saved) gives the windows' layouts and theme layers for a workspace, and
 /// [`restore`](Self::restore) opens them again. The journal doesn't record the windows or
 /// their charts yet: they become graph state, edits that undo, with #325 (ADR 0062).
 #[derive(Debug)]
@@ -138,6 +144,8 @@ pub struct Windows {
     bus: Bus,
     crosshairs: Listener,
     symbols: Listener,
+    /// The theme the windows' and charts' layers lie on, once the app gives one.
+    stack: Option<ThemeStack>,
 }
 
 /// One window's charts: their layout and what each draws.
@@ -158,6 +166,21 @@ pub struct ChartWindow {
     /// The node ids of the panels the window was saved with, which it keeps for the next save
     /// without opening them (#309).
     panels: Vec<NodeId>,
+    /// The window's theme layer, which may set nothing.
+    theme: Layer,
+    /// The theme layers of the charts that have one, each for a chart of `layout`.
+    chart_themes: BTreeMap<ChartId, Layer>,
+    /// The themes resolved from the stack and the layers, which change only when they do.
+    themed: Themed,
+}
+
+/// A window's themes, resolved from the app's [`ThemeStack`] and the window's layers.
+#[derive(Clone, Debug, Default)]
+struct Themed {
+    /// The window's, if its layer sets something.
+    window: Option<Theme>,
+    /// Each chart's with a layer of its own, the window's layer under it.
+    charts: BTreeMap<ChartId, Theme>,
 }
 
 impl ChartWindow {
@@ -187,6 +210,18 @@ impl ChartWindow {
         &self.panels
     }
 
+    /// The window's theme layer, which may set nothing.
+    #[must_use]
+    pub const fn theme(&self) -> &Layer {
+        &self.theme
+    }
+
+    /// The theme layer of the chart `chart`, if it has one.
+    #[must_use]
+    pub fn chart_theme(&self, chart: ChartId) -> Option<&Layer> {
+        self.chart_themes.get(&chart)
+    }
+
     /// A window of `layout`'s charts, drawing `views`, which hold a view for each of them, and
     /// of the panels `panels`.
     fn new(
@@ -201,6 +236,26 @@ impl ChartWindow {
             focus,
             hovered: None,
             panels,
+            theme: Layer::new(WINDOW_LAYER),
+            chart_themes: BTreeMap::new(),
+            themed: Themed::default(),
+        }
+    }
+
+    /// Resolves the window's themes again from `stack` and its layers, or forgets them without a
+    /// stack.
+    fn retheme(&mut self, stack: Option<&ThemeStack>) {
+        self.themed = Themed::default();
+        let Some(stack) = stack else {
+            return;
+        };
+        let window = (!self.theme.is_empty()).then(|| self.theme.clone());
+        if let Some(layer) = &window {
+            self.themed.window = Some(stack.with(vec![layer.clone()]));
+        }
+        for (&chart, layer) in &self.chart_themes {
+            let layers = window.iter().chain([layer]).cloned().collect();
+            self.themed.charts.insert(chart, stack.with(layers));
         }
     }
 
@@ -219,9 +274,9 @@ impl ChartWindow {
             .map(|(_, area)| area)
     }
 
-    /// Takes the chart `chart` out of the layout, with its view. Taking the last chart leaves
-    /// no layout.
-    fn take(&mut self, chart: ChartId) -> Result<(Chart, ChartView), WindowError> {
+    /// Takes the chart `chart` out of the layout, with its view and its theme layer. Taking the
+    /// last chart leaves no layout.
+    fn take(&mut self, chart: ChartId) -> Result<(Chart, ChartView, Option<Layer>), WindowError> {
         let missing = ChartLayoutError::NoSuchChart(chart);
         let view = self.views.get(&chart).cloned().ok_or(missing)?;
         let layout = self.layout.as_mut().ok_or(missing)?;
@@ -237,7 +292,7 @@ impl ChartWindow {
         if self.focus == Some(chart) {
             self.focus = self.layout.as_ref().map(first_chart);
         }
-        Ok((state, view))
+        Ok((state, view, self.chart_themes.remove(&chart)))
     }
 
     /// Puts `chart` into the window, beside a chart as `beside` says, or as its only chart if
@@ -288,6 +343,11 @@ impl ChartWindow {
     }
 }
 
+/// The name of a window's theme layer, as `Theme::source` shows it.
+const WINDOW_LAYER: &str = "This window";
+/// The name of a chart's theme layer, as `Theme::source` shows it.
+const CHART_LAYER: &str = "This chart";
+
 impl Windows {
     /// No windows yet, sharing crosshairs and symbols on `bus`, which is the host's.
     #[must_use]
@@ -299,7 +359,71 @@ impl Windows {
             bus: bus.clone(),
             crosshairs: bus.listen(Crosshair::TOPIC),
             symbols: bus.listen(SymbolChange::TOPIC),
+            stack: None,
         }
+    }
+
+    /// Puts the windows' and charts' theme layers on `stack` from now on, as when the app
+    /// builds its theme again. Until the first call, they're kept but not drawn.
+    pub fn set_theme(&mut self, stack: ThemeStack) {
+        let stack = self.stack.insert(stack);
+        for window in self.open.values_mut() {
+            window.retheme(Some(stack));
+        }
+    }
+
+    /// The theme the window `key` draws with: the app's [`ThemeStack`] with the window's layer
+    /// on top, for [`MultiWindowApp::window_theme`](crate::MultiWindowApp::window_theme).
+    /// `None` if the window isn't open, its layer sets nothing, or no stack was
+    /// [set](Self::set_theme), in which case it draws with the app's theme.
+    #[must_use]
+    pub fn theme(&self, key: WindowKey) -> Option<&Theme> {
+        self.open.get(&key)?.themed.window.as_ref()
+    }
+
+    /// Sets the window `key`'s theme layer, which lies under its charts'. A layer that sets
+    /// nothing takes the window's away.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open.
+    pub fn set_window_theme(&mut self, key: WindowKey, layer: Layer) -> Result<(), WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        window.theme = layer;
+        window.retheme(self.stack.as_ref());
+        Ok(())
+    }
+
+    /// Sets the theme layer of the chart `chart` in the window `key`. A layer that sets nothing
+    /// takes the chart's away.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::Layout`] if
+    /// it has no such chart.
+    pub fn set_chart_theme(
+        &mut self,
+        key: WindowKey,
+        chart: ChartId,
+        layer: Layer,
+    ) -> Result<(), WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        if window.chart(chart).is_none() {
+            return Err(ChartLayoutError::NoSuchChart(chart).into());
+        }
+        if layer.is_empty() {
+            window.chart_themes.remove(&chart);
+        } else {
+            window.chart_themes.insert(chart, layer);
+        }
+        window.retheme(self.stack.as_ref());
+        Ok(())
     }
 
     /// Opens a window of one chart, which draws `view`, and returns its key. `chart` holds the
@@ -339,7 +463,7 @@ impl Windows {
         WindowKey(free)
     }
 
-    /// Each window's key, layout and panels, in the order of their keys, for
+    /// Each window's key, layout, panels and theme layers, in the order of their keys, for
     /// [`Host::save_workspace`](crate::Host::save_workspace).
     ///
     /// A layout holds each chart's viewport, panes, link group and symbol. A chart that shows
@@ -357,14 +481,20 @@ impl Windows {
                 key: key.0,
                 layout: window.layout.clone(),
                 panels: window.panels.clone(),
+                theme: saved::saved(&window.theme),
+                chart_themes: window
+                    .chart_themes
+                    .iter()
+                    .map(|(&chart, layer)| (chart, saved::saved(layer)))
+                    .collect(),
             })
             .collect()
     }
 
     /// Closes every window and opens `windows` in their place, as
     /// [`Host::open_workspace`](crate::Host::open_workspace) gives them, each with its saved
-    /// key and layout. `view` gives what each chart plots, from its window's key, its id and
-    /// its state. No window has the keyboard until the event loop says which does. Panels don't
+    /// key, layout and theme layers. `view` gives what each chart plots, from its window's key,
+    /// its id and its state. No window has the keyboard until the event loop says which does. Panels don't
     /// open yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give
     /// back (#309).
     ///
@@ -392,7 +522,15 @@ impl Windows {
                 .flat_map(ChartLayout::charts)
                 .map(|(id, chart)| (id, view(key, id, chart)))
                 .collect();
-            let restored = ChartWindow::new(window.layout.clone(), views, window.panels.clone());
+            let mut restored =
+                ChartWindow::new(window.layout.clone(), views, window.panels.clone());
+            restored.theme = saved::layer(WINDOW_LAYER, &window.theme);
+            restored.chart_themes = window
+                .chart_themes
+                .iter()
+                .map(|(&chart, layer)| (chart, saved::layer(CHART_LAYER, layer)))
+                .collect();
+            restored.retheme(self.stack.as_ref());
             self.open.insert(key, restored);
             // Below 2^53, so adding one can't overflow.
             self.next_key = self.next_key.max(window.key.saturating_add(1));
@@ -477,10 +615,15 @@ impl Windows {
             .ok_or(WindowError::NoSuchWindow(from))?;
         // The pointer stays over `from`, so the crosshair it drew on the chart goes.
         let left = source.let_go(chart);
-        let (state, mut view) = source.take(chart)?;
+        let (state, mut view, layer) = source.take(chart)?;
         let id = target.put(state, beside)?;
         view.forget_pointer();
         target.views.insert(id, view);
+        if let Some(layer) = layer {
+            target.chart_themes.insert(id, layer);
+        }
+        source.retheme(self.stack.as_ref());
+        target.retheme(self.stack.as_ref());
         // Both edits worked on copies, so a refusal leaves the windows as they were.
         self.open.insert(to, target);
         let closed = if source.layout.is_none() && source.panels.is_empty() {
@@ -599,6 +742,10 @@ impl Windows {
     /// The draw list for the window `key`, of `size`: each chart in its area, and a line on
     /// each divider between them. Empty if the window isn't open.
     ///
+    /// A chart with a theme layer of its own draws with colours and lengths in place of tokens,
+    /// from its theme, so the window's renderer draws it as its theme says. The rest keep their
+    /// tokens for the window's [theme](Self::theme).
+    ///
     /// # Errors
     ///
     /// As [`ChartView::draw`].
@@ -608,19 +755,22 @@ impl Windows {
         key: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        let Some(layout) = self
+        let Some((window, layout)) = self
             .open
             .get(&key)
-            .and_then(|window| window.layout.as_ref())
+            .and_then(|window| Some((window, window.layout.as_ref()?)))
         else {
             return Ok(Vec::new());
         };
         let whole = window_area(size);
         let mut commands = Vec::new();
         for (id, area) in layout.areas(whole) {
-            let view = self.open.get(&key).and_then(|window| window.views.get(&id));
-            if let (Some(view), Some(chart)) = (view, layout.chart(id)) {
-                commands.extend(view.draw_in(graph, chart, area)?);
+            if let (Some(view), Some(chart)) = (window.views.get(&id), layout.chart(id)) {
+                let mut drawn = view.draw_in(graph, chart, area)?;
+                if let Some(theme) = window.themed.charts.get(&id) {
+                    resolve_tokens(&mut drawn, theme);
+                }
+                commands.extend(drawn);
             }
         }
         let lines: Vec<[Point; 2]> = layout
@@ -689,6 +839,27 @@ impl Windows {
             }
         }
         symbols
+    }
+}
+
+/// Puts the colours and lengths `theme` gives in place of the tokens in `commands`.
+fn resolve_tokens(commands: &mut [Command], theme: &Theme) {
+    for command in commands {
+        match command {
+            Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
+                *color = Paint::Color(theme.paint(*color));
+            }
+            Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
+                *stroke = Stroke {
+                    color: Paint::Color(theme.paint(stroke.color)),
+                    width: Length::Pixels(theme.pixels(stroke.width)),
+                };
+            }
+            Command::Text { size, color, .. } => {
+                *size = Length::Pixels(theme.pixels(*size));
+                *color = Paint::Color(theme.paint(*color));
+            }
+        }
     }
 }
 

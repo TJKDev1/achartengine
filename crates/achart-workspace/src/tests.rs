@@ -21,8 +21,8 @@ use achart_view::{
 };
 
 use crate::{
-    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedWindow, SyntaxError, WindowsError, Workspace,
-    fits_format,
+    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedTheme, SavedWindow, SyntaxError, WindowsError,
+    Workspace, fits_format,
 };
 
 /// A source of one `close` per step, drawn from its random numbers.
@@ -160,6 +160,14 @@ fn saved_chart() -> (Graph, Workspace) {
     (graph, workspace)
 }
 
+/// A chart's theme layer: `color.up` black in dark mode, and a name that isn't a token.
+fn dark_up() -> SavedTheme {
+    SavedTheme {
+        dark: strings(&[("color.up", "#000000"), ("not.a-token", "x")]),
+        ..SavedTheme::new()
+    }
+}
+
 /// A window of one chart, a window of three charts, one with a range and two that show every
 /// row, with the first of `panels`, and a window of the second of `panels` alone, in the order
 /// of their keys.
@@ -197,21 +205,16 @@ fn saved_windows(panels: [NodeId; 2]) -> Vec<SavedWindow> {
         symbol: None,
     });
     vec![
+        SavedWindow::new(0, Some(other), Vec::new()),
         SavedWindow {
-            key: 0,
-            layout: Some(other),
-            panels: Vec::new(),
+            theme: SavedTheme {
+                values: strings(&[("knob.density", "1.5")]),
+                ..SavedTheme::new()
+            },
+            chart_themes: BTreeMap::from([(below, dark_up())]),
+            ..SavedWindow::new(3, Some(charts), vec![panel])
         },
-        SavedWindow {
-            key: 3,
-            layout: Some(charts),
-            panels: vec![panel],
-        },
-        SavedWindow {
-            key: 8,
-            layout: None,
-            panels: vec![alone],
-        },
+        SavedWindow::new(8, None, vec![alone]),
     ]
 }
 
@@ -671,24 +674,49 @@ fn version_1_still_opens() {
             layers: BTreeMap::new(),
             history: SavedHistory::default(),
         },
-        windows: vec![SavedWindow {
-            key: 0,
-            layout: Some(ChartLayout::single(Chart {
+        windows: vec![SavedWindow::new(
+            0,
+            Some(ChartLayout::single(Chart {
                 viewport: Some(viewport),
                 panes: layout(),
                 link: None,
                 symbol: None,
             })),
-            panels: Vec::new(),
-        }],
+            Vec::new(),
+        )],
         shells: BTreeMap::new(),
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
+/// The window theme [`writes_the_current_format`] writes.
+fn written_theme() -> SavedTheme {
+    SavedTheme {
+        values: strings(&[("knob.weight", "2"), ("color.up", "{color.down}")]),
+        light: BTreeMap::new(),
+        dark: strings(&[("color.down", "#7ed3bc")]),
+    }
+}
+
+/// The chart theme [`writes_the_current_format`] writes.
+fn written_chart_theme() -> SavedTheme {
+    SavedTheme {
+        light: strings(&[("color.text", "mix(#000000, #ffffff, 0.1)")]),
+        ..SavedTheme::new()
+    }
+}
+
+/// A theme layer's names and values.
+fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 /// What [`writes_the_current_format`] expects.
-const WRITTEN: &str = r#"{
-  "version": 5,
+const WRITTEN: &str = r##"{
+  "version": 6,
   "seed": 7,
   "nodes": [
     {
@@ -856,12 +884,26 @@ const WRITTEN: &str = r#"{
                 }
               ],
               "link": null,
-              "symbol": null
+              "symbol": null,
+              "theme": {
+                "light": {
+                  "color.text": "mix(#000000, #ffffff, 0.1)"
+                }
+              }
             }
           }
         ]
       },
-      "panels": [3, 1]
+      "panels": [3, 1],
+      "theme": {
+        "values": {
+          "color.up": "{color.down}",
+          "knob.weight": "2"
+        },
+        "dark": {
+          "color.down": "#7ed3bc"
+        }
+      }
     }
   ],
   "drawings": [],
@@ -870,7 +912,7 @@ const WRITTEN: &str = r#"{
     "grid": ""
   }
 }
-"#;
+"##;
 
 /// The history [`writes_the_current_format`] writes: an edit of each kind but a restore, which
 /// is written as a replace is.
@@ -1014,9 +1056,16 @@ fn writes_the_current_format() {
             history: written_history(),
         },
         windows: vec![SavedWindow {
-            key: 4,
-            layout: Some(written_layout()),
-            panels: vec![NodeId::from_index(3), NodeId::from_index(1)],
+            theme: written_theme(),
+            chart_themes: BTreeMap::from([
+                (ChartId(2), written_chart_theme()),
+                (ChartId(0), SavedTheme::new()),
+            ]),
+            ..SavedWindow::new(
+                4,
+                Some(written_layout()),
+                vec![NodeId::from_index(3), NodeId::from_index(1)],
+            )
         }],
         shells: BTreeMap::from([
             (String::from("grid"), Vec::new()),
@@ -1105,7 +1154,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
 }
 
 /// A workspace of the current version that the error cases below change one part of.
-const BASE: &str = r#"{"version": 5, "seed": 0,
+const BASE: &str = r#"{"version": 6, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
     "windows": [{"window": 2, "layout": {"split": 1, "direction": "left-to-right", "children": [
@@ -1145,8 +1194,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 5"#,
-        by: r#""version": "5""#,
+        part: r#""version": 6"#,
+        by: r#""version": "6""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -1819,7 +1868,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 5",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 6",
         ),
         (
             ReadError::Field {
@@ -1986,16 +2035,16 @@ fn version_3_opens_as_one_chart() {
         "history": {"undo": [], "redo": []}, "#;
     let viewport = Viewport::new(Timestamp(0), Timestamp(1)).unwrap();
     let one = |panes| {
-        vec![SavedWindow {
-            key: 0,
-            layout: Some(ChartLayout::single(Chart {
+        vec![SavedWindow::new(
+            0,
+            Some(ChartLayout::single(Chart {
                 viewport: Some(viewport),
                 panes,
                 link: None,
                 symbol: None,
             })),
-            panels: Vec::new(),
-        }]
+            Vec::new(),
+        )]
     };
     let panes = r#"[{"id": 3, "height": 1.0, "axes": [{"id": 4, "side": "left", "y": "auto"}]}]"#;
     let viewport_json = r#"{"start": 0, "end": 1, "y": "auto"}"#;
@@ -2091,11 +2140,7 @@ fn version_4_still_opens() {
     .unwrap();
     assert_eq!(
         read.windows,
-        [SavedWindow {
-            key: 0,
-            layout: Some(expected),
-            panels: Vec::new(),
-        }]
+        [SavedWindow::new(0, Some(expected), Vec::new())]
     );
     assert_eq!(read.graph.seed, 4);
     assert_eq!(read.graph.nodes.len(), 1);
@@ -2111,21 +2156,9 @@ fn version_5_still_opens() {
     assert_eq!(
         read.windows,
         [
-            SavedWindow {
-                key: 0,
-                layout: Some(single),
-                panels: Vec::new(),
-            },
-            SavedWindow {
-                key: 1,
-                layout: Some(fixture_split()),
-                panels: Vec::new(),
-            },
-            SavedWindow {
-                key: 2,
-                layout: None,
-                panels: vec![NodeId::from_index(0)],
-            },
+            SavedWindow::new(0, Some(single), Vec::new()),
+            SavedWindow::new(1, Some(fixture_split()), Vec::new()),
+            SavedWindow::new(2, None, vec![NodeId::from_index(0)]),
         ]
     );
     assert_eq!(
@@ -2198,11 +2231,7 @@ fn the_deepest_layout_opens_again() {
     );
     let workspace = Workspace {
         graph: SavedGraph::default(),
-        windows: vec![SavedWindow {
-            key: 0,
-            layout: Some(layout),
-            panels: Vec::new(),
-        }],
+        windows: vec![SavedWindow::new(0, Some(layout), Vec::new())],
         shells: BTreeMap::new(),
     };
     assert_eq!(
@@ -2299,3 +2328,5 @@ fn the_format_holds_no_graph_windows_or_charts() {
         assert!(!fits_format(&redone), "{edit:?} to redo");
     }
 }
+
+mod theme;

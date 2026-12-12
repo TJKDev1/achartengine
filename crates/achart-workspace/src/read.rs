@@ -20,7 +20,7 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{ReadError, SavedWindow, Workspace, check_windows};
+use crate::{ReadError, SavedTheme, SavedWindow, Workspace, check_windows};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -30,16 +30,27 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
         2 => old_chart(&root, connection_2, SavedHistory::default()),
         3 => old_chart(&root, connection_2, saved_history(&root)?),
         4 => version_4(&root),
-        5 => version_5(&root),
+        5 => version_5(&root, Themes::Ignored),
+        6 => version_5(&root, Themes::Read),
         version => Err(ReadError::UnknownVersion { version }),
     }
+}
+
+/// Whether a format version has the theme layers of windows and charts.
+#[derive(Clone, Copy)]
+enum Themes {
+    /// Version 5, which has none.
+    Ignored,
+    /// Version 6.
+    Read,
 }
 
 /// Version 5 is version 4 with a list of windows, each with its key, layout and panels, in
 /// place of one layout, a chart's viewport that may be `null`, and the shells' states
 /// (ADR 0066). A missing `panels` or `shells` is empty. The windows may come in any order.
-fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let windows = root.items("windows", saved_window)?;
+/// Version 6 adds a `theme` to a window or a chart (ADR 0060).
+fn version_5(root: &Object<'_>, themes: Themes) -> Result<Workspace, ReadError> {
+    let windows = root.items("windows", |json, path| saved_window(json, path, themes))?;
     check_windows(&windows).map_err(ReadError::Windows)?;
     let shells = match root.get("shells") {
         None => BTreeMap::new(),
@@ -68,7 +79,7 @@ fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadEr
         .collect()
 }
 
-fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
+fn saved_window(json: &Json, path: String, themes: Themes) -> Result<SavedWindow, ReadError> {
     let window = Object::new(json, path)?;
     let key = window.field("window", "an unsigned integer", as_u64)?;
     let layout = match window.get("layout") {
@@ -88,10 +99,75 @@ fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
         None => Vec::new(),
         Some(_) => window.items("panels", panel)?,
     };
-    Ok(SavedWindow {
-        key,
-        layout,
-        panels,
+    let mut saved = SavedWindow::new(key, layout, panels);
+    match themes {
+        Themes::Ignored => {}
+        Themes::Read => {
+            if let Some(json) = window.get("theme") {
+                saved.theme = saved_theme(json, window.path("theme"))?;
+            }
+            if let Some(json @ Json::Object(_)) = window.get("layout") {
+                chart_themes(json, window.path("layout"), &mut saved.chart_themes)?;
+            }
+        }
+    }
+    Ok(saved)
+}
+
+/// Reads the `theme` of each chart in the layout node `json`, which [`layout_node`] has read, into
+/// `themes`, leaving out those that set nothing.
+fn chart_themes(
+    json: &Json,
+    path: String,
+    themes: &mut BTreeMap<ChartId, SavedTheme>,
+) -> Result<(), ReadError> {
+    let node = Object::new(json, path)?;
+    if node.get("chart").is_some() {
+        let id = ChartId(node.field("chart", "an unsigned integer", as_u64)?);
+        if let Some(json) = node.get("theme") {
+            let layer = saved_theme(json, node.path("theme"))?;
+            if !layer.is_empty() {
+                themes.insert(id, layer);
+            }
+        }
+        return Ok(());
+    }
+    let children = match node.get("children") {
+        Some(Json::Array(children)) => children.as_slice(),
+        // `layout_node` read this split, so its children are an array.
+        None
+        | Some(Json::Null | Json::Bool(_) | Json::Number(_) | Json::Str(_) | Json::Object(_)) => {
+            &[]
+        }
+    };
+    for (i, child) in children.iter().enumerate() {
+        let child = Object::new(child, format!("{}[{i}]", node.path("children")))?;
+        if let Some(json) = child.get("node") {
+            chart_themes(json, child.path("node"), themes)?;
+        }
+    }
+    Ok(())
+}
+
+/// A window's or a chart's `theme`: `values`, `light` and `dark` objects of strings, each
+/// optional.
+fn saved_theme(json: &Json, path: String) -> Result<SavedTheme, ReadError> {
+    let theme = Object::new(json, path)?;
+    let strings = |name: &str| match theme.get(name) {
+        None => Ok(BTreeMap::new()),
+        Some(json) => {
+            let object = Object::new(json, theme.path(name))?;
+            object
+                .members
+                .iter()
+                .map(|(token, _)| Ok((token.clone(), object.field(token, "a string", as_string)?)))
+                .collect()
+        }
+    };
+    Ok(SavedTheme {
+        values: strings("values")?,
+        light: strings("light")?,
+        dark: strings("dark")?,
     })
 }
 
@@ -126,11 +202,7 @@ fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
 /// before version 5 opens.
 fn first_window(layout: Option<ChartLayout>) -> Vec<SavedWindow> {
     layout
-        .map(|layout| SavedWindow {
-            key: 0,
-            layout: Some(layout),
-            panels: Vec::new(),
-        })
+        .map(|layout| SavedWindow::new(0, Some(layout), Vec::new()))
         .into_iter()
         .collect()
 }

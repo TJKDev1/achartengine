@@ -330,6 +330,16 @@ resolving and shows in `Theme::source` why the durations are 0. The run loop pas
 to the app, when a window opens and on each switch; reading the system's reduced motion needs
 code for each platform, which #373 adds.
 
+A window's layer and a chart's ("per pane" in #257, as a pane holds one chart) save in
+`workspace.json`: the window's as a `theme` member of the window, a chart's as a `theme` member of
+the chart in the window's layout, each with `values`, `light` and `dark` tables of strings. They
+take version 6, the one bump ADR 0066 gathers for #296, and a version 5 file has none. The host
+checks the strings when it builds the theme, as it does a theme file's, and a value it can't read
+is skipped with a warning. The window's layer lies on the stack and its charts' on the window's.
+A window draws with its own theme through `MultiWindowApp::window_theme`, and a chart with a layer
+of its own resolves its drawing's tokens against its theme before the window draws it, so a chart
+without one costs nothing.
+
 ## Consequences
 
 - Drawing still looks a token up in a table. The table is rebuilt when a layer or the mode

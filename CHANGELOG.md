@@ -62,6 +62,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Chart` it is given, so `Windows::open` shows the chart's viewport. `ChartWindow::layout` and
   `ChartWindow::focus` return an `Option`, and `WindowError` has a `Saved` variant (#243,
   ADR 0066).
+- **workspace:** `workspace.json` is format version 6, and version 5 files still open.
+  `SavedWindow` has `theme` and `chart_themes`, so a literal of it needs them or
+  `SavedWindow::new`, and `WindowsError` has a `NoSuchChart` variant for a chart theme whose chart
+  isn't in the window (#257, ADR 0060).
 - **abi:** `Request` has an `InitCatalog` variant, so exhaustive matches on it need a new arm
   (#273, ADR 0067).
 - **draw:** a `Theme` is the engine's base, a stack of `Layer`s and a `Mode`, and its fields are
@@ -252,6 +256,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** `App::system_mode_changed` and `MultiWindowApp::system_mode_changed` tell the app
   which mode the operating system shows, when a window opens and each time it switches, so a
   theme in the `system` mode follows it (#257).
+- **desktop:** a window and a chart can have their own theme layer, which `Windows` saves in
+  `workspace.json` and draws with: `set_theme`, `set_window_theme`, `set_chart_theme` and
+  `MultiWindowApp::window_theme` (#257, ADR 0060).
 
 ### Changed
 

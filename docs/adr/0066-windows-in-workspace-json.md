@@ -111,7 +111,7 @@ engine doesn't lose them.
 and drops `panels`, and reading a version 5 file turns each window's `panels` into owners. The
 other changes ADR 0062 and [ADR 0065](0065-series-plugins.md) list (windows and charts in the
 graph, settings layers, series and app edits) all go into that one version 6, which treats
-version 5's ids this way:
+version 5's ids this way (the theme layers of ADR 0060 are the first of them in):
 
 - A version 5 window key becomes the graph's id for that window.
 - Version 5 chart ids are per window, so two windows can each have chart 0. Version 6 gives

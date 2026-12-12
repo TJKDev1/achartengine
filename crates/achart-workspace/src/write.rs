@@ -1,5 +1,6 @@
 //! A [`Workspace`] as the JSON value of the current format version.
 
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -16,7 +17,7 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{FORMAT_VERSION, SavedWindow, Workspace};
+use crate::{FORMAT_VERSION, SavedTheme, SavedWindow, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
@@ -185,32 +186,58 @@ fn port(node: NodeId, port: usize) -> Json {
 }
 
 fn window(window: &SavedWindow) -> Json {
-    object([
+    let mut written = members([
         ("window", number(window.key)),
         (
             "layout",
-            window
-                .layout
-                .as_ref()
-                .map_or(Json::Null, |layout| layout_node(layout.root())),
+            window.layout.as_ref().map_or(Json::Null, |layout| {
+                layout_node(layout.root(), &window.chart_themes)
+            }),
         ),
         (
             "panels",
             Json::Array(window.panels.iter().map(|id| number(id.index())).collect()),
         ),
-    ])
+    ]);
+    written.extend(theme(&window.theme));
+    Json::Object(written)
 }
 
-/// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`.
-fn layout_node(node: &LayoutNode) -> Json {
+/// The `theme` member for `layer`, unless it sets nothing.
+fn theme(layer: &SavedTheme) -> Option<(String, Json)> {
+    if layer.is_empty() {
+        return None;
+    }
+    let maps = [
+        ("values", &layer.values),
+        ("light", &layer.light),
+        ("dark", &layer.dark),
+    ];
+    let objects = maps
+        .into_iter()
+        .filter(|(_, values)| !values.is_empty())
+        .map(|(name, values)| {
+            let values = values
+                .iter()
+                .map(|(token, value)| (token.clone(), text(value)))
+                .collect();
+            (String::from(name), Json::Object(values))
+        })
+        .collect();
+    Some((String::from("theme"), Json::Object(objects)))
+}
+
+/// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`, with
+/// the theme layer in `themes` of each chart that has one.
+fn layout_node(node: &LayoutNode, themes: &BTreeMap<ChartId, SavedTheme>) -> Json {
     match node {
-        LayoutNode::Chart { id, chart: state } => chart(*id, state),
-        LayoutNode::Split(one) => split(one),
+        LayoutNode::Chart { id, chart: state } => chart(*id, state, themes.get(id)),
+        LayoutNode::Split(one) => split(one, themes),
     }
 }
 
-fn chart(id: ChartId, chart: &Chart) -> Json {
-    object([
+fn chart(id: ChartId, chart: &Chart, layer: Option<&SavedTheme>) -> Json {
+    let mut written = members([
         ("chart", number(id.0)),
         (
             "viewport",
@@ -228,10 +255,12 @@ fn chart(id: ChartId, chart: &Chart) -> Json {
                 .as_ref()
                 .map_or(Json::Null, |symbol| text(symbol)),
         ),
-    ])
+    ]);
+    written.extend(layer.and_then(theme));
+    Json::Object(written)
 }
 
-fn split(split: &Split) -> Json {
+fn split(split: &Split, themes: &BTreeMap<ChartId, SavedTheme>) -> Json {
     let direction = match split.direction {
         Direction::LeftToRight => "left-to-right",
         Direction::TopToBottom => "top-to-bottom",
@@ -242,7 +271,7 @@ fn split(split: &Split) -> Json {
         .map(|child| {
             object([
                 ("share", float(child.share)),
-                ("node", layout_node(&child.node)),
+                ("node", layout_node(&child.node, themes)),
             ])
         })
         .collect();
@@ -341,10 +370,14 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn object<const N: usize>(members: [(&str, Json); N]) -> Json {
-    let members: Vec<(String, Json)> = members
+fn object<const N: usize>(named: [(&str, Json); N]) -> Json {
+    Json::Object(members(named))
+}
+
+/// The members of an object, in order.
+fn members<const N: usize>(named: [(&str, Json); N]) -> Vec<(String, Json)> {
+    named
         .into_iter()
         .map(|(name, value)| (String::from(name), value))
-        .collect();
-    Json::Object(members)
+        .collect()
 }

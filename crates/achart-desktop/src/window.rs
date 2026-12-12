@@ -166,6 +166,13 @@ pub trait MultiWindowApp {
         false
     }
 
+    /// The theme the window `window` resolves its draw list's tokens with, such as the app's
+    /// theme with the window's own layer on top, which [`Windows::theme`](crate::Windows::theme)
+    /// gives. The default is [`theme`](Self::theme), for every window alike.
+    fn window_theme(&self, _window: WindowKey) -> Option<&Theme> {
+        self.theme()
+    }
+
     /// Called when a step fails, as [`App::step_failed`] is.
     ///
     /// # Errors
@@ -554,7 +561,7 @@ impl<A: MultiWindowApp> Runner<A> {
             return Ok(());
         };
         let commands = self.app.draw(&self.host, key, shown.window.inner_size())?;
-        let theme = self.app.theme().unwrap_or(&self.options.theme);
+        let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
         shown.renderer.draw(theme, &commands)?;
         Ok(())
     }
