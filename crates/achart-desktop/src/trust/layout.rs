@@ -2,8 +2,8 @@
 //! scrolls, over a row of buttons that doesn't.
 
 use achart_draw::input::WheelDelta;
-use achart_draw::theme::{ColorToken, LengthToken, Theme};
-use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
 use crate::PhysicalSize;
@@ -379,6 +379,8 @@ impl<'t> Panel<'t> {
             content,
             size: Length::Token(size),
             color: Paint::Token(color),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         }
     }
 
@@ -492,6 +494,7 @@ fn outline(rect: Rect, color: ColorToken) -> Command {
         stroke: Stroke {
             color: Paint::Token(color),
             width: Length::Token(LengthToken::ThinLineWidth),
+            dash: Dash::SOLID,
         },
         points: vec![
             start,

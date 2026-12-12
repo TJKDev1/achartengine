@@ -12,7 +12,7 @@ use achart_draw::input::{
     Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_view::Viewport;
 use alloc::boxed::Box;
 use alloc::format;
@@ -25,6 +25,7 @@ use crate::Plot;
 const STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Line),
     width: Length::Token(LengthToken::LineWidth),
+    dash: Dash::SOLID,
 };
 
 /// A source that sends its rows in its first update.

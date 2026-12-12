@@ -2,7 +2,7 @@
 
 use achart_core::Dataset;
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -108,6 +108,7 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
             let stroke = Stroke {
                 color,
                 width: style.wick_width,
+                dash: Dash::SOLID,
             };
             commands.push(Command::Segments { stroke, segments });
         }
@@ -129,7 +130,7 @@ mod tests {
     use super::{CandleStyle, candles};
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
-    use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
     use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
@@ -171,6 +172,7 @@ mod tests {
             stroke: Stroke {
                 color,
                 width: Length::Pixels(1.0),
+                dash: Dash::SOLID,
             },
             segments: segments
                 .iter()

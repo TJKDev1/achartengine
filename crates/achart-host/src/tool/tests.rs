@@ -1,7 +1,7 @@
 use achart_abi::manifest::Role;
 use achart_abi::{Response, encode_create, encode_drag, encode_draw};
 use achart_core::Timestamp;
-use achart_draw::{Command, Point};
+use achart_draw::{Command, Dash, Point};
 use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError, YScale};
 use achart_view::{LinearScale, Span, TimeScale};
 use alloc::vec;
@@ -50,6 +50,7 @@ fn each_call_sends_its_request_and_returns_the_answer() {
             stroke: achart_draw::Stroke {
                 color: achart_draw::theme::ColorToken::Drawing.into(),
                 width: 2.0.into(),
+                dash: Dash::SOLID,
             },
             points: vec![Point::new(1.0, 2.0)],
         }],

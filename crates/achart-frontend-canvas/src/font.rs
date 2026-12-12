@@ -4,13 +4,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// The weight text draws in. `Command::Text` has no weight until ADR 0061's weight tokens land
-/// (#266), so this is `weight.text`'s default, the regular weight the wgpu frontend draws.
+/// The weight text draws in, until the mapping reads `Command::Text`'s weight (#344). This is
+/// `weight.text`'s default, the regular weight the wgpu frontend draws.
 pub(crate) const TEXT_WEIGHT: u16 = 400;
 
-/// The families text draws in, as a theme writes a font (ADR 0061). `Command::Text` has no font
-/// until #266, so this is `font.ui`'s default: Inter, which the wgpu frontend ships, then the
-/// system's interface font.
+/// The families text draws in, as a theme writes a font (ADR 0061), until the mapping reads
+/// `Command::Text`'s font (#344). This is `font.ui`'s default: Inter, which the wgpu frontend
+/// ships, then the system's interface font.
 pub(crate) const TEXT_FAMILIES: &str = "Inter, ui";
 
 /// The CSS font for text of `weight` and `size` pixels in `families`, such as

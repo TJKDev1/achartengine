@@ -101,6 +101,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `remove_window` also remove the settings layers scoped to what they remove, in the same group.
   `WorkspaceError`'s `ChartsInGraph` is `NeedsVersion6`, and `Host::save_workspace` returns it
   for a graph with settings layers too (#296, ADR 0062).
+- **draw, abi:** `Command::Text` has a `font` and a `weight`, and `Stroke` a `dash`, so code that
+  builds them has to set the new fields. `Token`, `Kind`, `Resolved` and `ValueError` have
+  variants for fonts, weights and dashes, and `Resolved` is no longer `Copy`. A tool plugin's
+  text and strokes carry them; the host still reads those of ABI version 10, in `font.ui`,
+  `weight.text` and solid (#266, ADR 0061).
 
 ### Added
 
@@ -158,6 +163,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   them to a rectangle, and nests. The wgpu frontend draws it with scissor rectangles and
   Canvas2D with `save`, `clip` and `restore`; a tool plugin may send it, at most 32 deep, as
   draw-command tag 5. `ChartView` puts each line in a clip to its pane (#290, ADR 0065).
+- **draw, frontend-wgpu:** the theme's font, weight and dash tokens, which theme files set as
+  `font.ui = "Charter, ui"`, `weight.strong = 700` and `dash.grid = "4 3"`, with `Theme::families`,
+  `Theme::weight` and `Theme::dash`. The wgpu frontend draws dashes and dots, the area series'
+  default line, the desktop's crosshair and trendlines name their dash tokens, and the
+  `color-blind` layer dashes the fifth to eighth series lines (#266, ADR 0061).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a

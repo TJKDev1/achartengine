@@ -1,7 +1,7 @@
 //! The area series: a line with the space between it and a base value filled.
 
 use achart_core::Dataset;
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Command, Paint, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
@@ -30,6 +30,7 @@ impl Default for AreaStyle {
             line: Stroke {
                 color: ColorToken::Line.into(),
                 width: LengthToken::LineWidth.into(),
+                dash: DashToken::Series1.into(),
             },
             fill: ColorToken::AreaFill.into(),
             base: 0.0,
@@ -153,7 +154,7 @@ mod tests {
     use super::{AreaStyle, area};
     use crate::SeriesError;
     use crate::test_support::{closes, price_scale, time_scale};
-    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Stroke};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
@@ -162,6 +163,7 @@ mod tests {
     const LINE: Stroke = Stroke {
         color: Paint::Color(Color::rgb(0, 0, 255)),
         width: Length::Pixels(2.0),
+        dash: Dash::SOLID,
     };
     const FILL: Paint = Paint::Color(Color::rgb(0, 0, 128));
     const STYLE: AreaStyle = AreaStyle {

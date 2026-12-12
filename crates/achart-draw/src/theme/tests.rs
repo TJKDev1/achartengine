@@ -12,12 +12,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 mod file;
+mod typed;
 
 /// A layer called `name` with each token set to its value in both modes.
 fn layer(name: &str, values: &[(Token, &str)]) -> Layer {
     let mut layer = Layer::new(name);
     for (token, text) in values {
-        layer.set(*token, Value::parse(text).unwrap());
+        layer.set(*token, Value::parse_for(token.kind(), text).unwrap());
     }
     layer
 }
@@ -176,7 +177,10 @@ fn the_base_parses_and_resolves_alone() {
     for mode in Mode::ALL {
         for token in Token::all() {
             let text = base::text(token, mode);
-            assert!(Value::parse(text).is_ok(), "{mode} {token:?}: {text}");
+            assert!(
+                Value::parse_for(token.kind(), text).is_ok(),
+                "{mode} {token:?}: {text}"
+            );
             assert!(!text.contains("below("), "{mode} {token:?}: {text}");
         }
         let base = Theme::new(mode);
@@ -351,12 +355,18 @@ fn names_find_their_tokens() {
                 assert_eq!(MotionToken::from_name(motion.name()), Some(motion));
                 (Kind::Duration, "motion.")
             }
+            Token::Font(font) => (Kind::Font, font.name()),
+            Token::Weight(weight) => (Kind::Weight, weight.name()),
+            Token::Dash(dash) => (Kind::Dash, dash.name()),
         };
         assert_eq!(token.kind(), kind, "{token:?}");
         assert!(token.name().starts_with(prefix), "{token:?}");
     }
     let count = names.len();
-    assert_eq!(count, 45, "21 colours, 12 lengths, 3 durations and 9 knobs");
+    assert_eq!(
+        count, 62,
+        "21 colours, 12 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+    );
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), count, "names are unique");

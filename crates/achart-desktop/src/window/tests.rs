@@ -7,8 +7,8 @@ use achart_core::{
 };
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
-use achart_draw::{Length, Paint, Point};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
+use achart_draw::{Font, Length, Paint, Point, Weight};
 use winit::dpi::PhysicalSize;
 
 use super::{
@@ -36,6 +36,8 @@ const DRAWN: Command = Command::Text {
     content: String::new(),
     size: Length::Token(LengthToken::SmallTextSize),
     color: Paint::Token(ColorToken::Text),
+    font: Font::Token(FontToken::Ui),
+    weight: Weight::Token(WeightToken::Text),
 };
 
 impl App for Recorder {

@@ -1,5 +1,7 @@
 //! The tokens a theme gives values to, with their names in theme files.
 
+use super::{DashToken, FontToken, WeightToken};
+
 /// A named colour of the theme.
 ///
 /// Names start with `color.`. Both modes of the base, with or without the `color-blind` layer,
@@ -309,7 +311,8 @@ impl Knob {
 }
 
 /// What a token holds. A value has to give a result of its token's kind, except that a number
-/// counts as pixels for a length and milliseconds for a duration.
+/// counts as pixels for a length, milliseconds for a duration and a weight for a weight. A theme
+/// file reads a font's or a dash's value in its own form ([`Value::parse_for`](super::Value::parse_for)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// A colour.
@@ -320,9 +323,15 @@ pub enum Kind {
     Duration,
     /// A plain number.
     Number,
+    /// A list of font families, ending in a generic one.
+    Font,
+    /// A text weight, from 100 to 900 in steps of 100.
+    Weight,
+    /// A dash pattern.
+    Dash,
 }
 
-/// Any token of the theme: a colour, a length, a duration or a knob.
+/// Any token of the theme: a colour, a length, a duration, a knob, a font, a weight or a dash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Token {
     /// A colour token.
@@ -333,16 +342,32 @@ pub enum Token {
     Motion(MotionToken),
     /// A knob.
     Knob(Knob),
+    /// A font token.
+    Font(FontToken),
+    /// A weight token.
+    Weight(WeightToken),
+    /// A dash token.
+    Dash(DashToken),
 }
 
 impl Token {
-    /// Every token, in the order theme files list them: colours, lengths, durations, knobs.
+    /// Every token, in the order theme files list them: colours, lengths, durations, knobs,
+    /// fonts, weights, dashes.
     pub fn all() -> impl Iterator<Item = Self> {
         let colors = ColorToken::ALL.into_iter().map(Self::Color);
         let lengths = LengthToken::ALL.into_iter().map(Self::Length);
         let motions = MotionToken::ALL.into_iter().map(Self::Motion);
         let knobs = Knob::ALL.into_iter().map(Self::Knob);
-        colors.chain(lengths).chain(motions).chain(knobs)
+        let fonts = FontToken::ALL.into_iter().map(Self::Font);
+        let weights = WeightToken::ALL.into_iter().map(Self::Weight);
+        let dashes = DashToken::ALL.into_iter().map(Self::Dash);
+        colors
+            .chain(lengths)
+            .chain(motions)
+            .chain(knobs)
+            .chain(fonts)
+            .chain(weights)
+            .chain(dashes)
     }
 
     /// The token's name in theme files, such as `color.up` or `knob.density`.
@@ -353,6 +378,9 @@ impl Token {
             Self::Length(token) => token.name(),
             Self::Motion(token) => token.name(),
             Self::Knob(knob) => knob.name(),
+            Self::Font(token) => token.name(),
+            Self::Weight(token) => token.name(),
+            Self::Dash(token) => token.name(),
         }
     }
 
@@ -370,6 +398,9 @@ impl Token {
             Self::Length(_) => Kind::Length,
             Self::Motion(_) => Kind::Duration,
             Self::Knob(knob) => knob.kind(),
+            Self::Font(_) => Kind::Font,
+            Self::Weight(_) => Kind::Weight,
+            Self::Dash(_) => Kind::Dash,
         }
     }
 }
@@ -395,5 +426,23 @@ impl From<MotionToken> for Token {
 impl From<Knob> for Token {
     fn from(knob: Knob) -> Self {
         Self::Knob(knob)
+    }
+}
+
+impl From<FontToken> for Token {
+    fn from(token: FontToken) -> Self {
+        Self::Font(token)
+    }
+}
+
+impl From<WeightToken> for Token {
+    fn from(token: WeightToken) -> Self {
+        Self::Weight(token)
+    }
+}
+
+impl From<DashToken> for Token {
+    fn from(token: DashToken) -> Self {
+        Self::Dash(token)
     }
 }

@@ -2,7 +2,7 @@
 //! a signal, a fill or an earnings date, with an optional label.
 
 use achart_core::{Dataset, Timestamp};
-use achart_draw::theme::ColorToken;
+use achart_draw::theme::{ColorToken, FontToken, WeightToken};
 use achart_draw::{Command, Paint, Point};
 use achart_view::{TimeScale, pixel_columns};
 use alloc::string::String;
@@ -354,6 +354,8 @@ impl Drawn {
             content: String::from(content),
             size: style.text_size.into(),
             color,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         });
     }
 
@@ -373,6 +375,7 @@ mod tests {
     use crate::CandleStyle;
     use crate::test_support::{bars, price_scale, time_scale, without};
     use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
+    use achart_draw::theme::{FontToken, WeightToken};
     use achart_draw::{Color, Command, Length, Paint, Point};
     use achart_series::SeriesError;
     use achart_view::{LinearScale, Span};
@@ -436,6 +439,8 @@ mod tests {
             content: String::from(content),
             size: Length::Pixels(10.0),
             color,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         }
     }
 

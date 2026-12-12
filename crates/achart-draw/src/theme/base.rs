@@ -10,7 +10,10 @@
 
 use alloc::collections::BTreeMap;
 
-use super::{ColorToken, Knob, Layer, LengthToken, Mode, MotionToken, Token, Value};
+use super::{
+    ColorToken, DashToken, FontToken, Knob, Layer, LengthToken, Mode, MotionToken, Token, Value,
+    WeightToken,
+};
 
 /// The base's value for `token` in `mode`, as written.
 pub(super) const fn text(token: Token, mode: Mode) -> &'static str {
@@ -19,13 +22,21 @@ pub(super) const fn text(token: Token, mode: Mode) -> &'static str {
         Token::Length(token) => length(token),
         Token::Motion(token) => motion(token),
         Token::Knob(knob) => self::knob(knob, mode),
+        Token::Font(token) => font(token),
+        Token::Weight(token) => weight(token),
+        Token::Dash(token) => dash(token),
     }
 }
 
 /// The base's values for `mode`, parsed.
 pub(super) fn values(mode: Mode) -> BTreeMap<Token, Value> {
     Token::all()
-        .filter_map(|token| Some((token, Value::parse(text(token, mode)).ok()?)))
+        .filter_map(|token| {
+            Some((
+                token,
+                Value::parse_for(token.kind(), text(token, mode)).ok()?,
+            ))
+        })
         .collect()
 }
 
@@ -109,6 +120,41 @@ const fn motion(token: MotionToken) -> &'static str {
     }
 }
 
+/// The fonts, the same in both modes.
+const fn font(token: FontToken) -> &'static str {
+    match token {
+        FontToken::Ui => "Inter, ui",
+        FontToken::Mono => "mono",
+        FontToken::Axis => "{font.ui}",
+    }
+}
+
+/// The weights, the same in both modes.
+const fn weight(token: WeightToken) -> &'static str {
+    match token {
+        WeightToken::Text => "400",
+        WeightToken::Strong => "600",
+        WeightToken::Selected => "{weight.strong}",
+    }
+}
+
+/// The dashes: every line is solid in both modes.
+const fn dash(token: DashToken) -> &'static str {
+    match token {
+        DashToken::Grid
+        | DashToken::Crosshair
+        | DashToken::Drawing
+        | DashToken::Series1
+        | DashToken::Series2
+        | DashToken::Series3
+        | DashToken::Series4
+        | DashToken::Series5
+        | DashToken::Series6
+        | DashToken::Series7
+        | DashToken::Series8 => "none",
+    }
+}
+
 /// The knobs. Only the canvas and the ink differ between the modes.
 const fn knob(knob: Knob, mode: Mode) -> &'static str {
     match knob {
@@ -131,9 +177,21 @@ const fn knob(knob: Knob, mode: Mode) -> &'static str {
 ///
 /// It sets the colours of data, drawings and the accent, and the fills and the selected drawing
 /// follow them. In dark mode the blue is lighter, at the same hue, to reach a contrast of 3 on
-/// the dark greys and 4.5 under the text on the accent.
+/// the dark greys and 4.5 under the text on the accent. It dashes the fifth to eighth series
+/// lines, each differently, so lines stay apart where the hues run out (ADR 0061).
 pub(super) fn color_blind() -> Layer {
     let mut layer = Layer::new("color-blind");
+    let dashes = [
+        (DashToken::Series5, "4 2"),
+        (DashToken::Series6, "0 2"),
+        (DashToken::Series7, "6 2 0 2"),
+        (DashToken::Series8, "8 3 2 3"),
+    ];
+    for (token, text) in dashes {
+        if let Ok(value) = Value::parse_for(super::Kind::Dash, text) {
+            layer.set(token, value);
+        }
+    }
     let both = [
         (ColorToken::Down, "#d55e00"),
         // Okabe and Ito's bluish green, so drawings don't look like the blue and vermilion data.

@@ -13,7 +13,8 @@ use crate::{
 };
 use achart_core::NodeDescription;
 use achart_core::{Graph, NodeId, Recomputed, Timestamp};
-use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{FontToken, WeightToken};
+use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_view::{LinearScale, LogScale, Span, TimeScale};
@@ -32,7 +33,8 @@ fn describe(kind: &str) -> NodeDescription {
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
 const LINEAR_DRAW_HASH: u64 = 0x84b3_b5c9_a407_14f7;
 const LOG_DRAW_HASH: u64 = 0x3e6b_2307_7c15_80c3;
-const MARKS_DRAW_HASH: u64 = 0x386e_afd8_a02f_622c;
+/// The area's line names `dash.series-1` since ADR 0061.
+const MARKS_DRAW_HASH: u64 = 0x0e17_5743_557b_a26e;
 
 struct Slice {
     graph: Graph,
@@ -92,6 +94,7 @@ fn draw(slice: &Slice, y: &impl ValueScale) -> Vec<Command> {
     let stroke = Stroke {
         color: Paint::Color(Color::rgb(41, 98, 255)),
         width: Length::Pixels(1.5),
+        dash: Dash::SOLID,
     };
     let mut commands = Vec::new();
     for (node, column) in [
@@ -178,10 +181,9 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.bytes(&[0]);
                 hash.paint(*color);
                 hash.len(rects.len());
-                for rect in rects {
-                    for value in [rect.x, rect.y, rect.width, rect.height] {
-                        hash.f32(value);
-                    }
+                let edges = rects.iter().flat_map(|r| [r.x, r.y, r.width, r.height]);
+                for value in edges {
+                    hash.f32(value);
                 }
             }
             Command::FillTriangles { color, triangles } => {
@@ -214,13 +216,15 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 content,
                 size,
                 color,
+                font,
+                weight,
             } => {
                 hash.bytes(&[3]);
                 hash.point(*origin);
-                hash.len(content.len());
-                hash.bytes(content.as_bytes());
+                hash.str(content);
                 hash.length(*size);
                 hash.paint(*color);
+                hash.font(*font, *weight);
             }
             Command::Clip {
                 offset,
@@ -250,6 +254,12 @@ impl Fnv {
             self.0 ^= u64::from(byte);
             self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
         }
+    }
+
+    /// `text`'s length, then its bytes.
+    fn str(&mut self, text: &str) {
+        self.len(text.len());
+        self.bytes(text.as_bytes());
     }
 
     fn len(&mut self, len: usize) {
@@ -295,8 +305,39 @@ impl Fnv {
         }
     }
 
+    /// A solid line hashes as nothing, as before dashes, and any other dash as 255 and then its
+    /// token's name or its lengths.
     fn stroke(&mut self, stroke: Stroke) {
         self.paint(stroke.color);
         self.length(stroke.width);
+        match stroke.dash {
+            Dash::Pattern(pattern) => {
+                if !pattern.is_solid() {
+                    self.bytes(&[u8::MAX]);
+                    for &length in pattern.lengths() {
+                        self.f32(length);
+                    }
+                }
+            }
+            Dash::Token(token) => {
+                self.bytes(&[u8::MAX]);
+                self.bytes(token.name().as_bytes());
+            }
+        }
+    }
+
+    /// Text in `font.ui` at `weight.text` hashes as nothing, as before fonts, and any other font
+    /// or weight as 255 and then its names or number.
+    fn font(&mut self, font: Font, weight: Weight) {
+        let Font::Token(font) = font;
+        if font == FontToken::Ui && weight == Weight::Token(WeightToken::Text) {
+            return;
+        }
+        self.bytes(&[u8::MAX]);
+        self.bytes(font.name().as_bytes());
+        match weight {
+            Weight::Number(number) => self.bytes(&number.to_le_bytes()),
+            Weight::Token(token) => self.bytes(token.name().as_bytes()),
+        }
     }
 }

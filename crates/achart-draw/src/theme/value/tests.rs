@@ -3,7 +3,8 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Term, Value, ValueError};
+use super::{FontPart, Form, Term, Value, ValueError};
+use crate::theme::Kind;
 use crate::{Color, Oklch};
 
 fn color(color: Color) -> Term {
@@ -22,7 +23,10 @@ fn oklch(lightness: f64, chroma: f64, hue: f64, alpha: f64) -> Term {
 }
 
 fn terms(text: &str) -> Vec<Term> {
-    Value::parse(text).unwrap().product
+    match Value::parse(text).unwrap().form {
+        Form::Product(terms) => terms,
+        form @ (Form::Font(_) | Form::Dash(_)) => panic!("{text} parsed as {form:?}"),
+    }
 }
 
 fn reference(name: &str) -> Term {
@@ -272,6 +276,14 @@ fn value_errors_explain_themselves() {
         ),
         (ValueError::TooDeep, "functions nest more than 32 deep"),
         (
+            ValueError::BadFamily("{a".to_owned()),
+            "`{a` isn't a font family such as Inter or ui",
+        ),
+        (
+            ValueError::BadDash("4 x".to_owned()),
+            "`4 x` isn't a dash such as \"4 3\" or \"none\"",
+        ),
+        (
             ValueError::TooLong(1025),
             "the value is 1025 bytes long, more than 1024",
         ),
@@ -353,4 +365,130 @@ fn values_are_at_most_1_kib() {
     );
     let padded = alloc::format!("  {longest}  ");
     assert!(Value::parse(&padded).is_ok(), "spaces around don't count");
+}
+
+fn font(text: &str) -> Result<Vec<FontPart>, ValueError> {
+    match Value::parse_for(Kind::Font, text)?.form {
+        Form::Font(parts) => Ok(parts),
+        form @ (Form::Product(_) | Form::Dash(_)) => panic!("{text} parsed as {form:?}"),
+    }
+}
+
+fn family(name: &str) -> FontPart {
+    FontPart::Family(name.to_owned())
+}
+
+#[test]
+fn fonts_parse_into_families_and_fonts() {
+    assert_eq!(
+        font("  Source Serif 4 ,{font.ui},below( {font.ui} ) ,mono "),
+        Ok(vec![
+            family("Source Serif 4"),
+            FontPart::Font(reference("font.ui")),
+            FontPart::Font(Term::Below("font.ui".to_owned())),
+            family("mono"),
+        ]),
+    );
+    let written = "Charter,  {font.ui}";
+    assert_eq!(
+        Value::parse_for(Kind::Font, written).unwrap().to_string(),
+        written,
+        "a font writes as it was read"
+    );
+}
+
+#[test]
+fn bad_fonts_are_refused() {
+    let bad_family = |text: &str| ValueError::BadFamily(text.to_owned());
+    let cases = [
+        ("", bad_family("")),
+        ("Inter,", bad_family("")),
+        ("Inter, , ui", bad_family("")),
+        ("\"Inter\"", bad_family("\"Inter\"")),
+        ("In}ter", bad_family("In}ter")),
+        ("In'ter", bad_family("In'ter")),
+        ("Inter)", bad_family("Inter)")),
+        ("In\tter", bad_family("In\tter")),
+        ("mix(#000000, #ffffff, 0.5)", bad_family("mix(#000000")),
+        ("Inter, mix(#000000)", bad_family("mix(#000000)")),
+        (
+            "Inter, {font.ui",
+            ValueError::BadReference("{font.ui".to_owned()),
+        ),
+        ("Inter,  {font.ui} x", ValueError::Unexpected(18)),
+        ("Inter, below({font.ui}) x", ValueError::Unexpected(24)),
+        ("Inter, below(", ValueError::UnexpectedEnd),
+    ];
+    for (text, error) in cases {
+        assert_eq!(font(text), Err(error), "{text}");
+    }
+    let long = "a".repeat(Value::MAX_LENGTH + 1);
+    assert_eq!(font(&long), Err(ValueError::TooLong(1025)), "too long");
+}
+
+fn dash(text: &str) -> Result<Form, ValueError> {
+    Value::parse_for(Kind::Dash, text).map(|value| value.form)
+}
+
+#[test]
+fn dashes_parse_into_lengths_or_references() {
+    let cases = [
+        ("none", Form::Dash(vec![])),
+        (" 4  3 ", Form::Dash(vec![4.0, 3.0])),
+        ("-1 0.5 1e1", Form::Dash(vec![-1.0, 0.5, 10.0])),
+        ("{dash.grid}", Form::Product(vec![reference("dash.grid")])),
+        (
+            "below({dash.grid})",
+            Form::Product(vec![Term::Below("dash.grid".to_owned())]),
+        ),
+    ];
+    for (text, form) in cases {
+        assert_eq!(dash(text), Ok(form), "{text}");
+    }
+    assert_eq!(
+        Value::parse_for(Kind::Dash, " 4  3 ").unwrap().to_string(),
+        "4  3",
+        "a dash writes as it was read, trimmed"
+    );
+}
+
+#[test]
+fn bad_dashes_are_refused() {
+    let cases = [
+        ("", ValueError::UnexpectedEnd),
+        ("4 x", ValueError::BadDash("4 x".to_owned())),
+        ("4,3", ValueError::BadDash("4,3".to_owned())),
+        ("None", ValueError::BadDash("None".to_owned())),
+        (
+            "{dash.grid",
+            ValueError::BadReference("{dash.grid".to_owned()),
+        ),
+        ("below({dash.grid}) 2", ValueError::Unexpected(19)),
+    ];
+    for (text, error) in cases {
+        assert_eq!(dash(text), Err(error), "{text}");
+    }
+    let long = "1 ".repeat(Value::MAX_LENGTH);
+    assert_eq!(
+        dash(&long),
+        Err(ValueError::TooLong(2 * Value::MAX_LENGTH - 1)),
+        "too long"
+    );
+}
+
+#[test]
+fn other_kinds_parse_as_products() {
+    for kind in [
+        Kind::Color,
+        Kind::Length,
+        Kind::Duration,
+        Kind::Number,
+        Kind::Weight,
+    ] {
+        assert_eq!(
+            Value::parse_for(kind, " 2 * {knob.weight} "),
+            Value::parse("2 * {knob.weight}"),
+            "{kind:?}"
+        );
+    }
 }

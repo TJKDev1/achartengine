@@ -36,8 +36,8 @@ use achart_desktop::{
     WindowOptions, Windows, chord_from_text, chosen_theme, run_windows,
 };
 use achart_draw::input::Input;
-use achart_draw::theme::{BuiltIn, ColorToken, LengthToken, Mode, Theme};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::theme::{BuiltIn, ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
 use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
@@ -270,6 +270,7 @@ fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
         stroke: Stroke {
             color: Paint::Token(color),
             width: Length::Token(LengthToken::LineWidth),
+            dash: Dash::SOLID,
         },
     }
 }
@@ -500,6 +501,8 @@ impl MultiWindowApp for Demo {
                 content: status.clone(),
                 size: Length::Token(LengthToken::TextSize),
                 color: Paint::Token(ColorToken::Text),
+                font: FontToken::Ui.into(),
+                weight: WeightToken::Text.into(),
             });
         }
         Ok(commands)

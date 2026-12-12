@@ -152,7 +152,7 @@ impl ThemeFile {
             Some(Mode::Light) => &mut self.layer.light,
             Some(Mode::Dark) => &mut self.layer.dark,
         };
-        insert_new(values, token, read_value(value)?, name)
+        insert_new(values, token, read_value(token, value)?, name)
     }
 }
 
@@ -321,13 +321,14 @@ fn is_comment(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with('#')
 }
 
-/// A value: a number as it stands, or a [`Value`] in quotes.
-fn read_value(text: &str) -> Result<Value, Problem> {
+/// A value for `token`: a number as it stands, or a [`Value`] in quotes, read by the token's kind.
+fn read_value(token: Token, text: &str) -> Result<Value, Problem> {
     let quoted = unquote(text);
     if quoted.is_none() && read_number(text).is_none() {
         return Err(Problem::NeedsQuotes(text.to_owned()));
     }
-    Value::parse(quoted.unwrap_or(text)).map_err(|error| Problem::BadValue(text.to_owned(), error))
+    Value::parse_for(token.kind(), quoted.unwrap_or(text))
+        .map_err(|error| Problem::BadValue(text.to_owned(), error))
 }
 
 /// Sets `slot` to `value`, unless the file set it earlier as `name`.

@@ -14,8 +14,8 @@ use std::sync::Arc;
 use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Recomputed, Timestamp};
 use achart_core::{NodeDescription, NodeFactory, NodeId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
-use achart_draw::theme::{ColorToken, LengthToken, Theme};
-use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_frontend_wgpu::{InputTranslator, WindowRenderer};
 use achart_indicators::Sma;
 use achart_market_series::{CandleStyle, candles};
@@ -48,6 +48,7 @@ const AVERAGE_BARS: u32 = 20;
 const AVERAGE_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Line),
     width: Length::Token(LengthToken::LineWidth),
+    dash: Dash::SOLID,
 };
 /// Pixels left free around the chart.
 const MARGIN: f64 = 24.0;
@@ -206,6 +207,8 @@ impl Chart {
             content: format!("Random walk, SMA {AVERAGE_BARS}    close {close:.2}"),
             size: TITLE_SIZE,
             color: TITLE_COLOR,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         })
     }
 

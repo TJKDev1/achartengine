@@ -2,8 +2,9 @@
 //!
 //! Every shape becomes triangles, filled triangles as they are and everything else as quads split
 //! in two, so the whole draw list draws with one pipeline and one draw call. A line is a quad
-//! around each segment, as wide as the stroke. Polylines have no joins yet, which shows as a
-//! notch at the corners of thick lines.
+//! around each segment, as wide as the stroke, or around each dash of a dashed line, and a dash
+//! of length 0 is a dot. Polylines have no joins yet, which shows as a notch at the corners of
+//! thick lines.
 //!
 //! A clip moves the shapes inside it and cuts the vertex list into batches, each drawn with a
 //! scissor rectangle, the intersection of the clips around it rounded to whole pixels. Lists
@@ -16,7 +17,7 @@
 use core::ops::Range;
 
 use achart_draw::theme::Theme;
-use achart_draw::{Color, Command, Point, Rect, Stroke};
+use achart_draw::{Color, Command, DashPattern, Point, Rect, Stroke};
 
 use crate::text::{AtlasRect, SOLID_TEXEL, Text};
 
@@ -117,6 +118,8 @@ struct Line {
     color: Color,
     /// In pixels.
     width: f32,
+    /// The dash pattern, solid if the dashes are too fine to draw.
+    dash: DashPattern,
 }
 
 /// The edges of a rectangle on the surface, in pixels.
@@ -141,6 +144,63 @@ impl Bounds {
         has_area.then_some(both)
     }
 }
+
+impl Line {
+    /// The pixels one repeat of the dash pattern covers, 0 for a solid line.
+    fn period(&self) -> f32 {
+        self.dash.lengths().iter().sum::<f32>() * self.width
+    }
+}
+
+/// A straight line along which dashes are laid.
+struct Run {
+    from: Point,
+    /// The unit vector from `from` toward the line's end.
+    direction: (f32, f32),
+    /// In pixels.
+    length: f32,
+}
+
+impl Run {
+    /// The point `distance` pixels along the run.
+    fn at(&self, distance: f32) -> Point {
+        Point::new(
+            self.from.x + self.direction.0 * distance,
+            self.from.y + self.direction.1 * distance,
+        )
+    }
+}
+
+/// The shortest dash pattern drawn, in pixels. Finer dashes blur into a solid line anyway, and
+/// the limit keeps a long line from turning into millions of quads.
+const MIN_PERIOD: f32 = 2.0;
+
+/// The most repeats of a dash pattern one line draws, enough for 131,072 pixels of line at the
+/// shortest period. A longer visible part, only possible on a line hundreds of thousands of
+/// pixels wide, ends its dashes there.
+const MAX_REPEATS: u32 = 65_536;
+
+/// The corners of a dot, on a circle of radius 1: twelve, every 30°, written out so they come
+/// out the same on every platform.
+const DOT: [(f32, f32); 12] = {
+    const HALF: f32 = 0.5;
+    // √3 / 2.
+    const ROOT: f32 = 0.866_025_4;
+    [
+        (1.0, 0.0),
+        (ROOT, HALF),
+        (HALF, ROOT),
+        (0.0, 1.0),
+        (-HALF, ROOT),
+        (-ROOT, HALF),
+        (-1.0, 0.0),
+        (-ROOT, -HALF),
+        (-HALF, -ROOT),
+        (0.0, -1.0),
+        (HALF, -ROOT),
+        (ROOT, -HALF),
+    ]
+};
 
 /// Triangles being built for a surface of a given size.
 struct Mesh<'t> {
@@ -178,22 +238,26 @@ impl Mesh<'_> {
             Command::Segments { stroke, segments } => {
                 let line = self.line(*stroke);
                 for [from, to] in segments {
-                    self.push_segment(*from, *to, line);
+                    self.push_line(*from, *to, line, 0.0);
                 }
             }
             Command::Polyline { stroke, points } => {
                 let line = self.line(*stroke);
+                let mut phase = 0.0;
                 for pair in points.windows(2) {
                     if let [from, to] = pair {
-                        self.push_segment(*from, *to, line);
+                        phase = self.push_line(*from, *to, line, phase);
                     }
                 }
             }
+            // The frontend draws every text in Inter Regular until it has a registry of fonts
+            // (#87).
             Command::Text {
                 origin,
                 content,
                 size,
                 color,
+                ..
             } => {
                 let (pixels, fill) = (self.theme.pixels(*size), self.theme.paint(*color));
                 // Laid out where it lands, so its glyphs snap to the surface's pixels.
@@ -279,12 +343,121 @@ impl Mesh<'_> {
         Point::new(point.x + self.offset.x, point.y + self.offset.y)
     }
 
-    /// The colour and width of `stroke` in the theme.
+    /// The colour, width and dash of `stroke` in the theme.
     fn line(&self, stroke: Stroke) -> Line {
-        Line {
+        let mut line = Line {
             color: self.theme.paint(stroke.color),
             width: self.theme.pixels(stroke.width),
+            dash: self.theme.dash(stroke.dash),
+        };
+        // Also false for a width or a period that isn't a number.
+        let fine = !(line.period() >= MIN_PERIOD && line.period().is_finite());
+        if fine {
+            line.dash = DashPattern::SOLID;
         }
+        line
+    }
+
+    /// Adds the line from `from` to `to`, `phase` pixels into its dash pattern, and returns how
+    /// far into the pattern its end is, which is where a polyline's next segment starts.
+    fn push_line(&mut self, from: Point, to: Point, line: Line, phase: f32) -> f32 {
+        if line.dash.is_solid() {
+            self.push_segment(from, to, line);
+            return 0.0;
+        }
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let length = (dx * dx + dy * dy).sqrt();
+        // A segment with no length draws nothing below, as no part of it is visible.
+        if !length.is_finite() {
+            return phase;
+        }
+        let run = Run {
+            from,
+            direction: (dx / length, dy / length),
+            length,
+        };
+        if let Some(visible) = self.visible(&run, line.width) {
+            self.push_dashes(&run, visible, line, phase);
+        }
+        (phase + length) % line.period()
+    }
+
+    /// Adds the repeats of the dash pattern that reach between `start` and `end` pixels from the
+    /// start of `run`, which lies `phase` pixels into the pattern. Only these are drawn, so a line
+    /// that runs far off the surface costs no more than one that stops near its edge.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "the repeats are a whole number that the visible part, at most a few thousand \
+                  pixels over a period of at least MIN_PERIOD, keeps small"
+    )]
+    fn push_dashes(&mut self, run: &Run, (start, end): (f32, f32), line: Line, phase: f32) {
+        let period = line.period();
+        // The start of the repeat `start` lies in, in pixels from the run's start. The repeats
+        // from there cover up to `end` and at most one past it.
+        let first = start - (start + phase) % period;
+        let repeats = (((end - start) / period).ceil() as u32)
+            .saturating_add(1)
+            .min(MAX_REPEATS);
+        for repeat in 0..repeats {
+            let mut offset = first + repeat as f32 * period;
+            for (index, &dash) in line.dash.lengths().iter().enumerate() {
+                let pixels = dash * line.width;
+                let drawn = index % 2 == 0;
+                if drawn && pixels == 0.0 && (0.0..run.length).contains(&offset) {
+                    self.push_dot(run.at(offset), line);
+                } else if drawn {
+                    // Cut to the run. A dash outside it is cut to no length, and
+                    // `push_segment` draws nothing for that.
+                    let from = offset.max(0.0);
+                    let to = (offset + pixels).min(run.length).max(from);
+                    self.push_segment(run.at(from), run.at(to), line);
+                }
+                offset += pixels;
+            }
+        }
+    }
+
+    /// The part of `run` that lies inside the current clip, or within `margin` pixels of it, in
+    /// pixels from its start, or `None` if none of it does. The clip is the surface when no clip
+    /// is around the run.
+    fn visible(&self, run: &Run, margin: f32) -> Option<(f32, f32)> {
+        let (mut start, mut end) = (0.0_f32, run.length);
+        let axes = [
+            (
+                run.from.x + self.offset.x,
+                run.direction.0,
+                (self.clip.left, self.clip.right),
+            ),
+            (
+                run.from.y + self.offset.y,
+                run.direction.1,
+                (self.clip.top, self.clip.bottom),
+            ),
+        ];
+        for (position, direction, (near, far)) in axes {
+            // Where the run crosses each edge, in pixels from its start. A run along an axis
+            // crosses neither, and the division gives infinities whose signs keep it whole or
+            // drop it.
+            let crossing = |edge: f32| (edge - position) / direction;
+            let (low, high) = (crossing(near - margin), crossing(far + margin));
+            start = start.max(low.min(high));
+            end = end.min(low.max(high));
+        }
+        (start < end).then_some((start, end))
+    }
+
+    /// Adds a dot as wide as `line`, centred on `center`.
+    fn push_dot(&mut self, center: Point, line: Line) {
+        let radius = line.width / 2.0;
+        let corner = |(x, y): (f32, f32)| Point::new(center.x + x * radius, center.y + y * radius);
+        let mut corners = Vec::with_capacity(DOT.len() * 3);
+        for (index, &point) in DOT.iter().enumerate() {
+            let next = DOT.get(index + 1).copied().unwrap_or(DOT[0]);
+            corners.extend([center, corner(point), corner(next)]);
+        }
+        self.push_solid(&corners, line.color);
     }
 
     /// Adds a quad as wide as `line`, centred on the line from `from` to `to`.
@@ -430,11 +603,16 @@ const fn texels(count: u32) -> f32 {
 }
 
 #[cfg(test)]
+mod dash_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{Batch, Scissor, Triangles, VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
     use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
-    use achart_draw::theme::{ColorToken, Layer, LengthToken, Mode, Theme, Value};
-    use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+    use achart_draw::theme::{
+        ColorToken, FontToken, Layer, LengthToken, Mode, Theme, Value, WeightToken,
+    };
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 
     const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
     const SEE_THROUGH: Paint = Paint::Color(Color {
@@ -467,6 +645,8 @@ mod tests {
             content: String::from(content),
             size: Length::Pixels(12.0),
             color: SEE_THROUGH,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         }
     }
 
@@ -537,6 +717,7 @@ mod tests {
         let stroke = Stroke {
             color: SEE_THROUGH,
             width: Length::Pixels(4.0),
+            dash: Dash::SOLID,
         };
         // On a 256 pixel surface every position below is exact in f32.
         let horizontal = Command::Segments {
@@ -612,6 +793,7 @@ mod tests {
         let stroke = Stroke {
             color: RED,
             width: Length::Pixels(2.0),
+            dash: Dash::SOLID,
         };
         let points = vec![
             Point::new(0.0, 0.0),
@@ -648,6 +830,7 @@ mod tests {
         let stroke = Stroke {
             color: RED,
             width: Length::Pixels(2.0),
+            dash: Dash::SOLID,
         };
         let here = Point::new(5.0, 5.0);
         let commands = [Command::Segments {
@@ -816,6 +999,7 @@ mod tests {
                 stroke: Stroke {
                     color: RED,
                     width: Length::Pixels(f32::NAN),
+                    dash: Dash::SOLID,
                 },
                 segments: vec![[Point::new(5.0, 5.0), Point::new(50.0, 50.0)]],
             },
@@ -844,6 +1028,7 @@ mod tests {
                 stroke: Stroke {
                     color: ColorToken::Down.into(),
                     width: LengthToken::LineWidth.into(),
+                    dash: Dash::SOLID,
                 },
                 segments: vec![[Point::new(32.0, 64.0), Point::new(96.0, 64.0)]],
             },
