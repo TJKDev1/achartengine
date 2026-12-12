@@ -34,6 +34,9 @@ made it and the tool's state as MessagePack bytes. The graph keeps drawings, so 
 host edits that undo takes back
 ([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0038](adr/0038-drawings-and-tools.md)).
 
+**Feed**: a native source node of the web host that emits the rows a page gives it, as `reset`,
+`append`, `update_last` or older rows ([§4.8](DESIGN.md#48-web-host-achart-web), [ADR 0068](adr/0068-lite-web-build.md)).
+
 **Feedback edge**: a connection that hands the changes its source makes in one step to its
 target at the start of the next, so a strategy can read its broker's fills. The wires then form
 a loop, but the order the nodes run in doesn't: the target runs before the source in every step
@@ -66,6 +69,9 @@ column in ascending order, with no NaN or missing values ([§5](DESIGN.md#5-data
 redistributed. The graph records the licence of everything a node has read, and the host checks
 each call a plugin makes that sends data out of the app against that record
 ([§5](DESIGN.md#5-data-model), [§8](DESIGN.md#8-permissions-d9)).
+
+**Lite build**: the web build without the plugin host, with its series and indicators compiled
+in. The **full build** is the same crate with the plugin host ([§4.8](DESIGN.md#48-web-host-achart-web), [ADR 0068](adr/0068-lite-web-build.md)).
 
 **Logical clock**: the time the engine gives nodes in place of the wall clock. The host passes it
 to each `step(now)`, and nodes read it from their `Context` ([§7](DESIGN.md#7-determinism-d8)).
@@ -176,6 +182,9 @@ drawing's state. A tool plugin answers those calls as the Create, Drag and Draw 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record
 ([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
+
+**Way up**: how a page on the lite build moves to the full build when it adds a plugin, keeping
+its code and its chart ([§4.8](DESIGN.md#48-web-host-achart-web), [ADR 0068](adr/0068-lite-web-build.md)).
 
 **Workspace**: a folder that holds a saved graph (`workspace.json`), its journals and a storage
 area per plugin ([§6.2](DESIGN.md#62-graph), [ADR 0010](adr/0010-workspace-folder.md)).

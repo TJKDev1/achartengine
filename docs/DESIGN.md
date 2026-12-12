@@ -24,7 +24,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 | # | Topic | Decision |
 |---|-------|----------|
-| D1 | Platform | Headless core with frontends as adapters. The desktop host and our app are **native desktop only**. Core and plugin host must **still compile to `wasm32`** (checked in CI) so a web or embedded frontend stays possible. The WASM runtime and the real I/O are per platform ([ADR 0005](adr/0005-split-host-from-runtime.md)). |
+| D1 | Platform | Headless core with frontends as adapters. The desktop host and our app are **native desktop only**. Core and plugin host must **still compile to `wasm32`** (checked in CI) so a web or embedded frontend stays possible. The WASM runtime and the real I/O are per platform ([ADR 0005](adr/0005-split-host-from-runtime.md)). A web build of the same crates draws with Canvas2D in a browser, first without the plugin host and then with it ([ADR 0068](adr/0068-lite-web-build.md)). |
 | D2 | Extensions | **Sandboxed WASM plugins.** |
 | D3 | Product | The engine plus a public **desktop host** (`achart-desktop`) with a small demo. Our app, AChart, lives in its own repo (`TJKDev1/achart-app`), is licensed GPL-3.0 with an exception for plugins of any licence, goes public before its first release, and uses only the public API ([ADR 0023](adr/0023-open-app-and-desktop-host.md)). Code goes in the engine when a second app on the engine would otherwise write it again, which includes every name a plugin reads or draws with, since a plugin runs in any app. Code that decides how AChart looks or which markets it trades on goes in the app. When neither test settles it, the code starts in the app and moves to the engine once a second app needs it. |
 | D4 | Data model | Generic **columns + scales**. Time series is only the most common case. The x-axis is not always time. |
@@ -116,6 +116,8 @@ The crate's `input` module holds the events going the other way, from a frontend
 - Input: an `InputTranslator` turns winit's window events into `achart_draw::input` events (pointer, wheel, key and touch), in the pixels draw commands use and with the modifier keys held, and the app passes them to whatever handles them, such as `hit_test` ([ADR 0033](adr/0033-input-events-and-hit-testing.md)). Text typing goes through the input-method events of ADR 0009. A tool doesn't receive raw events: the host's `Editor` runs the gestures and calls the tool's `create`, `drag` and `draw` (§4.1, [ADR 0038](adr/0038-drawings-and-tools.md)), which a tool plugin answers as ABI messages ([ADR 0048](adr/0048-tool-plugins.md)).
 - Text is shaped with `harfrust` and drawn from a glyph atlas in the same draw call as shapes, in Inter, which is built in ([ADR 0007](adr/0007-text-stack.md)). The atlas starts at 1024 by 1024 texels. When a frame's glyphs don't fit, it doubles, up to 4096 or the device's largest texture if that's smaller, or, once it can't grow, it's emptied, which drops the glyphs only earlier frames used. Either way the frame is then laid out again.
 
+- In a browser, `achart-frontend-canvas` draws the same commands with Canvas2D, through a `Canvas2d` trait that tests implement without a browser. Commands are in CSS pixels, and the frontend scales them by the device pixel ratio and snaps axis-aligned edges to device pixels. The browser shapes and measures text with the page's fonts ([ADR 0068](adr/0068-lite-web-build.md)).
+
 ### 4.6 Plugin SDK (`achart-sdk`)
 - The crate a Rust plugin links instead of speaking the ABI by hand. It depends on `achart-core` and `achart-abi`, and on `achart-draw`, `achart-view`, `achart-tools` and `achart-series` for tool and series plugins, not on the host.
 - A compute plugin is a `Node` and a function that builds it from its settings. `compute_plugin!` exports the plugin, and the SDK answers Init, Update and OutputsFor (from the node's `outputs_for`, [ADR 0043](adr/0043-plugins-derive-output-schemas.md)), keeps the copy of each input, and passes the host's generator to the node. `Recomputed` from `achart-core` makes a one-function indicator into a node.
@@ -148,6 +150,11 @@ The crate's `input` module holds the events going the other way, from a frontend
 - Panels and the shell ([ADR 0063](adr/0063-panel-role-and-achart-ui.md), [ADR 0064](adr/0064-shell-role.md)). A window holds panels as well as charts, and the shell plugin the app names in its preferences arranges them: it answers each window's View with items in drawing order (its own drawing with the regions where it takes input, a region showing the window's chart layout or one chart of it alone, and panels with their areas and surface steps), and edits the content through host calls it may make only while handling a press, a key or one of its commands, such as opening a panel or splitting a chart. The pointer goes to the topmost region, panel or chart under it, a press captures it, and keys go to the window's keyboard target after the host's reserved chords (save, the settings screen, the panic key and the shell chord) and before the `Keymap`. The host keeps the title bar's buttons, the `color.live` and `color.paper` marks, the trust screens and dialogs on a layer above, the charts and their input, a mark for each hidden panel whose plugin holds a permission, and a notice in the place of a failed panel. When the shell fails, every window becomes the plain window: its chart layout and a host bar with a tab for each panel, Restart, Reset layout and a Shells menu. The shell chord and the title bar's Shells entry open that menu whatever the shell answers. A shell's state saves under its id in `workspace.json` version 5 (#243, #309).
 - The trust screens: `PermissionPrompt` lists what a plugin asks for in words, with each `net` host and what it means, takes the user's answer, and asks again before it allows live orders. `PluginManager` lists the installed plugins with their grants and asks the app to review or remove one. Each is a plain model and a `draw` that uses theme tokens and returns its controls' hit shapes, so an app restyles them but can't change what they show (ADR 0023, ADR 0059).
 - Layouts (#60) and the settings screens of #61 build on it. `demo/` runs it with the random-walk test plugin and the SMA plugin, saves its workspace with its windows on Ctrl+S and opens it on start, unpolished on purpose.
+
+### 4.8 Web host (`achart-web`)
+- The browser's counterpart of the desktop host ([ADR 0068](adr/0068-lite-web-build.md)), built into a `.wasm` by `achart-web-package` in `web/`, which compiles in the series and indicators, behind a hand-written TypeScript wrapper (`createChart`). The **lite build** has no plugin host; the **full build** is the same crate with the plugin host on `achart-host-browser`, which runs plugins on the browser's `WebAssembly` API.
+- Rows come from the page through **feeds**, native source nodes the host queues rows for and wakes. Themes are theme files, the desktop's format. The chart's input handling and drawing are `achart-chart`'s, shared with the desktop host.
+- The **way up**: when a page on the lite build adds a plugin, the wrapper loads the full build, moves the chart's state across as `workspace.json` plus each feed's rows, and drops the lite build, so the page keeps its code and its chart. The npm release waits until this works.
 
 ## 5. Data model
 
@@ -389,6 +396,12 @@ crates/
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
   achart-frontend-wgpu/   native renderer + input
+  achart-frontend-canvas/ Canvas2D renderer for browsers, on achart-draw alone (ADR 0068)
+  achart-chart/           the chart a user pans, zooms and reads, shared by the desktop and web
+                          hosts (ADR 0068)
+  achart-web/             browser host: feeds, the chart, themes and the JS exports; the plugin
+                          host behind a feature (ADR 0068)
+  achart-host-browser/    browser WASM runtime backend for achart-host (#227)
   achart-tools/           drawing tools: the trendline, and the editor that creates, drags and
                           deletes drawings from input events (T6, ADR 0038)
   achart-series/          the Series trait, generic series (lines, area, baseline, histogram) and
@@ -422,6 +435,8 @@ plugins/                  first-party plugins, and the native crates they're bui
 examples/
   first-plugin/           the code of the "your first plugin" guide: a plugin, and a program
                           that runs it in a graph with the wasmtime host
+web/                      the web package: achart-web-package, the cdylib with the series and
+                          indicators compiled in, and the TypeScript wrapper (ADR 0068)
 demo/                     demo app: achart-desktop with the random-walk and SMA plugins on a plain chart
 ```
 
