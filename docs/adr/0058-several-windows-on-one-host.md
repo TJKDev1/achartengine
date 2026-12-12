@@ -1,6 +1,6 @@
 # 0058: Several windows on one host
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (windows are graph state, and a window with panels stays open when its last chart moves out)
 - Date: 2026-12-10
 - Issue: #131
 

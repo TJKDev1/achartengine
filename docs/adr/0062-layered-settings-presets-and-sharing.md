@@ -5,7 +5,8 @@
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
   [ADR 0040](0040-settings-schemas.md), [ADR 0045](0045-undo-history-across-reload-and-replay.md),
-  [ADR 0051](0051-chart-layouts-and-link-groups.md), [ADR 0056](0056-keymap-and-preferences.md)
+  [ADR 0051](0051-chart-layouts-and-link-groups.md), [ADR 0056](0056-keymap-and-preferences.md),
+  [ADR 0058](0058-several-windows-on-one-host.md)
 
 ## Context
 
@@ -152,9 +153,9 @@ When a layer changes, the host resolves the stack again for every node the layer
 replaces each node whose bytes changed (ADR 0008), in one undo group with the layer edit. It
 builds every replacement before it makes any edit, and refuses the layer edit if one fails to
 build, as an undo does ([ADR 0045](0045-undo-history-across-reload-and-replay.md)). A node whose
-bytes stayed the same isn't touched and keeps its state. A series (ADR 0065, #270) resolves its
-settings from the same stack, with its chart as owner, and a layer change sets the series it
-changes in the same group.
+bytes stayed the same isn't touched and keeps its state. A series (ADR 0065, #270) has an owner
+under the rules below and resolves its settings from the same stack by that owner alone, and a
+layer change sets the series it changes in the same group.
 
 The journal records the layer edits and the descriptions of the adds and replaces, with the
 resolved bytes. A replay builds each node from the recorded bytes and never resolves, so it
@@ -164,7 +165,19 @@ in the journal for ADR 0045's undo marks, and change no output.
 ### Charts and owners in the graph
 
 Whether a layer reaches a node depends on the node's chart, that chart's symbol and timeframe,
-and its window, so the graph records these as well:
+and its window, so the graph records these as well. ADR 0065 (#270) states the rule for which UI
+state is undoable, and this record follows it: "typed graph edits for what the graph checks or
+resolves from (nodes, wires, drawings, series, charts, windows' existence, owners, layers); app
+edits (#317) in the same group for the arrangement the engine doesn't read (pane layout,
+chart-layout split tree and divider shares, link-group membership); view state outside the
+history."
+
+- **Windows.** The graph keeps each window's id, which the host gives. Adding and removing a
+  window are host edits with inverses; its size and position stay app state. Closing a window is
+  one group that removes its charts, the nodes and panels they and it own, and their layers, so
+  an undo brings all of it back. A window that still holds panels stays open when its last chart
+  moves out; one left with nothing closes, and that close is part of the move's group, which
+  amends ADR 0058's rule that a window closes with its last chart.
 
 - **Charts.** The graph keeps each chart's id, its symbol, its timeframe and the window it is in.
   Adding and removing a chart, setting its symbol or timeframe and moving it to another window
@@ -173,25 +186,30 @@ and its window, so the graph records these as well:
   the host gives. Chart ids are unique across windows and never reused: the graph hands them out
   counting up, and reserves every id its history names, as ADR 0045 does for drawings.
   `ChartId` moves from `achart-view` to `achart-core`, and the view re-exports it.
-  `ChartLayout` keeps the splits and each chart's viewport and panes, which stay app state.
+  `ChartLayout`'s split tree and divider shares, each chart's panes and its link group are app
+  edits (#317) in the group of the edit they go with, and each chart's viewport is view state
+  outside the history.
 - **Owners.** The graph records an owner for each node: a chart, a window, or none. The host
   sets it when it adds a node for a chart or a panel for a window, and the graph saves and
   journals it with the add. Moving a panel to another window sets its owner by a host edit with
-  an inverse. A strategy, a sink or an alert added on its own has none.
+  an inverse. A strategy, a sink or an alert added on its own has none. The owner is the one
+  record of which window a panel is in (#326). A series has an owner by the same rules.
 
 A node with no owner resolves from the plugin's defaults, your defaults, the workspace, a preset
 and its own values, with no variants. A node owned by a window, such as a panel, adds the
 window's layers. A node owned by a chart adds the chart's and its window's, with the variants for
 the chart's symbol and timeframe. A node that feeds several charts resolves by its owner alone.
 
-A switch of symbol or timeframe is a chart edit, so the host resolves every node the chart owns
-again and puts the replaces in the switch's group, with any the switch makes to the chart's
-sources. Layer keys name a chart by its id, which a move keeps, so moving a chart or a panel to
+A switch of symbol or timeframe is a chart edit, so the host resolves every node and series the
+chart owns again and puts the replaces and series edits in the switch's group, with any the
+switch makes to the chart's sources. Layer keys name a chart by its id, which a move keeps, so moving a chart or a panel to
 another window re-keys nothing. The window's layers that reach it change, and the host replaces
 in the move's group every node whose bytes changed, so a move may restart nodes. Charts in a
-link group that follow a symbol (ADR 0051) each get a symbol edit.
+link group that follow a symbol (ADR 0051) each get a symbol edit, and the edits a symbol
+change on `symbol.1` makes in other windows join the group of the edit that caused it.
 
-Since the layers, the charts, the owners and the descriptions change only through host edits,
+Since the layers, the windows, the charts, the owners, the series and the descriptions change
+only through host edits,
 and every edit that changes what a node resolves from replaces it in the same group, an undo or
 a redo puts all of them back together. After every host edit, undo and redo, each node's
 description holds exactly what its stack resolves to. A layer from a newer settings version
@@ -242,12 +260,14 @@ replaces it causes. When a workspace opens and a copy differs from the file it c
 host keeps the copy and lists the difference, and the app can offer to update it, which is an
 edit like any other.
 
-A chart that closes takes its layers and the nodes it owns with it, in the same group as the
-edit that removes it; so does a window, and a node that is removed takes its own layers.
-`workspace.json` takes a new format version, after #243's version 5, which saves the charts, the
-owners and the settings layers, each layer as its key, settings version and values, the values
+A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
+placements of every other series, in the same group as the edit that removes it; so does a
+window, and a node that is removed takes its own layers. `workspace.json` version 6 saves the
+windows, the charts, the owners and the settings layers, in one bump with the series (#315) and
+the app edits (#317), each layer as its key, settings version and values, the values
 written as JSON as node settings are (ADR 0035). Each node's description is saved with the
-settings version it was resolved for, and so is each description in the undo history.
+settings version it was resolved for, and so is each description in the undo history. Version 5
+(#243) saves each window's panels as an optional list, which reading converts to owners.
 
 ### Presets
 
@@ -388,7 +408,8 @@ encoding, and a colour's or line style's default may be a token. The rules the d
 SDK check grow with it: steps lead to consecutive versions ending at the schema's; a `when` names
 a bool or choice field earlier in the schema and values it can hold; a slider range lies inside
 the limits with its minimum below its maximum; a preset's name follows the id rule, its values
-fit, and it sets only fields of input groups.
+fit, and it sets only fields of input groups. A panel's schema has no style groups, and the
+decoder refuses one that does: a panel's looks come from its plugin tokens (ADR 0060).
 
 ### Sharing
 
@@ -430,10 +451,10 @@ The body depends on the kind:
   preset it follows if any, its own values, and for each input the node of the set it reads or
   the chart's data. The app wires and places them as it does a plugin the user adds from a menu
   (DESIGN §12, question 2), and each becomes a node owned by that chart.
-- A layout holds the windows, the chart layout of each with every chart's symbol and timeframe,
-  and the values of the shell's settings, all as readable tables. Any other state the shell keeps
-  stays the shell's (ADR 0064). #299 decides how that state goes into a
-  layout file, and must keep it readable, so a preview can show what the file changes.
+- A layout holds the windows and the chart layout of each with every chart's symbol and
+  timeframe, as readable tables. The shell's own state stays the shell's (ADR 0064, #269); #299
+  decides how it goes into a layout file, and must keep it readable, so a preview can show what
+  the file changes.
 - A setup is a folder with an `about.toml` header that names the theme, overlays, layout and
   defaults it uses from its own files.
 
@@ -486,14 +507,15 @@ writes the values the user picks, without local fields.
 - A layer edit can replace many nodes, each of which starts over (ADR 0008). An edit to every
   RSI in a workspace recomputes every RSI, and a style change recomputes the node too, since
   style settings still reach the plugin as settings.
-- The graph gains charts, owners and settings layers, each with host edits that have inverses,
-  in the journal, the undo history and `Graph::save`. ADR 0045's saved history gains the chart
-  and layer edits and a settings version with each description. A chart's symbol and timeframe
+- The graph gains windows, charts, owners and settings layers, each with host edits that have
+  inverses, in the journal, the undo history and `Graph::save`. ADR 0045's saved history gains
+  the window, chart, owner and layer edits and a settings version with each description. A chart's symbol and timeframe
   leave `achart-view`'s `Chart`, which breaks code that builds one, and link groups set symbols
   through the graph. ADRs 0064 and 0065 build their chart moves and symbol switches on these
   edits.
-- `workspace.json` and the preferences file each take a new format version and read their old
-  one. `achart-workspace` may depend on `achart-draw`, a line in the layering script.
+- `workspace.json` goes to version 6 and the preferences file to version 2, and each reads its
+  older versions. ADR 0058's window that closes with its last chart now stays open while it
+  holds panels. `achart-workspace` may depend on `achart-draw`, a line in the layering script.
 - ADR 0040's section layout changes, in ABI version 11 (#314). The first-party plugins declare
   the new information: the SMA and EMA mark their period primary with the unit `bars`, and the
   alert sink marks its webhook local.
