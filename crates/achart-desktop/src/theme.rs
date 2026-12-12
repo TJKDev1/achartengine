@@ -1,87 +1,188 @@
-//! The theme as an app setting, which the user switches at run time (ADR 0056).
+//! The theme as app settings, which the user switches at run time (ADR 0056, ADR 0060).
 //!
-//! The themes are `achart-draw`'s built-in ones (ADR 0060). The app puts [`APPEARANCE`] in its
-//! settings schema, so the theme is saved with the rest of its
-//! [`Preferences`](crate::Preferences) and shown on its settings page, reads the theme with
-//! [`chosen_theme`], and returns it from
-//! [`App::theme`](crate::App::theme) or [`MultiWindowApp::theme`](crate::MultiWindowApp::theme),
-//! which every window draws with from its next frame on. Draw commands carry tokens, so
-//! switching redraws without running a node.
+//! The app puts [`APPEARANCE`] in its settings schema, so the theme, the overlays and the mode are
+//! saved with the rest of its [`Preferences`](crate::Preferences) and shown on its settings page.
+//! It reads them with [`Appearance::from_settings`], builds a [`ThemeStack`] from them and the
+//! theme files, and returns the stack's theme from [`App::theme`](crate::App::theme) or
+//! [`MultiWindowApp::theme`](crate::MultiWindowApp::theme), which every window draws with from its
+//! next frame on. Draw commands carry tokens, so switching redraws without running a node.
+
+mod stack;
 
 use achart_abi::Settings;
-use achart_draw::theme::BuiltIn;
+use achart_draw::theme::{BuiltIn, Mode};
 use achart_host::settings_schema::{StaticChoice, StaticField, StaticGroup};
 
-/// The name of the app setting that holds the theme's name, such as `dark`.
-pub const THEME_SETTING: &str = "theme";
-
-/// A settings group with the theme, a choice of the built-in light, dark and colour-blind themes
-/// by name, for the app's settings schema. The default is dark.
-pub const APPEARANCE: StaticGroup = StaticGroup {
-    label: "Appearance",
-    fields: &[StaticField::choice(
-        THEME_SETTING,
-        "Theme",
-        "dark",
-        &[
-            StaticChoice {
-                value: "light",
-                label: "Light",
-            },
-            StaticChoice {
-                value: "dark",
-                label: "Dark",
-            },
-            StaticChoice {
-                value: "color-blind",
-                label: "Colour-blind safe",
-            },
-        ],
-    )],
+pub use self::stack::{
+    FileProblem, MAX_BASES, MAX_OVERLAYS, THEME_FILE, THEMES_FOLDER, ThemeFiles, ThemeOptions,
+    ThemeProblem, ThemeStack, Whose,
 };
 
-/// The built-in theme the app's `settings` pick, or the dark one if they name none.
-#[must_use]
-pub fn chosen_theme(settings: &Settings) -> BuiltIn {
-    settings
-        .str(THEME_SETTING)
-        .ok()
-        .and_then(BuiltIn::from_name)
-        .unwrap_or(BuiltIn::Dark)
+/// The name of the app setting that holds the theme's name: `default`, or the name of a theme
+/// file in the [themes folder](THEMES_FOLDER).
+pub const THEME_SETTING: &str = "theme";
+
+/// The name of the app setting that holds the overlays' names, separated by spaces, the lowest
+/// first: `color-blind`, or the names of theme files in the [themes folder](THEMES_FOLDER).
+pub const OVERLAYS_SETTING: &str = "overlays";
+
+/// The name of the app setting that holds the mode: `light`, `dark` or `system`.
+pub const MODE_SETTING: &str = "mode";
+
+/// A settings group with the theme, the overlays and the mode, for the app's settings schema. The
+/// default is the built-in theme in the system's mode, with no overlay.
+///
+/// The theme and the overlays are text, since they name theme files the user adds; an app shows
+/// its own picker for them.
+pub const APPEARANCE: StaticGroup = StaticGroup {
+    label: "Appearance",
+    fields: &[
+        StaticField::text(THEME_SETTING, "Theme", DEFAULT_THEME),
+        StaticField::text(OVERLAYS_SETTING, "Overlays", ""),
+        StaticField::choice(
+            MODE_SETTING,
+            "Mode",
+            "system",
+            &[
+                StaticChoice {
+                    value: "system",
+                    label: "System",
+                },
+                StaticChoice {
+                    value: "light",
+                    label: "Light",
+                },
+                StaticChoice {
+                    value: "dark",
+                    label: "Dark",
+                },
+            ],
+        ),
+    ],
+};
+
+/// The name of the engine's built-in theme.
+const DEFAULT_THEME: &str = "default";
+
+/// The theme, overlays and mode the user picked, as [`APPEARANCE`] saves them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Appearance {
+    /// `default`, or the name of a theme file.
+    pub theme: String,
+    /// The overlays, the lowest first: `color-blind`, or the names of theme files.
+    pub overlays: Vec<String>,
+    /// Light, dark, or the operating system's.
+    pub mode: ModeSetting,
+}
+
+impl Default for Appearance {
+    /// The built-in theme in the system's mode, with no overlay.
+    fn default() -> Self {
+        Self {
+            theme: DEFAULT_THEME.to_owned(),
+            overlays: Vec::new(),
+            mode: ModeSetting::System,
+        }
+    }
+}
+
+impl Appearance {
+    /// The appearance `settings` hold, with the default for each setting they lack.
+    ///
+    /// Settings saved before ADR 0060 have only `theme`, set to `light`, `dark` or
+    /// `color-blind`. They read as the theme `default` in that mode, and `color-blind` as
+    /// `default` with the `color-blind` overlay under the others, in light mode.
+    #[must_use]
+    pub fn from_settings(settings: &Settings) -> Self {
+        let mut appearance = Self {
+            theme: settings
+                .str(THEME_SETTING)
+                .unwrap_or(DEFAULT_THEME)
+                .to_owned(),
+            overlays: settings
+                .str(OVERLAYS_SETTING)
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            mode: settings
+                .str(MODE_SETTING)
+                .ok()
+                .and_then(ModeSetting::from_name)
+                .unwrap_or_default(),
+        };
+        let old = BuiltIn::from_name(&appearance.theme);
+        if let Some(BuiltIn::Light | BuiltIn::Dark | BuiltIn::ColorBlind) = old {
+            DEFAULT_THEME.clone_into(&mut appearance.theme);
+        }
+        match old {
+            Some(BuiltIn::Light) => appearance.mode = ModeSetting::Light,
+            Some(BuiltIn::Dark) => appearance.mode = ModeSetting::Dark,
+            Some(BuiltIn::ColorBlind) => {
+                appearance.mode = ModeSetting::Light;
+                let color_blind = BuiltIn::ColorBlind.name();
+                if !appearance.overlays.iter().any(|name| name == color_blind) {
+                    appearance.overlays.insert(0, color_blind.to_owned());
+                }
+            }
+            Some(BuiltIn::Default) | None => {}
+        }
+        appearance
+    }
+
+    /// `settings` with the appearance in place of the one they held, to save with
+    /// [`Preferences::set_app`](crate::Preferences::set_app).
+    #[must_use]
+    pub fn write(&self, settings: Settings) -> Settings {
+        settings
+            .with(THEME_SETTING, self.theme.as_str())
+            .with(OVERLAYS_SETTING, self.overlays.join(" "))
+            .with(MODE_SETTING, self.mode.name())
+    }
+}
+
+/// The mode the user picked: light, dark, or whichever the operating system shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ModeSetting {
+    /// Light mode.
+    Light,
+    /// Dark mode.
+    Dark,
+    /// The operating system's mode, which follows it when it changes.
+    #[default]
+    System,
+}
+
+impl ModeSetting {
+    /// Every mode setting.
+    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
+
+    /// The setting's value: `light`, `dark` or `system`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    /// The mode setting called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name() == name)
+    }
+
+    /// The mode to draw in when the operating system shows `system`.
+    #[must_use]
+    pub const fn mode(self, system: Mode) -> Mode {
+        match self {
+            Self::Light => Mode::Light,
+            Self::Dark => Mode::Dark,
+            Self::System => system,
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use achart_host::settings_schema::{FieldKind, StaticSettingsSchema};
-
-    use super::*;
-
-    #[test]
-    fn appearance_offers_the_built_in_themes_with_dark_chosen() {
-        let schema = StaticSettingsSchema {
-            groups: &[APPEARANCE],
-        };
-        assert_eq!(schema.check(), Ok(()));
-        let schema = schema.to_schema();
-        let Some(FieldKind::Choice { default, options }) =
-            schema.field(THEME_SETTING).map(|field| &field.kind)
-        else {
-            panic!("the theme is a choice");
-        };
-        assert_eq!(default, BuiltIn::Dark.name());
-        let values: Vec<_> = options.iter().map(|option| option.value.as_str()).collect();
-        let names = [BuiltIn::Light, BuiltIn::Dark, BuiltIn::ColorBlind].map(BuiltIn::name);
-        assert_eq!(values, names);
-    }
-
-    #[test]
-    fn the_theme_comes_from_the_setting() {
-        for expected in [BuiltIn::Light, BuiltIn::Dark, BuiltIn::ColorBlind] {
-            let settings = Settings::new().with(THEME_SETTING, expected.name());
-            assert_eq!(chosen_theme(&settings), expected);
-        }
-        assert_eq!(chosen_theme(&Settings::new()), BuiltIn::Dark, "no setting");
-        let unknown = Settings::new().with(THEME_SETTING, "sepia");
-        assert_eq!(chosen_theme(&unknown), BuiltIn::Dark, "an unknown name");
-    }
-}
+mod tests;

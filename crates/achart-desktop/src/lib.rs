@@ -21,8 +21,9 @@
 //! other's crosshair and symbol across windows through the bus.
 //! The user's [`Preferences`] keep the app's settings, each plugin's and their changes to the
 //! keybindings in one file. A [`Keymap`] says which of the app's and the plugins' commands a
-//! key press runs, and the theme is an app setting the user switches while the app runs
-//! (ADR 0056).
+//! key press runs. The theme, its overlays and the mode are app settings the user switches while
+//! the app runs, and a [`ThemeStack`] builds the theme from them and the theme files (ADR 0056,
+//! ADR 0060).
 //!
 //! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
 //! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
@@ -55,7 +56,11 @@ pub use keymap::{
 };
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;
-pub use theme::{APPEARANCE, THEME_SETTING, chosen_theme};
+pub use theme::{
+    APPEARANCE, Appearance, FileProblem, MAX_BASES, MAX_OVERLAYS, MODE_SETTING, ModeSetting,
+    OVERLAYS_SETTING, THEME_FILE, THEME_SETTING, THEMES_FOLDER, ThemeFiles, ThemeOptions,
+    ThemeProblem, ThemeStack, Whose,
+};
 pub use trust::{
     Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
     PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,

@@ -284,7 +284,7 @@ impl Preferences {
 }
 
 /// The bytes of the file at `path`, or `None` if it holds more than `limit`.
-fn read_at_most(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_at_most(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take(limit.saturating_add(1))
