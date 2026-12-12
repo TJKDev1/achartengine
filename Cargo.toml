@@ -106,3 +106,37 @@ excessive_nesting = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Tests that run plugins spend most of their time in Cranelift compiling the plugins' debug
+# builds, and an unoptimized Cranelift is about ten times slower. Optimizing wasmtime and its
+# compiler took achart-desktop's tests from 72-132 s to 12 s, which every mutant in it waits for
+# in CI's mutants job. Debug assertions stay on, and the plugins' own builds are unchanged.
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
