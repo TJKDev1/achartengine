@@ -145,6 +145,38 @@ fn each_row_shows_what_the_plugin_may_do() {
 }
 
 #[test]
+fn live_asked_and_live_granted_is_not_paper_only() {
+    let manager = PluginManager::new(&[listed(
+        &encoded!(TRADER),
+        Some(vec![Permission::Orders(Orders::Live)]),
+        None,
+    )]);
+    let [row] = manager.rows() else {
+        panic!("expected one row");
+    };
+    assert!(
+        matches!(
+            row.state,
+            RowState::Ready {
+                paper_only: false,
+                ..
+            }
+        ),
+        "{:?}",
+        row.state
+    );
+}
+
+/// A row index too large to have ids of its own still gets two different ones.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn an_overflowing_row_still_has_two_ids() {
+    let (review, remove) = row_ids(usize::MAX);
+    assert_ne!(review, remove);
+    assert_eq!(remove, ControlId(u64::MAX));
+}
+
+#[test]
 fn the_list_draws_each_row() {
     let manager = four_rows();
     let screen = manager.draw(&Theme::default(), window());
