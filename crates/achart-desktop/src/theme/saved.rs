@@ -1,6 +1,6 @@
 //! A window's or a chart's theme layer as `workspace.json` keeps it (ADR 0060).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use achart_draw::theme::{Layer, Mode, ThemeFile, Token, Value};
 use achart_workspace::SavedTheme;
@@ -73,16 +73,54 @@ impl ThemeLayer {
     }
 
     /// Replaces the layer with `layer`, under this one's name, so [`Theme::source`] names it as
-    /// before. What the old one couldn't read stays for the next save, unless `layer` sets
-    /// nothing, which takes it all away.
+    /// before. What the old one couldn't read stays for the next save, with its warnings, except
+    /// for the tokens `layer` sets, whose new values replace it. A layer that sets nothing takes
+    /// it all away.
     ///
     /// [`Theme::source`]: achart_draw::theme::Theme::source
     pub(crate) fn set(&mut self, layer: Layer) {
-        let name = std::mem::take(&mut self.layer.name);
         if layer.is_empty() {
-            self.unread = SavedTheme::new();
+            *self = Self::new(&self.layer.name);
+            return;
         }
-        self.layer = Layer { name, ..layer };
+        let sets: BTreeSet<Token> = [&layer.values, &layer.light, &layer.dark]
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .copied()
+            .collect();
+        let set_by_name = |name: &str| Token::from_name(name).is_some_and(|t| sets.contains(&t));
+        for part in [
+            &mut self.unread.values,
+            &mut self.unread.light,
+            &mut self.unread.dark,
+        ] {
+            part.retain(|name, _| !set_by_name(name));
+        }
+        let Layer {
+            values,
+            light,
+            dark,
+            skipped,
+            bad_values,
+            ..
+        } = layer;
+        let old = std::mem::take(&mut self.layer);
+        let mut new = Layer {
+            name: old.name,
+            values,
+            light,
+            dark,
+            skipped: old.skipped,
+            bad_values: old.bad_values,
+        };
+        new.bad_values.retain(|(token, _)| !sets.contains(token));
+        for name in &skipped {
+            skip(&mut new, name);
+        }
+        for (token, text) in &bad_values {
+            bad_value(&mut new, *token, text);
+        }
+        self.layer = new;
     }
 
     /// Keeps `name`'s `text` for `mode`, or for both modes, to write back.

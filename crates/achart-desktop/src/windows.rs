@@ -261,6 +261,9 @@ impl ChartWindow {
             if theme.layer.is_empty() {
                 continue;
             }
+            // Each chart's stack gets its own copy of the window's layer on purpose: a theme
+            // owns its layers, and a window has a few charts, so sharing isn't worth the
+            // complexity.
             let layers = window.into_iter().chain([&theme.layer]).cloned().collect();
             self.themed.charts.insert(chart, stack.with(layers));
         }

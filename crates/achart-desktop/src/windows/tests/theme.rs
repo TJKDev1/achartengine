@@ -207,11 +207,14 @@ fn what_a_saved_layer_couldnt_read_is_saved_again() {
         .unwrap();
     let theme = windows.saved().first().unwrap().theme.clone();
     assert_eq!(
-        theme.values.get("color.future").map(String::as_str),
-        Some("#000000"),
-        "a new layer keeps it"
+        theme.values,
+        BTreeMap::from([
+            ("color.future".to_owned(), "#000000".to_owned()),
+            ("color.text".to_owned(), "#010101".to_owned()),
+            ("color.up".to_owned(), "#00".to_owned()),
+        ]),
+        "a new layer keeps what the old one couldn't read, for the tokens it doesn't set"
     );
-    assert_eq!(theme.values.len(), 3);
     windows.set_window_theme(left, Layer::new("w")).unwrap();
     windows.set_chart_theme(left, two, Layer::new("c")).unwrap();
     let cleared = windows.saved();

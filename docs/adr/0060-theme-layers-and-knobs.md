@@ -262,8 +262,8 @@ The host builds the stack from the bottom up:
 3. the overlay;
 4. the user's changes, in `theme.toml` next to the preferences file;
 5. the workspace's `theme.toml`, in the workspace folder;
-6. a layer for each window and pane with overrides, kept with the pane in `workspace.json`,
-   which takes a new format version.
+6. a layer for each window and pane with overrides, kept with the window and the chart in
+   `workspace.json` version 5 (see below).
 
 When the operating system asks for reduced motion, the host sets every duration token, the
 engine's and plugins', to 0 after the stack resolves, so no layer can bring animation back. Safe

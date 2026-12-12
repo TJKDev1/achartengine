@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -86,7 +86,9 @@ stays view state outside the history, as ADR 0065 and DESIGN §4.1 keep it. App 
 a chart's `viewport` may be `null`. The writer puts the windows in the order of their keys, and
 readers take them in any order. A version 4 file opens as one window with key 0, or none if its
 `layout` is `null`, and versions 1 to 3 open the same way with their one chart. Version 4 keeps
-refusing a `null` viewport, since it never wrote one.
+refusing a `null` viewport, since it never wrote one. A window and a chart in its layout may also
+have an optional `theme` member, their theme layer, which an engine from before it reads past
+(ADR 0060).
 
 `check_windows` holds the rules the windows keep, and reading checks them
 (`ReadError::Windows`):

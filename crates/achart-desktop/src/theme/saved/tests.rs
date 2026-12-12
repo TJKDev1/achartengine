@@ -137,6 +137,36 @@ fn a_new_layer_takes_the_old_ones_name_and_keeps_what_it_couldnt_read() {
         strings(&[("color.future", "#000000"), ("color.up", "#010101")]),
         "the new value wins over the bad one"
     );
+    assert_eq!(read.layer.skipped, ["color.future"], "its warning stays");
+    assert_eq!(read.layer.bad_values, [], "the bad value is gone");
+
+    let mut reset = Layer::new("picked");
+    reset.set(Knob::Weight, Value::parse("2").unwrap());
+    read.set(reset);
+    assert_eq!(
+        read.saved().values,
+        strings(&[("color.future", "#000000"), ("knob.weight", "2")]),
+        "a reset token stays reset, without the old bad value"
+    );
+    assert_eq!(read.layer.skipped, ["color.future"]);
+
+    let mut again = ThemeLayer::read("This window", &saved_layer);
+    let mut other = Layer::new("picked");
+    other.set(Knob::Weight, Value::parse("2").unwrap());
+    other.skipped.push("color.past".to_owned());
+    again.set(other);
+    assert_eq!(
+        again.layer.bad_values,
+        [(Token::Color(ColorToken::Up), "#00".to_owned())],
+        "a token the new layer doesn't set keeps its warning"
+    );
+    assert_eq!(again.layer.skipped, ["color.future", "color.past"]);
+    assert_eq!(
+        again.saved().values.get("color.up").map(String::as_str),
+        Some("#00"),
+        "and its saved value"
+    );
+
     read.set(Layer::new("none"));
     assert!(read.is_empty(), "a layer that sets nothing takes it all");
     assert_eq!(read.layer.name, "This window");
