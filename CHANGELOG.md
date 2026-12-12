@@ -146,6 +146,16 @@ These change a public API or the plugin ABI. Only code written against `main` is
   has `Raised` and `Surface` variants, and `Reason` and `Warning` have new variants, so
   exhaustive matches on them need new arms. `ThemeFile::MAX_SKIPPED` is `MAX_NOTED`, as it caps
   `Layer::renamed` too (#266, ADR 0061).
+- **draw:** `size.text-small`, `size.text` and `size.text-large` are `size.text-xs`,
+  `size.text-md` and `size.text-xl`, and `LengthToken`'s `SmallTextSize`, `TextSize` and
+  `LargeTextSize` are `TextXs`, `TextMd` and `TextXl`; theme files still read the old names for
+  two releases. `ColorToken` and `LengthToken` have new variants, and `Warning::LowContrast` a
+  `step` (#266, ADR 0061).
+- **draw:** the built-in themes look different in places. The muted text and the border are
+  refitted to reach 4.5 and 3 to 1 on every step of the ladder, which makes both stronger, and
+  the crosshair follows the muted text. `color.line` follows `color.series-1`, so the
+  `color-blind` layer draws lines blue instead of black, and that layer's down and drawing
+  colours are darkened to reach 3 to 1 on every panel (#266, ADR 0061).
 
 ### Added
 
@@ -230,6 +240,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   on steps 1 to 3. `Paint::Raised` names a colour token raised some steps, and `Paint::Surface`
   a step of the ladder, which a tool plugin sends as `[2, name, steps]` and `[3, steps]`.
   `Theme::warnings` reports steps too close to tell apart (#266, ADR 0061).
+- **draw:** the rest of the roles of ADR 0061: the chrome, scrim, faint and axis text, divider,
+  focus, accent hover, hover, track, selected rows and options, list and heading rules,
+  watermark, up and down text, eight series colours, volume and last-price colours, and warning,
+  danger and info, with `size.text-sm`, `size.text-lg`, `radius.large` and the widths of the
+  selected-row mark, the selected-option underline and the heading rule. The `color-blind` layer
+  sets the eight series colours from Okabe and Ito's palette (#266, ADR 0061).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a

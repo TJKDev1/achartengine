@@ -538,31 +538,70 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::BuiltIn
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::BuiltIn
 pub enum achart_draw::theme::ColorToken
 pub achart_draw::theme::ColorToken::Accent
+pub achart_draw::theme::ColorToken::AccentHover
 pub achart_draw::theme::ColorToken::AreaFill
+pub achart_draw::theme::ColorToken::AxisText
 pub achart_draw::theme::ColorToken::Background
 pub achart_draw::theme::ColorToken::Border
+pub achart_draw::theme::ColorToken::Chrome
 pub achart_draw::theme::ColorToken::Crosshair
+pub achart_draw::theme::ColorToken::Danger
+pub achart_draw::theme::ColorToken::Divider
 pub achart_draw::theme::ColorToken::Down
 pub achart_draw::theme::ColorToken::DownFill
+pub achart_draw::theme::ColorToken::DownText
 pub achart_draw::theme::ColorToken::Drawing
 pub achart_draw::theme::ColorToken::DrawingSelected
+pub achart_draw::theme::ColorToken::Focus
 pub achart_draw::theme::ColorToken::Grid
 pub achart_draw::theme::ColorToken::HandleFill
 pub achart_draw::theme::ColorToken::HandleOutline
+pub achart_draw::theme::ColorToken::HeadingRule
+pub achart_draw::theme::ColorToken::Hover
+pub achart_draw::theme::ColorToken::Info
+pub achart_draw::theme::ColorToken::LastPrice
+pub achart_draw::theme::ColorToken::LastPriceDown
+pub achart_draw::theme::ColorToken::LastPriceUp
 pub achart_draw::theme::ColorToken::Line
+pub achart_draw::theme::ColorToken::ListRule
 pub achart_draw::theme::ColorToken::Neutral
 pub achart_draw::theme::ColorToken::NeutralFill
 pub achart_draw::theme::ColorToken::OnAccent
+pub achart_draw::theme::ColorToken::Scrim
+pub achart_draw::theme::ColorToken::SelectedOption
+pub achart_draw::theme::ColorToken::SelectedOptionEdge
+pub achart_draw::theme::ColorToken::SelectedOptionText
+pub achart_draw::theme::ColorToken::SelectedOptionUnderline
+pub achart_draw::theme::ColorToken::SelectedRow
+pub achart_draw::theme::ColorToken::SelectedRowDown
+pub achart_draw::theme::ColorToken::SelectedRowMark
+pub achart_draw::theme::ColorToken::SelectedRowText
+pub achart_draw::theme::ColorToken::SelectedRowUp
+pub achart_draw::theme::ColorToken::Series1
+pub achart_draw::theme::ColorToken::Series2
+pub achart_draw::theme::ColorToken::Series3
+pub achart_draw::theme::ColorToken::Series4
+pub achart_draw::theme::ColorToken::Series5
+pub achart_draw::theme::ColorToken::Series6
+pub achart_draw::theme::ColorToken::Series7
+pub achart_draw::theme::ColorToken::Series8
 pub achart_draw::theme::ColorToken::Surface1
 pub achart_draw::theme::ColorToken::Surface2
 pub achart_draw::theme::ColorToken::Surface3
 pub achart_draw::theme::ColorToken::Surface4
 pub achart_draw::theme::ColorToken::Text
+pub achart_draw::theme::ColorToken::TextFaint
 pub achart_draw::theme::ColorToken::TextMuted
+pub achart_draw::theme::ColorToken::Track
 pub achart_draw::theme::ColorToken::Up
 pub achart_draw::theme::ColorToken::UpFill
+pub achart_draw::theme::ColorToken::UpText
+pub achart_draw::theme::ColorToken::VolumeDown
+pub achart_draw::theme::ColorToken::VolumeUp
+pub achart_draw::theme::ColorToken::Warning
+pub achart_draw::theme::ColorToken::Watermark
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 24]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 63]
 pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
 pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
@@ -783,18 +822,24 @@ impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Knob
 pub enum achart_draw::theme::LengthToken
 pub achart_draw::theme::LengthToken::DrawingWidth
 pub achart_draw::theme::LengthToken::FocusWidth
+pub achart_draw::theme::LengthToken::HeadingRuleWidth
+pub achart_draw::theme::LengthToken::LargeRadius
 pub achart_draw::theme::LengthToken::LargeSpace
-pub achart_draw::theme::LengthToken::LargeTextSize
 pub achart_draw::theme::LengthToken::LineWidth
 pub achart_draw::theme::LengthToken::MediumRadius
 pub achart_draw::theme::LengthToken::MediumSpace
+pub achart_draw::theme::LengthToken::SelectedOptionUnderlineWidth
+pub achart_draw::theme::LengthToken::SelectedRowMarkWidth
 pub achart_draw::theme::LengthToken::SmallRadius
 pub achart_draw::theme::LengthToken::SmallSpace
-pub achart_draw::theme::LengthToken::SmallTextSize
-pub achart_draw::theme::LengthToken::TextSize
+pub achart_draw::theme::LengthToken::TextLg
+pub achart_draw::theme::LengthToken::TextMd
+pub achart_draw::theme::LengthToken::TextSm
+pub achart_draw::theme::LengthToken::TextXl
+pub achart_draw::theme::LengthToken::TextXs
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
-pub const achart_draw::theme::LengthToken::ALL: [Self; 12]
+pub const achart_draw::theme::LengthToken::ALL: [Self; 18]
 pub fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::LengthToken
@@ -1134,6 +1179,7 @@ pub achart_draw::theme::Warning::LowContrast::back: achart_draw::theme::ColorTok
 pub achart_draw::theme::Warning::LowContrast::front: achart_draw::theme::ColorToken
 pub achart_draw::theme::Warning::LowContrast::minimum: f64
 pub achart_draw::theme::Warning::LowContrast::ratio: f64
+pub achart_draw::theme::Warning::LowContrast::step: u8
 pub achart_draw::theme::Warning::Renamed
 pub achart_draw::theme::Warning::Renamed::layer: usize
 pub achart_draw::theme::Warning::Renamed::new: achart_draw::theme::Token

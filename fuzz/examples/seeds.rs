@@ -222,7 +222,7 @@ fn other_commands() -> Drawn {
                 commands: vec![Command::Text {
                     origin: corner,
                     content: "label".into(),
-                    size: LengthToken::TextSize.into(),
+                    size: LengthToken::TextMd.into(),
                     color: ColorToken::Text.into(),
                     font: FontToken::Ui.into(),
                     weight: WeightToken::Text.into(),

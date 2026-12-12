@@ -38,7 +38,7 @@ struct Recorder {
 const DRAWN: Command = Command::Text {
     origin: Point::new(1.0, 2.0),
     content: String::new(),
-    size: Length::Token(LengthToken::SmallTextSize),
+    size: Length::Token(LengthToken::TextXs),
     color: Paint::Token(ColorToken::Text),
     font: Font::Token(FontToken::Ui),
     weight: Weight::Token(WeightToken::Text),

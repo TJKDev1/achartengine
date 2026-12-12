@@ -119,7 +119,7 @@ impl<'t> Panel<'t> {
 
     /// A heading, in the large text size.
     pub(crate) fn heading(&mut self, text: &str) {
-        let size = LengthToken::LargeTextSize;
+        let size = LengthToken::TextXl;
         for line in wrap(text, self.chars_per_line(size)) {
             self.text_row(line, size, ColorToken::Text);
         }
@@ -130,9 +130,11 @@ impl<'t> Panel<'t> {
         let color = match tone {
             Tone::Normal => ColorToken::Text,
             Tone::Muted => ColorToken::TextMuted,
-            Tone::Warning => ColorToken::Down,
+            // The market's down colour as text, which reaches 4.5 to 1 where `color.down` only
+            // reaches 3.
+            Tone::Warning => ColorToken::DownText,
         };
-        let size = LengthToken::TextSize;
+        let size = LengthToken::TextMd;
         for line in wrap(text, self.chars_per_line(size)) {
             self.text_row(line, size, color);
         }
@@ -151,7 +153,7 @@ impl<'t> Panel<'t> {
     /// A row the user clicks to change a choice: a box, filled when `on`, then `label`, and
     /// `state` in words at the right, so the choice doesn't rest on colour alone.
     pub(crate) fn toggle(&mut self, id: ControlId, on: bool, label: &str, state: &str) {
-        let size = LengthToken::TextSize;
+        let size = LengthToken::TextMd;
         let text_size = self.theme.length(size);
         let indent = self.indent();
         let state_width = text_width(state, text_size);
@@ -268,7 +270,7 @@ impl<'t> Panel<'t> {
             let note = self.text_at(
                 Point::new(self.left, y),
                 "More below: scroll down".into(),
-                LengthToken::TextSize,
+                LengthToken::TextMd,
                 ColorToken::TextMuted,
             );
             self.commands.push(note);
@@ -313,7 +315,7 @@ impl<'t> Panel<'t> {
         let note = self.text_at(
             Point::new(self.frame.x, self.frame.y),
             "Make the window larger to see this".into(),
-            LengthToken::TextSize,
+            LengthToken::TextMd,
             ColorToken::Text,
         );
         Screen {
@@ -335,7 +337,7 @@ impl<'t> Panel<'t> {
         self.commands.push(fill(rect, background));
         self.commands.push(outline(rect, ColorToken::Border));
         let space = self.theme.length(LengthToken::MediumSpace);
-        let size = LengthToken::TextSize;
+        let size = LengthToken::TextMd;
         let top = rect.y + (rect.height - line_height(self.theme, size)) / 2.0;
         let label = self.text_at(Point::new(rect.x + space, top), label.into(), size, text);
         self.commands.push(label);
@@ -390,7 +392,7 @@ impl<'t> Panel<'t> {
 
     /// How far a toggle's label and an item's details sit from the column's left edge.
     fn indent(&self) -> f32 {
-        self.theme.length(LengthToken::TextSize) + self.theme.length(LengthToken::MediumSpace)
+        self.theme.length(LengthToken::TextMd) + self.theme.length(LengthToken::MediumSpace)
     }
 }
 
@@ -438,12 +440,12 @@ pub(crate) fn wrap(text: &str, chars: usize) -> Vec<String> {
 }
 
 fn button_width(theme: &Theme, label: &str) -> f32 {
-    text_width(label, theme.length(LengthToken::TextSize))
+    text_width(label, theme.length(LengthToken::TextMd))
         + 2.0 * theme.length(LengthToken::MediumSpace)
 }
 
 fn button_height(theme: &Theme) -> f32 {
-    line_height(theme, LengthToken::TextSize) + theme.length(LengthToken::MediumSpace)
+    line_height(theme, LengthToken::TextMd) + theme.length(LengthToken::MediumSpace)
 }
 
 fn line_height(theme: &Theme, size: LengthToken) -> f32 {

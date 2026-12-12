@@ -42,7 +42,7 @@ fn texts() -> Vec<Command> {
         Command::Text {
             origin: c,
             content: "1.25 ↑".into(),
-            size: LengthToken::SmallTextSize.into(),
+            size: LengthToken::TextXs.into(),
             color: ColorToken::Text.into(),
             font: FontToken::Ui.into(),
             weight: WeightToken::Text.into(),
@@ -380,7 +380,7 @@ fn a_token_this_build_doesnt_know_is_refused() {
         commands: vec![Command::Text {
             origin: Point::new(0.0, 0.0),
             content: "a".into(),
-            size: LengthToken::TextSize.into(),
+            size: LengthToken::TextMd.into(),
             color: ColorToken::Text.into(),
             font: FontToken::Ui.into(),
             weight: WeightToken::Text.into(),
@@ -495,7 +495,7 @@ fn clips(depth: usize) -> Response {
     let mut command = Command::Text {
         origin: Point::new(0.0, 0.0),
         content: "a".into(),
-        size: LengthToken::TextSize.into(),
+        size: LengthToken::TextMd.into(),
         color: ColorToken::Text.into(),
         font: FontToken::Ui.into(),
         weight: WeightToken::Text.into(),

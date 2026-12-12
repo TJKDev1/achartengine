@@ -97,7 +97,7 @@ fn a_chart_takes_the_window_layer_under_its_own() {
     let (mut windows, graph, _, left) = two_charts(None);
     let two = charts(&windows, left)[1];
     let mut window = text_in("w", DARK_TEXT);
-    window.set(LengthToken::SmallTextSize, Value::try_from(30.0).unwrap());
+    window.set(LengthToken::TextXs, Value::try_from(30.0).unwrap());
     windows.set_window_theme(left, window).unwrap();
     let mut chart = Layer::new("c");
     chart.set(ColorToken::Up, Color::rgb(3, 3, 3));
@@ -117,10 +117,7 @@ fn a_chart_takes_the_window_layer_under_its_own() {
         .collect();
     assert_eq!(
         sizes,
-        [
-            Length::Token(LengthToken::SmallTextSize),
-            Length::Pixels(30.0)
-        ]
+        [Length::Token(LengthToken::TextXs), Length::Pixels(30.0)]
     );
     assert_eq!(
         text_colors(&commands).last(),

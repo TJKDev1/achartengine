@@ -70,12 +70,7 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
         dash: Dash::Token(DashToken::Series5),
     };
     let strong = Weight::Token(WeightToken::Strong);
-    let mut commands = every_command(
-        up,
-        stroke,
-        Length::Token(LengthToken::SmallTextSize),
-        strong,
-    );
+    let mut commands = every_command(up, stroke, Length::Token(LengthToken::TextXs), strong);
     theme.resolve_tokens(&mut commands, 0);
     let color = Paint::Color(theme.color(ColorToken::Up));
     let dash = theme.dash(Dash::Token(DashToken::Series5));
@@ -85,7 +80,7 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
         width: Length::Pixels(theme.length(LengthToken::LineWidth)),
         dash: Dash::Pattern(dash),
     };
-    let size = Length::Pixels(theme.length(LengthToken::SmallTextSize));
+    let size = Length::Pixels(theme.length(LengthToken::TextXs));
     let weight = Weight::Number(theme.weight(strong));
     assert_eq!(
         commands,

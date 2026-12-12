@@ -1,13 +1,13 @@
 #![expect(clippy::float_cmp, reason = "the lengths compared are exact in f32")]
 
-use super::contrast::{below_minimum, contrast, pairs};
+use super::contrast::{Pair, below_minimum, contrast, pairs};
 use super::{
     BuiltIn, ColorToken, Kind, Knob, Layer, LengthToken, Mode, MotionToken, Origin, Reason,
     Resolved, Source, Theme, Token, Value, Warning, base,
 };
 use crate::{Color, Length, Paint};
 use alloc::borrow::ToOwned;
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -73,14 +73,22 @@ fn contrast_matches_wcag_examples() {
     }
 }
 
-/// Each built-in theme in each mode it has, with the color-blind layer in both modes, which the
+/// Each built-in theme in each mode it has, and the color-blind layer in dark mode too, which the
 /// `color-blind` built-in only shows in light mode.
-fn every_built_in() -> Vec<(&'static str, Theme)> {
+fn every_built_in() -> Vec<(String, Theme)> {
     let mut themes = Vec::new();
-    for mode in Mode::ALL {
-        themes.push(("the base", Theme::new(mode)));
-        themes.push(("color-blind", theme(mode, vec![Layer::color_blind()])));
+    for built_in in BuiltIn::ALL {
+        for mode in Mode::ALL {
+            let theme = built_in.theme(mode);
+            if theme.mode() == mode {
+                themes.push((built_in.name().to_owned(), theme));
+            }
+        }
     }
+    themes.push((
+        "the color-blind layer".to_owned(),
+        theme(Mode::Dark, vec![Layer::color_blind()]),
+    ));
     themes
 }
 
@@ -91,22 +99,55 @@ fn every_built_in_theme_meets_wcag_aa() {
     for (name, theme) in every_built_in() {
         let mode = theme.mode();
         assert_eq!(theme.warnings(), [], "{name} in {mode}");
-        for (front, back, minimum) in pairs() {
-            let (front_color, back_color) = (theme.color(front), theme.color(back));
+        for Pair {
+            front,
+            back,
+            step,
+            minimum,
+        } in pairs()
+        {
+            let front_color = theme.paint(Paint::Token(front), step);
+            let back_color = theme.paint(Paint::Token(back), step);
             assert_eq!(front_color.a, 255, "{name} in {mode}: {front:?} is opaque");
             assert_eq!(back_color.a, 255, "{name} in {mode}: {back:?} is opaque");
             let ratio = contrast(front_color, back_color);
             assert!(
                 ratio >= minimum,
-                "{name} in {mode}: {front:?} on {back:?} has contrast {ratio:.2}"
+                "{name} in {mode}: {front:?} on {back:?} on step {step} has contrast {ratio:.2}"
             );
         }
     }
     assert_eq!(
         pairs().len(),
-        26,
-        "every text and mark on two backs, and two more"
+        144,
+        "6 colours on steps 0 to 4, 25 on steps 0 to 3, 6 on steps 0 and 1, and 2 on the chrome"
     );
+}
+
+#[test]
+fn text_needs_4_5_and_marks_3() {
+    let text = [
+        ColorToken::Text,
+        ColorToken::TextMuted,
+        ColorToken::AxisText,
+        ColorToken::UpText,
+        ColorToken::DownText,
+        ColorToken::SelectedRowText,
+        ColorToken::SelectedRowUp,
+        ColorToken::SelectedRowDown,
+        ColorToken::SelectedOptionText,
+        ColorToken::OnAccent,
+    ];
+    for pair in pairs() {
+        let minimum = if text.contains(&pair.front) {
+            4.5
+        } else if pair.front == ColorToken::Divider {
+            1.2
+        } else {
+            3.0
+        };
+        assert_eq!(pair.minimum, minimum, "{pair:?}");
+    }
 }
 
 #[test]
@@ -120,23 +161,54 @@ fn low_contrast_is_a_warning() {
             let Warning::LowContrast {
                 front,
                 back,
+                step,
                 ratio,
                 minimum,
             } = warning
             else {
                 panic!("{warning:?}");
             };
-            (*front, *back, (ratio * 100.0).round() / 100.0, *minimum)
+            (
+                *front,
+                *back,
+                *step,
+                (ratio * 100.0).round() / 100.0,
+                *minimum,
+            )
         })
+        .filter(|(front, ..)| *front == ColorToken::Text)
+        .take(3)
         .collect();
     assert_eq!(
         warnings,
         [
-            (ColorToken::Text, ColorToken::Background, 2.3, 4.5),
-            (ColorToken::Text, ColorToken::Surface1, 2.09, 4.5),
+            (ColorToken::Text, ColorToken::Background, 0, 2.3, 4.5),
+            (ColorToken::Text, ColorToken::Surface1, 1, 2.09, 4.5),
+            (ColorToken::Text, ColorToken::Surface2, 2, 1.91, 4.5),
         ],
-        "grey text on white"
+        "grey text on white and the surfaces"
     );
+}
+
+#[test]
+fn a_pair_the_same_on_every_step_is_warned_about_once() {
+    let pale = layer("pale", &[(Token::Color(ColorToken::OnAccent), "#3060ff")]);
+    let warned: Vec<_> = theme(Mode::Light, vec![pale])
+        .warnings()
+        .iter()
+        .filter(|warning| {
+            matches!(
+                warning,
+                Warning::LowContrast {
+                    front: ColorToken::OnAccent,
+                    back: ColorToken::Accent,
+                    ..
+                }
+            )
+        })
+        .cloned()
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
 }
 
 #[test]
@@ -199,20 +271,13 @@ fn the_base_parses_and_resolves_alone() {
 
 #[test]
 fn the_greys_land_near_the_old_palettes() {
-    // ADR 0039's greys: surface, grid, border, muted text.
+    // ADR 0039's surface and grid. The border and muted text are darker in light mode and
+    // lighter in dark, to reach their contrast on every step of the ladder (ADR 0061).
     let old = [
-        (
-            Mode::Light,
-            [0xf3_f4_f6, 0xee_f0_f3, 0x80_84_8f, 0x5b_5f_6b],
-        ),
-        (Mode::Dark, [0x1e_22_2d, 0x2a_2e_39, 0x78_7b_86, 0x95_98_a1]),
+        (Mode::Light, [0xf3_f4_f6, 0xee_f0_f3]),
+        (Mode::Dark, [0x1e_22_2d, 0x2a_2e_39]),
     ];
-    let greys = [
-        ColorToken::Surface1,
-        ColorToken::Grid,
-        ColorToken::Border,
-        ColorToken::TextMuted,
-    ];
+    let greys = [ColorToken::Surface1, ColorToken::Grid];
     for (mode, colors) in old {
         let theme = Theme::new(mode);
         for (token, old) in greys.into_iter().zip(colors) {
@@ -272,10 +337,13 @@ fn the_color_blind_layer_avoids_red_and_green_for_up_and_down() {
     let cases = [
         (ColorToken::Up, 0x00_72_b2, "blue"),
         (ColorToken::Accent, 0x00_72_b2, "the accent is the blue"),
-        (ColorToken::Down, 0xd5_5e_00, "vermilion"),
-        (ColorToken::Line, 0x00_00_00, "black"),
+        (ColorToken::Down, 0xc2_55_00, "vermilion"),
+        (ColorToken::Series4, 0xc2_55_00, "the series' vermilion"),
+        (ColorToken::Line, 0x00_72_b2, "the first series' blue"),
         (ColorToken::Neutral, 0x6f_6f_6f, "grey"),
-        (ColorToken::Drawing, 0x00_9e_73, "bluish green"),
+        (ColorToken::Drawing, 0x00_86_61, "bluish green"),
+        (ColorToken::Series3, 0x00_86_61, "the series' bluish green"),
+        (ColorToken::Series8, 0x13_17_22, "the ink"),
         (
             ColorToken::HandleOutline,
             0x00_72_b2,
@@ -291,8 +359,9 @@ fn the_color_blind_layer_avoids_red_and_green_for_up_and_down() {
     let blue = hex(0x00_72_b2).to_oklch();
     assert!((up.hue - blue.hue).abs() < 1.0, "the same hue: {}", up.hue);
     assert!(up.lightness > blue.lightness, "lighter: {}", up.lightness);
-    assert_eq!(dark.color(ColorToken::Line), hex(0xd1_d4_dc), "the ink");
-    assert_eq!(dark.color(ColorToken::Down), hex(0xd5_5e_00), "vermilion");
+    assert_eq!(dark.color(ColorToken::Line), hex(0x3e_99_dc), "the blue");
+    assert_eq!(dark.color(ColorToken::Series8), hex(0xd1_d4_dc), "the ink");
+    assert_eq!(dark.color(ColorToken::Down), hex(0xea_71_26), "vermilion");
     assert_eq!(Layer::color_blind().name, "color-blind", "the layer's name");
 }
 
@@ -370,8 +439,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 65,
-        "24 colours, 12 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 110,
+        "63 colours, 18 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();
@@ -393,21 +462,27 @@ fn names_find_their_tokens() {
 }
 
 #[test]
-fn lengths_and_durations_follow_their_knobs() {
+fn lengths_follow_their_knobs() {
     let theme = Theme::new(Mode::Light);
     let lengths = [
         (LengthToken::LineWidth, 2.0),
         (LengthToken::ThinLineWidth, 1.0),
         (LengthToken::FocusWidth, 2.0),
         (LengthToken::DrawingWidth, 2.0),
-        (LengthToken::TextSize, 12.0),
-        (LengthToken::SmallTextSize, 10.0),
-        (LengthToken::LargeTextSize, 16.0),
+        (LengthToken::SelectedRowMarkWidth, 2.0),
+        (LengthToken::SelectedOptionUnderlineWidth, 0.0),
+        (LengthToken::HeadingRuleWidth, 0.0),
+        (LengthToken::TextXs, 10.0),
+        (LengthToken::TextSm, 11.0),
+        (LengthToken::TextMd, 12.0),
+        (LengthToken::TextLg, 14.0),
+        (LengthToken::TextXl, 16.0),
         (LengthToken::SmallSpace, 4.0),
         (LengthToken::MediumSpace, 8.0),
         (LengthToken::LargeSpace, 16.0),
         (LengthToken::SmallRadius, 2.0),
         (LengthToken::MediumRadius, 4.0),
+        (LengthToken::LargeRadius, 8.0),
     ];
     let knobs = layer(
         "knobs",
@@ -416,16 +491,22 @@ fn lengths_and_durations_follow_their_knobs() {
             (Token::Knob(Knob::TextScale), "1.5"),
             (Token::Knob(Knob::Density), "0.75"),
             (Token::Knob(Knob::Roundness), "3"),
-            (Token::Knob(Knob::Motion), "0.5"),
         ],
     );
     let turned = theme.with(knobs);
     let scale = |token: LengthToken| match token {
         LengthToken::LineWidth | LengthToken::ThinLineWidth | LengthToken::DrawingWidth => 0.5,
-        LengthToken::FocusWidth => 1.0,
-        LengthToken::TextSize | LengthToken::SmallTextSize | LengthToken::LargeTextSize => 1.5,
+        LengthToken::FocusWidth
+        | LengthToken::SelectedRowMarkWidth
+        | LengthToken::SelectedOptionUnderlineWidth
+        | LengthToken::HeadingRuleWidth => 1.0,
+        LengthToken::TextXs
+        | LengthToken::TextSm
+        | LengthToken::TextMd
+        | LengthToken::TextLg
+        | LengthToken::TextXl => 1.5,
         LengthToken::SmallSpace | LengthToken::MediumSpace | LengthToken::LargeSpace => 0.75,
-        LengthToken::SmallRadius | LengthToken::MediumRadius => 3.0,
+        LengthToken::SmallRadius | LengthToken::MediumRadius | LengthToken::LargeRadius => 3.0,
     };
     for (token, pixels) in lengths {
         assert_eq!(theme.length(token), pixels, "{token:?}");
@@ -435,6 +516,17 @@ fn lengths_and_durations_follow_their_knobs() {
             "{token:?} turned"
         );
     }
+    assert_eq!(
+        turned.resolved(Token::Knob(Knob::Roundness)),
+        Resolved::Number(3.0),
+        "a knob reads as a number"
+    );
+}
+
+#[test]
+fn durations_follow_their_knob() {
+    let theme = Theme::new(Mode::Light);
+    let turned = theme.with(layer("slow", &[(Token::Knob(Knob::Motion), "0.5")]));
     let motions = [
         (MotionToken::Fast, 100),
         (MotionToken::Normal, 200),
@@ -444,11 +536,6 @@ fn lengths_and_durations_follow_their_knobs() {
         assert_eq!(theme.motion(token), millis, "{token:?}");
         assert_eq!(turned.motion(token), millis / 2, "{token:?} turned");
     }
-    assert_eq!(
-        turned.resolved(Token::Knob(Knob::Roundness)),
-        Resolved::Number(3.0),
-        "a knob reads as a number"
-    );
 }
 
 #[test]
@@ -591,7 +678,7 @@ fn below_swaps_what_lies_underneath() {
         },
         "the fill follows the swapped colour"
     );
-    assert_eq!(theme.warnings(), [], "no cycle");
+    assert_eq!(dropped(&theme), [], "no cycle");
     let alone = Theme::new(Mode::Light).with(red_up);
     assert_eq!(alone.color(ColorToken::Up), hex(0xd3_2f_2f), "on the base");
 }
@@ -1089,7 +1176,7 @@ fn paints_and_lengths_resolve_through_the_theme() {
     );
     assert_eq!(theme.pixels(Length::Pixels(7.0)), 7.0_f32, "pixels stay");
     assert_eq!(
-        theme.pixels(LengthToken::LargeTextSize.into()),
+        theme.pixels(LengthToken::TextXl.into()),
         16.0_f32,
         "a length token resolves"
     );

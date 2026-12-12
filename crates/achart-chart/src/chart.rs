@@ -34,7 +34,7 @@ const PIXELS_PER_NOTCH: f64 = 100.0;
 const MIN_PINCH_SPREAD: f32 = 16.0;
 /// Where the legend's baseline starts, from the chart's top-left corner.
 const LEGEND_ORIGIN: Point = Point::new(24.0, 17.0);
-const LEGEND_SIZE: Length = Length::Token(LengthToken::SmallTextSize);
+const LEGEND_SIZE: Length = Length::Token(LengthToken::TextXs);
 const LEGEND_COLOR: Paint = Paint::Token(ColorToken::Text);
 const CROSSHAIR_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Crosshair),

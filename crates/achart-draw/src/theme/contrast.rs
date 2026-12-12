@@ -9,59 +9,153 @@ use super::{ColorToken, Resolved, Theme, Token, Warning};
 use crate::{Color, Oklab};
 
 /// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data,
-/// drawings and controls need 3 to 1 (WCAG 1.4.11).
-const TEXT: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
+/// drawings and controls need 3 to 1 (WCAG 1.4.11). These colours are drawn on every step of the
+/// ladder, step 4 under a selected row or a track in a dialog.
+const ON_EVERY_STEP: [(ColorToken, f64); 6] = [
+    (ColorToken::Text, 4.5),
+    (ColorToken::TextMuted, 4.5),
+    (ColorToken::AxisText, 4.5),
+    (ColorToken::TextFaint, 3.0),
+    (ColorToken::Border, 3.0),
+    (ColorToken::Focus, 3.0),
+];
 
-/// The colours of marks, which need 3 to 1 on the background and the surface.
-const MARKS: [ColorToken; 10] = [
-    ColorToken::Border,
+/// The colours drawn on steps 0 to 3: the market, series and status colours, and the divider,
+/// which only has to show faintly.
+const ON_STEPS_TO_3: [(ColorToken, f64); 18] = [
+    (ColorToken::UpText, 4.5),
+    (ColorToken::DownText, 4.5),
+    (ColorToken::Up, 3.0),
+    (ColorToken::Down, 3.0),
+    (ColorToken::Series1, 3.0),
+    (ColorToken::Series2, 3.0),
+    (ColorToken::Series3, 3.0),
+    (ColorToken::Series4, 3.0),
+    (ColorToken::Series5, 3.0),
+    (ColorToken::Series6, 3.0),
+    (ColorToken::Series7, 3.0),
+    (ColorToken::Series8, 3.0),
+    (ColorToken::Warning, 3.0),
+    (ColorToken::Danger, 3.0),
+    (ColorToken::Info, 3.0),
+    (ColorToken::SelectedRowMark, 3.0),
+    (ColorToken::Line, 3.0),
+    (ColorToken::Divider, 1.2),
+];
+
+/// The colours of the chart's other marks, which are drawn on the background and on panels.
+const ON_STEPS_TO_1: [ColorToken; 6] = [
     ColorToken::Crosshair,
     ColorToken::Accent,
-    ColorToken::Up,
-    ColorToken::Down,
-    ColorToken::Line,
     ColorToken::Neutral,
     ColorToken::Drawing,
     ColorToken::DrawingSelected,
     ColorToken::HandleOutline,
 ];
 
-/// What text and marks are drawn on.
-const BACKS: [ColorToken; 2] = [ColorToken::Background, ColorToken::Surface1];
+/// Colours on a fill of their own, on steps 0 to 3: the text of selected controls, the text on
+/// the accent, and a handle's fill, which needs 3 to 1 against the outline that marks the handle
+/// against the chart.
+const ON_FILLS: [(ColorToken, ColorToken, f64); 7] = [
+    (ColorToken::SelectedRowText, ColorToken::SelectedRow, 4.5),
+    (ColorToken::SelectedRowUp, ColorToken::SelectedRow, 4.5),
+    (ColorToken::SelectedRowDown, ColorToken::SelectedRow, 4.5),
+    (
+        ColorToken::SelectedOptionText,
+        ColorToken::SelectedOption,
+        4.5,
+    ),
+    (ColorToken::OnAccent, ColorToken::Accent, 4.5),
+    (ColorToken::OnAccent, ColorToken::AccentHover, 4.5),
+    (ColorToken::HandleFill, ColorToken::HandleOutline, 3.0),
+];
 
-/// Each pair the check measures: the colour in front, the one behind it, and the least ratio.
-pub(super) fn pairs() -> Vec<(ColorToken, ColorToken, f64)> {
+/// The text of the title bar, on the chrome.
+const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
+
+/// One measurement of the check.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Pair {
+    /// The colour in front, such as text.
+    pub(super) front: ColorToken,
+    /// The colour behind it.
+    pub(super) back: ColorToken,
+    /// The step of the ladder both are drawn on.
+    pub(super) step: u8,
+    /// The least ratio.
+    pub(super) minimum: f64,
+}
+
+/// Each pair the check measures.
+pub(super) fn pairs() -> Vec<Pair> {
+    let on_surfaces = [
+        (0..=4, &ON_EVERY_STEP[..]),
+        (0..=3, &ON_STEPS_TO_3[..]),
+        (0..=1, &ON_STEPS_TO_1.map(|front| (front, 3.0))[..]),
+    ];
     let mut pairs = Vec::new();
-    for back in BACKS {
-        pairs.extend(TEXT.map(|front| (front, back, 4.5)));
-        pairs.extend(MARKS.map(|front| (front, back, 3.0)));
+    for (steps, fronts) in on_surfaces {
+        for step in steps {
+            let back = ColorToken::surface(step);
+            pairs.extend(fronts.iter().map(|&(front, minimum)| Pair {
+                front,
+                back,
+                step,
+                minimum,
+            }));
+        }
     }
-    pairs.push((ColorToken::OnAccent, ColorToken::Accent, 4.5));
-    // A handle's outline marks it against the chart, so its fill needs 3 to 1 against the
-    // outline.
-    pairs.push((ColorToken::HandleFill, ColorToken::HandleOutline, 3.0));
+    for step in 0..=3 {
+        pairs.extend(ON_FILLS.map(|(front, back, minimum)| Pair {
+            front,
+            back,
+            step,
+            minimum,
+        }));
+    }
+    pairs.extend(ON_CHROME.map(|front| Pair {
+        front,
+        back: ColorToken::Chrome,
+        step: 1,
+        minimum: 4.5,
+    }));
     pairs
 }
 
-/// A warning for each pair in `table` below its ratio. A see-through colour behind is laid over
-/// the background first, and one in front over the colour behind it; the background counts as
-/// opaque.
-pub(super) fn check(table: &BTreeMap<Token, Resolved>) -> Vec<Warning> {
-    let color = |token| color_or_black(table, token);
-    let canvas = color(ColorToken::Background);
-    pairs()
-        .into_iter()
-        .filter_map(|(front, back, minimum)| {
-            let behind = over(color(back), canvas);
-            let ratio = contrast(over(color(front), behind), behind);
-            below_minimum(ratio, minimum).then_some(Warning::LowContrast {
+/// A warning for each pair below its ratio, with `color` giving a token's colour on a step. A
+/// see-through colour behind is laid over the background first, and one in front over the
+/// colour behind it; the background counts as opaque. A pair whose two colours are the same on
+/// a higher step as on a lower one, such as the text on the accent, is warned about once.
+pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
+    let canvas = color(ColorToken::Background, 0);
+    let mut measured = Vec::new();
+    let mut warnings = Vec::new();
+    for Pair {
+        front,
+        back,
+        step,
+        minimum,
+    } in pairs()
+    {
+        let (front_color, back_color) = (color(front, step), color(back, step));
+        let seen = (front, back, front_color, back_color);
+        if measured.contains(&seen) {
+            continue;
+        }
+        measured.push(seen);
+        let behind = over(back_color, canvas);
+        let ratio = contrast(over(front_color, behind), behind);
+        if below_minimum(ratio, minimum) {
+            warnings.push(Warning::LowContrast {
                 front,
                 back,
+                step,
                 ratio,
                 minimum,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    warnings
 }
 
 /// The least distance in OKLab between neighbouring steps of the ladder, below which they're
