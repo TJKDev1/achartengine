@@ -65,4 +65,5 @@
   - [0056: Keybindings, preferences and the theme in the desktop host](adr/0056-keymap-and-preferences.md)
   - [0057: A range cache in the SDK](adr/0057-a-range-cache-in-the-sdk.md)
   - [0058: Several windows on one host](adr/0058-several-windows-on-one-host.md)
+  - [0060: A theme is a stack of layers, and tokens can derive from knobs](adr/0060-theme-layers-and-knobs.md)
   - [Template](adr/0000-template.md)

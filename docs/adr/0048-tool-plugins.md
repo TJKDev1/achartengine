@@ -1,6 +1,6 @@
 # 0048: Tool plugins speak three new messages, and keep ABI version 9
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a plugin's own tokens, carried by name)
 - Date: 2026-12-10
 - Issue: #198
 

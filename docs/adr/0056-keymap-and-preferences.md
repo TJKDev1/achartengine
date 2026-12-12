@@ -1,6 +1,6 @@
 # 0056: Keybindings, preferences and the theme in the desktop host
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, an overlay and a mode)
 - Date: 2026-12-10
 - Issue: #61
 
