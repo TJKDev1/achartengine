@@ -307,7 +307,6 @@ impl HostEdit {
 }
 
 impl fmt::Display for HostEdit {
-    #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Add { node, description } => {
