@@ -6,6 +6,12 @@
 //! there and then, and the token takes its next value down. A cycle of references drops one value
 //! on it and starts the next round. Every round that doesn't finish drops a value above the base,
 //! so the rounds end.
+//!
+//! `{surface}` and `{surface+n}` read a step of the ladder of surfaces (ADR 0061), counted from
+//! the step the stack is resolved on. The stack is resolved on step 0 first, and a token whose
+//! value comes to depend on `{surface}` is surface-relative: it's resolved again on steps 1 to 3.
+//! A ladder token may not depend on `{surface}`. A chain by which one does drops its topmost value
+//! and starts the next round, as a cycle does, so no cycle runs through the ladder.
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -14,7 +20,8 @@ use alloc::vec::Vec;
 
 use super::value::{Failure, Lookup, Operand};
 use super::{
-    GenericFamily, Kind, Layer, Mode, Origin, Reason, Resolved, Token, Value, Warning, base,
+    ColorToken, GenericFamily, Kind, Layer, Mode, Origin, Reason, Resolved, Theme, Token, Value,
+    Warning, base,
 };
 use crate::{Color, DashPattern, Oklab, Weight};
 
@@ -26,24 +33,69 @@ pub(super) struct Resolution {
     pub(super) origins: BTreeMap<Token, Origin>,
     /// The values dropped on the way.
     pub(super) warnings: Vec<Warning>,
+    /// Each surface-relative token's values on steps 1 to 3. `table` holds its value on step 0.
+    pub(super) raised: BTreeMap<Token, Vec<Resolved>>,
 }
 
 /// Resolves `layers` on the base for `mode`.
 pub(super) fn resolve(layers: &[Layer], mode: Mode) -> Resolution {
     let base = base::values(mode);
-    // The values of the base alone, which a base value that fails on top of the layers falls
-    // back to. Only a product that overflows can fail there, as every token's value has its
-    // token's kind.
-    let alone = Resolver::new(&[], mode, &base, None).run().0;
-    let (values, resolver) = Resolver::new(layers, mode, &base, Some(&alone)).run();
+    let ground = resolve_on(layers, mode, &base, 0, BTreeSet::new());
+    // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
+    // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
+    let steps: Vec<BTreeMap<Token, Operand>> = (1..=Theme::TOP_STEP)
+        .map(|step| resolve_on(layers, mode, &base, step, ground.dropped.clone()).values)
+        .collect();
+    let raised = ground
+        .surface_relative
+        .iter()
+        .map(|&token| {
+            let values = steps
+                .iter()
+                .filter_map(|values| values.get(&token).cloned().map(rounded))
+                .collect();
+            (token, values)
+        })
+        .collect();
     Resolution {
-        table: values
+        table: ground
+            .values
             .into_iter()
             .map(|(token, value)| (token, rounded(value)))
             .collect(),
-        origins: resolver.origins,
-        warnings: resolver.warnings,
+        origins: ground.origins,
+        warnings: ground.warnings,
+        raised,
     }
+}
+
+/// What resolving the stack on one step gives.
+struct Outcome {
+    values: BTreeMap<Token, Operand>,
+    origins: BTreeMap<Token, Origin>,
+    warnings: Vec<Warning>,
+    dropped: BTreeSet<(Origin, Token)>,
+    /// The surface-relative tokens.
+    surface_relative: BTreeSet<Token>,
+}
+
+/// Resolves `layers` on the base for `mode` on step `step` of the ladder, skipping the values in
+/// `dropped`.
+fn resolve_on(
+    layers: &[Layer],
+    mode: Mode,
+    base: &BTreeMap<Token, Value>,
+    step: u8,
+    dropped: BTreeSet<(Origin, Token)>,
+) -> Outcome {
+    // The values of the base alone, which a base value that fails on top of the layers falls
+    // back to. Only a product that overflows can fail there, as every token's value has its
+    // token's kind.
+    let alone = Resolver::new(&[], mode, base, step).run();
+    let mut resolver = Resolver::new(layers, mode, base, step);
+    resolver.fallback = Some(&alone);
+    resolver.dropped = dropped;
+    resolver.run()
 }
 
 /// The state of one resolution: the stack, and what the rounds so far have found.
@@ -53,7 +105,7 @@ struct Resolver<'a> {
     /// The base's values for `mode`.
     base: &'a BTreeMap<Token, Value>,
     /// The values of the base alone, or `None` when resolving the base alone.
-    fallback: Option<&'a BTreeMap<Token, Operand>>,
+    fallback: Option<&'a Outcome>,
     /// The values dropped in every round so far, which later rounds skip. A value is dropped
     /// for every stack it's resolved on, the whole one and the shorter ones under `below`, since
     /// a value that fails on one fails or lies on the same cycle on the others.
@@ -65,14 +117,28 @@ struct Resolver<'a> {
     /// resolved on, which is fewer than all of them under `below`.
     states: BTreeMap<(usize, Token), State>,
     /// The values being evaluated, each waiting on the next.
-    path: Vec<Step>,
+    path: Vec<Pending>,
+    /// The step of the ladder `{surface}` reads.
+    step: u8,
+    /// The surface-relative tokens on the whole stack, in this round.
+    surface_relative: BTreeSet<Token>,
 }
 
 /// How far a token has got in this round.
 #[derive(Clone)]
 enum State {
     Resolving,
-    Done(Operand, Option<Blame>),
+    Done(Found),
+}
+
+/// A token's resolved value, and what it depends on.
+#[derive(Clone)]
+struct Found {
+    value: Operand,
+    /// The topmost layer's value it depends on.
+    blame: Option<Blame>,
+    /// If it is surface-relative, the topmost value on a chain by which it reads `{surface}`.
+    surface_chain: Option<Blame>,
 }
 
 /// The topmost layer's value a resolved value depends on, through any chain of references: the
@@ -81,84 +147,90 @@ enum State {
 type Blame = (Origin, Token);
 
 /// A value being evaluated.
-struct Step {
+struct Pending {
     height: usize,
     token: Token,
     origin: Origin,
 }
 
-/// A round found a cycle and has to start again without this value on it.
-struct Restart(Origin, Token);
+/// A round found a cycle, or a ladder token that depends on `{surface}`, and has to start again
+/// without this value on it.
+struct Restart(Origin, Token, Reason);
 
 impl<'a> Resolver<'a> {
-    fn new(
-        layers: &'a [Layer],
-        mode: Mode,
-        base: &'a BTreeMap<Token, Value>,
-        fallback: Option<&'a BTreeMap<Token, Operand>>,
-    ) -> Self {
+    fn new(layers: &'a [Layer], mode: Mode, base: &'a BTreeMap<Token, Value>, step: u8) -> Self {
         Self {
             layers,
             mode,
             base,
-            fallback,
+            fallback: None,
             dropped: BTreeSet::new(),
             warnings: Vec::new(),
             origins: BTreeMap::new(),
             states: BTreeMap::new(),
             path: Vec::new(),
+            step,
+            surface_relative: BTreeSet::new(),
         }
     }
 
     /// Resolves every token on the whole stack, in as many rounds as it takes.
-    fn run(mut self) -> (BTreeMap<Token, Operand>, Self) {
+    fn run(mut self) -> Outcome {
         loop {
             self.states.clear();
             self.path.clear();
             self.origins.clear();
+            self.surface_relative.clear();
             let height = self.layers.len();
             let round: Result<BTreeMap<_, _>, Restart> = Token::all()
-                .map(|token| Ok((token, self.token(height, token)?.0)))
+                .map(|token| Ok((token, self.token(height, token)?.value)))
                 .collect();
             match round {
-                Ok(values) => return (values, self),
-                Err(Restart(origin, token)) => {
+                Ok(values) => {
+                    return Outcome {
+                        values,
+                        origins: self.origins,
+                        warnings: self.warnings,
+                        dropped: self.dropped,
+                        surface_relative: self.surface_relative,
+                    };
+                }
+                Err(Restart(origin, token, reason)) => {
                     self.dropped.insert((origin, token));
-                    self.warn(origin, token, None, Reason::Cycle);
+                    self.warn(origin, token, None, reason);
                 }
             }
         }
     }
 
-    /// The value of `token` on the bottom `height` layers, and the layer's value it depends on.
-    fn token(&mut self, height: usize, token: Token) -> Result<(Operand, Option<Blame>), Restart> {
+    /// The value of `token` on the bottom `height` layers, and what it depends on.
+    fn token(&mut self, height: usize, token: Token) -> Result<Found, Restart> {
         match self.states.get(&(height, token)) {
-            Some(State::Done(value, blame)) => return Ok((value.clone(), *blame)),
+            Some(State::Done(done)) => return Ok(done.clone()),
             Some(State::Resolving) => return Err(self.break_cycle(height, token)),
             None => {}
         }
         self.states.insert((height, token), State::Resolving);
-        let (origin, value, blame) = self.first_valid(height, token)?;
+        let (origin, found) = self.first_valid(height, token)?;
         self.states
-            .insert((height, token), State::Done(value.clone(), blame));
+            .insert((height, token), State::Done(found.clone()));
         if height == self.layers.len() {
             self.origins.insert(token, origin);
+            if found.surface_chain.is_some() {
+                self.surface_relative.insert(token);
+            }
         }
-        Ok((value, blame))
+        Ok(found)
     }
 
     /// The topmost value for `token` on the bottom `height` layers that resolves, dropping the
     /// ones above it that don't.
-    fn first_valid(
-        &mut self,
-        height: usize,
-        token: Token,
-    ) -> Result<(Origin, Operand, Option<Blame>), Restart> {
+    fn first_valid(&mut self, height: usize, token: Token) -> Result<(Origin, Found), Restart> {
         for (origin, value) in self.candidates(height, token) {
             if self.dropped.contains(&(origin, token)) {
                 continue;
             }
-            self.path.push(Step {
+            self.path.push(Pending {
                 height,
                 token,
                 origin,
@@ -166,18 +238,27 @@ impl<'a> Resolver<'a> {
             let mut scope = Scope {
                 resolver: self,
                 height,
+                token,
                 origin,
                 blame: None,
+                surface_chain: None,
             };
             let result = value.evaluate(&mut scope);
-            let read = scope.blame;
+            let (read, surface_chain) = (scope.blame, scope.surface_chain);
             self.path.pop();
             let blame = match origin {
                 Origin::Layer { .. } => Some((origin, token)),
                 Origin::Base => read,
             };
             let reason = match result.map(|operand| fit(token.kind(), operand)) {
-                Ok(Ok(operand)) => return Ok((origin, operand, blame)),
+                Ok(Ok(value)) => {
+                    let found = Found {
+                        value,
+                        blame,
+                        surface_chain,
+                    };
+                    return Ok((origin, found));
+                }
                 Ok(Err(reason)) => reason,
                 Err(Failure::Lookup(restart)) => return Err(restart),
                 Err(Failure::UnknownToken(name)) => Reason::UnknownToken(name),
@@ -187,7 +268,15 @@ impl<'a> Resolver<'a> {
             self.dropped.insert((origin, token));
             self.warn(origin, token, read, reason);
         }
-        Ok((Origin::Base, self.fallback(token), None))
+        let found = Found {
+            value: self.fallback(token),
+            blame: None,
+            surface_chain: self
+                .fallback
+                .is_some_and(|alone| alone.surface_relative.contains(&token))
+                .then_some((Origin::Base, token)),
+        };
+        Ok((Origin::Base, found))
     }
 
     /// The values that may give `token` on the bottom `height` layers, topmost first: each
@@ -214,29 +303,46 @@ impl<'a> Resolver<'a> {
     /// base alone never needs the 0 of the token's kind.
     fn fallback(&self, token: Token) -> Operand {
         self.fallback
-            .and_then(|values| values.get(&token).cloned())
+            .and_then(|alone| alone.values.get(&token).cloned())
             .unwrap_or_else(|| zero(token.kind()))
     }
 
     /// The value to drop from the cycle that runs from `token` on `height` layers through the
-    /// path back to it: the one from the topmost layer, where a value for one mode counts above
-    /// the same layer's value for both, and on a tie the token whose name comes last in byte
-    /// order.
+    /// path back to it.
     fn break_cycle(&self, height: usize, token: Token) -> Restart {
         let start = self
             .path
             .iter()
             .rposition(|step| step.height == height && step.token == token)
             .unwrap_or(0);
-        self.path
+        self.topmost_from(start, token, Reason::Cycle)
+    }
+
+    /// The value to drop from the chain by which a ladder token on the path comes to read
+    /// `{surface}`, or `None` if no ladder token is being evaluated. The chain runs along the
+    /// path from the ladder token, and from the path's end through values already resolved,
+    /// whose topmost is `rest`.
+    fn ladder_chain(&self, rest: Blame) -> Option<Restart> {
+        let start = self.path.iter().rposition(|step| is_ladder(step.token))?;
+        let (_, last) = rest;
+        let Restart(origin, token, reason) =
+            self.topmost_from(start, last, Reason::SurfaceInLadder);
+        let (origin, token) = topmost((origin, token), rest);
+        Some(Restart(origin, token, reason))
+    }
+
+    /// The topmost value among those on the path from `start`, or the base's value for `token`
+    /// if the path is shorter.
+    fn topmost_from(&self, start: usize, token: Token, reason: Reason) -> Restart {
+        let (origin, token) = self
+            .path
             .get(start..)
             .unwrap_or_default()
             .iter()
             .map(|step| (step.origin, step.token))
-            .max_by(|a, b| (a.0, a.1.name()).cmp(&(b.0, b.1.name())))
-            .map_or(Restart(Origin::Base, token), |(origin, token)| {
-                Restart(origin, token)
-            })
+            .reduce(topmost)
+            .unwrap_or((Origin::Base, token));
+        Restart(origin, token, reason)
     }
 
     /// Warns that the value `origin` gives `token` was dropped. A layer's value is reported as
@@ -270,29 +376,101 @@ impl<'a> Resolver<'a> {
 struct Scope<'r, 'a> {
     resolver: &'r mut Resolver<'a>,
     height: usize,
+    /// The token the value is for.
+    token: Token,
     origin: Origin,
     /// The topmost layer's value among those read so far.
     blame: Option<Blame>,
+    /// If anything read so far depends on `{surface}`, the topmost value on a chain by which it
+    /// does.
+    surface_chain: Option<Blame>,
+}
+
+impl Scope<'_, '_> {
+    /// The surface `raise` steps above the one the stack is resolved on, at most step 4.
+    fn surface(&mut self, raise: u8) -> Result<Operand, Failure<Restart>> {
+        self.depend((self.origin, self.token))?;
+        let step = self.resolver.step.saturating_add(raise);
+        self.read(self.height, ColorToken::surface(step).into())
+    }
+
+    /// The value of `token` on the bottom `height` layers, noting what it depends on.
+    fn read(&mut self, height: usize, token: Token) -> Result<Operand, Failure<Restart>> {
+        let found = self
+            .resolver
+            .token(height, token)
+            .map_err(Failure::Lookup)?;
+        self.blame = self.blame.max(found.blame);
+        if let Some(chain) = found.surface_chain {
+            self.depend(topmost(chain, (self.origin, self.token)))?;
+        }
+        Ok(found.value)
+    }
+
+    /// Notes that the value depends on `{surface}` by a chain whose topmost value is `chain`,
+    /// or restarts the round if a ladder token is being evaluated.
+    fn depend(&mut self, chain: Blame) -> Result<(), Failure<Restart>> {
+        if let Some(restart) = self.resolver.ladder_chain(chain) {
+            return Err(Failure::Lookup(restart));
+        }
+        self.surface_chain = Some(
+            self.surface_chain
+                .map_or(chain, |seen| topmost(seen, chain)),
+        );
+        Ok(())
+    }
+}
+
+/// The value from the higher layer of `a` and `b`, where a value for one mode counts above the
+/// same layer's value for both, and on a tie the one whose token's name comes last in byte order.
+fn topmost(a: Blame, b: Blame) -> Blame {
+    core::cmp::max_by_key(a, b, |(origin, token)| (*origin, token.name()))
 }
 
 impl Lookup for Scope<'_, '_> {
     type Error = Restart;
 
     fn token(&mut self, name: &str, below: bool) -> Result<Operand, Failure<Restart>> {
+        if let (false, Some(raise)) = (below, surface_reference(name)) {
+            return self.surface(raise);
+        }
         let unknown = || Failure::UnknownToken(name.to_owned());
-        let token = Token::from_name(name).ok_or_else(unknown)?;
+        let token = Token::from_name(name)
+            .or_else(|| Token::from_old_name(name))
+            .ok_or_else(unknown)?;
         let height = match (below, self.origin) {
             (false, Origin::Base | Origin::Layer { .. }) => self.height,
             (true, Origin::Layer { index, .. }) => index,
             // Nothing lies under the base, so a token below it doesn't exist.
             (true, Origin::Base) => return Err(unknown()),
         };
-        let (value, blame) = self
-            .resolver
-            .token(height, token)
-            .map_err(Failure::Lookup)?;
-        self.blame = self.blame.max(blame);
-        Ok(value)
+        self.read(height, token)
+    }
+}
+
+/// How many steps above the current surface `name` reads: 0 for `surface`, and 1 to 4 for
+/// `surface+1` to `surface+4`. `None` for any other name, which is a token's.
+fn surface_reference(name: &str) -> Option<u8> {
+    match name.strip_prefix("surface")? {
+        "" => Some(0),
+        "+1" => Some(1),
+        "+2" => Some(2),
+        "+3" => Some(3),
+        "+4" => Some(4),
+        _ => None,
+    }
+}
+
+/// Whether `token` is a step of the ladder, which may not depend on `{surface}`.
+const fn is_ladder(token: Token) -> bool {
+    match token {
+        Token::Color(color) => color.is_surface(),
+        Token::Length(_)
+        | Token::Motion(_)
+        | Token::Knob(_)
+        | Token::Font(_)
+        | Token::Weight(_)
+        | Token::Dash(_) => false,
     }
 }
 

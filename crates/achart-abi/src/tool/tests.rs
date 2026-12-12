@@ -90,6 +90,18 @@ fn shapes() -> Vec<Command> {
             color: ColorToken::HandleFill.into(),
             triangles: vec![[a, b, c], [c, b, a]],
         },
+        Command::FillTriangles {
+            color: Paint::Raised(ColorToken::Grid, u8::MAX),
+            triangles: Vec::new(),
+        },
+        Command::FillRects {
+            color: Paint::Surface(0),
+            rects: Vec::new(),
+        },
+        Command::FillRects {
+            color: Paint::Surface(4),
+            rects: Vec::new(),
+        },
         Command::Segments {
             stroke: Stroke {
                 color: ColorToken::Drawing.into(),
@@ -402,9 +414,34 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 
 #[test]
 fn values_outside_the_layout_are_refused() {
-    let cases: [(&[u8], &str); 9] = [
-        // A paint with tag 2.
+    let cases: [(&[u8], &str); 14] = [
+        // A paint with tag 4.
+        (&[0x93, 6, 0x91, 0x93, 0, 0x92, 4, 0, 0x90, 0x90], "a paint"),
+        // A colour with a third field.
+        (
+            &[0x93, 6, 0x91, 0x93, 0, 0x93, 0, 0, 0, 0x90, 0x90],
+            "a paint",
+        ),
+        // A raised token without its steps.
         (&[0x93, 6, 0x91, 0x93, 0, 0x92, 2, 0, 0x90, 0x90], "a paint"),
+        // A surface 256 steps up.
+        (
+            &[0x93, 6, 0x91, 0x93, 0, 0x92, 3, 0xcd, 1, 0, 0x90, 0x90],
+            "a paint",
+        ),
+        // A surface with a third field.
+        (
+            &[0x93, 6, 0x91, 0x93, 0, 0x93, 3, 0, 0, 0x90, 0x90],
+            "a paint",
+        ),
+        // A token with a third field.
+        (
+            &[
+                0x93, 6, 0x91, 0x93, 0, 0x93, 1, 0xa8, b'c', b'o', b'l', b'o', b'r', b'.', b'u',
+                b'p', 0, 0x90, 0x90,
+            ],
+            "a paint",
+        ),
         // A colour past u32.
         (
             &[

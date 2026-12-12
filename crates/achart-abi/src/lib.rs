@@ -90,14 +90,17 @@
 //! | Look | `0` plain, `1` selected |
 //! | Point | `[x: f32, y: f32]`, in pixels |
 //! | Rect | `[x: f32, y: f32, width: f32, height: f32]` |
-//! | Paint | `[0, 0xRRGGBBAA]` a colour, or `[1, name: str]` a colour token, such as `color.drawing` |
+//! | Paint | `[0, 0xRRGGBBAA]` a colour, `[1, name: str]` a colour token, such as `color.drawing`, `[2, name: str, steps: u8]` a colour token raised `steps` up the ladder of surfaces, or `[3, steps: u8]` the surface `steps` above the one drawn on |
 //! | Length | `[0, pixels: f32]`, or `[1, name: str]` a length token, such as `width.drawing` |
-//! | Stroke | `[color: paint, width: length]` |
+//! | Font | `[1, name: str]` a font token, such as `font.ui` |
+//! | Weight | `[0, weight: uint]`, or `[1, name: str]` a weight token, such as `weight.text` |
+//! | Dash | `[0, lengths: [f32, ...]]`, empty for a solid line, or `[1, name: str]` a dash token, such as `dash.drawing` |
+//! | Stroke | `[color: paint, width: length, dash]` |
 //! | Fill rects command | `[0, color: paint, [rect, ...]]` |
 //! | Fill triangles command | `[1, color: paint, [[point, point, point], ...]]` |
 //! | Segments command | `[2, stroke, [[point, point], ...]]` |
 //! | Polyline command | `[3, stroke, [point, ...]]` |
-//! | Text command | `[4, origin: point, content: str, size: length, color: paint]` |
+//! | Text command | `[4, origin: point, content: str, size: length, color: paint, font, weight]` |
 //! | Clip command | `[5, offset: point, rect, [command, ...]]`, at most [`MAX_CLIP_DEPTH`] clips deep |
 //! | Disc shape | `[0, center: point, radius: f32]` |
 //! | Segment shape | `[1, [point, point]]` |

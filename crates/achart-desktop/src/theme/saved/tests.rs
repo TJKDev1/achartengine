@@ -1,5 +1,5 @@
 use achart_draw::Color;
-use achart_draw::theme::{ColorToken, Knob, Theme, Warning};
+use achart_draw::theme::{ColorToken, Knob, Theme, ThemeFile, Warning};
 
 use super::*;
 
@@ -99,7 +99,7 @@ fn what_doesnt_read_is_skipped_with_a_warning_and_saved_again() {
 
 #[test]
 fn at_most_100_unknown_names_are_listed() {
-    let many: BTreeMap<String, String> = (0..=ThemeFile::MAX_SKIPPED)
+    let many: BTreeMap<String, String> = (0..=ThemeFile::MAX_NOTED)
         .map(|n| (format!("unknown.n{n:03}"), "1".to_owned()))
         .collect();
     let read = ThemeLayer::read(
@@ -111,7 +111,7 @@ fn at_most_100_unknown_names_are_listed() {
     );
     assert_eq!(
         read.layer.skipped.len(),
-        ThemeFile::MAX_SKIPPED,
+        ThemeFile::MAX_NOTED,
         "at most 100"
     );
     assert_eq!(
@@ -170,4 +170,55 @@ fn a_new_layer_takes_the_old_ones_name_and_keeps_what_it_couldnt_read() {
     read.set(Layer::new("none"));
     assert!(read.is_empty(), "a layer that sets nothing takes it all");
     assert_eq!(read.layer.name, "This window");
+}
+
+#[test]
+fn old_names_and_every_kind_of_value_read() {
+    let saved_layer = SavedTheme {
+        values: strings(&[
+            ("color.surface", "#102030"),
+            ("color.grid", "{color.surface}"),
+            ("dash.grid", "4 2"),
+            ("font.ui", "Charter, ui"),
+        ]),
+        ..SavedTheme::new()
+    };
+    let read = ThemeLayer::read("x", &saved_layer);
+    assert_eq!(read.layer.renamed, ["color.surface"], "the old name, once");
+    assert_eq!(read.layer.skipped, Vec::<String>::new());
+    assert_eq!(read.layer.bad_values, []);
+    let theme = Theme::from_layers(Mode::Dark, vec![read.layer.clone()]);
+    assert_eq!(
+        theme.color(ColorToken::Surface1),
+        Color::rgb(0x10, 0x20, 0x30)
+    );
+    assert!(theme.warnings().contains(&Warning::Renamed {
+        layer: 0,
+        old: "color.surface".to_owned(),
+        new: Token::Color(ColorToken::Surface1),
+    }));
+    assert_eq!(
+        read.saved()
+            .values
+            .get("color.surface-1")
+            .map(String::as_str),
+        Some("#102030"),
+        "saved under the new name"
+    );
+
+    let mut set = read.clone();
+    let mut picked = Layer::new("picked");
+    picked.set(Knob::Weight, Value::parse("2").unwrap());
+    set.set(picked);
+    assert_eq!(set.layer.renamed, ["color.surface"], "the warning stays");
+}
+
+#[test]
+fn an_old_name_in_a_value_is_noted() {
+    let saved_layer = SavedTheme {
+        values: strings(&[("color.grid", "mix({color.surface}, #000000, 0.5)")]),
+        ..SavedTheme::new()
+    };
+    let read = ThemeLayer::read("x", &saved_layer);
+    assert_eq!(read.layer.renamed, ["color.surface"]);
 }

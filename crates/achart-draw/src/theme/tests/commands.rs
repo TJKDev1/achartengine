@@ -4,7 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::theme::{
-    ColorToken, DashToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken,
+    ColorToken, DashToken, FontToken, Kind, Layer, LengthToken, Mode, Theme, Token, Value,
+    WeightToken,
 };
 use crate::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
@@ -75,7 +76,7 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
         Length::Token(LengthToken::SmallTextSize),
         strong,
     );
-    theme.resolve_tokens(&mut commands);
+    theme.resolve_tokens(&mut commands, 0);
     let color = Paint::Color(theme.color(ColorToken::Up));
     let dash = theme.dash(Dash::Token(DashToken::Series5));
     assert!(!dash.is_solid(), "a dash to resolve");
@@ -91,4 +92,25 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
         every_command(color, resolved, size, weight),
         "the font stays a token"
     );
+}
+
+#[test]
+fn resolving_tokens_draws_on_the_step_given() {
+    let mut raised = Layer::new("raised");
+    let grid = Value::parse_for(Kind::Color, "{surface+1}").unwrap();
+    raised.set(Token::Color(ColorToken::Grid), grid);
+    let theme = Theme::from_layers(Mode::Dark, vec![raised]);
+    let grid = Paint::Token(ColorToken::Grid);
+    let stroke = Stroke {
+        color: grid,
+        width: Length::Pixels(1.0),
+        dash: Dash::SOLID,
+    };
+    let weight = Weight::Number(400);
+    let size = Length::Pixels(11.0);
+    let mut commands = every_command(grid, stroke, size, weight);
+    theme.resolve_tokens(&mut commands, 2);
+    let color = Paint::Color(theme.color(ColorToken::Surface3));
+    let stroke = Stroke { color, ..stroke };
+    assert_eq!(commands, every_command(color, stroke, size, weight));
 }

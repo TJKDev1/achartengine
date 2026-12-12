@@ -177,12 +177,22 @@ impl Color {
 /// Series and plugins should use tokens, so the user's theme restyles them (ADR 0039). A
 /// [`Color`] is for what the theme shouldn't change, such as a colour the user picked for one
 /// line.
+///
+/// A draw list is drawn on a step of the theme's ladder of surfaces (ADR 0061), and a token
+/// whose value depends on the surface under it, such as `color.selected-row`, resolves on that
+/// step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Paint {
     /// This colour, whatever the theme.
     Color(Color),
-    /// The theme's colour for this token.
+    /// The theme's colour for this token, on the list's step.
     Token(ColorToken),
+    /// The theme's colour for this token `n` steps above the list's, for a part of the list that
+    /// is itself raised, such as a menu a panel draws over its own content. It stops at step 3.
+    Raised(ColorToken, u8),
+    /// The surface `n` steps above the list's, which is how a panel fills a menu it draws. It
+    /// stops at step 3, so a menu a panel draws in a dialog shares the dialog's surface.
+    Surface(u8),
 }
 
 impl From<Color> for Paint {

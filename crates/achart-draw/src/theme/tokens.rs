@@ -6,14 +6,21 @@ use super::{DashToken, FontToken, WeightToken};
 ///
 /// Names start with `color.`. Both modes of the base, with or without the `color-blind` layer,
 /// give each text token a contrast ratio of at least 4.5 with [`Background`](Self::Background)
-/// and [`Surface`](Self::Surface), and each token that marks data or a control at least 3, as
+/// and [`Surface1`](Self::Surface1), and each token that marks data or a control at least 3, as
 /// WCAG AA asks of text and of graphics (DESIGN §9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ColorToken {
-    /// Behind a chart or panel.
+    /// Behind a chart, step 0 of the ladder of surfaces (ADR 0061).
     Background,
-    /// Behind raised parts of a panel, such as a toolbar or a popup.
-    Surface,
+    /// Step 1 of the ladder: behind panels.
+    Surface1,
+    /// Step 2: behind menus and popovers.
+    Surface2,
+    /// Step 3: behind dialogs.
+    Surface3,
+    /// Step 4. No draw list is drawn on it: it is what `{surface+1}` gives on step 3, such as a
+    /// control's fill in a dialog.
+    Surface4,
     /// Text and labels.
     Text,
     /// Secondary text, such as axis labels and hints.
@@ -59,9 +66,12 @@ pub enum ColorToken {
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::Background,
-        Self::Surface,
+        Self::Surface1,
+        Self::Surface2,
+        Self::Surface3,
+        Self::Surface4,
         Self::Text,
         Self::TextMuted,
         Self::Border,
@@ -88,7 +98,10 @@ impl ColorToken {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Background => "color.background",
-            Self::Surface => "color.surface",
+            Self::Surface1 => "color.surface-1",
+            Self::Surface2 => "color.surface-2",
+            Self::Surface3 => "color.surface-3",
+            Self::Surface4 => "color.surface-4",
             Self::Text => "color.text",
             Self::TextMuted => "color.text-muted",
             Self::Border => "color.border",
@@ -115,6 +128,28 @@ impl ColorToken {
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|token| token.name() == name)
+    }
+
+    /// The surface on step `step` of the ladder: the background on step 0, then
+    /// [`Surface1`](Self::Surface1) to [`Surface4`](Self::Surface4). Past step 4 it is step 4.
+    #[must_use]
+    pub const fn surface(step: u8) -> Self {
+        match step {
+            0 => Self::Background,
+            1 => Self::Surface1,
+            2 => Self::Surface2,
+            3 => Self::Surface3,
+            _ => Self::Surface4,
+        }
+    }
+
+    /// Whether the token is one of the five steps of the ladder.
+    #[must_use]
+    pub const fn is_surface(self) -> bool {
+        matches!(
+            self,
+            Self::Background | Self::Surface1 | Self::Surface2 | Self::Surface3 | Self::Surface4
+        )
     }
 }
 
@@ -239,7 +274,7 @@ pub enum Knob {
     Canvas,
     /// The colour of text, a colour per mode: `color.text`, and the other end of every grey.
     Ink,
-    /// How far the greys, `color.surface`, `color.border`, `color.grid` and `color.text-muted`,
+    /// How far the greys, `color.surface-*`, `color.border`, `color.grid` and `color.text-muted`,
     /// step from the canvas toward the ink, 1 by default.
     Contrast,
     /// The corner radii, `radius.*`, 1 by default.
@@ -391,6 +426,16 @@ impl Token {
         Self::all().find(|token| token.name() == name)
     }
 
+    /// The token whose old name is `name`, if there is one. Theme files still read the old names
+    /// for two releases after a rename, with a warning (ADR 0061).
+    #[must_use]
+    pub fn from_old_name(name: &str) -> Option<Self> {
+        OLD_NAMES
+            .iter()
+            .find(|(old, _)| *old == name)
+            .map(|&(_, token)| token)
+    }
+
     /// What the token holds.
     #[must_use]
     pub const fn kind(self) -> Kind {
@@ -447,3 +492,6 @@ impl From<DashToken> for Token {
         Self::Dash(token)
     }
 }
+
+/// Each renamed token's old name, and the token it names now.
+const OLD_NAMES: [(&str, Token); 1] = [("color.surface", Token::Color(ColorToken::Surface1))];

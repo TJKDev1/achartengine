@@ -765,8 +765,8 @@ impl Windows {
     ///
     /// A chart with a theme layer of its own draws with colours and lengths in place of tokens,
     /// from its theme ([`Theme::resolve_tokens`]), so the window's renderer draws it as its theme
-    /// says, its background included. The rest keep their tokens for the window's
-    /// [theme](Self::theme), and aren't resolved again.
+    /// says, its background included, on the background's step of the ladder of surfaces. The
+    /// rest keep their tokens for the window's [theme](Self::theme), and aren't resolved again.
     ///
     /// # Errors
     ///
@@ -790,7 +790,7 @@ impl Windows {
             if let (Some(view), Some(chart)) = (window.views.get(&id), layout.chart(id)) {
                 let mut drawn = view.draw_in(graph, chart, area)?;
                 if let Some(theme) = window.themed.charts.get(&id) {
-                    theme.resolve_tokens(&mut drawn);
+                    theme.resolve_tokens(&mut drawn, Theme::BACKGROUND_STEP);
                 }
                 commands.extend(drawn);
             }

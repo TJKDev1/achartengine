@@ -390,7 +390,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         }
         let pixels = self.grid.line_pixels(width);
         let width = pixels / self.grid.ratio;
-        let color = self.theme.paint(stroke.color);
+        let color = self.theme.paint(stroke.color, Theme::BACKGROUND_STEP);
         if self.styles.stroke != Some(color) {
             self.canvas.set_stroke_style(&css_color(color));
             self.styles.stroke = Some(color);
@@ -451,7 +451,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
     /// Sets the fill colour of `paint`.
     fn fill_style(&mut self, paint: Paint) {
-        let color = self.theme.paint(paint);
+        let color = self.theme.paint(paint, Theme::BACKGROUND_STEP);
         if self.styles.fill != Some(color) {
             self.canvas.set_fill_style(&css_color(color));
             self.styles.fill = Some(color);

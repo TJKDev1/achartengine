@@ -1,0 +1,387 @@
+//! The ladder of surfaces, `{surface}`, and tokens' old names (ADR 0061).
+
+use alloc::borrow::ToOwned;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::super::contrast::{distance, too_close};
+use super::super::{
+    ColorToken, Kind, Layer, Mode, Reason, Theme, ThemeFile, Token, Value, Warning,
+};
+use super::{dropped, dropped_warning, layer};
+use crate::{Color, Oklab, Paint};
+
+const GRID: Token = Token::Color(ColorToken::Grid);
+const CROSSHAIR: Token = Token::Color(ColorToken::Crosshair);
+const SURFACE_1: Token = Token::Color(ColorToken::Surface1);
+const SURFACE_2: Token = Token::Color(ColorToken::Surface2);
+const TEXT: Token = Token::Color(ColorToken::Text);
+
+fn surface(theme: &Theme, step: u8) -> Color {
+    theme.color(ColorToken::surface(step))
+}
+
+#[test]
+fn the_ladder_climbs_from_the_background() {
+    assert_eq!(ColorToken::surface(0), ColorToken::Background, "step 0");
+    assert_eq!(ColorToken::surface(4), ColorToken::Surface4, "step 4");
+    assert_eq!(
+        ColorToken::surface(u8::MAX),
+        ColorToken::Surface4,
+        "past step 4"
+    );
+    let ladder: Vec<ColorToken> = ColorToken::ALL
+        .into_iter()
+        .filter(|token| token.is_surface())
+        .collect();
+    let steps: Vec<ColorToken> = (0..=4).map(ColorToken::surface).collect();
+    assert_eq!(ladder, steps, "the background and the four surfaces");
+    for mode in Mode::ALL {
+        let theme = Theme::new(mode);
+        let canvas = surface(&theme, 0).to_oklab().lightness;
+        let ink = theme.color(ColorToken::Text).to_oklab().lightness;
+        let lightness: Vec<f64> = (0..=4)
+            .map(|step| (surface(&theme, step).to_oklab().lightness - canvas) * (ink - canvas))
+            .collect();
+        assert!(
+            lightness.windows(2).all(|pair| pair.first() < pair.last()),
+            "{mode}: each step moves toward the ink: {lightness:?}"
+        );
+    }
+}
+
+#[test]
+fn surface_references_follow_the_step_drawn_on() {
+    let raised = layer(
+        "raised",
+        &[(GRID, "{surface+1}"), (CROSSHAIR, "{color.grid}")],
+    );
+    let theme = Theme::from_layers(Mode::Dark, vec![raised]);
+    assert_eq!(dropped(&theme), [], "nothing dropped");
+    for step in 0..=Theme::TOP_STEP {
+        let above = surface(&theme, step + 1);
+        assert_eq!(theme.paint(GRID_PAINT, step), above, "step {step}");
+        assert_eq!(
+            theme.paint(CROSSHAIR_PAINT, step),
+            above,
+            "step {step}, through a reference"
+        );
+    }
+    let top = surface(&theme, 4);
+    assert_eq!(
+        theme.paint(GRID_PAINT, u8::MAX),
+        top,
+        "higher steps count as the top"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Grid),
+        surface(&theme, 1),
+        "outside, step 0"
+    );
+    assert_eq!(
+        theme.paint(Paint::Raised(ColorToken::Grid, 1), 1),
+        surface(&theme, 3),
+        "raised one step from step 1"
+    );
+    assert_eq!(
+        theme.paint(Paint::Raised(ColorToken::Grid, u8::MAX), u8::MAX),
+        top,
+        "raised past the top"
+    );
+    // A colour written without `{surface}` is the same on every step.
+    let text = theme.color(ColorToken::Text);
+    for step in 0..=u8::MAX {
+        assert_eq!(
+            theme.paint(ColorToken::Text.into(), step),
+            text,
+            "step {step}"
+        );
+        assert_eq!(
+            theme.paint(Paint::Raised(ColorToken::Text, step), 1),
+            text,
+            "raised {step}"
+        );
+    }
+}
+
+const GRID_PAINT: Paint = Paint::Token(ColorToken::Grid);
+const CROSSHAIR_PAINT: Paint = Paint::Token(ColorToken::Crosshair);
+
+#[test]
+fn surface_relative_values_pass_through_below() {
+    let lower = layer("lower", &[(GRID, "{surface}")]);
+    let upper = layer("upper", &[(GRID, "mix(below({color.grid}), #ff0000, 0)")]);
+    let theme = Theme::from_layers(Mode::Light, vec![lower, upper]);
+    for step in 0..=Theme::TOP_STEP {
+        assert_eq!(
+            theme.paint(GRID_PAINT, step),
+            surface(&theme, step),
+            "step {step}"
+        );
+    }
+}
+
+#[test]
+fn a_surface_paint_is_a_step_of_the_ladder() {
+    let theme = Theme::new(Mode::Light);
+    let cases = [
+        (0, 0, 0),
+        (0, 2, 2),
+        (1, 2, 3),
+        (4, 0, 3),
+        (u8::MAX, u8::MAX, 3),
+    ];
+    for (raise, step, expected) in cases {
+        assert_eq!(
+            theme.paint(Paint::Surface(raise), step),
+            surface(&theme, expected),
+            "{raise} above step {step}"
+        );
+    }
+}
+
+#[test]
+fn only_surface_names_read_the_ladder() {
+    let cases = [
+        ("{surface+5}", "surface+5"),
+        ("{surface + 1}", "surface + 1"),
+        ("{surface+}", "surface+"),
+        ("{surfaces}", "surfaces"),
+        ("below({surface})", "surface"),
+    ];
+    for (text, name) in cases {
+        let theme = Theme::from_layers(Mode::Dark, vec![layer("odd", &[(GRID, text)])]);
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(
+                0,
+                None,
+                GRID,
+                Reason::UnknownToken(name.to_owned())
+            )],
+            "{text}"
+        );
+    }
+    for (raise, text) in [
+        "{surface}",
+        "{surface+1}",
+        "{surface+2}",
+        "{surface+3}",
+        "{surface+4}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let theme = Theme::from_layers(Mode::Light, vec![layer("raise", &[(GRID, text)])]);
+        assert_eq!(dropped(&theme), [], "{text}");
+        let step = u8::try_from(raise).unwrap();
+        assert_eq!(
+            theme.color(ColorToken::Grid),
+            surface(&theme, step),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_surface_that_reads_surface_is_dropped() {
+    let base = Theme::new(Mode::Dark);
+    let direct = layer("direct", &[(SURFACE_2, "{surface+1}")]);
+    let theme = Theme::from_layers(Mode::Dark, vec![direct]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(0, None, SURFACE_2, Reason::SurfaceInLadder)],
+        "directly"
+    );
+    assert_eq!(surface(&theme, 2), surface(&base, 2), "the base's step 2");
+
+    // Through another token, in either order of the layers, the topmost value goes.
+    let reads_grid = (SURFACE_1, "{color.grid}");
+    let reads_surface = (GRID, "{surface}");
+    let cases = [
+        ([reads_grid, reads_surface], GRID),
+        ([reads_surface, reads_grid], SURFACE_1),
+    ];
+    for ([lower, upper], gone) in cases {
+        let layers = vec![layer("lower", &[lower]), layer("upper", &[upper])];
+        let theme = Theme::from_layers(Mode::Dark, layers);
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(1, None, gone, Reason::SurfaceInLadder)],
+            "{gone:?} on top"
+        );
+    }
+
+    // In one layer, the token whose name comes last goes, whether the grid resolves before the
+    // surface, through the crosshair, or while the surface resolves.
+    let early = (CROSSHAIR, "{color.grid}");
+    for values in [
+        vec![reads_grid, reads_surface],
+        vec![reads_grid, reads_surface, early],
+    ] {
+        let theme = Theme::from_layers(Mode::Dark, vec![layer("both", &values)]);
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(0, None, SURFACE_1, Reason::SurfaceInLadder)],
+            "{values:?}"
+        );
+    }
+    let mode = Some(Mode::Dark);
+    let mut both = layer("both", &[reads_grid]);
+    both.dark
+        .insert(GRID, Value::parse_for(Kind::Color, "{surface}").unwrap());
+    let theme = Theme::from_layers(Mode::Dark, vec![both]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(0, mode, GRID, Reason::SurfaceInLadder)],
+        "a value for the mode counts above one for both"
+    );
+}
+
+#[test]
+fn a_surface_reading_a_resolved_relative_value_is_dropped() {
+    // The text resolves first and reads the crosshair under the top layer, which reads
+    // `{surface}`. The grid then reads surface-1 under the top layer, which reads that
+    // crosshair, already resolved.
+    let top = layer(
+        "top",
+        &[
+            (TEXT, "below({color.crosshair})"),
+            (GRID, "below({color.surface-1})"),
+        ],
+    );
+    let surface = Value::parse_for(Kind::Color, "{color.crosshair}").unwrap();
+    let relative = Value::parse_for(Kind::Color, "{surface}").unwrap();
+    let mut both = Layer::new("both");
+    both.set(SURFACE_1, surface.clone());
+    both.set(CROSSHAIR, relative.clone());
+    let mut dark = Layer::new("dark");
+    dark.set(SURFACE_1, surface);
+    dark.dark.insert(CROSSHAIR, relative);
+    let cases = [(both, None, SURFACE_1), (dark, Some(Mode::Dark), CROSSHAIR)];
+    for (under, mode, gone) in cases {
+        let theme = Theme::from_layers(Mode::Dark, vec![under, top.clone()]);
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(0, mode, gone, Reason::SurfaceInLadder)],
+            "{gone:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flat_ladder_is_a_warning() {
+    for step in 1..=4 {
+        let surface = Token::Color(ColorToken::surface(step));
+        let under = ColorToken::surface(step - 1).name();
+        let text = ["{", under, "}"].concat();
+        let flat = layer("flat", &[(surface, &text)]);
+        let theme = Theme::from_layers(Mode::Dark, vec![flat]);
+        let flat: Vec<&Warning> = theme
+            .warnings()
+            .iter()
+            .filter(|warning| matches!(warning, Warning::FlatLadder { .. }))
+            .collect();
+        assert_eq!(flat, [&Warning::FlatLadder { step }], "step {step}");
+    }
+    let lab = |lightness, a, b| Oklab {
+        lightness,
+        a,
+        b,
+        alpha: 1.0,
+    };
+    let origin = lab(0.5, 0.0, 0.0);
+    assert!(
+        (distance(origin, lab(0.53, 0.04, 0.0)) - 0.05).abs() < 1e-12,
+        "lightness and a"
+    );
+    assert!(
+        (distance(lab(0.5, 0.1, 0.0), lab(0.5, 0.1, -0.05)) - 0.05).abs() < 1e-12,
+        "b"
+    );
+    assert!(
+        (distance(lab(0.2, 0.0, 0.0), origin) - 0.3).abs() < 1e-12,
+        "either way"
+    );
+    assert!(too_close(0.009_9), "just under");
+    assert!(!too_close(0.01), "exactly the least step");
+}
+
+#[test]
+fn old_names_still_read_with_a_warning() {
+    let text = "color.surface = \"#203040\"\n\
+                color.grid = \"mix(below({color.surface}), {color.surface}, 0.5)\"\n\
+                color.crosshair = \"{color.surface}\"\n";
+    let file = ThemeFile::parse("old", text).unwrap();
+    assert_eq!(file.layer.renamed, ["color.surface"], "noted once");
+    assert_eq!(
+        file.layer.skipped,
+        Vec::<alloc::string::String>::new(),
+        "not skipped"
+    );
+    let theme = Theme::from_layers(Mode::Dark, vec![file.layer.clone()]);
+    let set = Color::rgb(0x20, 0x30, 0x40);
+    assert_eq!(theme.color(ColorToken::Surface1), set, "the key");
+    assert_eq!(theme.color(ColorToken::Crosshair), set, "a reference");
+    assert_eq!(
+        theme.warnings().first(),
+        Some(&Warning::Renamed {
+            layer: 0,
+            old: "color.surface".to_owned(),
+            new: SURFACE_1,
+        }),
+        "{:?}",
+        theme.warnings()
+    );
+    assert!(file.to_string().contains("color.surface-1 = "), "{file}");
+    assert_eq!(Token::from_old_name("color.surface"), Some(SURFACE_1));
+    assert_eq!(
+        Token::from_old_name("color.surface-1"),
+        None,
+        "a new name isn't old"
+    );
+
+    let reference = ThemeFile::parse("old", "color.grid = \"alpha({color.surface}, 0.5)\"\n");
+    assert_eq!(
+        reference.unwrap().layer.renamed,
+        ["color.surface"],
+        "in a call"
+    );
+    let font = ThemeFile::parse("old", "font.ui = \"{font.mono}, ui\"\n");
+    assert_eq!(
+        font.unwrap().layer.renamed,
+        Vec::<alloc::string::String>::new(),
+        "a font"
+    );
+}
+
+#[test]
+fn values_list_the_names_they_refer_to() {
+    let cases = [
+        (
+            Kind::Color,
+            "mix({color.up}, below({color.down}), 0.5)",
+            vec!["color.up", "color.down"],
+        ),
+        (
+            Kind::Color,
+            "alpha(#ffffff, 2 * {knob.contrast})",
+            vec!["knob.contrast"],
+        ),
+        (
+            Kind::Font,
+            "Inter, {font.mono}, below({font.ui}), ui",
+            vec!["font.mono", "font.ui"],
+        ),
+        (Kind::Dash, "4 2", vec![]),
+        (Kind::Number, "2", vec![]),
+    ];
+    for (kind, text, names) in cases {
+        assert_eq!(
+            Value::parse_for(kind, text).unwrap().names(),
+            names,
+            "{text}"
+        );
+    }
+}

@@ -13,7 +13,7 @@ use achart_core::{
 };
 
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
-use achart_draw::{Color, Command, Dash, Length, Point, Rect, Stroke};
+use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_tools::{Drag, Drawn, Frame, Look, Part, PartShape, Tool, Trendline, YScale};
 use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
 
@@ -194,9 +194,18 @@ fn other_commands() -> Drawn {
                 color: Color::rgb(1, 2, 3).into(),
                 triangles: vec![[corner, Point::new(4.0, 5.0), Point::new(6.0, -7.0)]],
             },
+            Command::FillRects {
+                color: Paint::Surface(1),
+                rects: vec![Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 3.0,
+                    height: 2.0,
+                }],
+            },
             Command::Polyline {
                 stroke: Stroke {
-                    color: ColorToken::Line.into(),
+                    color: Paint::Raised(ColorToken::Line, 2),
                     width: Length::Pixels(1.5),
                     dash: Dash::SOLID,
                 },
