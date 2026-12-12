@@ -56,7 +56,8 @@ impl Node for Rows {
 ///
 /// # Errors
 ///
-/// What went wrong, if the rows aren't a dataset or the step fails.
+/// Never, for these rows. It returns the dataset's or the step's error as text instead of
+/// panicking, because the module ships under a feature and library code can't panic.
 pub fn graph(count: i32, stepped: bool) -> Result<(Graph, NodeId), String> {
     let times = (0..count)
         .map(|row| Timestamp(i64::from(row) * 10))
@@ -106,13 +107,13 @@ pub fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     })
 }
 
-/// The wheel turning `y` notches at `at` across and 50 down.
+/// The wheel turning `y` notches with the pointer at (`at`, 50).
 #[must_use]
 pub fn wheel(y: f32, at: f32) -> Input {
     wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
 }
 
-/// The wheel or a touchpad scrolling by `delta` at `at` across and 50 down.
+/// The wheel or a touchpad scrolling by `delta` with the pointer at (`at`, 50).
 #[must_use]
 pub fn wheel_by(delta: WheelDelta, at: f32) -> Input {
     Input::Wheel(WheelEvent {

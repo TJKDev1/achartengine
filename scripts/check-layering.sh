@@ -79,8 +79,8 @@ declare -A allowed=(
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
-# wasmi builds on wasm32v1-none, so only this check would catch it (ADR 0005), and the browser
-# glue stays in the web host (ADR 0068).
+# wasmi builds on wasm32v1-none, so only this check would catch it (ADR 0005). The browser glue
+# (wasm-bindgen, js-sys, web-sys) stays in the web host (ADR 0068).
 # achart-host-wasmtime has no entry: it is the crate that brings in wasmtime.
 engine_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio* wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
@@ -130,8 +130,8 @@ members=$(names '.packages[].name')
 status=0
 
 # Fails if any crate in the normal and build dependency tree of $1, with its default features
-# or with all of them, matches a forbidden pattern. Features such as a host's `plugins` would
-# otherwise bring in crates the defaults keep out unchecked.
+# or with all of them, matches a forbidden pattern. Checking with all features too means a
+# crate behind an optional feature, such as a host's `plugins`, can't slip through.
 check_tree() {
   local crate=$1 dep pattern patterns tree
   [[ -v "forbidden[$crate]" ]] || return 0

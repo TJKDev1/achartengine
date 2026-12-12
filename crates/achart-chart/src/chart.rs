@@ -20,7 +20,8 @@ use crate::{ChartError, Size};
 
 /// Pixels left free around the plot, for the legend at the top.
 const MARGIN: f64 = 24.0;
-/// How much one notch of the wheel widens or narrows the visible range.
+/// How much one notch of the wheel widens or narrows the visible range. Less one, it must stay
+/// a power of two; `wheel` relies on that.
 const ZOOM_STEP: f64 = 1.25;
 /// The pixels of a touchpad's scroll that zoom as much as one notch of a wheel. A browser
 /// scrolls about 100 pixels a notch.
@@ -282,8 +283,8 @@ impl ChartView {
         if notches == 0.0 || !notches.is_finite() {
             return Ok(false);
         }
-        // `ZOOM_STEP - 1.0` is a power of two, so the product is exact and only the sum rounds,
-        // as `mul_add` would, which `core` lacks.
+        // `core` has no `mul_add`. `ZOOM_STEP - 1.0` is a power of two, so the product is exact
+        // and the sum makes the one rounding `mul_add` would.
         let wider = (ZOOM_STEP - 1.0) * notches.abs() + 1.0;
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.

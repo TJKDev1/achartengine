@@ -272,7 +272,9 @@ impl ChartWindow {
         area: Area,
     ) -> Result<Option<Timestamp>, DesktopError> {
         match (self.views.get(&chart), self.chart(chart)) {
-            (Some(view), Some(state)) => Ok(view.crosshair_time(graph, state, area)?),
+            (Some(view), Some(state)) => view
+                .crosshair_time(graph, state, area)
+                .map_err(DesktopError::from),
             (None, _) | (_, None) => Ok(None),
         }
     }
@@ -839,7 +841,9 @@ fn view_input(
         .as_mut()
         .and_then(|layout| layout.chart_mut(chart));
     match (window.views.get_mut(&chart), state) {
-        (Some(view), Some(state)) => Ok(view.input_in(graph, state, input, area)?),
+        (Some(view), Some(state)) => view
+            .input_in(graph, state, input, area)
+            .map_err(DesktopError::from),
         (None, _) | (_, None) => Ok(false),
     }
 }

@@ -1,8 +1,8 @@
 //! The chart a user pans, zooms and reads in AChartEngine (ADR 0068).
 //!
 //! A [`ChartView`] draws lines of datasets in the graph and turns input into pans, zooms and a
-//! crosshair. The desktop host shows it, and the web host will. Neither depends on the other's
-//! window types: a host passes the [`Size`] of its window or canvas, or the
+//! crosshair. The desktop host shows it, and the web host will. The chart depends on neither
+//! host's window types: a host passes the [`Size`] of its window or canvas, or the
 //! [`achart_view::Area`] of a chart in a layout, and gets a draw list back.
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002). With the

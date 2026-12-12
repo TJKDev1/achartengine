@@ -139,7 +139,8 @@ impl std::error::Error for DesktopError {
         match self {
             Self::Plugin(error) => Some(error),
             Self::Node(error) => Some(error),
-            // The message is the chart's, so the source is the chart error's cause.
+            // `Display` already prints the chart error's message, so the chain skips to its cause
+            // instead of printing it twice.
             Self::Chart(error) => error.source(),
             Self::Renderer(error) => Some(error),
             Self::EventLoop(error) => Some(error),
