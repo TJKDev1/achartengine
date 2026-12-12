@@ -15,7 +15,11 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Public API: `bash scripts/public-api.sh` rewrites each library's `public-api.txt` in `crates/` and `plugins/`; commit the diff
 - Prose: `bash scripts/check-prose.sh` (padding words in docs, comments and commit messages)
 - Docs site: `bash scripts/check-book.sh` builds `docs/` with mdBook and checks its links
-- Mutation tests: `cargo mutants --in-diff <(git diff HEAD)`
+- Mutation tests: CI runs them on every PR. Run `cargo mutants --in-diff <(git diff HEAD)`
+  locally only to fix a mutant CI reported missed.
+
+While iterating, lint and test only the crates you changed (`-p <crate>`). The pre-push hook
+runs the whole workspace once, and CI runs everything.
 
 Hooks: rustfmt runs after every Edit/Write, an edit that adds a dependency to a `Cargo.toml`
 asks the user first, and a Stop hook runs clippy when `.rs`/`.toml`
@@ -43,10 +47,12 @@ files changed. Fix what it reports; never silence it.
 
 ## Workflow
 
-- Conventional Commits (`feat(core): ...`); a hook checks them. Small changes go straight to
-  `main`. Larger ones (new crate or dependency, ABI/public API/architecture, >~300 lines) go in
-  a PR with green CI, and an independent `/code-review` and `/readability-review` before
-  merging (ADR 0003, 0004).
+- Conventional Commits (`feat(core): ...`); a hook checks them.
+- Every change goes through a PR: `main` requires CI's `required` job (ADR 0069). Turn on
+  auto-merge with `gh pr merge --auto --squash` and move on; don't poll CI with sleep loops.
+  A docs-only change skips the Rust jobs. Larger changes (new crate or dependency, ABI/public
+  API/architecture, >~300 lines) also need an independent `/code-review` and
+  `/readability-review` before you turn on auto-merge (ADR 0003, 0004).
 - Planning lives on GitHub (TJKDev1/achartengine): milestones = phases, issues = work items, plus
   the project board. Reference issues in commits (`Closes #N`). File new work as issues instead
   of leaving TODOs.

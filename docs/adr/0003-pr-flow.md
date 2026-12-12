@@ -1,6 +1,6 @@
 # 0003: Pull requests for larger changes
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0069](0069-required-ci-on-main.md) (branch protection)
 - Date: 2026-11-25
 - Issue: #27
 
