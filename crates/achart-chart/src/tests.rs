@@ -1,8 +1,11 @@
+use achart_core::ColumnType;
 use achart_series::SeriesError;
 use achart_view::{ScaleError, Span};
 use alloc::string::ToString;
+use alloc::vec::Vec;
 use core::error::Error as _;
 
+use crate::testing::graph;
 use crate::{ChartError, Size};
 
 #[test]
@@ -40,4 +43,24 @@ fn errors_convert_from_their_causes() {
         ChartError::from(ScaleError::NotFinite),
         ChartError::Scale(ScaleError::NotFinite)
     );
+}
+
+#[test]
+fn the_fixture_source_declares_the_columns_it_sends() {
+    let (graph, rows) = graph(3, false).unwrap();
+    let schema = graph.output_schema(rows.output(0)).unwrap();
+    let columns: Vec<_> = schema
+        .columns
+        .iter()
+        .map(|column| (column.name.as_str(), column.column_type))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("time", ColumnType::Timestamp),
+            ("close", ColumnType::F64),
+            ("half", ColumnType::F64),
+        ]
+    );
+    assert_eq!(schema.key, Some(ColumnType::Timestamp), "keyed by time");
 }
