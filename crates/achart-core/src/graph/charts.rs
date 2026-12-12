@@ -1,16 +1,22 @@
-//! The charts and windows the graph keeps for the host (ADR 0062).
+//! The charts and windows the graph keeps for the host, and the owner of each node (ADR 0062).
 //!
 //! Like drawings, they change no output, but adding, changing and removing them are host edits.
-//! The journal records them, so a replay ends with the same charts and windows, and the history
-//! takes them back in the order the user made them, with the node and drawing edits.
+//! The journal records them, so a replay ends with the same charts, windows and owners, and the
+//! history takes them back in the order the user made them, with the node and drawing edits.
+//! Removing a chart or a window removes the nodes it owns in the same group.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::Graph;
 use super::history::InverseEdit;
-use crate::chart::{ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
+use super::{Graph, Node, NodeId};
+use crate::chart::{
+    AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,
+    WindowId,
+};
+use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
 
 impl Graph {
@@ -27,12 +33,13 @@ impl Graph {
         true
     }
 
-    /// Removes window `id` and every chart in it, as one undo step. Returns `false` if there is
-    /// no such window.
+    /// Removes window `id`, every chart in it and every node it or its charts own, as one undo
+    /// step. Returns `false` if there is no such window.
     ///
-    /// A window with charts is removed in a group: the journal records a remove of each chart,
-    /// in order of id, then the remove of the window, so an undo puts the window back before
-    /// its charts.
+    /// A window with charts or nodes is removed in a group: the journal records the remove of
+    /// each chart in order of id, each with the removes of its nodes before it, then the
+    /// removes of the window's nodes in order of id, then the remove of the window. An undo
+    /// puts the window back before its charts, and each chart before its nodes.
     pub fn remove_window(&mut self, id: WindowId) -> bool {
         if !self.windows.contains(&id) {
             return false;
@@ -43,12 +50,16 @@ impl Graph {
             .filter(|(_, chart)| chart.window == id)
             .map(|(&chart, _)| chart)
             .collect();
-        if charts.is_empty() {
+        let nodes = self.owned_by(Owner::Window(id));
+        if charts.is_empty() && nodes.is_empty() {
             return self.remove_empty_window(id);
         }
         self.begin_group();
         for chart in charts {
             self.remove_chart(chart);
+        }
+        for node in nodes {
+            self.remove(node);
         }
         self.remove_empty_window(id);
         self.end_group();
@@ -138,9 +149,144 @@ impl Graph {
         self.set_chart(id, changed)
     }
 
-    /// Removes chart `id` and returns what the graph kept of it, or `None` if there is no such
-    /// chart.
+    /// Removes chart `id` and every node it owns, as one undo step, and returns what the graph
+    /// kept of the chart, or `None` if there is no such chart.
+    ///
+    /// A chart that owns nodes is removed in a group: the journal records the remove of each
+    /// node in order of id, then the remove of the chart, so an undo puts the chart back before
+    /// its nodes.
     pub fn remove_chart(&mut self, id: ChartId) -> Option<ChartState> {
+        let nodes = self.owned_by(Owner::Chart(id));
+        if nodes.is_empty() || !self.charts.contains_key(&id) {
+            return self.remove_unowning_chart(id);
+        }
+        self.begin_group();
+        for node in nodes {
+            self.remove(node);
+        }
+        let chart = self.remove_unowning_chart(id);
+        self.end_group();
+        chart
+    }
+
+    /// Adds `node`, which the host built from `description`, as
+    /// [`add_node`](Self::add_node) does, with `owner` as its owner. The add and the owner are
+    /// one undo step.
+    ///
+    /// # Errors
+    ///
+    /// [`OwnerError::NoSuchOwner`] if the graph doesn't have the chart or window. The graph is
+    /// left unchanged.
+    pub fn add_owned(
+        &mut self,
+        node: Box<dyn Node>,
+        description: NodeDescription,
+        owner: Owner,
+    ) -> Result<NodeId, OwnerError> {
+        if !self.has_owner(owner) {
+            return Err(OwnerError::NoSuchOwner(owner));
+        }
+        self.begin_group();
+        let id = self.add_node(node, description);
+        self.put_owner(id, Some(owner));
+        self.end_group();
+        Ok(id)
+    }
+
+    /// Builds a node from `description` with `factory`, and adds it with `owner` as its owner
+    /// like [`add_owned`](Self::add_owned).
+    ///
+    /// # Errors
+    ///
+    /// [`AddOwnedError::Owner`] if the graph doesn't have the chart or window, and
+    /// [`AddOwnedError::Build`] with what the factory reports. The graph is left unchanged.
+    pub fn add_described_owned(
+        &mut self,
+        description: NodeDescription,
+        owner: Owner,
+        factory: &mut dyn NodeFactory,
+    ) -> Result<NodeId, AddOwnedError> {
+        if !self.has_owner(owner) {
+            return Err(AddOwnedError::Owner(OwnerError::NoSuchOwner(owner)));
+        }
+        let node = factory
+            .build(NodeId(self.nodes.len()), &description)
+            .map_err(AddOwnedError::Build)?;
+        self.add_owned(node, description, owner)
+            .map_err(AddOwnedError::Owner)
+    }
+
+    /// Gives `node` the owner `owner`, or none, as when a panel moves to another window.
+    /// Setting the owner it has records nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`OwnerError::NoSuchNode`] if there is no such node, and [`OwnerError::NoSuchOwner`] if
+    /// the graph doesn't have the chart or window.
+    pub fn set_owner(&mut self, node: NodeId, owner: Option<Owner>) -> Result<(), OwnerError> {
+        if !self.exists(node) {
+            return Err(OwnerError::NoSuchNode(node));
+        }
+        if let Some(owner) = owner
+            && !self.has_owner(owner)
+        {
+            return Err(OwnerError::NoSuchOwner(owner));
+        }
+        self.put_owner(node, owner);
+        Ok(())
+    }
+
+    /// `node`'s owner, or `None` if it has none or there is no such node.
+    #[must_use]
+    pub fn owner(&self, node: NodeId) -> Option<Owner> {
+        self.owners.get(&node).copied()
+    }
+
+    /// The nodes `owner` owns, in order of id.
+    #[must_use]
+    pub fn owned_by(&self, owner: Owner) -> Vec<NodeId> {
+        self.owners
+            .iter()
+            .filter(|&(_, &owns)| owns == owner)
+            .map(|(&node, _)| node)
+            .collect()
+    }
+
+    /// Gives `node` the owner `owner` and records the edit unless nothing changed, for
+    /// [`set_owner`](Self::set_owner) and for an undo or a replay. Returns `false`, changing
+    /// nothing, if there is no such node or the graph doesn't have the owner.
+    pub(super) fn put_owner(&mut self, node: NodeId, owner: Option<Owner>) -> bool {
+        if !self.exists(node) || owner.is_some_and(|owner| !self.has_owner(owner)) {
+            return false;
+        }
+        let old = match owner {
+            Some(owner) => self.owners.insert(node, owner),
+            None => self.owners.remove(&node),
+        };
+        if old != owner {
+            self.record(
+                HostEdit::SetOwner { node, owner },
+                vec![InverseEdit::SetOwner { node, owner: old }],
+            );
+        }
+        true
+    }
+
+    /// Whether the graph has the chart or window `owner`.
+    fn has_owner(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Chart(chart) => self.charts.contains_key(&chart),
+            Owner::Window(window) => self.windows.contains(&window),
+        }
+    }
+
+    /// Removes chart `id` and records the edit, for [`remove_chart`](Self::remove_chart) and
+    /// for an undo or a replay of a remove. Returns `None`, changing nothing, if there is no
+    /// such chart or it owns a node.
+    pub(super) fn remove_unowning_chart(&mut self, id: ChartId) -> Option<ChartState> {
+        if self.owners.values().any(|&owner| owner == Owner::Chart(id)) {
+            return None;
+        }
         let chart = self.charts.remove(&id)?;
         self.record(
             HostEdit::RemoveChart { id },
@@ -185,9 +331,16 @@ impl Graph {
 
     /// Removes window `id` and records the edit, for
     /// [`remove_window`](Self::remove_window) and for an undo or a replay of a remove. Returns
-    /// `false`, changing nothing, if there is no such window or a chart is still in it.
+    /// `false`, changing nothing, if there is no such window, or a chart is still in it or a
+    /// node it owns still there.
     pub(super) fn remove_empty_window(&mut self, id: WindowId) -> bool {
-        if self.charts.values().any(|chart| chart.window == id) || !self.windows.remove(&id) {
+        if self.charts.values().any(|chart| chart.window == id)
+            || self
+                .owners
+                .values()
+                .any(|&owner| owner == Owner::Window(id))
+            || !self.windows.remove(&id)
+        {
             return false;
         }
         self.record(

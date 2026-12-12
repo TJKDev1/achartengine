@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use achart_abi::Settings;
 use achart_core::{
     Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing,
-    DrawingId, Graph, Input, Node, NodeDescription, NodeError, NodeId, SavedEdit, SavedGraph,
-    SavedHistory, SavedNode, Schema, Timestamp, WindowId,
+    DrawingId, Graph, Input, Node, NodeDescription, NodeError, NodeId, Owner, SavedEdit,
+    SavedGraph, SavedHistory, SavedNode, Schema, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
@@ -419,6 +419,7 @@ fn version_3_still_opens() {
             drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
+            owners: BTreeMap::new(),
             history: fixture_history(),
         },
         windows: Vec::new(),
@@ -665,6 +666,7 @@ fn version_1_still_opens() {
             }],
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
+            owners: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: vec![SavedWindow {
@@ -1005,6 +1007,7 @@ fn writes_the_current_format() {
             drawings: Vec::new(),
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
+            owners: BTreeMap::new(),
             history: written_history(),
         },
         windows: vec![SavedWindow {
@@ -1044,6 +1047,7 @@ fn settings_keep_their_types_and_bits() {
             drawings: Vec::new(),
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
+            owners: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: Vec::new(),
@@ -1083,6 +1087,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 drawings: Vec::new(),
                 windows: BTreeSet::new(),
                 charts: BTreeMap::new(),
+                owners: BTreeMap::new(),
                 history: SavedHistory::default(),
             },
             windows: Vec::new(),
@@ -2243,6 +2248,10 @@ fn the_format_holds_no_graph_windows_or_charts() {
             chart: btc(),
         },
         SavedEdit::RemoveChart { id: ChartId(2) },
+        SavedEdit::SetOwner {
+            node: NodeId::from_index(0),
+            owner: None,
+        },
     ];
     let (_, plain) = saved_chart();
     assert!(fits_format(&plain.graph), "a graph of nodes and drawings");
@@ -2252,6 +2261,11 @@ fn the_format_holds_no_graph_windows_or_charts() {
     let mut charted = plain.graph.clone();
     charted.charts.insert(ChartId(2), btc());
     assert!(!fits_format(&charted), "a chart");
+    let mut owned = plain.graph.clone();
+    owned
+        .owners
+        .insert(NodeId::from_index(0), Owner::Window(WindowId(4)));
+    assert!(!fits_format(&owned), "an owner");
     for edit in chart_edits {
         let mut undone = plain.graph.clone();
         undone.history.undo.push(vec![edit.clone()]);

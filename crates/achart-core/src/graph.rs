@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use core::{fmt, mem};
 
 use crate::change::Change;
-use crate::chart::{ChartId, ChartState, WindowId};
+use crate::chart::{ChartId, ChartState, Owner, WindowId};
 use crate::column::Timestamp;
 use crate::dataset::Dataset;
 use crate::description::{NodeDescription, NodeFactory};
@@ -391,6 +391,8 @@ pub struct Graph {
     /// The id the next chart gets: one above every id handed out so far or named by the
     /// history.
     next_chart: u64,
+    /// The owner of each node that has one, a chart in `charts` or a window in `windows`.
+    owners: BTreeMap<NodeId, Owner>,
 }
 
 impl Graph {
@@ -510,7 +512,27 @@ impl Graph {
     /// The nodes it fed wait, as after [`disconnect`](Self::disconnect), and connections
     /// further downstream that relied on a schema it passed on are dropped
     /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
+    ///
+    /// A node with an [owner](Self::owner) loses it first, in a group with the remove, so one
+    /// undo puts the node back with its owner.
     pub fn remove(&mut self, node: NodeId) -> bool {
+        if !self.owners.contains_key(&node) {
+            return self.remove_unowned(node);
+        }
+        self.begin_group();
+        self.put_owner(node, None);
+        let removed = self.remove_unowned(node);
+        self.end_group();
+        removed
+    }
+
+    /// Takes `node` out of the graph as [`remove`](Self::remove) does, for it and for an undo
+    /// or a replay of a remove. Returns `false`, changing nothing, if there is no such node or
+    /// it has an owner.
+    fn remove_unowned(&mut self, node: NodeId) -> bool {
+        if self.owners.contains_key(&node) {
+            return false;
+        }
         let Some((description, signature)) = self.recipe(node) else {
             return false;
         };
@@ -1083,7 +1105,7 @@ impl Graph {
                 self.replace_with(*node, old, build_node(*node, description)?);
                 Ok(())
             }
-            HostEdit::Remove { node } => found(self.remove(*node)),
+            HostEdit::Remove { node } => found(self.remove_unowned(*node)),
             HostEdit::Restore { node, description } => {
                 if !self.is_removed(*node) {
                     return Err(diverged());
@@ -1105,7 +1127,8 @@ impl Graph {
             HostEdit::RemoveWindow { id } => found(self.remove_empty_window(*id)),
             HostEdit::AddChart { id, chart } => found(self.put_chart(*id, chart.clone())),
             HostEdit::SetChart { id, chart } => found(self.set_chart(*id, chart.clone()).is_ok()),
-            HostEdit::RemoveChart { id } => found(self.remove_chart(*id).is_some()),
+            HostEdit::RemoveChart { id } => found(self.remove_unowning_chart(*id).is_some()),
+            HostEdit::SetOwner { node, owner } => found(self.put_owner(*node, *owner)),
             HostEdit::LoadOlder { node, from } => found(self.load_older(*node, *from)),
             HostEdit::Reserve { node } => found(self.reserve_at(*node)),
             HostEdit::BeginGroup => {
@@ -1850,3 +1873,5 @@ mod revision_tests;
 
 #[cfg(test)]
 mod chart_tests;
+#[cfg(test)]
+mod owner_tests;
