@@ -1,6 +1,6 @@
 # 0033: Input events live beside the draw commands, and hit-testing searches shapes
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0065](0065-series-plugins.md) (a series' shapes name rows of its main input)
 - Date: 2026-12-09
 - Issue: #113
 

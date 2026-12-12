@@ -32,9 +32,10 @@ by the host where the platform allows it (DESIGN-SYSTEM §7). #243 will save the
 [ADR 0062](0062-layered-settings-presets-and-sharing.md) (#267) makes windows, a chart's identity,
 symbol and timeframe, and each node's owner (the chart or window it belongs to) a part of the graph,
 changed by typed host edits that the journal records and undo takes back. This record depends on it
-for every call below that changes a window or a chart. ADR 0065 (#270) adds app edits to the undo
-history: "The history keeps app edits as bytes it doesn't read", two byte strings in the open group
-that apply an edit and take it back, which an undo hands back for the app to apply (#317).
+for every call below that changes a window or a chart. [ADR 0065](0065-series-plugins.md) (#270)
+adds app edits to the undo history, two byte strings in the open group that apply an edit and take
+it back, which an undo hands back for the app to apply (#317), and states the rule this record
+follows for which UI state is undoable.
 
 A shell sees each window's charts with their symbols and readouts, the panels and their titles,
 the keys typed into its own controls and its own commands. Anyone can write one, so it can't be
@@ -214,8 +215,10 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Plugin manager | 31 | opens the plugin manager |
 | Install | 32 | opens the install flow, and takes no arguments |
 
-What a call changes goes in the undo history if it changes what the user's work holds, and stays
-outside it if it changes only how the work is viewed:
+What a call changes goes in the undo history by
+[ADR 0065's rule](0065-series-plugins.md#what-the-history-holds): typed graph host edits for what
+the graph must check, cascade on removal or resolve settings from, app edits for the user's edits
+to an arrangement the engine doesn't read, and view state outside the history:
 
 - Opening and closing a window, opening, closing and moving a panel, and setting a chart's symbol
   and timeframe are [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s typed host edits,
@@ -227,8 +230,8 @@ outside it if it changes only how the work is viewed:
   in the layout.
 - Putting a chart in a link group, and the shares of a layout's dividers, are app edits (#317) in
   the history. The host draws the dividers and records a drag as one app edit on release.
-- The viewport, the keyboard target, scroll positions, window sizes and positions, whether a panel
-  is shown or hidden, and the shell's own state are view state, outside the history.
+- The viewport, the crosshair, focus and the keyboard's target, scroll positions, window geometry,
+  whether a panel is shown, and a shell's private state are view state, outside the history.
 
 A window holding only panels, with no chart, stays open.
 

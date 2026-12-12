@@ -1,8 +1,9 @@
 # 0035: What workspace.json holds, and the crate that writes it
 
 - Status: accepted, amended by [ADR 0045](0045-undo-history-across-reload-and-replay.md),
-  [ADR 0051](0051-chart-layouts-and-link-groups.md) and
-  [ADR 0062](0062-layered-settings-presets-and-sharing.md) (settings layers)
+  [ADR 0051](0051-chart-layouts-and-link-groups.md),
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md) (settings layers) and
+  [ADR 0065](0065-series-plugins.md) (series and app edits in the saved graph and history)
 - Date: 2026-12-09
 - Issue: #128
 
