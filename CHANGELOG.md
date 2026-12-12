@@ -62,6 +62,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Chart` it is given, so `Windows::open` shows the chart's viewport. `ChartWindow::layout` and
   `ChartWindow::focus` return an `Option`, and `WindowError` has a `Saved` variant (#243,
   ADR 0066).
+- **workspace:** `SavedWindow` has `theme` and `chart_themes`, which `workspace.json` keeps as
+  optional members of format version 5, so a literal of it needs them or `SavedWindow::new`.
+  `WindowsError` has a `NoSuchChart` variant for a chart theme whose chart isn't in the window
+  (#257, ADR 0060).
+- **draw:** `Layer` has `bad_values` and `Warning` a `BadValue` variant, for a token set to text
+  that isn't a value, so struct literals and exhaustive matches need updating (#257, ADR 0060).
 - **abi:** `Request` has an `InitCatalog` variant, so exhaustive matches on it need a new arm
   (#273, ADR 0067).
 - **draw:** a `Theme` is the engine's base, a stack of `Layer`s and a `Mode`, and its fields are
@@ -252,9 +258,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** `App::system_mode_changed` and `MultiWindowApp::system_mode_changed` tell the app
   which mode the operating system shows, when a window opens and each time it switches, so a
   theme in the `system` mode follows it (#257).
+- **desktop:** a window and a chart can have their own theme layer, which `Windows` saves in
+  `workspace.json` and draws with: `set_theme`, `set_window_theme`, `set_chart_theme` and
+  `MultiWindowApp::window_theme` (#257, ADR 0060).
+- **draw:** `Theme::resolve_tokens` puts a theme's colours, lengths, dashes and weights in place
+  of the tokens in draw commands, so a host can draw part of a window in a theme of its own. A
+  font stays a token until #383 (#257, ADR 0060).
 
 ### Changed
 
+- **chart:** `ChartView` fills its area with the background token before it draws, so a chart
+  drawn in a theme of its own shows its background (#257, ADR 0060).
 - **abi:** `MAX_HOST_CALL_BYTES` lives in `achart-abi`, so a plugin can check a page against
   it; `achart-host` still exports it (#273, ADR 0067).
 

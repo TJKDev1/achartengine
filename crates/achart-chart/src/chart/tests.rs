@@ -5,7 +5,8 @@ use achart_core::{
 use achart_draw::input::{
     Button, Input, Key, KeyState, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta,
 };
-use achart_draw::{Command, Point, Rect};
+use achart_draw::theme::ColorToken;
+use achart_draw::{Command, Paint, Point, Rect};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
 use alloc::boxed::Box;
 use alloc::string::ToString;
@@ -113,7 +114,11 @@ fn a_chart_without_data_draws_the_legend_alone() {
     let (graph, rows) = graph(10, false).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!(
+        commands.len(),
+        2,
+        "the background and the legend: {commands:?}"
+    );
     assert_eq!(legend(&commands), "close -", "no value yet");
 }
 
@@ -165,7 +170,7 @@ fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
     let chart = ShownChart::new(vec![plot(rows, "close")]);
     for size in [Size::new(48, 148), Size::new(248, 48)] {
         let commands = chart.draw(&graph, size).unwrap();
-        assert_eq!(commands.len(), 1, "{size:?}: {commands:?}");
+        assert_eq!(commands.len(), 2, "{size:?}: {commands:?}");
     }
     assert!(
         (MARGIN - 24.0).abs() < f64::EPSILON,
@@ -434,15 +439,32 @@ fn a_chart_in_part_of_a_window_draws_there() {
         Point::new(272.0, 27.0),
         "the legend's corner moved with the chart"
     );
-    assert_eq!(commands.len(), 2, "a line and the legend: {commands:?}");
+    assert_eq!(
+        commands.len(),
+        3,
+        "the background, a line and the legend: {commands:?}"
+    );
+    assert_eq!(
+        commands.first(),
+        Some(&Command::FillRects {
+            color: Paint::Token(ColorToken::Background),
+            rects: vec![Rect {
+                x: 248.0,
+                y: 10.0,
+                width: 248.0,
+                height: 148.0,
+            }],
+        }),
+        "the background fills the chart's area first"
+    );
     let narrow = chart.draw_in(&graph, area(248.0, 290.0)).unwrap();
-    assert_eq!(narrow.len(), 1, "too narrow for the margins: {narrow:?}");
+    assert_eq!(narrow.len(), 2, "too narrow for the margins: {narrow:?}");
     let short = Area {
         x: Span::new(0.0, 248.0),
         y: Span::new(100.0, 140.0),
     };
     let short = chart.draw_in(&graph, short).unwrap();
-    assert_eq!(short.len(), 1, "too short for the margins: {short:?}");
+    assert_eq!(short.len(), 2, "too short for the margins: {short:?}");
 }
 
 #[test]
@@ -473,7 +495,11 @@ fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
         "past the last row"
     );
     let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(commands.len(), 1, "the legend alone: {commands:?}");
+    assert_eq!(
+        commands.len(),
+        2,
+        "the background and the legend: {commands:?}"
+    );
     chart
         .input(&graph, &pointer(PointerAction::Moved, 224.0, 50.0), SIZE)
         .unwrap();
@@ -529,7 +555,11 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
     graph.step(Timestamp(0)).unwrap();
     let chart = ShownChart::new(vec![plot(node, "close")]);
     let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(commands.len(), 1, "the legend alone: {commands:?}");
+    assert_eq!(
+        commands.len(),
+        2,
+        "the background and the legend: {commands:?}"
+    );
 }
 
 #[test]

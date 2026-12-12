@@ -1,0 +1,173 @@
+use achart_draw::Color;
+use achart_draw::theme::{ColorToken, Knob, Theme, Warning};
+
+use super::*;
+
+fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_saved_layer_reads_into_a_layer_and_back() {
+    let saved_layer = SavedTheme {
+        values: strings(&[("knob.weight", "2"), ("color.up", "{color.down}")]),
+        light: strings(&[("color.down", "#ff0000")]),
+        dark: strings(&[("color.down", "mix(#000000, #ffffff, 0.5)")]),
+    };
+    let read = ThemeLayer::read("This chart", &saved_layer);
+    let mut expected = Layer::new("This chart");
+    expected.set(Knob::Weight, Value::parse("2").unwrap());
+    expected.set(ColorToken::Up, Value::parse("{color.down}").unwrap());
+    expected.set_for(
+        Mode::Light,
+        ColorToken::Down,
+        Value::parse("#ff0000").unwrap(),
+    );
+    expected.set_for(
+        Mode::Dark,
+        ColorToken::Down,
+        Value::parse("mix(#000000, #ffffff, 0.5)").unwrap(),
+    );
+    assert_eq!(read.layer, expected);
+    assert!(!read.is_empty());
+    assert_eq!(read.saved(), saved_layer, "back as it was written");
+}
+
+#[test]
+fn what_doesnt_read_is_skipped_with_a_warning_and_saved_again() {
+    let saved_layer = SavedTheme {
+        values: strings(&[
+            ("colour.up", "#000000"),
+            ("color.up", "#00"),
+            ("plugin/achart.rsi/overbought", "#ff0000"),
+        ]),
+        light: strings(&[("color.up", "#010101"), ("colour.up", "#000000")]),
+        dark: strings(&[("knob.nope", "1"), ("color.up", "nope(")]),
+    };
+    let read = ThemeLayer::read("x", &saved_layer);
+    assert_eq!(
+        read.layer.skipped,
+        ["colour.up", "plugin/achart.rsi/overbought", "knob.nope"],
+        "names that aren't tokens, once each"
+    );
+    assert_eq!(
+        read.layer.bad_values,
+        [(Token::Color(ColorToken::Up), "#00".to_owned())],
+        "a token's bad value, once"
+    );
+    assert!(read.layer.values.is_empty(), "both refused");
+    assert_eq!(
+        read.layer.light.get(&Token::Color(ColorToken::Up)),
+        Some(&Value::parse("#010101").unwrap()),
+        "the good one kept"
+    );
+    assert_eq!(
+        read.saved(),
+        saved_layer,
+        "everything saved again as it was"
+    );
+
+    let theme = Theme::from_layers(Mode::Dark, vec![read.layer]);
+    let bad: Vec<&Warning> = theme
+        .warnings()
+        .iter()
+        .filter(|warning| matches!(warning, Warning::BadValue { .. }))
+        .collect();
+    assert_eq!(
+        bad,
+        [&Warning::BadValue {
+            layer: 0,
+            token: Token::Color(ColorToken::Up),
+            value: "#00".to_owned(),
+        }],
+        "its own warning"
+    );
+
+    let unknown = ThemeLayer::read(
+        "x",
+        &SavedTheme {
+            dark: strings(&[("color.future", "#000000")]),
+            ..SavedTheme::new()
+        },
+    );
+    assert!(unknown.layer.is_empty());
+    assert!(!unknown.is_empty(), "something to save");
+}
+
+#[test]
+fn at_most_100_unknown_names_are_listed() {
+    let many: BTreeMap<String, String> = (0..=ThemeFile::MAX_SKIPPED)
+        .map(|n| (format!("unknown.n{n:03}"), "1".to_owned()))
+        .collect();
+    let read = ThemeLayer::read(
+        "x",
+        &SavedTheme {
+            values: many.clone(),
+            ..SavedTheme::new()
+        },
+    );
+    assert_eq!(
+        read.layer.skipped.len(),
+        ThemeFile::MAX_SKIPPED,
+        "at most 100"
+    );
+    assert_eq!(
+        read.layer.skipped.last().map(String::as_str),
+        Some("unknown.n099")
+    );
+    assert_eq!(read.saved().values, many, "all of them saved");
+}
+
+#[test]
+fn a_new_layer_takes_the_old_ones_name_and_keeps_what_it_couldnt_read() {
+    let saved_layer = SavedTheme {
+        values: strings(&[("color.future", "#000000"), ("color.up", "#00")]),
+        ..SavedTheme::new()
+    };
+    let mut read = ThemeLayer::read("This window", &saved_layer);
+    let mut layer = Layer::new("picked");
+    layer.set(ColorToken::Up, Color::rgb(1, 1, 1));
+    read.set(layer);
+    assert_eq!(read.layer.name, "This window");
+    assert_eq!(
+        read.saved().values,
+        strings(&[("color.future", "#000000"), ("color.up", "#010101")]),
+        "the new value wins over the bad one"
+    );
+    assert_eq!(read.layer.skipped, ["color.future"], "its warning stays");
+    assert_eq!(read.layer.bad_values, [], "the bad value is gone");
+
+    let mut reset = Layer::new("picked");
+    reset.set(Knob::Weight, Value::parse("2").unwrap());
+    read.set(reset);
+    assert_eq!(
+        read.saved().values,
+        strings(&[("color.future", "#000000"), ("knob.weight", "2")]),
+        "a reset token stays reset, without the old bad value"
+    );
+    assert_eq!(read.layer.skipped, ["color.future"]);
+
+    let mut again = ThemeLayer::read("This window", &saved_layer);
+    let mut other = Layer::new("picked");
+    other.set(Knob::Weight, Value::parse("2").unwrap());
+    other.skipped.push("color.past".to_owned());
+    again.set(other);
+    assert_eq!(
+        again.layer.bad_values,
+        [(Token::Color(ColorToken::Up), "#00".to_owned())],
+        "a token the new layer doesn't set keeps its warning"
+    );
+    assert_eq!(again.layer.skipped, ["color.future", "color.past"]);
+    assert_eq!(
+        again.saved().values.get("color.up").map(String::as_str),
+        Some("#00"),
+        "and its saved value"
+    );
+
+    read.set(Layer::new("none"));
+    assert!(read.is_empty(), "a layer that sets nothing takes it all");
+    assert_eq!(read.layer.name, "This window");
+}

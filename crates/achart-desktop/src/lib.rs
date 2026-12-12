@@ -43,7 +43,7 @@ mod window;
 mod windows;
 mod workspace;
 
-pub use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
+pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 pub use install::{

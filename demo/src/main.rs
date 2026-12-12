@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let install = install_path
         .map(|path| Install::start(&installs, &path))
         .transpose()?;
-    let (settings, appearance, theme_files, theme) = open_theme(&preferences, &data);
+    let (settings, appearance, theme_files, theme) = open_theme(&preferences, &data, &mut windows);
     let commands = app_commands()?;
     let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
     let options = WindowOptions {
@@ -177,21 +177,25 @@ struct Loaded {
 const SYSTEM_MODE_AT_START: Mode = Mode::Dark;
 
 /// The demo's settings schema, the appearance `preferences` hold for it, where the theme files
-/// are, beside the preferences and in the workspace in `data`, and the theme they give.
+/// are, beside the preferences and in the workspace in `data`, and the theme they give, which
+/// `windows` puts their layers on.
 fn open_theme(
     preferences: &Preferences,
     data: &Path,
+    windows: &mut Windows,
 ) -> (SettingsSchema, Appearance, ThemeFiles, Theme) {
     let settings = SETTINGS.to_schema();
     let appearance = Appearance::from_settings(&preferences.app(&settings));
     let files = ThemeFiles::beside(preferences.path(), Some(data));
-    let theme = build_theme(&appearance, &files, SYSTEM_MODE_AT_START);
+    let stack = build_theme(&appearance, &files, SYSTEM_MODE_AT_START);
+    let theme = stack.theme();
+    windows.set_theme(stack);
     (settings, appearance, files, theme)
 }
 
-/// The theme for `appearance` from the theme files in `files`, where the system shows
+/// The theme stack for `appearance` from the theme files in `files`, where the system shows
 /// `system_mode`. An app would show the files it left out; the demo prints them.
-fn build_theme(appearance: &Appearance, files: &ThemeFiles, system_mode: Mode) -> Theme {
+fn build_theme(appearance: &Appearance, files: &ThemeFiles, system_mode: Mode) -> ThemeStack {
     let options = ThemeOptions {
         system_mode,
         ..ThemeOptions::default()
@@ -200,7 +204,7 @@ fn build_theme(appearance: &Appearance, files: &ThemeFiles, system_mode: Mode) -
     for problem in stack.problems() {
         report(&format!("left out of the theme: {problem}"));
     }
-    stack.theme()
+    stack
 }
 
 /// The preferences in the file at `path`. An app would show the problems on a screen; the
@@ -366,11 +370,18 @@ impl Demo {
             Mode::Light => ModeSetting::Dark,
             Mode::Dark => ModeSetting::Light,
         };
-        self.theme = build_theme(&self.appearance, &self.theme_files, self.system_mode);
+        self.rebuild_theme();
         let settings = self.appearance.write(self.preferences.app(&self.settings));
         if let Err(error) = self.preferences.set_app(&self.settings, settings) {
             report(&format!("couldn't save the theme: {error}"));
         }
+    }
+
+    /// Builds the theme again, as the appearance and the system's mode give it.
+    fn rebuild_theme(&mut self) {
+        let stack = build_theme(&self.appearance, &self.theme_files, self.system_mode);
+        self.theme = stack.theme();
+        self.windows.set_theme(stack);
     }
 
     /// Runs the demo's command `command`, pressed in `window`, and says whether the windows
@@ -562,7 +573,11 @@ impl MultiWindowApp for Demo {
         if self.appearance.mode != ModeSetting::System {
             return false;
         }
-        self.theme = build_theme(&self.appearance, &self.theme_files, mode);
+        self.rebuild_theme();
         true
+    }
+
+    fn window_theme(&self, window: WindowKey) -> Option<&Theme> {
+        self.windows.theme(window).or(Some(&self.theme))
     }
 }

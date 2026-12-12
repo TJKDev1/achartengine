@@ -2,10 +2,11 @@
 //!
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
 //! (drawings included) and the app's windows, each a [`ChartLayout`] of charts with their
-//! viewports and panes. [`Workspace::to_json`] writes it, and
-//! [`Workspace::from_json`] reads it back from the current format version or any older one.
-//! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
-//! and reports the nodes whose plugin is missing without failing the rest.
+//! viewports and panes, and the theme layers of the windows and charts that have one.
+//! [`Workspace::to_json`] writes it, and [`Workspace::from_json`] reads it back from the current
+//! format version or any older one. [`Graph::load`](achart_core::Graph::load) then builds the
+//! graph through the host's factory, and reports the nodes whose plugin is missing without failing
+//! the rest.
 //!
 //! This crate only turns a workspace into text and back. Where workspaces live, and writing the
 //! text to a temporary file and renaming it over the old one, is the host's job (ADR 0035).
@@ -102,7 +103,15 @@
 //!                 }
 //!               ],
 //!               "link": 1,
-//!               "symbol": "BTC-USD"
+//!               "symbol": "BTC-USD",
+//!               "theme": {
+//!                 "values": {
+//!                   "knob.weight": "2"
+//!                 },
+//!                 "dark": {
+//!                   "color.up": "#7ed3bc"
+//!                 }
+//!               }
 //!             }
 //!           },
 //!           {
@@ -157,6 +166,13 @@
 //!   row, with new rows coming into view. `windows` is empty in a workspace without a chart,
 //!   such as a headless run. They are written in the order of their keys and read in any
 //!   order. Each key is below 2^53 and names one window ([`check_windows`]).
+//! - A window or a chart may have a `theme`: the values its theme layer sets (ADR 0060), as a
+//!   `values` object for both modes and `light` and `dark` objects for one, each from a token's
+//!   name to its value as a theme file writes it in quotes. A missing `theme`, or a missing
+//!   object in it, sets nothing, and neither is written empty. The names and values are kept as
+//!   strings: the host checks them when it builds the theme. `theme` came after version 5 did,
+//!   so a file without it is no older; an engine from before reads past it and drops the layers.
+//!   Version 6 moves the layers into the graph's settings layers (#296, ADR 0060).
 //! - A window's `panels` are the node ids of its panels, and `shells` holds each shell's state
 //!   in hex by the shell's id (#309). Nothing in the engine fills them yet: a read keeps what
 //!   they hold for the next write, and a missing one is empty. No node is a panel twice. A
@@ -197,7 +213,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use achart_core::{NodeId, SavedEdit, SavedGraph};
-use achart_view::{ChartLayout, ChartLayoutError, LayoutError, ViewportError};
+use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
 
@@ -235,6 +251,59 @@ pub struct SavedWindow {
     /// The node ids of the panels in the window (#309). Nothing in the engine opens a panel
     /// yet, and a load keeps those it reads.
     pub panels: Vec<NodeId>,
+    /// The window's theme layer, which lies under its charts' (ADR 0060).
+    pub theme: SavedTheme,
+    /// The theme layers of the charts that have one, by chart id. Each id names a chart of
+    /// `layout` ([`check_windows`]), and a chart without a layer has no entry.
+    pub chart_themes: BTreeMap<ChartId, SavedTheme>,
+}
+
+impl SavedWindow {
+    /// A window with key `key`, the charts of `layout` and the panels `panels`, and no theme
+    /// layers.
+    #[must_use]
+    pub const fn new(key: u64, layout: Option<ChartLayout>, panels: Vec<NodeId>) -> Self {
+        Self {
+            key,
+            layout,
+            panels,
+            theme: SavedTheme::new(),
+            chart_themes: BTreeMap::new(),
+        }
+    }
+}
+
+/// A theme layer as `workspace.json` keeps it: each token's name and its value as a theme file
+/// writes it in quotes, such as `color.up` and `#7ed3bc` (ADR 0060).
+///
+/// This crate doesn't read theme values, so it keeps them as strings; the host checks them when
+/// it builds the theme, and skips a name or a value it can't read as a theme file's reader does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedTheme {
+    /// The values for both modes.
+    pub values: BTreeMap<String, String>,
+    /// The values for light mode, which beat the same name's in `values`.
+    pub light: BTreeMap<String, String>,
+    /// The values for dark mode, which beat the same name's in `values`.
+    pub dark: BTreeMap<String, String>,
+}
+
+impl SavedTheme {
+    /// A layer that sets nothing.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            values: BTreeMap::new(),
+            light: BTreeMap::new(),
+            dark: BTreeMap::new(),
+        }
+    }
+
+    /// Whether the layer sets nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.light.is_empty() && self.dark.is_empty()
+    }
 }
 
 /// The bound every window key stays below: 2^53, the integers every JSON reader keeps exactly,
@@ -252,6 +321,13 @@ pub enum WindowsError {
     EmptyWindow(u64),
     /// This node is listed as a panel twice, in one window or in two.
     DuplicatePanel(NodeId),
+    /// The window with this key has a theme layer for a chart its layout doesn't have.
+    NoSuchChart {
+        /// The window's key.
+        window: u64,
+        /// The chart.
+        chart: ChartId,
+    },
 }
 
 impl fmt::Display for WindowsError {
@@ -265,6 +341,11 @@ impl fmt::Display for WindowsError {
             Self::DuplicatePanel(node) => {
                 write!(f, "node {} is listed as a panel twice", node.index())
             }
+            Self::NoSuchChart { window, chart } => write!(
+                f,
+                "window {window} has a theme for chart {}, which it doesn't have",
+                chart.0
+            ),
         }
     }
 }
@@ -272,8 +353,8 @@ impl fmt::Display for WindowsError {
 impl core::error::Error for WindowsError {}
 
 /// Checks the rules `workspace.json` keeps for its windows: each key is below
-/// [`MAX_WINDOW_KEY`] and used once, each window has a chart or a panel, and no node is a panel
-/// twice.
+/// [`MAX_WINDOW_KEY`] and used once, each window has a chart or a panel, no node is a panel
+/// twice, and each chart theme is for a chart of its window.
 ///
 /// # Errors
 ///
@@ -293,6 +374,18 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
         }
         if let Some(&node) = window.panels.iter().find(|&&node| !panels.insert(node)) {
             return Err(WindowsError::DuplicatePanel(node));
+        }
+        let has = |chart| {
+            window
+                .layout
+                .as_ref()
+                .is_some_and(|layout| layout.chart(chart).is_some())
+        };
+        if let Some(&chart) = window.chart_themes.keys().find(|&&chart| !has(chart)) {
+            return Err(WindowsError::NoSuchChart {
+                window: window.key,
+                chart,
+            });
         }
     }
     Ok(())

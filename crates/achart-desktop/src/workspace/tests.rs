@@ -7,8 +7,9 @@ use achart_core::{
     Drawing, LayerScope, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode,
     SettingsLayer, Timestamp, WindowId,
 };
+use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
-use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, Workspace};
+use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, Workspace};
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 use crate::Host;
@@ -117,11 +118,24 @@ fn windows() -> Vec<SavedWindow> {
             key: 1,
             layout: Some(ChartLayout::single(chart(Some(range)))),
             panels: Vec::new(),
+            theme: SavedTheme::new(),
+            chart_themes: BTreeMap::new(),
         },
         SavedWindow {
             key: 3,
             layout: Some(ChartLayout::single(chart(None))),
             panels: vec![NodeId::from_index(2)],
+            theme: SavedTheme {
+                values: BTreeMap::from([("knob.density".into(), "2".into())]),
+                ..SavedTheme::new()
+            },
+            chart_themes: BTreeMap::from([(
+                ChartId(0),
+                SavedTheme {
+                    dark: BTreeMap::from([("color.up".into(), "#000000".into())]),
+                    ..SavedTheme::new()
+                },
+            )]),
         },
     ]
 }

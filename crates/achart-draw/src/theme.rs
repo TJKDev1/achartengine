@@ -19,6 +19,7 @@ use core::fmt;
 use crate::{Color, Dash, DashPattern, Font, Length, Paint, Weight};
 
 mod base;
+mod commands;
 mod contrast;
 mod dashes;
 mod file;
@@ -226,9 +227,9 @@ impl Theme {
     }
 
     /// What the theme drops or warns about: every value the resolver dropped, every name a
-    /// layer's file set that isn't a token, and every text or mark colour below the WCAG AA
-    /// contrast that the base meets. The engine never refuses a theme for these; the host decides
-    /// whether to show them.
+    /// layer's file set that isn't a token, every value a layer skipped, and every text or mark
+    /// colour below the WCAG AA contrast that the base meets. The engine never refuses a theme for
+    /// these; the host decides whether to show them.
     #[must_use]
     pub fn warnings(&self) -> &[Warning] {
         &self.warnings
@@ -242,7 +243,17 @@ impl Theme {
                 name: name.clone(),
             })
         });
-        let mut warnings: Vec<Warning> = skipped.collect();
+        let bad_values = self.layers.iter().enumerate().flat_map(|(index, layer)| {
+            layer
+                .bad_values
+                .iter()
+                .map(move |(token, value)| Warning::BadValue {
+                    layer: index,
+                    token: *token,
+                    value: value.clone(),
+                })
+        });
+        let mut warnings: Vec<Warning> = skipped.chain(bad_values).collect();
         warnings.extend(resolution.warnings);
         warnings.extend(contrast::check(&resolution.table));
         self.table = resolution.table;
@@ -315,6 +326,10 @@ pub struct Layer {
     /// The names the layer's file set that aren't tokens, such as a typo or a token from a newer
     /// engine. [`Theme::warnings`] lists them.
     pub skipped: Vec<String>,
+    /// The tokens the layer's source set to text that isn't a value, with the text. A theme
+    /// file refuses such a value; a host reading a layer kept as strings, such as a chart's in
+    /// `workspace.json`, skips it and lists it here, and [`Theme::warnings`] lists them.
+    pub bad_values: Vec<(Token, String)>,
 }
 
 impl Layer {
@@ -508,6 +523,16 @@ pub enum Warning {
         layer: usize,
         /// The name.
         name: String,
+    },
+    /// A layer's source set a token to text that isn't a value, which the layer skipped
+    /// ([`Layer::bad_values`]).
+    BadValue {
+        /// The layer's place in [`Theme::layers`].
+        layer: usize,
+        /// The token.
+        token: Token,
+        /// The text.
+        value: String,
     },
     /// A colour has less contrast with the one behind it than WCAG AA asks for.
     LowContrast {

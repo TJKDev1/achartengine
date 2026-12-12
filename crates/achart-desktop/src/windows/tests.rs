@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
@@ -12,7 +13,7 @@ use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLa
 use winit::dpi::PhysicalSize;
 
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
-use crate::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
+use crate::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);
@@ -974,6 +975,8 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
         key,
         layout: layout.clone(),
         panels: Vec::new(),
+        theme: SavedTheme::new(),
+        chart_themes: BTreeMap::new(),
     };
     assert_eq!(
         windows.restore(&[saved(2), saved(2)], |_, _, _| view(rows)),
@@ -1130,3 +1133,5 @@ fn a_window_with_panels_stays_open_without_charts() {
         "a has no chart 9"
     );
 }
+
+mod theme;
