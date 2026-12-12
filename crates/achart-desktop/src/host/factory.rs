@@ -199,6 +199,7 @@ impl NodeFactory for Factory<'_> {
             | DesktopError::Renderer(_)
             | DesktopError::EventLoop(_)
             | DesktopError::Window(_)
+            | DesktopError::Icon(_)
             | DesktopError::Preferences(_)
             | DesktopError::Invoke(_) => NodeError {
                 message: error.to_string(),

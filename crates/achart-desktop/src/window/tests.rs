@@ -13,7 +13,7 @@ use winit::dpi::PhysicalSize;
 
 use super::{MultiWindowApp, ONLY, OneWindow, monotonic_now, next_step_at, windows_to_change};
 use crate::tests::empty_folder;
-use crate::{App, DesktopError, FileStorage, Host, WindowKey};
+use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey};
 
 /// An app that records what it was given, and answers with what the test set.
 #[derive(Default)]
@@ -308,4 +308,18 @@ fn a_window_closes_by_default() {
     let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
     assert!(Defaults.close_requested(&mut host).unwrap());
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_icon_needs_four_bytes_a_pixel() {
+    assert!(WindowIcon::from_rgba(vec![0; 2 * 3 * 4], 2, 3).is_ok());
+    let short = WindowIcon::from_rgba(vec![0; 2 * 3 * 4 - 1], 2, 3);
+    let Err(error) = short else {
+        panic!("a pixel short of 2 by 3 makes an icon");
+    };
+    assert!(
+        error.to_string().starts_with("bad window icon: "),
+        "the message: {error}"
+    );
+    assert!(std::error::Error::source(&error).is_some(), "the cause");
 }

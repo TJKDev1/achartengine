@@ -13,7 +13,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::window::{Icon, Window, WindowId};
 
 use crate::DesktopError;
 use crate::host::Host;
@@ -174,6 +174,27 @@ pub struct WindowOptions {
     /// The theme the draw lists' tokens are resolved with, unless the app picks one with
     /// [`App::theme`] or [`MultiWindowApp::theme`].
     pub theme: Theme,
+    /// The icon of every window the app opens, in its title bar and the taskbar. `None` keeps
+    /// the system's. macOS shows the app bundle's icon in the dock instead.
+    pub icon: Option<WindowIcon>,
+}
+
+/// A window's icon: RGBA pixels, 8 bits a channel, row by row from the top left. The app
+/// rasterises its icon; the host only passes the pixels on.
+#[derive(Clone, Debug)]
+pub struct WindowIcon(Icon);
+
+impl WindowIcon {
+    /// The icon of `width` by `height` pixels in `rgba`.
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::Icon`] if `rgba` doesn't hold 4 bytes for each pixel.
+    pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, DesktopError> {
+        Icon::from_rgba(rgba, width, height)
+            .map(Self)
+            .map_err(DesktopError::Icon)
+    }
 }
 
 /// Opens a window and runs `app` in it on `host` until the user closes it.
@@ -391,7 +412,9 @@ impl<A: MultiWindowApp> Runner<A> {
         event_loop: &ActiveEventLoop,
         title: String,
     ) -> Result<Shown, DesktopError> {
-        let attributes = Window::default_attributes().with_title(title);
+        let attributes = Window::default_attributes()
+            .with_title(title)
+            .with_window_icon(self.options.icon.as_ref().map(|icon| icon.0.clone()));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
         let renderer = match &self.gpu {

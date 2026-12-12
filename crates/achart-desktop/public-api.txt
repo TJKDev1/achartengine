@@ -66,6 +66,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Decision
 pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)
+pub achart_desktop::DesktopError::Icon(winit::icon::BadIcon)
 pub achart_desktop::DesktopError::Invoke(achart_host::bus::commands::InvokeError)
 pub achart_desktop::DesktopError::Node(achart_core::graph::NodeError)
 pub achart_desktop::DesktopError::NotANode(alloc::string::String)
@@ -1055,6 +1056,22 @@ impl core::marker::Unpin for achart_desktop::SymbolChanged
 impl core::marker::UnsafeUnpin for achart_desktop::SymbolChanged
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SymbolChanged
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SymbolChanged
+pub struct achart_desktop::WindowIcon(_)
+impl achart_desktop::WindowIcon
+pub fn achart_desktop::WindowIcon::from_rgba(alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>
+impl core::clone::Clone for achart_desktop::WindowIcon
+pub fn achart_desktop::WindowIcon::clone(&self) -> Self
+impl core::fmt::Debug for achart_desktop::WindowIcon
+pub fn achart_desktop::WindowIcon::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::WindowIcon
+impl core::marker::Freeze for achart_desktop::WindowIcon
+impl core::marker::Move for achart_desktop::WindowIcon
+impl core::marker::Send for achart_desktop::WindowIcon
+impl core::marker::Sync for achart_desktop::WindowIcon
+impl core::marker::Unpin for achart_desktop::WindowIcon
+impl core::marker::UnsafeUnpin for achart_desktop::WindowIcon
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WindowIcon
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowIcon
 pub struct achart_desktop::WindowKey(pub u64)
 impl core::clone::Clone for achart_desktop::WindowKey
 pub fn achart_desktop::WindowKey::clone(&self) -> Self
@@ -1081,6 +1098,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::WindowKey
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WindowKey
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowKey
 pub struct achart_desktop::WindowOptions
+pub achart_desktop::WindowOptions::icon: core::option::Option<achart_desktop::WindowIcon>
 pub achart_desktop::WindowOptions::step_every: core::time::Duration
 pub achart_desktop::WindowOptions::theme: achart_draw::theme::Theme
 pub achart_desktop::WindowOptions::title: alloc::string::String

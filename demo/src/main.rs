@@ -101,6 +101,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         title: String::new(),
         step_every: Duration::from_millis(250),
         theme: theme.clone(),
+        icon: None,
     };
     let demo = Demo {
         walk,

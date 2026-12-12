@@ -62,7 +62,7 @@ pub use trust::{
     PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,
     describe_host,
 };
-pub use window::{App, MultiWindowApp, WindowOptions, run, run_windows, step_time};
+pub use window::{App, MultiWindowApp, WindowIcon, WindowOptions, run, run_windows, step_time};
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] and [`ChartView`] take.
 pub use winit::dpi::PhysicalSize;
@@ -76,6 +76,7 @@ use achart_host::{InvokeError, PluginError};
 use achart_series::SeriesError;
 use achart_view::ScaleError;
 use winit::error::{EventLoopError, OsError};
+use winit::window::BadIcon;
 
 /// Why the host couldn't load a plugin, run the graph or show the window.
 #[derive(Debug)]
@@ -103,6 +104,8 @@ pub enum DesktopError {
     EventLoop(EventLoopError),
     /// The window couldn't be opened.
     Window(OsError),
+    /// A window icon's pixels don't make an image of its size.
+    Icon(BadIcon),
     /// The preferences couldn't be read or saved.
     Preferences(PreferencesError),
     /// The bus refused a command the user ran.
@@ -128,6 +131,7 @@ impl fmt::Display for DesktopError {
             Self::Renderer(error) => write!(f, "renderer error: {error}"),
             Self::EventLoop(error) => write!(f, "event loop error: {error}"),
             Self::Window(error) => write!(f, "couldn't open the window: {error}"),
+            Self::Icon(error) => write!(f, "bad window icon: {error}"),
             Self::Preferences(error) => write!(f, "preferences error: {error}"),
             Self::Invoke(error) => write!(f, "couldn't run the command: {error}"),
         }
@@ -144,6 +148,7 @@ impl std::error::Error for DesktopError {
             Self::Renderer(error) => Some(error),
             Self::EventLoop(error) => Some(error),
             Self::Window(error) => Some(error),
+            Self::Icon(error) => Some(error),
             Self::Preferences(error) => Some(error),
             Self::Invoke(error) => Some(error),
             Self::NotANode(_) | Self::AlreadyLoaded(_) | Self::UnknownPlugin(_) | Self::Step(_) => {
