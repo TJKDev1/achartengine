@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
+- Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
+  release (M7)
 - Amends: [ADR 0053](0053-desktop-host-layering.md) (the plain chart moves out of
   `achart-desktop` into `achart-chart`)
 
@@ -83,8 +85,7 @@ the engine (ADR 0030).
 ## Decision
 
 Canvas2D from Rust (drawing option 2), two builds with a hand-off (way up option 3), and a
-hand-written TS wrapper (typing option 2). The rest of this section is what implementation
-builds.
+hand-written TS wrapper (typing option 2).
 
 ### Crates
 
