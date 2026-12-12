@@ -28,9 +28,12 @@ mark real money on the window frame and the title bar (ADR 0061), and the app's 
 drawn by the host where the platform allows it (DESIGN-SYSTEM §7). #243 will save the windows in
 `workspace.json` version 5.
 
-ADR 0062 (#267, not merged yet) makes a chart's identity, symbol, timeframe and window a part of
-the graph, changed by host edits that the journal records and undo takes back. This record
-depends on it for every call below that changes a chart.
+ADR 0062 (#267, not merged yet) makes windows, a chart's identity, symbol and timeframe, and
+each node's owner (the chart or window it belongs to) a part of the graph, changed by typed host
+edits that the journal records and undo takes back. This record depends on it for every call
+below that changes a window or a chart. ADR 0065 (#270) adds app edits to the undo history: "The
+history keeps app edits as bytes it doesn't read", two byte strings in the open group that apply
+an edit and take it back, which an undo hands back for the app to apply (#317).
 
 A shell sees each window's charts with their symbols and readouts, the panels and their titles,
 the keys typed into its own controls and its own commands. Anyone can write one, so it can't be
@@ -136,13 +139,13 @@ the entry to the Shells menu goes in the window's system menu where the platform
 `Role::Shell` is tag 5 in the manifest. The app names the shell in its preferences, and the host
 runs one instance of it, which arranges every window. A shell keeps its state between messages. It
 may declare commands ([ADR 0052](0052-commands-and-shared-topics.md)) and theme tokens
-([ADR 0060](0060-theme-layers-and-knobs.md)), and may link `achart-ui`. Its messages raise
-`ABI_VERSION` to 11 together with the other interface changes in #314.
+([ADR 0060](0060-theme-layers-and-knobs.md)), and may link `achart-ui`. Its messages ship in ABI
+version 11 with the others (#314).
 
 | Request | Tag | Fields | Response | Tag |
 |---------|-----|--------|----------|-----|
 | Theme | 9 | as a panel's (ADR 0063) | done | 10 |
-| Input | 11 | a window and one event, as a panel's | handled, redraw, the cursor | 12 |
+| Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
 | Catalog | 13 | the installed panel plugins with their names, and every command with its title and chord | done | 10 |
 | View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
@@ -209,10 +212,21 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Plugin manager | 31 | opens the plugin manager |
 | Install | 32 | opens the install flow, and takes no arguments |
 
-Opening, closing and moving a panel, and splitting, removing and moving a chart and setting its
-symbol and timeframe, are host edits that the journal records and undo takes back, the chart ones
-as ADR 0062 defines them. A link group and the shares of a layout's dividers stay app state
-outside the journal, as ADR 0051 has them.
+What a call changes goes in the undo history if it changes what the user's work holds, and stays
+outside it if it changes only how the work is viewed:
+
+- Opening and closing a window, opening, closing and moving a panel, and setting a chart's symbol
+  and timeframe are ADR 0062's typed host edits, which the journal records and undo takes back.
+  Closing a window is one group: the window, its charts and the panels it owns go together.
+- Splitting, removing and moving a chart are ADR 0062's host edits for the chart together with an
+  app edit for the window's split tree, in one group, so an undo puts the chart back in its place
+  in the layout.
+- Putting a chart in a link group, and the shares of a layout's dividers, are app edits (#317) in
+  the history. The host draws the dividers and records a drag as one app edit on release.
+- The viewport, the keyboard target, scroll positions, window sizes and positions, whether a panel
+  is shown or hidden, and the shell's own state are view state, outside the history.
+
+A window holding only panels, with no chart, stays open.
 
 Run command sends the app's commands to the app and a plugin's through `Bus::invoke`. For a
 chart-plot entry the time and price come from the host's last secondary-button press on a chart,
@@ -230,14 +244,14 @@ which lists such panels, so a shell can't run a panel with network access out of
 `workspace.json` version 5 belongs to #243, which saves several windows. It gives each window an
 optional `panels: []` of the node ids of its panels and the top level an optional `shells: {}`, a
 map from shell id to that shell's state as MessagePack in hex, which #243 writes empty until a
-shell runs (#308). Before a save the host sends the running shell Save and writes its answer under
-its id; the other shells' states are kept as they were read. Opening a workspace starts the shell
-with its state from the map, or nil. A panel node that no window lists opens hidden in the first
-window, so no node is lost.
+shell runs (#308). `panels` is filled from each node's owner and is there only until the owners
+are saved: version 6 saves the owners in the graph and drops `panels`, and reading a version 5
+file turns its `panels` into owners. Before a save the host sends the running shell Save and
+writes its answer under its id; the other shells' states are kept as they were read. Opening a
+workspace starts the shell with its state from the map, or nil.
 
-A share of a setup (ADR 0062) that includes a shell's state shows the user that it does, with the
-shell's id and the state's size, and the user may leave it out, since the bytes are the shell's
-and nobody else can read them.
+How a shell's state goes into a shared layout file, kept readable so the import preview can show
+what it changes, is #299's to decide (ADR 0062's share format).
 
 ### Swapping shells
 
@@ -280,8 +294,8 @@ area.
 - Replacing the shell replaces the whole look of the app without touching the charts, panels or
   graph, which is customization level 7 of achart-app VISION §4.
 - A shell can't keep a library of layouts in a store or fetch one from a gallery. A gallery is a
-  panel, which may have permissions, and a shared layout arrives as data in the share format of
-  ADR 0062, which the host hands to the shell as its state.
+  panel, which may have permissions, and a shared layout arrives as a share file of ADR 0062,
+  whose shell part #299 settles.
 - `Windows` gains panels per window and the items the shell placed, and its divider drawing and
   chart routing move inside a charts region. `MultiWindowApp` keeps `before_step` and the app's
   commands; most of `input` and `draw` moves to the shell.
@@ -299,5 +313,5 @@ area.
   - #333: swapping shells, the plain window with its bar, the reserved chord and the title
     bar's Shells entry.
   - #309: saving the running shell's state into version 5's `shells` and opening it again, and
-    the rules for panels no window lists.
+    filling `panels` from each node's owner (#326).
   - #21, T10, builds a minimal shell laying out a chart and the watchlist of #18 on these.

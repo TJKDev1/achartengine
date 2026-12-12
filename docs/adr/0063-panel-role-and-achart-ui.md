@@ -44,8 +44,8 @@ in the map of [ADR 0008](0008-settings-replace-the-node.md), which Init already 
 description of the form to draw for them.
 
 `ABI_VERSION` is 10. The ADRs of 2026-12-12 change the plugin interface in several places (plugin
-tokens, the settings layout, the series, panel and shell roles, a clip command), and one bump to
-11, tracked in #314, carries them all so plugins rebuild once.
+tokens, the settings layout, the series, panel and shell roles, a clip command), and they all ship
+in ABI version 11, tracked in #314, so plugins rebuild once.
 
 ## Options
 
@@ -128,30 +128,33 @@ panel messages, so nothing the user did in the panel has to happen again.
 
 Opening a panel adds its node and closing it removes the node. These are host edits like any
 other, so the journal records them and an undo reopens a panel the user closed, with its settings
-and wires. The host records which window each panel is in. A node that an undo puts back returns
-to the window it was closed from, or to the first window if that one is gone, and a window's entry
-for a panel whose node is gone, after a redo or a load, is dropped. Hiding a panel, such as one the
-shell shows only when asked ([ADR 0064](0064-shell-role.md)), keeps its node and state.
+and wires. Which window a panel is in is its node's owner, the record ADR 0062 keeps for each
+node (#326), and nothing else records it. The owner is set with the add and journaled with it, so
+an undo of a close puts the node back with the owner it had, in the window it was closed from, and
+removing a window removes the panels it owns in the same group. Whether a panel is shown or hidden,
+such as one the shell shows only when asked ([ADR 0064](0064-shell-role.md)), is view state
+outside the graph; hiding keeps its node and state.
 
 A settings edit replaces the node (ADR 0008), so the panel starts again from Init and loses what
 it held in memory, such as a scroll position or a half-typed field. That is acceptable because a
 settings edit is something the user does in the settings form, away from the panel, and two rules
 keep it cheap: a panel's look comes from theme tokens, its own declared under ADR 0060 for
-anything the engine doesn't name, and never from settings, so restyling a panel replaces nothing;
+anything the engine doesn't name, and never from settings, so restyling a panel replaces nothing
+(the decoder refuses a panel's settings schema that has style groups, ADR 0062);
 and whatever UI state should outlast a replace, a restart or a reopen, such as a watchlist's
 symbols, its column widths or its sort, goes in the plugin's store, which saves with the workspace
 ([ADR 0055](0055-desktop-workspaces-and-node-links.md)).
 
 ### The messages
 
-Between steps the host sends a panel three requests, which only panels get. They raise
-`ABI_VERSION` to 11 together with the other interface changes in #314.
+Between steps the host sends a panel three requests, which only panels and shells get. They ship
+in ABI version 11 with the others (#314).
 
 | Request | Tag | Fields | Response | Tag |
 |---------|-----|--------|----------|-----|
 | Theme | 9 | the resolved length tokens, each a name and pixels, and the duration tokens, each a name and milliseconds | done | 10 |
 | View | 10 | the panel's size in pixels, its surface step, and whether it has keyboard focus | the draw list, a title, the text area or nil, and a popover or nil | 11 |
-| Input | 11 | one event | whether the panel handled it, redraw, wake, and the pointer's cursor | 12 |
+| Input | 11 | `[11, window or nil, event]`, the window nil for a panel | `[12, handled, redraw, wake, cursor]` | 12 |
 
 **Theme** carries every engine length and duration token and the plugin's own tokens of those
 types, after the stack for the panel resolves, so a panel's overrides reach it. The host sends it
@@ -268,8 +271,8 @@ messages' types live in a `panel` module of `achart-abi`, which already depends 
 ## Consequences
 
 - A panel reuses what every node has: ports and tags, grants, the licence record, the order gate,
-  the store and journaling. What doesn't come for free is written above: which window an undone
-  close returns to, and what a settings edit costs a panel.
+  the store and journaling. What it needs besides is written above: ADR 0062's owner record for
+  its window, and what a settings edit costs it.
 - `achart-ui` is linked into each panel, so a panel built with an older version keeps its
   behaviour and takes the current theme's look. A fix to a widget reaches a panel when it is built
   again.
@@ -284,8 +287,8 @@ messages' types live in a `panel` module of `achart-abi`, which already depends 
     measurer. The clip command is #290.
   - #303: the `achart-ui` crate with the widgets above, focus and the input method's events.
   - #304: panels in `achart-desktop` windows: routing, focus, capture, the popover, the cursor,
-    the text area, cached views with their budget, theme lengths, failures, and the window an
-    undone close returns to.
+    the text area, cached views with their budget, theme lengths and failures, with each panel's
+    window read from its owner (#326).
   - #305: the trust screens and settings forms drawn with `achart-ui`, with measured text.
   - #200 sends the theme lengths and durations through the Theme message.
   - #132 encodes the semantic tree and the accessibility actions.
