@@ -58,8 +58,8 @@ struct Form {
     dots: Option<(&'static [f64], f64)>,
 }
 
-#[test]
-fn each_dash_form_sets_its_pattern_times_the_width() {
+/// The forms of ADR 0061, each on a line 40 pixels long.
+fn dash_forms() -> [Form; 5] {
     let solid = |case, lengths, width, pattern| Form {
         case,
         lengths,
@@ -69,7 +69,7 @@ fn each_dash_form_sets_its_pattern_times_the_width() {
         pattern,
         dots: None,
     };
-    let forms = [
+    [
         solid("dashes", &[4.0, 3.0], 1.0, &[4.0, 3.0]),
         Form {
             y: 51.0,
@@ -104,8 +104,12 @@ fn each_dash_form_sets_its_pattern_times_the_width() {
                 &[0.0, 1.0, 3.0, 2.0],
             )
         },
-    ];
-    for form in forms {
+    ]
+}
+
+#[test]
+fn each_dash_form_sets_its_pattern_times_the_width() {
+    for form in dash_forms() {
         let y = form.y;
         let mut expected = line_style(form.drawn, form.pattern);
         expected.extend([BeginPath, MoveTo(0.0, y), LineTo(40.0, y), StrokePath]);
