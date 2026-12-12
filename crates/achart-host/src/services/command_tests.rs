@@ -309,6 +309,38 @@ fn a_node_full_of_messages_still_takes_an_invocation() {
 }
 
 #[test]
+fn invocations_leave_the_messages_their_limit() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let permission = Permission::Bus {
+        publish: Vec::new(),
+        subscribe: vec!["crosshair.1".into()],
+    };
+    let (mut node, link) = node_on(Some(&bus), MARKER, marker_commands(), &[permission]);
+    let subscribe = HostRequest::Subscribe {
+        topic: "crosshair.1",
+    };
+    assert_eq!(call(&mut node, &subscribe), HostResponse::Pending { id: 0 });
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 1 }
+    );
+    // The bus's queue holds as many messages as the node may, so the invocation goes first.
+    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.deliver();
+    for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
+        bus.publish("crosshair.1", vec![1]).unwrap();
+    }
+    bus.deliver();
+    let results = link.take_results();
+    assert_eq!(results.len(), MAX_UNREAD_SOCKET_EVENTS + 1);
+    assert!(
+        results.iter().all(|result| result.outcome.is_ok()),
+        "every message arrives beside the invocation"
+    );
+}
+
+#[test]
 fn handling_commands_needs_commands_and_a_bus_and_happens_once() {
     let bus = Bus::new();
     let (mut without, _link) = node_on(Some(&bus), MARKER, Commands::default(), &[]);

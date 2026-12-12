@@ -292,7 +292,7 @@ struct Stream {
     /// The events waiting in `arrived`, and the bytes of their messages.
     unread_events: usize,
     unread_bytes: usize,
-    /// The limits its unread results count against.
+    /// Shared, unless the stream carries the node's invocations.
     budget: Budget,
 }
 

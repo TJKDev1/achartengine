@@ -129,7 +129,10 @@ node, by its `NodeLink`, as a menu entry on that node does. The invocation is
 pointed at, or nil. A plugin handles commands with the host call `[15]`, which is Pending and
 gets a result per invocation. It's Denied for a plugin that declares no command, and a node
 handles once. `HostServices::with_commands` gives the host the plugin's commands and makes it
-journaled.
+journaled. A node holds at most `MAX_UNREAD_INVOCATIONS` (1,000) invocations unread, apart from
+the limits its subscriptions and connections share, so a busy topic can't crowd out a command.
+One past that fails the call with Too large, and the node calls `[15]` again to handle more
+(#242).
 
 **The shared topics.** `achart-abi` has a message type for each, with a `TopicMessage` trait
 that names its topic:
