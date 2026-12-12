@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit for the mutants job to diff against. Empty tests the whole workspace.
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -19,11 +24,13 @@ env:
 
 jobs:
   # Lists the files the change touches. The Rust jobs below skip a change that touches only
-  # documentation no code reads (scripts/ci-changes.sh); hygiene always runs.
+  # documentation no code reads (scripts/ci-changes.sh); hygiene always runs. Also finds the
+  # commit the mutants job diffs against.
   changes:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      base: ${{ steps.diff.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +38,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base }}
           HEAD_SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         run: bash scripts/ci-changes.sh
@@ -210,32 +217,74 @@ jobs:
         working-directory: fuzz
 
   # Mutation testing: breaks the changed code on purpose and fails if no test notices. Catches
-  # tests that pass without really checking anything. Manual runs test the whole workspace.
-  mutants:
+  # tests that pass without really checking anything. Without a base commit (a new branch, or a
+  # manual run without one) it tests the whole workspace, which takes longer than a job may run.
+  #
+  # Each mutant is a rebuild and a test run, so one job took six hours for a large change. The
+  # shards split the mutants round-robin and run side by side. 12 of them keep a large change's
+  # shard under an hour. With the other 15 jobs that is more than the 20 jobs GitHub's free plan
+  # runs at once, so a few shards wait, but most of the other jobs take minutes.
+  mutants-shard:
+    name: mutants shard ${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # A whole-workspace run gets the most GitHub allows.
+    timeout-minutes: ${{ needs.changes.outputs.base == '' && 360 || 90 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    env:
+      # Each mutant changes one crate, and an incremental build rebuilds only what changed. The
+      # toolchain action turns incremental builds off unless this is set.
+      CARGO_INCREMENTAL: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          # The action makes cargo fail on any warning by default. A mutant often leaves an
+          # argument unused or a function dead, so that stopped it building, and it counted as
+          # unviable instead of being tested. `cap_lints` in .cargo/mutants.toml relies on this.
+          build-warnings: warn
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
           tool: cargo-mutants
       - name: cargo mutants
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ needs.changes.outputs.base }}
+          SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            cargo mutants --workspace --all-features
+          if [ -z "$BASE" ]; then
+            cargo mutants --workspace --all-features --shard "$SHARD" --sharding round-robin
           else
             git diff "$BASE" "$GITHUB_SHA" > changes.diff
-            cargo mutants --workspace --all-features --in-diff changes.diff
+            cargo mutants --workspace --all-features --in-diff changes.diff --shard "$SHARD" --sharding round-robin
           fi
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants.out
+          name: mutants.out-${{ matrix.shard }}
           path: mutants.out
+
+  # The one result to look at for mutation testing: fails if any shard failed or was cancelled,
+  # and passes when the shards were skipped because the change touches no code.
+  mutants:
+    needs: [changes, mutants-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          SHARDS: ${{ needs.mutants-shard.result }}
+        run: |
+          echo "changes: $CHANGES (code: $CODE), shards: $SHARDS"
+          if [ "$SHARDS" = success ]; then exit 0; fi
+          if [ "$SHARDS" = skipped ] && [ "$CHANGES" = success ] && [ "$CODE" = false ]; then
+            exit 0
+          fi
+          exit 1

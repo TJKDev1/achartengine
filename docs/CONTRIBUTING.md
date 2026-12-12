@@ -81,6 +81,10 @@ reason = "...")]`.
 - CI runs `cargo mutants` on changed code: it mutates the code and fails if no test catches the
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
   `.cargo/mutants.toml` (`exclude_re`) with a comment. Run it locally with `cargo mutants --in-diff <(git diff)`.
+  CI splits the mutants across 12 `mutants shard` jobs, and the `mutants` job passes only if
+  they all do. A failed shard uploads its `mutants.out-<shard>` artifact, whose `missed.txt`
+  lists the mutants that survived. To test a range by hand, run the CI workflow manually with
+  `base` set to the commit to diff against.
 
 ### Fuzzing
 

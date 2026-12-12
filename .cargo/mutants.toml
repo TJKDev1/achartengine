@@ -1,7 +1,8 @@
-# cargo-mutants settings (CI's `mutants` job, docs/CONTRIBUTING.md).
+# cargo-mutants settings (CI's `mutants-shard` jobs, docs/CONTRIBUTING.md).
 
 # Mutants often leave a variable unused or code unreachable. With CI's `-D warnings` that stops
-# them building, and they count as unviable instead of being tested.
+# them building, and they count as unviable instead of being tested. Cargo's `build.warnings`
+# must not be `deny` either, which is why CI's mutants job sets it to `warn`.
 cap_lints = true
 
 exclude_re = [
