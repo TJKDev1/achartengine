@@ -338,6 +338,8 @@ pub achart_core::HostEdit::RemoveChart
 pub achart_core::HostEdit::RemoveChart::id: achart_core::ChartId
 pub achart_core::HostEdit::RemoveDrawing
 pub achart_core::HostEdit::RemoveDrawing::id: achart_core::DrawingId
+pub achart_core::HostEdit::RemoveLayer
+pub achart_core::HostEdit::RemoveLayer::key: alloc::vec::Vec<u8>
 pub achart_core::HostEdit::RemoveWindow
 pub achart_core::HostEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::Replace
@@ -358,6 +360,9 @@ pub achart_core::HostEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::SetDrawing::state: alloc::vec::Vec<u8>
 pub achart_core::HostEdit::SetHistory
 pub achart_core::HostEdit::SetHistory::history: achart_core::SavedHistory
+pub achart_core::HostEdit::SetLayer
+pub achart_core::HostEdit::SetLayer::key: alloc::vec::Vec<u8>
+pub achart_core::HostEdit::SetLayer::layer: achart_core::SettingsLayer
 pub achart_core::HostEdit::SetOwner
 pub achart_core::HostEdit::SetOwner::node: achart_core::NodeId
 pub achart_core::HostEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
@@ -384,6 +389,61 @@ impl core::marker::Unpin for achart_core::HostEdit
 impl core::marker::UnsafeUnpin for achart_core::HostEdit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::HostEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_core::HostEdit
+pub enum achart_core::LayerError
+pub achart_core::LayerError::EmptyKey
+pub achart_core::LayerError::NoSuchScope(achart_core::LayerScope)
+impl core::clone::Clone for achart_core::LayerError
+pub fn achart_core::LayerError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::LayerError
+impl core::cmp::PartialEq for achart_core::LayerError
+pub fn achart_core::LayerError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::LayerError
+impl core::fmt::Debug for achart_core::LayerError
+pub fn achart_core::LayerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::LayerError
+pub fn achart_core::LayerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::LayerError
+impl core::marker::StructuralPartialEq for achart_core::LayerError
+impl core::marker::Forget for achart_core::LayerError
+impl core::marker::Freeze for achart_core::LayerError
+impl core::marker::Move for achart_core::LayerError
+impl core::marker::Send for achart_core::LayerError
+impl core::marker::Sync for achart_core::LayerError
+impl core::marker::Unpin for achart_core::LayerError
+impl core::marker::UnsafeUnpin for achart_core::LayerError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LayerError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::LayerError
+pub enum achart_core::LayerScope
+pub achart_core::LayerScope::Chart(achart_core::ChartId)
+pub achart_core::LayerScope::Node(achart_core::NodeId)
+pub achart_core::LayerScope::Window(achart_core::WindowId)
+pub achart_core::LayerScope::Workspace
+impl core::clone::Clone for achart_core::LayerScope
+pub fn achart_core::LayerScope::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::LayerScope
+impl core::cmp::Ord for achart_core::LayerScope
+pub fn achart_core::LayerScope::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::LayerScope
+pub fn achart_core::LayerScope::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::LayerScope
+pub fn achart_core::LayerScope::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::LayerScope
+pub fn achart_core::LayerScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::LayerScope
+pub fn achart_core::LayerScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::LayerScope
+pub fn achart_core::LayerScope::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::LayerScope
+impl core::marker::StructuralPartialEq for achart_core::LayerScope
+impl core::marker::Forget for achart_core::LayerScope
+impl core::marker::Freeze for achart_core::LayerScope
+impl core::marker::Move for achart_core::LayerScope
+impl core::marker::Send for achart_core::LayerScope
+impl core::marker::Sync for achart_core::LayerScope
+impl core::marker::Unpin for achart_core::LayerScope
+impl core::marker::UnsafeUnpin for achart_core::LayerScope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LayerScope
+impl core::panic::unwind_safe::UnwindSafe for achart_core::LayerScope
 pub enum achart_core::LicenceRule
 pub achart_core::LicenceRule::Allowed
 pub achart_core::LicenceRule::Forbidden
@@ -412,6 +472,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::LicenceRule
 pub enum achart_core::LoadError
 pub achart_core::LoadError::ChartIdTooHigh
 pub achart_core::LoadError::ChartIdTooHigh::chart: achart_core::ChartId
+pub achart_core::LoadError::EmptyLayerKey
 pub achart_core::LoadError::IdTooHigh
 pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
 pub achart_core::LoadError::IdsOutOfOrder
@@ -419,6 +480,8 @@ pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner
 pub achart_core::LoadError::NoSuchOwner::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner::owner: achart_core::Owner
+pub achart_core::LoadError::NoSuchScope
+pub achart_core::LoadError::NoSuchScope::scope: achart_core::LayerScope
 pub achart_core::LoadError::NoSuchWindow
 pub achart_core::LoadError::NoSuchWindow::chart: achart_core::ChartId
 pub achart_core::LoadError::NoSuchWindow::window: achart_core::WindowId
@@ -659,6 +722,8 @@ pub achart_core::SavedEdit::RemoveChart
 pub achart_core::SavedEdit::RemoveChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::RemoveDrawing
 pub achart_core::SavedEdit::RemoveDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::RemoveLayer
+pub achart_core::SavedEdit::RemoveLayer::key: alloc::vec::Vec<u8>
 pub achart_core::SavedEdit::RemoveWindow
 pub achart_core::SavedEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::SavedEdit::Replace
@@ -674,6 +739,9 @@ pub achart_core::SavedEdit::SetChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::SetDrawing
 pub achart_core::SavedEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::SavedEdit::SetDrawing::state: alloc::vec::Vec<u8>
+pub achart_core::SavedEdit::SetLayer
+pub achart_core::SavedEdit::SetLayer::key: alloc::vec::Vec<u8>
+pub achart_core::SavedEdit::SetLayer::layer: achart_core::SettingsLayer
 pub achart_core::SavedEdit::SetOwner
 pub achart_core::SavedEdit::SetOwner::node: achart_core::NodeId
 pub achart_core::SavedEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
@@ -1087,6 +1155,12 @@ pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) ->
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
 impl achart_core::Graph
+pub fn achart_core::Graph::layer(&self, &[u8]) -> core::option::Option<&achart_core::SettingsLayer>
+pub fn achart_core::Graph::layers(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&[u8], &achart_core::SettingsLayer)>
+pub fn achart_core::Graph::layers_scoped(&self, achart_core::LayerScope) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub fn achart_core::Graph::remove_layer(&mut self, &[u8]) -> core::option::Option<achart_core::SettingsLayer>
+pub fn achart_core::Graph::set_layer(&mut self, alloc::vec::Vec<u8>, achart_core::SettingsLayer) -> core::result::Result<(), achart_core::LayerError>
+impl achart_core::Graph
 pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
 pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
 impl achart_core::Graph
@@ -1410,6 +1484,7 @@ pub achart_core::SavedGraph::charts: alloc::collections::btree::map::BTreeMap<ac
 pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
 pub achart_core::SavedGraph::drawings: alloc::vec::Vec<achart_core::Drawing>
 pub achart_core::SavedGraph::history: achart_core::SavedHistory
+pub achart_core::SavedGraph::layers: alloc::collections::btree::map::BTreeMap<alloc::vec::Vec<u8>, achart_core::SettingsLayer>
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedGraph::owners: alloc::collections::btree::map::BTreeMap<achart_core::NodeId, achart_core::Owner>
 pub achart_core::SavedGraph::seed: u64
@@ -1502,6 +1577,29 @@ impl core::marker::Unpin for achart_core::Schema
 impl core::marker::UnsafeUnpin for achart_core::Schema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Schema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Schema
+pub struct achart_core::SettingsLayer
+pub achart_core::SettingsLayer::scope: achart_core::LayerScope
+pub achart_core::SettingsLayer::values: alloc::vec::Vec<u8>
+pub achart_core::SettingsLayer::version: u32
+impl core::clone::Clone for achart_core::SettingsLayer
+pub fn achart_core::SettingsLayer::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SettingsLayer
+impl core::cmp::PartialEq for achart_core::SettingsLayer
+pub fn achart_core::SettingsLayer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::SettingsLayer
+pub fn achart_core::SettingsLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::SettingsLayer
+pub fn achart_core::SettingsLayer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SettingsLayer
+impl core::marker::Forget for achart_core::SettingsLayer
+impl core::marker::Freeze for achart_core::SettingsLayer
+impl core::marker::Move for achart_core::SettingsLayer
+impl core::marker::Send for achart_core::SettingsLayer
+impl core::marker::Sync for achart_core::SettingsLayer
+impl core::marker::Unpin for achart_core::SettingsLayer
+impl core::marker::UnsafeUnpin for achart_core::SettingsLayer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SettingsLayer
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SettingsLayer
 pub struct achart_core::StrValues
 impl achart_core::StrValues
 pub fn achart_core::StrValues::codes(&self) -> &[u32]
@@ -1557,6 +1655,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Timestamp
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Timestamp
 pub struct achart_core::Unbuilt
 pub achart_core::Unbuilt::error: achart_core::NodeError
+pub achart_core::Unbuilt::layers: alloc::collections::btree::map::BTreeMap<alloc::vec::Vec<u8>, achart_core::SettingsLayer>
 pub achart_core::Unbuilt::node: achart_core::SavedNode
 pub achart_core::Unbuilt::owner: core::option::Option<achart_core::Owner>
 impl core::clone::Clone for achart_core::Unbuilt

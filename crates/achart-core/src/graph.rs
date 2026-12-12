@@ -30,6 +30,7 @@ use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::hash::StableHasher;
 use crate::journal::{HostEdit, Journal, JournalEntry, JournalStep};
+use crate::layer::{LayerScope, SettingsLayer};
 use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
@@ -39,6 +40,7 @@ mod derive;
 mod drawings;
 mod error;
 mod history;
+mod layers;
 mod run;
 mod saved;
 mod wiring;
@@ -393,6 +395,8 @@ pub struct Graph {
     next_chart: u64,
     /// The owner of each node that has one, a chart in `charts` or a window in `windows`.
     owners: BTreeMap<NodeId, Owner>,
+    /// The settings layers, by the key the host gave each (ADR 0062).
+    layers: BTreeMap<Vec<u8>, SettingsLayer>,
 }
 
 impl Graph {
@@ -513,13 +517,17 @@ impl Graph {
     /// further downstream that relied on a schema it passed on are dropped
     /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     ///
-    /// A node with an [owner](Self::owner) loses it first, in a group with the remove, so one
-    /// undo puts the node back with its owner.
+    /// The [settings layers](Self::set_layer) scoped to the node go first, in order of key,
+    /// then its [owner](Self::owner), in a group with the remove, so one undo puts the node
+    /// back with its owner and its layers.
     pub fn remove(&mut self, node: NodeId) -> bool {
-        if !self.owners.contains_key(&node) {
+        let scope = LayerScope::Node(node);
+        let owned = self.owners.contains_key(&node);
+        if !owned && !self.has_layers_scoped(scope) {
             return self.remove_unowned(node);
         }
         self.begin_group();
+        self.remove_layers_scoped(scope);
         self.put_owner(node, None);
         let removed = self.remove_unowned(node);
         self.end_group();
@@ -527,10 +535,10 @@ impl Graph {
     }
 
     /// Takes `node` out of the graph as [`remove`](Self::remove) does, for it and for an undo
-    /// or a replay of a remove. Returns `false`, changing nothing, if there is no such node or
-    /// it has an owner.
+    /// or a replay of a remove. Returns `false`, changing nothing, if there is no such node, or
+    /// it has an owner or a layer scoped to it.
     fn remove_unowned(&mut self, node: NodeId) -> bool {
-        if self.owners.contains_key(&node) {
+        if self.owners.contains_key(&node) || self.has_layers_scoped(LayerScope::Node(node)) {
             return false;
         }
         let Some((description, signature)) = self.recipe(node) else {
@@ -1075,6 +1083,51 @@ impl Graph {
             .map_err(ReplayError::Run)
     }
 
+    /// Makes `edit` again for [`apply`](Self::apply), if it is one that builds no node and
+    /// walks no history. Returns whether it found what the edit changes, or `None`, changing
+    /// nothing, for an edit it doesn't handle, which `apply` never sends it.
+    fn apply_without_build(&mut self, edit: &HostEdit) -> Option<bool> {
+        let made = match edit {
+            HostEdit::AddDrawing { id, drawing } => self.put_drawing(*id, drawing.clone()),
+            HostEdit::SetDrawing { id, state } => self.set_drawing_state(*id, state.clone()),
+            HostEdit::RemoveDrawing { id } => self.remove_drawing(*id).is_some(),
+            HostEdit::AddWindow { id } => self.add_window(*id),
+            HostEdit::RemoveWindow { id } => self.remove_empty_window(*id),
+            HostEdit::AddChart { id, chart } => self.put_chart(*id, chart.clone()),
+            HostEdit::SetChart { id, chart } => self.set_chart(*id, chart.clone()).is_ok(),
+            HostEdit::RemoveChart { id } => self.remove_unowning_chart(*id).is_some(),
+            HostEdit::SetOwner { node, owner } => self.put_owner(*node, *owner),
+            HostEdit::SetLayer { key, layer } => self.put_layer(key.clone(), layer.clone()),
+            HostEdit::RemoveLayer { key } => self.remove_layer(key).is_some(),
+            HostEdit::LoadOlder { node, from } => self.load_older(*node, *from),
+            HostEdit::Reserve { node } => self.reserve_at(*node),
+            HostEdit::BeginGroup => {
+                self.begin_group();
+                true
+            }
+            HostEdit::EndGroup => {
+                self.end_group();
+                true
+            }
+            HostEdit::SetHistory { history } => {
+                self.set_history(history.clone());
+                true
+            }
+            HostEdit::Add { .. }
+            | HostEdit::Replace { .. }
+            | HostEdit::Remove { .. }
+            | HostEdit::Restore { .. }
+            | HostEdit::Restart { .. }
+            | HostEdit::Connect { .. }
+            | HostEdit::ConnectFeedback { .. }
+            | HostEdit::Disconnect { .. }
+            | HostEdit::Wake { .. }
+            | HostEdit::Undo { .. }
+            | HostEdit::Redo { .. } => return None,
+        };
+        Some(made)
+    }
+
     /// Makes `edit` again, for [`replay`](Self::replay) and [`undo`](Self::undo). `build`
     /// builds each node the edit adds or puts in place. An undo makes no edit that marks the
     /// history.
@@ -1120,31 +1173,30 @@ impl Graph {
             HostEdit::Disconnect { input } => found(self.disconnect(*input).is_some()),
             HostEdit::Restart { node } => self.apply_restart(edit, *node, build),
             HostEdit::Wake { node } => found(self.wake(*node)),
-            HostEdit::AddDrawing { id, drawing } => found(self.put_drawing(*id, drawing.clone())),
-            HostEdit::SetDrawing { id, state } => found(self.set_drawing_state(*id, state.clone())),
-            HostEdit::RemoveDrawing { id } => found(self.remove_drawing(*id).is_some()),
-            HostEdit::AddWindow { id } => found(self.add_window(*id)),
-            HostEdit::RemoveWindow { id } => found(self.remove_empty_window(*id)),
-            HostEdit::AddChart { id, chart } => found(self.put_chart(*id, chart.clone())),
-            HostEdit::SetChart { id, chart } => found(self.set_chart(*id, chart.clone()).is_ok()),
-            HostEdit::RemoveChart { id } => found(self.remove_unowning_chart(*id).is_some()),
-            HostEdit::SetOwner { node, owner } => found(self.put_owner(*node, *owner)),
-            HostEdit::LoadOlder { node, from } => found(self.load_older(*node, *from)),
-            HostEdit::Reserve { node } => found(self.reserve_at(*node)),
-            HostEdit::BeginGroup => {
-                self.begin_group();
-                Ok(())
-            }
-            HostEdit::EndGroup => {
-                self.end_group();
-                Ok(())
+            HostEdit::AddDrawing { .. }
+            | HostEdit::SetDrawing { .. }
+            | HostEdit::RemoveDrawing { .. }
+            | HostEdit::AddWindow { .. }
+            | HostEdit::RemoveWindow { .. }
+            | HostEdit::AddChart { .. }
+            | HostEdit::SetChart { .. }
+            | HostEdit::RemoveChart { .. }
+            | HostEdit::SetOwner { .. }
+            | HostEdit::SetLayer { .. }
+            | HostEdit::RemoveLayer { .. }
+            | HostEdit::LoadOlder { .. }
+            | HostEdit::Reserve { .. }
+            | HostEdit::BeginGroup
+            | HostEdit::EndGroup
+            | HostEdit::SetHistory { .. } => {
+                let made = self.apply_without_build(edit);
+                // `apply_without_build` handles every edit this arm sends it, so `None` is a bug
+                // in this match. Release builds report it as a divergence rather than a crash.
+                debug_assert!(made.is_some(), "apply_without_build doesn't handle {edit}");
+                made.map_or_else(|| Err(diverged()), found)
             }
             HostEdit::Undo { edits } => self.replay_step(edits, build, Direction::Undo),
             HostEdit::Redo { edits } => self.replay_step(edits, build, Direction::Redo),
-            HostEdit::SetHistory { history } => {
-                self.set_history(history.clone());
-                Ok(())
-            }
         }
     }
 
@@ -1873,5 +1925,7 @@ mod revision_tests;
 
 #[cfg(test)]
 mod chart_tests;
+#[cfg(test)]
+mod layer_tests;
 #[cfg(test)]
 mod owner_tests;

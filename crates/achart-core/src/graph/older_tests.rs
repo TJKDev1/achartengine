@@ -262,6 +262,7 @@ fn a_loaded_graph_with_an_empty_id_replays_its_requests() {
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
         owners: alloc::collections::BTreeMap::new(),
+        layers: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let mut graph = Graph::load(&saved, &mut factory(Asked::default()))

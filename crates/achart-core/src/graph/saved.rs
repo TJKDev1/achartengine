@@ -21,6 +21,7 @@ use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, Wind
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
+use crate::layer::{LayerScope, SettingsLayer};
 
 /// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +45,9 @@ pub struct SavedGraph {
     pub charts: BTreeMap<ChartId, ChartState>,
     /// Each node's owner, for the nodes that have one: a chart or a window of the saved graph.
     pub owners: BTreeMap<NodeId, Owner>,
+    /// The settings layers, by key, each scoped to the workspace or to a saved chart, window or
+    /// node.
+    pub layers: BTreeMap<Vec<u8>, SettingsLayer>,
     /// The undo history.
     pub history: SavedHistory,
 }
@@ -150,6 +154,18 @@ pub enum SavedEdit {
         /// Its owner, or `None` for none.
         owner: Option<Owner>,
     },
+    /// Set the settings layer under `key`, or put it back.
+    SetLayer {
+        /// The layer's key.
+        key: Vec<u8>,
+        /// The layer.
+        layer: SettingsLayer,
+    },
+    /// Remove the settings layer under `key`.
+    RemoveLayer {
+        /// The layer's key.
+        key: Vec<u8>,
+    },
 }
 
 /// A node of a [`SavedGraph`].
@@ -189,6 +205,9 @@ pub struct Unbuilt {
     pub node: SavedNode,
     /// Its saved owner, which [`SavedGraph::keep_unbuilt`] keeps.
     pub owner: Option<Owner>,
+    /// The saved settings layers scoped to it, by key, which [`SavedGraph::keep_unbuilt`]
+    /// keeps.
+    pub layers: BTreeMap<Vec<u8>, SettingsLayer>,
     /// What the factory reported.
     pub error: NodeError,
 }
@@ -245,6 +264,13 @@ pub enum LoadError {
         /// The owner it names.
         owner: Owner,
     },
+    /// A settings layer is saved under an empty key.
+    EmptyLayerKey,
+    /// A settings layer is scoped to a chart, a window or a node the saved graph doesn't have.
+    NoSuchScope {
+        /// The scope it names.
+        scope: LayerScope,
+    },
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
@@ -286,6 +312,13 @@ impl fmt::Display for LoadError {
             }
             Self::NoSuchOwner { node, owner } => {
                 write!(f, "{node} is owned by {owner}, which wasn't saved")
+            }
+            Self::EmptyLayerKey => write!(f, "a settings layer is saved under an empty key"),
+            Self::NoSuchScope { scope } => {
+                write!(
+                    f,
+                    "a settings layer is scoped to {scope}, which wasn't saved"
+                )
             }
         }
     }
@@ -331,6 +364,7 @@ impl Graph {
             windows: self.windows.clone(),
             charts: self.charts.clone(),
             owners: self.owners.clone(),
+            layers: self.layers.clone(),
             history: history.with_drawings_numbered(&numbers),
         }
     }
@@ -370,8 +404,8 @@ impl Graph {
     /// The drawings are added in their saved order and numbered from 0. The graph keeps a
     /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
     /// saved again with the graph. The windows are added next, then the charts with their saved
-    /// ids, then the owners. A node the factory couldn't build keeps its owner in
-    /// [`Unbuilt::owner`].
+    /// ids, then the owners and the settings layers. A node the factory couldn't build keeps
+    /// its owner and its layers in [`Unbuilt`].
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -385,12 +419,15 @@ impl Graph {
     /// [`LoadError::WindowIdTooHigh`] and [`LoadError::ChartIdTooHigh`] if a window's or a
     /// chart's id isn't below [`MAX_WINDOW_ID`] or [`MAX_CHART_ID`],
     /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved,
-    /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't, and
-    /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved.
+    /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't,
+    /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved,
+    /// [`LoadError::EmptyLayerKey`] if a settings layer's key is empty, and
+    /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved.
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         check_windows(saved)?;
         check_owners(saved)?;
+        check_layers(saved)?;
         let mut graph = Self::with_seed(saved.seed);
         let unbuilt: Vec<Unbuilt> = saved
             .nodes
@@ -398,6 +435,7 @@ impl Graph {
             .filter_map(|node| graph.load_node(node, factory))
             .map(|unbuilt| Unbuilt {
                 owner: saved.owners.get(&unbuilt.node.id).copied(),
+                layers: saved.layers_of(unbuilt.node.id),
                 ..unbuilt
             })
             .collect();
@@ -414,6 +452,10 @@ impl Graph {
         for (&node, &owner) in &saved.owners {
             // An unbuilt node keeps its owner in `unbuilt` instead.
             graph.put_owner(node, Some(owner));
+        }
+        for (key, layer) in &saved.layers {
+            // And its layers.
+            graph.put_layer(key.clone(), layer.clone());
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
         let history_dropped = graph.load_history(&saved.history, loaded_whole);
@@ -441,6 +483,7 @@ impl Graph {
                 Some(Unbuilt {
                     node: saved.clone(),
                     owner: None,
+                    layers: BTreeMap::new(),
                     error,
                 })
             }
@@ -501,11 +544,12 @@ impl Graph {
         false
     }
 
-    /// Whether each edit in `history` finds the nodes, drawings, charts and windows it names. It
-    /// walks the steps to undo from the latest, and separately the steps to redo from the next
-    /// to redo, keeping track of what the edits before have removed or put back. A restore and
-    /// an add of a drawing, a chart or a window need what they put back absent, and every other
-    /// edit needs what it names there, as does a chart for the window it is in. Node ids at or
+    /// Whether each edit in `history` finds the nodes, drawings, charts, windows and settings
+    /// layers it names. It walks the steps to undo from the latest, and separately the steps to
+    /// redo from the next to redo, keeping track of what the edits before have removed or put
+    /// back. A restore and an add of a drawing, a chart or a window need what they put back
+    /// absent, and every other edit needs what it names there, as does a chart for the window
+    /// it is in and a layer for its scope. A layer's key mustn't be empty. Node ids at or
     /// above the next free id count as absent, since the load reserves them. Node ids above
     /// [`MAX_LOADED_ID`] don't fit, nor do chart and window ids at or above [`MAX_CHART_ID`]
     /// and [`MAX_WINDOW_ID`].
@@ -523,8 +567,8 @@ impl Graph {
     /// Whether `steps`, made latest first from the present graph, find what they name as
     /// [`history_fits`](Self::history_fits) says.
     fn steps_fit(&self, steps: &[Vec<SavedEdit>]) -> bool {
-        // Whether each node, drawing, chart or window the edits so far have removed or put back
-        // is there now.
+        // Whether each node, drawing, chart, window or layer the edits so far have removed or
+        // put back is there now.
         let mut presence: BTreeMap<Named, bool> = BTreeMap::new();
         for edit in steps.iter().rev().flatten() {
             let there = |named: Named| {
@@ -550,6 +594,7 @@ impl Graph {
             Named::Drawing(id) => self.drawings.contains_key(&id),
             Named::Chart(id) => self.charts.contains_key(&id),
             Named::Window(id) => self.windows.contains(&id),
+            Named::Layer(key) => self.layers.contains_key(&key),
         }
     }
 
@@ -578,8 +623,10 @@ impl SavedGraph {
     /// connections in `unconnected` to or from one of them. Call it on a loaded graph's
     /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
     ///
-    /// An unbuilt node whose owner chart or window is no longer saved stays out, as a removed
-    /// chart or window takes the nodes it owns with it.
+    /// Each unbuilt node comes back with its owner and its settings layers, unless its owner
+    /// chart or window is no longer saved: then it stays out with its layers, as a removed
+    /// chart or window takes the nodes it owns with it. A layer of the graph under the same key
+    /// as one of an unbuilt node's, set since the load, wins.
     ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
     /// feeds its input by now. One the graph refused between two built nodes stays out: the
@@ -590,6 +637,7 @@ impl SavedGraph {
         for Unbuilt {
             node: saved_node,
             owner,
+            layers,
             ..
         } in unbuilt
         {
@@ -600,6 +648,12 @@ impl SavedGraph {
                     continue;
                 }
                 self.owners.insert(saved_node.id, *owner);
+            }
+            for (key, layer) in layers {
+                // A layer set since the load under the same key is the newer one.
+                self.layers
+                    .entry(key.clone())
+                    .or_insert_with(|| layer.clone());
             }
             let at = self.nodes.partition_point(|saved| saved.id < saved_node.id);
             if self
@@ -626,6 +680,15 @@ impl SavedGraph {
         self.connections.sort_by_key(|connection| connection.to);
     }
 
+    /// The settings layers scoped to `node`, by key.
+    fn layers_of(&self, node: NodeId) -> BTreeMap<Vec<u8>, SettingsLayer> {
+        self.layers
+            .iter()
+            .filter(|(_, layer)| layer.scope == LayerScope::Node(node))
+            .map(|(key, layer)| (key.clone(), layer.clone()))
+            .collect()
+    }
+
     /// Whether the chart or window `owner` is saved.
     fn has_owner(&self, owner: Owner) -> bool {
         match owner {
@@ -641,13 +704,15 @@ impl SavedGraph {
     }
 }
 
-/// A node, a drawing, a chart or a window that an edit of a saved history names.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+/// A node, a drawing, a chart, a window or a settings layer that an edit of a saved history
+/// names.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
     Node(NodeId),
     Drawing(DrawingId),
     Chart(ChartId),
     Window(WindowId),
+    Layer(Vec<u8>),
 }
 
 impl Named {
@@ -656,6 +721,17 @@ impl Named {
         match owner {
             Owner::Chart(chart) => Self::Chart(chart),
             Owner::Window(window) => Self::Window(window),
+        }
+    }
+
+    /// The chart, window or node `scope` is, or `None` for the workspace, which is always
+    /// there.
+    fn scope(scope: LayerScope) -> Option<Self> {
+        match scope {
+            LayerScope::Workspace => None,
+            LayerScope::Chart(chart) => Some(Self::Chart(chart)),
+            LayerScope::Window(window) => Some(Self::Window(window)),
+            LayerScope::Node(node) => Some(Self::Node(node)),
         }
     }
 }
@@ -702,8 +778,9 @@ impl SavedHistory {
 
 impl SavedEdit {
     /// Whether what the edit names is where it needs it, given `there`, which says whether a
-    /// node, a drawing, a chart or a window is in the graph: absent for a restore or an add,
-    /// there for every other edit. A chart's window must be there too.
+    /// node, a drawing, a chart, a window or a settings layer is in the graph: absent for a
+    /// restore or an add, there for every other edit. A chart's window must be there too, and a
+    /// layer's scope, and a layer's key mustn't be empty.
     fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
         let node_there = |id: NodeId| there(Named::Node(id));
         match self {
@@ -733,6 +810,10 @@ impl SavedEdit {
             Self::SetOwner { node, owner } => {
                 node_there(*node) && owner.is_none_or(|owner| there(Named::owner(owner)))
             }
+            Self::SetLayer { key, layer } => {
+                !key.is_empty() && Named::scope(layer.scope).is_none_or(&there)
+            }
+            Self::RemoveLayer { key } => there(Named::Layer(key.clone())),
         }
     }
 
@@ -747,6 +828,8 @@ impl SavedEdit {
             Self::RemoveWindow { id } => Some((Named::Window(*id), false)),
             Self::AddChart { id, .. } => Some((Named::Chart(*id), true)),
             Self::RemoveChart { id } => Some((Named::Chart(*id), false)),
+            Self::SetLayer { key, .. } => Some((Named::Layer(key.clone()), true)),
+            Self::RemoveLayer { key } => Some((Named::Layer(key.clone()), false)),
             Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
@@ -774,7 +857,9 @@ impl SavedEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::SetOwner { .. } => None,
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => None,
         }
     }
 
@@ -795,7 +880,9 @@ impl SavedEdit {
             | Self::RemoveDrawing { .. }
             | Self::AddWindow { .. }
             | Self::RemoveWindow { .. }
-            | Self::SetOwner { .. } => None,
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => None,
         }
     }
 
@@ -815,7 +902,9 @@ impl SavedEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::SetOwner { .. } => None,
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => None,
         }
     }
 
@@ -836,7 +925,9 @@ impl SavedEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::SetOwner { .. } => None,
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => None,
         }
     }
 
@@ -850,6 +941,10 @@ impl SavedEdit {
                 .collect(),
             Self::Connect(connection) => vec![connection.from.node, connection.to.node],
             Self::Disconnect { input } => vec![input.node],
+            Self::SetLayer { layer, .. } => match layer.scope {
+                LayerScope::Node(node) => vec![node],
+                LayerScope::Workspace | LayerScope::Chart(_) | LayerScope::Window(_) => Vec::new(),
+            },
             Self::AddDrawing { .. }
             | Self::SetDrawing { .. }
             | Self::RemoveDrawing { .. }
@@ -857,7 +952,8 @@ impl SavedEdit {
             | Self::RemoveWindow { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => Vec::new(),
+            | Self::RemoveChart { .. }
+            | Self::RemoveLayer { .. } => Vec::new(),
         }
     }
 }
@@ -933,6 +1029,29 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let around_cycles = made.iter().enumerate().filter(|(_, made)| !**made);
     ordered.extend(around_cycles.map(|(at, _)| at));
     ordered
+}
+
+/// Checks that each settings layer of `saved` has a key and is scoped to the workspace or to a
+/// saved chart, window or node.
+fn check_layers(saved: &SavedGraph) -> Result<(), LoadError> {
+    if saved.layers.contains_key([].as_slice()) {
+        return Err(LoadError::EmptyLayerKey);
+    }
+    for layer in saved.layers.values() {
+        let there = match layer.scope {
+            LayerScope::Workspace => true,
+            LayerScope::Chart(chart) => saved.charts.contains_key(&chart),
+            LayerScope::Window(window) => saved.windows.contains(&window),
+            LayerScope::Node(node) => saved
+                .nodes
+                .binary_search_by_key(&node, |saved| saved.id)
+                .is_ok(),
+        };
+        if !there {
+            return Err(LoadError::NoSuchScope { scope: layer.scope });
+        }
+    }
+    Ok(())
 }
 
 /// Checks that each owner of `saved` is of a saved node and is a saved chart or window.

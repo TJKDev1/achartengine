@@ -673,6 +673,7 @@ fn saved(kinds: &[&str], wires: &[(usize, usize)]) -> SavedGraph {
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
         owners: alloc::collections::BTreeMap::new(),
+        layers: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     }
 }

@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 use achart_abi::Settings;
 use achart_core::{
     Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing,
-    DrawingId, Graph, Input, Node, NodeDescription, NodeError, NodeId, Owner, SavedEdit,
-    SavedGraph, SavedHistory, SavedNode, Schema, Timestamp, WindowId,
+    DrawingId, Graph, Input, LayerScope, Node, NodeDescription, NodeError, NodeId, Owner,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, Schema, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
@@ -420,6 +420,7 @@ fn version_3_still_opens() {
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
+            layers: BTreeMap::new(),
             history: fixture_history(),
         },
         windows: Vec::new(),
@@ -667,6 +668,7 @@ fn version_1_still_opens() {
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
+            layers: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: vec![SavedWindow {
@@ -1008,6 +1010,7 @@ fn writes_the_current_format() {
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
+            layers: BTreeMap::new(),
             history: written_history(),
         },
         windows: vec![SavedWindow {
@@ -1048,6 +1051,7 @@ fn settings_keep_their_types_and_bits() {
             windows: BTreeSet::new(),
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
+            layers: BTreeMap::new(),
             history: SavedHistory::default(),
         },
         windows: Vec::new(),
@@ -1088,6 +1092,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 windows: BTreeSet::new(),
                 charts: BTreeMap::new(),
                 owners: BTreeMap::new(),
+                layers: BTreeMap::new(),
                 history: SavedHistory::default(),
             },
             windows: Vec::new(),
@@ -2225,6 +2230,15 @@ fn chart_with_fixed_y() -> Chart {
     }
 }
 
+/// A settings layer for the whole workspace.
+fn workspace_layer() -> SettingsLayer {
+    SettingsLayer {
+        scope: LayerScope::Workspace,
+        version: 1,
+        values: vec![0x80],
+    }
+}
+
 /// BTC hourly in window 4.
 fn btc() -> ChartState {
     ChartState {
@@ -2252,6 +2266,13 @@ fn the_format_holds_no_graph_windows_or_charts() {
             node: NodeId::from_index(0),
             owner: None,
         },
+        SavedEdit::SetLayer {
+            key: b"sma".to_vec(),
+            layer: workspace_layer(),
+        },
+        SavedEdit::RemoveLayer {
+            key: b"sma".to_vec(),
+        },
     ];
     let (_, plain) = saved_chart();
     assert!(fits_format(&plain.graph), "a graph of nodes and drawings");
@@ -2266,6 +2287,9 @@ fn the_format_holds_no_graph_windows_or_charts() {
         .owners
         .insert(NodeId::from_index(0), Owner::Window(WindowId(4)));
     assert!(!fits_format(&owned), "an owner");
+    let mut layered = plain.graph.clone();
+    layered.layers.insert(b"sma".to_vec(), workspace_layer());
+    assert!(!fits_format(&layered), "a settings layer");
     for edit in chart_edits {
         let mut undone = plain.graph.clone();
         undone.history.undo.push(vec![edit.clone()]);

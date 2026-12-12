@@ -18,6 +18,7 @@ use crate::chart::{
 };
 use crate::description::{NodeDescription, NodeFactory};
 use crate::journal::HostEdit;
+use crate::layer::LayerScope;
 
 impl Graph {
     /// Adds window `id`, which the host picks. Returns `false`, changing nothing, if the graph
@@ -33,13 +34,15 @@ impl Graph {
         true
     }
 
-    /// Removes window `id`, every chart in it and every node it or its charts own, as one undo
-    /// step. Returns `false` if there is no such window.
+    /// Removes window `id`, every chart in it, every node it or its charts own and every
+    /// settings layer scoped to any of them, as one undo step. Returns `false` if there is no
+    /// such window.
     ///
-    /// A window with charts or nodes is removed in a group: the journal records the remove of
-    /// each chart in order of id, each with the removes of its nodes before it, then the
-    /// removes of the window's nodes in order of id, then the remove of the window. An undo
-    /// puts the window back before its charts, and each chart before its nodes.
+    /// A window with charts, nodes or layers is removed in a group: the journal records the
+    /// remove of each chart in order of id, each with the removes of its nodes and layers
+    /// before it, then the removes of the window's nodes in order of id, then of its layers in
+    /// order of key, then the remove of the window. An undo puts each window, chart and node
+    /// back before its layers, the window before its charts, and each chart before its nodes.
     pub fn remove_window(&mut self, id: WindowId) -> bool {
         if !self.windows.contains(&id) {
             return false;
@@ -51,7 +54,8 @@ impl Graph {
             .map(|(&chart, _)| chart)
             .collect();
         let nodes = self.owned_by(Owner::Window(id));
-        if charts.is_empty() && nodes.is_empty() {
+        let scope = LayerScope::Window(id);
+        if charts.is_empty() && nodes.is_empty() && !self.has_layers_scoped(scope) {
             return self.remove_empty_window(id);
         }
         self.begin_group();
@@ -61,6 +65,7 @@ impl Graph {
         for node in nodes {
             self.remove(node);
         }
+        self.remove_layers_scoped(scope);
         self.remove_empty_window(id);
         self.end_group();
         true
@@ -149,21 +154,25 @@ impl Graph {
         self.set_chart(id, changed)
     }
 
-    /// Removes chart `id` and every node it owns, as one undo step, and returns what the graph
-    /// kept of the chart, or `None` if there is no such chart.
+    /// Removes chart `id`, every node it owns and every settings layer scoped to either, as one
+    /// undo step, and returns what the graph kept of the chart, or `None` if there is no such
+    /// chart.
     ///
-    /// A chart that owns nodes is removed in a group: the journal records the remove of each
-    /// node in order of id, then the remove of the chart, so an undo puts the chart back before
-    /// its nodes.
+    /// A chart that owns nodes or has layers is removed in a group: the journal records the
+    /// remove of each node in order of id, then of each of the chart's layers in order of key,
+    /// then the remove of the chart, so an undo puts the chart back before its nodes and
+    /// layers.
     pub fn remove_chart(&mut self, id: ChartId) -> Option<ChartState> {
         let nodes = self.owned_by(Owner::Chart(id));
-        if nodes.is_empty() || !self.charts.contains_key(&id) {
+        let scope = LayerScope::Chart(id);
+        if nodes.is_empty() && !self.has_layers_scoped(scope) || !self.charts.contains_key(&id) {
             return self.remove_unowning_chart(id);
         }
         self.begin_group();
         for node in nodes {
             self.remove(node);
         }
+        self.remove_layers_scoped(scope);
         let chart = self.remove_unowning_chart(id);
         self.end_group();
         chart
@@ -282,9 +291,11 @@ impl Graph {
 
     /// Removes chart `id` and records the edit, for [`remove_chart`](Self::remove_chart) and
     /// for an undo or a replay of a remove. Returns `None`, changing nothing, if there is no
-    /// such chart or it owns a node.
+    /// such chart, or it owns a node or has a layer.
     pub(super) fn remove_unowning_chart(&mut self, id: ChartId) -> Option<ChartState> {
-        if self.owners.values().any(|&owner| owner == Owner::Chart(id)) {
+        if self.owners.values().any(|&owner| owner == Owner::Chart(id))
+            || self.has_layers_scoped(LayerScope::Chart(id))
+        {
             return None;
         }
         let chart = self.charts.remove(&id)?;
@@ -331,14 +342,15 @@ impl Graph {
 
     /// Removes window `id` and records the edit, for
     /// [`remove_window`](Self::remove_window) and for an undo or a replay of a remove. Returns
-    /// `false`, changing nothing, if there is no such window, or a chart is still in it or a
-    /// node it owns still there.
+    /// `false`, changing nothing, if there is no such window, or a chart, a node it owns or a
+    /// layer scoped to it is still there.
     pub(super) fn remove_empty_window(&mut self, id: WindowId) -> bool {
         if self.charts.values().any(|chart| chart.window == id)
             || self
                 .owners
                 .values()
                 .any(|&owner| owner == Owner::Window(id))
+            || self.has_layers_scoped(LayerScope::Window(id))
             || !self.windows.remove(&id)
         {
             return false;

@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -142,12 +142,15 @@ their names. The same stack always gives the same bytes, and those bytes always 
 `check_settings`. The factory builds the node from them, and the plugin's Init gets them, as
 now, so neither knows layers exist.
 
-The graph keeps the layers too, as **settings layers**: each a key the host chooses and bytes the
+The graph keeps the layers too, as **settings layers**: each under a key the host chooses, with
+a scope, the settings version the values were written for (below), and the values as bytes the
 graph doesn't read, as it keeps a drawing's state. The key names the plugin, the scope and any
-symbol or timeframe; the graph compares keys as bytes and reads nothing else. Setting and
-removing a layer are host edits with inverses, which the journal records and the undo history
-takes back, and `Graph::save` saves them. The bytes are a MessagePack array of the settings
-version they were written for (below) and the values.
+symbol or timeframe, and the graph compares keys as bytes. The scope is a typed field the graph
+does read, the workspace or a chart, a window or a node by its graph id, so removing one takes
+its layers; the settings version is a typed `u32`. Setting and removing a layer are host edits
+with inverses, which the journal records and the undo history takes back, and `Graph::save`
+saves them. (Amended by #296 and #381: this first had the graph read nothing but the key, and
+the settings version inside the bytes.)
 
 When a layer changes, the host resolves the stack again for every node the layer reaches, and
 replaces each node whose bytes changed (ADR 0008), in one undo group with the layer edit. It builds

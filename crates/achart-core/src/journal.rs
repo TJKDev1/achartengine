@@ -10,6 +10,7 @@ use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
 use crate::graph::{InputPort, NodeError, NodeId, OutputPort, SavedHistory};
+use crate::layer::{Hex, SettingsLayer};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
 /// host's edits, the time and the results of its [journaled](crate::Node::journaled) nodes.
@@ -59,8 +60,9 @@ pub enum HostEdit {
         /// The new node's description.
         description: NodeDescription,
     },
-    /// [`Graph::remove`](crate::Graph::remove) took `node` out of the graph. A node with an
-    /// owner loses it first, by a `SetOwner` edit in the same group.
+    /// [`Graph::remove`](crate::Graph::remove) took `node` out of the graph. The layers scoped
+    /// to it go first, by `RemoveLayer` edits, and then its owner, by a `SetOwner` edit, in the
+    /// same group.
     Remove {
         /// The node removed.
         node: NodeId,
@@ -134,7 +136,8 @@ pub enum HostEdit {
         id: WindowId,
     },
     /// [`Graph::remove_window`](crate::Graph::remove_window) removed a window with no charts
-    /// and no nodes it owns left. The removes of its charts and nodes come before it.
+    /// and no nodes or layers it owns left. The removes of its charts, nodes and layers come
+    /// before it.
     RemoveWindow {
         /// The window.
         id: WindowId,
@@ -157,7 +160,7 @@ pub enum HostEdit {
         chart: ChartState,
     },
     /// [`Graph::remove_chart`](crate::Graph::remove_chart) removed chart `id`. The removes of
-    /// the nodes it owned come before it.
+    /// the nodes it owned and of its layers come before it.
     RemoveChart {
         /// The chart removed.
         id: ChartId,
@@ -169,6 +172,20 @@ pub enum HostEdit {
         node: NodeId,
         /// Its owner after the edit, or `None` for none.
         owner: Option<Owner>,
+    },
+    /// [`Graph::set_layer`](crate::Graph::set_layer) set the settings layer under `key`, or an
+    /// undo or a redo put one back.
+    SetLayer {
+        /// The layer's key.
+        key: Vec<u8>,
+        /// The layer.
+        layer: SettingsLayer,
+    },
+    /// [`Graph::remove_layer`](crate::Graph::remove_layer) removed the settings layer under
+    /// `key`, or a remove of its chart, window or node took it.
+    RemoveLayer {
+        /// The layer's key.
+        key: Vec<u8>,
     },
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
@@ -231,7 +248,9 @@ impl HostEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::SetOwner { .. } => true,
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => true,
             Self::Add { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
@@ -288,6 +307,10 @@ impl fmt::Display for HostEdit {
                 owner: Some(owner),
             } => write!(f, "give {node} to {owner}"),
             Self::SetOwner { node, owner: None } => write!(f, "leave {node} with no owner"),
+            Self::SetLayer { key, layer } => {
+                write!(f, "set the settings layer {} {layer}", Hex(key))
+            }
+            Self::RemoveLayer { key } => write!(f, "remove the settings layer {}", Hex(key)),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }
