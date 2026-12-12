@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` renamed, the app's tokens)
 - Date: 2026-12-12
 - Issue: #252
 
