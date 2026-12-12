@@ -47,6 +47,9 @@ dependencies = [
 [[package]]
 name = "achart-draw"
 version = "0.0.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "achart-example-run"

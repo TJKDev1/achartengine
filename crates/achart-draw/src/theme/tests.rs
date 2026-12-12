@@ -454,15 +454,84 @@ fn assert_refused(cases: &[(&str, usize, Problem)]) {
 
 #[test]
 fn bad_colours_are_refused() {
-    let color = |value: &str| Problem::BadColor(value.to_owned());
-    assert_refused(&[
-        ("color.up = \"#000\"", 1, color("\"#000\"")),
-        ("color.up = #000000", 1, color("#000000")),
-        ("color.up = \"000000\"", 1, color("\"000000\"")),
-        ("color.up = \"#00000g\"", 1, color("\"#00000g\"")),
-        ("color.up = \"#0000000\"", 1, color("\"#0000000\"")),
-        ("color.up = \"#ff\"\"", 1, color("\"#ff\"\"")),
-    ]);
+    let values = [
+        "\"#000\"",
+        "#000000",
+        "\"000000\"",
+        "\"#00000g\"",
+        "\"#0000000\"",
+        "\"#ff\"\"",
+        "oklch(0.5 0.1 20)",
+        "\"oklch(0.5 0.1)\"",
+        "\"oklch(0.5 0.1 20 0.5)\"",
+        "\"oklch(0.5, 0.1, 20)\"",
+        "\"oklch(0.5 0.1 20 /)\"",
+        "\"oklch(0.5 0.1 20 / 1 / 1)\"",
+        "\"oklch(0.5 0.1 20\"",
+        "\"oklab(0.5 0.1 20)\"",
+        "\"oklch(inf 0 0)\"",
+        "\"oklch(0.5 NaN 0)\"",
+        "\"oklch(0.5 0 inf)\"",
+        "\"oklch(0.5 0 x%)\"",
+        "\"oklch(inf% 0 0)\"",
+    ];
+    for value in values {
+        assert_refused(&[(
+            &alloc::format!("color.up = {value}"),
+            1,
+            Problem::BadColor(value.to_owned()),
+        )]);
+    }
+}
+
+#[test]
+fn theme_files_take_oklch_as_well_as_hex() {
+    let red = Color::rgb(255, 0, 0);
+    let cases = [
+        ("oklch(0.62796 0.25768 29.234)", red, "numbers"),
+        (
+            "OKLCH(62.796% 64.42% 29.234deg)",
+            red,
+            "percentages and degrees",
+        ),
+        ("oklch( 0.62796  0.25768 29.234 )", red, "extra spaces"),
+        ("oklch(0.62796 0.25768 389.234)", red, "a hue past 360"),
+        ("oklch(0.62796 0.25768 -330.766)", red, "a negative hue"),
+        (
+            "oklch(0.62796 0.25768 29.234 / 0.5)",
+            Color { a: 128, ..red },
+            "opacity",
+        ),
+        (
+            "oklch(0.62796 0.25768 29.234/25%)",
+            Color { a: 64, ..red },
+            "opacity as a percentage",
+        ),
+        ("oklch(1 0 0)", Color::rgb(255, 255, 255), "white"),
+        ("oklch(0% 0 0)", Color::rgb(0, 0, 0), "black"),
+        ("oklch(0.7 0.4 150)", Color::rgb(0, 190, 88), "outside sRGB"),
+    ];
+    for (value, color, case) in cases {
+        let theme = Theme::parse(&alloc::format!("color.up = \"{value}\"")).unwrap();
+        assert_eq!(theme.color(ColorToken::Up), color, "{case}");
+        let written = theme.to_string();
+        assert_eq!(
+            Theme::parse(&written),
+            Ok(theme),
+            "{case} writes as hex:\n{written}"
+        );
+    }
+    // Red's chroma above lies on the edge of sRGB, where too much chroma gives the same red.
+    let up = |value: &str| {
+        Theme::parse(&alloc::format!("color.up = \"{value}\""))
+            .unwrap()
+            .color(ColorToken::Up)
+    };
+    assert_eq!(
+        up("oklch(50% 10% 200)"),
+        up("oklch(0.5 0.04 200)"),
+        "100% chroma is 0.4"
+    );
 }
 
 #[test]

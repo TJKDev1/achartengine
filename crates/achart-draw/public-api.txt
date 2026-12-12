@@ -679,6 +679,11 @@ pub achart_draw::Color::b: u8
 pub achart_draw::Color::g: u8
 pub achart_draw::Color::r: u8
 impl achart_draw::Color
+pub fn achart_draw::Color::from_oklab(achart_draw::Oklab) -> Self
+pub fn achart_draw::Color::from_oklch(achart_draw::Oklch) -> Self
+pub fn achart_draw::Color::to_oklab(self) -> achart_draw::Oklab
+pub fn achart_draw::Color::to_oklch(self) -> achart_draw::Oklch
+impl achart_draw::Color
 pub const fn achart_draw::Color::rgb(u8, u8, u8) -> Self
 impl core::clone::Clone for achart_draw::Color
 pub fn achart_draw::Color::clone(&self) -> Self
@@ -702,6 +707,54 @@ impl core::marker::Unpin for achart_draw::Color
 impl core::marker::UnsafeUnpin for achart_draw::Color
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Color
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Color
+pub struct achart_draw::Oklab
+pub achart_draw::Oklab::a: f64
+pub achart_draw::Oklab::alpha: f64
+pub achart_draw::Oklab::b: f64
+pub achart_draw::Oklab::lightness: f64
+impl achart_draw::Oklab
+pub fn achart_draw::Oklab::to_oklch(self) -> achart_draw::Oklch
+impl core::clone::Clone for achart_draw::Oklab
+pub fn achart_draw::Oklab::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::Oklab
+pub fn achart_draw::Oklab::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::Oklab
+pub fn achart_draw::Oklab::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::Oklab
+impl core::marker::StructuralPartialEq for achart_draw::Oklab
+impl core::marker::Forget for achart_draw::Oklab
+impl core::marker::Freeze for achart_draw::Oklab
+impl core::marker::Move for achart_draw::Oklab
+impl core::marker::Send for achart_draw::Oklab
+impl core::marker::Sync for achart_draw::Oklab
+impl core::marker::Unpin for achart_draw::Oklab
+impl core::marker::UnsafeUnpin for achart_draw::Oklab
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Oklab
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::Oklab
+pub struct achart_draw::Oklch
+pub achart_draw::Oklch::alpha: f64
+pub achart_draw::Oklch::chroma: f64
+pub achart_draw::Oklch::hue: f64
+pub achart_draw::Oklch::lightness: f64
+impl achart_draw::Oklch
+pub fn achart_draw::Oklch::to_oklab(self) -> achart_draw::Oklab
+impl core::clone::Clone for achart_draw::Oklch
+pub fn achart_draw::Oklch::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::Oklch
+pub fn achart_draw::Oklch::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::Oklch
+pub fn achart_draw::Oklch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_draw::Oklch
+impl core::marker::StructuralPartialEq for achart_draw::Oklch
+impl core::marker::Forget for achart_draw::Oklch
+impl core::marker::Freeze for achart_draw::Oklch
+impl core::marker::Move for achart_draw::Oklch
+impl core::marker::Send for achart_draw::Oklch
+impl core::marker::Sync for achart_draw::Oklch
+impl core::marker::Unpin for achart_draw::Oklch
+impl core::marker::UnsafeUnpin for achart_draw::Oklch
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Oklch
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::Oklch
 pub struct achart_draw::Point
 pub achart_draw::Point::x: f32
 pub achart_draw::Point::y: f32

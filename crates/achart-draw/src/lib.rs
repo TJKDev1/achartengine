@@ -25,7 +25,10 @@
 extern crate alloc;
 
 pub mod input;
+mod oklch;
 pub mod theme;
+
+pub use oklch::{Oklab, Oklch};
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -113,6 +116,9 @@ pub struct Rect {
 }
 
 /// A colour in sRGB with straight (not premultiplied) alpha.
+///
+/// The engine works out lightness and hue in OKLCH, which [`Color::to_oklch`] and
+/// [`Color::from_oklch`] convert to and from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color {
     /// Red, 0 to 255.

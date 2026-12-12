@@ -1,0 +1,224 @@
+use super::{Oklab, Oklch, fits, largest_fitting_chroma};
+use crate::Color;
+
+/// Checks that `measured` lies within `tolerance` of `expected`.
+fn assert_near(measured: f64, expected: f64, tolerance: f64, case: &str) {
+    assert!(
+        (measured - expected).abs() <= tolerance,
+        "{case}: {measured}, expected {expected}"
+    );
+}
+
+#[test]
+fn colours_match_the_css_reference_values() {
+    // OKLCH of CSS's named colours, as browsers and oklch.com give them.
+    let cases = [
+        (Color::rgb(255, 0, 0), 0.627_96, 0.257_68, 29.234, "red"),
+        (Color::rgb(0, 255, 0), 0.866_44, 0.294_83, 142.495, "lime"),
+        (Color::rgb(0, 0, 255), 0.452_01, 0.313_21, 264.052, "blue"),
+        (
+            Color::rgb(255, 255, 0),
+            0.967_98,
+            0.211_01,
+            109.769,
+            "yellow",
+        ),
+        (Color::rgb(0, 255, 255), 0.905_40, 0.154_55, 194.769, "cyan"),
+        (
+            Color::rgb(255, 0, 255),
+            0.701_67,
+            0.322_49,
+            328.363,
+            "magenta",
+        ),
+        (Color::rgb(128, 0, 0), 0.376_69, 0.154_58, 29.234, "maroon"),
+    ];
+    for (color, lightness, chroma, hue, case) in cases {
+        let oklch = color.to_oklch();
+        assert_near(oklch.lightness, lightness, 1e-4, case);
+        assert_near(oklch.chroma, chroma, 1e-4, case);
+        assert_near(oklch.hue, hue, 0.01, case);
+        assert_near(oklch.alpha, 1.0, 0.0, case);
+    }
+}
+
+#[test]
+fn greys_have_no_chroma() {
+    let cases = [
+        (Color::rgb(0, 0, 0), 0.0, "black"),
+        (Color::rgb(128, 128, 128), 0.599_87, "gray"),
+        (Color::rgb(255, 255, 255), 1.0, "white"),
+    ];
+    for (color, lightness, case) in cases {
+        let oklch = color.to_oklch();
+        assert_near(oklch.lightness, lightness, 1e-4, case);
+        assert_near(oklch.chroma, 0.0, 1e-6, case);
+    }
+}
+
+#[test]
+fn oklab_leans_toward_the_named_hues() {
+    let lean = |color: Color| {
+        let lab = color.to_oklab();
+        (lab.a.signum(), lab.b.signum())
+    };
+    assert_eq!(lean(Color::rgb(255, 0, 0)), (1.0, 1.0), "red");
+    assert_eq!(lean(Color::rgb(0, 255, 0)), (-1.0, 1.0), "green");
+    assert_eq!(lean(Color::rgb(0, 0, 255)), (-1.0, -1.0), "blue");
+    assert_eq!(lean(Color::rgb(255, 0, 255)), (1.0, -1.0), "magenta");
+}
+
+#[test]
+fn every_colour_survives_a_round_trip() {
+    // Every fifth level of each channel, which includes 0 and 255, covers both pieces of the
+    // sRGB curve and every edge of the cube in under a second.
+    let levels = || (0..=255).step_by(5);
+    for r in levels() {
+        for g in levels() {
+            for b in levels() {
+                let color = Color::rgb(r, g, b);
+                assert_eq!(Color::from_oklch(color.to_oklch()), color, "OKLCH");
+                assert_eq!(Color::from_oklab(color.to_oklab()), color, "OKLab");
+            }
+        }
+    }
+    for level in 0..=255 {
+        let grey = Color::rgb(level, level, level);
+        assert_eq!(Color::from_oklch(grey.to_oklch()), grey, "grey {level}");
+        let see_through = Color { a: level, ..grey };
+        assert_eq!(
+            Color::from_oklch(see_through.to_oklch()),
+            see_through,
+            "opacity {level}"
+        );
+    }
+}
+
+#[test]
+fn oklch_and_oklab_convert_both_ways() {
+    let cases = [
+        (0.5, 0.1, 0.0, "hue 0"),
+        (0.7, 0.2, 90.0, "hue 90"),
+        (0.3, 0.05, 200.0, "hue 200"),
+        (0.6, 0.15, 300.0, "hue 300"),
+    ];
+    for (lightness, chroma, hue, case) in cases {
+        let oklch = Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha: 0.25,
+        };
+        let back = oklch.to_oklab().to_oklch();
+        assert_near(back.lightness, lightness, 1e-12, case);
+        assert_near(back.chroma, chroma, 1e-12, case);
+        assert_near(back.hue, hue, 1e-9, case);
+        assert_near(back.alpha, 0.25, 0.0, case);
+    }
+    let lab = Oklch {
+        lightness: 0.5,
+        chroma: 0.2,
+        hue: 90.0,
+        alpha: 1.0,
+    }
+    .to_oklab();
+    assert_near(lab.a, 0.0, 1e-12, "hue 90 has no a");
+    assert_near(lab.b, 0.2, 1e-12, "hue 90 is all b");
+}
+
+#[test]
+fn colours_outside_srgb_lose_chroma_only() {
+    let cases = [
+        (0.7, 0.4, 150.0, "a green beyond sRGB"),
+        (0.5, 1.0, 30.0, "a red far beyond sRGB"),
+        (0.9, 0.3, 250.0, "a light blue"),
+    ];
+    for (lightness, chroma, hue, case) in cases {
+        let wanted = Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha: 1.0,
+        };
+        let shown = Color::from_oklch(wanted).to_oklch();
+        // Rounding to bytes moves lightness by up to about 0.002 and hue by about a degree.
+        assert_near(shown.lightness, lightness, 0.003, case);
+        assert_near(shown.hue, hue, 1.5, case);
+        assert!(shown.chroma < chroma, "{case}: chroma {}", shown.chroma);
+
+        let linear_at = |chroma| Oklch { chroma, ..wanted }.to_oklab().to_linear_srgb();
+        let found = largest_fitting_chroma(chroma, |c| fits(linear_at(c)));
+        let step = chroma / f64::from(1 << 20);
+        assert!(fits(linear_at(found)), "{case}: the chroma found fits");
+        assert!(
+            !fits(linear_at(found + step)),
+            "{case}: one step more doesn't"
+        );
+    }
+}
+
+#[test]
+fn gamut_mapping_gives_the_same_colour_everywhere() {
+    // A change to these bytes changes every theme with an OKLCH colour outside sRGB.
+    let cases = [
+        (0.7, 0.4, 150.0, Color::rgb(0, 190, 88), "green"),
+        (0.5, 1.0, 30.0, Color::rgb(187, 12, 0), "red"),
+        (0.9, 0.3, 250.0, Color::rgb(198, 225, 255), "light blue"),
+    ];
+    for (lightness, chroma, hue, color, case) in cases {
+        let wanted = Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha: 1.0,
+        };
+        assert_eq!(Color::from_oklch(wanted), color, "{case}");
+    }
+}
+
+#[test]
+fn the_search_halves_its_step_twenty_times() {
+    let found = largest_fitting_chroma(1.0, |chroma| chroma <= 0.3);
+    assert!(found <= 0.3, "fits: {found}");
+    assert!(0.3 - found < 1.0 / f64::from(1 << 20), "close: {found}");
+    assert!(
+        0.3 - found > 1.0 / f64::from(1 << 21),
+        "no more than 20 steps: {found}"
+    );
+    assert_near(
+        largest_fitting_chroma(1.0, |_| false),
+        0.0,
+        0.0,
+        "nothing fits",
+    );
+}
+
+#[test]
+fn values_out_of_range_give_the_nearest_colour() {
+    let at = |lightness, chroma, alpha| {
+        Color::from_oklch(Oklch {
+            lightness,
+            chroma,
+            hue: 30.0,
+            alpha,
+        })
+    };
+    let white = Color::rgb(255, 255, 255);
+    let black = Color::rgb(0, 0, 0);
+    assert_eq!(at(1.5, 0.1, 1.0), white, "lightness above 1");
+    assert_eq!(at(-0.5, 0.1, 1.0), black, "lightness below 0");
+    assert_eq!(at(0.6, -0.1, 1.0), at(0.6, 0.0, 1.0), "negative chroma");
+    assert_eq!(at(1.0, 0.0, 2.0).a, 255, "opacity above 1");
+    assert_eq!(at(1.0, 0.0, -1.0).a, 0, "opacity below 0");
+    assert_eq!(at(1.0, 0.0, 0.5).a, 128, "half opacity rounds up");
+    assert_eq!(
+        Color::from_oklab(Oklab {
+            lightness: 0.5,
+            a: 0.0,
+            b: 0.0,
+            alpha: 1.0,
+        }),
+        Color::rgb(99, 99, 99),
+        "OKLab grey"
+    );
+}

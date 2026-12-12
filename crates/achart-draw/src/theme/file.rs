@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use super::{ColorToken, LengthToken, MotionToken, Overrides, Palette, Theme};
-use crate::Color;
+use crate::{Color, Oklch};
 
 impl Theme {
     /// Reads a theme file.
@@ -19,13 +19,17 @@ impl Theme {
     /// # A dark theme with orange down candles.
     /// base = "dark"
     /// color.down = "#ff9800"
+    /// color.up = "oklch(0.7 0.13 175)"
     /// width.line = 1.5
     /// motion.fast = 0
     /// ```
     ///
     /// `base` names the [`Palette`] and may come before or after the tokens; without it the theme
-    /// starts from the default palette. Colours are `"#rrggbb"` or `"#rrggbbaa"` in quotes,
-    /// lengths a number of pixels, at least 0, and durations a whole number of milliseconds. A
+    /// starts from the default palette. Colours are `"#rrggbb"` or `"#rrggbbaa"` in quotes, or
+    /// OKLCH as in CSS, `"oklch(L C H)"` or `"oklch(L C H / A)"`: lightness from 0 to 1, chroma,
+    /// hue in degrees and opacity from 0 to 1, where lightness, chroma and opacity may also be
+    /// percentages and a colour outside sRGB loses chroma until it fits ([`Color::from_oklch`]).
+    /// Lengths are a number of pixels, at least 0, and durations a whole number of milliseconds. A
     /// length of 0 hides what it sizes, such as text or a line. Blank lines and lines starting
     /// with `#` are skipped; a `#` after a value is part of the value, unlike in TOML. Each name
     /// may appear once.
@@ -130,7 +134,8 @@ pub enum Problem {
     BaseInOverrides,
     /// No palette has this name.
     UnknownPalette(String),
-    /// The value of a colour token isn't `"#rrggbb"` or `"#rrggbbaa"`.
+    /// The value of a colour token isn't `"#rrggbb"`, `"#rrggbbaa"`, `"oklch(L C H)"` or
+    /// `"oklch(L C H / A)"`.
     BadColor(String),
     /// The value of a length token isn't a number of pixels, at least 0.
     BadLength(String),
@@ -219,15 +224,61 @@ fn read_palette(value: &str) -> Result<Palette, Problem> {
         .ok_or_else(|| Problem::UnknownPalette(value.to_owned()))
 }
 
-/// The colour written as `"#rrggbb"` or `"#rrggbbaa"`, in either case.
+/// The colour written in quotes as hex or as OKLCH.
 fn read_color(value: &str) -> Option<Color> {
-    let digits = unquote(value)?.strip_prefix('#')?.as_bytes();
+    let text = unquote(value)?;
+    read_hex(text).or_else(|| read_oklch(text))
+}
+
+/// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
+fn read_hex(text: &str) -> Option<Color> {
+    let digits = text.strip_prefix('#')?.as_bytes();
     let bytes: Vec<u8> = digits.chunks(2).map(hex_byte).collect::<Option<_>>()?;
     match *bytes.as_slice() {
         [r, g, b] => Some(Color::rgb(r, g, b)),
         [r, g, b, a] => Some(Color { r, g, b, a }),
         _ => None,
     }
+}
+
+/// The colour written as `oklch(L C H)` or `oklch(L C H / A)`, CSS's syntax without commas.
+/// The name may be in either case.
+fn read_oklch(text: &str) -> Option<Color> {
+    let (name, rest) = text.split_once('(')?;
+    let arguments = rest.strip_suffix(')')?;
+    if !name.eq_ignore_ascii_case("oklch") {
+        return None;
+    }
+    let (lch, alpha) = match arguments.split_once('/') {
+        Some((lch, alpha)) => (lch, read_fraction(alpha.trim(), 1.0)?),
+        None => (arguments, 1.0),
+    };
+    let mut parts = lch.split_whitespace();
+    let (Some(lightness), Some(chroma), Some(hue), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    Some(Color::from_oklch(Oklch {
+        lightness: read_fraction(lightness, 1.0)?,
+        // CSS counts 100% chroma as 0.4.
+        chroma: read_fraction(chroma, 0.4)?,
+        hue: read_finite(hue.strip_suffix("deg").unwrap_or(hue))?,
+        alpha,
+    }))
+}
+
+/// A number, or a percentage of `whole`.
+fn read_fraction(text: &str, whole: f64) -> Option<f64> {
+    match text.strip_suffix('%') {
+        Some(percent) => Some(read_finite(percent)? / 100.0 * whole),
+        None => read_finite(text),
+    }
+}
+
+/// A finite number. `f64` parsing takes `inf` and `NaN` too.
+fn read_finite(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|number: &f64| number.is_finite())
 }
 
 /// The byte two hex digits stand for.
