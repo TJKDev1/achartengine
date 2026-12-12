@@ -20,9 +20,11 @@ pub(crate) struct Span {
 }
 
 impl Grid {
-    /// The span from `start` with `length` (which may be negative) with both ends on device
-    /// pixel edges. It keeps at least one device pixel, so a thin candle body doesn't vanish,
-    /// which means a caller must leave out spans of length 0 itself.
+    /// The span from `start` with `length`, which may be negative, moved so both ends lie on
+    /// device pixel edges.
+    ///
+    /// The span keeps at least one device pixel, so a thin candle body doesn't vanish. A span of
+    /// length 0 keeps one too, so the caller leaves those out.
     pub(crate) fn span(self, start: f64, length: f64) -> Span {
         let end = start + length;
         let low = round(start.min(end) * self.ratio);

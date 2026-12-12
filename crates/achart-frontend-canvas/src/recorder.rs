@@ -19,9 +19,9 @@ pub enum Call {
     SetTransform {
         /// The scale.
         scale: f64,
-        /// The move right.
+        /// How far right it moves, in device pixels.
         x: f64,
-        /// The move down.
+        /// How far down it moves, in device pixels.
         y: f64,
     },
     /// [`Canvas2d::set_fill_style`] with this colour.

@@ -145,17 +145,13 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
     }
 
     /// Draws `content` at `origin` in the text font of `size` pixels. A size that isn't a finite
-    /// number above 0 draws nothing.
+    /// number above 0, or an origin that isn't finite, draws nothing.
     fn text(&mut self, origin: Point, content: &str, size: f32, color: Paint) {
-        if !(size > 0.0 && size.is_finite()) {
+        if !(size > 0.0 && size.is_finite() && is_finite(origin)) {
             return;
         }
         self.fill_style(color);
-        let font = css_font(TEXT_WEIGHT, size, TEXT_FAMILIES);
-        if self.styles.font.as_ref() != Some(&font) {
-            self.canvas.set_font(&font);
-            self.styles.font = Some(font);
-        }
+        self.font(css_font(TEXT_WEIGHT, size, TEXT_FAMILIES));
         self.canvas
             .fill_text(content, f64::from(origin.x), f64::from(origin.y));
     }
@@ -182,6 +178,14 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         Some(pixels)
     }
 
+    /// Sets the text font.
+    fn font(&mut self, font: String) {
+        if self.styles.font.as_ref() != Some(&font) {
+            self.canvas.set_font(&font);
+            self.styles.font = Some(font);
+        }
+    }
+
     /// Sets the fill colour of `paint`.
     fn fill_style(&mut self, paint: Paint) {
         let color = self.theme.paint(paint);
@@ -191,9 +195,9 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         }
     }
 
-    /// `point` on a line `pixels` device pixels wide to each of its one or two `neighbours`.
-    /// Where the line to a neighbour is horizontal, the point's y moves so the line covers whole
-    /// device pixels, and where it's vertical, its x. Other lines keep their positions.
+    /// Where `point` goes on a line `pixels` device pixels wide that runs from it to each of
+    /// `neighbours`. If the line to a neighbour is horizontal, the point's y moves so the line
+    /// covers whole device pixels; if it's vertical, its x moves. Other lines keep their ends.
     fn snap_point(&self, point: Point, neighbours: [Option<Point>; 2], pixels: f64) -> (f64, f64) {
         let (mut x, mut y) = (f64::from(point.x), f64::from(point.y));
         for neighbour in neighbours.into_iter().flatten() {

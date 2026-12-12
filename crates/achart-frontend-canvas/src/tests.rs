@@ -3,7 +3,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 
-use achart_draw::theme::{ColorToken, LengthToken, Theme};
+use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
 use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 
 use crate::Call::{
@@ -63,17 +63,15 @@ fn text(size: f32) -> Command {
 
 #[test]
 fn a_frame_scales_to_the_ratio_and_fills_the_background() {
-    let mut theme = Theme::default();
     let background = Color {
         r: 1,
         g: 0xab,
         b: 255,
         a: 0,
     };
-    theme
-        .overrides
-        .colors
-        .insert(ColorToken::Background, background);
+    let mut layer = Layer::new("background");
+    layer.set(ColorToken::Background, background);
+    let theme = Theme::default().with(layer);
     let surface = Surface {
         width: 300.0,
         height: 200.0,
@@ -105,6 +103,8 @@ fn a_surface_with_no_area_or_ratio_draws_nothing() {
         (100.0, 100.0, -1.0, "a negative ratio"),
         (100.0, 100.0, f64::NAN, "a ratio that isn't a number"),
         (100.0, 100.0, f64::INFINITY, "an infinite ratio"),
+        (f64::INFINITY, 100.0, 1.0, "an infinite width"),
+        (100.0, f64::INFINITY, 1.0, "an infinite height"),
     ];
     for (width, height, ratio, case) in cases {
         let surface = Surface {
@@ -358,13 +358,24 @@ fn text_with_no_size_draws_nothing() {
 }
 
 #[test]
+fn text_at_an_origin_that_isnt_finite_draws_nothing() {
+    for origin in [Point::new(f32::NAN, 1.0), Point::new(1.0, f32::INFINITY)] {
+        let command = Command::Text {
+            origin,
+            content: String::from("1.25"),
+            size: Length::Pixels(12.0),
+            color: RED,
+        };
+        assert_eq!(shape_calls(&[command], 1.0), [], "origin {origin:?}");
+    }
+}
+
+#[test]
 fn tokens_resolve_against_the_theme() {
-    let mut theme = Theme::default();
-    theme
-        .overrides
-        .colors
-        .insert(ColorToken::Up, Color::rgb(0x12, 0x34, 0x56));
-    theme.overrides.lengths.insert(LengthToken::LineWidth, 2.0);
+    let mut layer = Layer::new("tokens");
+    layer.set(ColorToken::Up, Color::rgb(0x12, 0x34, 0x56));
+    layer.set(LengthToken::LineWidth, Value::try_from(2.0).unwrap());
+    let theme = Theme::default().with(layer);
     let commands = [
         Command::Segments {
             stroke: Stroke {
@@ -394,7 +405,7 @@ fn tokens_resolve_against_the_theme() {
             SetFont(String::from("400 2px \"Inter\", system-ui, sans-serif")),
             FillText(String::from("1.25"), 3.5, 20.25),
         ],
-        "the stroke, width, text colour and size come from the overrides"
+        "the stroke, width, text colour and size come from the layer"
     );
 }
 

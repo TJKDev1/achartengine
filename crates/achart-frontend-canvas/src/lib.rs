@@ -78,11 +78,12 @@ pub struct Surface {
 /// tokens.
 ///
 /// The frame starts by setting the transform to the surface's ratio and filling the surface with
-/// the theme's `color.background`, as the wgpu frontend clears to it. A surface with no area, or
-/// a ratio that isn't a finite number above 0, draws nothing.
+/// the theme's `color.background`, as the wgpu frontend clears to it. A surface whose width,
+/// height or ratio isn't a finite number above 0 draws nothing.
 pub fn draw(commands: &[Command], theme: &Theme, surface: Surface, canvas: &mut impl Canvas2d) {
-    let has_ratio = surface.ratio > 0.0 && surface.ratio.is_finite();
-    let is_drawable = surface.width > 0.0 && surface.height > 0.0 && has_ratio;
+    let is_drawable = [surface.width, surface.height, surface.ratio]
+        .into_iter()
+        .all(|value| value > 0.0 && value.is_finite());
     if !is_drawable {
         return;
     }
