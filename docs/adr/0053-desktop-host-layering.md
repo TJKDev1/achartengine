@@ -1,6 +1,6 @@
 # 0053: What the desktop host may depend on
 
-- Status: accepted, amended by [ADR 0055](0055-desktop-workspaces-and-node-links.md)
+- Status: accepted, amended by [ADR 0055](0055-desktop-workspaces-and-node-links.md) and [ADR 0068](0068-lite-web-build.md) (the plain chart moves to `achart-chart`)
 - Date: 2026-12-10
 - Issue: #230
 - Settles: what [ADR 0023](0023-open-app-and-desktop-host.md) left open
