@@ -87,6 +87,10 @@ and y-axes. The layout is app state the journal doesn't record
 only the columns it reads, the key type it needs and any tags it requires (see **Tags**)
 ([§6.2](DESIGN.md#62-graph)).
 
+**Preset**: a named set of settings values for one plugin. A plugin's built-in presets are in
+its settings schema and set inputs only; the user's are share files. A node follows at most one
+([§4.7](DESIGN.md#47-desktop-host-achart-desktop), [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md)).
+
 **`Recompute`**: the adapter in `achart-core` that turns every change into "here is the full
 input, give me the full output", so an indicator can be one function. The `Recomputed` node
 wraps a `Recompute` and sends on only the rows that differ from its last output
@@ -117,11 +121,21 @@ their versions, and those it needs, with ranges such as `^1.2`, and the bus send
 to the installed plugin with the highest version the range takes
 ([§6.4](DESIGN.md#64-bus), [ADR 0046](adr/0046-service-contracts.md)).
 
+**Settings layer**: one layer of the stack a node's settings resolve from, such as the user's
+defaults, one chart's values or one node's values for a symbol. The topmost layer that holds a
+value that fits wins, and the node is built from the result. The graph keeps the layers as bytes
+it doesn't read ([§6.2](DESIGN.md#62-graph), [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md)).
+
 **Settings schema**: the settings a plugin's node takes, each with a type, a default, limits and
 a label, in groups a form shows as sections. It is stored in the module's `achart.settings`
 section, and the host checks a node's settings against it before it builds the node
 ([§4.4](DESIGN.md#44-plugin-host-achart-host), [ADR 0040](adr/0040-settings-schemas.md)). It is
 unrelated to a dataset's **Schema**.
+
+**Share file**: a theme, overlay, preset, set of defaults, study set or layout as one readable
+file, or a setup as a folder of them, with a header naming the plugins it needs. It is data: it
+never installs a plugin, runs code or touches the trust screens
+([§4.7](DESIGN.md#47-desktop-host-achart-desktop), [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md)).
 
 **Shell**: the plugin role that arranges panels and charts into a whole UI, such as a scalper
 layout ([§6.1](DESIGN.md#61-roles)).
