@@ -104,7 +104,8 @@ pub enum DesktopError {
     EventLoop(EventLoopError),
     /// The window couldn't be opened.
     Window(OsError),
-    /// A window icon's pixels don't make an image of its size.
+    /// A window icon's pixels don't make an image of its size, or the system can't make an
+    /// icon of them.
     Icon(BadIcon),
     /// The preferences couldn't be read or saved.
     Preferences(PreferencesError),

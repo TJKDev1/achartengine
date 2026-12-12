@@ -13,7 +13,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Icon, Window, WindowId};
+use winit::window::{Icon, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
 use crate::host::Host;
@@ -174,8 +174,9 @@ pub struct WindowOptions {
     /// The theme the draw lists' tokens are resolved with, unless the app picks one with
     /// [`App::theme`] or [`MultiWindowApp::theme`].
     pub theme: Theme,
-    /// The icon of every window the app opens, in its title bar and the taskbar. `None` keeps
-    /// the system's. macOS shows the app bundle's icon in the dock instead.
+    /// The icon of every window the app opens, in its title bar and, on Windows, the taskbar.
+    /// `None` keeps the system's. macOS and Wayland ignore it: macOS takes the icon from the
+    /// app bundle, and Wayland from the app's `.desktop` file.
     pub icon: Option<WindowIcon>,
 }
 
@@ -189,7 +190,8 @@ impl WindowIcon {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Icon`] if `rgba` doesn't hold 4 bytes for each pixel.
+    /// [`DesktopError::Icon`] if `rgba` isn't `width * height * 4` bytes, or the system can't
+    /// make an icon of it.
     pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, DesktopError> {
         Icon::from_rgba(rgba, width, height)
             .map(Self)
@@ -271,6 +273,19 @@ fn next_step_at(now: Instant, step_every: Duration, feedback_waiting: bool) -> I
     } else {
         now + step_every
     }
+}
+
+/// The attributes of a window titled `title`, with the icon in `options`.
+fn attributes(title: String, options: &WindowOptions) -> WindowAttributes {
+    let icon = options.icon.as_ref().map(|icon| icon.0.clone());
+    let attributes = Window::default_attributes().with_title(title);
+    // winit sets a window's icon as Windows' small icon only. The taskbar shows the large one.
+    #[cfg(windows)]
+    let attributes = {
+        use winit::platform::windows::WindowAttributesExtWindows as _;
+        attributes.with_taskbar_icon(icon.clone())
+    };
+    attributes.with_window_icon(icon)
 }
 
 /// The windows to open and those to close, so that the ones `shown` become the ones `wanted`.
@@ -412,10 +427,7 @@ impl<A: MultiWindowApp> Runner<A> {
         event_loop: &ActiveEventLoop,
         title: String,
     ) -> Result<Shown, DesktopError> {
-        let attributes = Window::default_attributes()
-            .with_title(title)
-            .with_window_icon(self.options.icon.as_ref().map(|icon| icon.0.clone()));
-        let window = Arc::new(event_loop.create_window(attributes)?);
+        let window = Arc::new(event_loop.create_window(attributes(title, &self.options))?);
         let size = window.inner_size();
         let renderer = match &self.gpu {
             Some(gpu) => {
