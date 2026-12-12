@@ -261,8 +261,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** a window and a chart can have their own theme layer, which `Windows` saves in
   `workspace.json` and draws with: `set_theme`, `set_window_theme`, `set_chart_theme` and
   `MultiWindowApp::window_theme` (#257, ADR 0060).
-- **draw:** `Theme::resolve_tokens` puts a theme's colours and lengths in place of the tokens in
-  draw commands, so a host can draw part of a window in a theme of its own (#257, ADR 0060).
+- **draw:** `Theme::resolve_tokens` puts a theme's colours, lengths, dashes and weights in place
+  of the tokens in draw commands, so a host can draw part of a window in a theme of its own. A
+  font stays a token until #383 (#257, ADR 0060).
 
 ### Changed
 
