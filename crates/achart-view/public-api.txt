@@ -551,7 +551,7 @@ pub struct achart_view::Chart
 pub achart_view::Chart::link: core::option::Option<achart_view::LinkGroup>
 pub achart_view::Chart::panes: achart_view::PaneLayout
 pub achart_view::Chart::symbol: core::option::Option<alloc::string::String>
-pub achart_view::Chart::viewport: achart_view::Viewport
+pub achart_view::Chart::viewport: core::option::Option<achart_view::Viewport>
 impl core::clone::Clone for achart_view::Chart
 pub fn achart_view::Chart::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::Chart

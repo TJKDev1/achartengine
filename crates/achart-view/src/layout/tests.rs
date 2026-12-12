@@ -14,7 +14,7 @@ use crate::viewport::Viewport;
 
 fn chart(link: Option<u64>, symbol: Option<&str>) -> Chart {
     Chart {
-        viewport: Viewport::new(Timestamp(0), Timestamp(100)).unwrap(),
+        viewport: Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap()),
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
         symbol: symbol.map(String::from),

@@ -1,0 +1,59 @@
+{
+  "version": 5,
+  "seed": 5,
+  "nodes": [
+    {"id": 0, "kind": "noise", "settings": {"scale": 2.5}}
+  ],
+  "connections": [],
+  "history": {"undo": [], "redo": []},
+  "windows": [
+    {
+      "window": 0,
+      "layout": {
+        "chart": 0,
+        "viewport": {"start": 0, "end": 3600000000000, "y": "auto"},
+        "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+        "link": 1,
+        "symbol": "BTC-USD"
+      },
+      "panels": []
+    },
+    {
+      "window": 1,
+      "layout": {
+        "split": 1,
+        "direction": "left-to-right",
+        "children": [
+          {
+            "share": 2.0,
+            "node": {
+              "chart": 0,
+              "viewport": null,
+              "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+              "link": 1,
+              "symbol": "BTC-USD"
+            }
+          },
+          {
+            "share": 1.0,
+            "node": {
+              "chart": 2,
+              "viewport": {"start": 0, "end": 86400000000000, "y": {"fixed": {"start": 10.0, "end": 20.0}}},
+              "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+              "link": null,
+              "symbol": null
+            }
+          }
+        ]
+      },
+      "panels": []
+    },
+    {
+      "window": 2,
+      "layout": null,
+      "panels": [0]
+    }
+  ],
+  "drawings": [],
+  "shells": {"achart.desk": "81a474616273920001"}
+}

@@ -31,8 +31,9 @@ pub struct LinkGroup(pub u64);
 /// One chart's state: what it shows and how.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
-    /// Which keys the chart shows.
-    pub viewport: Viewport,
+    /// Which keys the chart shows, or `None` to show every row, from the first row of what it
+    /// plots to the last, so rows that come in later come into view (ADR 0066).
+    pub viewport: Option<Viewport>,
     /// The chart's panes and their y-axes.
     pub panes: PaneLayout,
     /// The link group the chart is in, or `None` if it follows no other chart.

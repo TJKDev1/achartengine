@@ -6,14 +6,12 @@ use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
 use achart_host::Bus;
-use achart_view::{
-    Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place, Viewport,
-};
+use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
-use crate::ChartView;
 use crate::chart::tests::{graph, key, plot, pointer, range, wheel};
+use crate::{ChartView, MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);
@@ -23,7 +21,7 @@ const ONE: PhysicalSize<u32> = PhysicalSize::new(248, 148);
 /// A chart in `link`, for the layout.
 fn chart(link: Option<u64>) -> Chart {
     Chart {
-        viewport: Viewport::new(Timestamp(0), Timestamp(90)).unwrap(),
+        viewport: None,
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
         symbol: None,
@@ -36,13 +34,17 @@ fn view(rows: NodeId) -> ChartView {
 
 /// The first chart of the window `key`.
 fn first(windows: &Windows, key: WindowKey) -> ChartId {
-    windows.window(key).unwrap().layout().charts()[0].0
+    windows.window(key).unwrap().layout().unwrap().charts()[0].0
 }
 
 /// The charts of the window `key`, in reading order.
 fn charts(windows: &Windows, key: WindowKey) -> Vec<ChartId> {
     let layout = windows.window(key).unwrap().layout();
-    layout.charts().into_iter().map(|(id, _)| id).collect()
+    layout
+        .iter()
+        .flat_map(|layout| layout.charts())
+        .map(|(id, _)| id)
+        .collect()
 }
 
 fn right_of(next_to: ChartId) -> Beside {
@@ -145,9 +147,11 @@ fn a_chart_moves_between_windows_with_its_link_and_view() {
         windows
             .window(c)
             .unwrap()
-            .view(first(&windows, c))
+            .layout()
             .unwrap()
-            .viewport(),
+            .chart(first(&windows, c))
+            .unwrap()
+            .viewport,
     );
     assert!(zoomed.is_some(), "the wheel zoomed c");
 
@@ -160,14 +164,9 @@ fn a_chart_moves_between_windows_with_its_link_and_view() {
     assert_eq!(a_charts.len(), 2, "a has both");
     assert_eq!(a_charts[1], moved.chart, "the moved chart is right of a's");
     let window = windows.window(a).unwrap();
-    let state = window.layout().chart(moved.chart).unwrap();
+    let state = window.layout().unwrap().chart(moved.chart).unwrap();
     assert_eq!(state.link, Some(LinkGroup(3)), "its link moved with it");
-    let moved_view = window.view(moved.chart).unwrap();
-    assert_eq!(
-        range(moved_view.viewport()),
-        zoomed,
-        "its viewport moved with it"
-    );
+    assert_eq!(range(state.viewport), zoomed, "its viewport moved with it");
 
     let back = windows
         .move_chart(a, moved.chart, b, right_of(first(&windows, b)))
@@ -276,7 +275,7 @@ fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
     windows.input(&graph, left, &press, TWO).unwrap();
     assert_eq!(
         windows.window(left).unwrap().focus(),
-        ids[1],
+        Some(ids[1]),
         "the right chart has the keys"
     );
     let moved = windows
@@ -284,7 +283,7 @@ fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
         .unwrap();
     assert_eq!(
         windows.window(left).unwrap().focus(),
-        ids[0],
+        Some(ids[0]),
         "the chart left keeps them"
     );
     let commands = windows.draw(&graph, other, TWO).unwrap();
@@ -302,7 +301,16 @@ fn each_chart_and_window_keeps_its_own_viewport() {
     let other = windows.open(view(rows), chart(None));
     let ids = charts(&windows, left);
     let viewport = |windows: &Windows, key, id| {
-        range(windows.window(key).unwrap().view(id).unwrap().viewport())
+        range(
+            windows
+                .window(key)
+                .unwrap()
+                .layout()
+                .unwrap()
+                .chart(id)
+                .unwrap()
+                .viewport,
+        )
     };
     assert!(
         windows
@@ -332,12 +340,22 @@ fn keys_go_to_the_chart_last_clicked_in_each_window() {
     let (mut windows, graph, rows, left) = two_charts(None);
     let other = windows.open(view(rows), chart(None));
     let ids = charts(&windows, left);
-    let viewport =
-        |windows: &Windows, id| range(windows.window(left).unwrap().view(id).unwrap().viewport());
+    let viewport = |windows: &Windows, id| {
+        range(
+            windows
+                .window(left)
+                .unwrap()
+                .layout()
+                .unwrap()
+                .chart(id)
+                .unwrap()
+                .viewport,
+        )
+    };
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
     assert_eq!(
         windows.window(left).unwrap().focus(),
-        ids[0],
+        Some(ids[0]),
         "the first chart at first"
     );
     for id in &ids {
@@ -355,12 +373,12 @@ fn keys_go_to_the_chart_last_clicked_in_each_window() {
         .unwrap();
     assert_eq!(
         windows.window(left).unwrap().focus(),
-        ids[1],
+        Some(ids[1]),
         "the click focused the right chart"
     );
     assert_eq!(
         windows.window(other).unwrap().focus(),
-        first(&windows, other),
+        Some(first(&windows, other)),
         "not the other window's"
     );
     assert!(windows.input(&graph, left, &home, TWO).unwrap(), "Home");
@@ -707,7 +725,7 @@ fn a_symbol_follows_its_group_across_windows() {
     );
     let symbol = |key| {
         let window = windows.window(key).unwrap();
-        window.layout().charts()[0].1.symbol.clone()
+        window.layout().unwrap().charts()[0].1.symbol.clone()
     };
     assert_eq!(symbol(b).as_deref(), Some("BTCUSDT"));
     assert_eq!(symbol(c), None);
@@ -819,9 +837,241 @@ fn window_errors_explain_themselves() {
             false,
         ),
         (layout, "a window needs at least one chart", true),
+        (
+            WindowError::Saved(WindowsError::DuplicateWindow(4)),
+            "two windows have the key 4",
+            true,
+        ),
     ];
     for (error, message, has_source) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(error.source().is_some(), has_source, "{message}");
     }
+}
+
+#[test]
+fn the_windows_save_and_open_again_with_their_keys_and_charts() {
+    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let other = windows.open(view(rows), chart(None));
+    let right = charts(&windows, left)[1];
+    windows
+        .input(&graph, left, &wheel(1.0, 372.0), TWO)
+        .unwrap();
+    let saved = windows.saved();
+    let keys: Vec<u64> = saved.iter().map(|window| window.key).collect();
+    assert_eq!(keys, [left.0, other.0], "every window, by key");
+    let zoomed = saved[0]
+        .layout
+        .as_ref()
+        .unwrap()
+        .chart(right)
+        .unwrap()
+        .viewport;
+    assert!(zoomed.is_some(), "the zoomed chart's range");
+
+    let mut restored = Windows::new(&Bus::new());
+    let replaced = restored.open(view(rows), chart(None));
+    restored.set_focused(replaced, true);
+    let mut asked = Vec::new();
+    restored
+        .restore(&saved, |key, id, state| {
+            asked.push((key, id, state.link));
+            view(rows)
+        })
+        .unwrap();
+    assert_eq!(restored.saved(), saved, "the same windows");
+    assert_eq!(restored.keys(), [left, other], "with their keys");
+    assert_eq!(
+        restored.focused(),
+        None,
+        "the window that had the keyboard closed"
+    );
+    let first_chart = charts(&windows, left)[0];
+    let in_other = first(&windows, other);
+    assert_eq!(
+        asked,
+        [
+            (left, first_chart, Some(LinkGroup(1))),
+            (left, right, Some(LinkGroup(1))),
+            (other, in_other, None),
+        ],
+        "a view for each chart"
+    );
+    assert_eq!(
+        restored.draw(&graph, left, TWO).unwrap(),
+        windows.draw(&graph, left, TWO).unwrap(),
+        "the restored window draws the saved ranges"
+    );
+    let next = restored.open(view(rows), chart(None));
+    assert!(
+        next > other,
+        "a new window's key is above the saved ones: {next:?}"
+    );
+}
+
+#[test]
+fn a_refused_restore_leaves_the_windows_as_they_were() {
+    let (_, rows) = graph(10, false);
+    let mut windows = Windows::new(&Bus::new());
+    let open = windows.open(view(rows), chart(None));
+    let layout = windows.window(open).unwrap().layout().cloned();
+    let saved = |key| SavedWindow {
+        key,
+        layout: layout.clone(),
+        panels: Vec::new(),
+    };
+    assert_eq!(
+        windows.restore(&[saved(2), saved(2)], |_, _, _| view(rows)),
+        Err(WindowError::Saved(WindowsError::DuplicateWindow(2))),
+        "a key twice"
+    );
+    assert_eq!(
+        windows.restore(&[saved(2), saved(MAX_WINDOW_KEY)], |_, _, _| view(rows)),
+        Err(WindowError::Saved(WindowsError::KeyTooHigh(MAX_WINDOW_KEY))),
+        "a key at the bound"
+    );
+    let empty = SavedWindow {
+        layout: None,
+        ..saved(3)
+    };
+    assert_eq!(
+        windows.restore(&[empty], |_, _, _| view(rows)),
+        Err(WindowError::Saved(WindowsError::EmptyWindow(3))),
+        "a window that shows nothing"
+    );
+    assert_eq!(windows.keys(), [open], "still the window that was open");
+}
+
+#[test]
+fn past_the_highest_key_open_takes_the_lowest_free_one() {
+    let (_, rows) = graph(10, false);
+    let mut windows = Windows::new(&Bus::new());
+    windows.open(view(rows), chart(None));
+    let mut saved = windows.saved();
+    saved[0].key = MAX_WINDOW_KEY - 1;
+    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
+    assert_eq!(
+        windows.keys(),
+        [WindowKey(MAX_WINDOW_KEY - 1)],
+        "the highest key"
+    );
+    let next = [
+        windows.open(view(rows), chart(None)),
+        windows.open(view(rows), chart(None)),
+    ];
+    assert_eq!(
+        next,
+        [WindowKey(0), WindowKey(1)],
+        "the lowest free keys, as none is left above"
+    );
+    windows.close(WindowKey(0));
+    assert_eq!(
+        windows.open(view(rows), chart(None)),
+        WindowKey(0),
+        "a gap is filled"
+    );
+    assert_eq!(
+        windows.open(view(rows), chart(None)),
+        WindowKey(2),
+        "then the key after the last"
+    );
+    assert_eq!(
+        check_windows(&windows.saved()),
+        Ok(()),
+        "every key it gave saves"
+    );
+}
+
+#[test]
+fn the_pointer_doesnt_change_what_saves() {
+    let (graph, rows) = graph(10, true);
+    let mut windows = Windows::new(&Bus::new());
+    let key = windows.open(view(rows), chart(Some(1)));
+    let saved = windows.saved();
+    windows
+        .input(
+            &graph,
+            key,
+            &pointer(PointerAction::Moved, 124.0, 60.0),
+            ONE,
+        )
+        .unwrap();
+    windows.draw(&graph, key, ONE).unwrap();
+    assert_eq!(windows.saved(), saved, "the crosshair isn't saved");
+    let zoomed = windows.input(&graph, key, &wheel(1.0, 124.0), ONE).unwrap();
+    assert!(zoomed, "the wheel zoomed");
+    assert_ne!(windows.saved(), saved, "a zoom changes what saves");
+}
+
+#[test]
+fn a_restored_window_saves_its_panels_again() {
+    let (_, rows) = graph(10, false);
+    let mut windows = Windows::new(&Bus::new());
+    let open = windows.open(view(rows), chart(None));
+    let mut saved = windows.saved();
+    assert_eq!(saved[0].panels, [], "a window the app opened has no panels");
+    saved[0].panels = vec![NodeId::from_index(4)];
+    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
+    assert_eq!(windows.saved(), saved, "the panels came back");
+    assert_eq!(windows.keys(), [open]);
+}
+
+#[test]
+fn a_window_with_panels_stays_open_without_charts() {
+    let (graph, rows) = graph(10, false);
+    let mut windows = Windows::new(&Bus::new());
+    let a = windows.open(view(rows), chart(None));
+    let b = windows.open(view(rows), chart(Some(2)));
+    let mut saved = windows.saved();
+    saved[1].panels = vec![NodeId::from_index(4)];
+    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
+
+    let moved = windows
+        .move_chart(b, first(&windows, b), a, right_of(first(&windows, a)))
+        .unwrap();
+    assert_eq!(moved.closed, None, "b holds a panel, so it stays open");
+    assert_eq!(windows.keys(), [a, b]);
+    let window = windows.window(b).unwrap();
+    assert_eq!(window.layout(), None, "with no chart");
+    assert_eq!(window.focus(), None, "nor a chart for keys");
+    assert_eq!(window.panels(), [NodeId::from_index(4)]);
+    assert_eq!(
+        windows.draw(&graph, b, ONE).unwrap(),
+        [],
+        "it draws nothing"
+    );
+    let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
+    assert!(
+        !windows.input(&graph, b, &home, ONE).unwrap(),
+        "keys go nowhere"
+    );
+    let over = pointer(PointerAction::Moved, 124.0, 60.0);
+    assert!(
+        !windows.input(&graph, b, &over, ONE).unwrap(),
+        "nor the pointer"
+    );
+    let saved = windows.saved();
+    assert_eq!(
+        (saved[1].key, &saved[1].layout),
+        (b.0, &None),
+        "it saves with no layout"
+    );
+
+    // Wherever `beside` says, a chart moved in is the window's only chart.
+    let back = windows
+        .move_chart(a, moved.chart, b, right_of(ChartId(9)))
+        .unwrap();
+    assert_eq!(back.closed, None, "a keeps its chart");
+    let window = windows.window(b).unwrap();
+    assert_eq!(charts(&windows, b), [back.chart], "b has the chart again");
+    assert_eq!(window.focus(), Some(back.chart), "and it has the keys");
+    let state = window.layout().unwrap().chart(back.chart).unwrap();
+    assert_eq!(state.link, Some(LinkGroup(2)), "its link came along");
+    assert_eq!(
+        windows.move_chart(a, ChartId(9), b, right_of(back.chart)),
+        Err(WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(
+            9
+        )))),
+        "a has no chart 9"
+    );
 }

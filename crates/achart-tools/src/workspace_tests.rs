@@ -5,6 +5,7 @@ use achart_draw::Color;
 use achart_workspace::Workspace;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -52,7 +53,8 @@ fn trendline(state: TrendlineState) -> Drawing {
 fn through_json(graph: &Graph) -> Graph {
     let workspace = Workspace {
         graph: graph.save(),
-        layout: None,
+        windows: Vec::new(),
+        shells: BTreeMap::new(),
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     let mut no_nodes = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {

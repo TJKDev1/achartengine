@@ -1,8 +1,8 @@
 //! Workspace format of AChartEngine: what goes in a workspace's `workspace.json` (ADR 0010).
 //!
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
-//! (drawings included) and the window's [`ChartLayout`]: its charts, each with a viewport and
-//! panes. [`Workspace::to_json`] writes it, and
+//! (drawings included) and the app's windows, each a [`ChartLayout`] of charts with their
+//! viewports and panes. [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -14,11 +14,11 @@
 //!
 //! # Format
 //!
-//! Version 4 looks like this:
+//! Version 5 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 4,
+//!   "version": 5,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -72,70 +72,73 @@
 //!     ],
 //!     "redo": []
 //!   },
-//!   "layout": {
-//!     "split": 1,
-//!     "direction": "left-to-right",
-//!     "children": [
-//!       {
-//!         "share": 2.0,
-//!         "node": {
-//!           "chart": 0,
-//!           "viewport": {
-//!             "start": 0,
-//!             "end": 86400000000000,
-//!             "y": "auto"
-//!           },
-//!           "panes": [
-//!             {
-//!               "id": 0,
-//!               "height": 1.0,
-//!               "axes": [
+//!   "windows": [
+//!     {
+//!       "window": 0,
+//!       "layout": {
+//!         "split": 1,
+//!         "direction": "left-to-right",
+//!         "children": [
+//!           {
+//!             "share": 2.0,
+//!             "node": {
+//!               "chart": 0,
+//!               "viewport": {
+//!                 "start": 0,
+//!                 "end": 86400000000000,
+//!                 "y": "auto"
+//!               },
+//!               "panes": [
 //!                 {
-//!                   "id": 1,
-//!                   "side": "right",
-//!                   "y": "auto"
+//!                   "id": 0,
+//!                   "height": 1.0,
+//!                   "axes": [
+//!                     {
+//!                       "id": 1,
+//!                       "side": "right",
+//!                       "y": "auto"
+//!                     }
+//!                   ]
 //!                 }
-//!               ]
+//!               ],
+//!               "link": 1,
+//!               "symbol": "BTC-USD"
 //!             }
-//!           ],
-//!           "link": 1,
-//!           "symbol": "BTC-USD"
-//!         }
+//!           },
+//!           {
+//!             "share": 1.0,
+//!             "node": {
+//!               "chart": 2,
+//!               "viewport": null,
+//!               "panes": [
+//!                 {
+//!                   "id": 0,
+//!                   "height": 1.0,
+//!                   "axes": [
+//!                     {
+//!                       "id": 1,
+//!                       "side": "right",
+//!                       "y": "auto"
+//!                     }
+//!                   ]
+//!                 }
+//!               ],
+//!               "link": 1,
+//!               "symbol": "BTC-USD"
+//!             }
+//!           }
+//!         ]
 //!       },
-//!       {
-//!         "share": 1.0,
-//!         "node": {
-//!           "chart": 2,
-//!           "viewport": {
-//!             "start": 0,
-//!             "end": 604800000000000,
-//!             "y": "auto"
-//!           },
-//!           "panes": [
-//!             {
-//!               "id": 0,
-//!               "height": 1.0,
-//!               "axes": [
-//!                 {
-//!                   "id": 1,
-//!                   "side": "right",
-//!                   "y": "auto"
-//!                 }
-//!               ]
-//!             }
-//!           ],
-//!           "link": 1,
-//!           "symbol": "BTC-USD"
-//!         }
-//!       }
-//!     ]
-//!   },
+//!       "panels": []
+//!     }
+//!   ],
 //!   "drawings": [
 //!     {
 //!       "tool": "trendline",
 //!       "state": "92cd03e8cd07d0"
 //!     }
-//!   ]
+//!   ],
+//!   "shells": {}
 //! }
 //! ```
 //!
@@ -146,14 +149,24 @@
 //!   encoding are kept byte for byte as `settings_msgpack`, in hex.
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
-//! - `layout` is the window's [`ChartLayout`] (ADR 0051): a chart, with `chart` its id, or a
-//!   split, with `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
+//! - `windows` are the app's windows (ADR 0066), each with its key in `window` and its
+//!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
+//!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes, its `link`
-//!   group and its `symbol`, either `null` when it has none. `layout` is `null` in a workspace
-//!   without a chart, such as a headless run. Version 3 has a top-level `viewport` and `panes`
-//!   for its one chart in place of `layout`, and differs from version 4 in nothing else. A
-//!   version 1 to 3 file opens as a layout of that chart with id 0, the default panes if `panes`
-//!   is `null` and no link group or symbol, or with no layout if `viewport` is `null`.
+//!   group and its `symbol`, the last two `null` when it has none. A `null` viewport shows every
+//!   row, with new rows coming into view. `windows` is empty in a workspace without a chart,
+//!   such as a headless run. They are written in the order of their keys and read in any
+//!   order. Each key is below 2^53 and names one window ([`check_windows`]).
+//! - A window's `panels` are the node ids of its panels, and `shells` holds each shell's state
+//!   in hex by the shell's id (#309). Nothing in the engine fills them yet: a read keeps what
+//!   they hold for the next write, and a missing one is empty. No node is a panel twice. A
+//!   window of panels alone has a `null` layout, and a window has a chart or a panel.
+//! - Version 4 has one `layout` in place of `windows`, `null` without a chart, and its charts
+//!   always have a viewport. It opens as one window with key 0, or none. Version 3 has a
+//!   top-level `viewport` and `panes` for its one chart in place of `layout`, and differs from
+//!   version 4 in nothing else. A version 1 to 3 file opens as one window with key 0 holding a
+//!   layout of that chart with id 0, the default panes if `panes` is `null` and no link group or
+//!   symbol, or with no window if `viewport` is `null`.
 //! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
 //!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
 //!   connections are all forward edges.
@@ -178,10 +191,12 @@ mod json;
 mod read;
 mod write;
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::SavedGraph;
+use achart_core::{NodeId, SavedGraph};
 use achart_view::{ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
@@ -191,16 +206,96 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 4;
+pub const FORMAT_VERSION: u64 = 5;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     /// The graph, as [`Graph::save`](achart_core::Graph::save) gives it, with its drawings.
     pub graph: SavedGraph,
-    /// The window's charts, with their viewports, panes and link groups. `None` without a
-    /// chart.
+    /// The app's windows, each with its charts and panels. Empty without a window, as in a
+    /// headless run. [`check_windows`] gives the rules they keep, which reading checks and
+    /// `achart-desktop` checks before it writes.
+    pub windows: Vec<SavedWindow>,
+    /// Each shell's state, by the shell's id, in the bytes the shell gave (#309). Nothing in
+    /// the engine writes one yet, and a load keeps those it reads.
+    pub shells: BTreeMap<String, Vec<u8>>,
+}
+
+/// A window as `workspace.json` keeps it: its key, its charts and its panels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedWindow {
+    /// The key the app named the window by, such as `achart-desktop`'s `WindowKey`, below
+    /// [`MAX_WINDOW_KEY`]. A load gives the window the same key, as it gives each node its
+    /// saved id.
+    pub key: u64,
+    /// The window's charts, with their viewports, panes, link groups and symbols, or `None` if
+    /// it holds only panels.
     pub layout: Option<ChartLayout>,
+    /// The node ids of the panels in the window (#309). Nothing in the engine opens a panel
+    /// yet, and a load keeps those it reads.
+    pub panels: Vec<NodeId>,
+}
+
+/// The bound every window key stays below: 2^53, the integers every JSON reader keeps exactly,
+/// whatever language it is written in.
+pub const MAX_WINDOW_KEY: u64 = 1 << 53;
+
+/// Why windows break a rule of [`check_windows`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsError {
+    /// Two windows have this key.
+    DuplicateWindow(u64),
+    /// A window's key isn't below [`MAX_WINDOW_KEY`].
+    KeyTooHigh(u64),
+    /// A window with this key has neither a chart nor a panel, so it shows nothing.
+    EmptyWindow(u64),
+    /// This node is listed as a panel twice, in one window or in two.
+    DuplicatePanel(NodeId),
+}
+
+impl fmt::Display for WindowsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateWindow(key) => write!(f, "two windows have the key {key}"),
+            Self::KeyTooHigh(key) => {
+                write!(f, "window key {key} isn't below 2^53")
+            }
+            Self::EmptyWindow(key) => write!(f, "window {key} has neither a chart nor a panel"),
+            Self::DuplicatePanel(node) => {
+                write!(f, "node {} is listed as a panel twice", node.index())
+            }
+        }
+    }
+}
+
+impl core::error::Error for WindowsError {}
+
+/// Checks the rules `workspace.json` keeps for its windows: each key is below
+/// [`MAX_WINDOW_KEY`] and used once, each window has a chart or a panel, and no node is a panel
+/// twice.
+///
+/// # Errors
+///
+/// The first rule broken, as a [`WindowsError`].
+pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
+    let mut keys = BTreeSet::new();
+    let mut panels = BTreeSet::new();
+    for window in windows {
+        if window.key >= MAX_WINDOW_KEY {
+            return Err(WindowsError::KeyTooHigh(window.key));
+        }
+        if !keys.insert(window.key) {
+            return Err(WindowsError::DuplicateWindow(window.key));
+        }
+        if window.layout.is_none() && window.panels.is_empty() {
+            return Err(WindowsError::EmptyWindow(window.key));
+        }
+        if let Some(&node) = window.panels.iter().find(|&&node| !panels.insert(node)) {
+            return Err(WindowsError::DuplicatePanel(node));
+        }
+    }
+    Ok(())
 }
 
 /// Why [`Workspace::from_json`] couldn't read a workspace.
@@ -226,6 +321,8 @@ pub enum ReadError {
     Panes(LayoutError),
     /// The layout breaks a rule of [`ChartLayout::new`].
     Layout(ChartLayoutError),
+    /// The windows break a rule of [`check_windows`].
+    Windows(WindowsError),
 }
 
 impl fmt::Display for ReadError {
@@ -241,6 +338,7 @@ impl fmt::Display for ReadError {
             Self::Viewport(error) => write!(f, "viewport: {error}"),
             Self::Panes(error) => write!(f, "panes: {error}"),
             Self::Layout(error) => write!(f, "layout: {error}"),
+            Self::Windows(error) => write!(f, "windows: {error}"),
         }
     }
 }
@@ -248,7 +346,11 @@ impl fmt::Display for ReadError {
 impl core::error::Error for ReadError {}
 
 impl Workspace {
-    /// Writes the workspace as `workspace.json` text, in format version [`FORMAT_VERSION`].
+    /// Writes the workspace as `workspace.json` text, in format version [`FORMAT_VERSION`],
+    /// with the windows in the order of their keys.
+    ///
+    /// It doesn't check the windows: text from windows that break a rule of [`check_windows`]
+    /// won't read back.
     #[must_use]
     pub fn to_json(&self) -> String {
         json::write(&write::workspace(self))

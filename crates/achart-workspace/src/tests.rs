@@ -2,6 +2,7 @@
 
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -19,7 +20,9 @@ use achart_view::{
     Viewport, ViewportError, YAxis, YRange,
 };
 
-use crate::{FORMAT_VERSION, ReadError, SyntaxError, Workspace};
+use crate::{
+    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedWindow, SyntaxError, WindowsError, Workspace,
+};
 
 /// A source of one `close` per step, drawn from its random numbers.
 #[derive(Debug)]
@@ -124,7 +127,7 @@ fn layout() -> PaneLayout {
     .unwrap()
 }
 
-/// A graph of `noise → pass`, with a removed node between them, and a chart.
+/// A graph of `noise → pass`, with a removed node between them, and two windows of charts.
 fn saved_chart() -> (Graph, Workspace) {
     let mut graph = Graph::with_seed(11);
     let noise = graph
@@ -148,16 +151,29 @@ fn saved_chart() -> (Graph, Workspace) {
         tool: String::from("trendline"),
         state: vec![0x92, 0x01, 0xff],
     });
+    let workspace = Workspace {
+        graph: graph.save(),
+        windows: saved_windows([pass, noise]),
+        shells: BTreeMap::from([(String::from("a \"b\""), vec![0x00, 0xff])]),
+    };
+    (graph, workspace)
+}
+
+/// A window of one chart, a window of three charts, one with a range and two that show every
+/// row, with the first of `panels`, and a window of the second of `panels` alone, in the order
+/// of their keys.
+fn saved_windows(panels: [NodeId; 2]) -> Vec<SavedWindow> {
+    let [panel, alone] = panels;
     let mut viewport = Viewport::new(Timestamp(-10), Timestamp(1_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(-1.5, 2.0));
     let mut charts = ChartLayout::single(Chart {
-        viewport,
+        viewport: Some(viewport),
         panes: layout(),
         link: Some(LinkGroup(1)),
         symbol: Some(String::from("a \"b\"")),
     });
     let second = Chart {
-        viewport: Viewport::new(Timestamp(0), Timestamp(5)).unwrap(),
+        viewport: None,
         panes: PaneLayout::default(),
         link: None,
         symbol: None,
@@ -173,11 +189,29 @@ fn saved_chart() -> (Graph, Workspace) {
     charts
         .split(below, Direction::LeftToRight, Place::Before, second)
         .unwrap();
-    let workspace = Workspace {
-        graph: graph.save(),
-        layout: Some(charts),
-    };
-    (graph, workspace)
+    let other = ChartLayout::single(Chart {
+        viewport: Some(Viewport::new(Timestamp(0), Timestamp(5)).unwrap()),
+        panes: PaneLayout::default(),
+        link: Some(LinkGroup(1)),
+        symbol: None,
+    });
+    vec![
+        SavedWindow {
+            key: 0,
+            layout: Some(other),
+            panels: Vec::new(),
+        },
+        SavedWindow {
+            key: 3,
+            layout: Some(charts),
+            panels: vec![panel],
+        },
+        SavedWindow {
+            key: 8,
+            layout: None,
+            panels: vec![alone],
+        },
+    ]
 }
 
 #[test]
@@ -384,7 +418,8 @@ fn version_3_still_opens() {
             drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
             history: fixture_history(),
         },
-        layout: None,
+        windows: Vec::new(),
+        shells: BTreeMap::new(),
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
@@ -627,19 +662,24 @@ fn version_1_still_opens() {
             }],
             history: SavedHistory::default(),
         },
-        layout: Some(ChartLayout::single(Chart {
-            viewport,
-            panes: layout(),
-            link: None,
-            symbol: None,
-        })),
+        windows: vec![SavedWindow {
+            key: 0,
+            layout: Some(ChartLayout::single(Chart {
+                viewport: Some(viewport),
+                panes: layout(),
+                link: None,
+                symbol: None,
+            })),
+            panels: Vec::new(),
+        }],
+        shells: BTreeMap::new(),
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
 }
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r#"{
-  "version": 4,
+  "version": 5,
   "seed": 7,
   "nodes": [
     {
@@ -750,70 +790,76 @@ const WRITTEN: &str = r#"{
       ]
     ]
   },
-  "layout": {
-    "split": 1,
-    "direction": "top-to-bottom",
-    "children": [
-      {
-        "share": 1.0,
-        "node": {
-          "chart": 0,
-          "viewport": {
-            "start": 1,
-            "end": 2,
-            "y": "auto"
-          },
-          "panes": [
-            {
-              "id": 0,
-              "height": 1.0,
-              "axes": [
+  "windows": [
+    {
+      "window": 4,
+      "layout": {
+        "split": 1,
+        "direction": "top-to-bottom",
+        "children": [
+          {
+            "share": 1.0,
+            "node": {
+              "chart": 0,
+              "viewport": {
+                "start": 1,
+                "end": 2,
+                "y": "auto"
+              },
+              "panes": [
                 {
-                  "id": 1,
-                  "side": "right",
-                  "y": {
-                    "fixed": {
-                      "start": "NaN",
-                      "end": "-inf"
+                  "id": 0,
+                  "height": 1.0,
+                  "axes": [
+                    {
+                      "id": 1,
+                      "side": "right",
+                      "y": {
+                        "fixed": {
+                          "start": "NaN",
+                          "end": "-inf"
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
-              ]
+              ],
+              "link": 7,
+              "symbol": "a \"b\""
             }
-          ],
-          "link": 7,
-          "symbol": "a \"b\""
-        }
-      },
-      {
-        "share": 0.5,
-        "node": {
-          "chart": 2,
-          "viewport": {
-            "start": 1,
-            "end": 2,
-            "y": "auto"
           },
-          "panes": [
-            {
-              "id": 0,
-              "height": 1.0,
-              "axes": [
+          {
+            "share": 0.5,
+            "node": {
+              "chart": 2,
+              "viewport": null,
+              "panes": [
                 {
-                  "id": 1,
-                  "side": "right",
-                  "y": "auto"
+                  "id": 0,
+                  "height": 1.0,
+                  "axes": [
+                    {
+                      "id": 1,
+                      "side": "right",
+                      "y": "auto"
+                    }
+                  ]
                 }
-              ]
+              ],
+              "link": null,
+              "symbol": null
             }
-          ],
-          "link": null,
-          "symbol": null
-        }
-      }
-    ]
-  },
-  "drawings": []
+          }
+        ]
+      },
+      "panels": [3, 1]
+    }
+  ],
+  "drawings": [],
+  "shells": {
+    "desk": "81a1",
+    "grid": ""
+  }
 }
 "#;
 
@@ -869,12 +915,11 @@ fn written_history() -> SavedHistory {
     }
 }
 
-/// The layout [`writes_the_current_format`] writes: a split of two charts, one with a link
-/// group and a symbol to escape and one with neither.
+/// The layout [`writes_the_current_format`] writes: a split of two charts, one with a range,
+/// a link group and a symbol to escape and one with none of them.
 fn written_layout() -> ChartLayout {
-    let viewport = Viewport::new(Timestamp(1), Timestamp(2)).unwrap();
     let first = Chart {
-        viewport,
+        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -889,7 +934,7 @@ fn written_layout() -> ChartLayout {
         symbol: Some(String::from("a \"b\"")),
     };
     let second = Chart {
-        viewport,
+        viewport: None,
         panes: PaneLayout::default(),
         link: None,
         symbol: None,
@@ -955,7 +1000,15 @@ fn writes_the_current_format() {
             drawings: Vec::new(),
             history: written_history(),
         },
-        layout: Some(written_layout()),
+        windows: vec![SavedWindow {
+            key: 4,
+            layout: Some(written_layout()),
+            panels: vec![NodeId::from_index(3), NodeId::from_index(1)],
+        }],
+        shells: BTreeMap::from([
+            (String::from("grid"), Vec::new()),
+            (String::from("desk"), vec![0x81, 0xa1]),
+        ]),
     };
     assert_eq!(workspace.to_json(), WRITTEN);
 }
@@ -984,7 +1037,8 @@ fn settings_keep_their_types_and_bits() {
             drawings: Vec::new(),
             history: SavedHistory::default(),
         },
-        layout: None,
+        windows: Vec::new(),
+        shells: BTreeMap::new(),
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(read, workspace, "the same bytes come back");
@@ -1020,7 +1074,8 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 drawings: Vec::new(),
                 history: SavedHistory::default(),
             },
-            layout: None,
+            windows: Vec::new(),
+            shells: BTreeMap::new(),
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
@@ -1029,10 +1084,10 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
 }
 
 /// A workspace of the current version that the error cases below change one part of.
-const BASE: &str = r#"{"version": 4, "seed": 0,
+const BASE: &str = r#"{"version": 5, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
-    "layout": {"split": 1, "direction": "left-to-right", "children": [
+    "windows": [{"window": 2, "layout": {"split": 1, "direction": "left-to-right", "children": [
         {"share": 1.0, "node": {"chart": 0,
             "viewport": {"start": 0, "end": 1, "y": "auto"},
             "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 0, "side": "left", "y": "auto"}]}],
@@ -1041,7 +1096,12 @@ const BASE: &str = r#"{"version": 4, "seed": 0,
             "viewport": {"start": 5, "end": 9, "y": "auto"},
             "panes": [{"id": 0, "height": 2.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
             "link": null, "symbol": null}}]},
+        "panels": [0, 7]},
+        {"window": 5, "layout": {"chart": 0, "viewport": null,
+            "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+            "link": null, "symbol": null}}],
     "drawings": [{"tool": "t", "state": ""}],
+    "shells": {"s": "00"},
     "history": {"undo": [], "redo": []}}"#;
 
 /// [`BASE`] with its first `part` replaced by `by`.
@@ -1064,8 +1124,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 4"#,
-        by: r#""version": "4""#,
+        part: r#""version": 5"#,
+        by: r#""version": "5""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -1126,7 +1186,7 @@ const BAD_VALUES: &[BadValue] = &[
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": -1e999"#,
-        path: "layout.children[0].node.panes[0].height",
+        path: "windows[0].layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
@@ -1210,182 +1270,230 @@ const BAD_VALUES: &[BadValue] = &[
     BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"}"#,
         by: r#""viewport": []"#,
-        path: "layout.children[0].node.viewport",
+        path: "windows[0].layout.children[0].node.viewport",
         expected: "an object",
     },
     BadValue {
         part: r#""start": 0,"#,
         by: r#""start": 0.5,"#,
-        path: "layout.children[0].node.viewport.start",
+        path: "windows[0].layout.children[0].node.viewport.start",
         expected: "an integer of nanoseconds",
     },
     BadValue {
         part: r#""end": 1,"#,
         by: r#""end": "1","#,
-        path: "layout.children[0].node.viewport.end",
+        path: "windows[0].layout.children[0].node.viewport.end",
         expected: "an integer of nanoseconds",
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": "fixed""#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"start": 1.0}}"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"end": 1.0}}"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": [1.0, 2.0]}"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"fixed": {"start": 0.0, "end": 1.0}, "x": 1}"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": {"range": {"start": 0.0, "end": 1.0}}"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""end": 1, "y": "auto""#,
         by: r#""end": 1, "y": null"#,
-        path: "layout.children[0].node.viewport.y",
+        path: "windows[0].layout.children[0].node.viewport.y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""panes": [{"id": 0,"#,
         by: r#""panes": [{"id": "0","#,
-        path: "layout.children[0].node.panes[0].id",
+        path: "windows[0].layout.children[0].node.panes[0].id",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": "tall""#,
-        path: "layout.children[0].node.panes[0].height",
+        path: "windows[0].layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
         part: r#""height": 1.0"#,
         by: r#""height": true"#,
-        path: "layout.children[0].node.panes[0].height",
+        path: "windows[0].layout.children[0].node.panes[0].height",
         expected: "a number",
     },
     BadValue {
         part: r#""axes": [{"id": 0, "side": "left", "y": "auto"}]"#,
         by: r#""axes": {}"#,
-        path: "layout.children[0].node.panes[0].axes",
+        path: "windows[0].layout.children[0].node.panes[0].axes",
         expected: "an array",
     },
     BadValue {
         part: r#""axes": [{"id": 0,"#,
         by: r#""axes": [{"id": -1,"#,
-        path: "layout.children[0].node.panes[0].axes[0].id",
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].id",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""side": "left""#,
         by: r#""side": "top""#,
-        path: "layout.children[0].node.panes[0].axes[0].side",
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].side",
         expected: "\"left\", \"right\" or \"hidden\"",
     },
     BadValue {
         part: r#""side": "left""#,
         by: r#""side": 0"#,
-        path: "layout.children[0].node.panes[0].axes[0].side",
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].side",
         expected: "\"left\", \"right\" or \"hidden\"",
     },
     BadValue {
         part: r#""side": "left", "y": "auto""#,
         by: r#""side": "left", "y": 1"#,
-        path: "layout.children[0].node.panes[0].axes[0].y",
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].y",
         expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"},"#,
         by: "",
-        path: "layout.children[0].node.viewport",
-        expected: "an object",
+        path: "windows[0].layout.children[0].node.viewport",
+        expected: "an object or null",
     },
     BadValue {
         part: r#""split": 1"#,
         by: r#""split": "1""#,
-        path: "layout.split",
+        path: "windows[0].layout.split",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""layout": {"split": 1, "#,
         by: r#""layout": {"#,
-        path: "layout",
+        path: "windows[0].layout",
         expected: "a chart or a split",
     },
     BadValue {
         part: r#""direction": "left-to-right""#,
         by: r#""direction": "across""#,
-        path: "layout.direction",
+        path: "windows[0].layout.direction",
         expected: r#""left-to-right" or "top-to-bottom""#,
     },
     BadValue {
         part: r#""children": ["#,
         by: r#""children": 1, "old": ["#,
-        path: "layout.children",
+        path: "windows[0].layout.children",
         expected: "an array",
     },
     BadValue {
         part: r#""share": 1.0"#,
         by: r#""share": "wide""#,
-        path: "layout.children[0].share",
+        path: "windows[0].layout.children[0].share",
         expected: "a number",
     },
     BadValue {
         part: r#"{"share": 1.0, "node": "#,
         by: r#"{"share": 1.0, "nodes": "#,
-        path: "layout.children[0].node",
+        path: "windows[0].layout.children[0].node",
         expected: "a chart or a split",
     },
     BadValue {
         part: r#""node": {"chart": 0,"#,
         by: r#""node": {"graph": 0,"#,
-        path: "layout.children[0].node",
+        path: "windows[0].layout.children[0].node",
         expected: "a chart or a split",
     },
     BadValue {
         part: r#""node": {"chart": 0,"#,
         by: r#""node": {"chart": 0, "split": 9, "direction": "left-to-right", "children": [],"#,
-        path: "layout.children[0].node",
+        path: "windows[0].layout.children[0].node",
         expected: "a chart or a split",
     },
     BadValue {
         part: r#""node": {"chart": 0,"#,
         by: r#""node": {"chart": -1,"#,
-        path: "layout.children[0].node.chart",
+        path: "windows[0].layout.children[0].node.chart",
         expected: "an unsigned integer",
     },
     BadValue {
         part: r#""link": 3"#,
         by: r#""link": "red""#,
-        path: "layout.children[0].node.link",
+        path: "windows[0].layout.children[0].node.link",
         expected: "an unsigned integer or null",
     },
     BadValue {
         part: r#""symbol": "s""#,
         by: r#""symbol": 5"#,
-        path: "layout.children[0].node.symbol",
+        path: "windows[0].layout.children[0].node.symbol",
         expected: "a string or null",
+    },
+    BadValue {
+        part: r#""windows": ["#,
+        by: r#""windows": 3, "old": ["#,
+        path: "windows",
+        expected: "an array",
+    },
+    BadValue {
+        part: r#"{"window": 2,"#,
+        by: r#"{"window": "2","#,
+        path: "windows[0].window",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#"{"window": 2, "layout": "#,
+        by: r#"{"window": 2, "charts": "#,
+        path: "windows[0].layout",
+        expected: "a chart, a split or null",
+    },
+    BadValue {
+        part: r#""panels": [0, 7]"#,
+        by: r#""panels": {}"#,
+        path: "windows[0].panels",
+        expected: "an array",
+    },
+    BadValue {
+        part: r#""panels": [0, 7]"#,
+        by: r#""panels": [0, -7]"#,
+        path: "windows[0].panels[1]",
+        expected: "an unsigned integer",
+    },
+    BadValue {
+        part: r#""shells": {"s": "00"}"#,
+        by: r#""shells": []"#,
+        path: "shells",
+        expected: "an object",
+    },
+    BadValue {
+        part: r#""shells": {"s": "00"}"#,
+        by: r#""shells": {"s": "0"}"#,
+        path: "shells.s",
+        expected: "a string of hex digits",
+    },
+    BadValue {
+        part: r#"{"window": 5,"#,
+        by: r#"3, {"window": 5,"#,
+        path: "windows[1]",
+        expected: "an object",
     },
     BadValue {
         part: r#""tool": "t""#,
@@ -1462,20 +1570,187 @@ fn unknown_versions_are_refused() {
 #[test]
 fn a_chart_is_optional() {
     let text = r#"{"version": 1, "seed": 0, "nodes": [], "connections": [], "drawings": []}"#;
+    assert_eq!(Workspace::from_json(text).unwrap().windows, [], "version 1");
+    let text = VERSION_4.replacen(r#""layout": {"#, r#""layout": null, "old": {"#, 1);
     assert_eq!(
-        Workspace::from_json(text).unwrap().layout,
-        None,
-        "version 1"
-    );
-    let text = with(
-        r#""layout": {"split": 1,"#,
-        r#""layout": null, "old": {"split": 1,"#,
-    );
-    assert_eq!(
-        Workspace::from_json(&text).unwrap().layout,
-        None,
+        Workspace::from_json(&text).unwrap().windows,
+        [],
         "version 4"
     );
+    let text = format!(r#"{{"version": 5, "windows": [], {VERSION_4_GRAPH}}}"#);
+    let read = Workspace::from_json(&text).unwrap();
+    assert_eq!(read.windows, [], "version 5");
+    assert!(read.shells.is_empty(), "no shells without the member");
+}
+
+/// The members of [`VERSION_4`] besides its layout.
+const VERSION_4_GRAPH: &str = r#""seed": 0, "nodes": [], "connections": [], "drawings": [],
+    "history": {"undo": [], "redo": []}"#;
+
+/// A version 4 workspace with one chart.
+const VERSION_4: &str = r#"{"version": 4, "seed": 0, "nodes": [], "connections": [],
+    "drawings": [], "history": {"undo": [], "redo": []},
+    "layout": {"chart": 0, "viewport": {"start": 0, "end": 1, "y": "auto"},
+        "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "left", "y": "auto"}]}],
+        "link": null, "symbol": null}}"#;
+
+#[test]
+fn version_4_opens_as_window_0() {
+    let read = Workspace::from_json(VERSION_4).unwrap();
+    let keys: Vec<u64> = read.windows.iter().map(|window| window.key).collect();
+    assert_eq!(keys, [0], "one window");
+    let charts = read
+        .windows
+        .first()
+        .unwrap()
+        .layout
+        .as_ref()
+        .unwrap()
+        .charts();
+    let viewports: Vec<_> = charts.iter().map(|(_, chart)| chart.viewport).collect();
+    assert_eq!(
+        viewports,
+        [Some(Viewport::new(Timestamp(0), Timestamp(1)).unwrap())],
+        "its chart's range"
+    );
+}
+
+#[test]
+fn only_version_5_shows_every_row_with_a_null_viewport() {
+    let text = VERSION_4.replacen(
+        r#""viewport": {"start": 0, "end": 1, "y": "auto"}"#,
+        r#""viewport": null"#,
+        1,
+    );
+    assert_eq!(
+        Workspace::from_json(&text),
+        Err(ReadError::Field {
+            path: String::from("layout.viewport"),
+            expected: "an object",
+        }),
+        "version 4 always has a range"
+    );
+    let chart = |viewport| {
+        format!(
+            r#"{{"chart": 0, "viewport": {viewport}, "panes": [{{"id": 0, "height": 1.0,
+                "axes": [{{"id": 1, "side": "left", "y": "auto"}}]}}], "link": null,
+                "symbol": null}}"#
+        )
+    };
+    let split = format!(
+        r#"{{"version": 4, {VERSION_4_GRAPH}, "layout": {{"split": 1,
+            "direction": "left-to-right", "children": [{{"share": 1.0, "node": {}}},
+            {{"share": 1.0, "node": {}}}]}}}}"#,
+        chart("null"),
+        chart(r#"{"start": 0, "end": 1, "y": "auto"}"#).replacen(
+            r#""chart": 0"#,
+            r#""chart": 2"#,
+            1
+        ),
+    );
+    assert_eq!(
+        Workspace::from_json(&split),
+        Err(ReadError::Field {
+            path: String::from("layout.children[0].node.viewport"),
+            expected: "an object",
+        }),
+        "nor does a chart in a split"
+    );
+    let read = Workspace::from_json(BASE).unwrap();
+    let window = read.windows.get(1).unwrap();
+    assert_eq!(
+        window
+            .layout
+            .as_ref()
+            .unwrap()
+            .chart(ChartId(0))
+            .unwrap()
+            .viewport,
+        None,
+        "version 5"
+    );
+}
+
+#[test]
+fn the_windows_keep_their_rules() {
+    let refused = |part, by| match Workspace::from_json(&with(part, by)) {
+        Err(ReadError::Windows(error)) => error,
+        other => panic!("{part} as {by}: {other:?}"),
+    };
+    assert_eq!(
+        refused(r#"{"window": 5,"#, r#"{"window": 2,"#),
+        WindowsError::DuplicateWindow(2),
+        "a key used twice"
+    );
+    assert_eq!(
+        refused(r#"{"window": 5,"#, r#"{"window": 9007199254740992,"#),
+        WindowsError::KeyTooHigh(MAX_WINDOW_KEY),
+        "a key at the bound"
+    );
+    let highest = with(r#"{"window": 5,"#, r#"{"window": 9007199254740991,"#);
+    let keys: Vec<u64> = Workspace::from_json(&highest)
+        .unwrap()
+        .windows
+        .iter()
+        .map(|window| window.key)
+        .collect();
+    assert_eq!(keys, [2, MAX_WINDOW_KEY - 1], "the highest key opens");
+    assert_eq!(
+        refused(r#""panels": [0, 7]"#, r#""panels": [7, 0, 7]"#),
+        WindowsError::DuplicatePanel(NodeId::from_index(7)),
+        "a panel twice in one window"
+    );
+    assert_eq!(
+        refused(
+            r#""link": null, "symbol": null}}],"#,
+            r#""link": null, "symbol": null}, "panels": [0]}],"#
+        ),
+        WindowsError::DuplicatePanel(NodeId::from_index(0)),
+        "a panel in two windows"
+    );
+}
+
+#[test]
+fn a_window_of_panels_alone_has_a_null_layout() {
+    let alone = r#"{"window": 5, "layout": null, "panels": [1]}"#;
+    let text = with(
+        r#"{"window": 5, "layout": {"chart": 0, "viewport": null,"#,
+        &format!(r#"{alone}, {{"window": 6, "layout": {{"chart": 0, "viewport": null,"#),
+    );
+    let read = Workspace::from_json(&text).unwrap();
+    let window = read.windows.get(1).unwrap();
+    assert_eq!(
+        (window.key, &window.layout, &window.panels[..]),
+        (5, &None, &[NodeId::from_index(1)][..])
+    );
+    let empty = with(
+        r#"{"window": 5, "layout": {"chart": 0, "viewport": null,"#,
+        r#"{"window": 5, "layout": null}, {"window": 6, "layout": {"chart": 0, "viewport": null,"#,
+    );
+    assert_eq!(
+        Workspace::from_json(&empty),
+        Err(ReadError::Windows(WindowsError::EmptyWindow(5))),
+        "a window that shows nothing"
+    );
+}
+
+#[test]
+fn windows_open_in_any_order_and_save_in_the_order_of_their_keys() {
+    let mut workspace = Workspace::from_json(BASE).unwrap();
+    workspace.windows.reverse();
+    let keys = |workspace: &Workspace| -> Vec<u64> {
+        workspace.windows.iter().map(|window| window.key).collect()
+    };
+    assert_eq!(keys(&workspace), [5, 2]);
+    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    assert_eq!(keys(&read), [2, 5], "written in key order");
+    let reversed = Workspace::from_json(&read.to_json().replacen(
+        r#""window": 2"#,
+        r#""window": 9"#,
+        1,
+    ))
+    .unwrap();
+    assert_eq!(keys(&reversed), [9, 5], "read in the order written");
 }
 
 #[test]
@@ -1523,7 +1798,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 4",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 5",
         ),
         (
             ReadError::Field {
@@ -1543,6 +1818,22 @@ fn read_errors_say_what_is_wrong() {
         (
             ReadError::Layout(ChartLayoutError::LastChart),
             "layout: a window needs at least one chart",
+        ),
+        (
+            ReadError::Windows(WindowsError::DuplicateWindow(3)),
+            "windows: two windows have the key 3",
+        ),
+        (
+            ReadError::Windows(WindowsError::KeyTooHigh(MAX_WINDOW_KEY)),
+            "windows: window key 9007199254740992 isn't below 2^53",
+        ),
+        (
+            ReadError::Windows(WindowsError::EmptyWindow(4)),
+            "windows: window 4 has neither a chart nor a panel",
+        ),
+        (
+            ReadError::Windows(WindowsError::DuplicatePanel(NodeId::from_index(6))),
+            "windows: node 6 is listed as a panel twice",
         ),
     ];
     for (error, message) in cases {
@@ -1615,7 +1906,22 @@ fn the_layout_keeps_its_rules() {
 
 #[test]
 fn the_base_layout_reads_as_written() {
-    let read = Workspace::from_json(BASE).unwrap().layout.unwrap();
+    let read = Workspace::from_json(BASE).unwrap();
+    assert_eq!(
+        read.shells,
+        BTreeMap::from([(String::from("s"), vec![0])]),
+        "the shells"
+    );
+    let windows = read.windows;
+    let keys: Vec<u64> = windows.iter().map(|window| window.key).collect();
+    assert_eq!(keys, [2, 5], "the windows in their order");
+    let panels: Vec<&[NodeId]> = windows.iter().map(|window| &window.panels[..]).collect();
+    assert_eq!(
+        panels,
+        [&[NodeId::from_index(0), NodeId::from_index(7)][..], &[]],
+        "the panels, none where the member is missing"
+    );
+    let read = windows[0].layout.as_ref().unwrap();
     let charts: Vec<(u64, Option<LinkGroup>, Option<&str>, i64)> = read
         .charts()
         .iter()
@@ -1624,7 +1930,7 @@ fn the_base_layout_reads_as_written() {
                 id.0,
                 chart.link,
                 chart.symbol.as_deref(),
-                chart.viewport.end().0,
+                chart.viewport.unwrap().end().0,
             )
         })
         .collect();
@@ -1659,12 +1965,16 @@ fn version_3_opens_as_one_chart() {
         "history": {"undo": [], "redo": []}, "#;
     let viewport = Viewport::new(Timestamp(0), Timestamp(1)).unwrap();
     let one = |panes| {
-        Some(ChartLayout::single(Chart {
-            viewport,
-            panes,
-            link: None,
-            symbol: None,
-        }))
+        vec![SavedWindow {
+            key: 0,
+            layout: Some(ChartLayout::single(Chart {
+                viewport: Some(viewport),
+                panes,
+                link: None,
+                symbol: None,
+            })),
+            panels: Vec::new(),
+        }]
     };
     let panes = r#"[{"id": 3, "height": 1.0, "axes": [{"id": 4, "side": "left", "y": "auto"}]}]"#;
     let viewport_json = r#"{"start": 0, "end": 1, "y": "auto"}"#;
@@ -1691,12 +2001,12 @@ fn version_3_opens_as_one_chart() {
             one(PaneLayout::default()),
             "the default panes",
         ),
-        ("null", panes, None, "no viewport, no chart"),
+        ("null", panes, Vec::new(), "no viewport, no chart"),
     ];
     for (viewport, panes, expected, case) in cases {
         let text = format!(r#"{base}"viewport": {viewport}, "panes": {panes}}}"#);
         assert_eq!(
-            Workspace::from_json(&text).unwrap().layout,
+            Workspace::from_json(&text).unwrap().windows,
             expected,
             "{case}"
         );
@@ -1717,7 +2027,7 @@ fn version_4_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
     let text = include_str!("../fixtures/version-4.json");
     let read = Workspace::from_json(text).unwrap();
-    let viewport = |start, end| Viewport::new(Timestamp(start), Timestamp(end)).unwrap();
+    let viewport = |start, end| Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
     let chart = |id, viewport, link: Option<u64>, symbol: Option<&str>| LayoutNode::Chart {
         id: ChartId(id),
         chart: Chart {
@@ -1727,7 +2037,7 @@ fn version_4_still_opens() {
             symbol: symbol.map(String::from),
         },
     };
-    let mut fixed = viewport(0, 3_600_000_000_000);
+    let mut fixed = Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap();
     fixed.y = YRange::Fixed(Span::new(10.0, 20.0));
     let right = LayoutNode::Split(Split {
         id: SplitId(3),
@@ -1739,7 +2049,7 @@ fn version_4_still_opens() {
             },
             SplitChild {
                 share: 1.5,
-                node: chart(4, fixed, None, None),
+                node: chart(4, Some(fixed), None, None),
             },
         ],
     });
@@ -1758,9 +2068,92 @@ fn version_4_still_opens() {
         ],
     }))
     .unwrap();
-    assert_eq!(read.layout, Some(expected));
+    assert_eq!(
+        read.windows,
+        [SavedWindow {
+            key: 0,
+            layout: Some(expected),
+            panels: Vec::new(),
+        }]
+    );
     assert_eq!(read.graph.seed, 4);
     assert_eq!(read.graph.nodes.len(), 1);
+}
+
+#[test]
+fn version_5_still_opens() {
+    // This file is frozen: a later format version must still read it to the same workspace.
+    let text = include_str!("../fixtures/version-5.json");
+    let read = Workspace::from_json(text).unwrap();
+    let hour = Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap();
+    let single = ChartLayout::single(fixture_chart(Some(hour), Some(1), Some("BTC-USD")));
+    assert_eq!(
+        read.windows,
+        [
+            SavedWindow {
+                key: 0,
+                layout: Some(single),
+                panels: Vec::new(),
+            },
+            SavedWindow {
+                key: 1,
+                layout: Some(fixture_split()),
+                panels: Vec::new(),
+            },
+            SavedWindow {
+                key: 2,
+                layout: None,
+                panels: vec![NodeId::from_index(0)],
+            },
+        ]
+    );
+    assert_eq!(
+        read.shells,
+        BTreeMap::from([(
+            String::from("achart.desk"),
+            vec![0x81, 0xa4, b't', b'a', b'b', b's', 0x92, 0x00, 0x01]
+        )]),
+        "a shell's state, kept as bytes"
+    );
+    assert_eq!(read.graph.seed, 5);
+    assert_eq!(read.graph.nodes.len(), 1);
+}
+
+/// A chart of the version 5 fixture.
+fn fixture_chart(viewport: Option<Viewport>, link: Option<u64>, symbol: Option<&str>) -> Chart {
+    Chart {
+        viewport,
+        panes: PaneLayout::default(),
+        link: link.map(LinkGroup),
+        symbol: symbol.map(String::from),
+    }
+}
+
+/// The split of window 1 of the version 5 fixture.
+fn fixture_split() -> ChartLayout {
+    let mut fixed = Viewport::new(Timestamp(0), Timestamp(86_400_000_000_000)).unwrap();
+    fixed.y = YRange::Fixed(Span::new(10.0, 20.0));
+    ChartLayout::new(LayoutNode::Split(Split {
+        id: SplitId(1),
+        direction: Direction::LeftToRight,
+        children: vec![
+            SplitChild {
+                share: 2.0,
+                node: LayoutNode::Chart {
+                    id: ChartId(0),
+                    chart: fixture_chart(None, Some(1), Some("BTC-USD")),
+                },
+            },
+            SplitChild {
+                share: 1.0,
+                node: LayoutNode::Chart {
+                    id: ChartId(2),
+                    chart: fixture_chart(Some(fixed), None, None),
+                },
+            },
+        ],
+    }))
+    .unwrap()
 }
 
 #[test]
@@ -1784,7 +2177,12 @@ fn the_deepest_layout_opens_again() {
     );
     let workspace = Workspace {
         graph: SavedGraph::default(),
-        layout: Some(layout),
+        windows: vec![SavedWindow {
+            key: 0,
+            layout: Some(layout),
+            panels: Vec::new(),
+        }],
+        shells: BTreeMap::new(),
     };
     assert_eq!(
         Workspace::from_json(&workspace.to_json()),
@@ -1795,7 +2193,7 @@ fn the_deepest_layout_opens_again() {
 
 fn chart_with_fixed_y() -> Chart {
     Chart {
-        viewport: Viewport::new(Timestamp(1), Timestamp(2)).unwrap(),
+        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,

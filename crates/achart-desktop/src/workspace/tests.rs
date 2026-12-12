@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::error::Error as _;
 use std::fs;
 use std::path::Path;
 
@@ -5,7 +7,7 @@ use achart_core::{
     Drawing, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode, Timestamp,
 };
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
-use achart_workspace::Workspace;
+use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, Workspace};
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 use crate::Host;
@@ -101,13 +103,26 @@ fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
     host
 }
 
-fn layout() -> ChartLayout {
-    ChartLayout::single(Chart {
-        viewport: Viewport::new(Timestamp(2), Timestamp(5)).unwrap(),
+fn windows() -> Vec<SavedWindow> {
+    let chart = |viewport| Chart {
+        viewport,
         panes: PaneLayout::default(),
         link: Some(LinkGroup(4)),
         symbol: Some("walk".into()),
-    })
+    };
+    let range = Viewport::new(Timestamp(2), Timestamp(5)).unwrap();
+    vec![
+        SavedWindow {
+            key: 1,
+            layout: Some(ChartLayout::single(chart(Some(range)))),
+            panels: Vec::new(),
+        },
+        SavedWindow {
+            key: 3,
+            layout: Some(ChartLayout::single(chart(None))),
+            panels: vec![NodeId::from_index(2)],
+        },
+    ]
 }
 
 #[test]
@@ -123,7 +138,7 @@ fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
         [5],
         "five counts"
     );
-    saved.host.save_workspace(&folder, Some(&layout())).unwrap();
+    saved.host.save_workspace(&folder, &windows()).unwrap();
     let graph = saved.host.graph().save();
 
     let mut reopened = Session {
@@ -131,7 +146,7 @@ fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
         ..saved
     };
     let opened = reopened.host.open_workspace(&folder).unwrap();
-    assert_eq!(opened.layout, Some(layout()), "the layout");
+    assert_eq!(opened.windows, windows(), "the windows");
     assert!(opened.unbuilt.is_empty(), "every node was built");
     assert!(opened.unconnected.is_empty(), "every connection was made");
     assert!(!opened.history_dropped, "the history came back");
@@ -174,7 +189,7 @@ fn saving_to_another_folder_moves_the_stores_there() {
     let stale = folder.join(PLUGINS_FOLDER).join("test.gone");
     fs::create_dir_all(&stale).unwrap();
     fs::write(stale.join("store"), b"old").unwrap();
-    session.host.save_workspace(&folder, None).unwrap();
+    session.host.save_workspace(&folder, &[]).unwrap();
     assert!(
         !stale.join("store").exists(),
         "a store of a plugin with none in the session is deleted"
@@ -197,7 +212,7 @@ fn saving_to_another_folder_moves_the_stores_there() {
         count,
         "the old store is left as it was"
     );
-    session.host.save_workspace(&folder, None).unwrap();
+    session.host.save_workspace(&folder, &[]).unwrap();
     session.host.open_workspace(&folder).unwrap();
     session.run(11);
     assert_eq!(
@@ -214,7 +229,7 @@ fn nodes_of_a_plugin_that_isnt_loaded_are_saved_again() {
     let folder = empty_folder("workspace-unbuilt");
     let again = empty_folder("workspace-unbuilt-again");
     let mut session = Session::new(&empty_folder("workspace-unbuilt-stores"));
-    session.host.save_workspace(&folder, None).unwrap();
+    session.host.save_workspace(&folder, &[]).unwrap();
     let graph = session.host.graph().save();
 
     let mut without_sma = reopening_host(&folder.join(PLUGINS_FOLDER), &[PLUGINS[0], PLUGINS[2]]);
@@ -222,7 +237,7 @@ fn nodes_of_a_plugin_that_isnt_loaded_are_saved_again() {
     assert_eq!(opened.unbuilt.len(), 1, "the average wasn't built");
     assert_eq!(opened.unconnected.len(), 1, "nor connected");
     assert!(opened.history_dropped, "its history was dropped");
-    without_sma.save_workspace(&again, None).unwrap();
+    without_sma.save_workspace(&again, &[]).unwrap();
 
     let mut with_sma = reopening_host(&again.join(PLUGINS_FOLDER), &PLUGINS);
     let opened = with_sma.open_workspace(&again).unwrap();
@@ -269,7 +284,8 @@ fn a_workspace_that_doesnt_open_leaves_the_host_as_it_was() {
             nodes: vec![walk_node(1), walk_node(0)],
             ..SavedGraph::default()
         },
-        layout: None,
+        windows: Vec::new(),
+        shells: BTreeMap::new(),
     };
     fs::write(folder.join(WORKSPACE_FILE), out_of_order.to_json()).unwrap();
     let error = host.open_workspace(&folder).unwrap_err();
@@ -297,7 +313,7 @@ fn stores_that_cant_be_listed_stop_the_save() {
     fs::write(&stores, b"not a folder").unwrap();
     let mut host = host(&stores);
     let folder = empty_folder("workspace-unlisted");
-    let error = host.save_workspace(&folder, None).unwrap_err();
+    let error = host.save_workspace(&folder, &[]).unwrap_err();
     assert!(
         matches!(&error, WorkspaceError::Io { path, .. } if *path == stores),
         "{error}"
@@ -328,7 +344,7 @@ fn a_save_that_fails_leaves_the_workspace_it_would_replace() {
     // A folder where the save writes workspace.json first, after every store.
     fs::create_dir_all(folder.join("workspace.json.partial")).unwrap();
 
-    let error = session.host.save_workspace(&folder, None).unwrap_err();
+    let error = session.host.save_workspace(&folder, &[]).unwrap_err();
     assert!(
         matches!(&error, WorkspaceError::Io { path, .. } if path.ends_with("workspace.json.partial")),
         "{error}"
@@ -369,7 +385,7 @@ fn a_save_copies_only_the_stores_of_plugin_ids() {
     // A plugin's folder without a store yet, such as one left by a store that was deleted.
     fs::create_dir_all(stores.join("test.empty")).unwrap();
 
-    session.host.save_workspace(&folder, None).unwrap();
+    session.host.save_workspace(&folder, &[]).unwrap();
     assert_eq!(
         fs::read(&theirs).unwrap(),
         b"theirs",
@@ -415,4 +431,50 @@ fn errors_explain_themselves() {
             "{error} has a source"
         );
     }
+}
+
+#[test]
+fn the_shells_states_save_again_as_they_were_read() {
+    let folder = empty_folder("workspace-shells");
+    fs::create_dir_all(&folder).unwrap();
+    let shells = BTreeMap::from([("desk".to_owned(), vec![1, 2])]);
+    let workspace = Workspace {
+        graph: SavedGraph::default(),
+        windows: Vec::new(),
+        shells: shells.clone(),
+    };
+    fs::write(folder.join(WORKSPACE_FILE), workspace.to_json()).unwrap();
+    let mut host = reopening_host(&empty_folder("workspace-shells-stores"), &[]);
+    host.open_workspace(&folder).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    assert_eq!(Workspace::from_json(&text).unwrap().shells, shells);
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_save_refuses_windows_the_reader_would_refuse() {
+    let folder = empty_folder("workspace-bad-windows");
+    let mut host = reopening_host(&empty_folder("workspace-bad-windows-stores"), &[]);
+    let mut windows = windows();
+    windows[1].key = MAX_WINDOW_KEY;
+    let error = host.save_workspace(&folder, &windows).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WorkspaceError::Windows(WindowsError::KeyTooHigh(MAX_WINDOW_KEY))
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "can't save the windows: window key 9007199254740992 isn't below 2^53"
+    );
+    assert!(error.source().is_some());
+    assert!(!folder.exists(), "nothing was written");
+    windows[1].key = MAX_WINDOW_KEY - 1;
+    host.save_workspace(&folder, &windows).unwrap();
+    let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    assert_eq!(Workspace::from_json(&text).unwrap().windows, windows);
+    fs::remove_dir_all(&folder).unwrap();
 }

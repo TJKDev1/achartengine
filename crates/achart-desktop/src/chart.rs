@@ -10,7 +10,7 @@ use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
-use achart_view::{Area, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
+use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
 use winit::dpi::PhysicalSize;
 
 use crate::DesktopError;
@@ -45,18 +45,19 @@ pub struct Plot {
 
 /// A chart of [`Plot`]s that share a time axis and a y-axis fitted to the visible values.
 ///
-/// It shows every row until the user moves it: dragging with the primary button pans, the
-/// wheel zooms around the pointer, and Home shows every row again. A crosshair follows the
-/// pointer, snapped to the nearest row of the first plot, and the legend shows each plot's
-/// value there, or its last value while the pointer is outside the chart.
+/// It draws the range of a layout's [`Chart`], which the methods take: every row while the
+/// chart's viewport is `None`, as a new chart's is, and the viewport's range once the user
+/// moves it (ADR 0066). Dragging with the primary button pans, the wheel zooms around the
+/// pointer, and Home shows every row again, each by setting the chart's viewport. A crosshair
+/// follows the pointer, snapped to the nearest row of the first plot, and the legend shows each
+/// plot's value there, or its last value while the pointer is outside the chart. It plots every
+/// line in one pane and doesn't read the chart's panes yet (#292).
 ///
 /// The view is app state the journal doesn't record (DESIGN §4.1): it reads the graph and
 /// never changes it.
 #[derive(Clone, Debug)]
 pub struct ChartView {
     plots: Vec<Plot>,
-    /// The range the user moved to, or `None` to show every row.
-    viewport: Option<Viewport>,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -72,27 +73,15 @@ impl ChartView {
     pub fn new(plots: Vec<Plot>) -> Self {
         Self {
             plots,
-            viewport: None,
             pointer: None,
             dragged_to: None,
             followed: None,
         }
     }
 
-    /// The range the user panned or zoomed to, or `None` while the chart shows every row.
-    #[must_use]
-    pub fn viewport(&self) -> Option<Viewport> {
-        self.viewport
-    }
-
-    /// Shows `viewport`'s range from now on, or every row if it's `None`, as when the app opens
-    /// a workspace.
-    pub fn set_viewport(&mut self, viewport: Option<Viewport>) {
-        self.viewport = viewport;
-    }
-
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
-    /// changed, so the window should draw it again.
+    /// changed, so the window should draw it again. A pan, a zoom or Home sets `chart`'s
+    /// viewport.
     ///
     /// # Errors
     ///
@@ -101,10 +90,11 @@ impl ChartView {
     pub fn input(
         &mut self,
         graph: &Graph,
+        chart: &mut Chart,
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError> {
-        self.input_in(graph, input, window_area(size))
+        self.input_in(graph, chart, input, window_area(size))
     }
 
     /// Acts on `input` for the chart drawn in `area` of a window, as [`input`](Self::input)
@@ -116,18 +106,20 @@ impl ChartView {
     pub fn input_in(
         &mut self,
         graph: &Graph,
+        chart: &mut Chart,
         input: &Input,
         area: Area,
     ) -> Result<bool, DesktopError> {
+        let viewport = &mut chart.viewport;
         match input {
-            Input::Pointer(event) => self.pointer_event(graph, event, area),
-            Input::Wheel(event) => self.wheel(graph, event, area),
-            Input::Key(event) => Ok(self.key(event)),
+            Input::Pointer(event) => self.pointer_event(graph, viewport, event, area),
+            Input::Wheel(event) => self.wheel(graph, viewport, event, area),
+            Input::Key(event) => Ok(key(viewport, event)),
             Input::Touch(_) => Ok(false),
         }
     }
 
-    /// The draw list for a window of `size` that the chart fills: each plot's line, the
+    /// The draw list for `chart` in a window of `size` that it fills: each plot's line, the
     /// crosshair and the legend.
     ///
     /// A plot whose output has no dataset yet draws nothing. A window too small for the margins,
@@ -140,12 +132,13 @@ impl ChartView {
     pub fn draw(
         &self,
         graph: &Graph,
+        chart: &Chart,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        self.draw_in(graph, window_area(size))
+        self.draw_in(graph, chart, window_area(size))
     }
 
-    /// The draw list for the chart in `area` of a window, as [`draw`](Self::draw) gives it.
+    /// The draw list for `chart` in `area` of a window, as [`draw`](Self::draw) gives it.
     ///
     /// While the pointer is elsewhere and the chart [follows](Self::follow) a time, it draws
     /// a vertical line on its last row at or before that time, and its legend reads that row.
@@ -153,10 +146,15 @@ impl ChartView {
     /// # Errors
     ///
     /// As [`draw`](Self::draw).
-    pub fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, DesktopError> {
+    pub fn draw_in(
+        &self,
+        graph: &Graph,
+        chart: &Chart,
+        area: Area,
+    ) -> Result<Vec<Command>, DesktopError> {
         let mut commands = Vec::new();
         let mut crosshair = None;
-        if let Some((x, y)) = self.scales(graph, area)? {
+        if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
             for (plot, dataset) in self.datasets(graph) {
                 commands.extend(line(dataset, &plot.column, &x, &y, plot.stroke)?);
             }
@@ -169,9 +167,8 @@ impl ChartView {
         Ok(commands)
     }
 
-    /// The time of the crosshair under the pointer, when the chart is drawn in `area`, or
-    /// `None` while the pointer is off the plot. Charts linked to this one
-    /// [follow](Self::follow) it.
+    /// The time of the crosshair under the pointer, when `chart` is drawn in `area`, or `None`
+    /// while the pointer is off the plot. Charts linked to this one [follow](Self::follow) it.
     ///
     /// # Errors
     ///
@@ -179,12 +176,13 @@ impl ChartView {
     pub fn crosshair_time(
         &self,
         graph: &Graph,
+        chart: &Chart,
         area: Area,
     ) -> Result<Option<Timestamp>, DesktopError> {
         if self.pointer.is_none() {
             return Ok(None);
         }
-        let Some((x, _)) = self.scales(graph, area)? else {
+        let Some((x, _)) = self.scales(graph, chart.viewport, area)? else {
             return Ok(None);
         };
         Ok(self
@@ -211,6 +209,7 @@ impl ChartView {
     fn pointer_event(
         &mut self,
         graph: &Graph,
+        viewport: &mut Option<Viewport>,
         event: &PointerEvent,
         area: Area,
     ) -> Result<bool, DesktopError> {
@@ -227,7 +226,7 @@ impl ChartView {
                 self.pointer = Some(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph, from, event.point, area)?;
+                    self.pan(graph, viewport, [from, event.point], area)?;
                 }
                 Ok(true)
             }
@@ -240,29 +239,35 @@ impl ChartView {
         }
     }
 
-    /// Moves the range so the time under `from` is under `to`.
+    /// Moves `viewport` so the time under the first point is under the second. A move that
+    /// lands on the same time leaves it as it was, so a click on a chart that shows every row
+    /// doesn't stop it following new rows.
     fn pan(
-        &mut self,
+        &self,
         graph: &Graph,
-        from: Point,
-        to: Point,
+        viewport: &mut Option<Viewport>,
+        [from, to]: [Point; 2],
         area: Area,
     ) -> Result<(), DesktopError> {
-        let Some(mut viewport) = self.current_viewport(graph)? else {
+        let Some(mut moved) = self.current_viewport(graph, *viewport)? else {
             return Ok(());
         };
-        let Some(x) = x_scale(&viewport, area)? else {
+        let Some(x) = x_scale(&moved, area)? else {
             return Ok(());
         };
         let by = x.time_at(f64::from(from.x)).0 - x.time_at(f64::from(to.x)).0;
-        viewport.pan(by);
-        self.viewport = Some(viewport);
+        if by == 0 {
+            return Ok(());
+        }
+        moved.pan(by);
+        *viewport = Some(moved);
         Ok(())
     }
 
     fn wheel(
-        &mut self,
+        &self,
         graph: &Graph,
+        viewport: &mut Option<Viewport>,
         event: &WheelEvent,
         area: Area,
     ) -> Result<bool, DesktopError> {
@@ -278,38 +283,30 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(mut viewport) = self.current_viewport(graph)? else {
+        let Some(mut zoomed) = self.current_viewport(graph, *viewport)? else {
             return Ok(false);
         };
-        let Some(x) = x_scale(&viewport, area)? else {
+        let Some(x) = x_scale(&zoomed, area)? else {
             return Ok(false);
         };
         let anchor = x.time_at(f64::from(event.point.x));
         // A scroll so large that the factor isn't finite leaves the range as it is.
-        if viewport.zoom(factor, anchor).is_err() {
+        if zoomed.zoom(factor, anchor).is_err() {
             return Ok(false);
         }
-        self.viewport = Some(viewport);
+        *viewport = Some(zoomed);
         Ok(true)
     }
 
-    /// Home shows every row again.
-    fn key(&mut self, event: &KeyEvent) -> bool {
-        let home = event.key == Key::Named(NamedKey::Home) && event.state == KeyState::Pressed;
-        if home {
-            self.viewport = None;
-        }
-        home
-    }
-
-    /// The scales for the chart in `area`, or `None` if the area is too small for the margins
-    /// or nothing is visible.
+    /// The scales for the chart in `area` showing `viewport`, or every row if it's `None`.
+    /// `None` if the area is too small for the margins or nothing is visible.
     fn scales(
         &self,
         graph: &Graph,
+        viewport: Option<Viewport>,
         area: Area,
     ) -> Result<Option<(TimeScale, LinearScale)>, DesktopError> {
-        let Some(viewport) = self.current_viewport(graph)? else {
+        let Some(viewport) = self.current_viewport(graph, viewport)? else {
             return Ok(None);
         };
         let Some(x) = x_scale(&viewport, area)? else {
@@ -324,10 +321,14 @@ impl ChartView {
         Ok(LinearScale::new(values, pixels).ok().map(|y| (x, y)))
     }
 
-    /// The range the user moved to, or one from the first row of any plot to the last.
-    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, DesktopError> {
-        if self.viewport.is_some() {
-            return Ok(self.viewport);
+    /// `viewport`, or if it's `None`, a range from the first row of any plot to the last.
+    fn current_viewport(
+        &self,
+        graph: &Graph,
+        viewport: Option<Viewport>,
+    ) -> Result<Option<Viewport>, DesktopError> {
+        if viewport.is_some() {
+            return Ok(viewport);
         }
         let mut range: Option<(Timestamp, Timestamp)> = None;
         for (_, dataset) in self.datasets(graph) {
@@ -430,6 +431,15 @@ impl ChartView {
             .iter()
             .filter_map(|plot| Some((plot, graph.output(plot.port)?)))
     }
+}
+
+/// Home shows every row again: it sets `viewport` to `None`.
+fn key(viewport: &mut Option<Viewport>, event: &KeyEvent) -> bool {
+    let home = event.key == Key::Named(NamedKey::Home) && event.state == KeyState::Pressed;
+    if home {
+        *viewport = None;
+    }
+    home
 }
 
 /// The finite value of `column` in `dataset`'s last row at or before `at`, the as-of rule the

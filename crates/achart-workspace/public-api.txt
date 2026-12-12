@@ -9,6 +9,7 @@ pub achart_workspace::ReadError::Syntax(achart_workspace::SyntaxError)
 pub achart_workspace::ReadError::UnknownVersion
 pub achart_workspace::ReadError::UnknownVersion::version: u64
 pub achart_workspace::ReadError::Viewport(achart_view::viewport::ViewportError)
+pub achart_workspace::ReadError::Windows(achart_workspace::WindowsError)
 impl core::clone::Clone for achart_workspace::ReadError
 pub fn achart_workspace::ReadError::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_workspace::ReadError
@@ -28,6 +29,52 @@ impl core::marker::Unpin for achart_workspace::ReadError
 impl core::marker::UnsafeUnpin for achart_workspace::ReadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
+pub enum achart_workspace::WindowsError
+pub achart_workspace::WindowsError::DuplicatePanel(achart_core::graph::NodeId)
+pub achart_workspace::WindowsError::DuplicateWindow(u64)
+pub achart_workspace::WindowsError::EmptyWindow(u64)
+pub achart_workspace::WindowsError::KeyTooHigh(u64)
+impl core::clone::Clone for achart_workspace::WindowsError
+pub fn achart_workspace::WindowsError::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::WindowsError
+impl core::cmp::PartialEq for achart_workspace::WindowsError
+pub fn achart_workspace::WindowsError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_workspace::WindowsError
+impl core::fmt::Debug for achart_workspace::WindowsError
+pub fn achart_workspace::WindowsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::WindowsError
+pub fn achart_workspace::WindowsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::WindowsError
+impl core::marker::StructuralPartialEq for achart_workspace::WindowsError
+impl core::marker::Forget for achart_workspace::WindowsError
+impl core::marker::Freeze for achart_workspace::WindowsError
+impl core::marker::Move for achart_workspace::WindowsError
+impl core::marker::Send for achart_workspace::WindowsError
+impl core::marker::Sync for achart_workspace::WindowsError
+impl core::marker::Unpin for achart_workspace::WindowsError
+impl core::marker::UnsafeUnpin for achart_workspace::WindowsError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::WindowsError
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::WindowsError
+pub struct achart_workspace::SavedWindow
+pub achart_workspace::SavedWindow::key: u64
+pub achart_workspace::SavedWindow::layout: core::option::Option<achart_view::layout::ChartLayout>
+pub achart_workspace::SavedWindow::panels: alloc::vec::Vec<achart_core::graph::NodeId>
+impl core::clone::Clone for achart_workspace::SavedWindow
+pub fn achart_workspace::SavedWindow::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::SavedWindow
+pub fn achart_workspace::SavedWindow::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::SavedWindow
+pub fn achart_workspace::SavedWindow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::SavedWindow
+impl core::marker::Forget for achart_workspace::SavedWindow
+impl core::marker::Freeze for achart_workspace::SavedWindow
+impl core::marker::Move for achart_workspace::SavedWindow
+impl core::marker::Send for achart_workspace::SavedWindow
+impl core::marker::Sync for achart_workspace::SavedWindow
+impl core::marker::Unpin for achart_workspace::SavedWindow
+impl core::marker::UnsafeUnpin for achart_workspace::SavedWindow
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SavedWindow
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SavedWindow
 pub struct achart_workspace::SyntaxError
 pub achart_workspace::SyntaxError::at: usize
 pub achart_workspace::SyntaxError::expected: &'static str
@@ -54,7 +101,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SyntaxError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SyntaxError
 pub struct achart_workspace::Workspace
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
-pub achart_workspace::Workspace::layout: core::option::Option<achart_view::layout::ChartLayout>
+pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>
+pub achart_workspace::Workspace::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl achart_workspace::Workspace
 pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<Self, achart_workspace::ReadError>
 pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String
@@ -75,4 +123,6 @@ impl core::marker::UnsafeUnpin for achart_workspace::Workspace
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Workspace
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Workspace
 pub const achart_workspace::FORMAT_VERSION: u64
+pub const achart_workspace::MAX_WINDOW_KEY: u64
 pub const achart_workspace::VERSION: &str
+pub fn achart_workspace::check_windows(&[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_workspace::WindowsError>
