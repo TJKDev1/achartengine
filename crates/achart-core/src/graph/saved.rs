@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use super::wiring::{self, Connection, Edge};
-use super::{ConnectError, Graph, InputPort, NodeError, NodeId};
+use super::{AppEdit, ConnectError, Graph, InputPort, NodeError, NodeId};
 use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
@@ -166,6 +166,8 @@ pub enum SavedEdit {
         /// The layer's key.
         key: Vec<u8>,
     },
+    /// An app edit. An undo or a redo hands its `apply` to the app.
+    App(AppEdit),
 }
 
 /// A node of a [`SavedGraph`].
@@ -814,6 +816,8 @@ impl SavedEdit {
                 !key.is_empty() && Named::scope(layer.scope).is_none_or(&there)
             }
             Self::RemoveLayer { key } => there(Named::Layer(key.clone())),
+            // The graph doesn't read an app edit, so it fits any graph.
+            Self::App(_) => true,
         }
     }
 
@@ -836,7 +840,8 @@ impl SavedEdit {
             | Self::Disconnect { .. }
             | Self::SetDrawing { .. }
             | Self::SetChart { .. }
-            | Self::SetOwner { .. } => None,
+            | Self::SetOwner { .. }
+            | Self::App(_) => None,
         }
     }
 
@@ -859,7 +864,8 @@ impl SavedEdit {
             | Self::RemoveChart { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => None,
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => None,
         }
     }
 
@@ -882,7 +888,8 @@ impl SavedEdit {
             | Self::RemoveWindow { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => None,
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => None,
         }
     }
 
@@ -904,7 +911,8 @@ impl SavedEdit {
             | Self::RemoveChart { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => None,
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => None,
         }
     }
 
@@ -927,7 +935,8 @@ impl SavedEdit {
             | Self::RemoveChart { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => None,
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => None,
         }
     }
 
@@ -953,7 +962,8 @@ impl SavedEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::RemoveLayer { .. } => Vec::new(),
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => Vec::new(),
         }
     }
 }

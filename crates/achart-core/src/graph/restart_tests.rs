@@ -345,11 +345,19 @@ fn undo_and_redo_restart_the_same_nodes_again() {
     let restarted = [chain.first, chain.second];
     let outputs = |graph: &Graph| outputs(graph, &chain);
     assert_eq!(outputs(&graph), [true; 4], "ran again");
-    assert_eq!(graph.undo(&mut nodes), Ok(true), "undo");
+    assert_eq!(
+        graph.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true),
+        "undo"
+    );
     assert_eq!(outputs(&graph), [true, false, false, true], "undone");
     assert!(!graph.can_undo(), "the restart was one step");
     graph.step(Timestamp(40)).unwrap();
-    assert_eq!(graph.redo(&mut nodes), Ok(true), "redo");
+    assert_eq!(
+        graph.redo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true),
+        "redo"
+    );
     assert_eq!(outputs(&graph), [true, false, false, true], "redone");
     assert!(graph.can_undo() && !graph.can_redo(), "redone");
     graph.step(Timestamp(50)).unwrap();

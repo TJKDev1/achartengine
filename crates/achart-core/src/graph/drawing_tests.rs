@@ -29,13 +29,19 @@ fn states(graph: &Graph) -> Vec<(u64, Vec<u8>)> {
 /// Undoes the latest step, which must exist and touch no node.
 fn undo(graph: &mut Graph) {
     let undone = graph.undo(&mut factory(RandomWalk::new(100.0)));
-    assert_eq!(undone, Ok(true), "there was a step to undo");
+    assert!(
+        undone.is_ok_and(|walked| walked.is_step()),
+        "there was a step to undo"
+    );
 }
 
 /// Redoes the latest undone step, which must exist and touch no node.
 fn redo(graph: &mut Graph) {
     let redone = graph.redo(&mut factory(RandomWalk::new(100.0)));
-    assert_eq!(redone, Ok(true), "there was a step to redo");
+    assert!(
+        redone.is_ok_and(|walked| walked.is_step()),
+        "there was a step to redo"
+    );
 }
 
 #[test]

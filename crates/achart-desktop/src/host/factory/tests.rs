@@ -66,10 +66,10 @@ fn an_undone_removal_puts_the_node_back_with_a_link() {
         "its link went with it"
     );
 
-    assert!(host.undo().unwrap(), "the removal is undone");
+    assert!(host.undo().unwrap().is_step(), "the removal is undone");
     assert!(greets(&mut host, 4), "the visitor put back is greeted");
-    assert!(host.redo().unwrap(), "the removal is made again");
-    assert!(host.undo().unwrap(), "and undone again");
+    assert!(host.redo().unwrap().is_step(), "the removal is made again");
+    assert!(host.undo().unwrap().is_step(), "and undone again");
     assert!(greets(&mut host, 7), "and the visitor is greeted again");
 }
 

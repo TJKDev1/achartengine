@@ -393,8 +393,8 @@ impl App {
                 self.editor.arm(Trendline::KIND);
                 false
             }
-            ChartCommand::Undo => self.chart.graph.undo(&mut NoNodes)?,
-            ChartCommand::Redo => self.chart.graph.redo(&mut NoNodes)?,
+            ChartCommand::Undo => self.chart.graph.undo(&mut NoNodes)?.is_step(),
+            ChartCommand::Redo => self.chart.graph.redo(&mut NoNodes)?.is_step(),
         })
     }
 

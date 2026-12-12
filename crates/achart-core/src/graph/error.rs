@@ -301,12 +301,17 @@ pub enum UndoError {
         /// The edit.
         edit: HostEdit,
     },
-    /// An edit didn't fit the graph, though the history matched it. This would be a bug in the
-    /// graph. The edits before it stay made, and the history is cleared, since it no longer
-    /// matches the graph.
+    /// An edit didn't fit the graph, though the history matched it. This happens after a load,
+    /// when the factory builds a node with other ports than the saved graph had, and would be a
+    /// bug in the graph otherwise. The edits before it stay made, and the history is cleared,
+    /// since it no longer matches the graph.
     Diverged {
         /// The edit.
         edit: HostEdit,
+        /// The bytes of the app edits the step walked before `edit`, in the order to apply
+        /// them, as [`Walked::Step`](super::Walked::Step) gives them. The app applies them to
+        /// stay in step with the graph.
+        app_edits: Vec<Vec<u8>>,
     },
 }
 
@@ -318,7 +323,7 @@ impl fmt::Display for UndoError {
                 f,
                 "can't {edit}, because the factory built a node with other ports than before"
             ),
-            Self::Diverged { edit } => write!(
+            Self::Diverged { edit, .. } => write!(
                 f,
                 "can't {edit}, because the undo history doesn't match the graph, so it was cleared"
             ),

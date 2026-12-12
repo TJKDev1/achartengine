@@ -9,7 +9,7 @@ use crate::chart::{ChartId, ChartState, Owner, WindowId};
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
-use crate::graph::{InputPort, NodeError, NodeId, OutputPort, SavedHistory};
+use crate::graph::{AppEdit, InputPort, NodeError, NodeId, OutputPort, SavedHistory};
 use crate::layer::{Hex, SettingsLayer};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
@@ -187,6 +187,9 @@ pub enum HostEdit {
         /// The layer's key.
         key: Vec<u8>,
     },
+    /// [`Graph::app_edit`](crate::Graph::app_edit) recorded an app edit, or an undo or a redo
+    /// handed one to the app. The graph keeps it only in its history.
+    App(AppEdit),
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
     LoadOlder {
@@ -250,7 +253,8 @@ impl HostEdit {
             | Self::RemoveChart { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => true,
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => true,
             Self::Add { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
@@ -291,16 +295,8 @@ impl fmt::Display for HostEdit {
             Self::RemoveDrawing { id } => write!(f, "remove {id}"),
             Self::AddWindow { id } => write!(f, "add {id}"),
             Self::RemoveWindow { id } => write!(f, "remove {id}"),
-            Self::AddChart { id, chart } => write!(
-                f,
-                "add {id}, showing {} at {} in {}",
-                chart.symbol, chart.timeframe, chart.window
-            ),
-            Self::SetChart { id, chart } => write!(
-                f,
-                "show {} at {} on {} in {}",
-                chart.symbol, chart.timeframe, id, chart.window
-            ),
+            Self::AddChart { id, chart } => write!(f, "add {id}, showing {chart}"),
+            Self::SetChart { id, chart } => write!(f, "set {id} to show {chart}"),
             Self::RemoveChart { id } => write!(f, "remove {id}"),
             Self::SetOwner {
                 node,
@@ -311,6 +307,7 @@ impl fmt::Display for HostEdit {
                 write!(f, "set the settings layer {} {layer}", Hex(key))
             }
             Self::RemoveLayer { key } => write!(f, "remove the settings layer {}", Hex(key)),
+            Self::App(edit) => write!(f, "record an app edit of {} bytes", edit.apply.len()),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }

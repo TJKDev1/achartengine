@@ -326,7 +326,10 @@ fn undo_puts_a_feedback_edge_back_as_one() {
         to: fed.counter.input(1),
     };
     fed.graph.remove(fed.mirror);
-    assert_eq!(fed.graph.undo(&mut nodes), Ok(true));
+    assert_eq!(
+        fed.graph.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true)
+    );
     assert!(
         matches!(
             fed.graph.edits.last(),
@@ -335,7 +338,10 @@ fn undo_puts_a_feedback_edge_back_as_one() {
         "undoing the remove connects the mirror's feedback edge again"
     );
     fed.graph.disconnect(fed.counter.input(1));
-    assert_eq!(fed.graph.undo(&mut nodes), Ok(true));
+    assert_eq!(
+        fed.graph.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true)
+    );
     assert!(
         matches!(
             fed.graph.edits.last(),
@@ -579,14 +585,26 @@ fn undo_after_a_reload_takes_back_a_feedback_connection() {
     let loaded = Graph::load(&saved, &mut nodes).unwrap();
     assert!(!loaded.history_dropped, "the history fits");
     let mut reloaded = loaded.graph;
-    assert_eq!(reloaded.undo(&mut nodes), Ok(true), "the disconnect");
+    assert_eq!(
+        reloaded.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true),
+        "the disconnect"
+    );
     assert_eq!(
         reloaded.save().connections,
         wired,
         "the feedback edge is back"
     );
-    assert_eq!(reloaded.redo(&mut nodes), Ok(true), "the disconnect again");
-    assert_eq!(reloaded.undo(&mut nodes), Ok(true), "and back");
+    assert_eq!(
+        reloaded.redo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true),
+        "the disconnect again"
+    );
+    assert_eq!(
+        reloaded.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true),
+        "and back"
+    );
 
     reloaded.wake(fed.walk);
     reloaded.step(Timestamp(10)).unwrap();

@@ -46,6 +46,7 @@ mod saved;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
+pub use history::{AppEdit, Walked};
 use history::{Direction, History, InverseEdit};
 use run::{
     Failure, Inbox, Key, Plan, Update, appends_history, brings_stale_rows, feedback_brings_history,
@@ -1099,6 +1100,10 @@ impl Graph {
             HostEdit::SetOwner { node, owner } => self.put_owner(*node, *owner),
             HostEdit::SetLayer { key, layer } => self.put_layer(key.clone(), layer.clone()),
             HostEdit::RemoveLayer { key } => self.remove_layer(key).is_some(),
+            HostEdit::App(edit) => {
+                self.put_app_edit(edit.clone());
+                true
+            }
             HostEdit::LoadOlder { node, from } => self.load_older(*node, *from),
             HostEdit::Reserve { node } => self.reserve_at(*node),
             HostEdit::BeginGroup => {
@@ -1184,6 +1189,7 @@ impl Graph {
             | HostEdit::SetOwner { .. }
             | HostEdit::SetLayer { .. }
             | HostEdit::RemoveLayer { .. }
+            | HostEdit::App(_)
             | HostEdit::LoadOlder { .. }
             | HostEdit::Reserve { .. }
             | HostEdit::BeginGroup
@@ -1923,6 +1929,8 @@ mod factory_tests;
 #[cfg(test)]
 mod revision_tests;
 
+#[cfg(test)]
+mod app_edit_tests;
 #[cfg(test)]
 mod chart_tests;
 #[cfg(test)]

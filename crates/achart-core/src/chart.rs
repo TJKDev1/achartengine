@@ -56,6 +56,16 @@ pub struct ChartState {
     pub window: WindowId,
 }
 
+impl fmt::Display for ChartState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} at {} in {}",
+            self.symbol, self.timeframe, self.window
+        )
+    }
+}
+
 /// Why the graph refused a chart edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChartError {

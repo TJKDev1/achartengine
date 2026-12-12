@@ -86,7 +86,7 @@ fn a_trendline_survives_workspace_json() {
     };
     // Bounded, so a history that never empties fails instead of hanging.
     let undone = (0..10)
-        .take_while(|_| loaded.undo(&mut no_nodes).unwrap())
+        .take_while(|_| loaded.undo(&mut no_nodes).unwrap().is_step())
         .count();
     assert_eq!(
         undone, 3,

@@ -609,7 +609,7 @@ fn undoing_a_feedback_disconnect_holds_back_the_orders_it_resets() {
     assert_eq!(fills, Some(rewired.broker.output(0)));
     rewired.step([4]);
     let mut nodes = rewired.nodes();
-    assert!(rewired.graph.undo(&mut nodes).unwrap());
+    assert!(rewired.graph.undo(&mut nodes).unwrap().is_step());
     rewired.step(5..=7);
     // The strategy waits in step 4, and starts over in step 5 once its input is back.
     assert_eq!(rewired.passed(), [3, 6, 7]);
@@ -685,7 +685,7 @@ fn undoing_a_feedback_disconnect_after_a_reload_keeps_history_from_the_armed_gat
     reloaded.step(1..=3);
     let mut nodes = reloaded.nodes();
     reloaded.graph.disconnect(reloaded.strategy.input(1));
-    assert!(reloaded.graph.undo(&mut nodes).unwrap());
+    assert!(reloaded.graph.undo(&mut nodes).unwrap().is_step());
     // The redo now holds the disconnect, and the save keeps it.
     let loaded = Graph::load(&reloaded.graph.save(), &mut nodes).unwrap();
     assert!(!loaded.history_dropped, "the history fits");
@@ -693,9 +693,9 @@ fn undoing_a_feedback_disconnect_after_a_reload_keeps_history_from_the_armed_gat
     reloaded.step(4..=7);
     // The loaded loop starts over as a new one does, and its gate has seen the order at 7.
     assert_eq!(reloaded.passed(), [3, 6, 7]);
-    assert!(reloaded.graph.redo(&mut nodes).unwrap());
+    assert!(reloaded.graph.redo(&mut nodes).unwrap().is_step());
     reloaded.step([8]);
-    assert!(reloaded.graph.undo(&mut nodes).unwrap());
+    assert!(reloaded.graph.undo(&mut nodes).unwrap().is_step());
     reloaded.step(9..=11);
     // The undo starts the strategy over in step 9. It resends its orders for bars 1 to 8 as a
     // reset and the order at 9 as an append, which the graph passes on as a revise, so the gate
