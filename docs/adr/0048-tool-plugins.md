@@ -1,6 +1,6 @@
 # 0048: Tool plugins speak three new messages, and keep ABI version 9
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a plugin's own tokens, carried by name) and [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (raised and surface paints, fonts, weights and dashes)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a plugin's own tokens, carried by name) and [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (raised and surface paints, fonts, weights and dashes), and by [ADR 0065](0065-series-plugins.md) (the frame moves to `achart-view` and gains the session-time scale)
 - Date: 2026-12-10
 - Issue: #198
 

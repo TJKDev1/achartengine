@@ -1,6 +1,6 @@
 # 0045: The undo history survives a reload and a replay
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version) and [ADR 0065](0065-series-plugins.md) (series edits and app edits)
 - Date: 2026-12-09
 - Issue: #155
 - Amends: [ADR 0035](0035-workspace-json.md)

@@ -1,6 +1,6 @@
 # 0018: Panes and y-axes are app state with ids
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0065](0065-series-plugins.md) (series carry their placements, and pane edits join the history as app edits)
 - Date: 2026-12-01
 - Issue: #116
 

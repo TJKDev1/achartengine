@@ -150,12 +150,12 @@ takes back, and `Graph::save` saves them. The bytes are a MessagePack array of t
 version they were written for (below) and the values.
 
 When a layer changes, the host resolves the stack again for every node the layer reaches, and
-replaces each node whose bytes changed (ADR 0008), in one undo group with the layer edit. It
-builds every replacement before it makes any edit, and refuses the layer edit if one fails to
-build, as an undo does ([ADR 0045](0045-undo-history-across-reload-and-replay.md)). A node whose
-bytes stayed the same isn't touched and keeps its state. A series (ADR 0065, #270) has an owner
-under the rules below and resolves its settings from the same stack by that owner alone, and a
-layer change sets the series it changes in the same group.
+replaces each node whose bytes changed (ADR 0008), in one undo group with the layer edit. It builds
+every replacement before it makes any edit, and refuses the layer edit if one fails to build, as an
+undo does ([ADR 0045](0045-undo-history-across-reload-and-replay.md)). A node whose bytes stayed
+the same isn't touched and keeps its state. A series ([ADR 0065](0065-series-plugins.md), #270) has
+an owner under the rules below and resolves its settings from the same stack by that owner alone,
+and a layer change sets the series it changes in the same group.
 
 The journal records the layer edits and the descriptions of the adds and replaces, with the
 resolved bytes. A replay builds each node from the recorded bytes and never resolves, so it
@@ -165,12 +165,13 @@ in the journal for ADR 0045's undo marks, and change no output.
 ### Charts and owners in the graph
 
 Whether a layer reaches a node depends on the node's chart, that chart's symbol and timeframe,
-and its window, so the graph records these as well. ADR 0065 (#270) states the rule for which UI
-state is undoable, and this record follows it: "typed graph edits for what the graph checks or
-resolves from (nodes, wires, drawings, series, charts, windows' existence, owners, layers); app
-edits (#317) in the same group for the arrangement the engine doesn't read (pane layout,
-chart-layout split tree and divider shares, link-group membership); view state outside the
-history."
+and its window, so the graph records these as well. This record follows the rule for which UI
+state is undoable in [ADR 0065](0065-series-plugins.md#what-the-history-holds) (#270): typed graph
+host edits hold what the graph must check, cascade on removal or resolve settings from (nodes,
+wires, drawings, series, charts, which windows exist, owners and settings layers); app edits
+(#317), in the same group, hold the user's edits to an arrangement the engine doesn't read (the
+pane layout, the chart layout's split tree and its divider shares, and link-group membership); and
+view state alone stays outside the history.
 
 - **Windows.** The graph keeps each window's id, which the host gives. Adding and removing a
   window are host edits with inverses; its size and position stay app state. Closing a window is
@@ -384,9 +385,10 @@ The schema gains what a generated form needs to follow the app's settings rules:
 How many primary fields a plugin may have, how long a label may be and whether help is required
 are the app's rules, which its own lint checks.
 
-The section's layout changes, which takes `ABI_VERSION` from 10 to 11 in the one bump of #314,
-with 0060's plugin tokens and the roles of ADRs 0063 to 0065. A plugin built for 10 is refused,
-as ADR 0040 says for any other version. The new layout:
+The section's layout changes, which takes `ABI_VERSION` from 10 to 11 in the one bump of #314, with
+0060's plugin tokens and the roles of [ADR 0063](0063-panel-role-and-achart-ui.md),
+[ADR 0064](0064-shell-role.md) and [ADR 0065](0065-series-plugins.md). A plugin built for 10 is
+refused, as ADR 0040 says for any other version. The new layout:
 
 | Value | Encoding |
 |-------|----------|
@@ -508,11 +510,11 @@ writes the values the user picks, without local fields.
   RSI in a workspace recomputes every RSI, and a style change recomputes the node too, since
   style settings still reach the plugin as settings.
 - The graph gains windows, charts, owners and settings layers, each with host edits that have
-  inverses, in the journal, the undo history and `Graph::save`. ADR 0045's saved history gains
-  the window, chart, owner and layer edits and a settings version with each description. A chart's symbol and timeframe
-  leave `achart-view`'s `Chart`, which breaks code that builds one, and link groups set symbols
-  through the graph. ADRs 0064 and 0065 build their chart moves and symbol switches on these
-  edits.
+  inverses, in the journal, the undo history and `Graph::save`. ADR 0045's saved history gains the
+  window, chart, owner and layer edits and a settings version with each description. A chart's
+  symbol and timeframe leave `achart-view`'s `Chart`, which breaks code that builds one, and link
+  groups set symbols through the graph. [ADR 0064](0064-shell-role.md) and
+  [ADR 0065](0065-series-plugins.md) build their chart moves and symbol switches on these edits.
 - `workspace.json` goes to version 6 and the preferences file to version 2, and each reads its
   older versions. ADR 0058's window that closes with its last chart now stays open while it
   holds panels. `achart-workspace` may depend on `achart-draw`, a line in the layering script.
