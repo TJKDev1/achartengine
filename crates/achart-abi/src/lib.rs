@@ -98,6 +98,7 @@
 //! | Segments command | `[2, stroke, [[point, point], ...]]` |
 //! | Polyline command | `[3, stroke, [point, ...]]` |
 //! | Text command | `[4, origin: point, content: str, size: length, color: paint]` |
+//! | Clip command | `[5, offset: point, rect, [command, ...]]`, at most [`MAX_CLIP_DEPTH`] clips deep |
 //! | Disc shape | `[0, center: point, radius: f32]` |
 //! | Segment shape | `[1, [point, point]]` |
 //! | Rect shape | `[2, rect]` |
@@ -198,6 +199,7 @@ pub use message::{
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
+pub use tool::MAX_CLIP_DEPTH;
 
 use achart_core::DatasetError;
 use core::fmt;

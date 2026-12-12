@@ -12,7 +12,7 @@ use crate::{
 };
 use achart_core::NodeDescription;
 use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
-use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 use achart_indicators::{Ema, Sma};
 use achart_series::{
     AreaStyle, BaselineStyle, HistogramColors, HistogramStyle, ValueScale, area, baseline,
@@ -325,6 +325,11 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.length(*size);
                 hash.paint(*color);
             }
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => hash.clip(*offset, *rect, commands),
         }
     }
     hash.0
@@ -333,6 +338,16 @@ fn draw_hash(commands: &[Command]) -> u64 {
 struct Fnv(u64);
 
 impl Fnv {
+    fn clip(&mut self, offset: Point, rect: Rect, commands: &[Command]) {
+        self.bytes(&[5]);
+        self.point(offset);
+        for value in [rect.x, rect.y, rect.width, rect.height] {
+            self.f32(value);
+        }
+        self.len(commands.len());
+        self.bytes(&draw_hash(commands).to_le_bytes());
+    }
+
     fn bytes(&mut self, bytes: &[u8]) {
         for &byte in bytes {
             self.0 ^= u64::from(byte);

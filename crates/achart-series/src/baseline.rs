@@ -112,7 +112,8 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
-                | Command::Text { .. } => None,
+                | Command::Text { .. }
+                | Command::Clip { .. } => None,
             })
             .collect()
     }

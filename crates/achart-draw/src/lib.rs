@@ -4,8 +4,9 @@
 //! [`Command`]s, and every frontend draws exactly these. Positions are in pixels from the top
 //! left of the surface, with y growing downward.
 //!
-//! These are the primitives the series need. Circles, general paths, images, clips, transforms
-//! and layer groups from DESIGN §4.2 get added when something draws them.
+//! These are the primitives the series need, and a clip that also moves what it holds.
+//! Circles, general paths, images, other transforms and layer groups from DESIGN §4.2 get added
+//! when something draws them.
 //!
 //! Positions are `f32`, which GPUs take directly and which resolves a pixel position to well
 //! under a hundredth of a pixel on any screen. The scales work in `f64`, and the series round
@@ -86,6 +87,29 @@ pub enum Command {
         size: Length,
         /// The text colour.
         color: Paint,
+    },
+    /// Draws `commands` moved by `offset` and limited to `rect`.
+    ///
+    /// The commands inside are in their own pixels: a point `(x, y)` among them lands at
+    /// `(x + offset.x, y + offset.y)` on the surface. `rect` is in the same pixels as the
+    /// commands, so a panel drawn at `offset` clips to `(0, 0)` and its size. A negative width
+    /// or height reaches left or up from `x` or `y`.
+    ///
+    /// Clips nest. An inner clip's offset adds to the outer one's, and it shows only what lies
+    /// inside both rectangles, so whatever clips a list holds, a clip around it keeps it inside.
+    /// The host wraps each series' list in a clip to its pane (ADR 0065) and each panel's in one
+    /// to its area (ADR 0063).
+    ///
+    /// Frontends round the rectangle's edges to the nearest device pixel. A rectangle with no
+    /// area left after that, or an offset or rectangle with a field that isn't finite, shows
+    /// nothing.
+    Clip {
+        /// How far the commands inside move, in pixels.
+        offset: Point,
+        /// The part of the surface the commands inside may draw on, in their pixels.
+        rect: Rect,
+        /// The commands to draw.
+        commands: Vec<Command>,
     },
 }
 

@@ -5,9 +5,15 @@
 //! around each segment, as wide as the stroke. Polylines have no joins yet, which shows as a
 //! notch at the corners of thick lines.
 //!
+//! A clip moves the shapes inside it and cuts the vertex list into batches, each drawn with a
+//! scissor rectangle, the intersection of the clips around it rounded to whole pixels. Lists
+//! without clips stay one batch, so one draw call.
+//!
 //! Every vertex also points into the glyph atlas, and the pipeline multiplies the alpha of its
 //! colour by the coverage there. A glyph's quad points at the glyph's mask. A solid shape points
 //! at the atlas's one fully covered texel, so it keeps its colour.
+
+use core::ops::Range;
 
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, Point, Rect, Stroke};
@@ -28,32 +34,69 @@ pub(crate) struct Vertex {
 /// The size of a [`Vertex`] in the vertex buffer: four `f32`s and four bytes.
 pub(crate) const VERTEX_SIZE: usize = 20;
 
-/// The triangles that draw `commands` on a surface `width` by `height` pixels, three vertices
-/// each, in drawing order, with the colours and lengths `theme` gives their tokens. A surface
-/// with no area gets no triangles. Text is laid out with `text`, which adds the glyphs it hasn't
-/// drawn before to its atlas.
+/// The triangles of a draw list, and the batches that draw them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Triangles {
+    /// Three vertices a triangle, in drawing order.
+    pub(crate) vertices: Vec<Vertex>,
+    /// Runs of `vertices` that share a scissor rectangle, in order. Together they cover every
+    /// vertex, and none is empty.
+    pub(crate) batches: Vec<Batch>,
+}
+
+/// Vertices drawn with one scissor rectangle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Batch {
+    /// The vertices, as indices into [`Triangles::vertices`].
+    pub(crate) vertices: Range<usize>,
+    /// Where on the surface they may draw.
+    pub(crate) scissor: Scissor,
+}
+
+/// A rectangle of whole pixels on the surface, as wgpu's `set_scissor_rect` takes it. It lies
+/// inside the surface and has an area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scissor {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// The triangles that draw `commands` on a surface `width` by `height` pixels, with the colours
+/// and lengths `theme` gives their tokens. A surface with no area gets no triangles. Text is laid
+/// out with `text`, which adds the glyphs it hasn't drawn before to its atlas.
 pub(crate) fn triangles(
     commands: &[Command],
     theme: &Theme,
     width: f32,
     height: f32,
     text: &mut Text,
-) -> Vec<Vertex> {
+) -> Triangles {
     let has_area = width > 0.0 && height > 0.0;
     if !has_area {
-        return Vec::new();
+        return Triangles::default();
     }
     let mut mesh = Mesh {
         width,
         height,
         theme,
         text,
+        offset: Point::new(0.0, 0.0),
+        clip: Bounds {
+            left: 0.0,
+            top: 0.0,
+            right: width.floor(),
+            bottom: height.floor(),
+        },
         vertices: Vec::new(),
+        batch_starts: Vec::new(),
     };
+    mesh.start_batch();
     for command in commands {
         mesh.push_command(command);
     }
-    mesh.vertices
+    mesh.finish()
 }
 
 /// The bytes of `vertices` laid out as the pipeline reads them.
@@ -76,13 +119,43 @@ struct Line {
     width: f32,
 }
 
+/// The edges of a rectangle on the surface, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bounds {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Bounds {
+    /// The part of the surface both `self` and `other` cover, or `None` if they don't overlap.
+    fn intersect(self, other: Self) -> Option<Self> {
+        let both = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        let has_area = both.right > both.left && both.bottom > both.top;
+        has_area.then_some(both)
+    }
+}
+
 /// Triangles being built for a surface of a given size.
 struct Mesh<'t> {
     width: f32,
     height: f32,
     theme: &'t Theme,
     text: &'t mut Text,
+    /// How far the clips around the current command move it, in pixels.
+    offset: Point,
+    /// Where the current command may draw: the surface, cut down by the clips around it. Its
+    /// edges are whole pixels.
+    clip: Bounds,
     vertices: Vec<Vertex>,
+    /// Where each batch starts in `vertices`, with its clip. A batch ends where the next starts.
+    batch_starts: Vec<(usize, Bounds)>,
 }
 
 impl Mesh<'_> {
@@ -123,11 +196,87 @@ impl Mesh<'_> {
                 color,
             } => {
                 let (pixels, fill) = (self.theme.pixels(*size), self.theme.paint(*color));
-                for glyph in self.text.layout(*origin, content, pixels) {
+                // Laid out where it lands, so its glyphs snap to the surface's pixels.
+                let origin = self.moved(*origin);
+                for glyph in self.text.layout(origin, content, pixels) {
                     self.push_glyph(glyph.rect, glyph.mask, fill);
                 }
             }
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => self.push_clip(*offset, *rect, commands),
         }
+    }
+
+    /// Adds the triangles for `commands`, moved by `offset` and drawn only inside `rect`, which
+    /// is in their pixels, and inside the clips around them.
+    fn push_clip(&mut self, offset: Point, rect: Rect, commands: &[Command]) {
+        let offset = self.moved(offset);
+        let Some(clip) = whole_pixels(rect, offset).and_then(|rect| rect.intersect(self.clip))
+        else {
+            return;
+        };
+        let outer = (self.offset, self.clip);
+        (self.offset, self.clip) = (offset, clip);
+        self.start_batch();
+        for command in commands {
+            self.push_command(command);
+        }
+        (self.offset, self.clip) = outer;
+        self.start_batch();
+    }
+
+    /// Starts a batch with the current clip. A batch with no vertices goes, so the batch before
+    /// it can carry on if it has the same clip.
+    fn start_batch(&mut self) {
+        let start = self.vertices.len();
+        if self
+            .batch_starts
+            .last()
+            .is_some_and(|&(last, _)| last == start)
+        {
+            self.batch_starts.pop();
+        }
+        if self
+            .batch_starts
+            .last()
+            .is_some_and(|&(_, clip)| clip == self.clip)
+        {
+            return;
+        }
+        self.batch_starts.push((start, self.clip));
+    }
+
+    /// The triangles and their batches, leaving out a batch with no vertices.
+    fn finish(self) -> Triangles {
+        let end = self.vertices.len();
+        let ends = self
+            .batch_starts
+            .iter()
+            .skip(1)
+            .map(|&(start, _)| start)
+            .chain([end]);
+        let batches = self
+            .batch_starts
+            .iter()
+            .zip(ends)
+            .filter(|((start, _), end)| start < end)
+            .map(|(&(start, clip), end)| Batch {
+                vertices: start..end,
+                scissor: scissor(clip),
+            })
+            .collect();
+        Triangles {
+            vertices: self.vertices,
+            batches,
+        }
+    }
+
+    /// Where `point` lands on the surface, moved by the clips around the current command.
+    fn moved(&self, point: Point) -> Point {
+        Point::new(point.x + self.offset.x, point.y + self.offset.y)
     }
 
     /// The colour and width of `stroke` in the theme.
@@ -170,7 +319,12 @@ impl Mesh<'_> {
         let atlas_size = texels(self.text.atlas().size());
         let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / atlas_size);
         let solid = Point::new(x, y);
-        self.push_vertices(corners.iter().map(|&corner| (corner, solid)), color);
+        let offset = self.offset;
+        let placed = corners.iter().map(move |corner| {
+            let moved = Point::new(corner.x + offset.x, corner.y + offset.y);
+            (moved, solid)
+        });
+        self.push_vertices(placed, color);
     }
 
     /// Adds two triangles filling `rect` with the glyph whose `mask` is in the atlas.
@@ -222,6 +376,38 @@ impl Mesh<'_> {
     }
 }
 
+/// The edges of `rect` moved by `offset`, each rounded to the nearest whole pixel, or `None` if a
+/// field isn't finite.
+fn whole_pixels(rect: Rect, offset: Point) -> Option<Bounds> {
+    let fields = [rect.x, rect.y, rect.width, rect.height, offset.x, offset.y];
+    if !fields.iter().all(|field| field.is_finite()) {
+        return None;
+    }
+    let (x, y) = (rect.x + offset.x, rect.y + offset.y);
+    let (x_end, y_end) = (x + rect.width, y + rect.height);
+    Some(Bounds {
+        left: x.min(x_end).round(),
+        top: y.min(y_end).round(),
+        right: x.max(x_end).round(),
+        bottom: y.max(y_end).round(),
+    })
+}
+
+/// `clip` as wgpu takes it. Its edges are whole pixels inside the surface, at or above 0.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the edges are whole numbers from 0 to the surface's size, which is a u32"
+)]
+const fn scissor(clip: Bounds) -> Scissor {
+    Scissor {
+        x: clip.left as u32,
+        y: clip.top as u32,
+        width: (clip.right - clip.left) as u32,
+        height: (clip.bottom - clip.top) as u32,
+    }
+}
+
 /// The corners of `rect` from its top left, clockwise.
 fn corners(rect: Rect) -> [Point; 4] {
     let (left, top) = (rect.x, rect.y);
@@ -245,7 +431,7 @@ const fn texels(count: u32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
+    use super::{Batch, Scissor, Triangles, VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
     use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
     use achart_draw::theme::{ColorToken, Layer, LengthToken, Mode, Theme, Value};
     use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
@@ -261,10 +447,14 @@ mod tests {
     /// The triangles for `commands` in the default theme, with text laid out into a fresh
     /// atlas.
     fn draw(commands: &[Command], width: f32, height: f32) -> Vec<Vertex> {
-        let theme = Theme::default();
+        clipped(commands, width, height).vertices
+    }
+
+    /// The triangles and batches for `commands`, as [`draw`] makes them.
+    fn clipped(commands: &[Command], width: f32, height: f32) -> Triangles {
         triangles(
             commands,
-            &theme,
+            &Theme::default(),
             width,
             height,
             &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
@@ -496,7 +686,8 @@ mod tests {
                 100.0,
                 100.0,
                 &mut text_layout,
-            );
+            )
+            .vertices;
             let [x, y] = SOLID_TEXEL.map(|texel| (texels(texel) + 0.5) / size);
             for vertex in vertices {
                 assert_eq!(
@@ -534,7 +725,8 @@ mod tests {
             128.0,
             128.0,
             &mut text_layout,
-        );
+        )
+        .vertices;
         assert_eq!(vertices.len(), 6 * glyphs.len(), "two triangles a glyph");
         assert!(
             vertices.iter().all(|vertex| vertex.color == [1, 2, 3, 4]),
@@ -666,7 +858,8 @@ mod tests {
             128.0,
             128.0,
             &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
-        );
+        )
+        .vertices;
         let [up, down] = [ColorToken::Up, ColorToken::Down].map(|token| {
             let color = light.color(token);
             [color.r, color.g, color.b, color.a]
@@ -731,6 +924,233 @@ mod tests {
             expected.len(),
             VERTEX_SIZE,
             "a vertex is four f32s and four bytes"
+        );
+    }
+
+    fn clip(offset: Point, rect: Rect, commands: Vec<Command>) -> Command {
+        Command::Clip {
+            offset,
+            rect,
+            commands,
+        }
+    }
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    fn scissor(x: u32, y: u32, width: u32, height: u32) -> Scissor {
+        Scissor {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Each batch's vertex range and scissor.
+    fn batches(triangles: &Triangles) -> Vec<(core::ops::Range<usize>, Scissor)> {
+        triangles
+            .batches
+            .iter()
+            .map(|Batch { vertices, scissor }| (vertices.clone(), *scissor))
+            .collect()
+    }
+
+    #[test]
+    fn a_list_without_clips_is_one_batch_over_the_surface() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let drawn = clipped(&[square.clone(), square], 100.5, 50.0);
+        assert_eq!(
+            batches(&drawn),
+            [(0..12, scissor(0, 0, 100, 50))],
+            "the whole pixels of the surface"
+        );
+        assert!(
+            clipped(&[], 100.0, 50.0).batches.is_empty(),
+            "no vertices, no batch"
+        );
+    }
+
+    #[test]
+    fn a_clip_moves_what_it_holds_and_scissors_it() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let commands = [
+            square.clone(),
+            clip(
+                Point::new(32.0, 64.0),
+                rect(0.0, 0.0, 40.0, 20.0),
+                vec![square.clone()],
+            ),
+            square.clone(),
+        ];
+        let drawn = clipped(&commands, 128.0, 128.0);
+        assert_eq!(
+            batches(&drawn),
+            [
+                (0..6, scissor(0, 0, 128, 128)),
+                (6..12, scissor(32, 64, 40, 20)),
+                (12..18, scissor(0, 0, 128, 128)),
+            ],
+            "the clip's own batch between the surface's"
+        );
+        assert_eq!(
+            drawn.vertices.get(6).map(|vertex| vertex.position),
+            Some([-0.5, 0.0]),
+            "the square's top left, moved to (32, 64)"
+        );
+        assert_eq!(
+            drawn.vertices.get(12).map(|vertex| vertex.position),
+            Some([-1.0, 1.0]),
+            "the square after the clip isn't moved"
+        );
+    }
+
+    #[test]
+    fn nested_clips_add_their_offsets_and_intersect() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let inner = clip(
+            Point::new(5.0, 10.0),
+            rect(-100.0, 0.0, 1000.0, 10.0),
+            vec![square.clone()],
+        );
+        let outer = clip(
+            Point::new(20.0, 30.0),
+            rect(0.0, 0.0, 40.0, 40.0),
+            vec![inner, square],
+        );
+        let drawn = clipped(&[outer], 128.0, 128.0);
+        assert_eq!(
+            batches(&drawn),
+            [
+                (0..6, scissor(20, 40, 40, 10)),
+                (6..12, scissor(20, 30, 40, 40)),
+            ],
+            "the inner clip within the outer one's sides, then the outer clip again"
+        );
+        assert_eq!(
+            drawn.vertices.first().map(|vertex| vertex.position),
+            Some([25.0 / 64.0 - 1.0, 1.0 - 40.0 / 64.0]),
+            "the inner square at (25, 40)"
+        );
+    }
+
+    #[test]
+    fn clip_edges_round_to_whole_pixels_and_may_reach_back() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let cases = [
+            (
+                rect(10.4, 10.6, 20.2, 9.8),
+                scissor(10, 11, 21, 9),
+                "rounded",
+            ),
+            (
+                rect(30.0, 40.0, -20.0, -10.0),
+                scissor(10, 30, 20, 10),
+                "reaching back",
+            ),
+            (
+                rect(-50.0, 90.0, 100.0, 60.0),
+                scissor(0, 90, 50, 10),
+                "cut by the surface",
+            ),
+        ];
+        for (area, expected, case) in cases {
+            let drawn = clipped(
+                &[clip(Point::new(0.0, 0.0), area, vec![square.clone()])],
+                100.0,
+                100.0,
+            );
+            assert_eq!(batches(&drawn), [(0..6, expected)], "{case}");
+        }
+    }
+
+    #[test]
+    fn a_clip_with_no_area_or_no_place_draws_nothing() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let origin = Point::new(0.0, 0.0);
+        let cases = [
+            (origin, rect(10.0, 10.0, 0.0, 10.0), "no width"),
+            (
+                origin,
+                rect(10.0, 10.0, 10.0, 0.4),
+                "less than half a pixel high",
+            ),
+            (origin, rect(100.0, 0.0, 10.0, 10.0), "right of the surface"),
+            (origin, rect(0.0, -20.0, 10.0, 10.0), "above the surface"),
+            (
+                origin,
+                rect(0.0, 0.0, f32::INFINITY, 10.0),
+                "infinitely wide",
+            ),
+            (origin, rect(f32::NAN, 0.0, 10.0, 10.0), "a NaN side"),
+            (
+                Point::new(0.0, f32::NAN),
+                rect(0.0, 0.0, 10.0, 10.0),
+                "a NaN offset",
+            ),
+        ];
+        for (offset, area, case) in cases {
+            let drawn = clipped(&[clip(offset, area, vec![square.clone()])], 100.0, 100.0);
+            assert_eq!(drawn, Triangles::default(), "{case}");
+        }
+        let nested = clip(
+            origin,
+            rect(0.0, 0.0, 50.0, 50.0),
+            vec![clip(origin, rect(60.0, 0.0, 10.0, 10.0), vec![square])],
+        );
+        assert_eq!(
+            clipped(&[nested], 100.0, 100.0),
+            Triangles::default(),
+            "inside clips that don't overlap"
+        );
+    }
+
+    #[test]
+    fn clips_next_to_each_other_with_one_scissor_share_a_batch() {
+        let square = fill(rect(0.0, 0.0, 10.0, 10.0));
+        let area = rect(0.0, 0.0, 50.0, 50.0);
+        let origin = Point::new(0.0, 0.0);
+        let commands = [
+            clip(origin, area, vec![square.clone()]),
+            clip(origin, area, vec![square.clone()]),
+            clip(origin, rect(0.0, 0.0, 0.0, 50.0), vec![square.clone()]),
+            clip(origin, area, vec![]),
+            square,
+        ];
+        let drawn = clipped(&commands, 100.0, 100.0);
+        assert_eq!(
+            batches(&drawn),
+            [
+                (0..12, scissor(0, 0, 50, 50)),
+                (12..18, scissor(0, 0, 100, 100)),
+            ],
+            "both squares in the clip, then the last one on the surface"
+        );
+    }
+
+    #[test]
+    fn text_in_a_clip_lands_where_the_clip_moves_it() {
+        let origin = Point::new(8.0, 40.0);
+        let mut text_layout = Text::new(MAX_ATLAS_SIZE).unwrap();
+        let glyphs = text_layout.layout(Point::new(18.5, 60.0), "H", 12.0);
+        let moved = clip(
+            Point::new(10.5, 20.0),
+            rect(0.0, 0.0, 100.0, 100.0),
+            vec![text("H", origin)],
+        );
+        let vertices =
+            triangles(&[moved], &Theme::default(), 128.0, 128.0, &mut text_layout).vertices;
+        let glyph = glyphs[0].rect;
+        assert_eq!(
+            vertices.first().map(|vertex| vertex.position),
+            Some([glyph.x / 64.0 - 1.0, 1.0 - glyph.y / 64.0]),
+            "laid out at (18.5, 60)"
         );
     }
 }

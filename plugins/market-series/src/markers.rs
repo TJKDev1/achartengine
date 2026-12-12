@@ -448,7 +448,8 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
-                | Command::Text { .. } => None,
+                | Command::Text { .. }
+                | Command::Clip { .. } => None,
             })
             .flatten()
             .map(|[tip, _, _]| tip.x)
@@ -617,7 +618,8 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::FillTriangles { .. }
                 | Command::Polyline { .. }
-                | Command::Text { .. } => None,
+                | Command::Text { .. }
+                | Command::Clip { .. } => None,
             })
             .flatten()
             .map(|[top, _]| top.x)

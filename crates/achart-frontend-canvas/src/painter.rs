@@ -15,12 +15,21 @@ pub(crate) struct Painter<'a, C> {
     canvas: &'a mut C,
     theme: &'a Theme,
     grid: Grid,
+    /// Where the canvas's `(0, 0)` lies on the surface, in CSS pixels: the sum of the offsets of
+    /// the clips around the current command.
+    origin: Origin,
     styles: Styles,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Origin {
+    x: f64,
+    y: f64,
 }
 
 /// The styles last set on the canvas, so a call that would set the same value again is skipped.
 /// A draw list draws many commands in the same few colours. `None` is a style not set this frame.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Styles {
     fill: Option<Color>,
     stroke: Option<Color>,
@@ -35,6 +44,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             canvas,
             theme,
             grid: Grid { ratio },
+            origin: Origin::default(),
             styles: Styles::default(),
         }
     }
@@ -60,7 +70,52 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
                 size,
                 color,
             } => self.text(*origin, content, self.theme.pixels(*size), *color),
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => self.clip(*offset, *rect, commands),
         }
+    }
+
+    /// Draws `commands` translated by `offset` and clipped to `rect`, whose edges go on the
+    /// nearest device pixels. A clip with a field that isn't finite, or with no area left after
+    /// rounding, draws nothing.
+    ///
+    /// `restore` sets the canvas's styles back to what they were at `save`, so the painter's
+    /// record of them goes back too.
+    fn clip(&mut self, offset: Point, rect: Rect, commands: &[Command]) {
+        let fields = [rect.x, rect.y, rect.width, rect.height, offset.x, offset.y];
+        if !fields.iter().all(|field| field.is_finite()) {
+            return;
+        }
+        let (dx, dy) = (f64::from(offset.x), f64::from(offset.y));
+        let origin = Origin {
+            x: self.origin.x + dx,
+            y: self.origin.y + dy,
+        };
+        let across = self
+            .grid
+            .clip_span(origin.x, f64::from(rect.x), f64::from(rect.width));
+        let down = self
+            .grid
+            .clip_span(origin.y, f64::from(rect.y), f64::from(rect.height));
+        if across.length <= 0.0 || down.length <= 0.0 {
+            return;
+        }
+        self.canvas.save();
+        self.canvas.translate(dx, dy);
+        self.canvas.begin_path();
+        self.canvas
+            .rect(across.start, down.start, across.length, down.length);
+        self.canvas.clip();
+        let outer = (self.origin, self.styles.clone());
+        self.origin = origin;
+        for command in commands {
+            self.command(command);
+        }
+        self.canvas.restore();
+        (self.origin, self.styles) = outer;
     }
 
     /// Fills `rects` as one path, each with its edges on device pixels. A rectangle with no width
@@ -74,8 +129,12 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             if !has_area || !fields.iter().all(|field| field.is_finite()) {
                 continue;
             }
-            let across = self.grid.span(f64::from(rect.x), f64::from(rect.width));
-            let down = self.grid.span(f64::from(rect.y), f64::from(rect.height));
+            let across = self
+                .grid
+                .span(self.origin.x, f64::from(rect.x), f64::from(rect.width));
+            let down = self
+                .grid
+                .span(self.origin.y, f64::from(rect.y), f64::from(rect.height));
             self.canvas
                 .rect(across.start, down.start, across.length, down.length);
         }
@@ -202,10 +261,14 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         let (mut x, mut y) = (f64::from(point.x), f64::from(point.y));
         for neighbour in neighbours.into_iter().flatten() {
             if same(neighbour.y, point.y) {
-                y = self.grid.line_centre(f64::from(point.y), pixels);
+                y = self
+                    .grid
+                    .line_centre(self.origin.y, f64::from(point.y), pixels);
             }
             if same(neighbour.x, point.x) {
-                x = self.grid.line_centre(f64::from(point.x), pixels);
+                x = self
+                    .grid
+                    .line_centre(self.origin.x, f64::from(point.x), pixels);
             }
         }
         (x, y)

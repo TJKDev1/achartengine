@@ -93,6 +93,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   chart or window owns, and `Graph::remove` of a node with an owner journals a `SetOwner` to
   none before the `Remove`, in one group. `Host::save_workspace` refuses a graph with owners
   with `WorkspaceError::ChartsInGraph` until format version 6 (#326, ADR 0062).
+- **draw, frontend-canvas:** `Command` has a `Clip` variant, so exhaustive matches on it need a
+  new arm, and `Canvas2d` has `save`, `restore`, `translate` and `clip` (#290).
 
 ### Added
 
@@ -140,6 +142,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   which gives a run's advance, ascent, descent and caret boundaries, the theme's `Lengths`
   table, the `semantic::Node` of the screen-reader tree, and the `Font` and `Weight` a run names,
   with their tokens. `TextMeasurer` measures with the renderer's shaper (#302, ADR 0063).
+- **draw, abi, frontends, chart:** a clip command that moves the commands it holds and limits
+  them to a rectangle, and nests. The wgpu frontend draws it with scissor rectangles and
+  Canvas2D with `save`, `clip` and `restore`; a tool plugin may send it, at most 32 deep, as
+  draw-command tag 5. `ChartView` puts each line in a clip to its pane (#290, ADR 0065).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a

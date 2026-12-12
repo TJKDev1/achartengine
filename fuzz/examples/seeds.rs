@@ -185,7 +185,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
     ])
 }
 
-/// The commands and shapes a trendline doesn't draw.
+/// The commands and shapes a trendline doesn't draw, with the text in a clip.
 fn other_commands() -> Drawn {
     let corner = Point::new(-1.5, 2.0);
     Drawn {
@@ -201,11 +201,20 @@ fn other_commands() -> Drawn {
                 },
                 points: vec![corner, Point::new(f32::NAN, 0.0)],
             },
-            Command::Text {
-                origin: corner,
-                content: "label".into(),
-                size: LengthToken::TextSize.into(),
-                color: ColorToken::Text.into(),
+            Command::Clip {
+                offset: corner,
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 40.0,
+                    height: 12.0,
+                },
+                commands: vec![Command::Text {
+                    origin: corner,
+                    content: "label".into(),
+                    size: LengthToken::TextSize.into(),
+                    color: ColorToken::Text.into(),
+                }],
             },
         ],
         parts: vec![PartShape {
