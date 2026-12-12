@@ -6,8 +6,8 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
 };
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
 use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
@@ -39,6 +39,7 @@ const LEGEND_COLOR: Paint = Paint::Token(ColorToken::Text);
 const CROSSHAIR_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Crosshair),
     width: Length::Token(LengthToken::ThinLineWidth),
+    dash: Dash::Token(DashToken::Crosshair),
 };
 
 /// One line on a [`ChartView`]: the `f64` column `column` of the dataset on output `port`,
@@ -493,6 +494,8 @@ impl ChartView {
             content: parts.join("    "),
             size: LEGEND_SIZE,
             color: LEGEND_COLOR,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         })
     }
 

@@ -404,6 +404,7 @@ fn layout(screen: &Screen) -> Vec<String> {
                 content,
                 size,
                 color,
+                ..
             } => format!(
                 "text {color:?} {size:?} {:.1},{:.1} {content}",
                 origin.x, origin.y

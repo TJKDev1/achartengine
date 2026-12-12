@@ -3,7 +3,7 @@
 use super::{Trendline, TrendlineState};
 use crate::tests::{at, frame};
 use crate::{Created, Drag, Look, Part, PartShape, Tool, ToolError};
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
 use achart_view::Shape;
 use alloc::vec;
@@ -270,6 +270,7 @@ fn segment(color: Paint) -> Command {
         stroke: Stroke {
             color,
             width: LengthToken::DrawingWidth.into(),
+            dash: DashToken::Drawing.into(),
         },
         segments: vec![ENDS],
     }

@@ -138,7 +138,7 @@ mod tests {
     use super::line;
     use crate::SeriesError;
     use crate::test_support::{closes, price_scale, time_scale, without};
-    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Stroke};
     use achart_view::{LogScale, Span};
     use alloc::string::String;
     use alloc::vec;
@@ -147,6 +147,7 @@ mod tests {
     const STYLE: Stroke = Stroke {
         color: Paint::Color(Color::rgb(0, 0, 255)),
         width: Length::Pixels(2.0),
+        dash: Dash::SOLID,
     };
 
     fn polyline(points: &[(f32, f32)]) -> Command {

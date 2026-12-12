@@ -3,8 +3,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 
-use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
-use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value, WeightToken};
+use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 
 use crate::Call::{
     BeginPath, Clip, ClosePath, Fill, FillRect, FillText, LineTo, MoveTo, Restore, Save,
@@ -46,6 +46,7 @@ fn stroke(width: f32) -> Stroke {
     Stroke {
         color: RED,
         width: Length::Pixels(width),
+        dash: Dash::SOLID,
     }
 }
 
@@ -59,6 +60,8 @@ fn text(size: f32) -> Command {
         content: String::from("1.25"),
         size: Length::Pixels(size),
         color: RED,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Text.into(),
     }
 }
 
@@ -366,6 +369,8 @@ fn text_at_an_origin_that_isnt_finite_draws_nothing() {
             content: String::from("1.25"),
             size: Length::Pixels(12.0),
             color: RED,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         };
         assert_eq!(shape_calls(&[command], 1.0), [], "origin {origin:?}");
     }
@@ -382,6 +387,7 @@ fn tokens_resolve_against_the_theme() {
             stroke: Stroke {
                 color: Paint::Token(ColorToken::Up),
                 width: Length::Token(LengthToken::LineWidth),
+                dash: Dash::SOLID,
             },
             segments: vec![segment((1.25, 2.5), (3.0, 4.0))],
         },
@@ -390,6 +396,8 @@ fn tokens_resolve_against_the_theme() {
             content: String::from("1.25"),
             size: Length::Token(LengthToken::LineWidth),
             color: Paint::Token(ColorToken::Up),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         },
     ];
     let calls = calls_in(&theme, &commands, 1.0).split_off(3);

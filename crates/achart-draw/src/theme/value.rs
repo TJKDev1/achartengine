@@ -1,4 +1,5 @@
-//! Token values: literals, references to other tokens, `mix`, `alpha` and `*` (ADR 0060).
+//! Token values: literals, references to other tokens, `mix`, `alpha` and `*` (ADR 0060), and
+//! the font lists and dash patterns of ADR 0061.
 
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
@@ -6,7 +7,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Color, Oklab, Oklch};
+use super::{GenericFamily, Kind};
+use crate::{Color, DashPattern, Oklab, Oklch};
 
 /// A token's value as a layer writes it: a literal, a reference to another token, a function of
 /// other values, or several of these multiplied together.
@@ -26,6 +28,8 @@ use crate::{Color, Oklab, Oklch};
 /// A value is at most [`Value::MAX_LENGTH`] bytes long, and its calls nest at most
 /// [`Value::MAX_DEPTH`] deep.
 ///
+/// Fonts and dashes have forms of their own, which [`Value::parse_for`] reads.
+///
 /// A value only has to parse here. Whether the tokens it names exist, whether the kinds fit and
 /// whether a function has the right number of values are checked when the theme resolves, since a
 /// value may name a token of a plugin that isn't loaded yet.
@@ -34,8 +38,28 @@ pub struct Value {
     /// The value as written, which [`fmt::Display`] gives back, so a colour keeps the form it was
     /// written in.
     text: String,
-    /// `text` parsed: terms to multiply, at least one.
-    product: Vec<Term>,
+    /// `text` parsed.
+    form: Form,
+}
+
+/// A [`Value`] parsed.
+#[derive(Clone, Debug, PartialEq)]
+enum Form {
+    /// Terms to multiply, at least one.
+    Product(Vec<Term>),
+    /// A font's families and the fonts spliced in, in order, at least one.
+    Font(Vec<FontPart>),
+    /// A dash's lengths, which the resolver checks, or none for a solid line.
+    Dash(Vec<f64>),
+}
+
+/// One part of a font list.
+#[derive(Clone, Debug, PartialEq)]
+enum FontPart {
+    /// A family's name, such as `Inter` or the generic `ui`.
+    Family(String),
+    /// `{name}` or `below({name})`: another font's families.
+    Font(Term),
 }
 
 impl Value {
@@ -55,23 +79,120 @@ impl Value {
     /// A [`ValueError`] if `text` isn't a value.
     pub fn parse(text: &str) -> Result<Self, ValueError> {
         let text = text.trim();
-        if text.len() > Self::MAX_LENGTH {
-            return Err(ValueError::TooLong(text.len()));
-        }
-        let mut parser = Parser {
-            text,
-            at: 0,
-            depth: 0,
-        };
-        let product = parser.product()?;
-        if parser.at < text.len() {
-            return Err(ValueError::Unexpected(parser.at));
-        }
         Ok(Self {
             text: text.to_owned(),
-            product,
+            form: Form::Product(parse_product(text)?),
         })
     }
+
+    /// Reads a value for a token of `kind`, as a theme file does. A font and a dash have forms of
+    /// their own, which the other kinds read as [`Value::parse`] does:
+    ///
+    /// ```text
+    /// font = part ("," part)*
+    /// part = family | "{" token "}" | "below({" token "})"
+    /// dash = "none" | number (" " number)* | "{" token "}" | "below({" token "})"
+    /// ```
+    ///
+    /// A family is a name such as `Inter` or `Source Serif 4`, or one of the generic families
+    /// `ui`, `mono` and `serif`, and `{font.ui}` splices in another font's families. A dash lists
+    /// the lengths a line draws and skips, in multiples of its width; whether they make a
+    /// [`DashPattern`] is checked when the theme resolves.
+    ///
+    /// # Errors
+    ///
+    /// A [`ValueError`] if `text` isn't a value of that form.
+    pub fn parse_for(kind: Kind, text: &str) -> Result<Self, ValueError> {
+        let text = text.trim();
+        let form = match kind {
+            Kind::Font => parse_font(text)?,
+            Kind::Dash => parse_dash(text)?,
+            Kind::Color | Kind::Length | Kind::Duration | Kind::Number | Kind::Weight => {
+                Form::Product(parse_product(text)?)
+            }
+        };
+        Ok(Self {
+            text: text.to_owned(),
+            form,
+        })
+    }
+}
+
+/// `text`, trimmed, as terms to multiply.
+fn parse_product(text: &str) -> Result<Vec<Term>, ValueError> {
+    check_length(text)?;
+    let mut parser = Parser::new(text);
+    let product = parser.product()?;
+    if parser.at < text.len() {
+        return Err(ValueError::Unexpected(parser.at));
+    }
+    Ok(product)
+}
+
+/// `text`, trimmed, as a font list.
+fn parse_font(text: &str) -> Result<Form, ValueError> {
+    check_length(text)?;
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for written in text.split(',') {
+        let at = start + (written.len() - written.trim_start().len());
+        start += written.len() + ','.len_utf8();
+        parts.push(font_part(text, written.trim(), at)?);
+    }
+    Ok(Form::Font(parts))
+}
+
+/// The part of a font list `written` at byte `at` of `text`.
+fn font_part(text: &str, written: &str, at: usize) -> Result<FontPart, ValueError> {
+    let bad = || ValueError::BadFamily(written.to_owned());
+    if written.starts_with('{') || written.contains('(') {
+        let mut parser = Parser {
+            at,
+            ..Parser::new(text)
+        };
+        let term = parser.term()?;
+        parser.skip_spaces();
+        if parser.at < at + written.len() {
+            return Err(ValueError::Unexpected(parser.at));
+        }
+        return match term {
+            Term::Reference(_) | Term::Below(_) => Ok(FontPart::Font(term)),
+            Term::Number(_) | Term::Color(_) | Term::Call { .. } => Err(bad()),
+        };
+    }
+    let forbidden = |c: char| c.is_control() || matches!(c, '{' | '}' | ')' | '"' | '\'');
+    if written.is_empty() || written.contains(forbidden) {
+        return Err(bad());
+    }
+    Ok(FontPart::Family(written.to_owned()))
+}
+
+/// `text`, trimmed, as a dash.
+fn parse_dash(text: &str) -> Result<Form, ValueError> {
+    if text == "none" {
+        return Ok(Form::Dash(Vec::new()));
+    }
+    if text.starts_with('{') || text.contains('(') {
+        return parse_product(text).map(Form::Product);
+    }
+    check_length(text)?;
+    if text.is_empty() {
+        return Err(ValueError::UnexpectedEnd);
+    }
+    let lengths = text
+        .split_whitespace()
+        .map(read_number)
+        .collect::<Option<Vec<f64>>>()
+        .ok_or_else(|| ValueError::BadDash(text.to_owned()))?;
+    Ok(Form::Dash(lengths))
+}
+
+/// Refuses a value longer than [`Value::MAX_LENGTH`].
+const fn check_length(text: &str) -> Result<(), ValueError> {
+    if text.len() > Value::MAX_LENGTH {
+        return Err(ValueError::TooLong(text.len()));
+    }
+    Ok(())
 }
 
 impl fmt::Display for Value {
@@ -85,7 +206,7 @@ impl From<Color> for Value {
     fn from(color: Color) -> Self {
         Self {
             text: Hex(color).to_string(),
-            product: vec![Term::Color(color.to_oklab())],
+            form: Form::Product(vec![Term::Color(color.to_oklab())]),
         }
     }
 }
@@ -96,7 +217,7 @@ impl Value {
     pub(super) fn zero() -> Self {
         Self {
             text: "0".to_owned(),
-            product: vec![Term::Number(0.0)],
+            form: Form::Product(vec![Term::Number(0.0)]),
         }
     }
 }
@@ -115,7 +236,7 @@ impl TryFrom<f64> for Value {
         }
         Ok(Self {
             text,
-            product: vec![Term::Number(number)],
+            form: Form::Product(vec![Term::Number(number)]),
         })
     }
 }
@@ -137,6 +258,10 @@ pub enum ValueError {
     TooDeep,
     /// The value is longer than [`Value::MAX_LENGTH`] bytes; this many.
     TooLong(usize),
+    /// A font's family that is empty or holds a character a name can't, such as `{` or `"`.
+    BadFamily(String),
+    /// A dash that isn't `none` or lengths separated by spaces.
+    BadDash(String),
 }
 
 impl fmt::Display for ValueError {
@@ -156,6 +281,12 @@ impl fmt::Display for ValueError {
                     "the value is {length} bytes long, more than {}",
                     Value::MAX_LENGTH
                 )
+            }
+            Self::BadFamily(text) => {
+                write!(f, "`{text}` isn't a font family such as Inter or ui")
+            }
+            Self::BadDash(text) => {
+                write!(f, "`{text}` isn't a dash such as \"4 3\" or \"none\"")
             }
         }
     }
@@ -193,6 +324,14 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            at: 0,
+            depth: 0,
+        }
+    }
+
     /// `term ("*" term)*`.
     fn product(&mut self) -> Result<Vec<Term>, ValueError> {
         let mut terms = vec![self.term()?];
@@ -435,7 +574,7 @@ impl fmt::Display for Hex {
 }
 
 /// What a value evaluates to before the resolver checks it against its token's kind.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Operand {
     /// A plain number.
     Number(f64),
@@ -445,6 +584,12 @@ pub(super) enum Operand {
     Duration(f64),
     /// A colour, kept in OKLab so that nothing rounds until the end.
     Color(Oklab),
+    /// A text weight.
+    Weight(f64),
+    /// A font's families, ending in a generic one.
+    Font(Vec<String>),
+    /// A dash pattern.
+    Dash(DashPattern),
 }
 
 /// Why a value has no result.
@@ -474,12 +619,16 @@ impl Value {
     /// What the value comes to, with each token it names looked up in `lookup`. The result may
     /// not be finite; the resolver checks.
     pub(super) fn evaluate<L: Lookup>(&self, lookup: &mut L) -> Result<Operand, Failure<L::Error>> {
-        evaluate_product(&self.product, lookup)
+        match &self.form {
+            Form::Product(terms) => evaluate_product(terms, lookup),
+            Form::Font(parts) => evaluate_font(parts, lookup),
+            Form::Dash(lengths) => dash(lengths).ok_or(Failure::WrongKind),
+        }
     }
 }
 
-/// The terms multiplied together. A number times a number is a number, and a length or a duration
-/// times a number keeps its kind; anything else is the wrong kind.
+/// The terms multiplied together. A number times a number is a number, and a length, a duration
+/// or a weight times a number keeps its kind; anything else is the wrong kind.
 fn evaluate_product<L: Lookup>(
     terms: &[Term],
     lookup: &mut L,
@@ -488,22 +637,87 @@ fn evaluate_product<L: Lookup>(
     let first = terms.next().ok_or(Failure::WrongKind)?;
     let mut product = evaluate_term(first, lookup)?;
     for term in terms {
-        product = match (product, evaluate_term(term, lookup)?) {
-            (Operand::Number(a), Operand::Number(b)) => Operand::Number(a * b),
-            (Operand::Length(a), Operand::Number(b)) | (Operand::Number(b), Operand::Length(a)) => {
-                Operand::Length(a * b)
-            }
-            (Operand::Duration(a), Operand::Number(b))
-            | (Operand::Number(b), Operand::Duration(a)) => Operand::Duration(a * b),
-            (
-                Operand::Color(_) | Operand::Length(_) | Operand::Duration(_),
-                Operand::Color(_) | Operand::Length(_) | Operand::Duration(_),
-            )
-            | (Operand::Color(_), Operand::Number(_))
-            | (Operand::Number(_), Operand::Color(_)) => return Err(Failure::WrongKind),
-        };
+        product = multiply(product, evaluate_term(term, lookup)?).ok_or(Failure::WrongKind)?;
     }
     Ok(product)
+}
+
+/// `a` times `b`, if one of them is a number.
+fn multiply(a: Operand, b: Operand) -> Option<Operand> {
+    let (by, operand) = match (a, b) {
+        (Operand::Number(by), operand) | (operand, Operand::Number(by)) => (by, operand),
+        (
+            Operand::Length(_)
+            | Operand::Duration(_)
+            | Operand::Color(_)
+            | Operand::Weight(_)
+            | Operand::Font(_)
+            | Operand::Dash(_),
+            Operand::Length(_)
+            | Operand::Duration(_)
+            | Operand::Color(_)
+            | Operand::Weight(_)
+            | Operand::Font(_)
+            | Operand::Dash(_),
+        ) => return None,
+    };
+    match operand {
+        Operand::Number(x) => Some(Operand::Number(x * by)),
+        Operand::Length(x) => Some(Operand::Length(x * by)),
+        Operand::Duration(x) => Some(Operand::Duration(x * by)),
+        Operand::Weight(x) => Some(Operand::Weight(x * by)),
+        Operand::Color(_) | Operand::Font(_) | Operand::Dash(_) => None,
+    }
+}
+
+/// The families of a font list, with the fonts it splices in looked up. A family listed twice
+/// keeps its first place, and a list that doesn't end in a generic family gets `ui` at the end.
+fn evaluate_font<L: Lookup>(
+    parts: &[FontPart],
+    lookup: &mut L,
+) -> Result<Operand, Failure<L::Error>> {
+    let mut families: Vec<String> = Vec::new();
+    for part in parts {
+        let spliced = match part {
+            FontPart::Family(family) => vec![family.clone()],
+            FontPart::Font(term) => match evaluate_term(term, lookup)? {
+                Operand::Font(families) => families,
+                Operand::Number(_)
+                | Operand::Length(_)
+                | Operand::Duration(_)
+                | Operand::Color(_)
+                | Operand::Weight(_)
+                | Operand::Dash(_) => return Err(Failure::WrongKind),
+            },
+        };
+        for family in spliced {
+            if !families
+                .iter()
+                .any(|seen| seen.eq_ignore_ascii_case(&family))
+            {
+                families.push(family);
+            }
+        }
+    }
+    let ends_generic = families
+        .last()
+        .is_some_and(|family| GenericFamily::from_name(family).is_some());
+    if !ends_generic {
+        let ui = GenericFamily::Ui.name();
+        families.retain(|family| family != ui);
+        families.push(ui.to_owned());
+    }
+    Ok(Operand::Font(families))
+}
+
+/// The dash that draws and skips `lengths`, if they make one.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a length too large for f32 becomes infinite, which DashPattern refuses"
+)]
+fn dash(lengths: &[f64]) -> Option<Operand> {
+    let lengths: Vec<f32> = lengths.iter().map(|&length| length as f32).collect();
+    DashPattern::new(&lengths).map(Operand::Dash)
 }
 
 fn evaluate_term<L: Lookup>(term: &Term, lookup: &mut L) -> Result<Operand, Failure<L::Error>> {
@@ -528,11 +742,11 @@ fn evaluate_term<L: Lookup>(term: &Term, lookup: &mut L) -> Result<Operand, Fail
 /// `function` applied to `values`.
 fn call<E>(function: &str, values: &[Operand]) -> Result<Operand, Failure<E>> {
     match (function, values) {
-        ("mix", [a, b, t]) => Ok(Operand::Color(mix(color(*a)?, color(*b)?, number(*t)?))),
+        ("mix", [a, b, t]) => Ok(Operand::Color(mix(color(a)?, color(b)?, number(t)?))),
         ("alpha", [c, t]) => {
-            let c = color(*c)?;
+            let c = color(c)?;
             Ok(Operand::Color(Oklab {
-                alpha: c.alpha * unit(number(*t)?),
+                alpha: c.alpha * unit(number(t)?),
                 ..c
             }))
         }
@@ -570,17 +784,27 @@ fn unit(t: f64) -> f64 {
     t.clamp(0.0, 1.0)
 }
 
-fn color<E>(operand: Operand) -> Result<Oklab, Failure<E>> {
+fn color<E>(operand: &Operand) -> Result<Oklab, Failure<E>> {
     match operand {
-        Operand::Color(color) => Ok(color),
-        Operand::Number(_) | Operand::Length(_) | Operand::Duration(_) => Err(Failure::WrongKind),
+        Operand::Color(color) => Ok(*color),
+        Operand::Number(_)
+        | Operand::Length(_)
+        | Operand::Duration(_)
+        | Operand::Weight(_)
+        | Operand::Font(_)
+        | Operand::Dash(_) => Err(Failure::WrongKind),
     }
 }
 
-fn number<E>(operand: Operand) -> Result<f64, Failure<E>> {
+fn number<E>(operand: &Operand) -> Result<f64, Failure<E>> {
     match operand {
-        Operand::Number(number) => Ok(number),
-        Operand::Color(_) | Operand::Length(_) | Operand::Duration(_) => Err(Failure::WrongKind),
+        Operand::Number(number) => Ok(*number),
+        Operand::Color(_)
+        | Operand::Length(_)
+        | Operand::Duration(_)
+        | Operand::Weight(_)
+        | Operand::Font(_)
+        | Operand::Dash(_) => Err(Failure::WrongKind),
     }
 }
 

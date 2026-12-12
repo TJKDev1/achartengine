@@ -38,7 +38,7 @@ pub use oklch::{Oklab, Oklch};
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use theme::{ColorToken, FontToken, LengthToken, WeightToken};
+use theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
 
 /// One thing to draw. Commands draw in order, so later ones cover earlier ones.
 ///
@@ -76,8 +76,8 @@ pub enum Command {
         /// The points the line passes through. Fewer than two draw nothing.
         points: Vec<Point>,
     },
-    /// Draws a line of text. The frontend shapes it and chooses the font, so plugins never ship
-    /// fonts.
+    /// Draws a line of text. The frontend shapes it in the families the theme gives `font`, so
+    /// plugins never ship fonts.
     Text {
         /// Where the text starts: the left end of its baseline.
         origin: Point,
@@ -87,6 +87,10 @@ pub enum Command {
         size: Length,
         /// The text colour.
         color: Paint,
+        /// The font.
+        font: Font,
+        /// How heavy the letters are.
+        weight: Weight,
     },
     /// Draws `commands` moved by `offset` and limited to `rect`.
     ///
@@ -224,6 +228,113 @@ pub struct Stroke {
     pub color: Paint,
     /// The line width.
     pub width: Length,
+    /// Where the line is drawn and where it's skipped, [`Dash::SOLID`] for a solid line.
+    pub dash: Dash,
+}
+
+/// A line's dashes, given as a pattern or as a token the theme resolves (ADR 0061).
+///
+/// Series and plugins should use tokens, such as `dash.series-2` for a second line, so a theme
+/// can tell lines apart by dashes. A [`DashPattern`] is for a line style the user picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dash {
+    /// This pattern, whatever the theme.
+    Pattern(DashPattern),
+    /// The theme's pattern for this token.
+    Token(DashToken),
+}
+
+impl Dash {
+    /// A solid line, whatever the theme.
+    pub const SOLID: Self = Self::Pattern(DashPattern::SOLID);
+}
+
+impl From<DashPattern> for Dash {
+    fn from(pattern: DashPattern) -> Self {
+        Self::Pattern(pattern)
+    }
+}
+
+impl From<DashToken> for Dash {
+    fn from(token: DashToken) -> Self {
+        Self::Token(token)
+    }
+}
+
+/// The lengths a line alternately draws and skips, in multiples of the line's width, so the
+/// dashes keep their shape when the theme thickens the line (ADR 0061).
+///
+/// The pattern starts at the first point of a [`Command::Polyline`] and runs on through its
+/// corners, and starts again at the first point of each segment of [`Command::Segments`]. A
+/// dash's ends are square-cut, and a drawn length of 0 is a round dot as wide as the line.
+///
+/// It holds at most [`DashPattern::MAX_LENGTHS`] lengths, so a [`Stroke`] stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DashPattern {
+    /// The lengths, drawn first, then skipped, and so on. Only the first `count` are used, and
+    /// the rest are 0. `count` is even, and 0 for a solid line.
+    lengths: [f32; DashPattern::MAX_LENGTHS],
+    count: u8,
+}
+
+impl DashPattern {
+    /// The most lengths a pattern holds, after an odd list repeats.
+    pub const MAX_LENGTHS: usize = 8;
+
+    /// A solid line.
+    pub const SOLID: Self = Self {
+        lengths: [0.0; Self::MAX_LENGTHS],
+        count: 0,
+    };
+
+    /// The pattern that draws and skips `lengths` in turn, or [`DashPattern::SOLID`] if
+    /// `lengths` is empty. An odd number of lengths repeats once to become even, as in SVG, so
+    /// `[2.0]` draws 2 and skips 2.
+    ///
+    /// `None` if a length is negative or not finite, if the lengths add up to 0, or if there are
+    /// more than [`DashPattern::MAX_LENGTHS`] once repeated.
+    #[must_use]
+    pub fn new(lengths: &[f32]) -> Option<Self> {
+        if lengths.is_empty() {
+            return Some(Self::SOLID);
+        }
+        let valid = lengths
+            .iter()
+            .all(|length| length.is_finite() && *length >= 0.0);
+        if !valid || lengths.iter().sum::<f32>() <= 0.0 {
+            return None;
+        }
+        let repeats = if lengths.len() % 2 == 1 { 2 } else { 1 };
+        let count = lengths.len().checked_mul(repeats)?;
+        if count > Self::MAX_LENGTHS {
+            return None;
+        }
+        let mut pattern = Self::SOLID;
+        for (slot, length) in pattern
+            .lengths
+            .iter_mut()
+            .zip(lengths.iter().cycle())
+            .take(count)
+        {
+            *slot = *length;
+        }
+        pattern.count = u8::try_from(count).ok()?;
+        Some(pattern)
+    }
+
+    /// The lengths, drawn first, then skipped, and so on. Empty for a solid line.
+    #[must_use]
+    pub fn lengths(&self) -> &[f32] {
+        self.lengths
+            .get(..usize::from(self.count))
+            .unwrap_or_default()
+    }
+
+    /// Whether the line is solid.
+    #[must_use]
+    pub const fn is_solid(&self) -> bool {
+        self.count == 0
+    }
 }
 
 /// A font, given as a token the theme resolves to a list of families (ADR 0061).
@@ -286,7 +397,44 @@ impl From<WeightToken> for Weight {
 
 #[cfg(test)]
 mod tests {
-    use super::Weight;
+    use super::{Dash, DashPattern, Weight};
+    use crate::theme::DashToken;
+
+    /// Lengths, the pattern's lengths they make if they make one, and the case's name.
+    type DashCase = (&'static [f32], Option<&'static [f32]>, &'static str);
+
+    #[test]
+    fn dash_patterns_repeat_odd_lists_and_refuse_bad_ones() {
+        let cases: [DashCase; 10] = [
+            (&[], Some(&[]), "solid"),
+            (&[4.0, 3.0], Some(&[4.0, 3.0]), "even"),
+            (&[2.0], Some(&[2.0, 2.0]), "one length repeats"),
+            (&[0.0, 2.0], Some(&[0.0, 2.0]), "dots"),
+            (&[1.0, 2.0, 3.0, 4.0], Some(&[1.0, 2.0, 3.0, 4.0]), "four"),
+            (&[1.0; 8], Some(&[1.0; 8]), "eight"),
+            (&[1.0; 5], None, "ten once repeated"),
+            (&[0.0, 0.0], None, "nothing drawn or skipped"),
+            (&[-1.0, 2.0], None, "negative"),
+            (&[f32::INFINITY, 1.0], None, "infinite"),
+        ];
+        for (lengths, expected, case) in cases {
+            let pattern = DashPattern::new(lengths);
+            assert_eq!(
+                pattern.as_ref().map(DashPattern::lengths),
+                expected,
+                "{case}"
+            );
+        }
+        assert_eq!(DashPattern::new(&[f32::NAN]), None, "not a number");
+        assert_eq!(DashPattern::new(&[1.0; 9]), None, "nine");
+        assert_eq!(DashPattern::new(&[]), Some(DashPattern::SOLID), "solid");
+        assert!(DashPattern::SOLID.is_solid(), "solid");
+        assert!(!DashPattern::new(&[1.0]).unwrap().is_solid(), "dashed");
+        assert_eq!(Dash::SOLID, Dash::Pattern(DashPattern::SOLID));
+        assert_eq!(Dash::from(DashToken::Grid), Dash::Token(DashToken::Grid));
+        let pattern = DashPattern::new(&[3.0]).unwrap();
+        assert_eq!(Dash::from(pattern), Dash::Pattern(pattern));
+    }
 
     #[test]
     fn weights_round_to_hundreds_from_100_to_900() {

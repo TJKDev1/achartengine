@@ -3,7 +3,7 @@
 
 use achart_core::Dataset;
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Paint, Stroke};
+use achart_draw::{Command, Dash, Paint, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -35,6 +35,7 @@ impl Default for BaselineStyle {
             line: Stroke {
                 color: ColorToken::Neutral.into(),
                 width: LengthToken::LineWidth.into(),
+                dash: Dash::SOLID,
             },
         }
     }
@@ -75,7 +76,7 @@ mod tests {
     use super::{BaselineStyle, baseline};
     use crate::SeriesError;
     use crate::test_support::{closes, price_scale, time_scale};
-    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Stroke};
     use achart_view::{LinearScale, Span};
     use alloc::string::String;
     use alloc::vec;
@@ -90,6 +91,7 @@ mod tests {
         line: Stroke {
             color: Paint::Color(Color::rgb(0, 0, 255)),
             width: Length::Pixels(2.0),
+            dash: Dash::SOLID,
         },
     };
 

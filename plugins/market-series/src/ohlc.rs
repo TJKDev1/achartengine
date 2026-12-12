@@ -3,7 +3,7 @@
 
 use achart_core::Dataset;
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_view::TimeScale;
 use alloc::vec::Vec;
 
@@ -86,6 +86,7 @@ pub fn ohlc_bars(
             stroke: Stroke {
                 color,
                 width: style.line_width,
+                dash: Dash::SOLID,
             },
             segments,
         });
@@ -97,7 +98,7 @@ mod tests {
     use super::{OhlcStyle, ohlc_bars};
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
-    use achart_draw::{Color, Command, Length, Paint, Point, Stroke};
+    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Stroke};
     use achart_series::SeriesError;
     use achart_view::{LogScale, Span};
     use alloc::string::String;
@@ -116,6 +117,7 @@ mod tests {
             stroke: Stroke {
                 color,
                 width: Length::Pixels(2.0),
+                dash: Dash::SOLID,
             },
             segments: segments
                 .iter()

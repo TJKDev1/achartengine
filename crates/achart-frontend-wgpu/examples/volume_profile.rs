@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use achart_core::NodeDescription;
 use achart_core::{ColumnValues, Dataset, Graph, Recomputed, Timestamp};
-use achart_draw::theme::{ColorToken, Theme};
+use achart_draw::theme::{ColorToken, FontToken, Theme, WeightToken};
 use achart_draw::{Command, Length, Paint, Point};
 use achart_frontend_wgpu::WindowRenderer;
 use achart_market_series::{CandleStyle, ProfileStyle, candles, volume_profile};
@@ -146,6 +146,8 @@ impl Chart {
             ),
             size: TITLE_SIZE,
             color: TITLE_COLOR,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         })
     }
 

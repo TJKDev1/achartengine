@@ -1,7 +1,7 @@
 //! The trendline: a segment between two chart points, with a handle at each end.
 
 use achart_core::Timestamp;
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
 use achart_view::Shape;
 use alloc::vec;
@@ -86,6 +86,7 @@ impl Tool for Trendline {
             stroke: Stroke {
                 color,
                 width: LengthToken::DrawingWidth.into(),
+                dash: DashToken::Drawing.into(),
             },
             segments: vec![ends],
         }];

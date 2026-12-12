@@ -12,8 +12,8 @@ use achart_core::{
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Color, Command, Length, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
+use achart_draw::{Color, Command, Dash, Length, Point, Rect, Stroke};
 use achart_tools::{Drag, Drawn, Frame, Look, Part, PartShape, Tool, Trendline, YScale};
 use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
 
@@ -198,6 +198,7 @@ fn other_commands() -> Drawn {
                 stroke: Stroke {
                     color: ColorToken::Line.into(),
                     width: Length::Pixels(1.5),
+                    dash: Dash::SOLID,
                 },
                 points: vec![corner, Point::new(f32::NAN, 0.0)],
             },
@@ -214,6 +215,8 @@ fn other_commands() -> Drawn {
                     content: "label".into(),
                     size: LengthToken::TextSize.into(),
                     color: ColorToken::Text.into(),
+                    font: FontToken::Ui.into(),
+                    weight: WeightToken::Text.into(),
                 }],
             },
         ],
@@ -326,9 +329,21 @@ fn settings_schemas() -> Seeds {
     average.array(2).uint(2).bool(false);
     average.uint(1).str("").nil().bool(false);
     average.array(7).str("width").str("Width");
-    average.array(7).uint(1).f64(2.0).f64(0.0).f64(f64::INFINITY).f64(0.5);
+    average
+        .array(7)
+        .uint(1)
+        .f64(2.0)
+        .f64(0.0)
+        .f64(f64::INFINITY)
+        .f64(0.5);
     average.array(2).f64(0.5).f64(5.0).str("%");
-    average.uint(2).str("").array(2).str("bands").array(1).bool(true);
+    average
+        .uint(2)
+        .str("")
+        .array(2)
+        .str("bands")
+        .array(1)
+        .bool(true);
     average.bool(false);
     // A style group with a colour and a local title.
     average.array(3).str("Style").uint(1).array(2);
@@ -344,11 +359,27 @@ fn settings_schemas() -> Seeds {
     average.array(1).array(4).uint(2);
     average.array(1).array(2).str("length").str("period");
     average.array(3);
-    average.array(3).uint(0).str("bands").array(1).array(2).str("on").bool(true);
-    average.array(5).uint(1).str("width").f64(100.0).f64(0.0).bool(true);
+    average
+        .array(3)
+        .uint(0)
+        .str("bands")
+        .array(1)
+        .array(2)
+        .str("on")
+        .bool(true);
+    average
+        .array(5)
+        .uint(1)
+        .str("width")
+        .f64(100.0)
+        .f64(0.0)
+        .bool(true);
     average.array(3).uint(2).str("slow").str("period");
     average.array(1).str("title");
-    vec![("average", average.0), ("empty", vec![0x94, 0x01, 0x90, 0x90, 0x90])]
+    vec![
+        ("average", average.0),
+        ("empty", vec![0x94, 0x01, 0x90, 0x90, 0x90]),
+    ]
 }
 
 /// A MessagePack writer of the small values a seed needs: arrays and maps of up to 15 items,

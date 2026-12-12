@@ -1,8 +1,9 @@
 use achart_core::Timestamp;
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
+use achart_draw::{Color, Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, PartShape, YScale};
 use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -25,8 +26,48 @@ fn log() -> YScale {
     YScale::Log(LogScale::new(Span::new(1.0, 1000.0), Span::new(300.0, 0.0)).unwrap())
 }
 
-/// A draw list with every command, paint and length.
+/// A draw list with every command, paint, length, font, weight and dash.
 fn every_command() -> Vec<Command> {
+    let mut commands = shapes();
+    commands.extend(texts());
+    commands
+}
+
+/// Text in every form of font and weight.
+fn texts() -> Vec<Command> {
+    let a = Point::new(1.5, -2.0);
+    let b = Point::new(f32::MAX, f32::MIN_POSITIVE);
+    let c = Point::new(-0.0, 7.25);
+    vec![
+        Command::Text {
+            origin: c,
+            content: "1.25 ↑".into(),
+            size: LengthToken::SmallTextSize.into(),
+            color: ColorToken::Text.into(),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        },
+        Command::Text {
+            origin: a,
+            content: String::new(),
+            size: Length::Pixels(11.0),
+            color: Color::rgb(0, 0, 0).into(),
+            font: FontToken::Mono.into(),
+            weight: Weight::Number(u16::MAX),
+        },
+        Command::Text {
+            origin: b,
+            content: "x".into(),
+            size: Length::Pixels(11.0),
+            color: Color::rgb(0, 0, 0).into(),
+            font: FontToken::Axis.into(),
+            weight: WeightToken::Selected.into(),
+        },
+    ]
+}
+
+/// Every command but text, in every form of paint, length and dash.
+fn shapes() -> Vec<Command> {
     let a = Point::new(1.5, -2.0);
     let b = Point::new(f32::MAX, f32::MIN_POSITIVE);
     let c = Point::new(-0.0, 7.25);
@@ -53,6 +94,7 @@ fn every_command() -> Vec<Command> {
             stroke: Stroke {
                 color: ColorToken::Drawing.into(),
                 width: LengthToken::DrawingWidth.into(),
+                dash: Dash::SOLID,
             },
             segments: vec![[a, b]],
         },
@@ -60,14 +102,17 @@ fn every_command() -> Vec<Command> {
             stroke: Stroke {
                 color: Color::rgb(255, 0, 128).into(),
                 width: Length::Pixels(1.5),
+                dash: DashPattern::new(&[6.0, 2.0, 0.0, 2.5]).unwrap().into(),
             },
             points: Vec::new(),
         },
-        Command::Text {
-            origin: c,
-            content: "1.25 ↑".into(),
-            size: LengthToken::SmallTextSize.into(),
-            color: ColorToken::Text.into(),
+        Command::Polyline {
+            stroke: Stroke {
+                color: ColorToken::Line.into(),
+                width: LengthToken::LineWidth.into(),
+                dash: DashToken::Series8.into(),
+            },
+            points: vec![a, c],
         },
         nested_clip(a, c),
     ]
@@ -241,6 +286,7 @@ fn the_drawn_layout_is_fixed() {
                 stroke: Stroke {
                     color: ColorToken::Drawing.into(),
                     width: LengthToken::DrawingWidth.into(),
+                    dash: Dash::SOLID,
                 },
                 segments: Vec::new(),
             },
@@ -258,11 +304,12 @@ fn the_drawn_layout_is_fixed() {
         }],
     });
     let mut expected = vec![0x93, 6, 0x92];
-    // [2, [[1, "color.drawing"], [1, "width.drawing"]], []]
-    expected.extend_from_slice(&[0x93, 2, 0x92, 0x92, 1, 0xad]);
+    // [2, [[1, "color.drawing"], [1, "width.drawing"], [0, []]], []]
+    expected.extend_from_slice(&[0x93, 2, 0x93, 0x92, 1, 0xad]);
     expected.extend_from_slice(b"color.drawing");
     expected.extend_from_slice(&[0x92, 1, 0xad]);
     expected.extend_from_slice(b"width.drawing");
+    expected.extend_from_slice(&[0x92, 0, 0x90]);
     expected.push(0x90);
     // [0, [0, 0x010203ff], []]
     expected.extend_from_slice(&[0x93, 0, 0x92, 0, 0xce, 1, 2, 3, 0xff, 0x90]);
@@ -323,6 +370,8 @@ fn a_token_this_build_doesnt_know_is_refused() {
             content: "a".into(),
             size: LengthToken::TextSize.into(),
             color: ColorToken::Text.into(),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
         }],
         parts: Vec::new(),
     });
@@ -411,6 +460,8 @@ fn clips(depth: usize) -> Response {
         content: "a".into(),
         size: LengthToken::TextSize.into(),
         color: ColorToken::Text.into(),
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Text.into(),
     };
     for _ in 0..depth {
         command = Command::Clip {
@@ -525,6 +576,7 @@ fn nan_pixels_decode_as_the_one_nan() {
             stroke: Stroke {
                 color: ColorToken::Line.into(),
                 width: Length::Pixels(-f32::NAN),
+                dash: Dash::SOLID,
             },
             points: vec![Point::new(odd_nan, 0.0)],
         }],
@@ -564,4 +616,177 @@ fn every_truncated_tool_message_is_an_error() {
             );
         }
     }
+}
+
+/// A drawn response holding `command`, as bytes, after `[6, [`.
+fn drawn_with(command: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x93, 6, 0x91];
+    bytes.extend_from_slice(command);
+    bytes.push(0x90);
+    bytes
+}
+
+fn decoded_command(bytes: &[u8]) -> Command {
+    let Ok(Response::Drawn(drawn)) = Response::decode(bytes) else {
+        panic!("{bytes:x?}: {:?}", Response::decode(bytes));
+    };
+    drawn.commands.into_iter().next().unwrap()
+}
+
+#[test]
+fn fonts_weights_and_dashes_have_a_fixed_layout() {
+    let text = Command::Text {
+        origin: Point::new(0.0, 0.0),
+        content: String::new(),
+        size: Length::Pixels(0.0),
+        color: Color::rgb(0, 0, 0).into(),
+        font: FontToken::Mono.into(),
+        weight: Weight::Number(700),
+    };
+    let bytes = Response::Drawn(Drawn {
+        commands: vec![text],
+        parts: Vec::new(),
+    })
+    .encode()
+    .unwrap();
+    // ..., [1, "font.mono"], [0, 700]]
+    let mut end = vec![0x92, 1, 0xa9];
+    end.extend_from_slice(b"font.mono");
+    end.extend_from_slice(&[0x92, 0, 0xcd, 0x02, 0xbc, 0x90]);
+    assert!(bytes.ends_with(&end), "{bytes:x?}");
+    assert_eq!(bytes.get(3..5), Some(&[0x97, 4][..]), "seven fields");
+
+    let dashed = Command::Segments {
+        stroke: Stroke {
+            color: Color::rgb(0, 0, 0).into(),
+            width: Length::Pixels(0.0),
+            dash: DashPattern::new(&[2.0]).unwrap().into(),
+        },
+        segments: Vec::new(),
+    };
+    let bytes = Response::Drawn(Drawn {
+        commands: vec![dashed],
+        parts: Vec::new(),
+    })
+    .encode()
+    .unwrap();
+    // ..., [0, [2.0f32, 2.0f32]]], []]
+    let end = [
+        0x92, 0, 0x92, 0xca, 0x40, 0, 0, 0, 0xca, 0x40, 0, 0, 0, 0x90, 0x90,
+    ];
+    assert!(bytes.ends_with(&end), "{bytes:x?}");
+}
+
+#[test]
+fn text_and_strokes_of_abi_version_10_still_read() {
+    // [4, [0.0, 0.0], "", [0, 0.0], [0, 0x000000ff]]
+    let mut text = vec![0x95, 4, 0x92, 0xca, 0, 0, 0, 0, 0xca, 0, 0, 0, 0, 0xa0];
+    text.extend_from_slice(&[0x92, 0, 0xca, 0, 0, 0, 0, 0x92, 0, 0xce, 0, 0, 0, 0xff]);
+    assert_eq!(
+        decoded_command(&drawn_with(&text)),
+        Command::Text {
+            origin: Point::new(0.0, 0.0),
+            content: String::new(),
+            size: Length::Pixels(0.0),
+            color: Color::rgb(0, 0, 0).into(),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        },
+        "in the theme's text font and weight"
+    );
+    // [2, [[0, 0x000000ff], [0, 0.0]], []]
+    let segments = [
+        0x93, 2, 0x92, 0x92, 0, 0xce, 0, 0, 0, 0xff, 0x92, 0, 0xca, 0, 0, 0, 0, 0x90,
+    ];
+    assert_eq!(
+        decoded_command(&drawn_with(&segments)),
+        Command::Segments {
+            stroke: Stroke {
+                color: Color::rgb(0, 0, 0).into(),
+                width: Length::Pixels(0.0),
+                dash: Dash::SOLID,
+            },
+            segments: Vec::new(),
+        },
+        "solid"
+    );
+}
+
+/// Drawn responses each with a font, a weight, a dash or a stroke that breaks the layout, and the
+/// start of the error each should give.
+fn bad_fonts_weights_and_dashes() -> Vec<(Vec<u8>, &'static str)> {
+    let stroke = |dash: &[u8]| {
+        // [2, [[0, 0], [0, 0.0], dash], []]
+        let mut command = vec![0x93, 2, 0x93, 0x92, 0, 0, 0x92, 0, 0xca, 0, 0, 0, 0];
+        command.extend_from_slice(dash);
+        command.push(0x90);
+        drawn_with(&command)
+    };
+    let text = |font: &[u8], weight: &[u8]| {
+        // [4, [0.0, 0.0], "", [0, 0.0], [0, 0], font, weight]
+        let mut command = vec![0x97, 4, 0x92, 0xca, 0, 0, 0, 0, 0xca, 0, 0, 0, 0, 0xa0];
+        command.extend_from_slice(&[0x92, 0, 0xca, 0, 0, 0, 0, 0x92, 0, 0]);
+        command.extend_from_slice(font);
+        command.extend_from_slice(weight);
+        drawn_with(&command)
+    };
+    let mut nine = vec![0x92, 0, 0x99];
+    nine.extend_from_slice(&[0xca, 0x3f, 0x80, 0, 0].repeat(9));
+    let mut unknown_dash = vec![0x92, 1, 0xa9];
+    unknown_dash.extend_from_slice(b"dash.nope");
+    let mut unknown_font = vec![0x92, 1, 0xa9];
+    unknown_font.extend_from_slice(b"font.nope");
+    let mut unknown_weight = vec![0x92, 1, 0xab];
+    unknown_weight.extend_from_slice(b"weight.nope");
+    let mono = {
+        let mut font = vec![0x92, 1, 0xa9];
+        font.extend_from_slice(b"font.mono");
+        font
+    };
+    let regular = [0x92, 0, 0];
+    vec![
+        (stroke(&[0x92, 2, 0]), "a dash"),
+        (stroke(&nine), "a dash"),
+        (
+            stroke(&[0x92, 0, 0x92, 0xca, 0xbf, 0x80, 0, 0, 0]),
+            "a dash",
+        ),
+        (stroke(&[0x92, 0, 0x92, 0, 0]), "a dash"),
+        (stroke(&unknown_dash), "a dash"),
+        (
+            drawn_with(&[
+                0x93, 2, 0x94, 0x92, 0, 0, 0x92, 0, 0, 0x92, 0, 0x90, 0, 0x90,
+            ]),
+            "a stroke",
+        ),
+        (drawn_with(&[0x93, 2, 0x91, 0x92, 0, 0, 0x90]), "a stroke"),
+        (text(&[0x92, 0, 0], &regular), "a font"),
+        (text(&unknown_font, &regular), "a font"),
+        (text(&mono, &[0x92, 2, 0]), "a weight"),
+        (text(&mono, &[0x92, 0, 0xce, 0, 1, 0, 0]), "a weight"),
+        (text(&mono, &unknown_weight), "a weight"),
+    ]
+}
+
+#[test]
+fn fonts_weights_and_dashes_outside_the_layout_are_refused() {
+    let cases = bad_fonts_weights_and_dashes();
+    for (bytes, expected_start) in cases {
+        assert!(
+            matches!(
+                Response::decode(&bytes),
+                Err(DecodeError::Malformed { expected, .. }) if expected.starts_with(expected_start)
+            ),
+            "{expected_start}: {bytes:x?}: {:?}",
+            Response::decode(&bytes)
+        );
+    }
+    let six = drawn_with(&[0x96, 4]);
+    assert!(
+        matches!(
+            Response::decode(&six),
+            Err(DecodeError::Malformed { expected, .. }) if expected.starts_with("a draw command")
+        ),
+        "text of six fields"
+    );
 }

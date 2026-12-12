@@ -48,9 +48,15 @@ pub(super) fn pairs() -> Vec<(ColorToken, ColorToken, f64)> {
 pub(super) fn check(table: &BTreeMap<Token, Resolved>) -> Vec<Warning> {
     let color = |token: ColorToken| match table.get(&Token::Color(token)) {
         Some(Resolved::Color(color)) => *color,
-        Some(Resolved::Length(_) | Resolved::Duration(_) | Resolved::Number(_)) | None => {
-            Color::rgb(0, 0, 0)
-        }
+        Some(
+            Resolved::Length(_)
+            | Resolved::Duration(_)
+            | Resolved::Number(_)
+            | Resolved::Font(_)
+            | Resolved::Weight(_)
+            | Resolved::Dash(_),
+        )
+        | None => Color::rgb(0, 0, 0),
     };
     let canvas = color(ColorToken::Background);
     pairs()

@@ -6,8 +6,10 @@
 //! followed by the `read_` function that reads what it wrote.
 
 use achart_core::Timestamp;
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
+use achart_draw::{
+    Color, Command, Dash, DashPattern, Font, Length, Paint, Point, Rect, Stroke, Weight,
+};
 use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, PartShape, YScale};
 use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
 use alloc::vec::Vec;
@@ -34,7 +36,8 @@ const DISC: u64 = 0;
 const SEGMENT: u64 = 1;
 const RECT: u64 = 2;
 
-/// The tags of the two forms of a [`Paint`] or a [`Length`]: a value, or a theme token's name.
+/// The tags of the two forms of a [`Paint`], a [`Length`], a [`Weight`] or a [`Dash`]: a value,
+/// or a theme token's name. A [`Font`] is always a token.
 const VALUE: u64 = 0;
 const TOKEN: u64 = 1;
 
@@ -268,13 +271,17 @@ fn write_command(writer: &mut Writer, command: &Command) {
             content,
             size,
             color,
+            font,
+            weight,
         } => {
-            writer.array(5);
+            writer.array(7);
             writer.uint(TEXT);
             write_point(writer, *origin);
             writer.str(content);
             write_length(writer, *size);
             write_paint(writer, *color);
+            write_font(writer, *font);
+            write_weight(writer, *weight);
         }
         Command::Clip {
             offset,
@@ -296,6 +303,8 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
     }
 }
 
+/// Reads a draw command. Text of ABI version 10, without a font and a weight, still reads, in the
+/// theme's `font.ui` and `weight.text`; ABI version 11 stops reading it (#314).
 fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
 }
@@ -323,11 +332,21 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
             stroke: read_stroke(reader)?,
             points: read_list(reader, "points: an array", read_point)?,
         }),
-        (TEXT, 5) => Ok(Command::Text {
+        (TEXT, 5 | 7) => Ok(Command::Text {
             origin: read_point(reader)?,
             content: reader.str("text: a str")?.into(),
             size: read_length(reader)?,
             color: read_paint(reader)?,
+            font: if fields == 7 {
+                read_font(reader)?
+            } else {
+                FontToken::Ui.into()
+            },
+            weight: if fields == 7 {
+                read_weight(reader)?
+            } else {
+                WeightToken::Text.into()
+            },
         }),
         (CLIP, 4) => read_clip(reader, depth + 1),
         _ => Err(malformed(EXPECTED, at)),
@@ -468,19 +487,132 @@ fn read_length(reader: &mut Reader<'_>) -> Result<Length, DecodeError> {
     }
 }
 
-/// Writes a stroke as `[color: paint, width: length]`.
+/// Writes a stroke as `[color: paint, width: length, dash]`.
 fn write_stroke(writer: &mut Writer, stroke: Stroke) {
-    writer.array(2);
+    writer.array(3);
     write_paint(writer, stroke.color);
     write_length(writer, stroke.width);
+    write_dash(writer, stroke.dash);
 }
 
+/// Reads a stroke. A stroke of ABI version 10, without a dash, still reads as a solid line; ABI
+/// version 11 stops reading it (#314).
 fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
-    reader.fields(2, "a stroke: [paint, length]")?;
+    const EXPECTED: &str = "a stroke: [paint, length, dash]";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    if !matches!(fields, 2 | 3) {
+        return Err(malformed(EXPECTED, at));
+    }
     Ok(Stroke {
         color: read_paint(reader)?,
         width: read_length(reader)?,
+        dash: if fields == 3 {
+            read_dash(reader)?
+        } else {
+            Dash::SOLID
+        },
     })
+}
+
+/// Writes a font as `[1, name: str]`.
+fn write_font(writer: &mut Writer, font: Font) {
+    let Font::Token(token) = font;
+    writer.array(2);
+    writer.uint(TOKEN);
+    writer.str(token.name());
+}
+
+/// Reads a font. A token name this build doesn't know is an error (ADR 0048).
+fn read_font(reader: &mut Reader<'_>) -> Result<Font, DecodeError> {
+    const EXPECTED: &str = "a font: [1, a font token's name]";
+    let at = reader.at();
+    reader.fields(2, EXPECTED)?;
+    match reader.uint(EXPECTED)? {
+        TOKEN => FontToken::from_name(reader.str(EXPECTED)?)
+            .map(Font::Token)
+            .ok_or(malformed(EXPECTED, at)),
+        _ => Err(malformed(EXPECTED, at)),
+    }
+}
+
+/// Writes a weight as `[0, number: uint]` or `[1, name: str]` for a token.
+fn write_weight(writer: &mut Writer, weight: Weight) {
+    writer.array(2);
+    match weight {
+        Weight::Number(number) => {
+            writer.uint(VALUE);
+            writer.uint(number.into());
+        }
+        Weight::Token(token) => {
+            writer.uint(TOKEN);
+            writer.str(token.name());
+        }
+    }
+}
+
+/// Reads a weight. A token name this build doesn't know is an error (ADR 0048).
+fn read_weight(reader: &mut Reader<'_>) -> Result<Weight, DecodeError> {
+    const EXPECTED: &str = "a weight: [0, a number up to 65535] or [1, a weight token's name]";
+    let at = reader.at();
+    reader.fields(2, EXPECTED)?;
+    match reader.uint(EXPECTED)? {
+        VALUE => u16::try_from(reader.uint(EXPECTED)?)
+            .map(Weight::Number)
+            .map_err(|_overflow| malformed(EXPECTED, at)),
+        TOKEN => WeightToken::from_name(reader.str(EXPECTED)?)
+            .map(Weight::Token)
+            .ok_or(malformed(EXPECTED, at)),
+        _ => Err(malformed(EXPECTED, at)),
+    }
+}
+
+/// Writes a dash as `[0, lengths: [f32]]` for a pattern, empty for a solid line, or
+/// `[1, name: str]` for a token.
+fn write_dash(writer: &mut Writer, dash: Dash) {
+    writer.array(2);
+    match dash {
+        Dash::Pattern(pattern) => {
+            writer.uint(VALUE);
+            let lengths = pattern.lengths();
+            writer.array(lengths.len());
+            for &length in lengths {
+                writer.f32(length);
+            }
+        }
+        Dash::Token(token) => {
+            writer.uint(TOKEN);
+            writer.str(token.name());
+        }
+    }
+}
+
+/// Reads a dash. Lengths that make no [`DashPattern`] and a token name this build doesn't know
+/// are errors.
+fn read_dash(reader: &mut Reader<'_>) -> Result<Dash, DecodeError> {
+    const EXPECTED: &str =
+        "a dash: [0, up to 8 lengths that make a pattern] or [1, a dash token's name]";
+    let at = reader.at();
+    reader.fields(2, EXPECTED)?;
+    match reader.uint(EXPECTED)? {
+        VALUE => {
+            // More lengths than a pattern holds fail at `get` below.
+            let count = reader.array(EXPECTED)?;
+            let mut lengths = [0.0; DashPattern::MAX_LENGTHS];
+            for length in lengths.iter_mut().take(count) {
+                *length = reader.f32(EXPECTED)?;
+            }
+            lengths
+                .get(..count)
+                .and_then(DashPattern::new)
+                .map(Dash::Pattern)
+                .ok_or(malformed(EXPECTED, at))
+        }
+        TOKEN => DashToken::from_name(reader.str(EXPECTED)?)
+            .map(Dash::Token)
+            .ok_or(malformed(EXPECTED, at)),
+        _ => Err(malformed(EXPECTED, at)),
+    }
 }
 
 /// Writes a rectangle as `[x, y, width, height]`, each an `f32`.

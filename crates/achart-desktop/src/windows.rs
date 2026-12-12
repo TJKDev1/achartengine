@@ -10,7 +10,7 @@ use achart_chart::{ChartView, Size};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener};
 use achart_view::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LinkGroup, Place,
@@ -23,6 +23,7 @@ use crate::DesktopError;
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
     width: Length::Token(LengthToken::ThinLineWidth),
+    dash: Dash::SOLID,
 };
 
 /// Names a window of [`Windows`]. [`Windows::open`] doesn't hand a key out again while the

@@ -9,11 +9,14 @@
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::value::{Failure, Lookup, Operand};
-use super::{Kind, Layer, Mode, Origin, Reason, Resolved, Token, Value, Warning, base};
-use crate::{Color, Oklab};
+use super::{
+    GenericFamily, Kind, Layer, Mode, Origin, Reason, Resolved, Token, Value, Warning, base,
+};
+use crate::{Color, DashPattern, Oklab, Weight};
 
 /// What resolving a stack gives.
 pub(super) struct Resolution {
@@ -66,7 +69,7 @@ struct Resolver<'a> {
 }
 
 /// How far a token has got in this round.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum State {
     Resolving,
     Done(Operand, Option<Blame>),
@@ -130,14 +133,14 @@ impl<'a> Resolver<'a> {
     /// The value of `token` on the bottom `height` layers, and the layer's value it depends on.
     fn token(&mut self, height: usize, token: Token) -> Result<(Operand, Option<Blame>), Restart> {
         match self.states.get(&(height, token)) {
-            Some(State::Done(value, blame)) => return Ok((*value, *blame)),
+            Some(State::Done(value, blame)) => return Ok((value.clone(), *blame)),
             Some(State::Resolving) => return Err(self.break_cycle(height, token)),
             None => {}
         }
         self.states.insert((height, token), State::Resolving);
         let (origin, value, blame) = self.first_valid(height, token)?;
         self.states
-            .insert((height, token), State::Done(value, blame));
+            .insert((height, token), State::Done(value.clone(), blame));
         if height == self.layers.len() {
             self.origins.insert(token, origin);
         }
@@ -211,7 +214,7 @@ impl<'a> Resolver<'a> {
     /// base alone never needs the 0 of the token's kind.
     fn fallback(&self, token: Token) -> Operand {
         self.fallback
-            .and_then(|values| values.get(&token).copied())
+            .and_then(|values| values.get(&token).cloned())
             .unwrap_or_else(|| zero(token.kind()))
     }
 
@@ -293,19 +296,14 @@ impl Lookup for Scope<'_, '_> {
     }
 }
 
-/// `operand` as a value of `kind`: a number counts as pixels for a length and milliseconds for a
-/// duration, lengths are at least 0, and durations lie from 0 to `u32::MAX`.
+/// `operand` as a value of `kind`: a number counts as pixels for a length, as milliseconds for a
+/// duration and as itself for a weight, lengths are at least 0, durations lie from 0 to
+/// `u32::MAX`, and weights round to a hundred from 100 to 900.
 fn fit(kind: Kind, operand: Operand) -> Result<Operand, Reason> {
-    let finite = |numbers: &[f64]| numbers.iter().all(|number| number.is_finite());
-    let numbers = match operand {
-        Operand::Number(x) | Operand::Length(x) | Operand::Duration(x) => [x, 0.0, 0.0, 0.0],
-        Operand::Color(c) => [c.lightness, c.a, c.b, c.alpha],
-    };
-    if !finite(&numbers) {
+    if !is_finite(&operand) {
         return Err(Reason::NotFinite);
     }
     match (kind, operand) {
-        (Kind::Color, Operand::Color(_)) | (Kind::Number, Operand::Number(_)) => Ok(operand),
         // Lengths are drawn in `f32`, where a larger one would be infinite.
         (Kind::Length, Operand::Length(pixels) | Operand::Number(pixels))
             if pixels > f64::from(f32::MAX) =>
@@ -318,17 +316,55 @@ fn fit(kind: Kind, operand: Operand) -> Result<Operand, Reason> {
         (Kind::Duration, Operand::Duration(millis) | Operand::Number(millis)) => {
             Ok(Operand::Duration(millis.clamp(0.0, f64::from(u32::MAX))))
         }
-        (Kind::Color, Operand::Number(_) | Operand::Length(_) | Operand::Duration(_))
-        | (Kind::Length, Operand::Color(_) | Operand::Duration(_))
-        | (Kind::Duration, Operand::Color(_) | Operand::Length(_))
-        | (Kind::Number, Operand::Color(_) | Operand::Length(_) | Operand::Duration(_)) => {
-            Err(Reason::WrongKind)
+        (Kind::Weight, Operand::Weight(weight) | Operand::Number(weight)) => {
+            Ok(Operand::Weight(rounded_weight(weight)))
+        }
+        (kind, operand) => {
+            if kind_of(&operand) == kind {
+                Ok(operand)
+            } else {
+                Err(Reason::WrongKind)
+            }
         }
     }
 }
 
-/// The 0 of `kind`: a transparent colour, or 0.
-const fn zero(kind: Kind) -> Operand {
+/// Whether every number in `operand` is finite. Fonts and dashes are checked as they're built.
+fn is_finite(operand: &Operand) -> bool {
+    let numbers = match operand {
+        Operand::Number(x) | Operand::Length(x) | Operand::Duration(x) | Operand::Weight(x) => {
+            [*x, 0.0, 0.0, 0.0]
+        }
+        Operand::Color(c) => [c.lightness, c.a, c.b, c.alpha],
+        Operand::Font(_) | Operand::Dash(_) => [0.0; 4],
+    };
+    numbers.iter().all(|number| number.is_finite())
+}
+
+/// The kind of token `operand` is a value of.
+const fn kind_of(operand: &Operand) -> Kind {
+    match operand {
+        Operand::Number(_) => Kind::Number,
+        Operand::Length(_) => Kind::Length,
+        Operand::Duration(_) => Kind::Duration,
+        Operand::Color(_) => Kind::Color,
+        Operand::Weight(_) => Kind::Weight,
+        Operand::Font(_) => Kind::Font,
+        Operand::Dash(_) => Kind::Dash,
+    }
+}
+
+/// `weight` rounded to a hundred from 100 to 900, as [`Weight::resolved`] rounds it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a weight too large for f32 becomes infinite, which rounds to 900"
+)]
+fn rounded_weight(weight: f64) -> f64 {
+    f64::from(Weight::resolved(weight as f32))
+}
+
+/// The 0 of `kind`: a transparent colour, 0, regular `ui` text or a solid line.
+fn zero(kind: Kind) -> Operand {
     match kind {
         Kind::Color => Operand::Color(Oklab {
             lightness: 0.0,
@@ -339,6 +375,9 @@ const fn zero(kind: Kind) -> Operand {
         Kind::Length => Operand::Length(0.0),
         Kind::Duration => Operand::Duration(0.0),
         Kind::Number => Operand::Number(0.0),
+        Kind::Font => Operand::Font(vec![GenericFamily::Ui.name().to_owned()]),
+        Kind::Weight => Operand::Weight(f64::from(super::REGULAR)),
+        Kind::Dash => Operand::Dash(DashPattern::SOLID),
     }
 }
 
@@ -347,7 +386,8 @@ const fn zero(kind: Kind) -> Operand {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "a duration lies from 0 to u32::MAX and is rounded, and a length is drawn in f32"
+    reason = "a duration lies from 0 to u32::MAX and is rounded, a weight is a hundred from 100 \
+              to 900, and a length is drawn in f32"
 )]
 fn rounded(operand: Operand) -> Resolved {
     match operand {
@@ -355,5 +395,8 @@ fn rounded(operand: Operand) -> Resolved {
         Operand::Length(pixels) => Resolved::Length(pixels as f32),
         Operand::Duration(millis) => Resolved::Duration(libm::round(millis) as u32),
         Operand::Number(number) => Resolved::Number(number),
+        Operand::Weight(weight) => Resolved::Weight(weight as u16),
+        Operand::Font(families) => Resolved::Font(families),
+        Operand::Dash(pattern) => Resolved::Dash(pattern),
     }
 }

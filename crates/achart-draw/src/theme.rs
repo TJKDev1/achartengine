@@ -1,9 +1,11 @@
-//! Theme tokens: the named colours, lengths and durations that every series and plugin draws
-//! with, so one theme restyles all of them (DESIGN §4.3, ADR 0039, ADR 0060).
+//! Theme tokens: the named colours, lengths, durations, fonts, weights and dashes that every
+//! series and plugin draws with, so one theme restyles all of them (DESIGN §4.3, ADR 0039,
+//! ADR 0060, ADR 0061).
 //!
-//! Draw commands name tokens through [`Paint::Token`] and [`Length::Token`], and the host
-//! resolves them with [`Theme::paint`] and [`Theme::pixels`] when it draws. Code that lays
-//! things out reads lengths and durations from a [`Theme`] directly.
+//! Draw commands name tokens through [`Paint`], [`Length`], [`Font`], [`Weight`] and [`Dash`],
+//! and the host resolves them with [`Theme::paint`], [`Theme::pixels`], [`Theme::families`],
+//! [`Theme::weight`] and [`Theme::dash`] when it draws. Code that lays things out reads lengths
+//! and durations from a [`Theme`] directly.
 //!
 //! A theme is the engine's base, a stack of [`Layer`]s and a [`Mode`]. A layer sets some tokens
 //! to [`Value`]s, which may refer to other tokens and to knobs such as `knob.roundness`, so a
@@ -14,10 +16,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Color, Length, Paint};
+use crate::{Color, Dash, DashPattern, Font, Length, Paint, Weight};
 
 mod base;
 mod contrast;
+mod dashes;
 mod file;
 mod fonts;
 mod lengths;
@@ -25,8 +28,9 @@ mod resolve;
 mod tokens;
 mod value;
 
+pub use dashes::DashToken;
 pub use file::{FileError, Modes, Problem, ThemeFile};
-pub use fonts::{FontToken, WeightToken};
+pub use fonts::{FontToken, GenericFamily, WeightToken};
 pub use lengths::Lengths;
 pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
 pub use value::{Value, ValueError};
@@ -107,34 +111,79 @@ impl Theme {
     pub fn resolved(&self, token: Token) -> Resolved {
         self.table
             .get(&token)
-            .copied()
+            .cloned()
             .unwrap_or(Resolved::Number(0.0))
     }
 
     /// The colour of `token`.
     #[must_use]
     pub fn color(&self, token: ColorToken) -> Color {
-        match self.resolved(token.into()) {
-            Resolved::Color(color) => color,
-            Resolved::Length(_) | Resolved::Duration(_) | Resolved::Number(_) => TRANSPARENT,
+        if let Some(Resolved::Color(color)) = self.table.get(&token.into()) {
+            *color
+        } else {
+            TRANSPARENT
         }
     }
 
     /// The length of `token`, in pixels.
     #[must_use]
     pub fn length(&self, token: LengthToken) -> f32 {
-        match self.resolved(token.into()) {
-            Resolved::Length(pixels) => pixels,
-            Resolved::Color(_) | Resolved::Duration(_) | Resolved::Number(_) => 0.0,
+        if let Some(Resolved::Length(pixels)) = self.table.get(&token.into()) {
+            *pixels
+        } else {
+            0.0
         }
     }
 
     /// The duration of `token`, in milliseconds.
     #[must_use]
     pub fn motion(&self, token: MotionToken) -> u32 {
-        match self.resolved(token.into()) {
-            Resolved::Duration(millis) => millis,
-            Resolved::Color(_) | Resolved::Length(_) | Resolved::Number(_) => 0,
+        if let Some(Resolved::Duration(millis)) = self.table.get(&token.into()) {
+            *millis
+        } else {
+            0
+        }
+    }
+
+    /// The families to draw `font` in, in order of preference. The last is a
+    /// [`GenericFamily`]'s name.
+    #[must_use]
+    pub fn families(&self, font: Font) -> &[String] {
+        let Font::Token(token) = font;
+        if let Some(Resolved::Font(families)) = self.table.get(&token.into()) {
+            families
+        } else {
+            &[]
+        }
+    }
+
+    /// The weight to draw `weight` at, from 100 to 900 in steps of 100.
+    #[must_use]
+    pub fn weight(&self, weight: Weight) -> u16 {
+        match weight {
+            Weight::Number(number) => Weight::resolved(f32::from(number)),
+            Weight::Token(token) => {
+                if let Some(Resolved::Weight(weight)) = self.table.get(&token.into()) {
+                    *weight
+                } else {
+                    REGULAR
+                }
+            }
+        }
+    }
+
+    /// The pattern to draw `dash` with.
+    #[must_use]
+    pub fn dash(&self, dash: Dash) -> DashPattern {
+        match dash {
+            Dash::Pattern(pattern) => pattern,
+            Dash::Token(token) => {
+                if let Some(Resolved::Dash(pattern)) = self.table.get(&token.into()) {
+                    *pattern
+                } else {
+                    DashPattern::SOLID
+                }
+            }
         }
     }
 
@@ -171,7 +220,7 @@ impl Theme {
         };
         let value = value
             .cloned()
-            .or_else(|| Value::parse(base::text(token, self.mode)).ok())
+            .or_else(|| Value::parse_for(token.kind(), base::text(token, self.mode)).ok())
             .unwrap_or_else(Value::zero);
         Source { origin, value }
     }
@@ -216,6 +265,9 @@ const TRANSPARENT: Color = Color {
     b: 0,
     a: 0,
 };
+
+/// The weight a weight token of another kind reads as, which resolving never gives.
+const REGULAR: u16 = 400;
 
 /// Light or dark: which of its colours a theme draws with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -379,7 +431,7 @@ impl fmt::Display for BuiltIn {
 }
 
 /// A token's resolved value, rounded for drawing.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Resolved {
     /// A colour.
     Color(Color),
@@ -389,6 +441,12 @@ pub enum Resolved {
     Duration(u32),
     /// A number, such as a knob's.
     Number(f64),
+    /// A font's families, in order of preference, ending in a [`GenericFamily`]'s name.
+    Font(Vec<String>),
+    /// A text weight, from 100 to 900 in steps of 100.
+    Weight(u16),
+    /// A dash pattern.
+    Dash(DashPattern),
 }
 
 /// Where a token's value comes from: the base, or a layer.

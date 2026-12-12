@@ -2,8 +2,7 @@
 //!
 //! A plugin never names a family, so its text doesn't depend on which fonts a machine has. The
 //! frontend will match a font token's list of families against the fonts the app registered
-//! (#87). The theme doesn't resolve these tokens yet, and theme files can't set them (#266); the
-//! defaults below are the ones ADR 0061 gives them.
+//! (#87).
 
 /// A named font of the theme: a list of families in order of preference, ending in a generic
 /// one such as `ui` or `mono`.
@@ -37,6 +36,42 @@ impl FontToken {
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|token| token.name() == name)
+    }
+}
+
+/// A family that stands for whichever fonts the app registered for it. Every font list ends in
+/// one (ADR 0061).
+///
+/// The app registers each of its fonts for one of these, which is how the frontend knows which
+/// font is a serif.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenericFamily {
+    /// The interface's fonts, `ui`.
+    Ui,
+    /// Fonts whose characters are all one width, `mono`.
+    Mono,
+    /// Fonts with serifs, `serif`.
+    Serif,
+}
+
+impl GenericFamily {
+    /// Every generic family.
+    pub const ALL: [Self; 3] = [Self::Ui, Self::Mono, Self::Serif];
+
+    /// The family's name in a font list, such as `mono`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ui => "ui",
+            Self::Mono => "mono",
+            Self::Serif => "serif",
+        }
+    }
+
+    /// The generic family called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|family| family.name() == name)
     }
 }
 
@@ -76,7 +111,27 @@ impl WeightToken {
 
 #[cfg(test)]
 mod tests {
-    use super::{FontToken, WeightToken};
+    use super::{FontToken, GenericFamily, WeightToken};
+
+    #[test]
+    fn generic_families_are_found_by_their_names() {
+        assert_eq!(
+            GenericFamily::ALL.map(GenericFamily::name),
+            ["ui", "mono", "serif"]
+        );
+        for family in GenericFamily::ALL {
+            assert_eq!(
+                GenericFamily::from_name(family.name()),
+                Some(family),
+                "{family:?}"
+            );
+        }
+        assert_eq!(
+            GenericFamily::from_name("Inter"),
+            None,
+            "a family of its own"
+        );
+    }
 
     #[test]
     fn font_tokens_are_found_by_their_names() {
