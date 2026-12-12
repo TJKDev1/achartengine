@@ -32,6 +32,7 @@ use super::saved::{SavedEdit, SavedHistory, SavedNode};
 use super::wiring::{Built, Connection, Signature};
 use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
 use crate::InputPort;
+use crate::chart::{ChartId, ChartState, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
@@ -236,11 +237,14 @@ impl Graph {
         Ok(())
     }
 
-    /// Sets the history to `history`, and journals it. The drawing ids it names are no longer
-    /// handed out, as if their drawings had been added.
+    /// Sets the history to `history`, and journals it. The drawing and chart ids it names are
+    /// no longer handed out, as if their drawings and charts had been added.
     pub(super) fn set_history(&mut self, history: SavedHistory) {
         if let Some(top) = history.drawing_ids().max() {
             self.next_drawing = self.next_drawing.max(top.0.saturating_add(1));
+        }
+        if let Some(top) = history.chart_ids().max() {
+            self.reserve_chart(top);
         }
         self.history.set(&history);
         self.revised();
@@ -308,6 +312,16 @@ pub(super) enum InverseEdit {
     SetDrawing { id: DrawingId, state: Vec<u8> },
     /// [`HostEdit::RemoveDrawing`].
     RemoveDrawing { id: DrawingId },
+    /// [`HostEdit::AddWindow`], putting a removed window back.
+    AddWindow { id: WindowId },
+    /// [`HostEdit::RemoveWindow`].
+    RemoveWindow { id: WindowId },
+    /// [`HostEdit::AddChart`], putting a removed chart back.
+    AddChart { id: ChartId, chart: ChartState },
+    /// [`HostEdit::SetChart`].
+    SetChart { id: ChartId, chart: ChartState },
+    /// [`HostEdit::RemoveChart`].
+    RemoveChart { id: ChartId },
 }
 
 impl InverseEdit {
@@ -340,7 +354,12 @@ impl InverseEdit {
             | Self::Disconnect { .. }
             | Self::AddDrawing { .. }
             | Self::SetDrawing { .. }
-            | Self::RemoveDrawing { .. } => Vec::new(),
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => Vec::new(),
         }
     }
 
@@ -372,6 +391,17 @@ impl InverseEdit {
                 state: state.clone(),
             },
             Self::RemoveDrawing { id } => HostEdit::RemoveDrawing { id: *id },
+            Self::AddWindow { id } => HostEdit::AddWindow { id: *id },
+            Self::RemoveWindow { id } => HostEdit::RemoveWindow { id: *id },
+            Self::AddChart { id, chart } => HostEdit::AddChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            Self::SetChart { id, chart } => HostEdit::SetChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            Self::RemoveChart { id } => HostEdit::RemoveChart { id: *id },
         }
     }
 
@@ -411,6 +441,17 @@ impl InverseEdit {
                 state: state.clone(),
             },
             Self::RemoveDrawing { id } => SavedEdit::RemoveDrawing { id: *id },
+            Self::AddWindow { id } => SavedEdit::AddWindow { id: *id },
+            Self::RemoveWindow { id } => SavedEdit::RemoveWindow { id: *id },
+            Self::AddChart { id, chart } => SavedEdit::AddChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            Self::SetChart { id, chart } => SavedEdit::SetChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            Self::RemoveChart { id } => SavedEdit::RemoveChart { id: *id },
         }
     }
 
@@ -450,6 +491,17 @@ impl InverseEdit {
                 state: state.clone(),
             },
             SavedEdit::RemoveDrawing { id } => Self::RemoveDrawing { id: *id },
+            SavedEdit::AddWindow { id } => Self::AddWindow { id: *id },
+            SavedEdit::RemoveWindow { id } => Self::RemoveWindow { id: *id },
+            SavedEdit::AddChart { id, chart } => Self::AddChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            SavedEdit::SetChart { id, chart } => Self::SetChart {
+                id: *id,
+                chart: chart.clone(),
+            },
+            SavedEdit::RemoveChart { id } => Self::RemoveChart { id: *id },
         }
     }
 }
@@ -640,7 +692,12 @@ impl Inverse {
                 | InverseEdit::Disconnect { .. }
                 | InverseEdit::AddDrawing { .. }
                 | InverseEdit::SetDrawing { .. }
-                | InverseEdit::RemoveDrawing { .. },
+                | InverseEdit::RemoveDrawing { .. }
+                | InverseEdit::AddWindow { .. }
+                | InverseEdit::RemoveWindow { .. }
+                | InverseEdit::AddChart { .. }
+                | InverseEdit::SetChart { .. }
+                | InverseEdit::RemoveChart { .. },
             )
             | None => None,
         };

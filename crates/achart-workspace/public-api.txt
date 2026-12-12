@@ -126,3 +126,4 @@ pub const achart_workspace::FORMAT_VERSION: u64
 pub const achart_workspace::MAX_WINDOW_KEY: u64
 pub const achart_workspace::VERSION: &str
 pub fn achart_workspace::check_windows(&[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_workspace::WindowsError>
+pub fn achart_workspace::fits_format(&achart_core::graph::saved::SavedGraph) -> bool

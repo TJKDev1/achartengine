@@ -1,10 +1,10 @@
 //! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
 //!
 //! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
-//! and description, the connections and the drawings. It holds no outputs, so a loaded graph
-//! starts over and its sources bring their data in again. The node ids stay as they were,
-//! because each node's random numbers are seeded from its id (DESIGN §7), and the app refers to
-//! nodes by id.
+//! and description, the connections, the drawings, the windows and the charts. It holds no
+//! outputs, so a loaded graph starts over and its sources bring their data in again. The node
+//! ids stay as they were, because each node's random numbers are seeded from its id (DESIGN §7),
+//! and the app refers to nodes by id.
 //!
 //! It also holds the undo history, so the user can undo the edits made before the save
 //! (ADR 0045). A load puts the history back only if the graph loaded whole and the history
@@ -17,6 +17,7 @@ use core::fmt;
 
 use super::wiring::{self, Connection, Edge};
 use super::{ConnectError, Graph, InputPort, NodeError, NodeId};
+use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
@@ -36,6 +37,11 @@ pub struct SavedGraph {
     /// again from 0 in this order. The history names drawings by these numbers, and a drawing
     /// it puts back that the graph doesn't have gets a number after them (ADR 0045).
     pub drawings: Vec<Drawing>,
+    /// The windows the host added (ADR 0062).
+    pub windows: BTreeSet<WindowId>,
+    /// The charts, by id. Unlike drawings, they keep their ids, since the app names charts by
+    /// them. A load hands out the ids after the highest one saved or named by the history.
+    pub charts: BTreeMap<ChartId, ChartState>,
     /// The undo history.
     pub history: SavedHistory,
 }
@@ -106,6 +112,35 @@ pub enum SavedEdit {
         /// The drawing.
         id: DrawingId,
     },
+    /// Put a removed window back.
+    AddWindow {
+        /// The window.
+        id: WindowId,
+    },
+    /// Remove window `id`, whose charts the edits before have removed.
+    RemoveWindow {
+        /// The window.
+        id: WindowId,
+    },
+    /// Put a removed chart back.
+    AddChart {
+        /// The chart's id.
+        id: ChartId,
+        /// What the graph keeps of it.
+        chart: ChartState,
+    },
+    /// Give chart `id` another symbol, timeframe or window.
+    SetChart {
+        /// The chart.
+        id: ChartId,
+        /// Its symbol, timeframe and window.
+        chart: ChartState,
+    },
+    /// Remove chart `id`.
+    RemoveChart {
+        /// The chart.
+        id: ChartId,
+    },
 }
 
 /// A node of a [`SavedGraph`].
@@ -170,6 +205,23 @@ pub enum LoadError {
         /// The node's id.
         node: NodeId,
     },
+    /// A chart's id isn't below [`MAX_CHART_ID`].
+    ChartIdTooHigh {
+        /// The chart.
+        chart: ChartId,
+    },
+    /// A window's id isn't below [`MAX_WINDOW_ID`].
+    WindowIdTooHigh {
+        /// The window.
+        window: WindowId,
+    },
+    /// A chart is in a window the saved graph doesn't have.
+    NoSuchWindow {
+        /// The chart.
+        chart: ChartId,
+        /// The window it names.
+        window: WindowId,
+    },
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
@@ -191,6 +243,21 @@ impl fmt::Display for LoadError {
                     "{node} is above the highest id a load takes, {MAX_LOADED_ID}"
                 )
             }
+            Self::ChartIdTooHigh { chart } => {
+                write!(
+                    f,
+                    "{chart} isn't below the bound on chart ids, {MAX_CHART_ID}"
+                )
+            }
+            Self::WindowIdTooHigh { window } => {
+                write!(
+                    f,
+                    "{window} isn't below the bound on window ids, {MAX_WINDOW_ID}"
+                )
+            }
+            Self::NoSuchWindow { chart, window } => {
+                write!(f, "{chart} is in {window}, which wasn't saved")
+            }
         }
     }
 }
@@ -199,8 +266,9 @@ impl core::error::Error for LoadError {}
 
 impl Graph {
     /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
-    /// connections with their kinds of edge, by input port, its drawings, in drawing order, and
-    /// its undo history, where an open group's edits so far are the latest step.
+    /// connections with their kinds of edge, by input port, its drawings, in drawing order, its
+    /// windows and charts, and its undo history, where an open group's edits so far are the
+    /// latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -231,6 +299,8 @@ impl Graph {
             nodes,
             connections,
             drawings: self.drawings.values().cloned().collect(),
+            windows: self.windows.clone(),
+            charts: self.charts.clone(),
             history: history.with_drawings_numbered(&numbers),
         }
     }
@@ -269,7 +339,8 @@ impl Graph {
     ///
     /// The drawings are added in their saved order and numbered from 0. The graph keeps a
     /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
-    /// saved again with the graph.
+    /// saved again with the graph. The windows are added next, then the charts with their saved
+    /// ids.
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -279,9 +350,13 @@ impl Graph {
     /// # Errors
     ///
     /// [`LoadError::IdsOutOfOrder`] if the nodes' ids don't ascend, and
-    /// [`LoadError::IdTooHigh`] if one is above [`MAX_LOADED_ID`].
+    /// [`LoadError::IdTooHigh`] if one is above [`MAX_LOADED_ID`],
+    /// [`LoadError::WindowIdTooHigh`] and [`LoadError::ChartIdTooHigh`] if a window's or a
+    /// chart's id isn't below [`MAX_WINDOW_ID`] or [`MAX_CHART_ID`], and
+    /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved.
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
+        check_windows(saved)?;
         let mut graph = Self::with_seed(saved.seed);
         let unbuilt: Vec<Unbuilt> = saved
             .nodes
@@ -291,6 +366,12 @@ impl Graph {
         let unconnected = graph.load_connections(&saved.connections);
         for drawing in &saved.drawings {
             graph.add_drawing(drawing.clone());
+        }
+        for &window in &saved.windows {
+            graph.add_window(window);
+        }
+        for (&id, chart) in &saved.charts {
+            graph.put_chart(id, chart.clone());
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
         let history_dropped = graph.load_history(&saved.history, loaded_whole);
@@ -377,17 +458,21 @@ impl Graph {
         false
     }
 
-    /// Whether each edit in `history` finds the nodes and drawings it names. It walks the
-    /// steps to undo from the latest, and separately the steps to redo from the next to redo,
-    /// keeping track of what the edits before have removed or put back. A restore and an add
-    /// of a drawing need what they put back absent, and every other edit needs what it names
-    /// there. Node ids at or above the next free id count as absent, since the load reserves
-    /// them, and ids above [`MAX_LOADED_ID`] don't fit.
+    /// Whether each edit in `history` finds the nodes, drawings, charts and windows it names. It
+    /// walks the steps to undo from the latest, and separately the steps to redo from the next
+    /// to redo, keeping track of what the edits before have removed or put back. A restore and
+    /// an add of a drawing, a chart or a window need what they put back absent, and every other
+    /// edit needs what it names there, as does a chart for the window it is in. Node ids at or
+    /// above the next free id count as absent, since the load reserves them. Node ids above
+    /// [`MAX_LOADED_ID`] don't fit, nor do chart and window ids at or above [`MAX_CHART_ID`]
+    /// and [`MAX_WINDOW_ID`].
     ///
     /// It doesn't check the wiring: an edit that fails when it is undone clears the history
     /// then ([`UndoError::Diverged`](super::UndoError::Diverged)).
     fn history_fits(&self, history: &SavedHistory) -> bool {
         history.node_ids().all(|id| id.0 <= MAX_LOADED_ID)
+            && history.chart_ids().all(|id| id.0 < MAX_CHART_ID)
+            && history.window_ids().all(|id| id.0 < MAX_WINDOW_ID)
             && self.steps_fit(&history.undo)
             && self.steps_fit(&history.redo)
     }
@@ -395,7 +480,8 @@ impl Graph {
     /// Whether `steps`, made latest first from the present graph, find what they name as
     /// [`history_fits`](Self::history_fits) says.
     fn steps_fit(&self, steps: &[Vec<SavedEdit>]) -> bool {
-        // Whether each node or drawing the edits so far have removed or put back is there now.
+        // Whether each node, drawing, chart or window the edits so far have removed or put back
+        // is there now.
         let mut presence: BTreeMap<Named, bool> = BTreeMap::new();
         for edit in steps.iter().rev().flatten() {
             let there = |named: Named| {
@@ -419,6 +505,8 @@ impl Graph {
         match named {
             Named::Node(id) => self.exists(id),
             Named::Drawing(id) => self.drawings.contains_key(&id),
+            Named::Chart(id) => self.charts.contains_key(&id),
+            Named::Window(id) => self.windows.contains(&id),
         }
     }
 
@@ -428,6 +516,17 @@ impl Graph {
         let id = self.insert_slot(None);
         self.edits.push(HostEdit::Reserve { node: id });
         id
+    }
+
+    /// [`reserve`](Self::reserve)s `node`, for a replay of a load. Returns `false`, changing
+    /// nothing, if `node` isn't the next id, as when the replay started from a graph that
+    /// wasn't empty.
+    pub(super) fn reserve_at(&mut self, node: NodeId) -> bool {
+        if node != NodeId(self.nodes.len()) {
+            return false;
+        }
+        self.reserve();
+        true
     }
 }
 
@@ -478,11 +577,13 @@ impl SavedGraph {
     }
 }
 
-/// A node or a drawing that an edit of a saved history names.
+/// A node, a drawing, a chart or a window that an edit of a saved history names.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
     Node(NodeId),
     Drawing(DrawingId),
+    Chart(ChartId),
+    Window(WindowId),
 }
 
 impl SavedHistory {
@@ -494,6 +595,17 @@ impl SavedHistory {
     /// Every drawing id an edit names, with repeats.
     pub(super) fn drawing_ids(&self) -> impl Iterator<Item = DrawingId> {
         self.edits().filter_map(SavedEdit::drawing_id)
+    }
+
+    /// Every chart id an edit names, with repeats.
+    pub(super) fn chart_ids(&self) -> impl Iterator<Item = ChartId> {
+        self.edits().filter_map(SavedEdit::chart_id)
+    }
+
+    /// Every window id an add or a remove of a window names, with repeats. A chart's window
+    /// must be in the graph, which a load keeps below the bound, so it needs no check.
+    fn window_ids(&self) -> impl Iterator<Item = WindowId> {
+        self.edits().filter_map(SavedEdit::window_id)
     }
 
     /// The history with each drawing id an edit names changed to its number in `numbers`.
@@ -516,8 +628,8 @@ impl SavedHistory {
 
 impl SavedEdit {
     /// Whether what the edit names is where it needs it, given `there`, which says whether a
-    /// node or a drawing is in the graph: absent for a restore or an add of a drawing, there
-    /// for every other edit.
+    /// node, a drawing, a chart or a window is in the graph: absent for a restore or an add,
+    /// there for every other edit. A chart's window must be there too.
     fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
         let node_there = |id: NodeId| there(Named::Node(id));
         match self {
@@ -533,22 +645,37 @@ impl SavedEdit {
             Self::Disconnect { input } => node_there(input.node),
             Self::AddDrawing { id, .. } => !there(Named::Drawing(*id)),
             Self::SetDrawing { id, .. } | Self::RemoveDrawing { id } => there(Named::Drawing(*id)),
+            Self::AddWindow { id } => !there(Named::Window(*id)),
+            // It doesn't check that no chart is left in the window, as the wiring isn't checked:
+            // an undo or a redo that finds one fails then.
+            Self::RemoveWindow { id } => there(Named::Window(*id)),
+            Self::AddChart { id, chart } => {
+                !there(Named::Chart(*id)) && there(Named::Window(chart.window))
+            }
+            Self::SetChart { id, chart } => {
+                there(Named::Chart(*id)) && there(Named::Window(chart.window))
+            }
+            Self::RemoveChart { id } => there(Named::Chart(*id)),
         }
     }
 
-    /// The node or drawing the edit removes or puts back, and whether it is there after the
-    /// edit.
+    /// What the edit removes or puts back, and whether it is there after the edit.
     fn presence_after(&self) -> Option<(Named, bool)> {
         match self {
             Self::Remove { node } => Some((Named::Node(*node), false)),
             Self::Restore { node } => Some((Named::Node(node.id), true)),
             Self::AddDrawing { id, .. } => Some((Named::Drawing(*id), true)),
             Self::RemoveDrawing { id } => Some((Named::Drawing(*id), false)),
+            Self::AddWindow { id } => Some((Named::Window(*id), true)),
+            Self::RemoveWindow { id } => Some((Named::Window(*id), false)),
+            Self::AddChart { id, .. } => Some((Named::Chart(*id), true)),
+            Self::RemoveChart { id } => Some((Named::Chart(*id), false)),
             Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
             | Self::Disconnect { .. }
-            | Self::SetDrawing { .. } => None,
+            | Self::SetDrawing { .. }
+            | Self::SetChart { .. } => None,
         }
     }
 
@@ -563,7 +690,51 @@ impl SavedEdit {
             | Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
-            | Self::Disconnect { .. } => None,
+            | Self::Disconnect { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => None,
+        }
+    }
+
+    /// The id of the chart the edit names, if it names one.
+    fn chart_id(&self) -> Option<ChartId> {
+        match self {
+            Self::AddChart { id, .. } | Self::SetChart { id, .. } | Self::RemoveChart { id } => {
+                Some(*id)
+            }
+            Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. } => None,
+        }
+    }
+
+    /// The id of the window the edit adds or removes, if it adds or removes one.
+    fn window_id(&self) -> Option<WindowId> {
+        match self {
+            Self::AddWindow { id } | Self::RemoveWindow { id } => Some(*id),
+            Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => None,
         }
     }
 
@@ -578,7 +749,12 @@ impl SavedEdit {
             | Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
-            | Self::Disconnect { .. } => None,
+            | Self::Disconnect { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => None,
         }
     }
 
@@ -592,9 +768,14 @@ impl SavedEdit {
                 .collect(),
             Self::Connect(connection) => vec![connection.from.node, connection.to.node],
             Self::Disconnect { input } => vec![input.node],
-            Self::AddDrawing { .. } | Self::SetDrawing { .. } | Self::RemoveDrawing { .. } => {
-                Vec::new()
-            }
+            Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. } => Vec::new(),
         }
     }
 }
@@ -670,6 +851,28 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let around_cycles = made.iter().enumerate().filter(|(_, made)| !**made);
     ordered.extend(around_cycles.map(|(at, _)| at));
     ordered
+}
+
+/// Checks that `saved`'s window and chart ids are below their bounds, and that every chart is in
+/// one of its windows.
+fn check_windows(saved: &SavedGraph) -> Result<(), LoadError> {
+    if let Some(&window) = saved.windows.iter().find(|id| id.0 >= MAX_WINDOW_ID) {
+        return Err(LoadError::WindowIdTooHigh { window });
+    }
+    if let Some(&chart) = saved.charts.keys().find(|id| id.0 >= MAX_CHART_ID) {
+        return Err(LoadError::ChartIdTooHigh { chart });
+    }
+    match saved
+        .charts
+        .iter()
+        .find(|(_, chart)| !saved.windows.contains(&chart.window))
+    {
+        Some((&chart, state)) => Err(LoadError::NoSuchWindow {
+            chart,
+            window: state.window,
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Checks that `nodes`' ids ascend and stay within [`MAX_LOADED_ID`].

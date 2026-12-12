@@ -361,6 +361,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::WindowError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WindowError
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowError
 pub enum achart_desktop::WorkspaceError
+pub achart_desktop::WorkspaceError::ChartsInGraph
 pub achart_desktop::WorkspaceError::Io
 pub achart_desktop::WorkspaceError::Io::error: core::io::error::Error
 pub achart_desktop::WorkspaceError::Io::path: std::path::PathBuf
@@ -409,7 +410,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Approval
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Approval
 pub struct achart_desktop::Beside
 pub achart_desktop::Beside::direction: achart_view::layout::Direction
-pub achart_desktop::Beside::next_to: achart_view::layout::ChartId
+pub achart_desktop::Beside::next_to: achart_core::chart::ChartId
 pub achart_desktop::Beside::place: achart_view::layout::Place
 impl core::clone::Clone for achart_desktop::Beside
 pub fn achart_desktop::Beside::clone(&self) -> Self
@@ -474,10 +475,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ChartView
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ChartView
 pub struct achart_desktop::ChartWindow
 impl achart_desktop::ChartWindow
-pub fn achart_desktop::ChartWindow::focus(&self) -> core::option::Option<achart_view::layout::ChartId>
+pub fn achart_desktop::ChartWindow::focus(&self) -> core::option::Option<achart_core::chart::ChartId>
 pub fn achart_desktop::ChartWindow::layout(&self) -> core::option::Option<&achart_view::layout::ChartLayout>
 pub fn achart_desktop::ChartWindow::panels(&self) -> &[achart_core::graph::NodeId]
-pub fn achart_desktop::ChartWindow::view(&self, achart_view::layout::ChartId) -> core::option::Option<&achart_desktop::ChartView>
+pub fn achart_desktop::ChartWindow::view(&self, achart_core::chart::ChartId) -> core::option::Option<&achart_desktop::ChartView>
 impl core::clone::Clone for achart_desktop::ChartWindow
 pub fn achart_desktop::ChartWindow::clone(&self) -> Self
 impl core::fmt::Debug for achart_desktop::ChartWindow
@@ -759,7 +760,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ManagerRow
 pub struct achart_desktop::Moved
-pub achart_desktop::Moved::chart: achart_view::layout::ChartId
+pub achart_desktop::Moved::chart: achart_core::chart::ChartId
 pub achart_desktop::Moved::closed: core::option::Option<achart_desktop::WindowKey>
 impl core::clone::Clone for achart_desktop::Moved
 pub fn achart_desktop::Moved::clone(&self) -> Self
@@ -1041,7 +1042,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_desktop::SettingsPage<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SettingsPage<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::SettingsPage<'a>
 pub struct achart_desktop::SymbolChanged
-pub achart_desktop::SymbolChanged::chart: achart_view::layout::ChartId
+pub achart_desktop::SymbolChanged::chart: achart_core::chart::ChartId
 pub achart_desktop::SymbolChanged::old: core::option::Option<alloc::string::String>
 pub achart_desktop::SymbolChanged::window: achart_desktop::WindowKey
 impl core::clone::Clone for achart_desktop::SymbolChanged
@@ -1127,14 +1128,14 @@ pub fn achart_desktop::Windows::draw(&self, &achart_core::graph::Graph, achart_d
 pub fn achart_desktop::Windows::focused(&self) -> core::option::Option<achart_desktop::WindowKey>
 pub fn achart_desktop::Windows::input(&mut self, &achart_core::graph::Graph, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::keys(&self) -> alloc::vec::Vec<achart_desktop::WindowKey>
-pub fn achart_desktop::Windows::move_chart(&mut self, achart_desktop::WindowKey, achart_view::layout::ChartId, achart_desktop::WindowKey, achart_desktop::Beside) -> core::result::Result<achart_desktop::Moved, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::move_chart(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_desktop::WindowKey, achart_desktop::Beside) -> core::result::Result<achart_desktop::Moved, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::new(&achart_host::bus::Bus) -> Self
 pub fn achart_desktop::Windows::open(&mut self, achart_desktop::ChartView, achart_view::layout::Chart) -> achart_desktop::WindowKey
 pub fn achart_desktop::Windows::receive(&mut self) -> (bool, alloc::vec::Vec<achart_desktop::SymbolChanged>)
-pub fn achart_desktop::Windows::restore(&mut self, &[achart_workspace::SavedWindow], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_view::layout::ChartId, &achart_view::layout::Chart) -> achart_desktop::ChartView) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::restore(&mut self, &[achart_workspace::SavedWindow], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_desktop::ChartView) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::saved(&self) -> alloc::vec::Vec<achart_workspace::SavedWindow>
 pub fn achart_desktop::Windows::set_focused(&mut self, achart_desktop::WindowKey, bool)
-pub fn achart_desktop::Windows::set_symbol(&mut self, achart_desktop::WindowKey, achart_view::layout::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_symbol(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_desktop::ChartWindow>
 impl core::fmt::Debug for achart_desktop::Windows
 pub fn achart_desktop::Windows::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

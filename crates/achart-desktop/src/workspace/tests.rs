@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    Drawing, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode, Timestamp,
+    Drawing, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode, Timestamp, WindowId,
 };
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, Workspace};
@@ -477,4 +477,19 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
     let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
     assert_eq!(Workspace::from_json(&text).unwrap().windows, windows);
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_save_refuses_a_graph_with_windows_or_charts() {
+    let folder = empty_folder("workspace-graph-charts");
+    let mut host = reopening_host(&empty_folder("workspace-graph-charts-stores"), &[]);
+    assert!(host.graph_mut().add_window(WindowId(3)));
+    let error = host.save_workspace(&folder, &[]).unwrap_err();
+    assert!(matches!(error, WorkspaceError::ChartsInGraph), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "can't save the graph's windows and charts in workspace.json format version 5"
+    );
+    assert!(error.source().is_none());
+    assert!(!folder.exists(), "nothing was written");
 }

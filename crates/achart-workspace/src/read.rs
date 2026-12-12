@@ -4,7 +4,7 @@
 //! the old ones stay, so every workspace written before still opens (ADR 0010). Members the
 //! version doesn't know are ignored.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -179,6 +179,8 @@ fn graph(
         nodes: root.items("nodes", node)?,
         connections: root.items("connections", connection)?,
         drawings: root.items("drawings", drawing)?,
+        windows: BTreeSet::new(),
+        charts: BTreeMap::new(),
         history,
     })
 }

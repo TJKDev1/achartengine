@@ -80,6 +80,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   an importance, help, `when` and whether it is local, and `FieldKind::Int` and
   `FieldKind::F64` a slider and a unit, so code that builds them has to set the new fields. A
   schema read from ABI version 10's layout has them at their defaults (#294, ADR 0062).
+- **core, view, workspace, desktop:** `HostEdit` and `SavedEdit` have `AddWindow`,
+  `RemoveWindow`, `AddChart`, `SetChart` and `RemoveChart` variants, `LoadError` has
+  `NoSuchWindow`, `ChartIdTooHigh` and `WindowIdTooHigh` variants, and `SavedGraph` has
+  `windows` and `charts` fields, so exhaustive matches and struct literals need updating.
+  `ChartId` moved to `achart-core`, and `achart-view` re-exports it. `Host::save_workspace`
+  refuses a graph that holds charts or windows with `WorkspaceError::ChartsInGraph` until
+  `workspace.json` format version 6 (#325, ADR 0062).
 
 ### Added
 
@@ -94,6 +101,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** `Dataset::rows_before`, which drops the rows of a fetch a source has already sent,
   and `Context::with_load_older`, which hands a plugin node the host's request for older rows
   (#191, ADR 0054).
+- **core:** the graph keeps windows and charts, with a chart's symbol, timeframe and window, as
+  host edits the journal records and undo takes back (`Graph::add_window`, `add_chart`,
+  `set_chart_symbol`, `set_chart_timeframe`, `move_chart`, and the removes). Removing a window
+  removes its charts in the same group. Chart and window ids stay below `MAX_CHART_ID` and
+  `MAX_WINDOW_ID`, 2^53. `achart_workspace::fits_format` says whether a graph fits the current
+  `workspace.json` format (#325, ADR 0062).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

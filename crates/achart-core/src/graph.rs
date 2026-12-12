@@ -23,6 +23,7 @@ use alloc::vec::Vec;
 use core::{fmt, mem};
 
 use crate::change::Change;
+use crate::chart::{ChartId, ChartState, WindowId};
 use crate::column::Timestamp;
 use crate::dataset::Dataset;
 use crate::description::{NodeDescription, NodeFactory};
@@ -33,6 +34,7 @@ use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
 
+mod charts;
 mod derive;
 mod drawings;
 mod error;
@@ -382,6 +384,13 @@ pub struct Graph {
     drawings: BTreeMap<DrawingId, Drawing>,
     /// The id the next drawing gets: one above every id handed out so far.
     next_drawing: u64,
+    /// The windows the host added (ADR 0062).
+    windows: BTreeSet<WindowId>,
+    /// The charts, each in one of `windows`.
+    charts: BTreeMap<ChartId, ChartState>,
+    /// The id the next chart gets: one above every id handed out so far or named by the
+    /// history.
+    next_chart: u64,
 }
 
 impl Graph {
@@ -1092,14 +1101,13 @@ impl Graph {
             HostEdit::AddDrawing { id, drawing } => found(self.put_drawing(*id, drawing.clone())),
             HostEdit::SetDrawing { id, state } => found(self.set_drawing_state(*id, state.clone())),
             HostEdit::RemoveDrawing { id } => found(self.remove_drawing(*id).is_some()),
+            HostEdit::AddWindow { id } => found(self.add_window(*id)),
+            HostEdit::RemoveWindow { id } => found(self.remove_empty_window(*id)),
+            HostEdit::AddChart { id, chart } => found(self.put_chart(*id, chart.clone())),
+            HostEdit::SetChart { id, chart } => found(self.set_chart(*id, chart.clone()).is_ok()),
+            HostEdit::RemoveChart { id } => found(self.remove_chart(*id).is_some()),
             HostEdit::LoadOlder { node, from } => found(self.load_older(*node, *from)),
-            HostEdit::Reserve { node } => {
-                if *node != NodeId(self.nodes.len()) {
-                    return Err(diverged());
-                }
-                self.reserve();
-                Ok(())
-            }
+            HostEdit::Reserve { node } => found(self.reserve_at(*node)),
             HostEdit::BeginGroup => {
                 self.begin_group();
                 Ok(())
@@ -1839,3 +1847,6 @@ mod factory_tests;
 
 #[cfg(test)]
 mod revision_tests;
+
+#[cfg(test)]
+mod chart_tests;
