@@ -57,7 +57,7 @@ pub use keymap::{
 };
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;
-pub use theme::{APPEARANCE, THEME_SETTING, palette};
+pub use theme::{APPEARANCE, THEME_SETTING, chosen_theme};
 pub use trust::{
     Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
     PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,

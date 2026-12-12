@@ -247,7 +247,7 @@ const fn texels(count: u32) -> f32 {
 mod tests {
     use super::{VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
     use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
-    use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
+    use achart_draw::theme::{ColorToken, Layer, LengthToken, Mode, Theme, Value};
     use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 
     const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
@@ -656,8 +656,10 @@ mod tests {
                 segments: vec![[Point::new(32.0, 64.0), Point::new(96.0, 64.0)]],
             },
         ];
-        let mut theme = Theme::new(Palette::Light);
-        theme.overrides.lengths.insert(LengthToken::LineWidth, 8.0);
+        let light = Theme::new(Mode::Light);
+        let mut wide = Layer::new("wide");
+        wide.set(LengthToken::LineWidth, Value::try_from(8.0).unwrap());
+        let theme = light.with(wide);
         let vertices = triangles(
             &commands,
             &theme,
@@ -666,13 +668,13 @@ mod tests {
             &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
         );
         let [up, down] = [ColorToken::Up, ColorToken::Down].map(|token| {
-            let color = Palette::Light.color(token);
+            let color = light.color(token);
             [color.r, color.g, color.b, color.a]
         });
         assert_eq!(vertices.len(), 12, "two quads");
         assert!(
             vertices[..6].iter().all(|vertex| vertex.color == up),
-            "the rectangle has the light palette's up colour"
+            "the rectangle has the light mode's up colour"
         );
         assert!(
             vertices[6..].iter().all(|vertex| vertex.color == down),

@@ -90,6 +90,17 @@ impl From<Color> for Value {
     }
 }
 
+impl Value {
+    /// The number 0, which [`Theme::source`](super::Theme::source) gives if a base value
+    /// didn't parse. The tests check that every base value parses.
+    pub(super) fn zero() -> Self {
+        Self {
+            text: "0".to_owned(),
+            product: vec![Term::Number(0.0)],
+        }
+    }
+}
+
 /// The number, written in decimal as `f64` displays it, which reads back as the same number.
 impl TryFrom<f64> for Value {
     type Error = ValueError;
@@ -332,7 +343,7 @@ pub(super) fn read_number(text: &str) -> Option<f64> {
 }
 
 /// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
-pub(super) fn read_hex(text: &str) -> Option<Color> {
+fn read_hex(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?.as_bytes();
     let bytes: Vec<u8> = digits.chunks(2).map(hex_byte).collect::<Option<_>>()?;
     match *bytes.as_slice() {
@@ -346,7 +357,7 @@ pub(super) fn read_hex(text: &str) -> Option<Color> {
 /// The name and the units may be in either case. Lightness, chroma and opacity may be
 /// percentages, where 100% chroma is 0.4, the hue may end in `deg`, and any part may be `none`,
 /// which counts as 0.
-pub(super) fn read_oklch(text: &str) -> Option<Oklch> {
+fn read_oklch(text: &str) -> Option<Oklch> {
     let (name, rest) = text.split_once('(')?;
     let arguments = rest.strip_suffix(')')?;
     if !name.eq_ignore_ascii_case("oklch") {
@@ -420,6 +431,156 @@ impl fmt::Display for Hex {
         } else {
             write!(f, "{a:02x}")
         }
+    }
+}
+
+/// What a value evaluates to before the resolver checks it against its token's kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Operand {
+    /// A plain number.
+    Number(f64),
+    /// A length in pixels.
+    Length(f64),
+    /// A duration in milliseconds.
+    Duration(f64),
+    /// A colour, kept in OKLab so that nothing rounds until the end.
+    Color(Oklab),
+}
+
+/// Why a value has no result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Failure<E> {
+    /// It names a token that doesn't exist.
+    UnknownToken(String),
+    /// A part has the wrong kind, such as a colour times a number.
+    WrongKind,
+    /// It calls a function that doesn't exist, or with the wrong number of values.
+    BadCall(String),
+    /// Looking a token up failed in a way the resolver handles, such as a cycle.
+    Lookup(E),
+}
+
+/// How a value finds the tokens it refers to.
+pub(super) trait Lookup {
+    /// What a lookup can fail with besides the failures of a value.
+    type Error;
+
+    /// The value of the token called `name`, from the whole stack if `below` is false, or from
+    /// the layers under the value's own if it is true.
+    fn token(&mut self, name: &str, below: bool) -> Result<Operand, Failure<Self::Error>>;
+}
+
+impl Value {
+    /// What the value comes to, with each token it names looked up in `lookup`. The result may
+    /// not be finite; the resolver checks.
+    pub(super) fn evaluate<L: Lookup>(&self, lookup: &mut L) -> Result<Operand, Failure<L::Error>> {
+        evaluate_product(&self.product, lookup)
+    }
+}
+
+/// The terms multiplied together. A number times a number is a number, and a length or a duration
+/// times a number keeps its kind; anything else is the wrong kind.
+fn evaluate_product<L: Lookup>(
+    terms: &[Term],
+    lookup: &mut L,
+) -> Result<Operand, Failure<L::Error>> {
+    let mut terms = terms.iter();
+    let first = terms.next().ok_or(Failure::WrongKind)?;
+    let mut product = evaluate_term(first, lookup)?;
+    for term in terms {
+        product = match (product, evaluate_term(term, lookup)?) {
+            (Operand::Number(a), Operand::Number(b)) => Operand::Number(a * b),
+            (Operand::Length(a), Operand::Number(b)) | (Operand::Number(b), Operand::Length(a)) => {
+                Operand::Length(a * b)
+            }
+            (Operand::Duration(a), Operand::Number(b))
+            | (Operand::Number(b), Operand::Duration(a)) => Operand::Duration(a * b),
+            (
+                Operand::Color(_) | Operand::Length(_) | Operand::Duration(_),
+                Operand::Color(_) | Operand::Length(_) | Operand::Duration(_),
+            )
+            | (Operand::Color(_), Operand::Number(_))
+            | (Operand::Number(_), Operand::Color(_)) => return Err(Failure::WrongKind),
+        };
+    }
+    Ok(product)
+}
+
+fn evaluate_term<L: Lookup>(term: &Term, lookup: &mut L) -> Result<Operand, Failure<L::Error>> {
+    match term {
+        Term::Number(number) => Ok(Operand::Number(*number)),
+        Term::Color(color) => Ok(Operand::Color(*color)),
+        Term::Reference(name) => lookup.token(name, false),
+        Term::Below(name) => lookup.token(name, true),
+        Term::Call {
+            function,
+            arguments,
+        } => {
+            let values = arguments
+                .iter()
+                .map(|argument| evaluate_product(argument, lookup))
+                .collect::<Result<Vec<_>, _>>()?;
+            call(function, &values)
+        }
+    }
+}
+
+/// `function` applied to `values`.
+fn call<E>(function: &str, values: &[Operand]) -> Result<Operand, Failure<E>> {
+    match (function, values) {
+        ("mix", [a, b, t]) => Ok(Operand::Color(mix(color(*a)?, color(*b)?, number(*t)?))),
+        ("alpha", [c, t]) => {
+            let c = color(*c)?;
+            Ok(Operand::Color(Oklab {
+                alpha: c.alpha * unit(number(*t)?),
+                ..c
+            }))
+        }
+        _ => Err(Failure::BadCall(function.to_owned())),
+    }
+}
+
+/// `a` blended toward `b` by `t`, which is clamped to 0 to 1, in OKLab with premultiplied
+/// opacity, as CSS's `color-mix` blends. Without the premultiplying, a see-through black end
+/// would pull the colour toward black.
+pub(super) fn mix(a: Oklab, b: Oklab, t: f64) -> Oklab {
+    let t = unit(t);
+    let between = |x: f64, y: f64| x + (y - x) * t;
+    let alpha = between(a.alpha, b.alpha);
+    if alpha <= 0.0 {
+        // Both ends are invisible, so there is nothing to weigh the colours by.
+        return Oklab {
+            lightness: between(a.lightness, b.lightness),
+            a: between(a.a, b.a),
+            b: between(a.b, b.b),
+            alpha,
+        };
+    }
+    let premultiplied = |x: f64, y: f64| between(x * a.alpha, y * b.alpha) / alpha;
+    Oklab {
+        lightness: premultiplied(a.lightness, b.lightness),
+        a: premultiplied(a.a, b.a),
+        b: premultiplied(a.b, b.b),
+        alpha,
+    }
+}
+
+/// `t` clamped to 0 to 1. A NaN stays NaN, which the resolver drops as not finite.
+fn unit(t: f64) -> f64 {
+    t.clamp(0.0, 1.0)
+}
+
+fn color<E>(operand: Operand) -> Result<Oklab, Failure<E>> {
+    match operand {
+        Operand::Color(color) => Ok(color),
+        Operand::Number(_) | Operand::Length(_) | Operand::Duration(_) => Err(Failure::WrongKind),
+    }
+}
+
+fn number<E>(operand: Operand) -> Result<f64, Failure<E>> {
+    match operand {
+        Operand::Number(number) => Ok(number),
+        Operand::Color(_) | Operand::Length(_) | Operand::Duration(_) => Err(Failure::WrongKind),
     }
 }
 

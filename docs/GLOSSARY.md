@@ -65,6 +65,10 @@ history ([§7](DESIGN.md#7-determinism-d8),
 **Key**: the column a dataset is ordered by, often time. It must be an `f64`, `i64` or timestamp
 column in ascending order, with no NaN or missing values ([§5](DESIGN.md#5-data-model)).
 
+**Knob**: a theme token such as `knob.roundness` or `knob.canvas` that the base writes other
+tokens in terms of, so setting it moves all of them unless a layer sets one of them itself
+([ADR 0060](adr/0060-theme-layers-and-knobs.md)).
+
 **Licence**: the part of column metadata that says whether the values may be exported or
 redistributed. The graph records the licence of everything a node has read, and the host checks
 each call a plugin makes that sends data out of the app against that record
@@ -168,9 +172,14 @@ order ([§6.3](DESIGN.md#63-update-protocol-d7)).
 an output that has it, which is how a broker's orders input refuses anything but orders
 ([§6.2](DESIGN.md#62-graph), [ADR 0031](adr/0031-order-ports-and-arming.md)).
 
-**Theme token**: a named colour, length or duration of the theme, such as `color.up` or
-`width.line`. Draw commands name tokens instead of fixed values, and the host resolves them with
-the current theme when it draws, so changing the theme restyles every plugin without running it
+**Theme layer**: values for some theme tokens, such as a theme file, the user's changes or one
+chart's. A theme is the engine's base, a stack of layers and a mode, light or dark, and for each
+token the topmost layer that sets it wins ([ADR 0060](adr/0060-theme-layers-and-knobs.md)).
+
+**Theme token**: a named colour, length, duration or number of the theme, such as `color.up`,
+`width.line` or the knob `knob.weight`. Draw commands name tokens instead of fixed values, and
+the host resolves them with the current theme when it draws, so changing the theme restyles
+every plugin without running it
 ([§4.3](DESIGN.md#43-widget-library-achart-ui), [ADR 0039](adr/0039-theme-tokens.md)).
 
 **Tool**: the plugin role for interactive drawings with handles, such as a trendline. A tool keeps

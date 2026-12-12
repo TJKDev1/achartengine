@@ -2,10 +2,10 @@
 
 /// A named colour of the theme.
 ///
-/// Names start with `color.`. The built-in palettes give each text token a contrast ratio of at
-/// least 4.5 with [`Background`](Self::Background) and [`Surface`](Self::Surface), and each
-/// token that marks data or a control at least 3, as WCAG AA asks of text and of graphics
-/// (DESIGN §9).
+/// Names start with `color.`. Both modes of the base, with or without the `color-blind` layer,
+/// give each text token a contrast ratio of at least 4.5 with [`Background`](Self::Background)
+/// and [`Surface`](Self::Surface), and each token that marks data or a control at least 3, as
+/// WCAG AA asks of text and of graphics (DESIGN §9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ColorToken {
     /// Behind a chart or panel.
@@ -49,8 +49,7 @@ pub enum ColorToken {
     DrawingSelected,
     /// The inside of a selected drawing's handles. It needs contrast with
     /// [`HandleOutline`](Self::HandleOutline), which marks the handle against the chart. The
-    /// built-in palettes use their background colour, so a theme that changes
-    /// [`Background`](Self::Background) should change this too.
+    /// base writes it as the background colour.
     HandleFill,
     /// The edge of a selected drawing's handles.
     HandleOutline,
@@ -119,7 +118,7 @@ impl ColorToken {
 
 /// A named length of the theme, in pixels: a line width, a font size, a gap or a corner radius.
 ///
-/// Every palette has the same lengths; a theme file or the host can change them.
+/// The base gives both modes the same lengths, the ones below when every knob is 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LengthToken {
     /// Series lines, 2 pixels.
@@ -189,25 +188,12 @@ impl LengthToken {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|token| token.name() == name)
     }
-
-    /// The length in pixels when the theme doesn't override it.
-    #[must_use]
-    pub const fn default_pixels(self) -> f32 {
-        match self {
-            Self::ThinLineWidth => 1.0,
-            Self::LineWidth | Self::FocusWidth | Self::DrawingWidth | Self::SmallRadius => 2.0,
-            Self::SmallSpace | Self::MediumRadius => 4.0,
-            Self::MediumSpace => 8.0,
-            Self::SmallTextSize => 10.0,
-            Self::TextSize => 12.0,
-            Self::LargeTextSize | Self::LargeSpace => 16.0,
-        }
-    }
 }
 
 /// A named duration of the theme, in milliseconds, for animations such as a panel sliding open.
 ///
-/// A host that honours the operating system's "reduce motion" setting sets them all to 0.
+/// The base gives the durations below when `knob.motion` is 1. A host that honours the operating
+/// system's "reduce motion" setting sets them all to 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MotionToken {
     /// Small changes such as a hover highlight, 100 ms.
@@ -237,16 +223,6 @@ impl MotionToken {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|token| token.name() == name)
     }
-
-    /// The duration in milliseconds when the theme doesn't override it.
-    #[must_use]
-    pub const fn default_millis(self) -> u32 {
-        match self {
-            Self::Fast => 100,
-            Self::Normal => 200,
-            Self::Slow => 300,
-        }
-    }
 }
 
 /// A broad control that other tokens are written in terms of, such as how round the corners are
@@ -275,8 +251,8 @@ pub enum Knob {
     TextScale,
     /// The durations, `motion.*`, 1 by default.
     Motion,
-    /// The opacity of `color.up-fill`, `color.down-fill` and `color.area-fill`, and half that of
-    /// `color.neutral-fill`, 0.25 by default.
+    /// The opacity of `color.up-fill`, `color.down-fill` and `color.area-fill`, 0.25 by default.
+    /// `color.neutral-fill` has twice the knob.
     FillOpacity,
 }
 

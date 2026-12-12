@@ -269,6 +269,41 @@ engine's and plugins', to 0 after the stack resolves, so no layer can bring anim
 mode draws with the base, the built-in `color-blind` overlay if the user chose it, and the chosen
 mode, and leaves out every file.
 
+### Details settled while building it
+
+A function's name and its number of values are checked when the theme resolves, as references
+and types are. A value that calls a function this engine doesn't have, or calls `mix` with two
+values, is dropped with a warning, so a theme that uses a function from a newer engine still
+loads. A number is written as Rust and TOML write one, such as `2`, `-0.5` or `1e3`; `inf` and
+`NaN` aren't numbers. A colour written in OKLCH is brought into sRGB as it's read, without
+rounding, and the resolver works in floating point from there: a reference reads the value it
+names before rounding, and each token is rounded once, when the stack has resolved.
+
+A base value can fail on top of the layers only because of a layer's value it reads, such as
+`2 * {knob.weight}` with the knob at `1e300`, a line too wide for the `f32` it's drawn in. The
+token then takes the value the base gives with no layers, which the tests check, and a warning
+names the layer and the token it set.
+`Theme::warnings()` covers the current mode; values for the other mode are checked when the theme
+switches to it. The contrast check lays a see-through colour behind over `color.background`, and
+counts the background as opaque.
+
+The base's greys are mixes from `knob.canvas` toward `knob.ink` by these amounts times
+`knob.contrast`, each within 0.01 in OKLab of 0039's grey:
+
+| Token | Light | Dark |
+|---|---|---|
+| `color.surface` | 0.04 | 0.07 |
+| `color.grid` | 0.06 | 0.14 |
+| `color.border` | 0.49 | 0.57 |
+| `color.text-muted` | 0.65 | 0.71 |
+
+The `color-blind` layer keeps 0039's colours in light mode. In dark mode its blue is `#3e99dc`, the
+light mode's blue at OKLCH lightness 0.66 with the same hue and chroma, which reaches 4.5:1 under
+`color.on-accent`; its neutral grey is `#8c8c8c` and its line `{knob.ink}`, as black lines vanish
+on a dark background. The vermilion and the bluish green reach 3:1 in both modes as they are.
+
+Theme files can't be read in this part of #255; `ThemeFile` brings them back in the next.
+
 ## Consequences
 
 - Drawing still looks a token up in a table. The table is rebuilt when a layer or the mode

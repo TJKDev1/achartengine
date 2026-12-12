@@ -64,6 +64,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   ADR 0066).
 - **abi:** `Request` has an `InitCatalog` variant, so exhaustive matches on it need a new arm
   (#273, ADR 0067).
+- **draw:** a `Theme` is the engine's base, a stack of `Layer`s and a `Mode`, and its fields are
+  private. `Palette` and `Overrides` are gone: `BuiltIn` names the `light`, `dark` and
+  `color-blind` themes, a `Layer` holds what `Overrides` held, and `Theme::with` takes a `Layer`.
+  `LengthToken::default_pixels` and `MotionToken::default_millis` are gone, as the base writes
+  those values in terms of the knobs. The base's greys moved by less than 0.01 in OKLab (#255,
+  ADR 0060).
+- **draw:** `Theme::parse`, `Overrides::parse` and the `Display` of both are gone until
+  `ThemeFile` replaces them (#255).
+- **desktop:** `palette` is `chosen_theme`, which returns a `BuiltIn` (#255).
 
 ### Added
 
@@ -157,6 +166,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   entry. A source gives `compute_plugin!` a `catalog`, which the host builds with the new
   `InitCatalog` request outside the graph. The host doesn't run catalogs yet, which #321 adds
   (#273, ADR 0067).
+- **Theme layers and knobs:** a theme token's value may refer to other tokens, to the layers
+  under the one that sets it with `below`, and combine them with `mix`, `alpha` and `*`. Nine
+  knobs, such as `knob.roundness` and `knob.canvas`, move the tokens the base writes in terms of
+  them. `Theme::source` says which layer set a token, and `Theme::warnings` lists the values it
+  dropped and the colours below WCAG AA contrast. The built-in `color-blind` layer has colours
+  for both modes (#255, ADR 0060).
 
 ### Changed
 
