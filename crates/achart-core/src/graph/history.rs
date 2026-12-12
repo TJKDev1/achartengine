@@ -108,8 +108,19 @@ impl Graph {
     /// The journal doesn't record the limit. A replay builds the history with its own graph's
     /// limit, so a host sets the same limit before it replays to get the same history.
     pub fn set_undo_limit(&mut self, limit: usize) {
+        let steps = |history: &History| {
+            (
+                history.undo.len(),
+                history.redo.len(),
+                history.group.is_empty(),
+            )
+        };
+        let before = steps(&self.history);
         self.history.limit = limit;
         self.history.trim();
+        if steps(&self.history) != before {
+            self.revised();
+        }
     }
 
     /// Undoes or redoes the latest step, as `direction` says.
@@ -132,6 +143,9 @@ impl Graph {
         };
         let inverse = self.apply_step(&step, built, direction)?;
         self.history.push_inverse(direction, inverse);
+        // The step's edits counted, but moving the step to the other stack changes the save
+        // on its own.
+        self.revised();
         Ok(true)
     }
 
@@ -228,6 +242,7 @@ impl Graph {
             self.next_drawing = self.next_drawing.max(top.0.saturating_add(1));
         }
         self.history.set(&history);
+        self.revised();
         self.edits.push(HostEdit::SetHistory { history });
     }
 

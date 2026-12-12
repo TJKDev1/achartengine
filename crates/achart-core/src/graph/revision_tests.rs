@@ -1,0 +1,92 @@
+//! Tests of the revision that tells a host whether a save would change (#278).
+
+use super::Graph;
+use super::NodeId;
+use super::replay_tests::{RandomWalk, describe, factory};
+use super::undo_tests::chain;
+use crate::column::Timestamp;
+use crate::drawing::Drawing;
+use alloc::borrow::ToOwned;
+use alloc::vec;
+
+fn line() -> Drawing {
+    Drawing {
+        tool: "line".to_owned(),
+        state: vec![1],
+    }
+}
+
+#[test]
+fn every_saved_edit_changes_the_revision() {
+    type Edit = fn(&mut Graph, [NodeId; 4]);
+    let cases: [(&str, Edit); 8] = [
+        ("connect", |graph, [walk, _, _, spare]| {
+            graph.connect(walk.output(0), spare.input(0)).unwrap();
+        }),
+        ("disconnect", |graph, [_, jitter, _, _]| {
+            graph.disconnect(jitter.input(0)).unwrap();
+        }),
+        ("add", |graph, _| {
+            let mut nodes = factory(RandomWalk::new(100.0));
+            graph.add_described(describe("walk"), &mut nodes).unwrap();
+        }),
+        ("remove", |graph, [_, jitter, _, _]| {
+            assert!(graph.remove(jitter));
+        }),
+        ("replace", |graph, [_, jitter, _, _]| {
+            let mut nodes = factory(RandomWalk::new(100.0));
+            graph.replace(jitter, describe("walk"), &mut nodes).unwrap();
+        }),
+        ("add a drawing", |graph, _| {
+            graph.add_drawing(line());
+        }),
+        ("undo", |graph, _| {
+            let mut nodes = factory(RandomWalk::new(100.0));
+            assert_eq!(graph.undo(&mut nodes), Ok(true));
+        }),
+        ("a lower undo limit", |graph, _| graph.set_undo_limit(1)),
+    ];
+    for (case, edit) in cases {
+        let (mut graph, nodes) = chain();
+        let before = graph.revision();
+        edit(&mut graph, nodes);
+        assert_ne!(graph.revision(), before, "{case}");
+    }
+}
+
+#[test]
+fn a_redo_and_drawing_edits_change_the_revision() {
+    let (mut graph, _) = chain();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    graph.undo(&mut nodes).unwrap();
+    let undone = graph.revision();
+    assert_eq!(graph.redo(&mut nodes), Ok(true));
+    assert_ne!(graph.revision(), undone, "the redo");
+
+    let id = graph.add_drawing(line());
+    let added = graph.revision();
+    assert!(graph.set_drawing_state(id, vec![2]));
+    let moved = graph.revision();
+    assert_ne!(moved, added, "a drawing's new state");
+    assert!(graph.remove_drawing(id).is_some());
+    assert_ne!(graph.revision(), moved, "a drawing removed");
+}
+
+#[test]
+fn steps_wakes_and_nothing_to_undo_leave_the_revision() {
+    let (mut graph, [walk, ..]) = chain();
+    graph.set_undo_limit(1000);
+    let revision = graph.revision();
+    let saved = graph.save();
+    for minute in 1..=3 {
+        assert!(graph.wake(walk));
+        graph.step(Timestamp(minute)).unwrap();
+    }
+    graph.load_older(walk, Timestamp(0));
+    graph.begin_group();
+    graph.end_group();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    assert_eq!(graph.redo(&mut nodes), Ok(false), "nothing to redo");
+    assert_eq!(graph.revision(), revision);
+    assert_eq!(graph.save(), saved, "and the save is the same");
+}
