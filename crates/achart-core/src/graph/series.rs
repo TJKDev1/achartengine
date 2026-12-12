@@ -22,6 +22,7 @@ use crate::chart::{ChartId, Owner};
 use crate::dataset::Dataset;
 use crate::graph::OutputPort;
 use crate::journal::HostEdit;
+use crate::layer::LayerScope;
 use crate::series::{MAX_SERIES_ID, Series, SeriesError, SeriesId};
 
 impl Graph {
@@ -79,7 +80,29 @@ impl Graph {
 
     /// Takes series `id` out of the graph and returns it, or `None` if there is no such series.
     /// An undo puts it back in its place in the order.
+    ///
+    /// The [settings layers](Self::set_layer) scoped to the series go first, in order of key,
+    /// in a group with the remove, so one undo puts the series back with its layers. Removing a
+    /// chart or a window removes the series it owns this way too.
     pub fn remove_series(&mut self, id: SeriesId) -> Option<Series> {
+        let scope = LayerScope::Series(id);
+        if !self.has_layers_scoped(scope) {
+            return self.remove_unlayered_series(id);
+        }
+        self.begin_group();
+        self.remove_layers_scoped(scope);
+        let series = self.remove_unlayered_series(id);
+        self.end_group();
+        series
+    }
+
+    /// Takes series `id` out of the graph as [`remove_series`](Self::remove_series) does, for
+    /// it and for an undo or a replay of a remove. Returns `None`, changing nothing, if there
+    /// is no such series or a settings layer is scoped to it.
+    pub(super) fn remove_unlayered_series(&mut self, id: SeriesId) -> Option<Series> {
+        if self.has_layers_scoped(LayerScope::Series(id)) {
+            return None;
+        }
         let at = self.series_at(id)?;
         let KeptSeries { series, .. } = self.series.remove(at);
         self.record(
@@ -116,6 +139,32 @@ impl Graph {
             vec![InverseEdit::MoveSeries { id, to: from }],
         );
         Ok(())
+    }
+
+    /// The scopes of the settings layers series `id` resolves from, the one that wins first:
+    /// its own, then its owner's chain, a chart and the chart's window, or a window, then the
+    /// workspace (ADR 0065). `None` if there is no such series.
+    ///
+    /// The graph doesn't resolve settings: the host reads the layers of each scope and, as for
+    /// a node, adds the plugin's and the user's defaults below them and a chart's variants for
+    /// its symbol and timeframe (ADR 0062). A series resolves by its owner alone, however many
+    /// charts it is placed on.
+    #[must_use]
+    pub fn series_layer_scopes(&self, id: SeriesId) -> Option<Vec<LayerScope>> {
+        let series = self.series(id)?;
+        let mut scopes = vec![LayerScope::Series(id)];
+        match series.owner {
+            Some(Owner::Chart(chart)) => {
+                scopes.push(LayerScope::Chart(chart));
+                if let Some(kept) = self.charts.get(&chart) {
+                    scopes.push(LayerScope::Window(kept.window));
+                }
+            }
+            Some(Owner::Window(window)) => scopes.push(LayerScope::Window(window)),
+            None => {}
+        }
+        scopes.push(LayerScope::Workspace);
+        Some(scopes)
     }
 
     /// Series `id`, if the graph has it.

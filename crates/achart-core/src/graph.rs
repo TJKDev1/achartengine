@@ -1119,7 +1119,7 @@ impl Graph {
             HostEdit::SetSeries { id, series } => {
                 self.set_series(*id, Series::clone(series)).is_ok()
             }
-            HostEdit::RemoveSeries { id } => self.remove_series(*id).is_some(),
+            HostEdit::RemoveSeries { id } => self.remove_unlayered_series(*id).is_some(),
             HostEdit::MoveSeries { id, to } => self.move_series(*id, *to).is_ok(),
             HostEdit::LoadOlder { node, from } => self.load_older(*node, *from),
             HostEdit::Reserve { node } => self.reserve_at(*node),
@@ -1960,6 +1960,8 @@ mod chart_tests;
 mod layer_tests;
 #[cfg(test)]
 mod owner_tests;
+#[cfg(test)]
+mod series_layer_tests;
 #[cfg(test)]
 mod series_queue_tests;
 #[cfg(test)]

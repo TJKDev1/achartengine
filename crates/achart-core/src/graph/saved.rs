@@ -835,6 +835,7 @@ impl Named {
             LayerScope::Chart(chart) => Some(Self::Chart(chart)),
             LayerScope::Window(window) => Some(Self::Window(window)),
             LayerScope::Node(node) => Some(Self::Node(node)),
+            LayerScope::Series(series) => Some(Self::Series(series)),
         }
     }
 }
@@ -1113,7 +1114,10 @@ impl SavedEdit {
             Self::Disconnect { input } => vec![input.node],
             Self::SetLayer { layer, .. } => match layer.scope {
                 LayerScope::Node(node) => vec![node],
-                LayerScope::Workspace | LayerScope::Chart(_) | LayerScope::Window(_) => Vec::new(),
+                LayerScope::Workspace
+                | LayerScope::Chart(_)
+                | LayerScope::Window(_)
+                | LayerScope::Series(_) => Vec::new(),
             },
             Self::AddDrawing { .. }
             | Self::SetDrawing { .. }
@@ -1207,7 +1211,7 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
 }
 
 /// Checks that each settings layer of `saved` has a key and is scoped to the workspace or to a
-/// saved chart, window or node.
+/// saved chart, window, node or series.
 fn check_layers(saved: &SavedGraph) -> Result<(), LoadError> {
     if saved.layers.contains_key([].as_slice()) {
         return Err(LoadError::EmptyLayerKey);
@@ -1221,6 +1225,7 @@ fn check_layers(saved: &SavedGraph) -> Result<(), LoadError> {
                 .nodes
                 .binary_search_by_key(&node, |saved| saved.id)
                 .is_ok(),
+            LayerScope::Series(series) => saved.series.iter().any(|saved| saved.id == series),
         };
         if !there {
             return Err(LoadError::NoSuchScope { scope: layer.scope });
