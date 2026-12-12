@@ -6,7 +6,9 @@ use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{DecodeError, Request, Response, encode_create, encode_drag, encode_draw};
+use crate::{
+    DecodeError, MAX_CLIP_DEPTH, Request, Response, encode_create, encode_drag, encode_draw,
+};
 
 fn frame(value: YScale) -> Frame {
     Frame {
@@ -67,7 +69,37 @@ fn every_command() -> Vec<Command> {
             size: LengthToken::SmallTextSize.into(),
             color: ColorToken::Text.into(),
         },
+        nested_clip(a, c),
     ]
+}
+
+/// A clip holding an empty clip and a command, with odd rectangles.
+fn nested_clip(a: Point, c: Point) -> Command {
+    Command::Clip {
+        offset: a,
+        rect: Rect {
+            x: -1.0,
+            y: 0.5,
+            width: 30.0,
+            height: -4.0,
+        },
+        commands: vec![
+            Command::Clip {
+                offset: c,
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: f32::INFINITY,
+                },
+                commands: Vec::new(),
+            },
+            Command::FillRects {
+                color: ColorToken::Up.into(),
+                rects: Vec::new(),
+            },
+        ],
+    }
 }
 
 fn every_shape() -> Vec<PartShape> {
@@ -321,7 +353,7 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 
 #[test]
 fn values_outside_the_layout_are_refused() {
-    let cases: [(&[u8], &str); 8] = [
+    let cases: [(&[u8], &str); 9] = [
         // A paint with tag 2.
         (&[0x93, 6, 0x91, 0x93, 0, 0x92, 2, 0, 0x90, 0x90], "a paint"),
         // A colour past u32.
@@ -338,7 +370,9 @@ fn values_outside_the_layout_are_refused() {
             ],
             "a length",
         ),
-        // A command with tag 5.
+        // A command with tag 6.
+        (&[0x93, 6, 0x91, 0x93, 6, 0, 0, 0x90], "a draw command"),
+        // A clip with three fields.
         (&[0x93, 6, 0x91, 0x93, 5, 0, 0, 0x90], "a draw command"),
         // A shape with tag 3.
         (
@@ -368,6 +402,78 @@ fn values_outside_the_layout_are_refused() {
             Response::decode(bytes)
         );
     }
+}
+
+/// A drawn response holding `depth` clips, each inside the one before, around a text command.
+fn clips(depth: usize) -> Response {
+    let mut command = Command::Text {
+        origin: Point::new(0.0, 0.0),
+        content: "a".into(),
+        size: LengthToken::TextSize.into(),
+        color: ColorToken::Text.into(),
+    };
+    for _ in 0..depth {
+        command = Command::Clip {
+            offset: Point::new(1.0, 2.0),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            commands: vec![command],
+        };
+    }
+    Response::Drawn(Drawn {
+        commands: vec![command],
+        parts: Vec::new(),
+    })
+}
+
+#[test]
+fn the_clip_layout_is_fixed() {
+    let drawn = Response::Drawn(Drawn {
+        commands: vec![Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            commands: Vec::new(),
+        }],
+        parts: Vec::new(),
+    });
+    let mut expected = vec![0x93, 6, 0x91];
+    // [5, [0.0f32, 0.0f32], [0.0f32, 0.0f32, 0.0f32, 0.0f32], []]
+    expected.extend_from_slice(&[0x94, 5, 0x92]);
+    for field in 0..6 {
+        if field == 2 {
+            expected.push(0x94);
+        }
+        expected.extend_from_slice(&[0xca, 0, 0, 0, 0]);
+    }
+    expected.extend_from_slice(&[0x90, 0x90]);
+    assert_eq!(drawn.encode().unwrap(), expected);
+}
+
+#[test]
+fn clips_nest_at_most_32_deep() {
+    assert_eq!(MAX_CLIP_DEPTH, 32, "the limit the decoder's message names");
+    let deepest = clips(MAX_CLIP_DEPTH);
+    let bytes = deepest.encode().unwrap();
+    assert_eq!(Response::decode(&bytes).unwrap(), deepest, "32 clips");
+
+    let bytes = clips(MAX_CLIP_DEPTH + 1).encode().unwrap();
+    assert!(
+        matches!(
+            Response::decode(&bytes),
+            Err(DecodeError::Malformed { expected, .. }) if expected.starts_with("a clip")
+        ),
+        "33 clips: {:?}",
+        Response::decode(&bytes)
+    );
 }
 
 #[test]

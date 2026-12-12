@@ -7,8 +7,9 @@ use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
 use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
 
 use crate::Call::{
-    BeginPath, ClosePath, Fill, FillRect, FillText, LineTo, MoveTo, SetFillStyle, SetFont,
-    SetLineWidth, SetStrokeStyle, SetTransform, Stroke as StrokePath,
+    BeginPath, Clip, ClosePath, Fill, FillRect, FillText, LineTo, MoveTo, Restore, Save,
+    SetFillStyle, SetFont, SetLineWidth, SetStrokeStyle, SetTransform, Stroke as StrokePath,
+    Translate,
 };
 use crate::{Call, Recorder, Surface, draw};
 
@@ -482,5 +483,131 @@ fn each_frame_sets_its_styles_again() {
     assert_eq!(
         recorder.calls, twice,
         "a frame doesn't trust the canvas to keep styles from the one before"
+    );
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn clip(offset: (f32, f32), area: Rect, commands: Vec<Command>) -> Command {
+    Command::Clip {
+        offset: Point::new(offset.0, offset.1),
+        rect: area,
+        commands,
+    }
+}
+
+#[test]
+fn clips_nest_and_snap_to_the_device_pixels_they_land_on() {
+    let red_rect = Command::FillRects {
+        color: RED,
+        rects: vec![rect(0.0, 0.0, 3.0, 2.0)],
+    };
+    let inner = clip(
+        (0.5, 0.25),
+        rect(0.0, 0.0, 5.0, 5.0),
+        vec![Command::Segments {
+            stroke: stroke(1.0),
+            segments: vec![segment((0.0, 1.0), (4.0, 1.0))],
+        }],
+    );
+    let outer = clip(
+        (10.25, 0.0),
+        rect(0.1, 0.0, 20.0, 10.0),
+        vec![red_rect.clone(), inner],
+    );
+    // At ratio 2 the outer clip's left edge lands at 10.35 CSS pixels, 20.7 device pixels, and
+    // rounds to 21, which is 0.25 in the clip's pixels. The rectangle inside it lands at 20.5
+    // device pixels and rounds to 21 too. The inner clip adds its offset: its top lands at 0.5
+    // device pixels and rounds to 1, and its line, 2 device pixels wide, goes on the edge at
+    // 2.5, which is 1.25 in its pixels.
+    assert_eq!(
+        shape_calls(&[outer, red_rect], 2.0),
+        [
+            Save,
+            Translate(10.25, 0.0),
+            BeginPath,
+            Call::Rect(0.25, 0.0, 20.0, 10.0),
+            Clip,
+            fill_style("#ff0000ff"),
+            BeginPath,
+            Call::Rect(0.25, 0.0, 3.0, 2.0),
+            Fill,
+            Save,
+            Translate(0.5, 0.25),
+            BeginPath,
+            Call::Rect(0.25, 0.25, 5.0, 5.0),
+            Clip,
+            SetStrokeStyle(String::from("#ff0000ff")),
+            SetLineWidth(1.0),
+            BeginPath,
+            MoveTo(0.0, 1.25),
+            LineTo(4.0, 1.25),
+            StrokePath,
+            Restore,
+            Restore,
+            fill_style("#ff0000ff"),
+            BeginPath,
+            Call::Rect(0.0, 0.0, 3.0, 2.0),
+            Fill,
+        ],
+        "the fill set inside the clip is set again after its restore"
+    );
+}
+
+#[test]
+fn a_clip_with_no_area_or_no_place_draws_nothing() {
+    let inside = vec![text(12.0)];
+    let cases = [
+        (
+            (0.0, 0.0),
+            rect(10.0, 10.0, 0.2, 10.0),
+            "narrower than half a pixel",
+        ),
+        (
+            (0.0, 0.0),
+            rect(10.0, 10.0, 10.0, 0.2),
+            "lower than half a pixel",
+        ),
+        ((0.0, 0.0), rect(f32::NAN, 0.0, 10.0, 10.0), "a NaN side"),
+        (
+            (0.0, 0.0),
+            rect(0.0, 0.0, 10.0, f32::INFINITY),
+            "infinitely high",
+        ),
+        (
+            (f32::INFINITY, 0.0),
+            rect(0.0, 0.0, 10.0, 10.0),
+            "an infinite offset",
+        ),
+        ((0.0, f32::NAN), rect(0.0, 0.0, 10.0, 10.0), "a NaN offset"),
+    ];
+    for (offset, area, case) in cases {
+        assert_eq!(
+            shape_calls(&[clip(offset, area, inside.clone())], 1.0),
+            [],
+            "{case}"
+        );
+    }
+    assert_eq!(
+        shape_calls(
+            &[clip((0.0, 0.0), rect(30.0, 40.0, -20.0, -10.5), Vec::new())],
+            1.0
+        ),
+        [
+            Save,
+            Translate(0.0, 0.0),
+            BeginPath,
+            Call::Rect(10.0, 30.0, 20.0, 10.0),
+            Clip,
+            Restore,
+        ],
+        "a clip reaching left and up from its corner"
     );
 }

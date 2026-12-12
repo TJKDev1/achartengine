@@ -22,6 +22,12 @@ const FILL_TRIANGLES: u64 = 1;
 const SEGMENTS: u64 = 2;
 const POLYLINE: u64 = 3;
 const TEXT: u64 = 4;
+const CLIP: u64 = 5;
+
+/// How deep clips may nest in a draw list a plugin sends. Each clip is a call deeper in the
+/// decoder and the frontends, so the limit keeps a hostile list from running out of stack. A
+/// widget tree needs a few levels, such as a scroll area in a panel in the host's clip.
+pub const MAX_CLIP_DEPTH: usize = 32;
 
 /// The tags of [`Shape`]'s variants.
 const DISC: u64 = 0;
@@ -270,11 +276,33 @@ fn write_command(writer: &mut Writer, command: &Command) {
             write_length(writer, *size);
             write_paint(writer, *color);
         }
+        Command::Clip {
+            offset,
+            rect,
+            commands,
+        } => write_clip(writer, *offset, *rect, commands),
+    }
+}
+
+/// Writes a clip as `[5, offset: point, rect, [command, ...]]`.
+fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Command]) {
+    writer.array(4);
+    writer.uint(CLIP);
+    write_point(writer, offset);
+    write_rect(writer, rect);
+    writer.array(commands.len());
+    for command in commands {
+        write_command(writer, command);
     }
 }
 
 fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
-    const EXPECTED: &str = "a draw command: tag 0 to 4, with its fields";
+    read_command_in(reader, 0)
+}
+
+/// Reads a command inside `clips` clips.
+fn read_command_in(reader: &mut Reader<'_>, clips: usize) -> Result<Command, DecodeError> {
+    const EXPECTED: &str = "a draw command: tag 0 to 5, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let tag = reader.uint(EXPECTED)?;
@@ -301,8 +329,29 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
             size: read_length(reader)?,
             color: read_paint(reader)?,
         }),
+        (CLIP, 4) => read_clip(reader, clips + 1),
         _ => Err(malformed(EXPECTED, at)),
     }
+}
+
+/// Reads a clip's fields, the clip being the `depth`th one around its commands.
+fn read_clip(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeError> {
+    const EXPECTED: &str = "a clip: at most 32 deep";
+    if depth > MAX_CLIP_DEPTH {
+        return Err(malformed(EXPECTED, reader.at()));
+    }
+    let offset = read_point(reader)?;
+    let rect = read_rect(reader)?;
+    let len = reader.array("a clip's commands: an array")?;
+    let mut commands = reader.vec_for(len);
+    for _ in 0..len {
+        commands.push(read_command_in(reader, depth)?);
+    }
+    Ok(Command::Clip {
+        offset,
+        rect,
+        commands,
+    })
 }
 
 /// Reads an array whose items `read_item` reads.

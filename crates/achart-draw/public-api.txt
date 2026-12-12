@@ -1276,6 +1276,10 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::Value
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Value
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Value
 pub enum achart_draw::Command
+pub achart_draw::Command::Clip
+pub achart_draw::Command::Clip::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_draw::Command::Clip::offset: achart_draw::Point
+pub achart_draw::Command::Clip::rect: achart_draw::Rect
 pub achart_draw::Command::FillRects
 pub achart_draw::Command::FillRects::color: achart_draw::Paint
 pub achart_draw::Command::FillRects::rects: alloc::vec::Vec<achart_draw::Rect>

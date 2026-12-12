@@ -7,7 +7,9 @@
 //!
 //! Commands are in CSS pixels. Each frame sets a transform that scales them by the device pixel
 //! ratio, and the mapping moves axis-aligned edges onto the device pixel grid, so a 1-pixel grid
-//! line covers whole device pixels instead of blurring across two.
+//! line covers whole device pixels instead of blurring across two. A clip translates the canvas
+//! by its offset, and snapping adds up the offsets of the clips around a command, so its edges
+//! still land on device pixels.
 //!
 //! Where a command holds something the wgpu frontend can't draw, such as a point that isn't
 //! finite, both frontends leave it out, so a draw list looks the same in each.
@@ -32,8 +34,14 @@ use achart_draw::theme::Theme;
 /// Lengths are in the units of the current transform, which [`draw`] sets to CSS pixels.
 /// Colours and fonts are CSS strings, such as `#1a2b3cff` and `400 12px system-ui, sans-serif`.
 pub trait Canvas2d {
+    /// Pushes the transform, the clip and the styles onto the context's stack.
+    fn save(&mut self);
+    /// Pops the transform, the clip and the styles the last [`save`](Self::save) pushed.
+    fn restore(&mut self);
     /// Replaces the transform with one that scales by `scale` and then moves by `(x, y)`.
     fn set_transform(&mut self, scale: f64, x: f64, y: f64);
+    /// Moves what is drawn after it by `(x, y)`, in the units of the current transform.
+    fn translate(&mut self, x: f64, y: f64);
     /// Sets the colour of fills and text.
     fn set_fill_style(&mut self, color: &str);
     /// Sets the colour of strokes.
@@ -56,6 +64,8 @@ pub trait Canvas2d {
     fn fill(&mut self);
     /// Strokes the path with the stroke style and line width.
     fn stroke(&mut self);
+    /// Limits what is drawn after it to the inside of the path, and of the clip before it.
+    fn clip(&mut self);
     /// Fills a rectangle with the fill style, leaving the path as it is.
     fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64);
     /// Draws `text` with the font and fill style, `(x, y)` being the left end of its baseline.

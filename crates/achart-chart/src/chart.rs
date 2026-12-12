@@ -7,7 +7,7 @@ use achart_draw::input::{
     WheelEvent,
 };
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Stroke};
+use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
 use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
@@ -123,8 +123,8 @@ impl ChartView {
         }
     }
 
-    /// The draw list for `chart` in a window of `size` that it fills: each plot's line, the
-    /// crosshair and the legend.
+    /// The draw list for `chart` in a window of `size` that it fills: each plot's line, in a
+    /// clip to the plot's pane, then the crosshair and the legend.
     ///
     /// A plot whose output has no dataset yet draws nothing. A window too small for the margins,
     /// or with no visible values, gets the legend alone.
@@ -160,7 +160,8 @@ impl ChartView {
         let mut crosshair = None;
         if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
             for (plot, dataset) in self.datasets(graph) {
-                commands.extend(line(dataset, &plot.column, &x, &y, plot.stroke)?);
+                let line = line(dataset, &plot.column, &x, &y, plot.stroke)?;
+                commands.push(pane_clip(area, line));
             }
             crosshair = self.crosshair(graph, &x, area)?;
             if let Some(crosshair) = crosshair {
@@ -479,6 +480,28 @@ fn x_scale(viewport: &Viewport, area: Area) -> Result<Option<TimeScale>, ChartEr
     Ok(Some(
         viewport.x_scale(Span::new(left + MARGIN, right - MARGIN))?,
     ))
+}
+
+/// `commands` in a clip to the pane of the chart in `area`, the area inside the margins, so a
+/// series can't draw over the margins or another chart (ADR 0065). The series draws in the
+/// window's pixels, so the clip doesn't move it.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn pane_clip(area: Area, commands: Vec<Command>) -> Command {
+    let (left, top) = (area.x.min() + MARGIN, area.y.min() + MARGIN);
+    let (right, bottom) = (area.x.max() - MARGIN, area.y.max() - MARGIN);
+    Command::Clip {
+        offset: Point::new(0.0, 0.0),
+        rect: Rect {
+            x: left as f32,
+            y: top as f32,
+            width: (right - left) as f32,
+            height: (bottom - top) as f32,
+        },
+        commands,
+    }
 }
 
 /// Where the legend of the chart in `area` starts.

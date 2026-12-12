@@ -12,7 +12,7 @@ use achart_draw::input::{
     Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Length, Paint, Point, Stroke};
+use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_view::Viewport;
 use alloc::boxed::Box;
 use alloc::format;
@@ -138,4 +138,22 @@ pub fn key(key: Key, state: KeyState) -> Input {
 #[must_use]
 pub fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
     viewport.map(|viewport| (viewport.start().0, viewport.end().0))
+}
+
+/// The commands in `commands` that draw, with the commands inside each clip in place of the
+/// clip.
+#[must_use]
+pub fn leaves(commands: &[Command]) -> Vec<&Command> {
+    let mut leaves = Vec::new();
+    for command in commands {
+        match command {
+            Command::Clip { commands, .. } => leaves.extend(self::leaves(commands)),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::Text { .. } => leaves.push(command),
+        }
+    }
+    leaves
 }

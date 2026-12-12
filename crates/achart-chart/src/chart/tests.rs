@@ -3,7 +3,7 @@ use achart_core::{
     NodeDescription, NodeError, Schema, Timestamp,
 };
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, WheelDelta};
-use achart_draw::{Command, Point};
+use achart_draw::{Command, Point, Rect};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
 use alloc::boxed::Box;
 use alloc::string::ToString;
@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{ChartView, MARGIN, Plot};
-use crate::testing::{graph, key, plot, pointer, range, wheel, wheel_by};
+use crate::testing::{graph, key, leaves, plot, pointer, range, wheel, wheel_by};
 use crate::{ChartError, Size};
 
 /// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
@@ -68,6 +68,45 @@ fn legend(commands: &[Command]) -> &str {
 }
 
 #[test]
+fn each_line_is_clipped_to_the_pane() {
+    let (graph, rows) = graph(10, true).unwrap();
+    let chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
+    // A chart 248 by 148 pixels whose top-left corner is at (100, 50).
+    let area = Area {
+        x: Span::new(100.0, 348.0),
+        y: Span::new(50.0, 198.0),
+    };
+    let commands = chart.draw_in(&graph, area).unwrap();
+    let pane = Rect {
+        x: 124.0,
+        y: 74.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    let clips: Vec<(Point, Rect, usize)> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => Some((*offset, *rect, commands.len())),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect();
+    let unmoved = Point::new(0.0, 0.0);
+    assert_eq!(
+        clips,
+        [(unmoved, pane, 1), (unmoved, pane, 1)],
+        "a clip around each line, inside the margins of the chart's area"
+    );
+}
+
+#[test]
 fn a_chart_without_data_draws_the_legend_alone() {
     let (graph, rows) = graph(10, false).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close")]);
@@ -81,14 +120,15 @@ fn a_chart_draws_each_plot_and_their_last_values() {
     let (graph, rows) = graph(10, true).unwrap();
     let chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
     let commands = chart.draw(&graph, SIZE).unwrap();
-    let lines: Vec<&Vec<Point>> = commands
-        .iter()
+    let lines: Vec<&Vec<Point>> = leaves(&commands)
+        .into_iter()
         .filter_map(|command| match command {
             Command::Polyline { points, .. } => Some(points),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
-            | Command::Text { .. } => None,
+            | Command::Text { .. }
+            | Command::Clip { .. } => None,
         })
         .collect();
     assert_eq!(lines.len(), 2, "one line a plot");
@@ -281,7 +321,8 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
         Command::FillRects { .. }
         | Command::FillTriangles { .. }
         | Command::Polyline { .. }
-        | Command::Text { .. } => None,
+        | Command::Text { .. }
+        | Command::Clip { .. } => None,
     });
     let at = 24.0 + 200.0 * 20.0 / 90.0;
     assert_eq!(
@@ -534,13 +575,16 @@ fn the_view_shows_and_moves_the_charts_range() {
     chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
     let commands = chart.draw(&graph, SIZE).unwrap();
     assert_eq!(legend(&commands), "close 10.00", "the last value");
-    let first_point = commands.iter().find_map(|command| match command {
-        Command::Polyline { points, .. } => points.first().copied(),
-        Command::FillRects { .. }
-        | Command::FillTriangles { .. }
-        | Command::Segments { .. }
-        | Command::Text { .. } => None,
-    });
+    let first_point = leaves(&commands)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Polyline { points, .. } => points.first().copied(),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Text { .. }
+            | Command::Clip { .. } => None,
+        });
     assert_eq!(
         first_point.map(|point| point.x),
         Some(24.0 - 100.0),

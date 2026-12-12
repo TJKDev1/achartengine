@@ -213,8 +213,8 @@ impl WindowRenderer {
         if !self.has_area() {
             return Ok(());
         }
-        let vertices = self.triangles(commands, theme);
-        let count = self.check_fits(vertices.len())?;
+        let triangles = self.triangles(commands, theme);
+        let count = self.check_fits(triangles.vertices.len())?;
         self.copy_atlas();
         let Some((frame, suboptimal)) = self.next_frame()? else {
             return Ok(());
@@ -224,7 +224,7 @@ impl WindowRenderer {
             ..Default::default()
         });
         let background = theme.color(ColorToken::Background);
-        self.submit(&view, background, &mesh::to_bytes(&vertices), count);
+        self.submit(&view, background, &triangles, count);
         self.gpu.queue.present(frame);
         if suboptimal {
             self.configure();
@@ -237,7 +237,7 @@ impl WindowRenderer {
     /// When the atlas fills up during the frame, it grows and the frame is laid out again. Once
     /// the atlas can't grow, it's emptied first ([`Text::lay_out_frame`]). A frame whose own glyphs don't fit
     /// still draws, without the glyphs left over.
-    fn triangles(&mut self, commands: &[Command], theme: &Theme) -> Vec<mesh::Vertex> {
+    fn triangles(&mut self, commands: &[Command], theme: &Theme) -> mesh::Triangles {
         let (width, height) = (pixels(self.config.width), pixels(self.config.height));
         self.text
             .lay_out_frame(|text| mesh::triangles(commands, theme, width, height, text))
@@ -331,9 +331,16 @@ impl WindowRenderer {
         Ok(None)
     }
 
-    /// Records the render pass that clears `view` to `background` and fills `count` vertices
-    /// from `bytes`, and sends it to the GPU.
-    fn submit(&self, view: &wgpu::TextureView, background: Color, bytes: &[u8], count: u32) {
+    /// Records the render pass that clears `view` to `background` and fills the `count` vertices
+    /// of `triangles`, a draw call for each batch with its scissor rectangle, and sends it to the
+    /// GPU.
+    fn submit(
+        &self,
+        view: &wgpu::TextureView,
+        background: Color,
+        triangles: &mesh::Triangles,
+        count: u32,
+    ) {
         let mut encoder = self
             .gpu
             .device
@@ -343,7 +350,7 @@ impl WindowRenderer {
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some(LABEL),
-                    contents: bytes,
+                    contents: &mesh::to_bytes(&triangles.vertices),
                     usage: wgpu::BufferUsages::VERTEX,
                 })
         });
@@ -366,7 +373,7 @@ impl WindowRenderer {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..count, 0..1);
+                draw_batches(&mut pass, &triangles.batches);
             }
         }
         self.gpu.queue.submit([encoder.finish()]);
@@ -382,6 +389,25 @@ impl WindowRenderer {
         if self.has_area() {
             self.surface.configure(&self.gpu.device, &self.config);
         }
+    }
+}
+
+/// Draws each of `batches` with its scissor rectangle. The caller has checked that the vertex
+/// count fits a `u32`, so every batch's range does too.
+fn draw_batches(pass: &mut wgpu::RenderPass<'_>, batches: &[mesh::Batch]) {
+    for batch in batches {
+        let range = &batch.vertices;
+        let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
+            continue;
+        };
+        let mesh::Scissor {
+            x,
+            y,
+            width,
+            height,
+        } = batch.scissor;
+        pass.set_scissor_rect(x, y, width, height);
+        pass.draw(start..end, 0..1);
     }
 }
 

@@ -15,6 +15,10 @@ pub struct Recorder {
 /// One call on a [`Canvas2d`], with its arguments.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
+    /// [`Canvas2d::save`].
+    Save,
+    /// [`Canvas2d::restore`].
+    Restore,
     /// [`Canvas2d::set_transform`].
     SetTransform {
         /// The scale.
@@ -24,6 +28,8 @@ pub enum Call {
         /// How far down it moves, in device pixels.
         y: f64,
     },
+    /// [`Canvas2d::translate`] by this x and y.
+    Translate(f64, f64),
     /// [`Canvas2d::set_fill_style`] with this colour.
     SetFillStyle(String),
     /// [`Canvas2d::set_stroke_style`] with this colour.
@@ -46,6 +52,8 @@ pub enum Call {
     Fill,
     /// [`Canvas2d::stroke`].
     Stroke,
+    /// [`Canvas2d::clip`].
+    Clip,
     /// [`Canvas2d::fill_rect`] with this x, y, width and height.
     FillRect(f64, f64, f64, f64),
     /// [`Canvas2d::fill_text`] with this text at this point.
@@ -53,6 +61,18 @@ pub enum Call {
 }
 
 impl Canvas2d for Recorder {
+    fn save(&mut self) {
+        self.calls.push(Call::Save);
+    }
+
+    fn restore(&mut self) {
+        self.calls.push(Call::Restore);
+    }
+
+    fn translate(&mut self, x: f64, y: f64) {
+        self.calls.push(Call::Translate(x, y));
+    }
+
     fn set_transform(&mut self, scale: f64, x: f64, y: f64) {
         self.calls.push(Call::SetTransform { scale, x, y });
     }
@@ -99,6 +119,10 @@ impl Canvas2d for Recorder {
 
     fn stroke(&mut self) {
         self.calls.push(Call::Stroke);
+    }
+
+    fn clip(&mut self) {
+        self.calls.push(Call::Clip);
     }
 
     fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64) {

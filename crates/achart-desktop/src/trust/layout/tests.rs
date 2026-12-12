@@ -1,3 +1,4 @@
+use achart_chart::testing::leaves;
 use achart_draw::input::WheelDelta;
 use achart_draw::theme::Theme;
 use achart_draw::{Command, Paint, Point};
@@ -8,33 +9,36 @@ use crate::PhysicalSize;
 
 /// The text of each Text command in `screen`, in order.
 pub(crate) fn texts(screen: &Screen) -> Vec<&str> {
-    screen
-        .commands
-        .iter()
+    leaves(&screen.commands)
+        .into_iter()
         .filter_map(|command| match command {
             Command::Text { content, .. } => Some(content.as_str()),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
-            | Command::Polyline { .. } => None,
+            | Command::Polyline { .. }
+            | Command::Clip { .. } => None,
         })
         .collect()
 }
 
 /// Whether every colour and length in `screen` is a theme token, so a theme restyles all of it.
 pub(crate) fn all_tokens(screen: &Screen) -> bool {
-    screen.commands.iter().all(|command| match command {
-        Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
-            matches!(color, Paint::Token(_))
-        }
-        Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
-            matches!(stroke.color, Paint::Token(_))
-                && matches!(stroke.width, achart_draw::Length::Token(_))
-        }
-        Command::Text { size, color, .. } => {
-            matches!(color, Paint::Token(_)) && matches!(size, achart_draw::Length::Token(_))
-        }
-    })
+    leaves(&screen.commands)
+        .into_iter()
+        .all(|command| match command {
+            Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
+                matches!(color, Paint::Token(_))
+            }
+            Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
+                matches!(stroke.color, Paint::Token(_))
+                    && matches!(stroke.width, achart_draw::Length::Token(_))
+            }
+            Command::Text { size, color, .. } => {
+                matches!(color, Paint::Token(_)) && matches!(size, achart_draw::Length::Token(_))
+            }
+            Command::Clip { .. } => true,
+        })
 }
 
 /// The centre of control `id` on `screen`.
@@ -404,7 +408,9 @@ fn layout(screen: &Screen) -> Vec<String> {
                 "text {color:?} {size:?} {:.1},{:.1} {content}",
                 origin.x, origin.y
             ),
-            Command::FillTriangles { .. } | Command::Segments { .. } => "other".into(),
+            Command::FillTriangles { .. } | Command::Segments { .. } | Command::Clip { .. } => {
+                "other".into()
+            }
         })
         .collect();
     lines.extend(screen.controls.iter().map(|shape| match shape.shape {
