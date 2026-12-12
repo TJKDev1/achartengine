@@ -1,6 +1,6 @@
 # 0034: What each node used, and hot reload of a plugin
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a reload that changes a plugin's settings version stays out of the undo history)
 - Date: 2026-12-09
 - Issue: #129
 
