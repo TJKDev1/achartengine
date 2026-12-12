@@ -23,6 +23,8 @@ declare -A allowed=(
   [achart-draw]=""
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
+  # The Canvas2D frontend maps draw commands to a trait the browser host implements (ADR 0068).
+  [achart-frontend-canvas]="achart-draw"
   # Drawing tools and the editor that drives them (ADR 0038): drawings live in the graph, and
   # tools draw with draw commands and hit-test with the view.
   [achart-tools]="achart-core achart-draw achart-view"
@@ -90,6 +92,7 @@ declare -A forbidden=(
   [achart-view]="$engine_forbidden"
   [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
+  [achart-frontend-canvas]="$engine_forbidden"
   [achart-tools]="$engine_forbidden"
   [achart-market-series]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"

@@ -1,0 +1,486 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::slice;
+
+use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke};
+
+use crate::Call::{
+    BeginPath, ClosePath, Fill, FillRect, FillText, LineTo, MoveTo, SetFillStyle, SetFont,
+    SetLineWidth, SetStrokeStyle, SetTransform, Stroke as StrokePath,
+};
+use crate::{Call, Recorder, Surface, draw};
+
+const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
+const BLUE: Paint = Paint::Color(Color::rgb(0, 0, 255));
+const FONT: &str = "400 12px \"Inter\", system-ui, sans-serif";
+
+/// The calls that draw `commands` in the default theme on a 100 by 100 surface at `ratio`.
+fn calls(commands: &[Command], ratio: f64) -> Vec<Call> {
+    calls_in(&Theme::default(), commands, ratio)
+}
+
+fn calls_in(theme: &Theme, commands: &[Command], ratio: f64) -> Vec<Call> {
+    let surface = Surface {
+        width: 100.0,
+        height: 100.0,
+        ratio,
+    };
+    let mut recorder = Recorder::default();
+    draw(commands, theme, surface, &mut recorder);
+    recorder.calls
+}
+
+/// The calls after the frame's transform and background fill.
+fn shape_calls(commands: &[Command], ratio: f64) -> Vec<Call> {
+    calls(commands, ratio).split_off(3)
+}
+
+fn fill_style(color: &str) -> Call {
+    SetFillStyle(String::from(color))
+}
+
+fn stroke(width: f32) -> Stroke {
+    Stroke {
+        color: RED,
+        width: Length::Pixels(width),
+    }
+}
+
+fn segment(from: (f32, f32), to: (f32, f32)) -> [Point; 2] {
+    [Point::new(from.0, from.1), Point::new(to.0, to.1)]
+}
+
+fn text(size: f32) -> Command {
+    Command::Text {
+        origin: Point::new(3.5, 20.25),
+        content: String::from("1.25"),
+        size: Length::Pixels(size),
+        color: RED,
+    }
+}
+
+#[test]
+fn a_frame_scales_to_the_ratio_and_fills_the_background() {
+    let background = Color {
+        r: 1,
+        g: 0xab,
+        b: 255,
+        a: 0,
+    };
+    let mut layer = Layer::new("background");
+    layer.set(ColorToken::Background, background);
+    let theme = Theme::default().with(layer);
+    let surface = Surface {
+        width: 300.0,
+        height: 200.0,
+        ratio: 1.5,
+    };
+    let mut recorder = Recorder::default();
+    draw(&[], &theme, surface, &mut recorder);
+    assert_eq!(
+        recorder.calls,
+        [
+            SetTransform {
+                scale: 1.5,
+                x: 0.0,
+                y: 0.0
+            },
+            SetFillStyle(String::from("#01abff00")),
+            FillRect(0.0, 0.0, 300.0, 200.0),
+        ],
+        "the background token's colour as #rrggbbaa over the whole surface"
+    );
+}
+
+#[test]
+fn a_surface_with_no_area_or_ratio_draws_nothing() {
+    let cases = [
+        (0.0, 100.0, 1.0, "no width"),
+        (100.0, 0.0, 1.0, "no height"),
+        (100.0, 100.0, 0.0, "a ratio of 0"),
+        (100.0, 100.0, -1.0, "a negative ratio"),
+        (100.0, 100.0, f64::NAN, "a ratio that isn't a number"),
+        (100.0, 100.0, f64::INFINITY, "an infinite ratio"),
+        (f64::INFINITY, 100.0, 1.0, "an infinite width"),
+        (100.0, f64::INFINITY, 1.0, "an infinite height"),
+    ];
+    for (width, height, ratio, case) in cases {
+        let surface = Surface {
+            width,
+            height,
+            ratio,
+        };
+        let mut recorder = Recorder::default();
+        draw(&[text(12.0)], &Theme::default(), surface, &mut recorder);
+        assert_eq!(recorder.calls, [], "{case}");
+    }
+}
+
+#[test]
+fn rect_edges_land_on_device_pixels() {
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let command = Command::FillRects {
+        color: RED,
+        rects: vec![
+            rect(10.25, 5.0, 3.0, 0.125),
+            rect(20.0, 0.0, -4.0, 2.0),
+            rect(1.0, 1.0, 0.0, 2.0),
+            rect(1.0, 1.0, 2.0, 0.0),
+            rect(f32::NAN, 1.0, 2.0, 2.0),
+            rect(1.0, 1.0, 2.0, f32::INFINITY),
+        ],
+    };
+    // Device pixels divided by the ratio. The thin rectangle keeps one device pixel of height,
+    // the negative width spans to the left, and the rest have no area or aren't finite.
+    let cases = [
+        (1.0, [(10.0, 5.0, 3.0, 1.0), (16.0, 0.0, 4.0, 2.0)]),
+        (
+            1.5,
+            [
+                (15.0 / 1.5, 8.0 / 1.5, 5.0 / 1.5, 1.0 / 1.5),
+                (16.0, 0.0, 4.0, 2.0),
+            ],
+        ),
+        (2.0, [(10.5, 5.0, 3.0, 0.5), (16.0, 0.0, 4.0, 2.0)]),
+    ];
+    for (ratio, rects) in cases {
+        let mut expected = vec![fill_style("#ff0000ff"), BeginPath];
+        expected.extend(rects.map(|(x, y, w, h)| Call::Rect(x, y, w, h)));
+        expected.push(Fill);
+        assert_eq!(
+            shape_calls(slice::from_ref(&command), ratio),
+            expected,
+            "ratio {ratio}"
+        );
+    }
+}
+
+#[test]
+fn triangles_fill_as_one_path_where_they_are() {
+    let corners = |points: [(f32, f32); 3]| points.map(|(x, y)| Point::new(x, y));
+    let command = Command::FillTriangles {
+        color: RED,
+        triangles: vec![
+            corners([(0.25, 0.5), (10.0, 0.5), (5.0, 8.75)]),
+            corners([(0.0, 0.0), (1.0, f32::NAN), (2.0, 2.0)]),
+            corners([(10.0, 0.5), (5.0, 8.75), (15.0, 8.75)]),
+        ],
+    };
+    for ratio in [1.0, 1.5, 2.0] {
+        assert_eq!(
+            shape_calls(slice::from_ref(&command), ratio),
+            [
+                fill_style("#ff0000ff"),
+                BeginPath,
+                MoveTo(0.25, 0.5),
+                LineTo(10.0, 0.5),
+                LineTo(5.0, 8.75),
+                ClosePath,
+                MoveTo(10.0, 0.5),
+                LineTo(5.0, 8.75),
+                LineTo(15.0, 8.75),
+                ClosePath,
+                Fill,
+            ],
+            "ratio {ratio}: the triangle with a corner that isn't a number is left out"
+        );
+    }
+}
+
+#[test]
+fn horizontal_and_vertical_segments_cover_whole_device_pixels() {
+    let command = Command::Segments {
+        stroke: stroke(1.0),
+        segments: vec![
+            segment((0.25, 10.25), (50.0, 10.25)),
+            segment((7.0, 0.0), (7.0, 30.0)),
+            segment((1.25, 2.5), (3.0, 4.0)),
+            segment((f32::NAN, 1.0), (2.0, 2.0)),
+            segment((1.0, 1.0), (2.0, f32::INFINITY)),
+        ],
+    };
+    // (ratio, line width, y of the horizontal line, x of the vertical one). One CSS pixel is
+    // one device pixel at ratio 1, so the lines sit on pixel centres; at 1.5 and 2 it rounds
+    // to two, so they sit on pixel edges.
+    let cases = [
+        (1.0, 1.0, 10.5, 7.5),
+        (1.5, 2.0 / 1.5, 15.0 / 1.5, 11.0 / 1.5),
+        (2.0, 1.0, 21.0 / 2.0, 7.0),
+    ];
+    for (ratio, width, y, x) in cases {
+        assert_eq!(
+            shape_calls(slice::from_ref(&command), ratio),
+            [
+                SetStrokeStyle(String::from("#ff0000ff")),
+                SetLineWidth(width),
+                BeginPath,
+                MoveTo(0.25, y),
+                LineTo(50.0, y),
+                MoveTo(x, 0.0),
+                LineTo(x, 30.0),
+                MoveTo(1.25, 2.5),
+                LineTo(3.0, 4.0),
+                StrokePath,
+            ],
+            "ratio {ratio}: the diagonal keeps its ends, and segments with an end that isn't \
+             finite are left out"
+        );
+    }
+}
+
+#[test]
+fn line_widths_round_to_whole_device_pixels() {
+    // (width, ratio, the width drawn, y of a horizontal line at 10). An odd number of device
+    // pixels centres the line on a pixel, an even number on an edge.
+    let cases = [
+        (0.25, 1.0, 1.0, 10.5),
+        (0.25, 1.5, 1.0 / 1.5, 15.5 / 1.5),
+        (0.25, 2.0, 0.5, 20.5 / 2.0),
+        (1.5, 1.0, 2.0, 10.0),
+        (1.5, 1.5, 2.0 / 1.5, 15.0 / 1.5),
+        (1.5, 2.0, 1.5, 20.5 / 2.0),
+    ];
+    for (width, ratio, drawn, y) in cases {
+        let command = Command::Segments {
+            stroke: stroke(width),
+            segments: vec![segment((0.0, 10.0), (5.0, 10.0))],
+        };
+        assert_eq!(
+            shape_calls(&[command], ratio),
+            [
+                SetStrokeStyle(String::from("#ff0000ff")),
+                SetLineWidth(drawn),
+                BeginPath,
+                MoveTo(0.0, y),
+                LineTo(5.0, y),
+                StrokePath,
+            ],
+            "width {width} at ratio {ratio}"
+        );
+    }
+}
+
+#[test]
+fn a_line_with_no_width_draws_nothing() {
+    for width in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let segments = Command::Segments {
+            stroke: stroke(width),
+            segments: vec![segment((0.0, 10.0), (5.0, 10.0))],
+        };
+        let polyline = Command::Polyline {
+            stroke: stroke(width),
+            points: vec![Point::new(0.0, 10.0), Point::new(5.0, 10.0)],
+        };
+        for ratio in [1.0, 1.5, 2.0] {
+            assert_eq!(
+                shape_calls(&[segments.clone(), polyline.clone()], ratio),
+                [],
+                "width {width} at ratio {ratio}"
+            );
+        }
+    }
+}
+
+#[test]
+fn polylines_snap_their_axis_aligned_pieces() {
+    let command = Command::Polyline {
+        stroke: stroke(1.0),
+        points: vec![
+            Point::new(0.25, 10.25),
+            Point::new(20.0, 10.25),
+            Point::new(20.0, 30.5),
+            Point::new(40.125, 50.75),
+            Point::new(f32::NAN, 0.0),
+            Point::new(60.5, 1.5),
+            Point::new(61.5, 2.5),
+        ],
+    };
+    // (ratio, line width, y of the horizontal piece, x of the vertical one).
+    let cases = [
+        (1.0, 1.0, 10.5, 20.5),
+        (1.5, 2.0 / 1.5, 15.0 / 1.5, 30.0 / 1.5),
+        (2.0, 1.0, 21.0 / 2.0, 20.0),
+    ];
+    for (ratio, width, y, x) in cases {
+        assert_eq!(
+            shape_calls(slice::from_ref(&command), ratio),
+            [
+                SetStrokeStyle(String::from("#ff0000ff")),
+                SetLineWidth(width),
+                BeginPath,
+                MoveTo(0.25, y),
+                LineTo(x, y),
+                LineTo(x, 30.5),
+                LineTo(40.125, 50.75),
+                MoveTo(60.5, 1.5),
+                LineTo(61.5, 2.5),
+                StrokePath,
+            ],
+            "ratio {ratio}: the diagonal ends keep their positions, and the point that isn't \
+             a number breaks the line"
+        );
+    }
+}
+
+#[test]
+fn text_draws_at_its_baseline_in_the_ui_font() {
+    let cases = [
+        (12.0, FONT),
+        (12.5, "400 12.5px \"Inter\", system-ui, sans-serif"),
+    ];
+    for ratio in [1.0, 1.5, 2.0] {
+        for (size, font) in cases {
+            assert_eq!(
+                shape_calls(&[text(size)], ratio),
+                [
+                    fill_style("#ff0000ff"),
+                    SetFont(String::from(font)),
+                    FillText(String::from("1.25"), 3.5, 20.25),
+                ],
+                "size {size} at ratio {ratio}"
+            );
+        }
+    }
+}
+
+#[test]
+fn text_with_no_size_draws_nothing() {
+    for size in [0.0, -12.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(shape_calls(&[text(size)], 1.0), [], "size {size}");
+    }
+}
+
+#[test]
+fn text_at_an_origin_that_isnt_finite_draws_nothing() {
+    for origin in [Point::new(f32::NAN, 1.0), Point::new(1.0, f32::INFINITY)] {
+        let command = Command::Text {
+            origin,
+            content: String::from("1.25"),
+            size: Length::Pixels(12.0),
+            color: RED,
+        };
+        assert_eq!(shape_calls(&[command], 1.0), [], "origin {origin:?}");
+    }
+}
+
+#[test]
+fn tokens_resolve_against_the_theme() {
+    let mut layer = Layer::new("tokens");
+    layer.set(ColorToken::Up, Color::rgb(0x12, 0x34, 0x56));
+    layer.set(LengthToken::LineWidth, Value::try_from(2.0).unwrap());
+    let theme = Theme::default().with(layer);
+    let commands = [
+        Command::Segments {
+            stroke: Stroke {
+                color: Paint::Token(ColorToken::Up),
+                width: Length::Token(LengthToken::LineWidth),
+            },
+            segments: vec![segment((1.25, 2.5), (3.0, 4.0))],
+        },
+        Command::Text {
+            origin: Point::new(3.5, 20.25),
+            content: String::from("1.25"),
+            size: Length::Token(LengthToken::LineWidth),
+            color: Paint::Token(ColorToken::Up),
+        },
+    ];
+    let calls = calls_in(&theme, &commands, 1.0).split_off(3);
+    assert_eq!(
+        calls,
+        [
+            SetStrokeStyle(String::from("#123456ff")),
+            SetLineWidth(2.0),
+            BeginPath,
+            MoveTo(1.25, 2.5),
+            LineTo(3.0, 4.0),
+            StrokePath,
+            fill_style("#123456ff"),
+            SetFont(String::from("400 2px \"Inter\", system-ui, sans-serif")),
+            FillText(String::from("1.25"), 3.5, 20.25),
+        ],
+        "the stroke, width, text colour and size come from the layer"
+    );
+}
+
+#[test]
+fn a_style_already_set_is_not_set_again() {
+    let rects = |color| Command::FillRects {
+        color,
+        rects: Vec::new(),
+    };
+    let line = |width| Command::Segments {
+        stroke: stroke(width),
+        segments: Vec::new(),
+    };
+    let commands = [
+        rects(Paint::Token(ColorToken::Background)),
+        rects(RED),
+        rects(RED),
+        text(12.0),
+        text(12.0),
+        rects(BLUE),
+        text(14.0),
+        line(1.0),
+        Command::Polyline {
+            stroke: stroke(1.0),
+            points: Vec::new(),
+        },
+        line(2.0),
+    ];
+    let font_14 = "400 14px \"Inter\", system-ui, sans-serif";
+    let set_calls: Vec<Call> = shape_calls(&commands, 1.0)
+        .into_iter()
+        .filter(|call| {
+            matches!(
+                call,
+                SetFillStyle(_) | SetStrokeStyle(_) | SetLineWidth(_) | SetFont(_)
+            )
+        })
+        .collect();
+    assert_eq!(
+        set_calls,
+        [
+            fill_style("#ff0000ff"),
+            SetFont(String::from(FONT)),
+            SetFillStyle(String::from("#0000ffff")),
+            fill_style("#ff0000ff"),
+            SetFont(String::from(font_14)),
+            SetStrokeStyle(String::from("#ff0000ff")),
+            SetLineWidth(1.0),
+            SetLineWidth(2.0),
+        ],
+        "the background fill carries over from the frame's clear, and each repeat is skipped"
+    );
+}
+
+#[test]
+fn each_frame_sets_its_styles_again() {
+    let command = text(12.0);
+    let first = calls(slice::from_ref(&command), 1.0);
+    let mut recorder = Recorder::default();
+    let surface = Surface {
+        width: 100.0,
+        height: 100.0,
+        ratio: 1.0,
+    };
+    draw(
+        slice::from_ref(&command),
+        &Theme::default(),
+        surface,
+        &mut recorder,
+    );
+    draw(&[command], &Theme::default(), surface, &mut recorder);
+    let mut twice = first.clone();
+    twice.extend(first);
+    assert_eq!(
+        recorder.calls, twice,
+        "a frame doesn't trust the canvas to keep styles from the one before"
+    );
+}

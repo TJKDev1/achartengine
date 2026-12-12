@@ -10,6 +10,7 @@ allow-indexing-slicing-in-tests = true
 avoid-breaking-exported-api = false
 doc-valid-idents = [
   "AChartEngine",
+  "Canvas2D",
   "MessagePack",
   "OKLab",
   "WebAssembly",
