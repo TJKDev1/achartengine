@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use rmp::encode;
 
 use super::{
-    Choice, FieldKind, InvalidSetting, InvalidSettings, LineStyle, Problem, SettingsSchema,
-    StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, colour_rgba,
+    Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle, Problem,
+    SettingsSchema, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, colour_rgba,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -97,6 +97,42 @@ fn a_schema_decodes_to_what_the_plugin_declared() {
         .map(|group| group.label.as_str())
         .collect();
     assert_eq!(groups, ["Inputs", "Style"]);
+}
+
+#[test]
+fn abi_10s_layout_reads_with_adr_0062s_fields_at_their_defaults() {
+    const LEN: usize = EVERY_KIND.encoded_len();
+    const BYTES: [u8; LEN] = match EVERY_KIND.encode() {
+        Ok(bytes) => bytes,
+        Err(message) => panic!("{}", message),
+    };
+    let schema = SettingsSchema::decode(&BYTES).unwrap();
+    assert_eq!(
+        (schema.version, schema.presets.len(), schema.steps.len()),
+        (1, 0, 0)
+    );
+    for group in &schema.groups {
+        assert_eq!(group.role, GroupRole::Inputs, "{}", group.label);
+    }
+    for field in schema.fields() {
+        assert_eq!(field.importance, Importance::Secondary, "{}", field.name);
+        assert_eq!(
+            (field.help.as_str(), &field.when, field.local),
+            ("", &None, false),
+            "{}",
+            field.name
+        );
+    }
+    let Some(FieldKind::Int { slider, unit, .. }) = schema.field("period").map(|field| &field.kind)
+    else {
+        panic!("period is an integer");
+    };
+    assert_eq!((slider, unit.as_str()), (&None, ""));
+    let Some(FieldKind::F64 { slider, unit, .. }) = schema.field("offset").map(|field| &field.kind)
+    else {
+        panic!("offset is an f64");
+    };
+    assert_eq!((slider, unit.as_str()), (&None, ""));
 }
 
 #[test]
@@ -505,6 +541,8 @@ fn kinds_besides_strs() -> [KindCase; 3] {
                 min: -10,
                 max: -1,
                 step: 2,
+                slider: None,
+                unit: String::new(),
             },
             StaticField::int("f", "F", -3, -10..=-1, 2),
         ),
@@ -515,6 +553,8 @@ fn kinds_besides_strs() -> [KindCase; 3] {
                 min: 0.0,
                 max: f64::INFINITY,
                 step: 0.1,
+                slider: None,
+                unit: String::new(),
             },
             StaticField::f64("f", "F", 0.5, 0.0..=f64::INFINITY, 0.1),
         ),

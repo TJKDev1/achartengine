@@ -202,7 +202,7 @@ impl From<String> for Setting {
 }
 
 /// Reads a setting's value, whose type its marker gives.
-fn read_setting(reader: &mut Reader<'_>) -> Result<Setting, DecodeError> {
+pub(crate) fn read_setting(reader: &mut Reader<'_>) -> Result<Setting, DecodeError> {
     const EXPECTED: &str = "a setting's value: a bool, an integer, an f64 or a str";
     let Some(marker) = reader.peek() else {
         return Err(reader.malformed(EXPECTED));

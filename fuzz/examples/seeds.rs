@@ -22,11 +22,12 @@ type Seeds = Vec<(&'static str, Vec<u8>)>;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let manifests = manifests();
-    let targets: [(&str, Seeds); 7] = [
+    let targets: [(&str, Seeds); 8] = [
         ("request", requests()?),
         ("response", responses()?),
         ("settings", settings()?),
         ("catalog_answer", catalog_answers()?),
+        ("settings_schema", settings_schemas()),
         ("module_manifest", modules(&manifests)),
         ("manifest", manifests),
         ("plugin_memory", plugin_memory()),
@@ -298,6 +299,96 @@ fn catalog_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("last_page", last.encode()?),
         ("problem", problem.encode()?),
     ])
+}
+
+/// Settings schemas in ABI version 11's layout (ADR 0062), written by hand until the SDK's
+/// encoder for it (#323).
+fn settings_schemas() -> Seeds {
+    let mut average = Pack::default();
+    average.array(4).uint(2);
+    average.array(2);
+    // An input group: a period with a slider and a unit, a bool, and a width while it is on.
+    average.array(3).str("Inputs").uint(0).array(3);
+    average.array(7).str("period").str("Period");
+    average.array(7).uint(0).uint(14).uint(1).uint(100).uint(1);
+    average.array(2).uint(2).uint(50).str("bars");
+    average.uint(0).str("Bars in the average").nil().bool(false);
+    average.array(7).str("bands").str("Bands");
+    average.array(2).uint(2).bool(false);
+    average.uint(1).str("").nil().bool(false);
+    average.array(7).str("width").str("Width");
+    average.array(7).uint(1).f64(2.0).f64(0.0).f64(f64::INFINITY).f64(0.5);
+    average.array(2).f64(0.5).f64(5.0).str("%");
+    average.uint(2).str("").array(2).str("bands").array(1).bool(true);
+    average.bool(false);
+    // A style group with a colour and a local title.
+    average.array(3).str("Style").uint(1).array(2);
+    average.array(7).str("colour").str("Colour");
+    average.array(2).uint(5).str("#ff8800");
+    average.uint(1).str("").nil().bool(false);
+    average.array(7).str("title").str("Title");
+    average.array(2).uint(3).str("SMA");
+    average.uint(2).str("").nil().bool(true);
+    // A preset and a step with every kind of change.
+    average.array(1).array(3).str("fast").str("Fast");
+    average.map(2).str("period").uint(7).str("bands").bool(true);
+    average.array(1).array(4).uint(2);
+    average.array(1).array(2).str("length").str("period");
+    average.array(3);
+    average.array(3).uint(0).str("bands").array(1).array(2).str("on").bool(true);
+    average.array(5).uint(1).str("width").f64(100.0).f64(0.0).bool(true);
+    average.array(3).uint(2).str("slow").str("period");
+    average.array(1).str("title");
+    vec![("average", average.0), ("empty", vec![0x94, 0x01, 0x90, 0x90, 0x90])]
+}
+
+/// A MessagePack writer of the small values a seed needs: arrays and maps of up to 15 items,
+/// strs of up to 31 bytes and integers from 0 to 127, each in its one-byte form.
+#[derive(Default)]
+struct Pack(Vec<u8>);
+
+impl Pack {
+    fn array(&mut self, len: u8) -> &mut Self {
+        assert!(len < 16, "a fixarray");
+        self.0.push(0x90 | len);
+        self
+    }
+
+    fn map(&mut self, len: u8) -> &mut Self {
+        assert!(len < 16, "a fixmap");
+        self.0.push(0x80 | len);
+        self
+    }
+
+    fn str(&mut self, value: &str) -> &mut Self {
+        let len = u8::try_from(value.len()).expect("a short str");
+        assert!(len < 32, "a fixstr");
+        self.0.push(0xa0 | len);
+        self.0.extend(value.as_bytes());
+        self
+    }
+
+    fn uint(&mut self, value: u8) -> &mut Self {
+        assert!(value < 128, "a positive fixint");
+        self.0.push(value);
+        self
+    }
+
+    fn f64(&mut self, value: f64) -> &mut Self {
+        self.0.push(0xcb);
+        self.0.extend(value.to_be_bytes());
+        self
+    }
+
+    fn bool(&mut self, value: bool) -> &mut Self {
+        self.0.push(if value { 0xc3 } else { 0xc2 });
+        self
+    }
+
+    fn nil(&mut self) -> &mut Self {
+        self.0.push(0xc0);
+        self
+    }
 }
 
 fn manifests() -> Seeds {
