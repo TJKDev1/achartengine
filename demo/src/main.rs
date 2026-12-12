@@ -32,10 +32,10 @@ use achart_desktop::{
     APPEARANCE, Beside, ChartView, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
     MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, Plot, PluginFile,
     PluginFolder, Preferences, SavedWindow, THEME_SETTING, WORKSPACE_FILE, WindowKey,
-    WindowOptions, Windows, chord_from_text, palette, run_windows,
+    WindowOptions, Windows, chord_from_text, chosen_theme, run_windows,
 };
 use achart_draw::input::Input;
-use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
+use achart_draw::theme::{BuiltIn, ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
@@ -97,8 +97,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|path| Install::start(&installs, &path))
         .transpose()?;
     let settings = SETTINGS.to_schema();
-    let palette = palette(&preferences.app(&settings));
-    let theme = Theme::new(palette);
+    let built_in = chosen_theme(&preferences.app(&settings));
+    let theme = built_in.theme(Mode::Dark);
     let commands = app_commands()?;
     let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
     let options = WindowOptions {
@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         keymap,
         preferences,
         settings,
-        palette,
+        built_in,
         theme,
         installs,
         install,
@@ -289,8 +289,8 @@ struct Demo {
     preferences: Preferences,
     /// The demo's settings schema.
     settings: SettingsSchema,
-    /// The palette the user picked, which `theme` draws with.
-    palette: Palette,
+    /// The built-in theme the user picked, which `theme` is.
+    built_in: BuiltIn,
     /// The windows' theme, which the prompt lays out with too.
     theme: Theme,
     installs: PluginFolder,
@@ -322,15 +322,15 @@ impl Demo {
     /// Switches between the light and dark themes, and saves the choice. A save that fails
     /// still switches the theme for this run.
     fn toggle_theme(&mut self) {
-        self.palette = match self.palette {
-            Palette::Light => Palette::Dark,
-            Palette::Dark | Palette::ColorBlind => Palette::Light,
+        self.built_in = match self.built_in {
+            BuiltIn::Light => BuiltIn::Dark,
+            BuiltIn::Default | BuiltIn::Dark | BuiltIn::ColorBlind => BuiltIn::Light,
         };
-        self.theme = Theme::new(self.palette);
+        self.theme = self.built_in.theme(Mode::Dark);
         let settings = self
             .preferences
             .app(&self.settings)
-            .with(THEME_SETTING, self.palette.name());
+            .with(THEME_SETTING, self.built_in.name());
         if let Err(error) = self.preferences.set_app(&self.settings, settings) {
             report(&format!("couldn't save the theme: {error}"));
         }

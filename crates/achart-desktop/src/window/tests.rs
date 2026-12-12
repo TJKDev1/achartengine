@@ -7,7 +7,7 @@ use achart_core::{
 };
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
+use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Length, Paint, Point};
 use winit::dpi::PhysicalSize;
 
@@ -126,7 +126,7 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     assert_eq!(one.app.failed, 1, "the app decides about a failed step");
     one.focused(ONLY, true);
     assert_eq!(one.theme(), None, "the window's theme");
-    let light = Theme::new(Palette::Light);
+    let light = Theme::new(Mode::Light);
     one.app.theme = Some(light.clone());
     assert_eq!(one.theme(), Some(&light), "the app's theme");
 
@@ -338,7 +338,7 @@ fn every_window_gets_the_title_and_the_icon() {
     let mut options = WindowOptions {
         title: String::new(),
         step_every: Duration::from_millis(250),
-        theme: Theme::new(Palette::Dark),
+        theme: Theme::new(Mode::Dark),
         icon: None,
     };
     let plain = attributes("chart".into(), &options);

@@ -1175,9 +1175,9 @@ pub fn achart_desktop::MultiWindowApp::theme(&self) -> core::option::Option<&ach
 pub fn achart_desktop::MultiWindowApp::windows(&self) -> alloc::vec::Vec<(achart_desktop::WindowKey, alloc::string::String)>
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
+pub fn achart_desktop::chosen_theme(&achart_abi::settings::Settings) -> achart_draw::theme::BuiltIn
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
-pub fn achart_desktop::palette(&achart_abi::settings::Settings) -> achart_draw::theme::Palette
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::step_time(i64, core::option::Option<achart_core::column::Timestamp>) -> achart_core::column::Timestamp

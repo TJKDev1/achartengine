@@ -1,35 +1,44 @@
 #![expect(clippy::float_cmp, reason = "the lengths compared are exact in f32")]
 
-use super::{ColorToken, FileError, LengthToken, MotionToken, Overrides, Palette, Problem, Theme};
+use super::contrast::{below_minimum, contrast, pairs};
+use super::{
+    BuiltIn, ColorToken, Kind, Knob, Layer, LengthToken, Mode, MotionToken, Origin, Reason,
+    Resolved, Source, Theme, Token, Value, Warning, base,
+};
 use crate::{Color, Length, Paint};
 use alloc::borrow::ToOwned;
 use alloc::string::ToString;
+use alloc::vec;
 use alloc::vec::Vec;
 
-extern crate std;
-
-/// WCAG 2's contrast ratio between two opaque colours, from 1 (the same) to 21 (black on
-/// white).
-fn contrast(a: Color, b: Color) -> f64 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+/// A layer called `name` with each token set to its value in both modes.
+fn layer(name: &str, values: &[(Token, &str)]) -> Layer {
+    let mut layer = Layer::new(name);
+    for (token, text) in values {
+        layer.set(*token, Value::parse(text).unwrap());
+    }
+    layer
 }
 
-/// WCAG 2's relative luminance of an sRGB colour, from 0 (black) to 1 (white).
-fn luminance(color: Color) -> f64 {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test of thresholds with margins, where the last bits of powf don't matter"
-    )]
-    let linear = |channel: u8| {
-        let c = f64::from(channel) / 255.0;
-        if c <= 0.040_45 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+/// The base in `mode` with `layers` on it.
+fn theme(mode: Mode, layers: Vec<Layer>) -> Theme {
+    Theme::from_layers(mode, layers)
+}
+
+const UP: Token = Token::Color(ColorToken::Up);
+const DOWN: Token = Token::Color(ColorToken::Down);
+const LINE_WIDTH: Token = Token::Length(LengthToken::LineWidth);
+
+fn hex(rgb: u32) -> Color {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Color::rgb(r, g, b)
+}
+
+#[test]
+fn a_ratio_of_exactly_the_minimum_meets_it() {
+    assert!(!below_minimum(4.5, 4.5), "equal");
+    assert!(below_minimum(4.499, 4.5), "just under");
+    assert!(!below_minimum(4.501, 4.5), "just over");
 }
 
 #[test]
@@ -39,19 +48,15 @@ fn contrast_matches_wcag_examples() {
     let cases = [
         (black, white, 21.0, "black on white"),
         (white, white, 1.0, "a colour on itself"),
+        (hex(0x76_76_76), white, 4.54, "the lightest grey AA allows"),
+        (hex(0x77_77_77), white, 4.48, "one step lighter fails"),
+        (hex(0x00_00_ff), white, 8.59, "blue"),
         (
-            Color::rgb(0x76, 0x76, 0x76),
-            white,
-            4.54,
-            "the lightest grey AA allows",
+            hex(0x04_04_04),
+            black,
+            1.02,
+            "the dark end of the sRGB curve",
         ),
-        (
-            Color::rgb(0x77, 0x77, 0x77),
-            white,
-            4.48,
-            "one step lighter fails",
-        ),
-        (Color::rgb(0x00, 0x00, 0xff), white, 8.59, "blue"),
     ];
     for (a, b, ratio, case) in cases {
         let measured = contrast(a, b);
@@ -63,67 +68,234 @@ fn contrast_matches_wcag_examples() {
     }
 }
 
-/// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data,
-/// drawings and controls need 3 to 1 (WCAG 1.4.11). A handle's outline marks it against the
-/// chart, so its fill needs 3 to 1 against the outline.
-#[test]
-fn every_palette_meets_wcag_aa() {
-    let text = [ColorToken::Text, ColorToken::TextMuted];
-    let marks = [
-        ColorToken::Border,
-        ColorToken::Crosshair,
-        ColorToken::Accent,
-        ColorToken::Up,
-        ColorToken::Down,
-        ColorToken::Line,
-        ColorToken::Neutral,
-        ColorToken::Drawing,
-        ColorToken::DrawingSelected,
-        ColorToken::HandleOutline,
-    ];
-    let mut pairs: Vec<(ColorToken, ColorToken, f64)> = alloc::vec![
-        (ColorToken::OnAccent, ColorToken::Accent, 4.5),
-        (ColorToken::HandleFill, ColorToken::HandleOutline, 3.0),
-    ];
-    for back in [ColorToken::Background, ColorToken::Surface] {
-        pairs.extend(text.map(|front| (front, back, 4.5)));
-        pairs.extend(marks.map(|front| (front, back, 3.0)));
+/// Each built-in theme in each mode it has, with the color-blind layer in both modes, which the
+/// `color-blind` built-in only shows in light mode.
+fn every_built_in() -> Vec<(&'static str, Theme)> {
+    let mut themes = Vec::new();
+    for mode in Mode::ALL {
+        themes.push(("the base", Theme::new(mode)));
+        themes.push(("color-blind", theme(mode, vec![Layer::color_blind()])));
     }
-    for palette in Palette::ALL {
-        for &(front, back, minimum) in &pairs {
-            let (front_color, back_color) = (palette.color(front), palette.color(back));
-            assert_eq!(front_color.a, 255, "{palette}: {front:?} is opaque");
-            assert_eq!(back_color.a, 255, "{palette}: {back:?} is opaque");
+    themes
+}
+
+/// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data,
+/// drawings and controls need 3 to 1 (WCAG 1.4.11).
+#[test]
+fn every_built_in_theme_meets_wcag_aa() {
+    for (name, theme) in every_built_in() {
+        let mode = theme.mode();
+        assert_eq!(theme.warnings(), [], "{name} in {mode}");
+        for (front, back, minimum) in pairs() {
+            let (front_color, back_color) = (theme.color(front), theme.color(back));
+            assert_eq!(front_color.a, 255, "{name} in {mode}: {front:?} is opaque");
+            assert_eq!(back_color.a, 255, "{name} in {mode}: {back:?} is opaque");
             let ratio = contrast(front_color, back_color);
             assert!(
                 ratio >= minimum,
-                "{palette}: {front:?} on {back:?} has contrast {ratio:.2}, below {minimum}"
+                "{name} in {mode}: {front:?} on {back:?} has contrast {ratio:.2}"
             );
         }
     }
+    assert_eq!(
+        pairs().len(),
+        26,
+        "every text and mark on two backs, and two more"
+    );
+}
+
+#[test]
+fn low_contrast_is_a_warning() {
+    let grey = layer("grey", &[(Token::Color(ColorToken::Text), "#ababab")]);
+    let theme = theme(Mode::Light, vec![grey]);
+    let warnings: Vec<_> = theme
+        .warnings()
+        .iter()
+        .map(|warning| {
+            let Warning::LowContrast {
+                front,
+                back,
+                ratio,
+                minimum,
+            } = warning
+            else {
+                panic!("{warning:?}");
+            };
+            (*front, *back, (ratio * 100.0).round() / 100.0, *minimum)
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            (ColorToken::Text, ColorToken::Background, 2.3, 4.5),
+            (ColorToken::Text, ColorToken::Surface, 2.09, 4.5),
+        ],
+        "grey text on white"
+    );
+}
+
+#[test]
+fn see_through_colours_are_laid_over_what_is_behind_them() {
+    // Half-transparent black text over white reads as a mid grey.
+    let faint = layer("faint", &[(Token::Color(ColorToken::Text), "#00000080")]);
+    let theme = theme(Mode::Light, vec![faint]);
+    let ratio = theme
+        .warnings()
+        .iter()
+        .find_map(|warning| {
+            let Warning::LowContrast {
+                front: ColorToken::Text,
+                back: ColorToken::Background,
+                ratio,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            Some(*ratio)
+        })
+        .unwrap();
+    let grey = Color::rgb(127, 127, 127);
+    assert!(
+        (ratio - contrast(grey, Color::rgb(255, 255, 255))).abs() < 1e-9,
+        "{ratio}"
+    );
+    // A see-through surface is laid over the background.
+    let glass = layer("glass", &[(Token::Color(ColorToken::Surface), "#00000000")]);
+    assert_eq!(
+        Theme::from_layers(Mode::Light, vec![glass]).warnings(),
+        [],
+        "a clear surface shows the background"
+    );
+}
+
+#[test]
+fn the_base_parses_and_resolves_alone() {
+    for mode in Mode::ALL {
+        for token in Token::all() {
+            let text = base::text(token, mode);
+            assert!(Value::parse(text).is_ok(), "{mode} {token:?}: {text}");
+            assert!(!text.contains("below("), "{mode} {token:?}: {text}");
+        }
+        let base = Theme::new(mode);
+        assert_eq!(base.warnings(), [], "{mode}");
+        for token in Token::all() {
+            assert_eq!(base.source(token).origin, Origin::Base, "{mode} {token:?}");
+        }
+    }
+}
+
+#[test]
+fn the_greys_land_near_the_old_palettes() {
+    // ADR 0039's greys: surface, grid, border, muted text.
+    let old = [
+        (
+            Mode::Light,
+            [0xf3_f4_f6, 0xee_f0_f3, 0x80_84_8f, 0x5b_5f_6b],
+        ),
+        (Mode::Dark, [0x1e_22_2d, 0x2a_2e_39, 0x78_7b_86, 0x95_98_a1]),
+    ];
+    let greys = [
+        ColorToken::Surface,
+        ColorToken::Grid,
+        ColorToken::Border,
+        ColorToken::TextMuted,
+    ];
+    for (mode, colors) in old {
+        let theme = Theme::new(mode);
+        for (token, old) in greys.into_iter().zip(colors) {
+            let now = theme.color(token).to_oklab();
+            let old = hex(old).to_oklab();
+            let distance = libm::hypot(
+                libm::hypot(now.lightness - old.lightness, now.a - old.a),
+                now.b - old.b,
+            );
+            assert!(distance < 0.01, "{mode} {token:?}: {distance}");
+        }
+        assert_eq!(
+            theme.color(ColorToken::Crosshair),
+            theme.color(ColorToken::TextMuted),
+            "{mode}: the crosshair is muted text"
+        );
+    }
+}
+
+#[test]
+fn the_base_keeps_the_old_colours() {
+    let light = Theme::new(Mode::Light);
+    let dark = Theme::new(Mode::Dark);
+    let cases = [
+        (ColorToken::Background, 0xff_ff_ff, 0x13_17_22),
+        (ColorToken::Text, 0x13_17_22, 0xd1_d4_dc),
+        (ColorToken::Accent, 0x29_62_ff, 0x5b_8c_ff),
+        (ColorToken::OnAccent, 0xff_ff_ff, 0x13_17_22),
+        (ColorToken::Up, 0x08_80_6f, 0x26_a6_9a),
+        (ColorToken::Down, 0xd3_2f_2f, 0xef_53_50),
+        (ColorToken::Line, 0x29_62_ff, 0x5b_8c_ff),
+        (ColorToken::Neutral, 0x66_77_80, 0x8a_9b_a5),
+        (ColorToken::Drawing, 0xb2_6a_00, 0xff_98_00),
+        (ColorToken::DrawingSelected, 0x29_62_ff, 0x5b_8c_ff),
+        (ColorToken::HandleFill, 0xff_ff_ff, 0x13_17_22),
+        (ColorToken::HandleOutline, 0x29_62_ff, 0x5b_8c_ff),
+    ];
+    for (token, in_light, in_dark) in cases {
+        assert_eq!(light.color(token), hex(in_light), "light {token:?}");
+        assert_eq!(dark.color(token), hex(in_dark), "dark {token:?}");
+    }
+    let fill = Color {
+        a: 64,
+        ..hex(0x26_a6_9a)
+    };
+    assert_eq!(dark.color(ColorToken::UpFill), fill, "a quarter opacity");
+    let neutral = Color {
+        a: 128,
+        ..hex(0x8a_9b_a5)
+    };
+    assert_eq!(dark.color(ColorToken::NeutralFill), neutral, "half");
+}
+
+#[test]
+fn the_color_blind_layer_avoids_red_and_green_for_up_and_down() {
+    let light = theme(Mode::Light, vec![Layer::color_blind()]);
+    let cases = [
+        (ColorToken::Up, 0x00_72_b2, "blue"),
+        (ColorToken::Accent, 0x00_72_b2, "the accent is the blue"),
+        (ColorToken::Down, 0xd5_5e_00, "vermilion"),
+        (ColorToken::Line, 0x00_00_00, "black"),
+        (ColorToken::Neutral, 0x6f_6f_6f, "grey"),
+        (ColorToken::Drawing, 0x00_9e_73, "bluish green"),
+        (
+            ColorToken::HandleOutline,
+            0x00_72_b2,
+            "handles follow the accent",
+        ),
+        (ColorToken::Background, 0xff_ff_ff, "the base's background"),
+    ];
+    for (token, rgb, case) in cases {
+        assert_eq!(light.color(token), hex(rgb), "{case}");
+    }
+    let dark = theme(Mode::Dark, vec![Layer::color_blind()]);
+    let up = dark.color(ColorToken::Up).to_oklch();
+    let blue = hex(0x00_72_b2).to_oklch();
+    assert!((up.hue - blue.hue).abs() < 1.0, "the same hue: {}", up.hue);
+    assert!(up.lightness > blue.lightness, "lighter: {}", up.lightness);
+    assert_eq!(dark.color(ColorToken::Line), hex(0xd1_d4_dc), "the ink");
+    assert_eq!(dark.color(ColorToken::Down), hex(0xd5_5e_00), "vermilion");
+    assert_eq!(Layer::color_blind().name, "color-blind", "the layer's name");
 }
 
 #[test]
 fn drawings_differ_from_the_data() {
-    for palette in Palette::ALL {
-        let drawing = palette.color(ColorToken::Drawing);
+    for (name, theme) in every_built_in() {
+        let mode = theme.mode();
+        let drawing = theme.color(ColorToken::Drawing);
         for token in [ColorToken::Up, ColorToken::Down, ColorToken::Line] {
-            assert_ne!(
-                drawing,
-                palette.color(token),
-                "{palette}: drawings and {token:?}"
-            );
+            assert_ne!(drawing, theme.color(token), "{name} in {mode}: {token:?}");
         }
-    }
-}
-
-#[test]
-fn a_selected_drawing_changes_colour() {
-    for palette in Palette::ALL {
         assert_ne!(
-            palette.color(ColorToken::Drawing),
-            palette.color(ColorToken::DrawingSelected),
-            "{palette}"
+            drawing,
+            theme.color(ColorToken::DrawingSelected),
+            "{name} in {mode}: a selected drawing changes colour"
         );
     }
 }
@@ -136,157 +308,765 @@ fn fills_are_see_through_versions_of_their_colours() {
         (ColorToken::AreaFill, ColorToken::Line),
         (ColorToken::NeutralFill, ColorToken::Neutral),
     ];
-    for palette in Palette::ALL {
+    for (name, theme) in every_built_in() {
         for (fill, of) in fills {
-            let (fill_color, color) = (palette.color(fill), palette.color(of));
+            let (fill_color, color) = (theme.color(fill), theme.color(of));
             assert_eq!(
                 Color {
                     a: 255,
                     ..fill_color
                 },
                 color,
-                "{palette}: {fill:?} has the colour of {of:?}"
+                "{name}: {fill:?} has the colour of {of:?}"
             );
-            assert!(fill_color.a < 255, "{palette}: {fill:?} is see-through");
+            assert!(fill_color.a < 255, "{name}: {fill:?} is see-through");
         }
     }
 }
 
 #[test]
-fn the_color_blind_palette_avoids_red_and_green_for_up_and_down() {
-    let palette = Palette::ColorBlind;
-    assert_eq!(
-        palette.color(ColorToken::Up),
-        Color::rgb(0x00, 0x72, 0xb2),
-        "blue"
-    );
-    assert_eq!(
-        palette.color(ColorToken::Down),
-        Color::rgb(0xd5, 0x5e, 0x00),
-        "vermilion"
-    );
-    assert_eq!(
-        palette.color(ColorToken::Background),
-        Palette::Light.color(ColorToken::Background),
-        "it is a light palette"
-    );
-}
-
-#[test]
-fn palettes_differ() {
-    let backgrounds = Palette::ALL.map(|palette| palette.color(ColorToken::Background));
-    assert_ne!(backgrounds[0], backgrounds[1], "light and dark backgrounds");
-    assert_eq!(Palette::default(), Palette::Dark, "dark is the default");
-    assert_eq!(
-        Palette::Dark.color(ColorToken::Background),
-        Color::rgb(0x13, 0x17, 0x22),
-        "dark background"
-    );
-}
-
-#[test]
 fn names_find_their_tokens() {
     let mut names = Vec::new();
-    for token in ColorToken::ALL {
-        assert_eq!(
-            ColorToken::from_name(token.name()),
-            Some(token),
-            "{token:?}"
-        );
-        assert!(token.name().starts_with("color."), "{token:?}");
+    for token in Token::all() {
+        assert_eq!(Token::from_name(token.name()), Some(token), "{token:?}");
         names.push(token.name());
     }
-    for token in LengthToken::ALL {
-        assert_eq!(
-            LengthToken::from_name(token.name()),
-            Some(token),
-            "{token:?}"
-        );
-        names.push(token.name());
-    }
-    for token in MotionToken::ALL {
-        assert_eq!(
-            MotionToken::from_name(token.name()),
-            Some(token),
-            "{token:?}"
-        );
-        assert!(token.name().starts_with("motion."), "{token:?}");
-        names.push(token.name());
-    }
-    for palette in Palette::ALL {
-        assert_eq!(
-            Palette::from_name(palette.name()),
-            Some(palette),
-            "{palette:?}"
-        );
+    for token in Token::all() {
+        let (kind, prefix) = match token {
+            Token::Knob(knob) => {
+                assert_eq!(Knob::from_name(knob.name()), Some(knob), "{knob:?}");
+                (knob.kind(), "knob.")
+            }
+            Token::Color(color) => {
+                assert_eq!(ColorToken::from_name(color.name()), Some(color));
+                (Kind::Color, "color.")
+            }
+            Token::Length(length) => {
+                assert_eq!(LengthToken::from_name(length.name()), Some(length));
+                (Kind::Length, "")
+            }
+            Token::Motion(motion) => {
+                assert_eq!(MotionToken::from_name(motion.name()), Some(motion));
+                (Kind::Duration, "motion.")
+            }
+        };
+        assert_eq!(token.kind(), kind, "{token:?}");
+        assert!(token.name().starts_with(prefix), "{token:?}");
     }
     let count = names.len();
+    assert_eq!(count, 45, "21 colours, 12 lengths, 3 durations and 9 knobs");
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), count, "names are unique");
-    assert_eq!(ColorToken::from_name("color.nope"), None, "unknown colour");
+    assert_eq!(Token::from_name("color.nope"), None, "unknown token");
+    assert_eq!(Knob::from_name("color.up"), None, "a colour isn't a knob");
     assert_eq!(
-        LengthToken::from_name("color.up"),
-        None,
-        "a colour isn't a length"
+        [Knob::Canvas, Knob::Ink, Knob::Contrast].map(Knob::kind),
+        [Kind::Color, Kind::Color, Kind::Number],
+        "knob kinds"
     );
-    assert_eq!(
-        MotionToken::from_name("width.line"),
-        None,
-        "a length isn't a motion"
-    );
-    assert_eq!(Palette::from_name("sepia"), None, "unknown palette");
+    for built_in in BuiltIn::ALL {
+        assert_eq!(BuiltIn::from_name(built_in.name()), Some(built_in));
+        assert_eq!(built_in.to_string(), built_in.name());
+    }
+    assert_eq!(BuiltIn::from_name("sepia"), None, "unknown theme");
+    assert_eq!(Mode::Light.to_string(), "light", "mode name");
+    assert_eq!(Mode::default(), Mode::Dark, "dark is the default");
 }
 
 #[test]
-fn defaults_fill_in_what_overrides_leave_out() {
-    let theme = Theme::new(Palette::Light);
-    assert_eq!(theme.length(LengthToken::LineWidth), 2.0_f32, "line width");
+fn lengths_and_durations_follow_their_knobs() {
+    let theme = Theme::new(Mode::Light);
+    let lengths = [
+        (LengthToken::LineWidth, 2.0),
+        (LengthToken::ThinLineWidth, 1.0),
+        (LengthToken::FocusWidth, 2.0),
+        (LengthToken::DrawingWidth, 2.0),
+        (LengthToken::TextSize, 12.0),
+        (LengthToken::SmallTextSize, 10.0),
+        (LengthToken::LargeTextSize, 16.0),
+        (LengthToken::SmallSpace, 4.0),
+        (LengthToken::MediumSpace, 8.0),
+        (LengthToken::LargeSpace, 16.0),
+        (LengthToken::SmallRadius, 2.0),
+        (LengthToken::MediumRadius, 4.0),
+    ];
+    let knobs = layer(
+        "knobs",
+        &[
+            (Token::Knob(Knob::Weight), "0.5"),
+            (Token::Knob(Knob::TextScale), "1.5"),
+            (Token::Knob(Knob::Density), "0.75"),
+            (Token::Knob(Knob::Roundness), "3"),
+            (Token::Knob(Knob::Motion), "0.5"),
+        ],
+    );
+    let turned = theme.with(knobs);
+    let scale = |token: LengthToken| match token {
+        LengthToken::LineWidth | LengthToken::ThinLineWidth | LengthToken::DrawingWidth => 0.5,
+        LengthToken::FocusWidth => 1.0,
+        LengthToken::TextSize | LengthToken::SmallTextSize | LengthToken::LargeTextSize => 1.5,
+        LengthToken::SmallSpace | LengthToken::MediumSpace | LengthToken::LargeSpace => 0.75,
+        LengthToken::SmallRadius | LengthToken::MediumRadius => 3.0,
+    };
+    for (token, pixels) in lengths {
+        assert_eq!(theme.length(token), pixels, "{token:?}");
+        assert_eq!(
+            turned.length(token),
+            pixels * scale(token),
+            "{token:?} turned"
+        );
+    }
+    let motions = [
+        (MotionToken::Fast, 100),
+        (MotionToken::Normal, 200),
+        (MotionToken::Slow, 300),
+    ];
+    for (token, millis) in motions {
+        assert_eq!(theme.motion(token), millis, "{token:?}");
+        assert_eq!(turned.motion(token), millis / 2, "{token:?} turned");
+    }
+    assert_eq!(
+        turned.resolved(Token::Knob(Knob::Roundness)),
+        Resolved::Number(3.0),
+        "a knob reads as a number"
+    );
+}
+
+#[test]
+fn colours_follow_their_knobs() {
+    let warm = layer(
+        "warm",
+        &[
+            (Token::Knob(Knob::Canvas), "#f5f2ec"),
+            (Token::Knob(Knob::Ink), "#2a2620"),
+            (Token::Knob(Knob::FillOpacity), "0.5"),
+        ],
+    );
+    let theme = theme(Mode::Light, vec![warm]);
+    assert_eq!(
+        theme.color(ColorToken::Background),
+        hex(0xf5_f2_ec),
+        "canvas"
+    );
+    assert_eq!(theme.color(ColorToken::Text), hex(0x2a_26_20), "ink");
+    assert_eq!(
+        theme.color(ColorToken::HandleFill),
+        hex(0xf5_f2_ec),
+        "handle"
+    );
+    let surface = theme.color(ColorToken::Surface).to_oklch();
+    assert!(
+        surface.hue > 60.0 && surface.hue < 90.0 && surface.chroma > 0.005,
+        "a warm canvas gives warm greys: {surface:?}"
+    );
+    assert_eq!(theme.color(ColorToken::UpFill).a, 128, "fill opacity");
+    assert_eq!(theme.color(ColorToken::NeutralFill).a, 255, "twice that");
+
+    let flat = layer("flat", &[(Token::Knob(Knob::Contrast), "0")]);
+    let flat = Theme::new(Mode::Dark).with(flat);
+    for token in [ColorToken::Surface, ColorToken::Border, ColorToken::Grid] {
+        assert_eq!(
+            flat.color(token),
+            flat.color(ColorToken::Background),
+            "no contrast: {token:?}"
+        );
+    }
+    let strong =
+        Theme::new(Mode::Dark).with(layer("strong", &[(Token::Knob(Knob::Contrast), "9")]));
+    assert_eq!(
+        strong.color(ColorToken::TextMuted),
+        strong.color(ColorToken::Text),
+        "a step past the ink stops at the ink"
+    );
+}
+
+#[test]
+fn the_topmost_layer_wins_and_a_mode_beats_both() {
+    let mut lower = layer("lower", &[(UP, "#000001"), (DOWN, "#000002")]);
+    lower.set_for(Mode::Dark, DOWN, Value::parse("#000003").unwrap());
+    let mut upper = layer("upper", &[(UP, "#000004")]);
+    upper.set_for(Mode::Light, UP, Value::parse("#000005").unwrap());
+    let dark = theme(Mode::Dark, vec![lower.clone(), upper.clone()]);
+    assert_eq!(dark.color(ColorToken::Up), hex(4), "the upper layer");
+    assert_eq!(
+        dark.color(ColorToken::Down),
+        hex(3),
+        "the lower's dark value"
+    );
+    let mut light = dark.clone();
+    light.set_mode(Mode::Light);
+    assert_eq!(light.mode(), Mode::Light, "mode");
+    assert_eq!(
+        light.color(ColorToken::Up),
+        hex(5),
+        "the upper's light value"
+    );
+    assert_eq!(
+        light.color(ColorToken::Down),
+        hex(2),
+        "the lower's value for both"
+    );
+    assert_eq!(
+        light.source(UP),
+        Source {
+            origin: Origin::Layer {
+                index: 1,
+                mode: Some(Mode::Light)
+            },
+            value: Value::parse("#000005").unwrap(),
+        },
+        "the source of the light up"
+    );
+    assert_eq!(
+        light.source(DOWN).origin,
+        Origin::Layer {
+            index: 0,
+            mode: None
+        },
+        "the source of the light down"
+    );
+    assert_eq!(light.layers(), [lower, upper], "the layers");
+}
+
+#[test]
+fn the_source_of_a_base_value_is_as_written() {
+    let theme = Theme::default();
+    assert_eq!(theme.mode(), Mode::Dark, "the default is dark");
+    let source = theme.source(Token::Color(ColorToken::Grid));
+    assert_eq!(source.origin, Origin::Base, "origin");
+    assert_eq!(
+        source.value.to_string(),
+        "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
+        "value"
+    );
+    let source = Theme::new(Mode::Light).source(Token::Knob(Knob::Canvas));
+    assert_eq!(source.value.to_string(), "#ffffff", "the light canvas");
+}
+
+#[test]
+fn references_follow_the_whole_stack() {
+    let user = layer("user", &[(UP, "#0000ff")]);
+    let theme = Theme::new(Mode::Dark).with(user);
+    assert_eq!(
+        theme.color(ColorToken::UpFill),
+        Color { a: 64, ..hex(0xff) },
+        "the base's fill follows the user's colour"
+    );
+}
+
+#[test]
+fn below_swaps_what_lies_underneath() {
+    let theme_layer = layer("theme", &[(UP, "#00ff00"), (DOWN, "#ff0000")]);
+    let red_up = layer(
+        "red up",
+        &[(UP, "below({color.down})"), (DOWN, "below({color.up})")],
+    );
+    let theme = theme(Mode::Dark, vec![theme_layer, red_up.clone()]);
+    assert_eq!(theme.color(ColorToken::Up), hex(0xff_00_00), "up");
+    assert_eq!(theme.color(ColorToken::Down), hex(0x00_ff_00), "down");
+    assert_eq!(
+        theme.color(ColorToken::UpFill),
+        Color {
+            a: 64,
+            ..hex(0xff_00_00)
+        },
+        "the fill follows the swapped colour"
+    );
+    assert_eq!(theme.warnings(), [], "no cycle");
+    let alone = Theme::new(Mode::Light).with(red_up);
+    assert_eq!(alone.color(ColorToken::Up), hex(0xd3_2f_2f), "on the base");
+}
+
+#[test]
+fn below_resolves_references_on_the_shorter_stack() {
+    let lower = layer("lower", &[(UP, "#0000ff")]);
+    let upper = layer(
+        "upper",
+        &[(DOWN, "below({color.up-fill})"), (UP, "#00ff00")],
+    );
+    let theme = theme(Mode::Dark, vec![lower, upper]);
+    assert_eq!(
+        theme.color(ColorToken::Down),
+        Color { a: 64, ..hex(0xff) },
+        "the fill as the lower layer made it"
+    );
+}
+
+/// The warnings that dropped values give, without the contrast ones.
+fn dropped(theme: &Theme) -> Vec<Warning> {
+    theme
+        .warnings()
+        .iter()
+        .filter(|warning| matches!(warning, Warning::Dropped { .. }))
+        .cloned()
+        .collect()
+}
+
+fn dropped_warning(layer: usize, mode: Option<Mode>, token: Token, reason: Reason) -> Warning {
+    Warning::Dropped {
+        layer,
+        mode,
+        token,
+        reason,
+    }
+}
+
+#[test]
+fn a_value_that_does_not_resolve_gives_way_to_the_next_one_down() {
+    let cases = [
+        (
+            "{color.nope}",
+            Reason::UnknownToken("color.nope".to_owned()),
+        ),
+        ("{width.line}", Reason::WrongKind),
+        ("#000000 * 2", Reason::WrongKind),
+        ("mix(#000000, 1, 0.5)", Reason::WrongKind),
+        ("mix(#000000, #ffffff, #000000)", Reason::WrongKind),
+        ("alpha(1, 0.5)", Reason::WrongKind),
+        ("lighten(#000000)", Reason::BadCall("lighten".to_owned())),
+        ("mix(#000000, #ffffff)", Reason::BadCall("mix".to_owned())),
+        (
+            "mix(#000000, #ffffff, 1e300 * 1e300 * 0)",
+            Reason::NotFinite,
+        ),
+    ];
+    for (text, reason) in cases {
+        let mut layer = layer("lower", &[(UP, "#0000ff")]);
+        layer.set_for(Mode::Light, UP, Value::parse(text).unwrap());
+        let theme = theme(Mode::Light, vec![layer]);
+        assert_eq!(
+            theme.color(ColorToken::Up),
+            hex(0xff),
+            "{text}: the value for both"
+        );
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(0, Some(Mode::Light), UP, reason)],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_length_that_does_not_resolve_gives_way_to_the_base() {
+    let lengths = [
+        ("#000000", Reason::WrongKind),
+        ("{motion.fast}", Reason::WrongKind),
+        ("1e300 * 1e300", Reason::NotFinite),
+        ("{width.thin} * {width.thin}", Reason::WrongKind),
+    ];
+    for (text, reason) in lengths {
+        let theme = Theme::new(Mode::Light).with(layer("user", &[(LINE_WIDTH, text)]));
+        assert_eq!(
+            theme.length(LengthToken::LineWidth),
+            2.0,
+            "{text}: the base's"
+        );
+        assert_eq!(
+            dropped(&theme),
+            [dropped_warning(0, None, LINE_WIDTH, reason)],
+            "{text}"
+        );
+    }
+    let below = layer("user", &[(UP, "below({nope})")]);
+    assert_eq!(
+        dropped(&Theme::new(Mode::Dark).with(below)),
+        [dropped_warning(
+            0,
+            None,
+            UP,
+            Reason::UnknownToken("nope".to_owned())
+        )],
+        "below an unknown token"
+    );
+}
+
+#[test]
+fn values_of_other_kinds_resolve_as_their_tokens_ask() {
+    let theme = Theme::new(Mode::Light).with(layer(
+        "user",
+        &[
+            (LINE_WIDTH, "-3"),
+            (
+                Token::Length(LengthToken::ThinLineWidth),
+                "{width.focus} * 1.5",
+            ),
+            (Token::Length(LengthToken::FocusWidth), "{radius.small}"),
+            (Token::Motion(MotionToken::Fast), "1.5"),
+            (Token::Motion(MotionToken::Normal), "-5"),
+            (Token::Motion(MotionToken::Slow), "1e20"),
+            (Token::Knob(Knob::Density), "-2"),
+            (Token::Knob(Knob::Contrast), "2 * 0.25"),
+        ],
+    ));
+    assert_eq!(dropped(&theme), [], "everything resolves");
+    assert_eq!(theme.length(LengthToken::LineWidth), 0.0, "at least 0");
     assert_eq!(
         theme.length(LengthToken::ThinLineWidth),
-        1.0_f32,
-        "thin line"
+        3.0,
+        "a length times a number"
     );
-    assert_eq!(theme.length(LengthToken::TextSize), 12.0_f32, "text size");
-    assert_eq!(theme.motion(MotionToken::Normal), 200, "normal motion");
+    assert_eq!(theme.length(LengthToken::FocusWidth), 2.0, "a length");
     assert_eq!(
-        theme.color(ColorToken::Up),
-        Palette::Light.color(ColorToken::Up),
-        "palette colour"
+        theme.length(LengthToken::SmallSpace),
+        0.0,
+        "a negative density"
     );
-    for token in LengthToken::ALL {
-        assert!(token.default_pixels() > 0.0, "{token:?} has a length");
-    }
-    for token in MotionToken::ALL {
-        assert!(token.default_millis() > 0, "{token:?} has a duration");
-    }
+    assert_eq!(theme.motion(MotionToken::Fast), 2, "halves round up");
+    assert_eq!(theme.motion(MotionToken::Normal), 0, "at least 0");
+    assert_eq!(
+        theme.motion(MotionToken::Slow),
+        u32::MAX,
+        "at most u32::MAX"
+    );
+    assert_eq!(
+        theme.resolved(Token::Knob(Knob::Contrast)),
+        Resolved::Number(0.5),
+        "a product of numbers"
+    );
 }
 
 #[test]
-fn overrides_replace_the_palette() {
-    let orange = Color::rgb(255, 152, 0);
-    let mut theme = Theme::new(Palette::Dark);
-    theme.overrides.colors.insert(ColorToken::Down, orange);
-    theme.overrides.lengths.insert(LengthToken::LineWidth, 3.5);
-    theme.overrides.motions.insert(MotionToken::Fast, 0);
-    assert_eq!(theme.color(ColorToken::Down), orange, "colour");
-    assert_eq!(theme.length(LengthToken::LineWidth), 3.5_f32, "length");
-    assert_eq!(theme.motion(MotionToken::Fast), 0, "motion");
+fn references_read_values_of_their_kind() {
+    let doubled = Theme::new(Mode::Light).with(layer(
+        "user",
+        &[(Token::Motion(MotionToken::Slow), "{motion.fast} * 2.004")],
+    ));
+    assert_eq!(
+        doubled.motion(MotionToken::Slow),
+        200,
+        "a duration times a number"
+    );
+    assert_eq!(
+        doubled.resolved(Token::Motion(MotionToken::Fast)),
+        Resolved::Duration(100),
+        "a duration"
+    );
+    assert_eq!(
+        doubled.resolved(UP),
+        Resolved::Color(hex(0x08_80_6f)),
+        "a colour"
+    );
+    assert_eq!(
+        doubled.resolved(LINE_WIDTH),
+        Resolved::Length(2.0),
+        "a length"
+    );
+}
+
+#[test]
+fn colour_functions_blend_in_oklab_and_round_at_the_end() {
+    let resolve = |text: &str| {
+        Theme::new(Mode::Light)
+            .with(layer("user", &[(UP, text)]))
+            .color(ColorToken::Up)
+    };
+    assert_eq!(
+        resolve("alpha(#ff0000, 0.5)").a,
+        128,
+        "half opacity rounds up"
+    );
+    assert_eq!(resolve("alpha(#ff000080, 0.5)").a, 64, "opacities multiply");
+    assert_eq!(
+        resolve("alpha(oklch(0.6 0.1 200 / 0.3), 0.5)").a,
+        38,
+        "0.15 of 255 is 38.25, with the OKLCH colour unrounded"
+    );
+    assert_eq!(resolve("alpha(#ff0000, 2)").a, 255, "t is at most 1");
+    assert_eq!(resolve("alpha(#ff0000, -1)").a, 0, "and at least 0");
+    assert_eq!(
+        resolve("mix(#ff0000, #0000ff, -1)"),
+        hex(0xff_00_00),
+        "t from 0"
+    );
+    assert_eq!(resolve("mix(#ff0000, #0000ff, 7)"), hex(0x00_00_ff), "to 1");
+    let grey = resolve("mix(#ffffff, #000000, 0.5)");
+    assert_eq!(
+        (grey.r, grey.g, grey.b),
+        (99, 99, 99),
+        "OKLab's middle grey"
+    );
+    assert_eq!(
+        resolve("mix(#00000000, #0000ff, 0.5)"),
+        Color {
+            a: 128,
+            ..hex(0xff)
+        },
+        "a clear end doesn't pull toward black"
+    );
+    assert_eq!(
+        resolve("mix(#ff000000, #0000ff00, 0.5)").a,
+        0,
+        "two clear ends stay clear"
+    );
+    assert_eq!(
+        resolve("mix(#ff000080, #0000ff80, 0.5)"),
+        Color {
+            a: 128,
+            ..resolve("mix(#ff0000, #0000ff, 0.5)")
+        },
+        "ends equally see-through mix as opaque ones do"
+    );
+    assert_eq!(
+        resolve("mix(oklch(0.7 0.1 30), oklch(0.7 0.1 30), 0.5)"),
+        resolve("oklch(0.7 0.1 30)"),
+        "a colour mixed with itself"
+    );
+}
+
+#[test]
+fn a_cycle_drops_the_topmost_value_on_it() {
+    let both = layer("both", &[(UP, "{color.down}"), (DOWN, "{color.up}")]);
+    let theme = theme(Mode::Dark, vec![both]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(0, None, UP, Reason::Cycle)],
+        "a tie goes to the name that comes last"
+    );
     assert_eq!(
         theme.color(ColorToken::Up),
-        Palette::Dark.color(ColorToken::Up),
-        "the rest is the palette's"
+        hex(0x26_a6_9a),
+        "up is the base's"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Down),
+        hex(0x26_a6_9a),
+        "down follows it"
+    );
+
+    let lower = layer("lower", &[(UP, "{color.down}")]);
+    let upper = layer("upper", &[(DOWN, "{color.up}")]);
+    let theme = Theme::from_layers(Mode::Dark, vec![lower.clone(), upper.clone()]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(1, None, DOWN, Reason::Cycle)],
+        "the upper layer's value goes"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Down),
+        hex(0xef_53_50),
+        "the base's down"
+    );
+
+    let mut mode = lower;
+    mode.set_for(Mode::Dark, DOWN, Value::parse("{color.up}").unwrap());
+    let theme = Theme::from_layers(Mode::Dark, vec![mode]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(0, Some(Mode::Dark), DOWN, Reason::Cycle)],
+        "a value for one mode counts above the same layer's for both"
+    );
+
+    let knob = layer("knob", &[(Token::Knob(Knob::Canvas), "{color.background}")]);
+    let theme = Theme::new(Mode::Light).with(knob);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(
+            0,
+            None,
+            Token::Knob(Knob::Canvas),
+            Reason::Cycle
+        )],
+        "a cycle through the base drops the layer's value"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Background),
+        hex(0xff_ff_ff),
+        "white"
+    );
+
+    let selfish = Theme::new(Mode::Light).with(upper);
+    assert_eq!(dropped(&selfish), [], "no cycle without the lower layer");
+}
+
+#[test]
+fn every_cycle_is_broken_in_turn() {
+    // Two cycles, which take two rounds.
+    let layer = layer(
+        "cycles",
+        &[
+            (UP, "{color.down}"),
+            (DOWN, "{color.up}"),
+            (LINE_WIDTH, "{width.thin}"),
+            (Token::Length(LengthToken::ThinLineWidth), "{width.line}"),
+        ],
+    );
+    let theme = Theme::new(Mode::Light).with(layer);
+    let mut reasons: Vec<_> = dropped(&theme)
+        .into_iter()
+        .map(|warning| {
+            let Warning::Dropped { token, reason, .. } = warning else {
+                panic!("{warning:?}");
+            };
+            (token, reason)
+        })
+        .collect();
+    reasons.sort_by_key(|(token, _)| *token);
+    assert_eq!(
+        reasons,
+        [
+            (UP, Reason::Cycle),
+            (Token::Length(LengthToken::ThinLineWidth), Reason::Cycle)
+        ],
+        "one value from each cycle, the name that comes last"
+    );
+    assert_eq!(
+        theme.length(LengthToken::LineWidth),
+        1.0,
+        "line follows thin"
+    );
+}
+
+#[test]
+fn a_cycle_under_below_drops_a_value_too() {
+    let lower = layer("lower", &[(UP, "{color.down}"), (DOWN, "{color.up}")]);
+    let upper = layer(
+        "upper",
+        &[
+            (UP, "#00ff00"),
+            (Token::Color(ColorToken::Line), "below({color.up})"),
+        ],
+    );
+    let theme = theme(Mode::Light, vec![lower, upper]);
+    assert_eq!(
+        dropped(&theme),
+        [dropped_warning(0, None, UP, Reason::Cycle)],
+        "the cycle under the upper layer"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Up),
+        hex(0x00_ff_00),
+        "the upper's up"
+    );
+    assert_eq!(
+        theme.color(ColorToken::Line),
+        hex(0x08_80_6f),
+        "the base's up"
+    );
+}
+
+#[test]
+fn a_base_value_too_wide_to_draw_takes_the_base_alone() {
+    // 2e300 is finite as an f64 but not as the f32 a line is drawn in.
+    let heavy = layer("heavy", &[(Token::Knob(Knob::Weight), "1e300")]);
+    let theme = Theme::new(Mode::Light).with(heavy);
+    assert_eq!(theme.length(LengthToken::LineWidth), 2.0, "the base's 2");
+    assert_eq!(
+        theme.length(LengthToken::ThinLineWidth),
+        1.0,
+        "the base's 1"
+    );
+    assert_eq!(
+        theme.resolved(Token::Knob(Knob::Weight)),
+        Resolved::Number(1e300),
+        "the knob keeps its value"
+    );
+    assert_eq!(theme.source(LINE_WIDTH).origin, Origin::Base, "origin");
+    let blamed = |token| Warning::BaseFailed {
+        token: Token::Length(token),
+        layer: 0,
+        mode: None,
+        set: Token::Knob(Knob::Weight),
+        reason: Reason::NotFinite,
+    };
+    assert_eq!(
+        theme.warnings(),
+        [
+            blamed(LengthToken::LineWidth),
+            blamed(LengthToken::ThinLineWidth),
+            blamed(LengthToken::DrawingWidth),
+        ],
+        "each names the layer and the knob"
+    );
+}
+
+#[test]
+fn a_failing_base_value_names_the_layer_value_it_read() {
+    // The weight's own layer is to blame, not the density's it refers to.
+    let dense = layer("dense", &[(Token::Knob(Knob::Density), "1e300")]);
+    let heavy = layer("heavy", &[(Token::Knob(Knob::Weight), "{knob.density}")]);
+    let theme = Theme::new(Mode::Dark).with(dense).with(heavy);
+    assert_eq!(theme.length(LengthToken::LineWidth), 2.0, "the base's 2");
+    let Some(Warning::BaseFailed {
+        token,
+        layer,
+        mode,
+        set,
+        ..
+    }) = theme.warnings().first()
+    else {
+        panic!("{:?}", theme.warnings());
+    };
+    assert_eq!(
+        (*token, *layer, *mode, *set),
+        (LINE_WIDTH, 1, None, Token::Knob(Knob::Weight))
+    );
+}
+
+#[test]
+fn a_length_too_large_for_f32_is_dropped() {
+    let wide = layer("wide", &[(Token::Length(LengthToken::SmallSpace), "1e39")]);
+    let theme = Theme::new(Mode::Light).with(wide);
+    assert_eq!(theme.length(LengthToken::SmallSpace), 4.0, "the base's 4");
+    assert_eq!(
+        theme.warnings(),
+        [dropped_warning(
+            0,
+            None,
+            Token::Length(LengthToken::SmallSpace),
+            Reason::NotFinite
+        )],
+        "dropped"
+    );
+    let largest = layer(
+        "largest",
+        &[(
+            Token::Length(LengthToken::SmallSpace),
+            "3.4028234663852886e38",
+        )],
+    );
+    let theme = Theme::new(Mode::Light).with(largest);
+    assert_eq!(
+        theme.length(LengthToken::SmallSpace),
+        f32::MAX,
+        "f32::MAX fits"
+    );
+    assert_eq!(theme.warnings(), [], "nothing dropped");
+}
+
+#[test]
+fn layers_go_on_top() {
+    let base = Theme::new(Mode::Light);
+    let chart = layer("chart", &[(UP, "#010203"), (LINE_WIDTH, "1")]);
+    let themed = base.with(chart.clone());
+    assert_eq!(themed.color(ColorToken::Up), hex(0x01_02_03), "the chart's");
+    assert_eq!(themed.length(LengthToken::LineWidth), 1.0, "length");
+    assert_eq!(base.layers(), [], "the base is unchanged");
+    let mut pushed = base.clone();
+    pushed.push(chart);
+    assert_eq!(pushed, themed, "push and with agree");
+    let mut empty = Layer::new("empty");
+    assert!(empty.is_empty(), "nothing set");
+    empty.set_for(Mode::Dark, UP, Value::from(hex(1)));
+    assert!(!empty.is_empty(), "a dark value");
+    let mut light = Layer::new("light");
+    light.set_for(Mode::Light, UP, Value::from(hex(1)));
+    assert!(!light.is_empty(), "a light value");
+    assert!(
+        !layer("both", &[(UP, "#000000")]).is_empty(),
+        "a value for both"
     );
 }
 
 #[test]
 fn paints_and_lengths_resolve_through_the_theme() {
     let pink = Color::rgb(255, 0, 255);
-    let theme = Theme::new(Palette::Light);
+    let theme = Theme::new(Mode::Light);
     assert_eq!(theme.paint(Paint::Color(pink)), pink, "a colour stays");
     assert_eq!(
         theme.paint(ColorToken::Text.into()),
-        Palette::Light.color(ColorToken::Text),
+        hex(0x13_17_22),
         "a token resolves"
     );
     assert_eq!(theme.pixels(Length::Pixels(7.0)), 7.0_f32, "pixels stay");
@@ -300,429 +1080,37 @@ fn paints_and_lengths_resolve_through_the_theme() {
 }
 
 #[test]
-fn a_chart_overrides_its_theme_without_changing_it() {
-    let mut app = Theme::new(Palette::Light);
-    app.overrides
-        .colors
-        .insert(ColorToken::Up, Color::rgb(1, 2, 3));
-    app.overrides
-        .colors
-        .insert(ColorToken::Down, Color::rgb(4, 5, 6));
-    let mut chart = Overrides::default();
-    chart.colors.insert(ColorToken::Up, Color::rgb(7, 8, 9));
-    chart.lengths.insert(LengthToken::LineWidth, 1.0);
-    chart.motions.insert(MotionToken::Slow, 50);
-
-    let themed = app.with(&chart);
-    assert_eq!(
-        themed.color(ColorToken::Up),
-        Color::rgb(7, 8, 9),
-        "the chart's wins"
-    );
-    assert_eq!(
-        themed.color(ColorToken::Down),
-        Color::rgb(4, 5, 6),
-        "the app's stays"
-    );
-    assert_eq!(themed.length(LengthToken::LineWidth), 1.0_f32, "length");
-    assert_eq!(themed.motion(MotionToken::Slow), 50, "motion");
-    assert_eq!(themed.palette, Palette::Light, "palette");
-    assert_eq!(
-        app.color(ColorToken::Up),
-        Color::rgb(1, 2, 3),
-        "the app's theme is unchanged"
-    );
-}
-
-#[test]
-fn empty_overrides() {
-    let mut color = Overrides::default();
-    assert!(color.is_empty(), "default");
-    color.colors.insert(ColorToken::Up, Color::rgb(0, 0, 0));
-    let mut length = Overrides::default();
-    length.lengths.insert(LengthToken::LineWidth, 1.0);
-    let mut motion = Overrides::default();
-    motion.motions.insert(MotionToken::Fast, 1);
-    for (overrides, case) in [(color, "colour"), (length, "length"), (motion, "motion")] {
-        assert!(!overrides.is_empty(), "{case}");
-    }
-}
-
-const EXAMPLE: &str = "
-# A dark theme with orange down candles.
-base = \"dark\"
-
-color.down = \"#FF9800\"
-color.up-fill = \"#26a69a40\"
-  width.line = 1.5
-size.text = 13
-motion.fast = 0
-";
-
-#[test]
-fn a_theme_file_sets_its_palette_and_tokens() {
-    let theme = Theme::parse(EXAMPLE).unwrap();
-    assert_eq!(theme.palette, Palette::Dark, "palette");
-    assert_eq!(
-        theme.color(ColorToken::Down),
-        Color::rgb(255, 152, 0),
-        "upper-case hex"
-    );
-    assert_eq!(
-        theme.color(ColorToken::UpFill),
-        Color {
-            r: 0x26,
-            g: 0xa6,
-            b: 0x9a,
-            a: 0x40
-        },
-        "hex with alpha"
-    );
-    assert_eq!(
-        theme.length(LengthToken::LineWidth),
-        1.5_f32,
-        "fractional length"
-    );
-    assert_eq!(
-        theme.length(LengthToken::TextSize),
-        13.0_f32,
-        "whole length"
-    );
-    assert_eq!(theme.motion(MotionToken::Fast), 0, "motion");
-    assert_eq!(theme.overrides.colors.len(), 2, "only the colours set");
-}
-
-#[test]
-fn a_theme_file_without_base_starts_from_the_default_palette() {
-    let theme = Theme::parse("color.up = \"#000000\"").unwrap();
-    assert_eq!(theme.palette, Palette::default(), "palette");
-    assert_eq!(theme.color(ColorToken::Up), Color::rgb(0, 0, 0), "token");
-    assert_eq!(Theme::parse("").unwrap(), Theme::default(), "an empty file");
-    let light = Theme::parse("color.up = \"#000000\"\nbase = \"light\"").unwrap();
-    assert_eq!(light.palette, Palette::Light, "base after the tokens");
-}
-
-#[test]
-fn files_write_what_they_read() {
-    let mut theme = Theme::parse(EXAMPLE).unwrap();
-    theme.overrides.lengths.insert(LengthToken::SmallSpace, 0.1);
-    theme
-        .overrides
-        .colors
-        .insert(ColorToken::Text, Color::rgb(0, 10, 255));
-    let written = theme.to_string();
-    assert_eq!(
-        Theme::parse(&written),
-        Ok(theme.clone()),
-        "theme:\n{written}"
-    );
-    assert!(
-        written.starts_with("base = \"dark\"\n"),
-        "base first:\n{written}"
-    );
-    assert!(
-        written.contains("color.text = \"#000aff\"\n"),
-        "opaque hex:\n{written}"
-    );
-    assert!(
-        written.contains("color.up-fill = \"#26a69a40\"\n"),
-        "alpha:\n{written}"
-    );
-    assert!(written.contains("width.line = 1.5\n"), "length:\n{written}");
-    assert!(written.contains("motion.fast = 0\n"), "motion:\n{written}");
-
-    let overrides = theme.overrides;
-    let written = overrides.to_string();
-    assert_eq!(
-        Overrides::parse(&written),
-        Ok(overrides),
-        "overrides:\n{written}"
-    );
-    assert!(!written.contains("base"), "no base:\n{written}");
-}
-
-/// Checks that `Theme::parse` refuses each text with the problem on the line given.
-fn assert_refused(cases: &[(&str, usize, Problem)]) {
-    for (text, line, problem) in cases {
-        let error = FileError {
-            line: *line,
-            problem: problem.clone(),
-        };
-        assert_eq!(Theme::parse(text), Err(error), "{text}");
-    }
-}
-
-#[test]
-fn bad_colours_are_refused() {
-    let values = [
-        "\"#000\"",
-        "#000000",
-        "\"000000\"",
-        "\"#00000g\"",
-        "\"#0000000\"",
-        "\"#ff\"\"",
-        "oklch(0.5 0.1 20)",
-        "\"oklch(0.5 0.1)\"",
-        "\"oklch(0.5 0.1 20 0.5)\"",
-        "\"oklch(0.5, 0.1, 20)\"",
-        "\"oklch(0.5 0.1 20 /)\"",
-        "\"oklch(0.5 0.1 20 / 1 / 1)\"",
-        "\"oklch(0.5 0.1 20\"",
-        "\"oklab(0.5 0.1 20)\"",
-        "\"oklch(inf 0 0)\"",
-        "\"oklch(0.5 NaN 0)\"",
-        "\"oklch(0.5 0 inf)\"",
-        "\"oklch(0.5 0 x%)\"",
-        "\"oklch(inf% 0 0)\"",
-        "\"oklch(none% 0 0)\"",
-        "\"oklch(0.5 0 nonedeg)\"",
-        "\"oklch(0.5 0 20de)\"",
-        "\"oklch(0.5 0 deg)\"",
-        "\"oklch(0.5 0 20dég)\"",
-    ];
-    for value in values {
-        assert_refused(&[(
-            &alloc::format!("color.up = {value}"),
-            1,
-            Problem::BadColor(value.to_owned()),
-        )]);
-    }
-}
-
-#[test]
-fn theme_files_take_oklch_as_well_as_hex() {
-    let red = Color::rgb(255, 0, 0);
+fn built_in_themes_set_their_mode_and_layers() {
     let cases = [
-        ("oklch(0.62796 0.25768 29.234)", red, "numbers"),
-        (
-            "OKLCH(62.796% 64.42% 29.234deg)",
-            red,
-            "percentages and degrees",
-        ),
-        ("oklch( 0.62796  0.25768 29.234 )", red, "extra spaces"),
-        ("oklch(0.62796 0.25768 389.234)", red, "a hue past 360"),
-        ("oklch(0.62796 0.25768 -330.766)", red, "a negative hue"),
-        (
-            "oklch(0.62796 0.25768 29.234 / 0.5)",
-            Color { a: 128, ..red },
-            "opacity",
-        ),
-        (
-            "oklch(0.62796 0.25768 29.234/25%)",
-            Color { a: 64, ..red },
-            "opacity as a percentage",
-        ),
-        ("oklch(1 0 0)", Color::rgb(255, 255, 255), "white"),
-        (
-            "oklch(0.62796 0.25768 29.234DEG)",
-            red,
-            "degrees in capitals",
-        ),
-        ("oklch(0.7 0.4 150)", Color::rgb(0, 190, 88), "outside sRGB"),
+        (BuiltIn::Default, Mode::Dark, Mode::Dark, 0),
+        (BuiltIn::Default, Mode::Light, Mode::Light, 0),
+        (BuiltIn::Light, Mode::Dark, Mode::Light, 0),
+        (BuiltIn::Dark, Mode::Light, Mode::Dark, 0),
+        (BuiltIn::ColorBlind, Mode::Dark, Mode::Light, 1),
     ];
-    for (value, color, case) in cases {
-        let theme = Theme::parse(&alloc::format!("color.up = \"{value}\"")).unwrap();
-        assert_eq!(theme.color(ColorToken::Up), color, "{case}");
-        let written = theme.to_string();
-        assert_eq!(
-            Theme::parse(&written),
-            Ok(theme),
-            "{case} writes as hex:\n{written}"
-        );
+    for (built_in, picked, mode, layers) in cases {
+        let theme = built_in.theme(picked);
+        assert_eq!(theme.mode(), mode, "{built_in} picked {picked}");
+        assert_eq!(theme.layers().len(), layers, "{built_in}");
     }
-    // Red's chroma above lies on the edge of sRGB, where too much chroma gives the same red.
-    let up = |value: &str| {
-        Theme::parse(&alloc::format!("color.up = \"{value}\""))
-            .unwrap()
-            .color(ColorToken::Up)
-    };
-    assert_eq!(
-        up("oklch(50% 10% 200)"),
-        up("oklch(0.5 0.04 200)"),
-        "100% chroma is 0.4"
-    );
 }
 
 #[test]
-fn bad_lines_are_refused_with_their_number() {
-    let repeated = |name: &str| Problem::Repeated(name.to_owned());
-    let length = |value: &str| Problem::BadLength(value.to_owned());
-    let palette = |value: &str| Problem::UnknownPalette(value.to_owned());
-    let unknown = Problem::UnknownName("colour.up".to_owned());
-    assert_refused(&[
-        ("color.up", 1, Problem::NotAssignment),
-        ("\n\ncolour.up = \"#000000\"", 3, unknown),
-        (
-            "color.up = \"#ff00ff\"\ncolor.up = \"#ff00ff\"",
-            2,
-            repeated("color.up"),
-        ),
-        ("width.line = -1", 1, length("-1")),
-        ("width.line = inf", 1, length("inf")),
-        ("width.line = NaN", 1, length("NaN")),
-        ("width.line = 1\nwidth.line = 2", 2, repeated("width.line")),
-        ("motion.fast = 1.5", 1, Problem::BadMotion("1.5".to_owned())),
-        (
-            "motion.fast = 1\nmotion.fast = 1",
-            2,
-            repeated("motion.fast"),
-        ),
-        ("base = \"sepia\"", 1, palette("\"sepia\"")),
-        ("base = dark", 1, palette("dark")),
-        ("base = \"dark\"\nbase = \"light\"", 2, repeated("base")),
-    ]);
-}
-
-#[test]
-fn problems_explain_themselves() {
+fn reasons_explain_themselves() {
     let cases = [
-        (Problem::NotAssignment, "expected `name = value`"),
         (
-            Problem::UnknownName("a.b".to_owned()),
-            "no token is called `a.b`",
+            Reason::UnknownToken("a".to_owned()),
+            "no token is called `a`",
         ),
+        (Reason::WrongKind, "the kinds don't fit"),
+        (Reason::NotFinite, "the result isn't a finite number"),
         (
-            Problem::Repeated("color.up".to_owned()),
-            "`color.up` is set twice",
+            Reason::BadCall("f".to_owned()),
+            "`f` isn't a function, or has the wrong number of values",
         ),
-        (Problem::BaseInOverrides, "overrides can't set `base`"),
-        (
-            Problem::UnknownPalette("sepia".to_owned()),
-            "no palette is called `sepia`",
-        ),
-        (
-            Problem::BadColor("red".to_owned()),
-            "`red` isn't a colour such as \"#131722\"",
-        ),
-        (
-            Problem::BadLength("-1".to_owned()),
-            "`-1` isn't a number of pixels, at least 0",
-        ),
-        (
-            Problem::BadMotion("1.5".to_owned()),
-            "`1.5` isn't a whole number of milliseconds",
-        ),
+        (Reason::Cycle, "it refers back to itself"),
     ];
-    for (problem, message) in cases {
-        let error = FileError { line: 4, problem };
-        assert_eq!(
-            error.to_string(),
-            alloc::format!("line 4: {message}"),
-            "{error:?}"
-        );
+    for (reason, message) in cases {
+        assert_eq!(reason.to_string(), message, "{reason:?}");
     }
-}
-
-#[test]
-fn override_files_refuse_a_base() {
-    let error = Overrides::parse("color.up = \"#000000\"\nbase = \"dark\"").unwrap_err();
-    assert_eq!(
-        error,
-        FileError {
-            line: 2,
-            problem: Problem::BaseInOverrides
-        },
-        "error"
-    );
-    assert_eq!(
-        error.to_string(),
-        "line 2: overrides can't set `base`",
-        "message"
-    );
-    assert_eq!(
-        Overrides::parse("x"),
-        Err(FileError {
-            line: 1,
-            problem: Problem::NotAssignment
-        }),
-        "bad line"
-    );
-    assert_eq!(
-        Overrides::parse("width.thin = 0").map(|overrides| overrides.lengths),
-        Ok([(LengthToken::ThinLineWidth, 0.0)].into()),
-        "a length of 0"
-    );
-}
-
-#[test]
-fn any_oklch_part_may_be_none() {
-    let red = Color::rgb(255, 0, 0);
-    let cases = [
-        ("oklch(1 none 120)", Color::rgb(255, 255, 255), "no chroma"),
-        ("oklch(NONE 0 0)", Color::rgb(0, 0, 0), "no lightness"),
-        (
-            "oklch(0.62796 0.25768 none)",
-            Color::from_oklch(crate::Oklch {
-                lightness: 0.627_96,
-                chroma: 0.257_68,
-                hue: 0.0,
-                alpha: 1.0,
-            }),
-            "no hue",
-        ),
-        (
-            "oklch(0.62796 0.25768 29.234 / none)",
-            Color { a: 0, ..red },
-            "no opacity",
-        ),
-        ("oklch(0% 0 0)", Color::rgb(0, 0, 0), "black"),
-    ];
-    for (value, color, case) in cases {
-        let theme = Theme::parse(&alloc::format!("color.up = \"{value}\"")).unwrap();
-        assert_eq!(theme.color(ColorToken::Up), color, "{case}");
-    }
-}
-
-#[test]
-fn every_token_and_knob_finds_its_name_and_kind() {
-    use super::{Kind, Knob, Token};
-    let mut names = Vec::new();
-    for token in Token::all() {
-        assert_eq!(Token::from_name(token.name()), Some(token), "{token:?}");
-        let (kind, prefix) = match token {
-            Token::Knob(knob) => {
-                assert_eq!(Knob::from_name(knob.name()), Some(knob), "{knob:?}");
-                (knob.kind(), "knob.")
-            }
-            Token::Color(color) => {
-                assert_eq!(Token::from(color), token, "{color:?}");
-                (Kind::Color, "color.")
-            }
-            Token::Length(length) => {
-                assert_eq!(Token::from(length), token, "{length:?}");
-                (Kind::Length, "")
-            }
-            Token::Motion(motion) => {
-                assert_eq!(Token::from(motion), token, "{motion:?}");
-                (Kind::Duration, "motion.")
-            }
-        };
-        assert_eq!(token.kind(), kind, "{token:?}");
-        assert!(token.name().starts_with(prefix), "{token:?}");
-        names.push(token.name());
-    }
-    assert_eq!(
-        names.len(),
-        45,
-        "21 colours, 12 lengths, 3 durations and 9 knobs"
-    );
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(names.len(), 45, "names are unique");
-    assert_eq!(Token::from_name("knob.nope"), None, "unknown token");
-    assert_eq!(Knob::from_name("color.up"), None, "a colour isn't a knob");
-    assert_eq!(
-        Token::from(Knob::Ink),
-        Token::Knob(Knob::Ink),
-        "from a knob"
-    );
-    let kinds = Knob::ALL.map(Knob::kind);
-    let colors = kinds.iter().filter(|kind| **kind == Kind::Color).count();
-    assert_eq!(colors, 2, "the canvas and the ink are colours: {kinds:?}");
-    assert_eq!(Knob::Ink.kind(), Kind::Color, "the ink");
-    assert_eq!(
-        Knob::FillOpacity.kind(),
-        Kind::Number,
-        "the rest are numbers"
-    );
 }
