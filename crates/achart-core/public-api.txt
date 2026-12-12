@@ -859,6 +859,7 @@ pub fn achart_core::Graph::remove(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::replace(&mut self, achart_core::NodeId, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplaceError>
 pub fn achart_core::Graph::replay(&mut self, &achart_core::JournalStep, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::ReplayError>
 pub fn achart_core::Graph::restart(&mut self, achart_core::NodeId, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::RestartError>
+pub fn achart_core::Graph::revision(&self) -> u64
 pub fn achart_core::Graph::step(&mut self, achart_core::Timestamp) -> core::result::Result<(), alloc::vec::Vec<achart_core::RunError>>
 pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool

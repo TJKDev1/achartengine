@@ -349,6 +349,8 @@ pub struct Graph {
     edits: Vec<HostEdit>,
     /// What undoes and redoes the host's edits.
     history: History,
+    /// How many times what [`Graph::save`] returns may have changed. See [`Graph::revision`].
+    revision: u64,
     /// The connections dropped because they no longer fit, until [`Graph::take_dropped`]. The
     /// host's copy: each edit's inverse keeps its own list to connect again.
     dropped: Vec<Connection>,
@@ -585,6 +587,26 @@ impl Graph {
         Some(connection.from)
     }
 
+    /// A number that changes whenever an edit, an undo or redo, an ended group or an
+    /// [undo limit](Self::set_undo_limit) changes what [`save`](Self::save) returns. Steps,
+    /// wakes and [`load_older`](Self::load_older) leave it alone.
+    ///
+    /// A host that saves only what changed keeps the revision it saved at and compares, instead
+    /// of comparing whole saves. Two revisions of one graph that are equal mean an equal save;
+    /// different ones mean it may differ, since an undo and its redo put back what was there
+    /// and still count. Compare revisions of one graph only: a graph that [`load`](Self::load)
+    /// or a replay builds counts from 0 again, so a host takes the revision of the graph it
+    /// opened as its saved one.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Notes that what [`save`](Self::save) returns may have changed.
+    fn revised(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Whether a feedback edge holds changes for the next step, which makes its node due then.
     ///
     /// A host that steps only when it wakes a node should also step while this is `true`, or
@@ -779,6 +801,7 @@ impl Graph {
 
     /// Journals `edit`, and adds `inverse`, the edits that undo it, to the history.
     fn record(&mut self, edit: HostEdit, inverse: Vec<InverseEdit>) {
+        self.revised();
         self.edits.push(edit);
         self.history.record(inverse);
     }
@@ -1813,3 +1836,6 @@ mod feedback_live_tests;
 
 #[cfg(test)]
 mod factory_tests;
+
+#[cfg(test)]
+mod revision_tests;
