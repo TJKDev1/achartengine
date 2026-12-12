@@ -282,7 +282,8 @@ impl ChartView {
         if notches == 0.0 || !notches.is_finite() {
             return Ok(false);
         }
-        // `core` has no `mul_add`, which would round once instead of twice.
+        // `ZOOM_STEP - 1.0` is a power of two, so the product is exact and only the sum rounds,
+        // as `mul_add` would, which `core` lacks.
         let wider = (ZOOM_STEP - 1.0) * notches.abs() + 1.0;
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.

@@ -862,6 +862,4 @@ fn divider_line(area: Area) -> [Point; 2] {
 }
 
 #[cfg(test)]
-mod fixtures;
-#[cfg(test)]
 mod tests;

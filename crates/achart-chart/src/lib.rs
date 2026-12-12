@@ -5,13 +5,17 @@
 //! window types: a host passes the [`Size`] of its window or canvas, or the
 //! [`achart_view::Area`] of a chart in a layout, and gets a draw list back.
 //!
-//! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
+//! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002). With the
+//! `testing` feature, the `testing` module builds the graph and input a host's chart tests
+//! need.
 
 #![no_std]
 
 extern crate alloc;
 
 mod chart;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 pub use chart::{ChartView, Plot};
 

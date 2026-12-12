@@ -40,6 +40,10 @@ winit = { version = "0.30.13", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# The window tests build their graph and input with the chart's fixtures.
+achart-chart = { path = "../achart-chart", version = "0.0.0", features = [
+  "testing",
+] }
 # The tests build the chart's errors from their causes.
 achart-series = { path = "../achart-series", version = "0.0.0" }
 # Builds the test plugins for wasm32, for the tests that run them in a host.

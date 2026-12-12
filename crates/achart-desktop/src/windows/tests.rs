@@ -2,6 +2,7 @@ use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::ChartView;
+use achart_chart::testing::{graph, key, plot, pointer, range, wheel};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction};
 use achart_draw::theme::ColorToken;
@@ -10,7 +11,6 @@ use achart_host::Bus;
 use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
-use super::fixtures::{graph, key, plot, pointer, range, wheel};
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 
@@ -58,7 +58,7 @@ fn right_of(next_to: ChartId) -> Beside {
 
 /// Windows on a graph of ten rows, with one window of two charts side by side, both in `link`.
 fn two_charts(link: Option<u64>) -> (Windows, Graph, NodeId, WindowKey) {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let left = windows.open(view(rows), chart(link));
     let right = windows.open(view(rows), chart(link));
@@ -95,7 +95,7 @@ fn divider_lines(commands: &[Command]) -> usize {
 
 #[test]
 fn windows_open_and_close_and_keys_are_not_reused() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(None));
     let b = windows.open(view(rows), chart(None));
@@ -111,7 +111,7 @@ fn windows_open_and_close_and_keys_are_not_reused() {
 
 #[test]
 fn the_focused_window_follows_the_keyboard() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(None));
     let b = windows.open(view(rows), chart(None));
@@ -137,7 +137,7 @@ fn the_focused_window_follows_the_keyboard() {
 
 #[test]
 fn a_chart_moves_between_windows_with_its_link_and_view() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(Some(1)));
     let b = windows.open(view(rows), chart(Some(2)));
@@ -187,7 +187,7 @@ fn a_chart_moves_between_windows_with_its_link_and_view() {
 
 #[test]
 fn a_refused_move_leaves_the_windows_as_they_were() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(None));
     let b = windows.open(view(rows), chart(None));
@@ -456,7 +456,7 @@ fn the_pointer_moving_over_and_off_a_chart_redraws() {
 
 #[test]
 fn a_press_that_stops_a_followed_crosshair_redraws() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -505,7 +505,7 @@ fn charts_in_no_group_follow_nothing() {
 
 #[test]
 fn linked_charts_in_other_windows_follow_through_the_bus() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -549,7 +549,7 @@ fn crosshair_x(windows: &Windows, graph: &Graph, key: WindowKey) -> Option<f32> 
 
 #[test]
 fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -616,7 +616,7 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
 
 #[test]
 fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let watching = windows.open(view(rows), chart(Some(1)));
@@ -649,7 +649,7 @@ fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away()
 
 #[test]
 fn a_window_skips_the_crosshairs_it_published() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -662,7 +662,7 @@ fn a_window_skips_the_crosshairs_it_published() {
 
 #[test]
 fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -695,7 +695,7 @@ fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
 
 #[test]
 fn a_symbol_follows_its_group_across_windows() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -761,7 +761,7 @@ fn a_symbol_follows_its_group_across_windows() {
 
 #[test]
 fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(4)));
@@ -912,7 +912,7 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
 
 #[test]
 fn a_refused_restore_leaves_the_windows_as_they_were() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let open = windows.open(view(rows), chart(None));
     let layout = windows.window(open).unwrap().layout().cloned();
@@ -945,7 +945,7 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
 
 #[test]
 fn past_the_highest_key_open_takes_the_lowest_free_one() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     windows.open(view(rows), chart(None));
     let mut saved = windows.saved();
@@ -985,7 +985,7 @@ fn past_the_highest_key_open_takes_the_lowest_free_one() {
 
 #[test]
 fn the_pointer_doesnt_change_what_saves() {
-    let (graph, rows) = graph(10, true);
+    let (graph, rows) = graph(10, true).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let key = windows.open(view(rows), chart(Some(1)));
     let saved = windows.saved();
@@ -1006,7 +1006,7 @@ fn the_pointer_doesnt_change_what_saves() {
 
 #[test]
 fn a_restored_window_saves_its_panels_again() {
-    let (_, rows) = graph(10, false);
+    let (_, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let open = windows.open(view(rows), chart(None));
     let mut saved = windows.saved();
@@ -1019,7 +1019,7 @@ fn a_restored_window_saves_its_panels_again() {
 
 #[test]
 fn a_window_with_panels_stays_open_without_charts() {
-    let (graph, rows) = graph(10, false);
+    let (graph, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(None));
     let b = windows.open(view(rows), chart(Some(2)));
