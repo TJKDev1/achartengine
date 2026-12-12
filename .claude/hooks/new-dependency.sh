@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse(Edit|Write): if an edit to a Cargo.toml adds an external dependency, ask the user
 # before it goes through. Backs the CLAUDE.md rule "don't add a dependency without asking".
-# Our own `achart-*` crates don't count; crate layering is checked by scripts/check-layering.sh.
+# Our own `achart-*` crates, and ChartScript's `chartscript-*` next door, don't count; crate
+# layering is checked by each repo's scripts/check-layering.sh.
 input=$(cat)
 file=$(jq -r '.tool_input.file_path // empty' <<<"$input" | tr -d '\r')
 case "$file" in
@@ -36,7 +37,7 @@ deps() {
     }
     in_deps && match($0, /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*(\.|=)/) {
       name = $0; sub(/^[[:space:]]*/, "", name); sub(/[[:space:]]*(\.|=).*/, "", name); print name
-    }' | grep -v '^achart-' | sort -u
+    }' | grep -vE '^(achart|chartscript)(-|$)' | sort -u
 }
 
 added=$(comm -13 <(deps <<<"$before") <(deps <<<"$after") | tr '\n' ' ' | sed 's/ $//')
