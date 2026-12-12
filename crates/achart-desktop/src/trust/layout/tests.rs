@@ -174,6 +174,16 @@ fn scrolling_stays_between_the_top_and_the_end() {
 }
 
 #[test]
+fn a_row_that_crosses_the_bottom_is_left_out() {
+    let theme = Theme::default();
+    let mut panel = Panel::new(&theme, size(400, 200), 0.0);
+    let row = (panel.bottom - panel.top) * 0.4;
+    assert_eq!(panel.place(row), Some(panel.top), "the first row");
+    assert!(panel.place(row).is_some(), "the second row fits");
+    assert_eq!(panel.place(row), None, "the third row crosses the bottom");
+}
+
+#[test]
 fn rows_outside_the_column_are_left_out_and_a_note_says_so() {
     let theme = Theme::default();
     let draw = |scroll: f32| {
