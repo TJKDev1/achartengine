@@ -126,11 +126,11 @@ regression test in the crate's own tests.
   style revert`. Keep the first line ≤ 72 characters and the scope lowercase (for example
   `feat(core): add column store`).
 - Reference issues in commit bodies (`Closes #12`).
-- `CHANGELOG.md` is written at release time, so PRs don't edit it and CI doesn't check it.
-  Before tagging, run `git cliff --unreleased` (configured in `cliff.toml`) and edit its output
-  into the `[Unreleased]` section: group entries by area, merge small ones, and list breaking
-  changes first. The commit subjects are its source, so write them for a reader of the
-  changelog.
+- A PR that breaks the public API or adds a feature adds its entry to `CHANGELOG.md`'s
+  `[Unreleased]` section, breaking changes first; CI doesn't check it. Before tagging, run
+  `git cliff --unreleased` (configured in `cliff.toml`) to find what's missing, then group the
+  entries by area and merge small ones. The commit subjects are its other source, so write them
+  for a reader of the changelog.
 
 ## Planning
 
