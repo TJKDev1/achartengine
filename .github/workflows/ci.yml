@@ -288,3 +288,33 @@ jobs:
             exit 0
           fi
           exit 1
+
+  # The one check branch protection requires, so the list of jobs lives here and not in the repo
+  # settings. Fails if any job failed or was cancelled. A job that skipped because the change
+  # doesn't need it, such as the Rust jobs on a docs-only change, counts as passing.
+  required:
+    needs:
+      - changes
+      - hygiene
+      - fmt
+      - clippy
+      - test
+      - wasm32
+      - docs
+      - book
+      - deny
+      - layering
+      - public-api
+      - unused-deps
+      - fuzz-build
+      - mutants
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) exit 1 ;;
+          esac
