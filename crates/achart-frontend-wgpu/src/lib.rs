@@ -14,14 +14,19 @@
 //! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in
 //! the same pixels, which the app passes on to whatever handles them, such as a hit-test.
 //!
+//! A [`TextMeasurer`] measures text with the same shaper and font, for a host that lays out
+//! text before it draws, such as with the widget library.
+//!
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
 mod input;
+mod measure;
 mod mesh;
 mod renderer;
 mod text;
 
 pub use input::InputTranslator;
+pub use measure::TextMeasurer;
 pub use renderer::{Gpu, WindowRenderer};
 
 use core::fmt;

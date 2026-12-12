@@ -109,6 +109,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **frontend-canvas:** draw lists mapped to Canvas2D calls through a `Canvas2d` trait, with
   edges and axis-aligned lines snapped to device pixels, and a `Recorder` for tests (#343,
   ADR 0068).
+- **draw, frontend-wgpu:** what panels and `achart-ui` lay out with: the `text::Measure` trait,
+  which gives a run's advance, ascent, descent and caret boundaries, the theme's `Lengths`
+  table, the `semantic::Node` of the screen-reader tree, and the `Font` and `Weight` a run names,
+  with their tokens. `TextMeasurer` measures with the renderer's shaper (#302, ADR 0063).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a
