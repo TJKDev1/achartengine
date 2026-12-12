@@ -262,7 +262,7 @@ impl Editor {
         let (id, part) = match hit {
             Some(Target::Handle { drawing, handle }) => (drawing, Part::Handle(handle)),
             Some(Target::Drawing(drawing)) => (drawing, Part::Body),
-            Some(Target::Series { .. }) | None => {
+            Some(Target::Series { .. } | Target::Control(_)) | None => {
                 // The handles of a drawing that was selected have to disappear.
                 return Ok(response(self.selected.take().is_some()));
             }

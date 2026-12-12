@@ -167,7 +167,9 @@ impl Chart {
             .collect();
         let row = match hit_test(&shapes, point, HIT_TOLERANCE).map(|hit| hit.target) {
             Some(Target::Series { row, .. }) => row,
-            Some(Target::Drawing(_) | Target::Handle { .. }) | None => return Ok(None),
+            Some(Target::Drawing(_) | Target::Handle { .. } | Target::Control(_)) | None => {
+                return Ok(None);
+            }
         };
         Ok(self.column("close")?.get(row).copied())
     }

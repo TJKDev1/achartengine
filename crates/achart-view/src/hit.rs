@@ -7,6 +7,10 @@ use achart_draw::{Point, Rect};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SeriesId(pub u64);
 
+/// The id of a control on screen, such as a button, which the screen that draws it chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ControlId(pub u64);
+
 /// What a [`HitShape`] stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -26,6 +30,8 @@ pub enum Target {
         /// Which of the drawing's handles, in the order the drawing numbers them.
         handle: usize,
     },
+    /// A control, such as a button on a dialog drawn over the chart.
+    Control(ControlId),
 }
 
 /// A shape on screen, in the pixels of draw commands.
@@ -66,11 +72,11 @@ pub struct Hit {
 /// The target under `point`: the shape in `shapes` within `tolerance` pixels of it that the
 /// user most likely means.
 ///
-/// Handles come before drawings, and drawings before series rows, whatever their distances. A
-/// trendline's line runs through its handles, so a press near a handle would otherwise grab the
-/// line, and a drawing lies on top of the series it was drawn on. Among targets of the same
-/// kind the nearest wins, and of equal distances the later in `shapes`, which is drawn on top
-/// when `shapes` is in draw order.
+/// Controls come before handles, handles before drawings, and drawings before series rows,
+/// whatever their distances. A control is drawn over the chart. A trendline's line runs through
+/// its handles, so a press near a handle would otherwise grab the line. A drawing lies on top of
+/// the series it was drawn on. Among targets of the same kind the nearest wins, and of equal
+/// distances the later in `shapes`, which is drawn on top when `shapes` is in draw order.
 ///
 /// A shape at exactly `tolerance` pixels is hit. Returns `None` when no shape is that close,
 /// and when `point` or `tolerance` is NaN or `tolerance` is negative.
@@ -119,6 +125,7 @@ impl Target {
             Self::Series { .. } => 0,
             Self::Drawing(_) => 1,
             Self::Handle { .. } => 2,
+            Self::Control(_) => 3,
         }
     }
 }
@@ -194,10 +201,11 @@ fn length(x: f64, y: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DrawingId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
+    use super::{ControlId, DrawingId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
     use achart_draw::{Point, Rect};
 
     const DRAWING: Target = Target::Drawing(DrawingId(1));
+    const CONTROL: Target = Target::Control(ControlId(4));
 
     fn at(x: f32, y: f32) -> Point {
         Point::new(x, y)
@@ -406,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn handles_then_drawings_then_series_win() {
+    fn controls_then_handles_then_drawings_then_series_win() {
         // (shapes as target and distance, winner, distance, case)
         let cases = [
             (
@@ -438,6 +446,18 @@ mod tests {
                 row(3),
                 2.0,
                 "a handle out of reach doesn't count",
+            ),
+            (
+                &[(CONTROL, 7.0), (handle(0), 1.0), (DRAWING, 0.0)][..],
+                CONTROL,
+                7.0,
+                "a control over a nearer handle and drawing",
+            ),
+            (
+                &[(handle(0), 0.0), (CONTROL, 7.0)][..],
+                CONTROL,
+                7.0,
+                "a control over an earlier, nearer handle",
             ),
         ];
         for (shapes, target, distance, case) in cases {
