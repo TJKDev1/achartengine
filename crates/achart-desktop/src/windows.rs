@@ -8,7 +8,7 @@ use std::fmt;
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::{ChartView, Size};
 use achart_core::{Graph, NodeId, Timestamp};
-use achart_draw::input::{Input, PointerAction, PointerEvent};
+use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener};
@@ -518,7 +518,13 @@ impl Windows {
                 };
                 view_moved(window, graph, id, input, size)?
             }
-            Input::Key(_) | Input::Touch(_) => {
+            Input::Touch(event) => {
+                let Some(id) = touched_chart(window, event, size) else {
+                    return Ok(false);
+                };
+                view_moved(window, graph, id, input, size)?
+            }
+            Input::Key(_) => {
                 let Some(focus) = window.focus else {
                     return Ok(false);
                 };
@@ -782,9 +788,28 @@ fn pointer_input(
     Ok(moves)
 }
 
-/// Hands a wheel or key event to the chart `chart` in a window of `size`. A zoom or Home moves
-/// the view under a resting pointer, so the crosshair of the chart under it may land on another
-/// row, and the charts linked to it follow.
+/// The chart a touch goes to: the one a finger is on already, so a pinch stays on one chart
+/// even if a finger strays onto another, or else the chart under a finger that touches, which
+/// then takes the keys as after a press.
+fn touched_chart(
+    window: &mut ChartWindow,
+    event: &TouchEvent,
+    size: PhysicalSize<u32>,
+) -> Option<ChartId> {
+    if let Some((&id, _)) = window.views.iter().find(|(_, view)| view.touched()) {
+        return Some(id);
+    }
+    if event.phase != TouchPhase::Started {
+        return None;
+    }
+    let (id, _) = window.chart_at(event.point, size)?;
+    window.focus = Some(id);
+    Some(id)
+}
+
+/// Hands a wheel, touch or key event to the chart `chart` in a window of `size`. A zoom, a
+/// pan or Home moves the view under a resting pointer, so the crosshair of the chart under it
+/// may land on another row, and the charts linked to it follow.
 fn view_moved(
     window: &mut ChartWindow,
     graph: &Graph,
