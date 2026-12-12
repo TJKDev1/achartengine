@@ -716,7 +716,7 @@ fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r##"{
-  "version": 6,
+  "version": 5,
   "seed": 7,
   "nodes": [
     {
@@ -1154,7 +1154,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
 }
 
 /// A workspace of the current version that the error cases below change one part of.
-const BASE: &str = r#"{"version": 6, "seed": 0,
+const BASE: &str = r#"{"version": 5, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
     "windows": [{"window": 2, "layout": {"split": 1, "direction": "left-to-right", "children": [
@@ -1194,8 +1194,8 @@ struct BadValue {
 
 const BAD_VALUES: &[BadValue] = &[
     BadValue {
-        part: r#""version": 6"#,
-        by: r#""version": "6""#,
+        part: r#""version": 5"#,
+        by: r#""version": "5""#,
         path: "version",
         expected: "an unsigned integer",
     },
@@ -1868,7 +1868,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 6",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 5",
         ),
         (
             ReadError::Field {

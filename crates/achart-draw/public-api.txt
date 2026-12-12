@@ -1105,6 +1105,10 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::ValueError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::ValueError
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::ValueError
 pub enum achart_draw::theme::Warning
+pub achart_draw::theme::Warning::BadValue
+pub achart_draw::theme::Warning::BadValue::layer: usize
+pub achart_draw::theme::Warning::BadValue::token: achart_draw::theme::Token
+pub achart_draw::theme::Warning::BadValue::value: alloc::string::String
 pub achart_draw::theme::Warning::BaseFailed
 pub achart_draw::theme::Warning::BaseFailed::layer: usize
 pub achart_draw::theme::Warning::BaseFailed::mode: core::option::Option<achart_draw::theme::Mode>
@@ -1200,6 +1204,7 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::FileError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::FileError
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::FileError
 pub struct achart_draw::theme::Layer
+pub achart_draw::theme::Layer::bad_values: alloc::vec::Vec<(achart_draw::theme::Token, alloc::string::String)>
 pub achart_draw::theme::Layer::dark: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::light: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::name: alloc::string::String
@@ -1299,6 +1304,8 @@ pub fn achart_draw::theme::Theme::source(&self, achart_draw::theme::Token) -> ac
 pub fn achart_draw::theme::Theme::warnings(&self) -> &[achart_draw::theme::Warning]
 pub fn achart_draw::theme::Theme::weight(&self, achart_draw::Weight) -> u16
 pub fn achart_draw::theme::Theme::with(&self, achart_draw::theme::Layer) -> Self
+impl achart_draw::theme::Theme
+pub fn achart_draw::theme::Theme::resolve_tokens(&self, &mut [achart_draw::Command])
 impl core::clone::Clone for achart_draw::theme::Theme
 pub fn achart_draw::theme::Theme::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::theme::Theme

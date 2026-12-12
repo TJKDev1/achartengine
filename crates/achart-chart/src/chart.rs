@@ -133,8 +133,10 @@ impl ChartView {
         }
     }
 
-    /// The draw list for `chart` in a window of `size` that it fills: each plot's line, in a
-    /// clip to the plot's pane, then the crosshair and the legend.
+    /// The draw list for `chart` in a window of `size` that it fills: the background, each plot's
+    /// line in a clip to the plot's pane, then the crosshair and the legend. The background lets
+    /// a host draw a chart in a theme of its own, whose background differs from the window's
+    /// (ADR 0060).
     ///
     /// A plot whose output has no dataset yet draws nothing. A window too small for the margins,
     /// or with no visible values, gets the legend alone.
@@ -166,7 +168,7 @@ impl ChartView {
         chart: &Chart,
         area: Area,
     ) -> Result<Vec<Command>, ChartError> {
-        let mut commands = Vec::new();
+        let mut commands = vec![background(area)];
         let mut crosshair = None;
         if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
             for (plot, dataset) in self.datasets(graph) {
@@ -636,6 +638,23 @@ fn crosshair_lines(x: &TimeScale, time: Timestamp, pointer: Option<Point>, area:
     Command::Segments {
         stroke: CROSSHAIR_STROKE,
         segments,
+    }
+}
+
+/// The fill of `area` with the background.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn background(area: Area) -> Command {
+    Command::FillRects {
+        color: Paint::Token(ColorToken::Background),
+        rects: vec![Rect {
+            x: area.x.min() as f32,
+            y: area.y.min() as f32,
+            width: (area.x.max() - area.x.min()) as f32,
+            height: (area.y.max() - area.y.min()) as f32,
+        }],
     }
 }
 

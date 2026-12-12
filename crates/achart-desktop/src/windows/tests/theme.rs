@@ -1,9 +1,8 @@
 //! Tests of the windows' and charts' theme layers (ADR 0060).
 
 use achart_draw::theme::{Layer, LengthToken, Mode, Theme, Value};
-use achart_draw::{Color, Length, Point, Rect, Stroke};
+use achart_draw::{Color, Length};
 
-use super::super::resolve_tokens;
 use super::*;
 use crate::tests::empty_folder;
 use crate::{Appearance, ModeSetting, ThemeFiles, ThemeOptions, ThemeStack};
@@ -35,7 +34,8 @@ fn text_colors(commands: &[Command]) -> Vec<Paint> {
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
-            | Command::Polyline { .. } => None,
+            | Command::Polyline { .. }
+            | Command::Clip { .. } => None,
         })
         .collect()
 }
@@ -73,7 +73,8 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
     );
     assert_eq!(
         windows.window(left).unwrap().chart_theme(two),
-        Some(&text_in("c", LIGHT_TEXT))
+        Some(&text_in("This chart", LIGHT_TEXT)),
+        "named as the chart's"
     );
     assert_eq!(windows.window(left).unwrap().chart_theme(one), None);
 
@@ -110,7 +111,8 @@ fn a_chart_takes_the_window_layer_under_its_own() {
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
-            | Command::Polyline { .. } => None,
+            | Command::Polyline { .. }
+            | Command::Clip { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -133,6 +135,89 @@ fn a_chart_takes_the_window_layer_under_its_own() {
         Some(Mode::Dark),
         "a new stack resolves them again"
     );
+}
+
+/// The colours of the draw list's rectangles.
+fn fills(commands: &[Command]) -> Vec<Paint> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::FillRects { color, .. } => Some(*color),
+            Command::Text { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_chart_with_a_layer_fills_its_area_with_its_background() {
+    let (mut windows, graph, _, left) = two_charts(None);
+    let two = charts(&windows, left)[1];
+    windows.set_theme(stack("windows-background", ModeSetting::Dark));
+    let token = Paint::Token(ColorToken::Background);
+    let commands = windows.draw(&graph, left, TWO).unwrap();
+    assert_eq!(fills(&commands), [token, token], "each chart's background");
+    let mut layer = Layer::new("c");
+    layer.set(ColorToken::Background, Color::rgb(5, 5, 5));
+    windows.set_chart_theme(left, two, layer).unwrap();
+    let commands = windows.draw(&graph, left, TWO).unwrap();
+    assert_eq!(
+        fills(&commands),
+        [token, Paint::Color(Color::rgb(5, 5, 5))],
+        "the chart's own"
+    );
+}
+
+#[test]
+fn what_a_saved_layer_couldnt_read_is_saved_again() {
+    let (mut windows, graph, rows, left) = two_charts(None);
+    windows.set_theme(stack("windows-unread", ModeSetting::Dark));
+    let two = charts(&windows, left)[1];
+    let mut saved = windows.saved();
+    let future = SavedTheme {
+        values: BTreeMap::from([
+            ("color.future".into(), "#000000".into()),
+            ("color.up".into(), "#00".into()),
+        ]),
+        ..SavedTheme::new()
+    };
+    let first_saved = saved.first_mut().unwrap();
+    first_saved.theme = future.clone();
+    first_saved.chart_themes.insert(two, future.clone());
+    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
+    assert_eq!(windows.saved(), saved, "kept as it was");
+    let text = Paint::Token(ColorToken::Text);
+    assert_eq!(
+        text_colors(&windows.draw(&graph, left, TWO).unwrap()),
+        [text, text],
+        "layers that set nothing draw with the stack's theme"
+    );
+    let window = windows.window(left).unwrap();
+    assert_eq!(window.theme().skipped, ["color.future"]);
+    assert_eq!(
+        window.chart_theme(two).map(|layer| layer.bad_values.len()),
+        Some(1)
+    );
+
+    windows
+        .set_window_theme(left, text_in("w", DARK_TEXT))
+        .unwrap();
+    let theme = windows.saved().first().unwrap().theme.clone();
+    assert_eq!(
+        theme.values.get("color.future").map(String::as_str),
+        Some("#000000"),
+        "a new layer keeps it"
+    );
+    assert_eq!(theme.values.len(), 3);
+    windows.set_window_theme(left, Layer::new("w")).unwrap();
+    windows.set_chart_theme(left, two, Layer::new("c")).unwrap();
+    let cleared = windows.saved();
+    let first_saved = cleared.first().unwrap();
+    assert!(first_saved.theme.is_empty(), "taken away");
+    assert!(first_saved.chart_themes.is_empty());
 }
 
 #[test]
@@ -171,7 +256,7 @@ fn a_moved_chart_takes_its_layer_along() {
     assert_eq!(windows.window(left).unwrap().chart_theme(two), None, "gone");
     assert_eq!(
         windows.window(other).unwrap().chart_theme(moved.chart),
-        Some(&text_in("c", LIGHT_TEXT)),
+        Some(&text_in("This chart", LIGHT_TEXT)),
         "here"
     );
     let text = Paint::Token(ColorToken::Text);
@@ -228,57 +313,4 @@ fn layers_save_and_open_again() {
         "resolved on the stack already"
     );
     assert_eq!(restored.saved(), saved, "saved again the same");
-}
-
-/// One command of each kind, in `color`, with `stroke`, and text of `size`.
-fn every_command(color: Paint, stroke: Stroke, size: Length) -> Vec<Command> {
-    let origin = Point::new(0.0, 0.0);
-    vec![
-        Command::FillRects {
-            color,
-            rects: vec![Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            }],
-        },
-        Command::FillTriangles {
-            color,
-            triangles: vec![[origin; 3]],
-        },
-        Command::Segments {
-            stroke,
-            segments: vec![[origin; 2]],
-        },
-        Command::Polyline {
-            stroke,
-            points: vec![origin],
-        },
-        Command::Text {
-            origin,
-            content: "a".into(),
-            size,
-            color,
-        },
-    ]
-}
-
-#[test]
-fn resolving_tokens_puts_the_themes_values_in_every_command() {
-    let theme = Theme::new(Mode::Dark);
-    let up = Paint::Token(ColorToken::Up);
-    let stroke = Stroke {
-        color: up,
-        width: Length::Token(LengthToken::LineWidth),
-    };
-    let mut commands = every_command(up, stroke, Length::Token(LengthToken::SmallTextSize));
-    resolve_tokens(&mut commands, &theme);
-    let color = Paint::Color(theme.color(ColorToken::Up));
-    let resolved = Stroke {
-        color,
-        width: Length::Pixels(theme.length(LengthToken::LineWidth)),
-    };
-    let size = Length::Pixels(theme.length(LengthToken::SmallTextSize));
-    assert_eq!(commands, every_command(color, resolved, size));
 }

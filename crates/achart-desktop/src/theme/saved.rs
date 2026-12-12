@@ -5,27 +5,110 @@ use std::collections::BTreeMap;
 use achart_draw::theme::{Layer, Mode, ThemeFile, Token, Value};
 use achart_workspace::SavedTheme;
 
-/// The layer `saved` holds, called `name`. A name that isn't a token, or whose value doesn't
-/// read, is skipped and kept in [`Layer::skipped`], once and the first
-/// [`ThemeFile::MAX_SKIPPED`] at most, as a theme file's reader skips a name it doesn't know.
-pub(crate) fn layer(name: &str, saved: &SavedTheme) -> Layer {
-    let mut layer = Layer::new(name);
-    let parts = [
-        (None, &saved.values),
-        (Some(Mode::Light), &saved.light),
-        (Some(Mode::Dark), &saved.dark),
-    ];
-    for (mode, values) in parts {
-        for (token, value) in values {
-            let read = Token::from_name(token).zip(Value::parse(value).ok());
-            match (read, mode) {
-                (Some((token, value)), None) => layer.set(token, value),
-                (Some((token, value)), Some(mode)) => layer.set_for(mode, token, value),
-                (None, _) => skip(&mut layer, token),
-            }
+/// A window's or a chart's theme layer, with what its saved form held that the layer couldn't
+/// read, which a save writes back as it was.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ThemeLayer {
+    /// The layer the theme resolves.
+    pub(crate) layer: Layer,
+    /// The names that aren't tokens, such as a token of a newer engine or a plugin's (#256), and
+    /// the tokens whose values don't read, each with its value as it was saved.
+    unread: SavedTheme,
+}
+
+impl ThemeLayer {
+    /// A layer called `name` that sets nothing.
+    pub(crate) fn new(name: &str) -> Self {
+        Self {
+            layer: Layer::new(name),
+            unread: SavedTheme::new(),
         }
     }
-    layer
+
+    /// The layer `saved` holds, called `name`. A name that isn't a token is kept in
+    /// [`Layer::skipped`], once and the first [`ThemeFile::MAX_SKIPPED`] at most, as a theme
+    /// file's reader skips a name it doesn't know, and a token whose value doesn't read in
+    /// [`Layer::bad_values`], once. Both are kept as they were for the next save.
+    pub(crate) fn read(name: &str, saved: &SavedTheme) -> Self {
+        let mut read = Self::new(name);
+        let parts = [
+            (None, &saved.values),
+            (Some(Mode::Light), &saved.light),
+            (Some(Mode::Dark), &saved.dark),
+        ];
+        for (mode, values) in parts {
+            for (name, text) in values {
+                match Token::from_name(name).map(|token| (token, Value::parse(text))) {
+                    Some((token, Ok(value))) => match mode {
+                        None => read.layer.set(token, value),
+                        Some(mode) => read.layer.set_for(mode, token, value),
+                    },
+                    Some((token, Err(_))) => {
+                        bad_value(&mut read.layer, token, text);
+                        read.keep(mode, name, text);
+                    }
+                    None => {
+                        skip(&mut read.layer, name);
+                        read.keep(mode, name, text);
+                    }
+                }
+            }
+        }
+        read
+    }
+
+    /// The layer as `workspace.json` keeps it: its values, and what it couldn't read for the
+    /// names it doesn't set.
+    pub(crate) fn saved(&self) -> SavedTheme {
+        SavedTheme {
+            values: with_unread(&self.layer.values, &self.unread.values),
+            light: with_unread(&self.layer.light, &self.unread.light),
+            dark: with_unread(&self.layer.dark, &self.unread.dark),
+        }
+    }
+
+    /// Whether the layer sets nothing and there was nothing it couldn't read.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.layer.is_empty() && self.unread.is_empty()
+    }
+
+    /// Replaces the layer with `layer`, under this one's name, so [`Theme::source`] names it as
+    /// before. What the old one couldn't read stays for the next save, unless `layer` sets
+    /// nothing, which takes it all away.
+    ///
+    /// [`Theme::source`]: achart_draw::theme::Theme::source
+    pub(crate) fn set(&mut self, layer: Layer) {
+        let name = std::mem::take(&mut self.layer.name);
+        if layer.is_empty() {
+            self.unread = SavedTheme::new();
+        }
+        self.layer = Layer { name, ..layer };
+    }
+
+    /// Keeps `name`'s `text` for `mode`, or for both modes, to write back.
+    fn keep(&mut self, mode: Option<Mode>, name: &str, text: &str) {
+        let part = match mode {
+            None => &mut self.unread.values,
+            Some(Mode::Light) => &mut self.unread.light,
+            Some(Mode::Dark) => &mut self.unread.dark,
+        };
+        part.insert(name.to_owned(), text.to_owned());
+    }
+}
+
+/// `values` as strings, with the `unread` names they don't set.
+fn with_unread(
+    values: &BTreeMap<Token, Value>,
+    unread: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut strings: BTreeMap<String, String> = values
+        .iter()
+        .map(|(token, value)| (token.name().to_owned(), value.to_string()))
+        .collect();
+    for (name, text) in unread {
+        strings.entry(name.clone()).or_insert_with(|| text.clone());
+    }
+    strings
 }
 
 /// Keeps `name` in `layer`'s skipped names, unless it's there already or the list is full.
@@ -36,18 +119,12 @@ fn skip(layer: &mut Layer, name: &str) {
     }
 }
 
-/// `layer`'s values as `workspace.json` keeps them. The names it skipped have no value to keep.
-pub(crate) fn saved(layer: &Layer) -> SavedTheme {
-    let strings = |values: &BTreeMap<Token, Value>| {
-        values
-            .iter()
-            .map(|(token, value)| (token.name().to_owned(), value.to_string()))
-            .collect()
-    };
-    SavedTheme {
-        values: strings(&layer.values),
-        light: strings(&layer.light),
-        dark: strings(&layer.dark),
+/// Keeps `token`'s `text` in `layer`'s bad values, unless the token is there already, so the list
+/// holds at most one entry for each token.
+fn bad_value(layer: &mut Layer, token: Token, text: &str) {
+    let bad = &mut layer.bad_values;
+    if !bad.iter().any(|(seen, _)| *seen == token) {
+        bad.push((token, text.to_owned()));
     }
 }
 

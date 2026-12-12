@@ -30,27 +30,17 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
         2 => old_chart(&root, connection_2, SavedHistory::default()),
         3 => old_chart(&root, connection_2, saved_history(&root)?),
         4 => version_4(&root),
-        5 => version_5(&root, Themes::Ignored),
-        6 => version_5(&root, Themes::Read),
+        5 => version_5(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
-}
-
-/// Whether a format version has the theme layers of windows and charts.
-#[derive(Clone, Copy)]
-enum Themes {
-    /// Version 5, which has none.
-    Ignored,
-    /// Version 6.
-    Read,
 }
 
 /// Version 5 is version 4 with a list of windows, each with its key, layout and panels, in
 /// place of one layout, a chart's viewport that may be `null`, and the shells' states
 /// (ADR 0066). A missing `panels` or `shells` is empty. The windows may come in any order.
-/// Version 6 adds a `theme` to a window or a chart (ADR 0060).
-fn version_5(root: &Object<'_>, themes: Themes) -> Result<Workspace, ReadError> {
-    let windows = root.items("windows", |json, path| saved_window(json, path, themes))?;
+/// A window or a chart may have a `theme` (ADR 0060).
+fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let windows = root.items("windows", saved_window)?;
     check_windows(&windows).map_err(ReadError::Windows)?;
     let shells = match root.get("shells") {
         None => BTreeMap::new(),
@@ -79,7 +69,7 @@ fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadEr
         .collect()
 }
 
-fn saved_window(json: &Json, path: String, themes: Themes) -> Result<SavedWindow, ReadError> {
+fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
     let window = Object::new(json, path)?;
     let key = window.field("window", "an unsigned integer", as_u64)?;
     let layout = match window.get("layout") {
@@ -100,16 +90,11 @@ fn saved_window(json: &Json, path: String, themes: Themes) -> Result<SavedWindow
         Some(_) => window.items("panels", panel)?,
     };
     let mut saved = SavedWindow::new(key, layout, panels);
-    match themes {
-        Themes::Ignored => {}
-        Themes::Read => {
-            if let Some(json) = window.get("theme") {
-                saved.theme = saved_theme(json, window.path("theme"))?;
-            }
-            if let Some(json @ Json::Object(_)) = window.get("layout") {
-                chart_themes(json, window.path("layout"), &mut saved.chart_themes)?;
-            }
-        }
+    if let Some(json) = window.get("theme") {
+        saved.theme = saved_theme(json, window.path("theme"))?;
+    }
+    if let Some(json @ Json::Object(_)) = window.get("layout") {
+        chart_themes(json, window.path("layout"), &mut saved.chart_themes)?;
     }
     Ok(saved)
 }

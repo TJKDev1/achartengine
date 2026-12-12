@@ -1,4 +1,4 @@
-//! Tests of the theme layers of windows and charts, which version 6 adds (ADR 0060).
+//! Tests of the theme layers of windows and charts (ADR 0060).
 
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
@@ -15,8 +15,8 @@ const FIRST_WINDOW_END: &str = r#""panels": [0, 7]},"#;
 const SPLIT_CHART_END: &str = r#""link": null, "symbol": null}}]},"#;
 
 /// [`BASE`](super::BASE) with `window`'s theme in its first window and `chart`'s in the second
-/// chart of that window's split, in format version `version`.
-fn themed(version: u64, window: &str, chart: &str) -> String {
+/// chart of that window's split.
+fn themed(window: &str, chart: &str) -> String {
     with(
         FIRST_WINDOW_END,
         &alloc::format!(r#""panels": [0, 7], "theme": {window}}},"#),
@@ -26,17 +26,11 @@ fn themed(version: u64, window: &str, chart: &str) -> String {
         &alloc::format!(r#""link": null, "symbol": null, "theme": {chart}}}}}]}},"#),
         1,
     )
-    .replacen(
-        r#""version": 6"#,
-        &alloc::format!(r#""version": {version}"#),
-        1,
-    )
 }
 
 #[test]
-fn version_6_reads_the_themes_of_windows_and_charts() {
+fn a_workspace_reads_the_themes_of_windows_and_charts() {
     let text = themed(
-        6,
         r#"{"values": {"knob.weight": "2"}, "light": {}}"#,
         r##"{"dark": {"color.up": "#000000", "color.down": "{color.up}"}}"##,
     );
@@ -66,13 +60,7 @@ fn version_6_reads_the_themes_of_windows_and_charts() {
     assert_eq!(second.theme, SavedTheme::new(), "none");
     assert_eq!(second.chart_themes, BTreeMap::new());
 
-    let old = themed(5, r#"{"values": {"a": "1"}}"#, r#"{"light": {"b": "2"}}"#);
-    let old = Workspace::from_json(&old).unwrap();
-    let first = old.windows.first().unwrap();
-    assert!(first.theme.is_empty(), "version 5 has no themes");
-    assert!(first.chart_themes.is_empty());
-
-    let empty = Workspace::from_json(&themed(6, "{}", r#"{"values": {}}"#)).unwrap();
+    let empty = Workspace::from_json(&themed("{}", r#"{"values": {}}"#)).unwrap();
     let first = empty.windows.first().unwrap();
     assert!(first.theme.is_empty(), "an empty theme");
     assert!(
@@ -114,7 +102,7 @@ fn a_bad_theme_is_reported_with_its_path() {
         ),
     ];
     for (window, chart, error) in cases {
-        let text = themed(6, window, chart);
+        let text = themed(window, chart);
         assert_eq!(Workspace::from_json(&text), Err(error), "{text}");
     }
 }

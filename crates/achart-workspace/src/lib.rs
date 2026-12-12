@@ -2,10 +2,11 @@
 //!
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
 //! (drawings included) and the app's windows, each a [`ChartLayout`] of charts with their
-//! viewports and panes, and the theme layers of the windows and charts that have one. [`Workspace::to_json`] writes it, and
-//! [`Workspace::from_json`] reads it back from the current format version or any older one.
-//! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
-//! and reports the nodes whose plugin is missing without failing the rest.
+//! viewports and panes, and the theme layers of the windows and charts that have one.
+//! [`Workspace::to_json`] writes it, and [`Workspace::from_json`] reads it back from the current
+//! format version or any older one. [`Graph::load`](achart_core::Graph::load) then builds the
+//! graph through the host's factory, and reports the nodes whose plugin is missing without failing
+//! the rest.
 //!
 //! This crate only turns a workspace into text and back. Where workspaces live, and writing the
 //! text to a temporary file and renaming it over the old one, is the host's job (ADR 0035).
@@ -14,11 +15,11 @@
 //!
 //! # Format
 //!
-//! Version 6 looks like this:
+//! Version 5 looks like this:
 //!
 //! ```json
 //! {
-//!   "version": 6,
+//!   "version": 5,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -169,9 +170,9 @@
 //!   `values` object for both modes and `light` and `dark` objects for one, each from a token's
 //!   name to its value as a theme file writes it in quotes. A missing `theme`, or a missing
 //!   object in it, sets nothing, and neither is written empty. The names and values are kept as
-//!   strings: the host checks them when it builds the theme. Version 5 is version 6 without
-//!   `theme`. Version 6 gathers the format changes of ADR 0062 and ADR 0065 too (#296), and is
-//!   frozen once they have all landed.
+//!   strings: the host checks them when it builds the theme. `theme` came after version 5 did,
+//!   so a file without it is no older; an engine from before reads past it and drops the layers.
+//!   Version 6 moves the layers into the graph's settings layers (#296, ADR 0060).
 //! - A window's `panels` are the node ids of its panels, and `shells` holds each shell's state
 //!   in hex by the shell's id (#309). Nothing in the engine fills them yet: a read keeps what
 //!   they hold for the next write, and a missing one is empty. No node is a panel twice. A
@@ -221,7 +222,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 6;
+pub const FORMAT_VERSION: u64 = 5;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]

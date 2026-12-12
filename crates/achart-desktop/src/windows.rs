@@ -18,7 +18,7 @@ use achart_view::{
 use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 use winit::dpi::PhysicalSize;
 
-use crate::theme::saved;
+use crate::theme::saved::ThemeLayer;
 use crate::{DesktopError, ThemeStack};
 
 const DIVIDER_STROKE: Stroke = Stroke {
@@ -132,8 +132,10 @@ impl From<ChartLayoutError> for WindowError {
 /// [`draw`](Self::draw) draws a chart with a layer of its own in its own theme.
 ///
 /// [`saved`](Self::saved) gives the windows' layouts and theme layers for a workspace, and
-/// [`restore`](Self::restore) opens them again. The journal doesn't record the windows or
-/// their charts yet: they become graph state, edits that undo, with #325 (ADR 0062).
+/// [`restore`](Self::restore) opens them again. The journal doesn't record the windows, their
+/// charts or their theme layers yet: `Windows` opens them through the graph's chart edits with
+/// #357, and the layers become graph settings layers with #296, so undoing the close of a window
+/// doesn't bring its layer back until then (ADR 0060, ADR 0062).
 #[derive(Debug)]
 pub struct Windows {
     open: BTreeMap<WindowKey, ChartWindow>,
@@ -167,9 +169,10 @@ pub struct ChartWindow {
     /// without opening them (#309).
     panels: Vec<NodeId>,
     /// The window's theme layer, which may set nothing.
-    theme: Layer,
-    /// The theme layers of the charts that have one, each for a chart of `layout`.
-    chart_themes: BTreeMap<ChartId, Layer>,
+    theme: ThemeLayer,
+    /// The theme layers of the charts that have one, each for a chart of `layout`. The ids are
+    /// the layout's, which the graph's chart ids replace with #357.
+    chart_themes: BTreeMap<ChartId, ThemeLayer>,
     /// The themes resolved from the stack and the layers, which change only when they do.
     themed: Themed,
 }
@@ -213,13 +216,13 @@ impl ChartWindow {
     /// The window's theme layer, which may set nothing.
     #[must_use]
     pub const fn theme(&self) -> &Layer {
-        &self.theme
+        &self.theme.layer
     }
 
     /// The theme layer of the chart `chart`, if it has one.
     #[must_use]
     pub fn chart_theme(&self, chart: ChartId) -> Option<&Layer> {
-        self.chart_themes.get(&chart)
+        self.chart_themes.get(&chart).map(|theme| &theme.layer)
     }
 
     /// A window of `layout`'s charts, drawing `views`, which hold a view for each of them, and
@@ -236,7 +239,7 @@ impl ChartWindow {
             focus,
             hovered: None,
             panels,
-            theme: Layer::new(WINDOW_LAYER),
+            theme: ThemeLayer::new(WINDOW_LAYER),
             chart_themes: BTreeMap::new(),
             themed: Themed::default(),
         }
@@ -249,12 +252,16 @@ impl ChartWindow {
         let Some(stack) = stack else {
             return;
         };
-        let window = (!self.theme.is_empty()).then(|| self.theme.clone());
-        if let Some(layer) = &window {
+        let window = &self.theme.layer;
+        let window = (!window.is_empty()).then_some(window);
+        if let Some(layer) = window {
             self.themed.window = Some(stack.with(vec![layer.clone()]));
         }
-        for (&chart, layer) in &self.chart_themes {
-            let layers = window.iter().chain([layer]).cloned().collect();
+        for (&chart, theme) in &self.chart_themes {
+            if theme.layer.is_empty() {
+                continue;
+            }
+            let layers = window.into_iter().chain([&theme.layer]).cloned().collect();
             self.themed.charts.insert(chart, stack.with(layers));
         }
     }
@@ -276,7 +283,10 @@ impl ChartWindow {
 
     /// Takes the chart `chart` out of the layout, with its view and its theme layer. Taking the
     /// last chart leaves no layout.
-    fn take(&mut self, chart: ChartId) -> Result<(Chart, ChartView, Option<Layer>), WindowError> {
+    fn take(
+        &mut self,
+        chart: ChartId,
+    ) -> Result<(Chart, ChartView, Option<ThemeLayer>), WindowError> {
         let missing = ChartLayoutError::NoSuchChart(chart);
         let view = self.views.get(&chart).cloned().ok_or(missing)?;
         let layout = self.layout.as_mut().ok_or(missing)?;
@@ -381,8 +391,10 @@ impl Windows {
         self.open.get(&key)?.themed.window.as_ref()
     }
 
-    /// Sets the window `key`'s theme layer, which lies under its charts'. A layer that sets
-    /// nothing takes the window's away.
+    /// Sets the window `key`'s theme layer, which lies under its charts'. The layer is named
+    /// "This window" whatever its name, so [`Theme::source`] names it the same before and after a
+    /// save. A layer that sets nothing takes the window's away, with any value its saved form
+    /// held that this engine couldn't read; otherwise those stay for the next save.
     ///
     /// # Errors
     ///
@@ -392,12 +404,13 @@ impl Windows {
             .open
             .get_mut(&key)
             .ok_or(WindowError::NoSuchWindow(key))?;
-        window.theme = layer;
+        window.theme.set(layer);
         window.retheme(self.stack.as_ref());
         Ok(())
     }
 
-    /// Sets the theme layer of the chart `chart` in the window `key`. A layer that sets nothing
+    /// Sets the theme layer of the chart `chart` in the window `key`, named "This chart", as
+    /// [`set_window_theme`](Self::set_window_theme) sets a window's. A layer that sets nothing
     /// takes the chart's away.
     ///
     /// # Errors
@@ -420,7 +433,11 @@ impl Windows {
         if layer.is_empty() {
             window.chart_themes.remove(&chart);
         } else {
-            window.chart_themes.insert(chart, layer);
+            window
+                .chart_themes
+                .entry(chart)
+                .or_insert_with(|| ThemeLayer::new(CHART_LAYER))
+                .set(layer);
         }
         window.retheme(self.stack.as_ref());
         Ok(())
@@ -481,11 +498,11 @@ impl Windows {
                 key: key.0,
                 layout: window.layout.clone(),
                 panels: window.panels.clone(),
-                theme: saved::saved(&window.theme),
+                theme: window.theme.saved(),
                 chart_themes: window
                     .chart_themes
                     .iter()
-                    .map(|(&chart, layer)| (chart, saved::saved(layer)))
+                    .map(|(&chart, theme)| (chart, theme.saved()))
                     .collect(),
             })
             .collect()
@@ -494,9 +511,9 @@ impl Windows {
     /// Closes every window and opens `windows` in their place, as
     /// [`Host::open_workspace`](crate::Host::open_workspace) gives them, each with its saved
     /// key, layout and theme layers. `view` gives what each chart plots, from its window's key,
-    /// its id and its state. No window has the keyboard until the event loop says which does. Panels don't
-    /// open yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give
-    /// back (#309).
+    /// its id and its state. No window has the keyboard until the event loop says which does.
+    /// Panels don't open yet: each window keeps the ids of its panels for
+    /// [`saved`](Self::saved) to give back (#309).
     ///
     /// Windows opened later get keys above every saved one. A saved key may be the key of a
     /// window closed before.
@@ -524,11 +541,12 @@ impl Windows {
                 .collect();
             let mut restored =
                 ChartWindow::new(window.layout.clone(), views, window.panels.clone());
-            restored.theme = saved::layer(WINDOW_LAYER, &window.theme);
+            restored.theme = ThemeLayer::read(WINDOW_LAYER, &window.theme);
             restored.chart_themes = window
                 .chart_themes
                 .iter()
-                .map(|(&chart, layer)| (chart, saved::layer(CHART_LAYER, layer)))
+                .map(|(&chart, saved)| (chart, ThemeLayer::read(CHART_LAYER, saved)))
+                .filter(|(_, theme)| !theme.is_empty())
                 .collect();
             restored.retheme(self.stack.as_ref());
             self.open.insert(key, restored);
@@ -743,8 +761,9 @@ impl Windows {
     /// each divider between them. Empty if the window isn't open.
     ///
     /// A chart with a theme layer of its own draws with colours and lengths in place of tokens,
-    /// from its theme, so the window's renderer draws it as its theme says. The rest keep their
-    /// tokens for the window's [theme](Self::theme).
+    /// from its theme ([`Theme::resolve_tokens`]), so the window's renderer draws it as its theme
+    /// says, its background included. The rest keep their tokens for the window's
+    /// [theme](Self::theme), and aren't resolved again.
     ///
     /// # Errors
     ///
@@ -768,7 +787,7 @@ impl Windows {
             if let (Some(view), Some(chart)) = (window.views.get(&id), layout.chart(id)) {
                 let mut drawn = view.draw_in(graph, chart, area)?;
                 if let Some(theme) = window.themed.charts.get(&id) {
-                    resolve_tokens(&mut drawn, theme);
+                    theme.resolve_tokens(&mut drawn);
                 }
                 commands.extend(drawn);
             }
@@ -839,27 +858,6 @@ impl Windows {
             }
         }
         symbols
-    }
-}
-
-/// Puts the colours and lengths `theme` gives in place of the tokens in `commands`.
-fn resolve_tokens(commands: &mut [Command], theme: &Theme) {
-    for command in commands {
-        match command {
-            Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
-                *color = Paint::Color(theme.paint(*color));
-            }
-            Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
-                *stroke = Stroke {
-                    color: Paint::Color(theme.paint(stroke.color)),
-                    width: Length::Pixels(theme.pixels(stroke.width)),
-                };
-            }
-            Command::Text { size, color, .. } => {
-                *size = Length::Pixels(theme.pixels(*size));
-                *color = Paint::Color(theme.paint(*color));
-            }
-        }
     }
 }
 

@@ -330,15 +330,26 @@ resolving and shows in `Theme::source` why the durations are 0. The run loop pas
 to the app, when a window opens and on each switch; reading the system's reduced motion needs
 code for each platform, which #373 adds.
 
-A window's layer and a chart's ("per pane" in #257, as a pane holds one chart) save in
-`workspace.json`: the window's as a `theme` member of the window, a chart's as a `theme` member of
-the chart in the window's layout, each with `values`, `light` and `dark` tables of strings. They
-take version 6, the one bump ADR 0066 gathers for #296, and a version 5 file has none. The host
-checks the strings when it builds the theme, as it does a theme file's, and a value it can't read
-is skipped with a warning. The window's layer lies on the stack and its charts' on the window's.
-A window draws with its own theme through `MultiWindowApp::window_theme`, and a chart with a layer
-of its own resolves its drawing's tokens against its theme before the window draws it, so a chart
-without one costs nothing.
+A window's layer and a chart's layer (#257's "pane" is one chart of the layout) save in
+`workspace.json` version 5: the window's as a `theme` member of the window, a chart's as a `theme`
+member of the chart in the window's layout, each with `values`, `light` and `dark` tables of
+strings. Both members are optional, so the format version stays 5: an engine from before them reads
+past them and only drops the layers. Version 6 is the one bump #296 owns. The host checks the
+strings when it builds the theme, as it does a theme file's. A name that isn't a token and a token
+whose value doesn't read are skipped with a warning each, and kept as they were for the next save,
+so a layer from a newer engine or with a plugin's token (#256) loses nothing. The window's layer
+lies on the stack and its charts' on the window's. A window draws with its own theme through
+`MultiWindowApp::window_theme`. `ChartView` fills its area with the background token before it
+draws, and a chart with a layer of its own resolves its drawing's tokens against its theme
+(`Theme::resolve_tokens`) before the window draws it, so its background shows; the other charts keep
+their tokens and aren't resolved again.
+
+Theme layers cascade with windows and charts, which #325 made graph state with host edits, so by ADR
+0065's rule they belong in the history. With the version 6 bump (#296), a window's and a chart's
+theme layers become graph settings-layer state, keyed by the graph's window and chart ids, and
+setting one is a host edit that undoes. Until then `Windows` keeps them outside the history: undoing
+the close of a window doesn't bring its theme back, and a chart's layer is keyed by the layout's
+`ChartId` until #357 gives charts the graph's ids.
 
 ## Consequences
 
