@@ -27,6 +27,13 @@ pub use commands::{InvokeError, PluginCommands};
 /// plugin that publishes in a loop can't fill the host's memory. A [`Listener`] keeps as many.
 pub const MAX_QUEUED_BUS_MESSAGES: usize = 10_000;
 
+/// How many invocations of its commands a node may hold unread between two of its updates. They
+/// have their own budget, apart from the one its subscriptions, serve calls and connections
+/// share, so messages on a busy topic can't crowd out the commands the user runs. The user runs
+/// commands at their own pace, and the app wakes a node whose results wait at its next frame,
+/// so this many unread means the node has stopped reading them.
+pub const MAX_UNREAD_INVOCATIONS: usize = 1_000;
+
 /// How many bytes of messages the bus holds between two deliveries: 16 MiB, as many as a node
 /// may hold unread ([`MAX_UNREAD_SOCKET_BYTES`](crate::MAX_UNREAD_SOCKET_BYTES)). A
 /// [`Listener`] keeps as many.
