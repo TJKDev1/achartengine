@@ -147,9 +147,9 @@ impl FileStorage {
 
     /// The folder of `plugin`'s store. The id becomes a folder name, so it must follow the
     /// manifest's rule for ids (ADR 0012), which keeps out `/` and `\`, and also be a name
-    /// that every platform keeps apart from the others; see [`names_a_store`].
+    /// that every platform keeps apart from the others; see [`names_a_plugin`].
     fn plugin_folder(&self, plugin: &str) -> Result<PathBuf, HostError> {
-        if !names_a_store(plugin) {
+        if !names_a_plugin(plugin) {
             return Err(HostError {
                 kind: ErrorKind::Failed,
                 message: format!("`{plugin}` can't name a folder"),
@@ -170,8 +170,9 @@ impl StorageBackend for FileStorage {
     }
 }
 
-/// Whether `name` is a plugin id that can name the folder of the plugin's store.
-pub(crate) fn names_a_store(name: &str) -> bool {
+/// Whether `name` is a plugin id that names a folder of its own, such as the folder of the
+/// plugin's store or of its install.
+pub(crate) fn names_a_plugin(name: &str) -> bool {
     valid_id(name) && names_a_folder(name)
 }
 
@@ -180,7 +181,7 @@ pub(crate) fn names_a_store(name: &str) -> bool {
 /// `a.` would share `a`'s folder, and it keeps device names such as `con` and `com1`, with or
 /// without an extension, for devices. The same ids are refused on every platform, so a
 /// workspace's stores move between them.
-fn names_a_folder(id: &str) -> bool {
+pub(crate) fn names_a_folder(id: &str) -> bool {
     if id.ends_with('.') {
         return false;
     }

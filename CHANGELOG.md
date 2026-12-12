@@ -51,6 +51,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   factories (#239, ADR 0055).
 - **draw:** `KeyEvent` has an `unmodified` field, the key the layout gives with no modifier
   held, which keybindings match. Code that builds a `KeyEvent` has to set it (#61, ADR 0056).
+- **view:** `Target` has a `Control` variant for a dialog's controls, which wins over the other
+  targets, so exhaustive matches on it need a new arm (#59, ADR 0059).
 
 ### Added
 
@@ -131,6 +133,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   app's settings, the settings each plugin's new nodes start with, and the key changes in one
   TOML file the user can edit, and lists the forms for a settings screen. The theme is an app
   setting the user switches while the app runs, and T switches it in the demo (#61, ADR 0056).
+- **Plugin installs:** `achart-desktop` installs plugins from `.wasm` files into a folder the app
+  picks, keeps what the user approved for each, and asks again when an upgrade asks for more.
+  `PermissionPrompt` shows what a plugin asks for and confirms live orders on a second screen,
+  and `PluginManager` lists the installed plugins and removes them. `achart-demo --install`
+  shows the prompt (#59, ADR 0059).
 
 ### Fixed
 
