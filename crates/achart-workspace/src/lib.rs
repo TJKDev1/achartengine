@@ -392,14 +392,15 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
 }
 
 /// Whether format version [`FORMAT_VERSION`] holds `graph`: it has no windows, charts, node
-/// owners or settings layers, and its undo history names none and holds no app edits. Version
-/// 6, the bump of #296, holds them.
+/// owners, series or settings layers, and its undo history names none and holds no app edits.
+/// Version 6, the bump of #296 and #315, holds them.
 #[must_use]
 pub fn fits_format(graph: &SavedGraph) -> bool {
     graph.windows.is_empty()
         && graph.charts.is_empty()
         && graph.owners.is_empty()
         && graph.layers.is_empty()
+        && graph.series.is_empty()
         && graph
             .history
             .undo
@@ -409,8 +410,8 @@ pub fn fits_format(graph: &SavedGraph) -> bool {
             .all(|edit| !needs_version_6(edit))
 }
 
-/// Whether `edit` needs version 6: it edits a chart, a window, a node's owner or a settings
-/// layer, or it is an app edit.
+/// Whether `edit` needs version 6: it edits a chart, a window, a node's owner, a series or a
+/// settings layer, or it is an app edit.
 fn needs_version_6(edit: &SavedEdit) -> bool {
     match edit {
         SavedEdit::AddWindow { .. }
@@ -421,7 +422,11 @@ fn needs_version_6(edit: &SavedEdit) -> bool {
         | SavedEdit::SetOwner { .. }
         | SavedEdit::SetLayer { .. }
         | SavedEdit::RemoveLayer { .. }
-        | SavedEdit::App(_) => true,
+        | SavedEdit::App(_)
+        | SavedEdit::AddSeries { .. }
+        | SavedEdit::SetSeries { .. }
+        | SavedEdit::RemoveSeries { .. }
+        | SavedEdit::MoveSeries { .. } => true,
         SavedEdit::Remove { .. }
         | SavedEdit::Restore { .. }
         | SavedEdit::Replace { .. }

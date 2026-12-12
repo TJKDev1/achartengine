@@ -1,10 +1,10 @@
 //! A graph in the form a workspace stores it, and rebuilding a graph from that form (#128).
 //!
 //! A saved graph holds what a replay needs to build the graph again: the seed, each node's id
-//! and description, the connections, the drawings, the windows and the charts. It holds no
-//! outputs, so a loaded graph starts over and its sources bring their data in again. The node
-//! ids stay as they were, because each node's random numbers are seeded from its id (DESIGN §7),
-//! and the app refers to nodes by id.
+//! and description, the connections, the drawings, the windows, the charts and the series. It
+//! holds no outputs, so a loaded graph starts over and its sources bring their data in again.
+//! The node ids stay as they were, because each node's random numbers are seeded from its id
+//! (DESIGN §7), and the app refers to nodes by id.
 //!
 //! It also holds the undo history, so the user can undo the edits made before the save
 //! (ADR 0045). A load puts the history back only if the graph loaded whole and the history
@@ -22,6 +22,7 @@ use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
+use crate::series::{MAX_SERIES_ID, Series, SeriesId};
 
 /// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,6 +49,10 @@ pub struct SavedGraph {
     /// The settings layers, by key, each scoped to the workspace or to a saved chart, window or
     /// node.
     pub layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    /// The series, in the order the panes draw them (ADR 0065). They keep their ids, since hit
+    /// targets and the app name series by them. A load hands out the ids after the highest one
+    /// saved or named by the history.
+    pub series: Vec<SavedSeries>,
     /// The undo history.
     pub history: SavedHistory,
 }
@@ -168,6 +173,43 @@ pub enum SavedEdit {
     },
     /// An app edit. An undo or a redo hands its `apply` to the app.
     App(AppEdit),
+    /// Put a removed series back at position `at` in the order.
+    AddSeries {
+        /// The series' id.
+        id: SeriesId,
+        /// Its position in the order the panes draw the series.
+        at: usize,
+        /// The series.
+        series: Series,
+    },
+    /// Give series `id` the kind, settings, bound outputs, owner and placements of `series`.
+    SetSeries {
+        /// The series.
+        id: SeriesId,
+        /// What it becomes.
+        series: Series,
+    },
+    /// Take series `id` out of the graph.
+    RemoveSeries {
+        /// The series.
+        id: SeriesId,
+    },
+    /// Move series `id` to position `to` in the order.
+    MoveSeries {
+        /// The series.
+        id: SeriesId,
+        /// Its position after the edit.
+        to: usize,
+    },
+}
+
+/// A series of a [`SavedGraph`], with its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedSeries {
+    /// The series' id, which it gets again when it is loaded.
+    pub id: SeriesId,
+    /// The series.
+    pub series: Series,
 }
 
 /// A node of a [`SavedGraph`].
@@ -273,6 +315,30 @@ pub enum LoadError {
         /// The scope it names.
         scope: LayerScope,
     },
+    /// A series' id isn't below [`MAX_SERIES_ID`].
+    SeriesIdTooHigh {
+        /// The series.
+        series: SeriesId,
+    },
+    /// Two series are saved with the same id.
+    SeriesIdTwice {
+        /// The id.
+        series: SeriesId,
+    },
+    /// A series is owned by a chart or a window the saved graph doesn't have.
+    NoSuchSeriesOwner {
+        /// The series.
+        series: SeriesId,
+        /// The owner it names.
+        owner: Owner,
+    },
+    /// A series is placed on a chart the saved graph doesn't have.
+    NoSuchPlacementChart {
+        /// The series.
+        series: SeriesId,
+        /// The chart it names.
+        chart: ChartId,
+    },
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
@@ -322,6 +388,19 @@ impl fmt::Display for LoadError {
                     "a settings layer is scoped to {scope}, which wasn't saved"
                 )
             }
+            Self::SeriesIdTooHigh { series } => {
+                write!(
+                    f,
+                    "{series} isn't below the bound on series ids, {MAX_SERIES_ID}"
+                )
+            }
+            Self::SeriesIdTwice { series } => write!(f, "{series} is saved twice"),
+            Self::NoSuchSeriesOwner { series, owner } => {
+                write!(f, "{series} is owned by {owner}, which wasn't saved")
+            }
+            Self::NoSuchPlacementChart { series, chart } => {
+                write!(f, "{series} is placed on {chart}, which wasn't saved")
+            }
         }
     }
 }
@@ -331,8 +410,8 @@ impl core::error::Error for LoadError {}
 impl Graph {
     /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
     /// connections with their kinds of edge, by input port, its drawings, in drawing order, its
-    /// windows and charts, and its undo history, where an open group's edits so far are the
-    /// latest step.
+    /// windows and charts, its series in their order, and its undo history, where an open
+    /// group's edits so far are the latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -367,6 +446,13 @@ impl Graph {
             charts: self.charts.clone(),
             owners: self.owners.clone(),
             layers: self.layers.clone(),
+            series: self
+                .series_in_order()
+                .map(|(id, series)| SavedSeries {
+                    id,
+                    series: series.clone(),
+                })
+                .collect(),
             history: history.with_drawings_numbered(&numbers),
         }
     }
@@ -406,8 +492,11 @@ impl Graph {
     /// The drawings are added in their saved order and numbered from 0. The graph keeps a
     /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
     /// saved again with the graph. The windows are added next, then the charts with their saved
-    /// ids, then the owners and the settings layers. A node the factory couldn't build keeps
-    /// its owner and its layers in [`Unbuilt`].
+    /// ids, then the owners, then the series in their saved order with their saved ids, then
+    /// the settings layers. A node the factory couldn't build keeps its owner and its layers in
+    /// [`Unbuilt`]. A series keeps its kind without the graph reading it, so one whose kind the
+    /// app doesn't have is loaded too, and a series bound to an output of an unbuilt node has
+    /// no rows on that input.
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -423,13 +512,18 @@ impl Graph {
     /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved,
     /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't,
     /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved,
-    /// [`LoadError::EmptyLayerKey`] if a settings layer's key is empty, and
-    /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved.
+    /// [`LoadError::EmptyLayerKey`] if a settings layer's key is empty,
+    /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved,
+    /// [`LoadError::SeriesIdTooHigh`] if a series' id isn't below [`MAX_SERIES_ID`],
+    /// [`LoadError::SeriesIdTwice`] if two series share an id, and
+    /// [`LoadError::NoSuchSeriesOwner`] and [`LoadError::NoSuchPlacementChart`] if a series'
+    /// owner or a placement's chart wasn't saved.
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         check_windows(saved)?;
         check_owners(saved)?;
         check_layers(saved)?;
+        check_series(saved)?;
         let mut graph = Self::with_seed(saved.seed);
         let unbuilt: Vec<Unbuilt> = saved
             .nodes
@@ -455,8 +549,11 @@ impl Graph {
             // An unbuilt node keeps its owner in `unbuilt` instead.
             graph.put_owner(node, Some(owner));
         }
+        for saved in &saved.series {
+            graph.put_series(saved.id, graph.series.len(), saved.series.clone());
+        }
         for (key, layer) in &saved.layers {
-            // And its layers.
+            // An unbuilt node keeps its layers in `unbuilt` too.
             graph.put_layer(key.clone(), layer.clone());
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
@@ -546,22 +643,24 @@ impl Graph {
         false
     }
 
-    /// Whether each edit in `history` finds the nodes, drawings, charts, windows and settings
-    /// layers it names. It walks the steps to undo from the latest, and separately the steps to
-    /// redo from the next to redo, keeping track of what the edits before have removed or put
-    /// back. A restore and an add of a drawing, a chart or a window need what they put back
-    /// absent, and every other edit needs what it names there, as does a chart for the window
-    /// it is in and a layer for its scope. A layer's key mustn't be empty. Node ids at or
-    /// above the next free id count as absent, since the load reserves them. Node ids above
-    /// [`MAX_LOADED_ID`] don't fit, nor do chart and window ids at or above [`MAX_CHART_ID`]
-    /// and [`MAX_WINDOW_ID`].
+    /// Whether each edit in `history` finds the nodes, drawings, charts, windows, series and
+    /// settings layers it names. It walks the steps to undo from the latest, and separately the
+    /// steps to redo from the next to redo, keeping track of what the edits before have removed
+    /// or put back. A restore and an add of a drawing, a chart, a window or a series need what
+    /// they put back absent, and every other edit needs what it names there, as does a chart
+    /// for the window it is in, a series for its owner and its placements' charts and a layer
+    /// for its scope. A layer's key mustn't be empty. Node ids at or above the next free id
+    /// count as absent, since the load reserves them. Node ids above [`MAX_LOADED_ID`] don't
+    /// fit, nor do chart, window and series ids at or above [`MAX_CHART_ID`],
+    /// [`MAX_WINDOW_ID`] and [`MAX_SERIES_ID`].
     ///
-    /// It doesn't check the wiring: an edit that fails when it is undone clears the history
-    /// then ([`UndoError::Diverged`](super::UndoError::Diverged)).
+    /// It doesn't check the wiring or the positions of series: an edit that fails when it is
+    /// undone clears the history then ([`UndoError::Diverged`](super::UndoError::Diverged)).
     fn history_fits(&self, history: &SavedHistory) -> bool {
         history.node_ids().all(|id| id.0 <= MAX_LOADED_ID)
             && history.chart_ids().all(|id| id.0 < MAX_CHART_ID)
             && history.window_ids().all(|id| id.0 < MAX_WINDOW_ID)
+            && history.series_ids().all(|id| id.0 < MAX_SERIES_ID)
             && self.steps_fit(&history.undo)
             && self.steps_fit(&history.redo)
     }
@@ -597,6 +696,7 @@ impl Graph {
             Named::Chart(id) => self.charts.contains_key(&id),
             Named::Window(id) => self.windows.contains(&id),
             Named::Layer(key) => self.layers.contains_key(&key),
+            Named::Series(id) => self.series(id).is_some(),
         }
     }
 
@@ -706,8 +806,8 @@ impl SavedGraph {
     }
 }
 
-/// A node, a drawing, a chart, a window or a settings layer that an edit of a saved history
-/// names.
+/// A node, a drawing, a chart, a window, a series or a settings layer that an edit of a saved
+/// history names.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
     Node(NodeId),
@@ -715,6 +815,7 @@ enum Named {
     Chart(ChartId),
     Window(WindowId),
     Layer(Vec<u8>),
+    Series(SeriesId),
 }
 
 impl Named {
@@ -758,6 +859,11 @@ impl SavedHistory {
     /// must be in the graph, which a load keeps below the bound, so it needs no check.
     fn window_ids(&self) -> impl Iterator<Item = WindowId> {
         self.edits().filter_map(SavedEdit::window_id)
+    }
+
+    /// Every series id an edit names, with repeats.
+    pub(super) fn series_ids(&self) -> impl Iterator<Item = SeriesId> {
+        self.edits().filter_map(SavedEdit::series_id)
     }
 
     /// The history with each drawing id an edit names changed to its number in `numbers`.
@@ -818,6 +924,13 @@ impl SavedEdit {
             Self::RemoveLayer { key } => there(Named::Layer(key.clone())),
             // The graph doesn't read an app edit, so it fits any graph.
             Self::App(_) => true,
+            Self::AddSeries { id, series, .. } => {
+                !there(Named::Series(*id)) && series_finds(series, &there)
+            }
+            Self::SetSeries { id, series } => {
+                there(Named::Series(*id)) && series_finds(series, &there)
+            }
+            Self::RemoveSeries { id } | Self::MoveSeries { id, .. } => there(Named::Series(*id)),
         }
     }
 
@@ -834,6 +947,8 @@ impl SavedEdit {
             Self::RemoveChart { id } => Some((Named::Chart(*id), false)),
             Self::SetLayer { key, .. } => Some((Named::Layer(key.clone()), true)),
             Self::RemoveLayer { key } => Some((Named::Layer(key.clone()), false)),
+            Self::AddSeries { id, .. } => Some((Named::Series(*id), true)),
+            Self::RemoveSeries { id } => Some((Named::Series(*id), false)),
             Self::Replace { .. }
             | Self::Restart { .. }
             | Self::Connect(_)
@@ -841,6 +956,36 @@ impl SavedEdit {
             | Self::SetDrawing { .. }
             | Self::SetChart { .. }
             | Self::SetOwner { .. }
+            | Self::App(_)
+            | Self::SetSeries { .. }
+            | Self::MoveSeries { .. } => None,
+        }
+    }
+
+    /// The id of the series the edit names, if it names one.
+    fn series_id(&self) -> Option<SeriesId> {
+        match self {
+            Self::AddSeries { id, .. }
+            | Self::SetSeries { id, .. }
+            | Self::RemoveSeries { id }
+            | Self::MoveSeries { id, .. } => Some(*id),
+            Self::Remove { .. }
+            | Self::Restore { .. }
+            | Self::Replace { .. }
+            | Self::Restart { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. }
             | Self::App(_) => None,
         }
     }
@@ -865,7 +1010,11 @@ impl SavedEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => None,
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => None,
         }
     }
 
@@ -889,7 +1038,11 @@ impl SavedEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => None,
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => None,
         }
     }
 
@@ -912,7 +1065,11 @@ impl SavedEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => None,
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => None,
         }
     }
 
@@ -936,7 +1093,11 @@ impl SavedEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => None,
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => None,
         }
     }
 
@@ -963,7 +1124,11 @@ impl SavedEdit {
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => Vec::new(),
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => Vec::new(),
         }
     }
 }
@@ -1079,6 +1244,51 @@ fn check_owners(saved: &SavedGraph) -> Result<(), LoadError> {
         }
     }
     Ok(())
+}
+
+/// Checks that each series of `saved` has an id below [`MAX_SERIES_ID`] that no other series
+/// has, and that its owner and its placements' charts are saved.
+///
+/// # Errors
+///
+/// [`LoadError::SeriesIdTooHigh`], [`LoadError::SeriesIdTwice`],
+/// [`LoadError::NoSuchSeriesOwner`] and [`LoadError::NoSuchPlacementChart`], for the first series
+/// that breaks a rule.
+fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
+    let mut ids = BTreeSet::new();
+    for SavedSeries { id, series } in &saved.series {
+        if id.0 >= MAX_SERIES_ID {
+            return Err(LoadError::SeriesIdTooHigh { series: *id });
+        }
+        if !ids.insert(*id) {
+            return Err(LoadError::SeriesIdTwice { series: *id });
+        }
+        if let Some(owner) = series.owner
+            && !saved.has_owner(owner)
+        {
+            return Err(LoadError::NoSuchSeriesOwner { series: *id, owner });
+        }
+        if let Some(placement) = series
+            .placements
+            .iter()
+            .find(|placement| !saved.charts.contains_key(&placement.chart))
+        {
+            return Err(LoadError::NoSuchPlacementChart {
+                series: *id,
+                chart: placement.chart,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether `series`' owner and each of its placements' charts are there, given `there`.
+fn series_finds(series: &Series, there: impl Fn(Named) -> bool) -> bool {
+    series.owner.is_none_or(|owner| there(Named::owner(owner)))
+        && series
+            .placements
+            .iter()
+            .all(|placement| there(Named::Chart(placement.chart)))
 }
 
 /// Checks that `saved`'s window and chart ids are below their bounds, and that every chart is in

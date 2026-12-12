@@ -22,6 +22,7 @@
 //! graph. A history loaded from a workspace hasn't kept the ports, so there the factory is
 //! trusted to build the same node from its description, as a replay does.
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec;
@@ -37,6 +38,7 @@ use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 use crate::layer::SettingsLayer;
+use crate::series::{Series, SeriesId};
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
@@ -273,14 +275,17 @@ impl Graph {
         Ok(())
     }
 
-    /// Sets the history to `history`, and journals it. The drawing and chart ids it names are
-    /// no longer handed out, as if their drawings and charts had been added.
+    /// Sets the history to `history`, and journals it. The drawing, chart and series ids it
+    /// names are no longer handed out, as if their drawings, charts and series had been added.
     pub(super) fn set_history(&mut self, history: SavedHistory) {
         if let Some(top) = history.drawing_ids().max() {
             self.next_drawing = self.next_drawing.max(top.0.saturating_add(1));
         }
         if let Some(top) = history.chart_ids().max() {
             self.reserve_chart(top);
+        }
+        if let Some(top) = history.series_ids().max() {
+            self.reserve_series(top);
         }
         self.history.set(&history);
         self.revised();
@@ -443,6 +448,18 @@ pub(super) enum InverseEdit {
     SetLayer { key: Vec<u8>, layer: SettingsLayer },
     /// [`HostEdit::RemoveLayer`].
     RemoveLayer { key: Vec<u8> },
+    /// [`HostEdit::AddSeries`], putting a removed series back in its place.
+    AddSeries {
+        id: SeriesId,
+        at: usize,
+        series: Series,
+    },
+    /// [`HostEdit::SetSeries`].
+    SetSeries { id: SeriesId, series: Series },
+    /// [`HostEdit::RemoveSeries`].
+    RemoveSeries { id: SeriesId },
+    /// [`HostEdit::MoveSeries`].
+    MoveSeries { id: SeriesId, to: usize },
 }
 
 impl InverseEdit {
@@ -484,7 +501,11 @@ impl InverseEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => Vec::new(),
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => Vec::new(),
         }
     }
 
@@ -537,10 +558,22 @@ impl InverseEdit {
             },
             Self::RemoveLayer { key } => HostEdit::RemoveLayer { key: key.clone() },
             Self::App(edit) => HostEdit::App(edit.clone()),
+            Self::AddSeries { id, at, series } => HostEdit::AddSeries {
+                id: *id,
+                at: *at,
+                series: Box::new(series.clone()),
+            },
+            Self::SetSeries { id, series } => HostEdit::SetSeries {
+                id: *id,
+                series: Box::new(series.clone()),
+            },
+            Self::RemoveSeries { id } => HostEdit::RemoveSeries { id: *id },
+            Self::MoveSeries { id, to } => HostEdit::MoveSeries { id: *id, to: *to },
         }
     }
 
     /// The edit as a workspace stores it, without the ports.
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
     fn to_saved(&self) -> SavedEdit {
         let saved_node = |node: &NodeId, description: &NodeDescription| SavedNode {
             id: *node,
@@ -597,10 +630,22 @@ impl InverseEdit {
             },
             Self::RemoveLayer { key } => SavedEdit::RemoveLayer { key: key.clone() },
             Self::App(edit) => SavedEdit::App(edit.clone()),
+            Self::AddSeries { id, at, series } => SavedEdit::AddSeries {
+                id: *id,
+                at: *at,
+                series: series.clone(),
+            },
+            Self::SetSeries { id, series } => SavedEdit::SetSeries {
+                id: *id,
+                series: series.clone(),
+            },
+            Self::RemoveSeries { id } => SavedEdit::RemoveSeries { id: *id },
+            Self::MoveSeries { id, to } => SavedEdit::MoveSeries { id: *id, to: *to },
         }
     }
 
     /// The edit a workspace stored, with no ports to check.
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
     fn from_saved(saved: &SavedEdit) -> Self {
         match saved {
             SavedEdit::Remove { node } => Self::Remove { node: *node },
@@ -657,6 +702,17 @@ impl InverseEdit {
             },
             SavedEdit::RemoveLayer { key } => Self::RemoveLayer { key: key.clone() },
             SavedEdit::App(edit) => Self::App(edit.clone()),
+            SavedEdit::AddSeries { id, at, series } => Self::AddSeries {
+                id: *id,
+                at: *at,
+                series: series.clone(),
+            },
+            SavedEdit::SetSeries { id, series } => Self::SetSeries {
+                id: *id,
+                series: series.clone(),
+            },
+            SavedEdit::RemoveSeries { id } => Self::RemoveSeries { id: *id },
+            SavedEdit::MoveSeries { id, to } => Self::MoveSeries { id: *id, to: *to },
         }
     }
 }
@@ -856,7 +912,11 @@ impl Inverse {
                 | InverseEdit::SetOwner { .. }
                 | InverseEdit::SetLayer { .. }
                 | InverseEdit::RemoveLayer { .. }
-                | InverseEdit::App(_),
+                | InverseEdit::App(_)
+                | InverseEdit::AddSeries { .. }
+                | InverseEdit::SetSeries { .. }
+                | InverseEdit::RemoveSeries { .. }
+                | InverseEdit::MoveSeries { .. },
             )
             | None => None,
         };

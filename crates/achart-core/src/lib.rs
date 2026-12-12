@@ -96,6 +96,7 @@ mod meta;
 mod recompute;
 mod rng;
 mod schema;
+mod series;
 mod validity;
 
 pub use change::{Change, first_changed_row};
@@ -110,8 +111,8 @@ pub use drawing::{Drawing, DrawingId};
 pub use graph::{
     AppEdit, ConnectError, Connection, Context, Edge, Graph, Input, InputPort, LoadError, Loaded,
     MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError,
-    RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt, Unconnected, UndoError,
-    Walked,
+    RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected,
+    UndoError, Walked,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use layer::{LayerError, LayerScope, SettingsLayer};
@@ -119,6 +120,7 @@ pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
+pub use series::{AxisId, MAX_SERIES_ID, PaneId, Placement, Series, SeriesError, SeriesId};
 pub use validity::Validity;
 
 /// Version of this crate, as set in `Cargo.toml`.

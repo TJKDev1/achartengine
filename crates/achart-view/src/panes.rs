@@ -6,19 +6,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::Timestamp;
+use achart_core::{AxisId, PaneId, Timestamp};
 
 use crate::scale::Span;
 use crate::viewport::{Viewport, YRange, extent, widened};
-
-/// Names a pane of a [`PaneLayout`]. It stays the same when panes move or others are removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PaneId(pub u64);
-
-/// Names a y-axis of a [`PaneLayout`], unique across all its panes. A series keeps the id of the
-/// axis whose scale places its values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AxisId(pub u64);
 
 /// A pane: one plot of the chart, with its share of the height and its y-axes.
 #[derive(Clone, Debug, PartialEq)]

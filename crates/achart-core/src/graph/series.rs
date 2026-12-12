@@ -1,0 +1,360 @@
+//! The series the graph keeps for the host, and the changes queued for each (ADR 0065).
+//!
+//! Series change no output, but adding, changing, moving and removing one are host edits like
+//! the others. The journal records them, so a replay ends with the same series in the same
+//! order. The history takes them back, so one undo walks back through node, chart and series
+//! edits in the order the user made them.
+//!
+//! The graph doesn't run a series. It queues for each the changes of the outputs it is bound
+//! to, which the host takes with [`Graph::take_series_changes`] and feeds to the series'
+//! plugin. The queues are the host's, outside the journal and the history: a replay or an undo
+//! starts each series it adds from a reset.
+
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::mem;
+
+use super::Graph;
+use super::history::InverseEdit;
+use crate::change::Change;
+use crate::chart::{ChartId, Owner};
+use crate::dataset::Dataset;
+use crate::graph::OutputPort;
+use crate::journal::HostEdit;
+use crate::series::{MAX_SERIES_ID, Series, SeriesError, SeriesId};
+
+impl Graph {
+    /// Adds `series` after the others, so the panes draw it on top, and returns its id, one
+    /// above every id the graph has handed out or its history names. The first
+    /// [take](Self::take_series_changes) is a reset of each input.
+    ///
+    /// # Errors
+    ///
+    /// [`SeriesError::NoSuchOwner`] if the graph doesn't have its owner,
+    /// [`SeriesError::NoSuchChart`] if it doesn't have a placement's chart, and
+    /// [`SeriesError::IdsExhausted`] if the next id isn't below [`MAX_SERIES_ID`].
+    pub fn add_series(&mut self, series: Series) -> Result<SeriesId, SeriesError> {
+        self.check_series(&series)?;
+        let id = SeriesId(self.next_series);
+        // With the series checked, only an id at the bound is refused: every series and every
+        // id the history names is below the next id.
+        if self.put_series(id, self.series.len(), series) {
+            Ok(id)
+        } else {
+            Err(SeriesError::IdsExhausted)
+        }
+    }
+
+    /// Gives series `id` the kind, settings, bound outputs, owner and placements of `series`.
+    /// Setting what it has records nothing. A series whose bound outputs changed starts again
+    /// from a reset of each input.
+    ///
+    /// # Errors
+    ///
+    /// [`SeriesError::NoSuchSeries`] if there is no such series, and the errors of
+    /// [`add_series`](Self::add_series) for an owner or a chart the graph doesn't have.
+    pub fn set_series(&mut self, id: SeriesId, series: Series) -> Result<(), SeriesError> {
+        let at = self.series_at(id).ok_or(SeriesError::NoSuchSeries(id))?;
+        self.check_series(&series)?;
+        let Some(current) = self.series.get_mut(at) else {
+            return Err(SeriesError::NoSuchSeries(id));
+        };
+        if current.series == series {
+            return Ok(());
+        }
+        if current.series.inputs != series.inputs {
+            current.queue = SeriesQueue::new(series.inputs.len());
+        }
+        let old = mem::replace(&mut current.series, series.clone());
+        self.record(
+            HostEdit::SetSeries {
+                id,
+                series: Box::new(series),
+            },
+            vec![InverseEdit::SetSeries { id, series: old }],
+        );
+        Ok(())
+    }
+
+    /// Takes series `id` out of the graph and returns it, or `None` if there is no such series.
+    /// An undo puts it back in its place in the order.
+    pub fn remove_series(&mut self, id: SeriesId) -> Option<Series> {
+        let at = self.series_at(id)?;
+        let KeptSeries { series, .. } = self.series.remove(at);
+        self.record(
+            HostEdit::RemoveSeries { id },
+            vec![InverseEdit::AddSeries {
+                id,
+                at,
+                series: series.clone(),
+            }],
+        );
+        Some(series)
+    }
+
+    /// Moves series `id` to position `to` in the order the panes draw the series, counting
+    /// from 0 at the bottom, as when the user puts volume under the candles. Moving it to the
+    /// position it has records nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`SeriesError::NoSuchSeries`] if there is no such series, and
+    /// [`SeriesError::NoSuchPosition`] if `to` isn't below the number of series.
+    pub fn move_series(&mut self, id: SeriesId, to: usize) -> Result<(), SeriesError> {
+        let from = self.series_at(id).ok_or(SeriesError::NoSuchSeries(id))?;
+        if to >= self.series.len() {
+            return Err(SeriesError::NoSuchPosition(to));
+        }
+        if from == to {
+            return Ok(());
+        }
+        let moved = self.series.remove(from);
+        self.series.insert(to, moved);
+        self.record(
+            HostEdit::MoveSeries { id, to },
+            vec![InverseEdit::MoveSeries { id, to: from }],
+        );
+        Ok(())
+    }
+
+    /// Series `id`, if the graph has it.
+    #[must_use]
+    pub fn series(&self, id: SeriesId) -> Option<&Series> {
+        self.series
+            .iter()
+            .find(|kept| kept.id == id)
+            .map(|kept| &kept.series)
+    }
+
+    /// Every series with its id, in the order the panes draw them: the first at the bottom, so
+    /// later ones cover it. That is the order of id unless [`move_series`](Self::move_series)
+    /// moved one.
+    pub fn series_in_order(&self) -> impl Iterator<Item = (SeriesId, &Series)> {
+        self.series.iter().map(|kept| (kept.id, &kept.series))
+    }
+
+    /// The changes of series `id`'s bound outputs since the last take, one list per input, in
+    /// the order of its inputs. `None` if there is no such series.
+    ///
+    /// An input's list is a reset of its output's whole dataset when the series is new, its
+    /// bound outputs changed or [`reset_series`](Self::reset_series) asked for one. It is also
+    /// a reset once more rows are queued than the output holds, so a series on a hidden chart
+    /// costs at most a copy of its rows. It is empty for an output with no dataset, such as one of a removed node: the
+    /// input has no rows, and its next list with rows is a reset.
+    pub fn take_series_changes(&mut self, id: SeriesId) -> Option<Vec<Vec<Change>>> {
+        let Self {
+            series, outputs, ..
+        } = self;
+        let kept = series.iter_mut().find(|kept| kept.id == id)?;
+        let taken = kept
+            .series
+            .inputs
+            .iter()
+            .zip(&mut kept.queue.inputs)
+            .map(|(&input, queued)| queued.take(dataset_at(outputs, input)))
+            .collect();
+        Some(taken)
+    }
+
+    /// Makes the next [take](Self::take_series_changes) of series `id` a reset of every input,
+    /// as the host asks after a Feed failed and left the series' copies in a state it doesn't
+    /// know. Returns `false` if there is no such series.
+    pub fn reset_series(&mut self, id: SeriesId) -> bool {
+        let Some(kept) = self.series.iter_mut().find(|kept| kept.id == id) else {
+            return false;
+        };
+        kept.queue = SeriesQueue::new(kept.series.inputs.len());
+        true
+    }
+
+    /// Puts `series` in the graph as `id` at position `at` and records the edit, for
+    /// [`add_series`](Self::add_series), a load, and an undo or a replay of an add. Returns
+    /// `false`, changing nothing, if `id` is taken or isn't below [`MAX_SERIES_ID`], `at` is
+    /// past the end, or the graph doesn't have the series' owner or a placement's chart.
+    pub(super) fn put_series(&mut self, id: SeriesId, at: usize, series: Series) -> bool {
+        if id.0 >= MAX_SERIES_ID
+            || at > self.series.len()
+            || self.series_at(id).is_some()
+            || self.check_series(&series).is_err()
+        {
+            return false;
+        }
+        self.reserve_series(id);
+        let queue = SeriesQueue::new(series.inputs.len());
+        let kept = KeptSeries {
+            id,
+            series: series.clone(),
+            queue,
+        };
+        self.series.insert(at, kept);
+        self.record(
+            HostEdit::AddSeries {
+                id,
+                at,
+                series: Box::new(series),
+            },
+            vec![InverseEdit::RemoveSeries { id }],
+        );
+        true
+    }
+
+    /// Removes the series `chart` owns, and takes `chart` out of the placements of the others
+    /// with [`set_series`](Self::set_series), in order, for a removal of the chart.
+    pub(super) fn clear_chart_from_series(&mut self, chart: ChartId) {
+        for id in self.series_owned_by(Owner::Chart(chart)) {
+            self.remove_series(id);
+        }
+        let placed: Vec<(SeriesId, Series)> = self
+            .series
+            .iter()
+            .filter(|kept| kept.series.is_placed_on(chart))
+            .map(|kept| (kept.id, kept.series.clone()))
+            .collect();
+        for (id, mut series) in placed {
+            series
+                .placements
+                .retain(|placement| placement.chart != chart);
+            // Can't fail: the series is there, and so are its owner and its other charts.
+            let _kept = self.set_series(id, series);
+        }
+    }
+
+    /// The series `owner` owns, in the order the panes draw them.
+    pub(super) fn series_owned_by(&self, owner: Owner) -> Vec<SeriesId> {
+        self.series
+            .iter()
+            .filter(|kept| kept.series.owner == Some(owner))
+            .map(|kept| kept.id)
+            .collect()
+    }
+
+    /// Whether a series is owned by `chart` or placed on it.
+    pub(super) fn chart_has_series(&self, chart: ChartId) -> bool {
+        self.series.iter().any(|kept| {
+            kept.series.owner == Some(Owner::Chart(chart)) || kept.series.is_placed_on(chart)
+        })
+    }
+
+    /// Stops handing out `id` and the ids below it to new series.
+    pub(super) fn reserve_series(&mut self, id: SeriesId) {
+        self.next_series = self.next_series.max(id.0.saturating_add(1));
+    }
+
+    /// Series `id`'s position in the order, or `None` if there is no such series.
+    fn series_at(&self, id: SeriesId) -> Option<usize> {
+        self.series.iter().position(|kept| kept.id == id)
+    }
+
+    /// Checks that the graph has `series`' owner and each of its placements' charts.
+    fn check_series(&self, series: &Series) -> Result<(), SeriesError> {
+        if let Some(owner) = series.owner
+            && !self.has_owner(owner)
+        {
+            return Err(SeriesError::NoSuchOwner(owner));
+        }
+        match series
+            .placements
+            .iter()
+            .find(|placement| !self.charts.contains_key(&placement.chart))
+        {
+            Some(placement) => Err(SeriesError::NoSuchChart(placement.chart)),
+            None => Ok(()),
+        }
+    }
+
+    /// Queues `change`, which `output` just made, for each series input bound to it.
+    pub(super) fn queue_for_series(&mut self, output: OutputPort, change: &Change) {
+        let held = self.output(output).map_or(0, Dataset::row_count);
+        for kept in &mut self.series {
+            for (&input, queued) in kept.series.inputs.iter().zip(&mut kept.queue.inputs) {
+                if input == output {
+                    queued.push(change, held);
+                }
+            }
+        }
+    }
+}
+
+/// A series the graph keeps, with its id and what is queued for it.
+#[derive(Debug)]
+pub(super) struct KeptSeries {
+    id: SeriesId,
+    series: Series,
+    queue: SeriesQueue,
+}
+
+/// What is queued for each input of a series, in the order of its inputs.
+#[derive(Debug)]
+struct SeriesQueue {
+    inputs: Vec<InputQueue>,
+}
+
+impl SeriesQueue {
+    /// A queue for `inputs` inputs, whose next take is a reset of each.
+    fn new(inputs: usize) -> Self {
+        Self {
+            inputs: vec![InputQueue::Reset; inputs],
+        }
+    }
+}
+
+/// What is queued for one input of a series.
+#[derive(Clone, Debug)]
+enum InputQueue {
+    /// The next take is a reset of the output's whole dataset. A reset reads the dataset when
+    /// it is taken, so the queue holds no rows.
+    Reset,
+    /// The changes since the last take, and how many rows they hold together.
+    Changes { changes: Vec<Change>, rows: usize },
+}
+
+impl InputQueue {
+    /// Queues `change`, after which the output holds `held` rows.
+    ///
+    /// A reset, or a change that brings the rows queued past `held`, turns the queue into a
+    /// reset: past that point the changes cost more to send than the rows they lead to.
+    fn push(&mut self, change: &Change, held: usize) {
+        let Self::Changes { changes, rows } = self else {
+            return;
+        };
+        let added = match change {
+            Change::Reset(_) => {
+                *self = Self::Reset;
+                return;
+            }
+            Change::Append(appended) => appended.row_count(),
+            Change::UpdateLast(_) => 1,
+            Change::Revise { with, .. } => with.row_count(),
+        };
+        *rows = rows.saturating_add(added);
+        if *rows > held {
+            *self = Self::Reset;
+        } else {
+            changes.push(change.clone());
+        }
+    }
+
+    /// Hands over what is queued for the input bound to `dataset`, and leaves the queue empty.
+    /// With no dataset there are no rows to send, and nothing is taken: an output's next
+    /// dataset comes as a reset, which turns the queue into one.
+    fn take(&mut self, dataset: Option<&Dataset>) -> Vec<Change> {
+        let Some(dataset) = dataset else {
+            return Vec::new();
+        };
+        let empty = Self::Changes {
+            changes: Vec::new(),
+            rows: 0,
+        };
+        match mem::replace(self, empty) {
+            Self::Reset => vec![Change::Reset(dataset.clone())],
+            Self::Changes { changes, .. } => changes,
+        }
+    }
+}
+
+/// The dataset on `port` among `outputs`, the graph's datasets by node and port, as
+/// [`Graph::output`] reads it.
+fn dataset_at(outputs: &[Vec<Option<Dataset>>], port: OutputPort) -> Option<&Dataset> {
+    outputs.get(port.node.0)?.get(port.port)?.as_ref()
+}

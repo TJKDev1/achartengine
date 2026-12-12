@@ -240,6 +240,7 @@ fn graph(
         charts: BTreeMap::new(),
         owners: BTreeMap::new(),
         layers: BTreeMap::new(),
+        series: Vec::new(),
         history,
     })
 }
