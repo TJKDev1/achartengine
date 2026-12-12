@@ -50,6 +50,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "settings_schema"
+path = "fuzz_targets/settings_schema.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "manifest"
 path = "fuzz_targets/manifest.rs"
 test = false

@@ -2,6 +2,7 @@
 //! and its encoding at compile time.
 
 use achart_core::ColumnType;
+use alloc::string::String;
 use core::ops::RangeInclusive;
 
 use super::{
@@ -287,6 +288,7 @@ impl StaticSettingsSchema {
                 .copied()
                 .map(StaticGroup::to_group)
                 .collect(),
+            ..SettingsSchema::default()
         }
     }
 
@@ -314,25 +316,14 @@ impl StaticSettingsSchema {
 
 impl StaticGroup {
     fn to_group(self) -> Group {
-        Group {
-            label: self.label.into(),
-            fields: self
-                .fields
-                .iter()
-                .copied()
-                .map(StaticField::to_field)
-                .collect(),
-        }
+        let fields = self.fields.iter().copied().map(StaticField::to_field);
+        Group::abi_10(self.label.into(), fields.collect())
     }
 }
 
 impl StaticField {
     fn to_field(self) -> Field {
-        Field {
-            name: self.name.into(),
-            label: self.label.into(),
-            kind: self.kind.to_kind(),
-        }
+        Field::abi_10(self.name.into(), self.label.into(), self.kind.to_kind())
     }
 }
 
@@ -349,6 +340,8 @@ impl StaticFieldKind {
                 min,
                 max,
                 step,
+                slider: None,
+                unit: String::new(),
             },
             Self::F64 {
                 default,
@@ -360,6 +353,8 @@ impl StaticFieldKind {
                 min,
                 max,
                 step,
+                slider: None,
+                unit: String::new(),
             },
             Self::Bool { default } => FieldKind::Bool { default },
             Self::Text { default } => FieldKind::Text {

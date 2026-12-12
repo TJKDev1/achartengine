@@ -76,6 +76,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `UnknownPalette`, `BadColor`, `BadLength` and `BadMotion`, and has variants for the new
   syntax and for a file over 64 KiB (#255, ADR 0060).
 - **desktop:** `palette` is `chosen_theme`, which returns a `BuiltIn` (#255).
+- **abi:** `SettingsSchema` has a settings version, presets and steps, `Group` a role, `Field`
+  an importance, help, `when` and whether it is local, and `FieldKind::Int` and
+  `FieldKind::F64` a slider and a unit, so code that builds them has to set the new fields. A
+  schema read from ABI version 10's layout has them at their defaults (#294, ADR 0062).
 
 ### Added
 
@@ -184,6 +188,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   for both modes (#255, ADR 0060).
 - **Theme files** have `[light]` and `[dark]` sections and `modes`, and skip a name they don't
   know with a warning, so a theme written for a newer app still loads (#255, ADR 0060).
+- **abi:** `SettingsSchema::decode_abi_11` reads ADR 0062's layout of the settings section,
+  which ABI version 11 brings (#314): migration steps, built-in presets, and what a generated
+  form needs. It refuses a panel's style groups (#294).
 
 ### Changed
 
