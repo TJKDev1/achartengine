@@ -11,9 +11,11 @@ use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
 use achart_draw::{Length, Paint, Point};
 use winit::dpi::PhysicalSize;
 
-use super::{MultiWindowApp, ONLY, OneWindow, monotonic_now, next_step_at, windows_to_change};
+use super::{
+    MultiWindowApp, ONLY, OneWindow, attributes, monotonic_now, next_step_at, windows_to_change,
+};
 use crate::tests::empty_folder;
-use crate::{App, DesktopError, FileStorage, Host, WindowKey};
+use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
 
 /// An app that records what it was given, and answers with what the test set.
 #[derive(Default)]
@@ -308,4 +310,43 @@ fn a_window_closes_by_default() {
     let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
     assert!(Defaults.close_requested(&mut host).unwrap());
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_icon_needs_four_bytes_for_each_pixel() {
+    assert!(WindowIcon::from_rgba(vec![0; 2 * 3 * 4], 2, 3).is_ok());
+    for (case, len) in [
+        ("a pixel short", 2 * 3 * 4 - 4),
+        ("a byte short", 2 * 3 * 4 - 1),
+    ] {
+        let Err(error) = WindowIcon::from_rgba(vec![0; len], 2, 3) else {
+            panic!("{case} of 2 by 3 makes an icon");
+        };
+        assert!(
+            error.to_string().starts_with("bad window icon: "),
+            "{case}: {error}"
+        );
+        assert!(
+            std::error::Error::source(&error).is_some(),
+            "{case}: the cause"
+        );
+    }
+}
+
+#[test]
+fn every_window_gets_the_title_and_the_icon() {
+    let mut options = WindowOptions {
+        title: String::new(),
+        step_every: Duration::from_millis(250),
+        theme: Theme::new(Palette::Dark),
+        icon: None,
+    };
+    let plain = attributes("chart".into(), &options);
+    assert_eq!(plain.title, "chart");
+    assert!(plain.window_icon.is_none(), "the system's icon");
+    options.icon = Some(WindowIcon::from_rgba(vec![0; 4], 1, 1).unwrap());
+    assert!(
+        attributes("chart".into(), &options).window_icon.is_some(),
+        "the app's icon"
+    );
 }
