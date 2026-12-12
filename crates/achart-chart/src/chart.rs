@@ -3,8 +3,8 @@
 
 use achart_core::{Dataset, Graph, OutputPort, Timestamp};
 use achart_draw::input::{
-    Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, WheelDelta,
-    WheelEvent,
+    Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
+    WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke};
@@ -17,6 +17,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{ChartError, Size};
+use fingers::{Fingers, Gesture};
+
+mod fingers;
 
 /// Pixels left free around the plot, for the legend at the top.
 const MARGIN: f64 = 24.0;
@@ -26,6 +29,9 @@ const ZOOM_STEP: f64 = 1.25;
 /// The pixels of a touchpad's scroll that zoom as much as one notch of a wheel. A browser
 /// scrolls about 100 pixels a notch.
 const PIXELS_PER_NOTCH: f64 = 100.0;
+/// The least horizontal distance between two fingers that zooms. Fingers above one another
+/// have almost none, and a change of a pixel or two there would zoom by a large factor.
+const MIN_PINCH_SPREAD: f32 = 16.0;
 /// Where the legend's baseline starts, from the chart's top-left corner.
 const LEGEND_ORIGIN: Point = Point::new(24.0, 17.0);
 const LEGEND_SIZE: Length = Length::Token(LengthToken::SmallTextSize);
@@ -51,8 +57,9 @@ pub struct Plot {
 ///
 /// It draws the range of a layout's [`Chart`], which the methods take: every row while the
 /// chart's viewport is `None`, as a new chart's is, and the viewport's range once the user
-/// moves it (ADR 0066). Dragging with the primary button pans, the wheel zooms around the
-/// pointer, and Home shows every row again, each by setting the chart's viewport. A crosshair
+/// moves it (ADR 0066). Dragging with the primary button or one finger pans, the wheel zooms
+/// around the pointer, two fingers zoom around their midpoint, and Home shows every row again,
+/// each by setting the chart's viewport. A crosshair
 /// follows the pointer, snapped to the nearest row of the first plot, and the legend shows each
 /// plot's value there, or its last value while the pointer is outside the chart. It plots every
 /// line in one pane and doesn't read the chart's panes yet (#292).
@@ -66,6 +73,8 @@ pub struct ChartView {
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
     dragged_to: Option<Point>,
+    /// The fingers on the chart.
+    fingers: Fingers,
     /// The time of the crosshair of a chart this one is linked to, which it shows while the
     /// pointer isn't over it.
     followed: Option<Timestamp>,
@@ -79,6 +88,7 @@ impl ChartView {
             plots,
             pointer: None,
             dragged_to: None,
+            fingers: Fingers::default(),
             followed: None,
         }
     }
@@ -119,7 +129,7 @@ impl ChartView {
             Input::Pointer(event) => self.pointer_event(graph, viewport, event, area),
             Input::Wheel(event) => self.wheel(graph, viewport, event, area),
             Input::Key(event) => Ok(key(viewport, event)),
-            Input::Touch(_) => Ok(false),
+            Input::Touch(event) => self.touch(graph, viewport, event, area),
         }
     }
 
@@ -203,11 +213,19 @@ impl ChartView {
         changed
     }
 
-    /// Forgets where the pointer is and the crosshair it follows, as when the chart moves to
-    /// another window.
+    /// Whether a finger is on the chart, so a host sends the next touches here even if they
+    /// start over another chart.
+    #[must_use]
+    pub fn touched(&self) -> bool {
+        self.fingers.any()
+    }
+
+    /// Forgets where the pointer is, the fingers on the chart and the crosshair it follows, as
+    /// when the chart moves to another window.
     pub fn forget_pointer(&mut self) {
         self.pointer = None;
         self.dragged_to = None;
+        self.fingers.clear();
         self.followed = None;
     }
 
@@ -269,6 +287,51 @@ impl ChartView {
         Ok(())
     }
 
+    /// Pans with one finger as a drag does, and zooms with two, and says whether the viewport
+    /// moved. Touches don't move the crosshair.
+    fn touch(
+        &mut self,
+        graph: &Graph,
+        viewport: &mut Option<Viewport>,
+        event: &TouchEvent,
+        area: Area,
+    ) -> Result<bool, ChartError> {
+        let before = *viewport;
+        match self.fingers.touch(event) {
+            None => return Ok(false),
+            Some(Gesture::Pan(points)) => self.pan(graph, viewport, points, area)?,
+            Some(Gesture::Pinch { from, to }) => self.pinch(graph, viewport, [from, to], area)?,
+        }
+        Ok(*viewport != before)
+    }
+
+    /// Zooms `viewport` by how far the fingers moved apart or together, and pans it by how
+    /// far their midpoint moved, so the times under the fingers stay under them.
+    ///
+    /// The chart zooms its time axis alone, so the factor is the ratio of the horizontal
+    /// distances between the fingers. That keeps the time under each finger under it, which
+    /// the straight distance wouldn't on a slanted pinch.
+    fn pinch(
+        &self,
+        graph: &Graph,
+        viewport: &mut Option<Viewport>,
+        [from, to]: [[Point; 2]; 2],
+        area: Area,
+    ) -> Result<(), ChartError> {
+        let (spread_from, spread_to) = (spread(from), spread(to));
+        let (middle_from, middle_to) = (midpoint(from), midpoint(to));
+        if spread_from >= MIN_PINCH_SPREAD
+            && spread_to >= MIN_PINCH_SPREAD
+            && let Some(current) = self.current_viewport(graph, *viewport)?
+        {
+            let factor = f64::from(spread_from) / f64::from(spread_to);
+            if let Some(zoomed) = zoomed(current, factor, middle_from, area)? {
+                *viewport = Some(zoomed);
+            }
+        }
+        self.pan(graph, viewport, [middle_from, middle_to], area)
+    }
+
     fn wheel(
         &self,
         graph: &Graph,
@@ -290,17 +353,12 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(mut zoomed) = self.current_viewport(graph, *viewport)? else {
+        let Some(current) = self.current_viewport(graph, *viewport)? else {
             return Ok(false);
         };
-        let Some(x) = x_scale(&zoomed, area)? else {
+        let Some(zoomed) = zoomed(current, factor, event.point, area)? else {
             return Ok(false);
         };
-        let anchor = x.time_at(f64::from(event.point.x));
-        // A scroll so large that the factor isn't finite leaves the range as it is.
-        if zoomed.zoom(factor, anchor).is_err() {
-            return Ok(false);
-        }
         *viewport = Some(zoomed);
         Ok(true)
     }
@@ -502,6 +560,36 @@ fn pane_clip(area: Area, commands: Vec<Command>) -> Command {
         },
         commands,
     }
+}
+
+/// `viewport` with its range `factor` times as wide, keeping the time under `point` of the
+/// chart in `area` where it is, or `None` if the area is too small for the margins or the
+/// factor isn't finite.
+fn zoomed(
+    mut viewport: Viewport,
+    factor: f64,
+    point: Point,
+    area: Area,
+) -> Result<Option<Viewport>, ChartError> {
+    let Some(x) = x_scale(&viewport, area)? else {
+        return Ok(None);
+    };
+    let anchor = x.time_at(f64::from(point.x));
+    // A scroll so large that the factor isn't finite leaves the range as it was.
+    Ok(viewport.zoom(factor, anchor).ok().map(|()| viewport))
+}
+
+/// The horizontal distance between two fingers.
+fn spread([first, second]: [Point; 2]) -> f32 {
+    (first.x - second.x).abs()
+}
+
+/// The point halfway between two fingers.
+fn midpoint([first, second]: [Point; 2]) -> Point {
+    Point::new(
+        f32::midpoint(first.x, second.x),
+        f32::midpoint(first.y, second.y),
+    )
 }
 
 /// Where the legend of the chart in `area` starts.

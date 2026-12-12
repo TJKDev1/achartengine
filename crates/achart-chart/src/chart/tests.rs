@@ -2,7 +2,9 @@ use achart_core::{
     Change, Column, ColumnValues, Context, Dataset, Graph, Input as NodeInput, Node,
     NodeDescription, NodeError, Schema, Timestamp,
 };
-use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, WheelDelta};
+use achart_draw::input::{
+    Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase, WheelDelta,
+};
 use achart_draw::{Command, Point, Rect};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
 use alloc::boxed::Box;
@@ -11,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{ChartView, MARGIN, Plot};
-use crate::testing::{graph, key, leaves, plot, pointer, range, wheel, wheel_by};
+use crate::testing::{graph, key, leaves, plot, pointer, range, touch, wheel, wheel_by};
 use crate::{ChartError, Size};
 
 /// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
@@ -614,4 +616,208 @@ fn a_click_doesnt_stop_a_chart_following_new_rows() {
     let moved = pointer(PointerAction::Moved, 144.0, 50.0);
     chart.input(&graph, &moved, SIZE).unwrap();
     assert!(chart.viewport().is_some(), "a drag stops it");
+}
+
+/// Touches in order, each with whether it changed the chart, and the range shown after them.
+struct TouchCase {
+    name: &'static str,
+    touches: &'static [(TouchPhase, u64, f32, bool)],
+    range: Option<(i64, i64)>,
+}
+
+const STARTED: TouchPhase = TouchPhase::Started;
+const MOVED: TouchPhase = TouchPhase::Moved;
+const ENDED: TouchPhase = TouchPhase::Ended;
+const CANCELLED: TouchPhase = TouchPhase::Cancelled;
+
+// 200 pixels are 90 ns at first, so pixel 24 shows 0 ns and pixel 124 shows 45 ns. A pinch keeps
+// the time under each finger under it.
+const TOUCH_CASES: &[TouchCase] = &[
+    TouchCase {
+        name: "one finger pans as a drag does",
+        touches: &[(STARTED, 1, 124.0, false), (MOVED, 1, 144.0, true)],
+        range: Some((-9, 81)),
+    },
+    TouchCase {
+        name: "a finger that touches again pans from where it touched",
+        touches: &[
+            (STARTED, 1, 124.0, false),
+            (STARTED, 1, 144.0, false),
+            (MOVED, 1, 164.0, true),
+        ],
+        range: Some((-9, 81)),
+    },
+    TouchCase {
+        name: "a finger that doesn't move pans nothing",
+        touches: &[(STARTED, 1, 124.0, false), (MOVED, 1, 124.0, false)],
+        range: None,
+    },
+    TouchCase {
+        name: "a move without a touch pans nothing",
+        touches: &[(MOVED, 1, 144.0, false)],
+        range: None,
+    },
+    TouchCase {
+        // 27 ns at pixel 84 and 63 ns at pixel 164 stay under the fingers.
+        name: "fingers moving apart zoom in",
+        touches: &[
+            (STARTED, 1, 84.0, false),
+            (STARTED, 2, 164.0, false),
+            (MOVED, 2, 204.0, true),
+        ],
+        range: Some((9, 69)),
+    },
+    TouchCase {
+        // 36 ns at pixel 104 and 54 ns at pixel 144 stay under the fingers.
+        name: "fingers moving together zoom out",
+        touches: &[
+            (STARTED, 1, 144.0, false),
+            (STARTED, 2, 104.0, false),
+            (MOVED, 1, 124.0, true),
+        ],
+        range: Some((-36, 144)),
+    },
+    TouchCase {
+        name: "a cancelled finger stops panning",
+        touches: &[
+            (STARTED, 1, 124.0, false),
+            (MOVED, 1, 144.0, true),
+            (CANCELLED, 1, 144.0, false),
+            (MOVED, 1, 184.0, false),
+        ],
+        range: Some((-9, 81)),
+    },
+    TouchCase {
+        // After the pan, 45 ns is at pixel 144 and 54 ns at pixel 164.
+        name: "a second finger joining a pan pinches from where the chart is",
+        touches: &[
+            (STARTED, 1, 124.0, false),
+            (MOVED, 1, 144.0, true),
+            (STARTED, 2, 184.0, false),
+            (MOVED, 2, 164.0, true),
+        ],
+        range: Some((-63, 117)),
+    },
+    TouchCase {
+        // After the pinch, 200 pixels are 60 ns.
+        name: "the finger left after a pinch pans from where it is",
+        touches: &[
+            (STARTED, 1, 84.0, false),
+            (STARTED, 2, 164.0, false),
+            (MOVED, 2, 204.0, true),
+            (ENDED, 2, 204.0, false),
+            (MOVED, 1, 84.0, false),
+            (MOVED, 1, 104.0, true),
+        ],
+        range: Some((3, 63)),
+    },
+    TouchCase {
+        name: "the second finger left after a pinch pans from where it is",
+        touches: &[
+            (STARTED, 1, 84.0, false),
+            (STARTED, 2, 164.0, false),
+            (MOVED, 2, 204.0, true),
+            (ENDED, 1, 84.0, false),
+            (MOVED, 2, 204.0, false),
+        ],
+        range: Some((9, 69)),
+    },
+    TouchCase {
+        name: "a third finger is ignored",
+        touches: &[
+            (STARTED, 1, 84.0, false),
+            (STARTED, 2, 164.0, false),
+            (STARTED, 3, 124.0, false),
+            (MOVED, 3, 224.0, false),
+            (ENDED, 2, 164.0, false),
+            (MOVED, 3, 24.0, false),
+        ],
+        range: None,
+    },
+    TouchCase {
+        // The midpoint moves 20 pixels, 9 ns.
+        name: "fingers too close together to zoom only pan",
+        touches: &[
+            (STARTED, 1, 104.0, false),
+            (STARTED, 2, 114.0, false),
+            (MOVED, 2, 154.0, true),
+        ],
+        range: Some((-9, 81)),
+    },
+];
+
+#[test]
+fn touches_pan_and_pinch() {
+    let (graph, rows) = graph(10, true).unwrap();
+    for case in TOUCH_CASES {
+        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        for (step, &(phase, finger, x, changed)) in case.touches.iter().enumerate() {
+            let input = touch(phase, finger, x);
+            assert_eq!(
+                chart.input(&graph, &input, SIZE).unwrap(),
+                changed,
+                "{}: touch {step} changed the chart",
+                case.name
+            );
+        }
+        assert_eq!(range(chart.viewport()), case.range, "{}", case.name);
+    }
+}
+
+#[test]
+fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
+    let (graph, rows) = graph(10, true).unwrap();
+    // The second finger moves to `to`. A range of 90 ns is no zoom.
+    let cases = [
+        ("ten pixels, then fifty", [119.0, 129.0], 169.0, 90),
+        ("forty pixels, then ten", [104.0, 144.0], 114.0, 90),
+        ("sixteen pixels, then thirty-two", [116.0, 132.0], 148.0, 45),
+        (
+            "thirty-two pixels, then sixteen",
+            [108.0, 140.0],
+            124.0,
+            180,
+        ),
+    ];
+    for (name, [first, second], to, width) in cases {
+        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        for input in [
+            touch(TouchPhase::Started, 1, first),
+            touch(TouchPhase::Started, 2, second),
+            touch(TouchPhase::Moved, 2, to),
+        ] {
+            chart.input(&graph, &input, SIZE).unwrap();
+        }
+        let shown = range(chart.viewport()).map(|(start, end)| end - start);
+        assert!(
+            shown.is_some_and(|shown| shown.abs_diff(width) <= 1),
+            "{name}: {shown:?} ns shown"
+        );
+    }
+}
+
+#[test]
+fn a_chart_knows_while_a_finger_is_on_it() {
+    let (graph, rows) = graph(10, true).unwrap();
+    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    assert!(!chart.view.touched(), "no finger yet");
+    chart
+        .input(&graph, &touch(TouchPhase::Started, 1, 124.0), SIZE)
+        .unwrap();
+    assert!(chart.view.touched(), "a finger down");
+    chart
+        .input(&graph, &touch(TouchPhase::Ended, 1, 124.0), SIZE)
+        .unwrap();
+    assert!(!chart.view.touched(), "the finger lifted");
+
+    chart
+        .input(&graph, &touch(TouchPhase::Started, 1, 124.0), SIZE)
+        .unwrap();
+    chart.view.forget_pointer();
+    assert!(!chart.view.touched(), "forgotten");
+    let moved = touch(TouchPhase::Moved, 1, 144.0);
+    assert!(
+        !chart.input(&graph, &moved, SIZE).unwrap(),
+        "no pan after the fingers were forgotten"
+    );
 }

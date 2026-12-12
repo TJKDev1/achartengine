@@ -9,7 +9,8 @@ use achart_core::{
     NodeDescription, NodeError, NodeId, Schema, Timestamp,
 };
 use achart_draw::input::{
-    Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, WheelDelta, WheelEvent,
+    Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TouchEvent, TouchPhase,
+    WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
@@ -104,6 +105,16 @@ pub fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
         action,
         point: Point::new(x, y),
         modifiers: Modifiers::default(),
+    })
+}
+
+/// `finger` doing `phase` at (`x`, 50).
+#[must_use]
+pub fn touch(phase: TouchPhase, finger: u64, x: f32) -> Input {
+    Input::Touch(TouchEvent {
+        phase,
+        finger,
+        point: Point::new(x, 50.0),
     })
 }
 

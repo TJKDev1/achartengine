@@ -2,9 +2,9 @@ use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::ChartView;
-use achart_chart::testing::{graph, key, plot, pointer, range, wheel};
+use achart_chart::testing::{graph, key, plot, pointer, range, touch, wheel};
 use achart_core::{Graph, NodeId, Timestamp};
-use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction};
+use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
 use achart_host::Bus;
@@ -389,6 +389,60 @@ fn keys_go_to_the_chart_last_clicked_in_each_window() {
         "Home reset the focused chart"
     );
     assert!(viewport(&windows, ids[0]).is_some(), "and left the other");
+}
+
+#[test]
+fn touches_go_to_the_chart_a_finger_is_on() {
+    let (mut windows, graph, _, left) = two_charts(None);
+    let ids = charts(&windows, left);
+    let viewport = |windows: &Windows, id| {
+        range(
+            windows
+                .window(left)
+                .unwrap()
+                .layout()
+                .unwrap()
+                .chart(id)
+                .unwrap()
+                .viewport,
+        )
+    };
+    // Pixel 372 is the middle of the right chart, at 45 ns, and 200 pixels are 90 ns.
+    let mut send = |phase, finger, x| {
+        windows
+            .input(&graph, left, &touch(phase, finger, x), TWO)
+            .unwrap()
+    };
+    assert!(
+        !send(TouchPhase::Moved, 1, 372.0),
+        "a move without a touch goes nowhere"
+    );
+    assert!(!send(TouchPhase::Started, 1, 372.0), "a touch");
+    assert!(send(TouchPhase::Moved, 1, 392.0), "a pan");
+    // The second finger lands on the left chart, and the pinch stays on the right one.
+    assert!(!send(TouchPhase::Started, 2, 232.0), "a second finger");
+    assert!(send(TouchPhase::Moved, 2, 272.0), "a pinch");
+    assert!(!send(TouchPhase::Ended, 1, 392.0), "a lift");
+    assert!(!send(TouchPhase::Ended, 2, 272.0), "a lift");
+    assert!(
+        !send(TouchPhase::Moved, 2, 100.0),
+        "a move after the fingers lifted"
+    );
+    assert_eq!(
+        viewport(&windows, ids[0]),
+        None,
+        "the left chart didn't move"
+    );
+    let right = viewport(&windows, ids[1]).unwrap();
+    assert!(
+        right.1 - right.0 > 90,
+        "the right chart panned and zoomed out: {right:?}"
+    );
+    assert_eq!(
+        windows.window(left).unwrap().focus(),
+        Some(ids[1]),
+        "the touch focused the right chart"
+    );
 }
 
 #[test]

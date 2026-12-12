@@ -37,6 +37,7 @@ pub fn achart_chart::ChartView::forget_pointer(&mut self)
 pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_view::layout::Area) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::new(alloc::vec::Vec<achart_chart::Plot>) -> Self
+pub fn achart_chart::ChartView::touched(&self) -> bool
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
 impl core::fmt::Debug for achart_chart::ChartView
