@@ -2,12 +2,16 @@
 //! (ADR 0067).
 //!
 //! A source plugin that has a catalog provides [`SERVICE`] at [`VERSION`] in its
-//! `achart.services` section (ADR 0046), and the host sets up a node of it as the catalog with
-//! [`Request::InitCatalog`](crate::Request::InitCatalog), outside the graph. The app sends the
-//! catalog a [`CatalogRequest`] for each page it shows, and the catalog answers each with a
+//! `achart.services` section (ADR 0046), and the host sets up an instance of it as the catalog
+//! with [`Request::InitCatalog`](crate::Request::InitCatalog), outside the graph. The app sends
+//! the catalog a [`CatalogRequest`] for each page it shows, and the catalog answers each with a
 //! [`CatalogAnswer`]: a [`Page`] of [`Entry`]s, or a [`Problem`]. An entry names what opening it
-//! gives, a symbol, a file or a metric, and carries the [`Settings`] the app starts the
-//! source's node with, so the app needs to know nothing about the source's settings.
+//! gives, a symbol, a file or a metric, and carries the [`Settings`] that load it, so the app
+//! needs to know nothing about the source's settings.
+//!
+//! The app sends a request only to the catalog of the source the user picked, and may send a
+//! new one before the old is answered, as the user types. A catalog may drop every request but
+//! the newest it holds, and answer only that one.
 //!
 //! # Layout
 //!
@@ -25,8 +29,11 @@
 //!
 //! [`CatalogRequest::decode`] and [`CatalogAnswer::decode`] apply the rules that
 //! [`CatalogError`] lists, and the encoders refuse what breaks them, so a page always fits in
-//! one host call of 64 KiB: [`MAX_PAGE_ENTRIES`] entries of at most [`MAX_ENTRY_BYTES`] each,
-//! and a cursor of at most [`MAX_CURSOR_BYTES`].
+//! one host call of [`MAX_HOST_CALL_BYTES`](crate::MAX_HOST_CALL_BYTES): [`MAX_PAGE_ENTRIES`]
+//! entries of at most [`MAX_ENTRY_BYTES`] each, and a cursor of at most [`MAX_CURSOR_BYTES`].
+//! Every limit counts bytes as encoded: a str's UTF-8 bytes, and an entry's whole MessagePack
+//! value. The decoder can't know the request a page answers, so the app checks that a page
+//! holds no more entries than it asked for with [`Page::check_limit`].
 //!
 //! # Serving it
 //!
@@ -61,7 +68,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::read::Reader;
+use crate::read::{self, Reader};
 use crate::settings::Settings;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -72,6 +79,27 @@ pub const SERVICE: &str = "source.catalog";
 /// The version of the contract this crate encodes. Below 1.0 the minor version counts as the
 /// major (ADR 0046), so a source that provides 0.1.x talks to an app that takes `^0.1`.
 pub const VERSION: &str = "0.1.0";
+
+/// Checks, in `const`, that a plugin declares a catalog together with what it needs: it
+/// provides [`SERVICE`] exactly when it has a catalog, and a plugin with one has a settings
+/// schema, which the entries' settings are checked against (ADR 0067). The SDK runs it when it
+/// writes a plugin's sections.
+///
+/// # Errors
+///
+/// A message naming the rule the declaration breaks.
+pub const fn check_declaration(
+    provides_service: bool,
+    has_catalog: bool,
+    has_settings: bool,
+) -> Result<(), &'static str> {
+    match (provides_service, has_catalog) {
+        (true, false) => Err("a plugin that provides source.catalog needs a catalog"),
+        (false, true) => Err("a plugin with a catalog must provide source.catalog"),
+        (true, true) if !has_settings => Err("a plugin with a catalog needs a settings schema"),
+        (true, true) | (false, false) => Ok(()),
+    }
+}
 
 /// The most bytes a query holds.
 pub const MAX_QUERY_BYTES: usize = 256;
@@ -100,8 +128,8 @@ pub const MAX_MESSAGE_BYTES: usize = 1024;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogRequest {
     /// What the user typed. Empty asks for the entries the source shows first, such as all of
-    /// them or the most traded. The source decides what matches and in what order, and a query
-    /// equal to an entry's symbol puts that entry on the first page.
+    /// them or the most traded. The source decides what matches and in what order, and keeps
+    /// that order across the pages of one query.
     pub query: String,
     /// The [`Page::next`] of the page before, or `None` for the first page.
     pub after: Option<Vec<u8>>,
@@ -134,6 +162,23 @@ pub struct Page {
     pub next: Option<Vec<u8>>,
 }
 
+impl Page {
+    /// Checks that the page holds no more entries than `request` asked for, which the decoder
+    /// can't, since it doesn't know the request.
+    ///
+    /// # Errors
+    ///
+    /// [`CatalogError::PastTheLimit`] if it holds more.
+    pub fn check_limit(&self, request: &CatalogRequest) -> Result<(), CatalogError> {
+        let limit = usize::try_from(request.limit).unwrap_or(usize::MAX);
+        if self.entries.len() > limit {
+            Err(CatalogError::PastTheLimit)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// Something a source can load.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -144,10 +189,12 @@ pub struct Entry {
     pub title: String,
     /// A second line the app may show, such as `Binance spot`, or empty.
     pub detail: String,
-    /// What opening it gives.
+    /// What opening it gives. A symbol entry's symbol becomes the chart's symbol, and its
+    /// settings load the node: the source keeps the two in step, since only it knows which of
+    /// its settings names the symbol.
     pub kind: EntryKind,
-    /// The settings the source's node starts with to load it, over the user's settings for a
-    /// new node of the plugin.
+    /// The values of the source's input settings that load it (ADR 0062), which go into the
+    /// node's own settings layer.
     pub settings: Settings,
     /// The timeframes the source can load it in, the first the default, each once; empty if
     /// it comes in one form, such as a file. A timeframe's settings go over the entry's.
@@ -177,8 +224,27 @@ pub struct Timeframe {
     pub settings: Settings,
 }
 
+impl Timeframe {
+    /// The timeframe as a chart names it (ADR 0062): the count, then `t` for ticks, `s`, `m`,
+    /// `h`, `d` or `w`, or `M` for months, such as `5m`, `4h`, `1M` or `100t`. The engine
+    /// doesn't read the string; the app shows it and keys settings variants by it.
+    #[must_use]
+    pub fn chart_timeframe(&self) -> String {
+        let unit = match self.unit {
+            TimeUnit::Ticks => 't',
+            TimeUnit::Seconds => 's',
+            TimeUnit::Minutes => 'm',
+            TimeUnit::Hours => 'h',
+            TimeUnit::Days => 'd',
+            TimeUnit::Weeks => 'w',
+            TimeUnit::Months => 'M',
+        };
+        alloc::format!("{}{unit}", self.count)
+    }
+}
+
 /// The unit of a [`Timeframe`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeUnit {
     /// Rows of a number of ticks or trades each; a count of 1 is the feed's rows as they come.
     Ticks,
@@ -238,6 +304,10 @@ pub enum CatalogError {
     EntryTooLarge,
     /// A problem's message is longer than [`MAX_MESSAGE_BYTES`].
     MessageTooLong,
+    /// A page holds more entries than its request's limit, which [`Page::check_limit`] checks.
+    PastTheLimit,
+    /// A length doesn't fit in a `u32`, which the other rules keep from happening.
+    TooLarge,
 }
 
 impl CatalogError {
@@ -257,6 +327,8 @@ impl CatalogError {
             Self::ZeroCount => "a timeframe's count of at least 1",
             Self::EntryTooLarge => "an entry of at most 1024 bytes",
             Self::MessageTooLong => "a problem's message of at most 1024 bytes",
+            Self::PastTheLimit => "a page of at most the request's limit of entries",
+            Self::TooLarge => "lengths that fit in u32",
         }
     }
 }
@@ -282,7 +354,7 @@ impl CatalogRequest {
         writer.str(&self.query);
         write_cursor(&mut writer, self.after.as_deref());
         writer.uint(self.limit.into());
-        Ok(finish(writer))
+        finish(writer)
     }
 
     /// Decodes a request.
@@ -359,7 +431,7 @@ impl CatalogAnswer {
                 writer.str(message);
             }
         }
-        Ok(finish(writer))
+        finish(writer)
     }
 
     /// Decodes an answer.
@@ -449,21 +521,20 @@ fn check_unique_id(before: &[Entry], id: &str) -> Result<(), CatalogError> {
 }
 
 impl Entry {
-    /// The settings a node of the source starts with to load the entry in `timeframe`: `base`,
-    /// the settings the user gives a new node of the plugin, with the entry's settings over
-    /// them and the timeframe's over both. The app checks them against the plugin's settings
-    /// schema and adds the node with them as its description's settings (ADR 0008, ADR 0040).
+    /// The values that go into the node's own settings layer to load the entry in
+    /// `timeframe` (ADR 0062): the entry's settings, with the timeframe's over them. The host's
+    /// resolver lays the layer over the others and makes the node's description from the
+    /// result, so these are never the whole settings.
     ///
-    /// `timeframe` is one of [`timeframes`](Self::timeframes), or `None` for an entry that has
-    /// none.
+    /// `timeframe` is one of [`timeframes`](Self::timeframes), or `None` for the first, the
+    /// default, which an entry without timeframes doesn't have.
     #[must_use]
-    pub fn node_settings(&self, base: &Settings, timeframe: Option<&Timeframe>) -> Settings {
-        let over = self.settings.iter().chain(
-            timeframe
-                .into_iter()
-                .flat_map(|timeframe| timeframe.settings.iter()),
-        );
-        over.fold(base.clone(), |settings, (name, value)| {
+    pub fn node_settings(&self, timeframe: Option<&Timeframe>) -> Settings {
+        let timeframe = timeframe.or_else(|| self.timeframes.first());
+        let over = timeframe
+            .into_iter()
+            .flat_map(|timeframe| timeframe.settings.iter());
+        over.fold(self.settings.clone(), |settings, (name, value)| {
             settings.with(name, value.clone())
         })
     }
@@ -533,9 +604,10 @@ impl Entry {
         let detail = reader.str("an entry's detail: a str")?.into();
         let kind = read_kind(reader)?;
         let settings = Settings::read(reader)?;
+        let at = reader.at();
         let len = reader.array("timeframes: an array")?;
         if len > MAX_TIMEFRAMES {
-            return Err(reader.malformed(CatalogError::TooManyTimeframes.rule()));
+            return Err(malformed(CatalogError::TooManyTimeframes, at));
         }
         let mut timeframes = reader.vec_for(len);
         for _ in 0..len {
@@ -566,10 +638,7 @@ fn read_kind(reader: &mut Reader<'_>) -> Result<EntryKind, DecodeError> {
         (FILE, 1) => EntryKind::File,
         (METRIC, 1) => EntryKind::Metric,
         _ => {
-            return Err(DecodeError::Malformed {
-                expected: EXPECTED,
-                at,
-            });
+            return Err(read::malformed(EXPECTED, at));
         }
     };
     Ok(kind)
@@ -579,12 +648,8 @@ fn read_timeframe(reader: &mut Reader<'_>) -> Result<Timeframe, DecodeError> {
     const EXPECTED_COUNT: &str = "a timeframe's count: an integer that fits in u32";
     reader.fields(3, "a timeframe: an array of 3")?;
     let at = reader.at();
-    let count = u32::try_from(reader.uint(EXPECTED_COUNT)?).map_err(|_overflow| {
-        DecodeError::Malformed {
-            expected: EXPECTED_COUNT,
-            at,
-        }
-    })?;
+    let count = u32::try_from(reader.uint(EXPECTED_COUNT)?)
+        .map_err(|_overflow| read::malformed(EXPECTED_COUNT, at))?;
     let unit = TimeUnit::read(reader)?;
     let settings = Settings::read(reader)?;
     Ok(Timeframe {
@@ -624,10 +689,7 @@ impl TimeUnit {
         Self::ALL
             .into_iter()
             .find(|unit| unit.code() == code)
-            .ok_or(DecodeError::Malformed {
-                expected: EXPECTED,
-                at,
-            })
+            .ok_or(read::malformed(EXPECTED, at))
     }
 }
 
@@ -647,10 +709,7 @@ impl Problem {
         [Self::Denied, Self::Unavailable, Self::Failed]
             .into_iter()
             .find(|problem| problem.code() == code)
-            .ok_or(DecodeError::Malformed {
-                expected: EXPECTED,
-                at,
-            })
+            .ok_or(read::malformed(EXPECTED, at))
     }
 }
 
@@ -683,16 +742,13 @@ fn read_cursor(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, DecodeError> 
 }
 
 /// The bytes of a request or answer whose rules were checked. The checks bound every length
-/// far below `u32::MAX`, so the writer can't refuse one, and the empty fallback never runs.
-fn finish(writer: Writer) -> Vec<u8> {
-    writer.finish().unwrap_or_default()
+/// far below `u32::MAX`, so the writer refuses none in practice.
+fn finish(writer: Writer) -> Result<Vec<u8>, CatalogError> {
+    writer.finish().map_err(|TooLarge| CatalogError::TooLarge)
 }
 
 fn malformed(error: CatalogError, at: usize) -> DecodeError {
-    DecodeError::Malformed {
-        expected: error.rule(),
-        at,
-    }
+    read::malformed(error.rule(), at)
 }
 
 #[cfg(test)]

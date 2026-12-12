@@ -270,6 +270,12 @@ impl StaticServices {
         Ok(())
     }
 
+    /// Whether the plugin lists `name` as provided, in `const`.
+    #[must_use]
+    pub const fn provides(&self, name: &str) -> bool {
+        provides_name(self.provides, name)
+    }
+
     /// The length of the encoded services in bytes, the `N` that [`StaticServices::encode`]
     /// needs.
     #[must_use]

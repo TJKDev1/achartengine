@@ -298,3 +298,15 @@ fn each_list_holds_at_most_64_services() {
         }
     }
 }
+
+#[test]
+fn provides_says_whether_a_service_is_listed_as_provided() {
+    for (name, provided) in [
+        ("symbols.search", true),
+        ("symbols.icons", true),
+        ("calendar", false),
+        ("symbols", false),
+    ] {
+        assert_eq!(SEARCH.provides(name), provided, "{name}");
+    }
+}

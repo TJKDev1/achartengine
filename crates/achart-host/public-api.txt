@@ -10,6 +10,7 @@ pub use achart_host::Invocation
 pub use achart_host::KeyForm
 pub use achart_host::Keybinding
 pub use achart_host::LogLevel
+pub use achart_host::MAX_HOST_CALL_BYTES
 pub use achart_host::MacAlgorithm
 pub use achart_host::MenuContext
 pub use achart_host::MenuEntry
@@ -1024,7 +1025,6 @@ impl core::marker::UnsafeUnpin for achart_host::Usage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Usage
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Usage
 pub const achart_host::EVENT_STREAM_TYPE: &str
-pub const achart_host::MAX_HOST_CALL_BYTES: u32
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize

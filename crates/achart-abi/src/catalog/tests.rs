@@ -3,9 +3,9 @@ use super::{
     MAX_ENTRY_BYTES, MAX_ID_BYTES, MAX_MESSAGE_BYTES, MAX_PAGE_ENTRIES, MAX_QUERY_BYTES,
     MAX_TIMEFRAMES, Page, Problem, TimeUnit, Timeframe, write_cursor,
 };
-use crate::DecodeError;
 use crate::settings::Settings;
 use crate::write::Writer;
+use crate::{DecodeError, HostRequest, MAX_HOST_CALL_BYTES};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -394,8 +394,16 @@ fn a_page_at_every_limit_fits_in_a_host_call() {
     });
     let bytes = answer.encode().unwrap();
     assert_eq!(CatalogAnswer::decode(&bytes), Ok(answer));
-    // The respond call around it adds its tag, the request's id and the bin's length.
-    assert!(bytes.len() + 16 <= 64 << 10, "{} bytes", bytes.len());
+    let respond = HostRequest::Respond {
+        request: u64::MAX,
+        response: &bytes,
+    };
+    let call = respond.encode().unwrap();
+    assert!(
+        call.len() <= usize::try_from(MAX_HOST_CALL_BYTES).unwrap(),
+        "a respond call of {} bytes",
+        call.len()
+    );
 }
 
 #[test]
@@ -568,6 +576,11 @@ fn errors_explain_themselves() {
             CatalogError::MessageTooLong,
             "a problem's message of at most 1024 bytes",
         ),
+        (
+            CatalogError::PastTheLimit,
+            "a page of at most the request's limit of entries",
+        ),
+        (CatalogError::TooLarge, "lengths that fit in u32"),
     ];
     for (error, rule) in cases {
         assert_eq!(
@@ -579,15 +592,11 @@ fn errors_explain_themselves() {
 }
 
 #[test]
-fn node_settings_put_the_timeframe_over_the_entry_over_the_base() {
-    let base = Settings::new()
-        .with("region", "eu")
-        .with("symbol", "none")
-        .with("interval", "1d");
+fn node_settings_put_the_timeframe_over_the_entry() {
     let entry = Entry {
         settings: Settings::new()
             .with("symbol", "BTCUSDT")
-            .with("interval", "1m"),
+            .with("interval", "entry"),
         ..symbol("a")
     };
     let four_hours = Timeframe {
@@ -595,20 +604,120 @@ fn node_settings_put_the_timeframe_over_the_entry_over_the_base() {
         unit: TimeUnit::Hours,
         settings: Settings::new().with("interval", "4h"),
     };
-    assert_eq!(
-        entry.node_settings(&base, Some(&four_hours)),
+    let expected = |interval: &str| {
         Settings::new()
-            .with("region", "eu")
             .with("symbol", "BTCUSDT")
-            .with("interval", "4h"),
+            .with("interval", interval)
+    };
+    assert_eq!(
+        entry.node_settings(Some(&four_hours)),
+        expected("4h"),
         "in a timeframe"
     );
     assert_eq!(
-        entry.node_settings(&base, None),
-        Settings::new()
-            .with("region", "eu")
-            .with("symbol", "BTCUSDT")
-            .with("interval", "1m"),
-        "without one"
+        entry.node_settings(None),
+        expected("1Minutes"),
+        "None takes the first timeframe"
     );
+    let file = Entry {
+        settings: Settings::new().with("path", "bars.csv"),
+        ..file("bars.csv")
+    };
+    assert_eq!(
+        file.node_settings(None),
+        Settings::new().with("path", "bars.csv"),
+        "an entry without timeframes"
+    );
+}
+
+#[test]
+fn a_timeframe_names_itself_as_a_chart_does() {
+    let cases = [
+        (100, TimeUnit::Ticks, "100t"),
+        (30, TimeUnit::Seconds, "30s"),
+        (5, TimeUnit::Minutes, "5m"),
+        (4, TimeUnit::Hours, "4h"),
+        (1, TimeUnit::Days, "1d"),
+        (2, TimeUnit::Weeks, "2w"),
+        (1, TimeUnit::Months, "1M"),
+    ];
+    for (count, unit, expected) in cases {
+        assert_eq!(
+            timeframe(count, unit).chart_timeframe(),
+            expected,
+            "{unit:?}"
+        );
+    }
+}
+
+#[test]
+fn the_app_checks_a_page_against_its_limit() {
+    let two = Page {
+        entries: vec![symbol("a"), symbol("b")],
+        next: None,
+    };
+    assert_eq!(
+        two.check_limit(&request("", None, 2)),
+        Ok(()),
+        "at the limit"
+    );
+    assert_eq!(
+        two.check_limit(&request("", None, 1)),
+        Err(CatalogError::PastTheLimit),
+        "past it"
+    );
+}
+
+#[test]
+fn too_many_timeframes_are_reported_where_the_list_starts() {
+    let bare = Entry {
+        timeframes: Vec::new(),
+        ..symbol("a")
+    };
+    let mut writer = Writer::new();
+    bare.write(&mut writer);
+    // The page's array, tag and list of one entry come first, and the empty list of
+    // timeframes is the entry's last byte.
+    let at = 3 + writer.finish().unwrap().len() - 1;
+    let timeframes = (1..=MAX_TIMEFRAMES + 1)
+        .map(|count| timeframe(u32::try_from(count).unwrap(), TimeUnit::Days))
+        .collect();
+    let crowded = Entry { timeframes, ..bare };
+    assert_eq!(
+        CatalogAnswer::decode(&unchecked_page(&[crowded], None)),
+        Err(DecodeError::Malformed {
+            expected: CatalogError::TooManyTimeframes.rule(),
+            at
+        })
+    );
+}
+
+#[test]
+fn a_catalog_comes_with_its_service_and_a_settings_schema() {
+    let cases = [
+        ((false, false, false), Ok(()), "neither"),
+        ((true, true, true), Ok(()), "both, with a schema"),
+        (
+            (true, false, true),
+            Err("a plugin that provides source.catalog needs a catalog"),
+            "the service alone",
+        ),
+        (
+            (false, true, true),
+            Err("a plugin with a catalog must provide source.catalog"),
+            "the catalog alone",
+        ),
+        (
+            (true, true, false),
+            Err("a plugin with a catalog needs a settings schema"),
+            "no schema",
+        ),
+    ];
+    for ((service, catalog, settings), expected, case) in cases {
+        assert_eq!(
+            super::check_declaration(service, catalog, settings),
+            expected,
+            "{case}"
+        );
+    }
 }

@@ -32,7 +32,9 @@ const OUTPUTS_FOR: u64 = 2;
 const CREATE: u64 = 3;
 const DRAG: u64 = 4;
 const DRAW: u64 = 5;
-const INIT_CATALOG: u64 = 6;
+/// After the tags ABI version 11 gives the series, panel and shell roles (#314), so it keeps
+/// its tag in version 11.
+const INIT_CATALOG: u64 = 17;
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
@@ -112,12 +114,14 @@ pub enum Request {
     /// Sets the plugin up as a source's catalog, which lists and searches what the source can
     /// load, rather than as a node of the graph (ADR 0067). The plugin answers with
     /// [`Response::Ports`] and no ports, then gets Updates as a node does, in which it serves
-    /// the [`catalog`](crate::catalog) contract. A plugin built before this request answers
-    /// [`Response::Error`], as one without a catalog does.
+    /// the [`catalog`](crate::catalog) contract. A plugin without a catalog, such as one built
+    /// before this request, answers [`Response::Error`], which does no harm (ADR 0043), so the
+    /// request leaves [`ABI_VERSION`] as it is.
     InitCatalog {
         /// The [`ABI_VERSION`] of the host.
         abi_version: u32,
-        /// The settings the user gives a new node of the plugin, in the encoding of Init.
+        /// The plugin's settings as the workspace resolves them for a node with no owner
+        /// (ADR 0062), in the encoding of Init.
         settings: Vec<u8>,
     },
 }
@@ -170,7 +174,7 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 6")?;
+        let tag = reader.uint("a request's tag: 0 to 5 or 17")?;
         let request = match (tag, fields) {
             (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
@@ -208,7 +212,7 @@ impl Request {
             },
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 6, with its fields",
+                    expected: "a request: tag 0 to 5 or 17, with its fields",
                     at: 0,
                 });
             }

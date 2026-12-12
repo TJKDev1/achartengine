@@ -214,7 +214,7 @@ fn the_init_catalog_layout_is_fixed() {
         abi_version: 7,
         settings: vec![0xab],
     };
-    assert_eq!(init_catalog.encode().unwrap(), [0x93, 6, 7, 0xc4, 1, 0xab]);
+    assert_eq!(init_catalog.encode().unwrap(), [0x93, 17, 7, 0xc4, 1, 0xab]);
 }
 
 #[test]
@@ -351,17 +351,19 @@ fn the_layout_is_fixed() {
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 to 6, with its fields";
+    let expected_request = "a request: tag 0 to 5 or 17, with its fields";
     let expected_response = "a response: tag 0 to 6, with its fields";
     for bytes in [
-        &[0x92, 7, 0x90][..],         // tag 7
-        &[0x92, 6, 0],                // a catalog init of 2 fields
-        &[0x94, 6, 0, 0xc4, 0, 0xc0], // a catalog init of 4 fields, as Init has
-        &[0x92, 3, 0x90],             // a create of 2 fields
-        &[0x93, 2, 0x90, 0x90],       // outputs for of 3 fields
-        &[0x95, 1, 0, 0, 0, 0],       // an update of 5 fields, as before ABI version 4
-        &[0x92, 0, 0],                // an init of 2 fields
-        &[0x93, 0, 9, 0xc4, 0],       // an init of 3 fields, as before ABI version 9
+        &[0x92, 6, 0x90][..],          // tag 6
+        &[0x92, 16, 0x90],             // tag 16
+        &[0x92, 18, 0x90],             // tag 18
+        &[0x92, 17, 0],                // a catalog init of 2 fields
+        &[0x94, 17, 0, 0xc4, 0, 0xc0], // a catalog init of 4 fields, as Init has
+        &[0x92, 3, 0x90],              // a create of 2 fields
+        &[0x93, 2, 0x90, 0x90],        // outputs for of 3 fields
+        &[0x95, 1, 0, 0, 0, 0],        // an update of 5 fields, as before ABI version 4
+        &[0x92, 0, 0],                 // an init of 2 fields
+        &[0x93, 0, 9, 0xc4, 0],        // an init of 3 fields, as before ABI version 9
         // An update of 6 fields, as before ABI version 10
         &[0x96, 1, 0, 0xc2, 0x94, 1, 2, 3, 4, 0x90, 0x90],
     ] {

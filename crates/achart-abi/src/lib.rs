@@ -74,7 +74,7 @@
 //! | Create request | `[3, at: point, frame]` |
 //! | Drag request | `[4, state: bin, drag, frame]` |
 //! | Draw request | `[5, state: bin, frame, look]` |
-//! | `InitCatalog` request | `[6, abi_version, settings: bin]` |
+//! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
@@ -187,8 +187,8 @@ mod write;
 pub use commands::Commands;
 pub use host_call::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
-    HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart, SecretPlace, SecretUse,
-    ServiceRequest, Signature, SignatureEncoding, SocketEvent, SocketMessage,
+    HttpResponse, KeyForm, LogLevel, MAX_HOST_CALL_BYTES, MacAlgorithm, MessagePart, SecretPlace,
+    SecretUse, ServiceRequest, Signature, SignatureEncoding, SocketEvent, SocketMessage,
 };
 pub use manifest::{Manifest, ManifestError};
 pub use message::{
