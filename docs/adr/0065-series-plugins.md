@@ -1,6 +1,7 @@
 # 0065: Series live in the graph, and series plugins keep a copy of their rows
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) (a chart-layout app
+  edit carries no viewports)
 - Date: 2026-12-12
 - Issue: #270
 
@@ -90,7 +91,8 @@ the placements. The graph gives each series a `SeriesId`, counting up and never 
 from `achart-view` to `achart-core` as `DrawingId` did, and the view re-exports it. A save keeps
 the series with their ids, since hit targets and the app name them by id, and a load gives each its
 saved id; `workspace.json` saves them in format version 6, which gathers the format changes of
-[ADR 0062](0062-layered-settings-presets-and-sharing.md) to this one in one bump (#243). A series
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) to this one in one bump (#296, with #315,
+#317, #325, #326 and #327). A series
 whose kind the app doesn't have stays in the graph and is saved, as a drawing does. A series has an
 owner under [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s rules, a chart, a window or
 none, which the host sets when it adds the series. Its settings resolve from
@@ -146,7 +148,8 @@ that takes it back, which the graph doesn't read. The journal records them only 
 history, and a replay applies none, since app state changes no output. `undo` and `redo` return
 the app edits of the step they walked, in the order to apply them, and the app applies them. Pane
 edits return what they replaced (ADR 0018), and chart-layout edits use a clone from before and
-after (ADR 0051); either gives the bytes the app records. Adding RSI is one group: a new pane, the
+after (ADR 0051), without the charts' viewports
+([ADR 0066](0066-windows-in-workspace-json.md)); either gives the bytes the app records. Adding RSI is one group: a new pane, the
 node, its connection and its line series placed in the pane, and one undo takes all four back.
 
 A chart's symbol and timeframe are graph host edits under

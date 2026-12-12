@@ -14,7 +14,7 @@ use achart_host::{Bus, Listener};
 use achart_view::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LinkGroup, Place,
 };
-use achart_workspace::{SavedWindow, WindowsError, check_windows};
+use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 use winit::dpi::PhysicalSize;
 
 use crate::DesktopError;
@@ -26,8 +26,9 @@ const DIVIDER_STROKE: Stroke = Stroke {
 };
 
 /// Names a window of [`Windows`]. [`Windows::open`] doesn't hand a key out again while the
-/// `Windows` lives, so a key of a closed window never names a window it opens.
-/// [`Windows::restore`] gives each window the key it was saved with.
+/// `Windows` lives, so a key of a closed window never names a window it opens, until the keys
+/// reach [`MAX_WINDOW_KEY`]. [`Windows::restore`] gives each window the key it was saved with,
+/// which may be the key of a window closed before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WindowKey(pub u64);
 
@@ -302,18 +303,37 @@ impl Windows {
     /// range `view` draws, a `None` viewport to show every row, and the link group and symbol
     /// that linking reads.
     ///
-    /// Keys count up from 0, or from above the highest key restored, so they stay below the
-    /// 2^53 a workspace saves ([`achart_workspace::MAX_WINDOW_KEY`]): a window a second takes
-    /// 285 million years to get there. Only a hand-edited workspace that restores a key just
-    /// below the bound leaves this few keys, and saving refuses a key at the bound.
+    /// Keys count up from 0, or from above the highest key restored. A workspace saves keys
+    /// below [`MAX_WINDOW_KEY`], 2^53, which counting takes 285 million years to reach at a
+    /// window a second. A hand-edited workspace can restore a key just below it, so from there
+    /// `open` takes the lowest key no open window has, and a save never refuses a key `open`
+    /// gave.
     pub fn open(&mut self, view: ChartView, chart: Chart) -> WindowKey {
-        let key = WindowKey(self.next_key);
-        self.next_key = self.next_key.saturating_add(1);
+        let key = self.free_key();
         let layout = ChartLayout::single(chart);
         let views = BTreeMap::from([(first_chart(&layout), view)]);
         self.open
             .insert(key, ChartWindow::new(Some(layout), views, Vec::new()));
         key
+    }
+
+    /// The key for the next window: the next one counting up while it is below
+    /// [`MAX_WINDOW_KEY`], and then the lowest key no open window has.
+    fn free_key(&mut self) -> WindowKey {
+        if self.next_key < MAX_WINDOW_KEY {
+            let key = self.next_key;
+            self.next_key += 1;
+            return WindowKey(key);
+        }
+        let mut free = 0;
+        // The keys come in order, so the first that isn't `free` leaves a gap at `free`.
+        for &WindowKey(key) in self.open.keys() {
+            if key != free {
+                break;
+            }
+            free += 1;
+        }
+        WindowKey(free)
     }
 
     /// Each window's key, layout and panels, in the order of their keys, for
@@ -345,7 +365,8 @@ impl Windows {
     /// open yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give
     /// back (#309).
     ///
-    /// Windows opened later get keys above every saved one.
+    /// Windows opened later get keys above every saved one. A saved key may be the key of a
+    /// window closed before.
     ///
     /// # Errors
     ///

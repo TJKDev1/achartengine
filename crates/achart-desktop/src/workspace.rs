@@ -137,8 +137,8 @@ impl Host {
     /// `windows`, as [`Windows::saved`](crate::Windows::saved) gives them, and the shells'
     /// states that open read. Each plugin's store is copied into the workspace's `plugins`
     /// folder, so the workspace opens with the stores the graph ran with, and the host keeps
-    /// the stores there from now on, as a save-as does. Saving to the folder the stores are in writes each again
-    /// in place.
+    /// the stores there from now on, as a save-as does. Saving to the folder the stores are in
+    /// writes each again in place.
     ///
     /// Every file is written beside the one it replaces and flushed to disk before any is
     /// renamed over its old file, `workspace.json` last. Only then are the stores in `plugins`

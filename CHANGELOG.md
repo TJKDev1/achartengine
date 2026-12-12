@@ -41,8 +41,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   matches on them need new arms. `Trendline` has no `stroke` field and draws with those tokens,
   and `TrendlineState` has a `color` field for a colour the user picked (#212, ADR 0038, 0039).
 - **workspace:** `Workspace` has a `layout` field, a `ChartLayout`, in place of `viewport` and
-  `panes`, and `ReadError` has a `Layout` variant. `workspace.json` is format version 4; files
-  of versions 1 to 3 open as a layout of their one chart (#60, ADR 0051).
+  `panes`, and `ReadError` has a `Layout` variant. `workspace.json` went to format version 4,
+  and files of versions 1 to 3 open as a layout of their one chart (#60, ADR 0051).
 - **abi, host:** `HostRequest` has a `HandleCommands` variant, so exhaustive matches on it need
   a new arm. `Alert`'s `encode` and `decode` come from the new `TopicMessage` trait, which a
   caller has to import (#117, ADR 0052).
@@ -53,6 +53,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   held, which keybindings match. Code that builds a `KeyEvent` has to set it (#61, ADR 0056).
 - **view:** `Target` has a `Control` variant for a dialog's controls, which wins over the other
   targets, so exhaustive matches on it need a new arm (#59, ADR 0059).
+- **view, workspace, desktop:** `Chart::viewport` is an `Option<Viewport>`, with `None` showing
+  every row. `Workspace` has `windows` and `shells` in place of `layout`, `ReadError` has a
+  `Windows` variant, and `workspace.json` is format version 5; older files open as window 0.
+  The new `check_windows`, `MAX_WINDOW_KEY` and `WindowsError` hold the rules saved windows
+  keep. `Host::save_workspace` takes `&[SavedWindow]` and refuses windows that break them, with
+  `WorkspaceError::Windows`. `ChartView` loses `viewport` and `set_viewport` and draws the
+  `Chart` it is given, so `Windows::open` shows the chart's viewport. `ChartWindow::layout` and
+  `ChartWindow::focus` return an `Option`, and `WindowError` has a `Saved` variant (#243,
+  ADR 0066).
 
 ### Added
 
@@ -128,6 +137,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **Desktop workspaces:** `Host::open_workspace` and `Host::save_workspace` open and save a
   workspace folder with its plugins' stores, and `Host::undo`, `redo`, `replace`, `restart`,
   `replay` and `with_factory` rebuild plugin nodes with their links (#56, #239, ADR 0055).
+- **Windows in workspaces:** `workspace.json` saves every window with its key, its charts'
+  layout and its panels. `Windows::saved` gives them for a save and `Windows::restore` opens them
+  again, and the demo saves its windows on Ctrl+S and reopens them on start (#243, ADR 0066).
 - **Keybindings and preferences:** the desktop host's `Keymap` says which of the app's and the
   plugins' commands a key press runs, with the user's changes on top. `Preferences` keeps the
   app's settings, the settings each plugin's new nodes start with, and the key changes in one

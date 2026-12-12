@@ -11,7 +11,7 @@ use winit::dpi::PhysicalSize;
 
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::chart::tests::{graph, key, plot, pointer, range, wheel};
-use crate::{ChartView, MAX_WINDOW_KEY, SavedWindow, WindowsError};
+use crate::{ChartView, MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);
@@ -940,18 +940,45 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
         "a window that shows nothing"
     );
     assert_eq!(windows.keys(), [open], "still the window that was open");
-    windows
-        .restore(&[saved(MAX_WINDOW_KEY - 1)], |_, _, _| view(rows))
-        .unwrap();
+}
+
+#[test]
+fn past_the_highest_key_open_takes_the_lowest_free_one() {
+    let (_, rows) = graph(10, false);
+    let mut windows = Windows::new(&Bus::new());
+    windows.open(view(rows), chart(None));
+    let mut saved = windows.saved();
+    saved[0].key = MAX_WINDOW_KEY - 1;
+    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
     assert_eq!(
         windows.keys(),
         [WindowKey(MAX_WINDOW_KEY - 1)],
         "the highest key"
     );
+    let next = [
+        windows.open(view(rows), chart(None)),
+        windows.open(view(rows), chart(None)),
+    ];
+    assert_eq!(
+        next,
+        [WindowKey(0), WindowKey(1)],
+        "the lowest free keys, as none is left above"
+    );
+    windows.close(WindowKey(0));
     assert_eq!(
         windows.open(view(rows), chart(None)),
-        WindowKey(MAX_WINDOW_KEY),
-        "the key after it"
+        WindowKey(0),
+        "a gap is filled"
+    );
+    assert_eq!(
+        windows.open(view(rows), chart(None)),
+        WindowKey(2),
+        "then the key after the last"
+    );
+    assert_eq!(
+        check_windows(&windows.saved()),
+        Ok(()),
+        "every key it gave saves"
     );
 }
 

@@ -5,7 +5,9 @@
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
   [ADR 0055](0055-desktop-workspaces-and-node-links.md),
-  [ADR 0058](0058-several-windows-on-one-host.md)
+  [ADR 0058](0058-several-windows-on-one-host.md),
+  [ADR 0065](0065-series-plugins.md) (a chart-layout app edit carries no viewports, and
+  `workspace.json` version 6 is the bump of #296, not of #243)
 
 ## Context
 
@@ -70,6 +72,15 @@ windows draw. A new chart has a `None` viewport, and the demo's placeholder rang
 still plots every line in one pane and doesn't read the chart's panes, which #292 changes; the
 panes save as the app set them.
 
+**Viewports stay out of the history.** [ADR 0065](0065-series-plugins.md) records a chart-layout
+edit as an app edit, from clones of the `ChartLayout` before and after it, and the viewport now
+lives in that layout. A chart-layout app edit carries no viewports: the bytes the app records
+leave them out, and applying the edit, or taking it back, keeps the current viewport of each
+chart that stays. A chart that comes back through an undo has no viewport, so it shows the
+newest rows. Undoing a split leaves the other charts where the user moved them, and the viewport
+stays view state outside the history, as ADR 0065 and DESIGN §4.1 keep it. App edits land with
+#317.
+
 **The format.** Version 5 replaces version 4's `layout` with `windows`, a list of
 `{"window": key, "layout": ..., "panels": [...]}`, each layout as version 4 writes it except that
 a chart's `viewport` may be `null`. The writer puts the windows in the order of their keys, and
@@ -84,7 +95,7 @@ refusing a `null` viewport, since it never wrote one.
   languages keep integers up to 2^53 exactly, so a key above it could come back as another key.
 - A window has a chart, a panel, or both. One with panels alone has a `null` layout, as ADR 0062
   keeps such a window open.
-- No node is a panel twice, in one window or in two. A panel is in one window.
+- No node is a panel twice, in one window or in two.
 
 `Host::save_workspace` runs the same check before it writes anything and refuses with
 `WorkspaceError::Windows`, so the host never writes a file the reader refuses.
@@ -132,8 +143,7 @@ doesn't see them. #334 adds them.
 - `Chart::viewport` is an `Option`, `Workspace` has `windows` and `shells` in place of `layout`,
   `Host::save_workspace` takes `&[SavedWindow]` and `Opened` has `windows`. `ChartView` loses
   `viewport` and `set_viewport`, and its drawing and input methods take a `Chart`.
-  `ChartWindow::layout` and `ChartWindow::focus` return an `Option`. Each breaks code that uses
-  it.
+  `ChartWindow::layout` and `ChartWindow::focus` return an `Option`.
 - `Windows::open` draws the `Chart`'s viewport, so an app that passed a placeholder range now
   sees that range. It passes `None` to show every row.
 - The layout nests two levels deeper in version 5, inside `windows` and the window's object. A

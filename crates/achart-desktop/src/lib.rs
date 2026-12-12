@@ -43,10 +43,7 @@ mod window;
 mod windows;
 mod workspace;
 
-/// A window as a workspace saves it, which [`Windows::saved`] gives and [`Windows::restore`]
-/// takes.
-pub use achart_workspace::SavedWindow;
-pub use achart_workspace::{MAX_WINDOW_KEY, WindowsError, check_windows};
+pub use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 pub use chart::{ChartView, Plot};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
