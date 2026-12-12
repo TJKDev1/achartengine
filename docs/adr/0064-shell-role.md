@@ -1,0 +1,322 @@
+# 0064: A shell arranges each window, and the host keeps the content and the trust marks
+
+- Status: accepted
+- Date: 2026-12-12
+- Issue: #269
+- Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
+- Amends: [ADR 0056](0056-keymap-and-preferences.md) (keys reach the shell and panels before the keymap, and the host reserves chords), [ADR 0058](0058-several-windows-on-one-host.md) (a window holds panels as well as charts)
+
+## Context
+
+DESIGN §6.1 lists a `shell` role that "arranges panels and charts into a whole UI", and T10 (#21)
+proves it with a minimal shell that lays out a chart and a watchlist. AChart's whole interface is
+one shell, `shell.default`, with four layouts (achart-app DESIGN-SYSTEM §2): Workstation, with a
+drawing toolbar and a docked watchlist; Focus, where the chart fills the window and controls float
+in islands; Native, with chart tabs in the title bar; and Grid, with a table of values above the
+chart. Every layout shows the symbol and last price large in each chart's corner, drawn in a token
+the shell declares (`"plugin/shell.default/readout-size"`,
+[ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md)). The user can replace the shell but not
+remove it (achart-app VISION §3).
+
+What exists: `achart-desktop`'s `Windows` keeps each window's `ChartLayout`
+([ADR 0051](0051-chart-layouts-and-link-groups.md),
+[ADR 0058](0058-several-windows-on-one-host.md)), draws its charts and dividers, routes the pointer
+to the chart under it and keys to the chart last clicked, and links charts through the bus. Panels
+are graph nodes that draw into an area the host gives them
+([ADR 0063](0063-panel-role-and-achart-ui.md)). The trust screens are the host's
+([ADR 0059](0059-plugin-installs-and-grants.md)), `color.live` and `color.paper` are host-only and
+mark real money on the window frame and the title bar (ADR 0061), and the app's title bar is drawn
+by the host where the platform allows it (DESIGN-SYSTEM §7). #243 will save the windows in
+`workspace.json` version 5.
+
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) (#267) makes windows, a chart's identity,
+symbol and timeframe, and each node's owner (the chart or window it belongs to) a part of the graph,
+changed by typed host edits that the journal records and undo takes back. This record depends on it
+for every call below that changes a window or a chart. ADR 0065 (#270) adds app edits to the undo
+history: "The history keeps app edits as bytes it doesn't read", two byte strings in the open group
+that apply an edit and take it back, which an undo hands back for the app to apply (#317).
+
+A shell sees each window's charts with their symbols and readouts, the panels and their titles,
+the keys typed into its own controls and its own commands. Anyone can write one, so it can't be
+trusted the way the host is. The threat this record guards against includes a shell working with
+another installed plugin that has permissions, such as `net`, to carry what the shell sees out of
+the app or to act for the user without the user's say.
+
+## Options
+
+What the shell owns:
+
+1. **The arrangement; the host keeps the content.** The host keeps the windows, each window's
+   chart layout and its panels, and draws the charts. The shell decides where each goes, draws
+   everything between and over them (toolbars, docks, tabs, menus, islands, the corner readout),
+   and edits the content through host calls. A second shell reads the same content.
+2. **Everything in the window,** charts included, as one canvas. The shell would need every
+   series' data, and swapping shells would lose the charts' state.
+3. **Only toolbars,** around a layout the host fixes. Focus's floating islands and Native's
+   title-bar tabs couldn't be built.
+
+How the shell places charts:
+
+1. **A region that shows the window's whole chart layout, or one chart of it alone.** The host
+   lays the tree out in the region and handles its dividers, as it does today. One chart alone
+   is how a shell maximizes a chart or shows tabs.
+2. **Each chart in an area the shell computes.** The shell would mirror the layout tree and
+   redo the divider maths of ADR 0051 in every shell.
+
+Whether a shell is a graph node:
+
+1. **No: one plugin instance per app,** outside the graph, like a tool but keeping its state.
+   It reads no data, and what it changes in the graph (opening a panel adds a node) is a host
+   edit the journal records anyway.
+2. **A node, like a panel.** The user's choice of shell would sit in each workspace's graph and
+   in its undo history.
+
+What a shell may reach:
+
+1. **No permissions.** A shell declares no `net`, `storage`, `bus`, `clipboard` or any other
+   permission, and no services; the host refuses a shell that does. What it sees of the user's
+   work it can't send anywhere itself, and its layout state is saved by the host in the
+   workspace, which is all it would have used storage for.
+2. **Permissions as any plugin has them.** A shell granted `net` could send out every symbol the
+   user looks at, and the install screen would have to explain why a layout needs that.
+
+How a shell's layout is saved:
+
+1. **Opaque state bytes per shell in the workspace,** as a drawing's state is
+   ([ADR 0038](0038-drawings-and-tools.md)), beside the windows and their chart layouts in the
+   engine's format. Each shell keeps its own state, so switching back restores it, and a shell
+   that isn't installed keeps its state in every save.
+2. **A layout format in the engine** that every shell reads. It would have to name docks,
+   islands and tabs, which differ from shell to shell.
+
+How the user swaps shells:
+
+1. **An app setting** naming the shell, in the preferences of ADR 0056. Every workspace opens in
+   it.
+2. **A setting per workspace.** A workspace sent by someone else would change the user's whole
+   interface.
+
+What happens when a shell fails:
+
+1. **The host draws a plain window,** the chart layout filling it as today, with a bar that says
+   the shell stopped, lists the window's panels, and offers to restart the shell, reset its
+   layout or pick another shell.
+2. **The app closes,** losing whatever wasn't saved, which nothing in a layout justifies.
+3. **The host falls back to a built-in shell** with docks and toolbars. That is a second shell
+   to design and keep, in the engine, for a state the user leaves in one click.
+
+## Decision
+
+Option 1 in each case.
+
+### What the host keeps
+
+The host draws and owns:
+
+- the windows, their sizes and positions, and the operating system's window title;
+- the title bar where the host draws it, with the window buttons, the app's icon and an entry
+  that opens the plain window's Shells menu, and the `color.live` and `color.paper` marks on it
+  and on the window frame;
+- the trust screens, the message dialogs of #277 and the settings form of
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md), on a layer above everything the shell
+  and panels draw, with the input they take while open;
+- each window's chart layout, the charts in it and their input (pan, zoom, the crosshair,
+  drawing tools), and the dividers between charts;
+- the panels open in each window, as graph nodes (ADR 0063), and a mark for each hidden panel
+  whose plugin holds a permission;
+- the keymap and the chords the host reserves: save, the settings screen, the panic key
+  (achart-app VISION §3) and the shell chord below. A shell never receives them and has no call
+  that triggers them;
+- the notice in the place of a failed panel, and the plain window.
+
+The shell gets the rest of the window: the content area inside the host's title-bar controls and
+frame, and, when the host draws the title bar, an area of it for the shell's content, such as
+Native's tabs or Focus's symbol (DESIGN-SYSTEM §7). It draws there on surface step 1 over
+`color.chrome`. Any part of that area the shell doesn't claim as a region (below) drags the
+window, and a double-click on it maximizes, as on a system title bar. With the system title bar,
+the entry to the Shells menu goes in the window's system menu where the platform has one.
+
+### The role and its messages
+
+`Role::Shell` is tag 5 in the manifest. The app names the shell in its preferences, and the host
+runs one instance of it, which arranges every window. A shell keeps its state between messages. It
+may declare commands ([ADR 0052](0052-commands-and-shared-topics.md)) and theme tokens
+([ADR 0060](0060-theme-layers-and-knobs.md)), and may link `achart-ui`. Its messages ship in ABI
+version 11 with the others (#314).
+
+| Request | Tag | Fields | Response | Tag |
+|---------|-----|--------|----------|-----|
+| Theme | 9 | as a panel's (ADR 0063) | done | 10 |
+| Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
+| Start | 12 | its saved state or nil | done | 10 |
+| Installed | 13 | the installed panel plugins with their names, and every command with its title and chord | done | 10 |
+| View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
+| Command | 15 | one of the shell's own commands, with its window | done | 10 |
+| Save | 16 | nothing | its state as bytes | 14 |
+
+**Installed** is sent after Start and again when a plugin is installed or removed, or the keymap
+changes, so a shell can offer "add panel" and a command palette.
+
+**View** lists the window's charts in the layout's order, each with its id, symbol, timeframe,
+link group and the readout: the first series' value at the crosshair or at the last row, written
+with the locale and the column's precision (DESIGN §4.1). That is the number the corner readout
+shows, and the host computes it the way the legend does, so the shell needs no data. It lists the
+window's panels, each with its node, plugin and the title from the panel's last View. The answer
+is the window's items in the order they're drawn, later on top:
+
+| Item | What it is |
+|------|------------|
+| Shell drawing | draw commands on a surface step, and the regions where the shell takes input |
+| Charts | an area showing the whole chart layout, or one chart of it alone |
+| Panel | a panel's node, its area and its surface step |
+
+The host draws the items in order, each inside a clip to its area (#290), and a panel's popover
+(ADR 0063) above them all. A panel or chart the answer leaves out is hidden, and keeps running. A
+layout may be shown once in a window, and with it no chart alone. As with a panel, the host asks
+for a View only when something it lists changed or an Input asked for a redraw, and draws the
+items it has otherwise; a View gets the same fuel and 16 ms deadline as a panel's, and may make
+only the log and measure host calls.
+
+**Input routing.** For a pointer event the host walks the items from the top: a shell region, a
+panel or a chart whose area holds the point takes it, and a point no item holds goes to the
+shell. A press captures the pointer for whatever it landed on until the release, as for panels.
+A secondary-button press on a chart goes to the shell with the chart, so the shell draws the
+context menu from the chart-plot entries of ADR 0052; the host keeps the time and price under the
+press for the command the user picks. Keys go to the host's reserved chords first, then to the
+window's keyboard target, which the shell may be, and then to the keymap. The shell receives text
+and input-method events when it is the target, and answers View with a text area, as a panel does.
+It gets no clipboard of its own: on the platform's paste chord in a shell text field, the host
+reads the clipboard and sends its text as committed text, and the shell can't copy out.
+
+### Host calls
+
+A shell's calls act for the user, so it may make them only while it handles a press, a key or
+one of its own commands: during an Input whose event is a pointer press or release, a key, a text
+event or an accessibility action, or during a Command. Moving the pointer or turning the wheel
+lets it change nothing. Each call is answered at once with the value form of ADR 0063.
+
+| Call | Tag | What it does |
+|------|-----|--------------|
+| Open window | 17 | opens a window and answers its key |
+| Close window | 18 | closes a window |
+| Keyboard target | 19 | sets a window's keyboard target: a chart, a panel or the shell |
+| Open panel | 20 | opens a panel of an installed plugin in a window, adding its node, and answers its node id |
+| Close panel | 21 | closes a panel, removing its node |
+| Move panel | 22 | moves a panel to another window |
+| Split chart | 23 | splits a chart in a direction and answers the new chart's id |
+| Remove chart | 24 | removes a chart from its layout |
+| Move chart | 25 | moves a chart to another window (ADR 0058's `move_chart`) |
+| Set symbol | 26 | sets a chart's symbol, and its link group's |
+| Set timeframe | 27 | sets a chart's timeframe |
+| Set link group | 28 | puts a chart in a link group, or none |
+| Run command | 29 | runs a command by its id, on a node for a node's menu entry, as if the user had pressed its chord |
+| Open settings | 30 | opens the host's settings form for a target layer and a view |
+| Plugin manager | 31 | opens the plugin manager |
+| Install | 32 | opens the install flow, and takes no arguments |
+
+What a call changes goes in the undo history if it changes what the user's work holds, and stays
+outside it if it changes only how the work is viewed:
+
+- Opening and closing a window, opening, closing and moving a panel, and setting a chart's symbol
+  and timeframe are [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s typed host edits,
+  which the journal records and undo takes back. Closing a window is one group: the window, its
+  charts and the panels it owns go together.
+- Splitting, removing and moving a chart are
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s host edits for the chart together with
+  an app edit for the window's split tree, in one group, so an undo puts the chart back in its place
+  in the layout.
+- Putting a chart in a link group, and the shares of a layout's dividers, are app edits (#317) in
+  the history. The host draws the dividers and records a drag as one app edit on release.
+- The viewport, the keyboard target, scroll positions, window sizes and positions, whether a panel
+  is shown or hidden, and the shell's own state are view state, outside the history.
+
+A window holding only panels, with no chart, stays open.
+
+Run command sends the app's commands to the app and a plugin's through `Bus::invoke`. For a
+chart-plot entry the time and price come from the host's last secondary-button press on a chart,
+never from the shell, so a shell can't make up the point a command acts at. Open settings takes
+[ADR 0062](0062-layered-settings-presets-and-sharing.md)'s target layer (a node, a chart, a window,
+the workspace, your defaults or a preset) and its view (primary or full).
+
+Nothing a shell calls skips a trust screen: arming a live broker and approving a plugin stay the
+host's, and a command that sends an order passes the gate of ADR 0031 as one from a key press
+does. A hidden panel whose plugin holds any permission shows its mark in the host's title bar,
+which lists such panels, so a shell can't run a panel with network access out of sight.
+
+### Saving
+
+`workspace.json` version 5 belongs to #243, which saves several windows. It gives each window an
+optional `panels: []` of the node ids of its panels and the top level an optional `shells: {}`, a
+map from shell id to that shell's state as MessagePack in hex, which #243 writes empty until a
+shell runs (#308). `panels` is filled from each node's owner and is there only until the owners
+are saved: version 6 saves the owners in the graph and drops `panels`, and reading a version 5
+file turns its `panels` into owners. Before a save the host sends the running shell Save and
+writes its answer under its id; the other shells' states are kept as they were read. Opening a
+workspace starts the shell with its state from the map, or nil.
+
+How a shell's state goes into a shared layout file, kept readable so the import preview can show
+what it changes, is #299's to decide ([ADR 0062](0062-layered-settings-presets-and-sharing.md)'s
+share format).
+
+### Swapping shells
+
+Changing the shell setting saves the running shell's state into the session's map, stops it, and
+starts the new one with its own state from the map, or nil, then sends it Theme and Installed. The
+windows, charts and panels stay as they are, so the new shell places the same content its own way,
+and switching back restores the old arrangement.
+
+The user may pick "None" as the shell, which shows the plain window with its bar and no notice. An
+app may also run with no shell in its code, as the demo does: then the host shows the plain window
+without the bar, and the app places panels itself through the desktop's placement model.
+
+### A failed shell, and the plain window
+
+A shell fails when it traps, runs out of fuel or past a View's deadline, answers Start, Theme,
+Installed or View with an error, or gives an answer that doesn't decode. Its error answer to Input
+or Command fails only that message, as a tool's does. Each message gets the same fuel, as every
+plugin call does. Calls a shell made before it trapped in an Input have already taken effect and
+stay; those that were host edits are in the undo history, so the user takes them back with undo. A
+trap or an error during Save keeps the shell's previous state in the map, and the save goes on.
+
+When the shell fails, every window becomes the plain window: the chart layout fills the content
+area, with its dividers and chart input as today, and a bar at the top, drawn by the host with
+`achart-ui` on surface step 1. The bar has a tab for the charts and one for each of the window's
+panels, which shows that panel in the content area, and names the shell and offers:
+
+- **Restart**, which starts it again with its last saved state;
+- **Reset layout**, which starts it with no state, for a shell whose saved state makes it fail;
+  the old state stays in the workspace file until the next save;
+- **Shells**, a menu of the installed shells and "None", which changes the setting.
+
+The user can also reach the plain window whatever the shell answers. A chord the host reserves,
+Ctrl+Shift+F12 unless the app picks another, and the Shells entry of the host's title bar or the
+window's system menu show the plain window with its Shells menu open. The host handles both before
+any shell sees the input, so they work while a shell ignores its input or covers the whole content
+area.
+
+## Consequences
+
+- Replacing the shell replaces the whole look of the app without touching the charts, panels or
+  graph, which is customization level 7 of achart-app VISION §4.
+- A shell can't keep a library of layouts in a store or fetch one from a gallery. A gallery is a
+  panel, which may have permissions, and a shared layout arrives as a share file of
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md), whose shell part #299 settles.
+- `Windows` gains panels per window and the items the shell placed, and its divider drawing and
+  chart routing move inside a charts region. `MultiWindowApp` keeps `before_step` and the app's
+  commands; most of `input` and `draw` moves to the shell.
+- A shell shows a window's charts as its layout arranges them, or one at a time, which gives tabs
+  and a maximized chart. Tabs that each hold a split of several charts need a window per tab, or
+  a later change that lets a window hold several layouts.
+- Implementation issues:
+  - #306: the shell role in `achart-abi` and `achart-host`: `Role::Shell`, its messages and host
+    calls, the refusal of a shell that declares permissions or services, and calls only on
+    presses, keys and commands. Blocked on #314.
+  - #307: `shell_plugin!` in the SDK, `answer_shell` for native tests, and the harness.
+  - #308: a shell's items and input routing in `achart-desktop` windows, the title-bar area and
+    its drag regions, context menus and the host-mediated paste.
+  - #332: the shell's host calls in `achart-desktop`, with the marks for hidden panels.
+  - #333: swapping shells, the plain window with its bar, the reserved chord and the title
+    bar's Shells entry.
+  - #309: saving the running shell's state into version 5's `shells` and opening it again, and
+    filling `panels` from each node's owner (#326).
+  - #21, T10, builds a minimal shell laying out a chart and the watchlist of #18 on these.

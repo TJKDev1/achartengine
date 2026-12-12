@@ -1,6 +1,6 @@
 # 0056: Keybindings, preferences and the theme in the desktop host
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, an overlay and a mode) and [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, an overlay and a mode), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings) and [ADR 0064](0064-shell-role.md) (the host reserves chords, and keys reach a focused panel or shell before the keymap)
 - Date: 2026-12-10
 - Issue: #61
 
