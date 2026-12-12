@@ -87,6 +87,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `ChartId` moved to `achart-core`, and `achart-view` re-exports it. `Host::save_workspace`
   refuses a graph that holds charts or windows with `WorkspaceError::ChartsInGraph` until
   `workspace.json` format version 6 (#325, ADR 0062).
+- **core, workspace:** `HostEdit` and `SavedEdit` have a `SetOwner` variant, `LoadError` has
+  `OwnerOfNoNode` and `NoSuchOwner` variants, `SavedGraph` has an `owners` field and `Unbuilt`
+  an `owner` field. `Graph::remove_chart` and `Graph::remove_window` also remove the nodes the
+  chart or window owns, and `Graph::remove` of a node with an owner journals a `SetOwner` to
+  none before the `Remove`, in one group. `Host::save_workspace` refuses a graph with owners
+  with `WorkspaceError::ChartsInGraph` until format version 6 (#326, ADR 0062).
 
 ### Added
 
@@ -107,6 +113,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   removes its charts in the same group. Chart and window ids stay below `MAX_CHART_ID` and
   `MAX_WINDOW_ID`, 2^53. `achart_workspace::fits_format` says whether a graph fits the current
   `workspace.json` format (#325, ADR 0062).
+- **core:** each node's owner (`Owner`): a chart, a window or none, as host edits the journal
+  records and undo takes back. `Graph::add_owned` and `add_described_owned` add a node with its
+  owner in one step, `set_owner` changes it, and `owner` and `owned_by` read it. Removing a
+  chart or a window removes the nodes it owns in the same group (#326, ADR 0062).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

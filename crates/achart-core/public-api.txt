@@ -25,6 +25,29 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::calendar::Date
 pub const achart_core::calendar::NANOS_PER_DAY: i64
 pub fn achart_core::calendar::date_from_days(i64) -> achart_core::calendar::Date
 pub fn achart_core::calendar::days_from_date(achart_core::calendar::Date) -> i64
+pub enum achart_core::AddOwnedError
+pub achart_core::AddOwnedError::Build(achart_core::NodeError)
+pub achart_core::AddOwnedError::Owner(achart_core::OwnerError)
+impl core::clone::Clone for achart_core::AddOwnedError
+pub fn achart_core::AddOwnedError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::AddOwnedError
+impl core::cmp::PartialEq for achart_core::AddOwnedError
+pub fn achart_core::AddOwnedError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::AddOwnedError
+impl core::fmt::Debug for achart_core::AddOwnedError
+pub fn achart_core::AddOwnedError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::AddOwnedError
+pub fn achart_core::AddOwnedError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::AddOwnedError
+impl core::marker::Forget for achart_core::AddOwnedError
+impl core::marker::Freeze for achart_core::AddOwnedError
+impl core::marker::Move for achart_core::AddOwnedError
+impl core::marker::Send for achart_core::AddOwnedError
+impl core::marker::Sync for achart_core::AddOwnedError
+impl core::marker::Unpin for achart_core::AddOwnedError
+impl core::marker::UnsafeUnpin for achart_core::AddOwnedError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::AddOwnedError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::AddOwnedError
 pub enum achart_core::Change
 pub achart_core::Change::Append(achart_core::Dataset)
 pub achart_core::Change::Reset(achart_core::Dataset)
@@ -335,6 +358,9 @@ pub achart_core::HostEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::SetDrawing::state: alloc::vec::Vec<u8>
 pub achart_core::HostEdit::SetHistory
 pub achart_core::HostEdit::SetHistory::history: achart_core::SavedHistory
+pub achart_core::HostEdit::SetOwner
+pub achart_core::HostEdit::SetOwner::node: achart_core::NodeId
+pub achart_core::HostEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
 pub achart_core::HostEdit::Undo
 pub achart_core::HostEdit::Undo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Wake
@@ -390,9 +416,14 @@ pub achart_core::LoadError::IdTooHigh
 pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
 pub achart_core::LoadError::IdsOutOfOrder
 pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
+pub achart_core::LoadError::NoSuchOwner
+pub achart_core::LoadError::NoSuchOwner::node: achart_core::NodeId
+pub achart_core::LoadError::NoSuchOwner::owner: achart_core::Owner
 pub achart_core::LoadError::NoSuchWindow
 pub achart_core::LoadError::NoSuchWindow::chart: achart_core::ChartId
 pub achart_core::LoadError::NoSuchWindow::window: achart_core::WindowId
+pub achart_core::LoadError::OwnerOfNoNode
+pub achart_core::LoadError::OwnerOfNoNode::node: achart_core::NodeId
 pub achart_core::LoadError::WindowIdTooHigh
 pub achart_core::LoadError::WindowIdTooHigh::window: achart_core::WindowId
 impl core::clone::Clone for achart_core::LoadError
@@ -416,6 +447,59 @@ impl core::marker::Unpin for achart_core::LoadError
 impl core::marker::UnsafeUnpin for achart_core::LoadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LoadError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LoadError
+pub enum achart_core::Owner
+pub achart_core::Owner::Chart(achart_core::ChartId)
+pub achart_core::Owner::Window(achart_core::WindowId)
+impl core::clone::Clone for achart_core::Owner
+pub fn achart_core::Owner::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Owner
+impl core::cmp::Ord for achart_core::Owner
+pub fn achart_core::Owner::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::Owner
+pub fn achart_core::Owner::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::Owner
+pub fn achart_core::Owner::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::Owner
+pub fn achart_core::Owner::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::Owner
+pub fn achart_core::Owner::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::Owner
+pub fn achart_core::Owner::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::Owner
+impl core::marker::StructuralPartialEq for achart_core::Owner
+impl core::marker::Forget for achart_core::Owner
+impl core::marker::Freeze for achart_core::Owner
+impl core::marker::Move for achart_core::Owner
+impl core::marker::Send for achart_core::Owner
+impl core::marker::Sync for achart_core::Owner
+impl core::marker::Unpin for achart_core::Owner
+impl core::marker::UnsafeUnpin for achart_core::Owner
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Owner
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Owner
+pub enum achart_core::OwnerError
+pub achart_core::OwnerError::NoSuchNode(achart_core::NodeId)
+pub achart_core::OwnerError::NoSuchOwner(achart_core::Owner)
+impl core::clone::Clone for achart_core::OwnerError
+pub fn achart_core::OwnerError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::OwnerError
+impl core::cmp::PartialEq for achart_core::OwnerError
+pub fn achart_core::OwnerError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::OwnerError
+impl core::fmt::Debug for achart_core::OwnerError
+pub fn achart_core::OwnerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::OwnerError
+pub fn achart_core::OwnerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::OwnerError
+impl core::marker::StructuralPartialEq for achart_core::OwnerError
+impl core::marker::Forget for achart_core::OwnerError
+impl core::marker::Freeze for achart_core::OwnerError
+impl core::marker::Move for achart_core::OwnerError
+impl core::marker::Send for achart_core::OwnerError
+impl core::marker::Sync for achart_core::OwnerError
+impl core::marker::Unpin for achart_core::OwnerError
+impl core::marker::UnsafeUnpin for achart_core::OwnerError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::OwnerError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::OwnerError
 pub enum achart_core::Precision
 pub achart_core::Precision::Auto
 pub achart_core::Precision::Decimals(u8)
@@ -590,6 +674,9 @@ pub achart_core::SavedEdit::SetChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::SetDrawing
 pub achart_core::SavedEdit::SetDrawing::id: achart_core::DrawingId
 pub achart_core::SavedEdit::SetDrawing::state: alloc::vec::Vec<u8>
+pub achart_core::SavedEdit::SetOwner
+pub achart_core::SavedEdit::SetOwner::node: achart_core::NodeId
+pub achart_core::SavedEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
 impl core::clone::Clone for achart_core::SavedEdit
 pub fn achart_core::SavedEdit::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SavedEdit
@@ -945,15 +1032,20 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingId
 pub struct achart_core::Graph
 impl achart_core::Graph
 pub fn achart_core::Graph::add_chart(&mut self, achart_core::ChartState) -> core::result::Result<achart_core::ChartId, achart_core::ChartError>
+pub fn achart_core::Graph::add_described_owned(&mut self, achart_core::NodeDescription, achart_core::Owner, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::AddOwnedError>
+pub fn achart_core::Graph::add_owned(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription, achart_core::Owner) -> core::result::Result<achart_core::NodeId, achart_core::OwnerError>
 pub fn achart_core::Graph::add_window(&mut self, achart_core::WindowId) -> bool
 pub fn achart_core::Graph::chart(&self, achart_core::ChartId) -> core::option::Option<&achart_core::ChartState>
 pub fn achart_core::Graph::charts(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::ChartId, &achart_core::ChartState)>
 pub fn achart_core::Graph::has_window(&self, achart_core::WindowId) -> bool
 pub fn achart_core::Graph::move_chart(&mut self, achart_core::ChartId, achart_core::WindowId) -> core::result::Result<(), achart_core::ChartError>
+pub fn achart_core::Graph::owned_by(&self, achart_core::Owner) -> alloc::vec::Vec<achart_core::NodeId>
+pub fn achart_core::Graph::owner(&self, achart_core::NodeId) -> core::option::Option<achart_core::Owner>
 pub fn achart_core::Graph::remove_chart(&mut self, achart_core::ChartId) -> core::option::Option<achart_core::ChartState>
 pub fn achart_core::Graph::remove_window(&mut self, achart_core::WindowId) -> bool
 pub fn achart_core::Graph::set_chart_symbol(&mut self, achart_core::ChartId, alloc::string::String) -> core::result::Result<(), achart_core::ChartError>
 pub fn achart_core::Graph::set_chart_timeframe(&mut self, achart_core::ChartId, alloc::string::String) -> core::result::Result<(), achart_core::ChartError>
+pub fn achart_core::Graph::set_owner(&mut self, achart_core::NodeId, core::option::Option<achart_core::Owner>) -> core::result::Result<(), achart_core::OwnerError>
 pub fn achart_core::Graph::windows(&self) -> impl core::iter::traits::iterator::Iterator<Item = achart_core::WindowId>
 impl achart_core::Graph
 pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::NodeError>
@@ -1319,6 +1411,7 @@ pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connectio
 pub achart_core::SavedGraph::drawings: alloc::vec::Vec<achart_core::Drawing>
 pub achart_core::SavedGraph::history: achart_core::SavedHistory
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
+pub achart_core::SavedGraph::owners: alloc::collections::btree::map::BTreeMap<achart_core::NodeId, achart_core::Owner>
 pub achart_core::SavedGraph::seed: u64
 pub achart_core::SavedGraph::windows: alloc::collections::btree::set::BTreeSet<achart_core::WindowId>
 impl achart_core::SavedGraph
@@ -1465,6 +1558,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::Timestamp
 pub struct achart_core::Unbuilt
 pub achart_core::Unbuilt::error: achart_core::NodeError
 pub achart_core::Unbuilt::node: achart_core::SavedNode
+pub achart_core::Unbuilt::owner: core::option::Option<achart_core::Owner>
 impl core::clone::Clone for achart_core::Unbuilt
 pub fn achart_core::Unbuilt::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Unbuilt

@@ -54,8 +54,9 @@ pub enum WorkspaceError {
     /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
-    /// The graph has windows or charts, or its undo history names some, which this format
-    /// version can't hold ([`fits_format`]).
+    /// The graph has windows, charts or node owners, or its undo history names some, which
+    /// this format version can't hold ([`fits_format`]). An owner can't exist without a chart
+    /// or window, so the message names only those.
     ChartsInGraph,
 }
 
@@ -161,7 +162,7 @@ impl Host {
     /// # Errors
     ///
     /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
-    /// [`WorkspaceError::ChartsInGraph`] if the graph has windows or charts, both before
+    /// [`WorkspaceError::ChartsInGraph`] if the graph has windows, charts or owners, both before
     /// anything is written, and [`WorkspaceError::Io`] if a file or folder can't be read,
     /// written, renamed or deleted. The host keeps its stores where they were unless every file
     /// was renamed into place.

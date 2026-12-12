@@ -17,7 +17,7 @@ use core::fmt;
 
 use super::wiring::{self, Connection, Edge};
 use super::{ConnectError, Graph, InputPort, NodeError, NodeId};
-use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
+use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
@@ -42,6 +42,8 @@ pub struct SavedGraph {
     /// The charts, by id. Unlike drawings, they keep their ids, since the app names charts by
     /// them. A load hands out the ids after the highest one saved or named by the history.
     pub charts: BTreeMap<ChartId, ChartState>,
+    /// Each node's owner, for the nodes that have one: a chart or a window of the saved graph.
+    pub owners: BTreeMap<NodeId, Owner>,
     /// The undo history.
     pub history: SavedHistory,
 }
@@ -117,7 +119,7 @@ pub enum SavedEdit {
         /// The window.
         id: WindowId,
     },
-    /// Remove window `id`, whose charts the edits before have removed.
+    /// Remove window `id`, whose charts and nodes the edits before have removed.
     RemoveWindow {
         /// The window.
         id: WindowId,
@@ -136,10 +138,17 @@ pub enum SavedEdit {
         /// Its symbol, timeframe and window.
         chart: ChartState,
     },
-    /// Remove chart `id`.
+    /// Remove chart `id`, whose nodes the edits before have removed.
     RemoveChart {
         /// The chart.
         id: ChartId,
+    },
+    /// Give `node` the owner `owner`, or none.
+    SetOwner {
+        /// The node.
+        node: NodeId,
+        /// Its owner, or `None` for none.
+        owner: Option<Owner>,
     },
 }
 
@@ -178,6 +187,8 @@ pub struct Loaded {
 pub struct Unbuilt {
     /// The node as it was saved.
     pub node: SavedNode,
+    /// Its saved owner, which [`SavedGraph::keep_unbuilt`] keeps.
+    pub owner: Option<Owner>,
     /// What the factory reported.
     pub error: NodeError,
 }
@@ -222,6 +233,18 @@ pub enum LoadError {
         /// The window it names.
         window: WindowId,
     },
+    /// An owner is saved for a node the saved graph doesn't have.
+    OwnerOfNoNode {
+        /// The node.
+        node: NodeId,
+    },
+    /// A node is owned by a chart or a window the saved graph doesn't have.
+    NoSuchOwner {
+        /// The node.
+        node: NodeId,
+        /// The owner it names.
+        owner: Owner,
+    },
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
@@ -257,6 +280,12 @@ impl fmt::Display for LoadError {
             }
             Self::NoSuchWindow { chart, window } => {
                 write!(f, "{chart} is in {window}, which wasn't saved")
+            }
+            Self::OwnerOfNoNode { node } => {
+                write!(f, "an owner is saved for {node}, which wasn't saved")
+            }
+            Self::NoSuchOwner { node, owner } => {
+                write!(f, "{node} is owned by {owner}, which wasn't saved")
             }
         }
     }
@@ -301,6 +330,7 @@ impl Graph {
             drawings: self.drawings.values().cloned().collect(),
             windows: self.windows.clone(),
             charts: self.charts.clone(),
+            owners: self.owners.clone(),
             history: history.with_drawings_numbered(&numbers),
         }
     }
@@ -340,7 +370,8 @@ impl Graph {
     /// The drawings are added in their saved order and numbered from 0. The graph keeps a
     /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
     /// saved again with the graph. The windows are added next, then the charts with their saved
-    /// ids.
+    /// ids, then the owners. A node the factory couldn't build keeps its owner in
+    /// [`Unbuilt::owner`].
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -352,16 +383,23 @@ impl Graph {
     /// [`LoadError::IdsOutOfOrder`] if the nodes' ids don't ascend, and
     /// [`LoadError::IdTooHigh`] if one is above [`MAX_LOADED_ID`],
     /// [`LoadError::WindowIdTooHigh`] and [`LoadError::ChartIdTooHigh`] if a window's or a
-    /// chart's id isn't below [`MAX_WINDOW_ID`] or [`MAX_CHART_ID`], and
-    /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved.
+    /// chart's id isn't below [`MAX_WINDOW_ID`] or [`MAX_CHART_ID`],
+    /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved,
+    /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't, and
+    /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved.
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         check_windows(saved)?;
+        check_owners(saved)?;
         let mut graph = Self::with_seed(saved.seed);
         let unbuilt: Vec<Unbuilt> = saved
             .nodes
             .iter()
             .filter_map(|node| graph.load_node(node, factory))
+            .map(|unbuilt| Unbuilt {
+                owner: saved.owners.get(&unbuilt.node.id).copied(),
+                ..unbuilt
+            })
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
         for drawing in &saved.drawings {
@@ -372,6 +410,10 @@ impl Graph {
         }
         for (&id, chart) in &saved.charts {
             graph.put_chart(id, chart.clone());
+        }
+        for (&node, &owner) in &saved.owners {
+            // An unbuilt node keeps its owner in `unbuilt` instead.
+            graph.put_owner(node, Some(owner));
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
         let history_dropped = graph.load_history(&saved.history, loaded_whole);
@@ -398,6 +440,7 @@ impl Graph {
                 self.reserve();
                 Some(Unbuilt {
                     node: saved.clone(),
+                    owner: None,
                     error,
                 })
             }
@@ -535,6 +578,9 @@ impl SavedGraph {
     /// connections in `unconnected` to or from one of them. Call it on a loaded graph's
     /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
     ///
+    /// An unbuilt node whose owner chart or window is no longer saved stays out, as a removed
+    /// chart or window takes the nodes it owns with it.
+    ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
     /// feeds its input by now. One the graph refused between two built nodes stays out: the
     /// installed plugins say it can't be made, and the app learns of it from
@@ -542,9 +588,19 @@ impl SavedGraph {
     /// [`save`](Graph::save) gives them.
     pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
         for Unbuilt {
-            node: saved_node, ..
+            node: saved_node,
+            owner,
+            ..
         } in unbuilt
         {
+            if let Some(owner) = owner {
+                // The chart or window was removed since the load, so the node went with it,
+                // and its connections stay out with it.
+                if !self.has_owner(*owner) {
+                    continue;
+                }
+                self.owners.insert(saved_node.id, *owner);
+            }
             let at = self.nodes.partition_point(|saved| saved.id < saved_node.id);
             if self
                 .nodes
@@ -570,6 +626,14 @@ impl SavedGraph {
         self.connections.sort_by_key(|connection| connection.to);
     }
 
+    /// Whether the chart or window `owner` is saved.
+    fn has_owner(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Chart(chart) => self.charts.contains_key(&chart),
+            Owner::Window(window) => self.windows.contains(&window),
+        }
+    }
+
     /// Whether both of `connection`'s nodes are saved.
     fn both_nodes_saved(&self, connection: Connection) -> bool {
         let saved = |id: NodeId| self.nodes.iter().any(|node| node.id == id);
@@ -584,6 +648,16 @@ enum Named {
     Drawing(DrawingId),
     Chart(ChartId),
     Window(WindowId),
+}
+
+impl Named {
+    /// The chart or window `owner` is.
+    fn owner(owner: Owner) -> Self {
+        match owner {
+            Owner::Chart(chart) => Self::Chart(chart),
+            Owner::Window(window) => Self::Window(window),
+        }
+    }
 }
 
 impl SavedHistory {
@@ -656,6 +730,9 @@ impl SavedEdit {
                 there(Named::Chart(*id)) && there(Named::Window(chart.window))
             }
             Self::RemoveChart { id } => there(Named::Chart(*id)),
+            Self::SetOwner { node, owner } => {
+                node_there(*node) && owner.is_none_or(|owner| there(Named::owner(owner)))
+            }
         }
     }
 
@@ -675,7 +752,8 @@ impl SavedEdit {
             | Self::Connect(_)
             | Self::Disconnect { .. }
             | Self::SetDrawing { .. }
-            | Self::SetChart { .. } => None,
+            | Self::SetChart { .. }
+            | Self::SetOwner { .. } => None,
         }
     }
 
@@ -695,7 +773,8 @@ impl SavedEdit {
             | Self::RemoveWindow { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => None,
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. } => None,
         }
     }
 
@@ -715,7 +794,8 @@ impl SavedEdit {
             | Self::SetDrawing { .. }
             | Self::RemoveDrawing { .. }
             | Self::AddWindow { .. }
-            | Self::RemoveWindow { .. } => None,
+            | Self::RemoveWindow { .. }
+            | Self::SetOwner { .. } => None,
         }
     }
 
@@ -734,7 +814,8 @@ impl SavedEdit {
             | Self::RemoveDrawing { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => None,
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. } => None,
         }
     }
 
@@ -754,14 +835,15 @@ impl SavedEdit {
             | Self::RemoveWindow { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => None,
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. } => None,
         }
     }
 
     /// The ids of the nodes the edit names.
     fn node_ids(&self) -> Vec<NodeId> {
         match self {
-            Self::Remove { node } => vec![*node],
+            Self::Remove { node } | Self::SetOwner { node, .. } => vec![*node],
             Self::Restore { node } | Self::Replace { node } => vec![node.id],
             Self::Restart { node, nodes } => core::iter::once(*node)
                 .chain(nodes.iter().map(|saved| saved.id))
@@ -851,6 +933,23 @@ fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let around_cycles = made.iter().enumerate().filter(|(_, made)| !**made);
     ordered.extend(around_cycles.map(|(at, _)| at));
     ordered
+}
+
+/// Checks that each owner of `saved` is of a saved node and is a saved chart or window.
+fn check_owners(saved: &SavedGraph) -> Result<(), LoadError> {
+    for (&node, &owner) in &saved.owners {
+        if saved
+            .nodes
+            .binary_search_by_key(&node, |saved| saved.id)
+            .is_err()
+        {
+            return Err(LoadError::OwnerOfNoNode { node });
+        }
+        if !saved.has_owner(owner) {
+            return Err(LoadError::NoSuchOwner { node, owner });
+        }
+    }
+    Ok(())
 }
 
 /// Checks that `saved`'s window and chart ids are below their bounds, and that every chart is in

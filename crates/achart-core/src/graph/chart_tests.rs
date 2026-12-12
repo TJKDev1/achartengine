@@ -11,11 +11,11 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-const LEFT: WindowId = WindowId(4);
-const RIGHT: WindowId = WindowId(9);
+pub(super) const LEFT: WindowId = WindowId(4);
+pub(super) const RIGHT: WindowId = WindowId(9);
 
 /// A chart showing `symbol` hourly in `window`.
-fn hourly(symbol: &str, window: WindowId) -> ChartState {
+pub(super) fn hourly(symbol: &str, window: WindowId) -> ChartState {
     ChartState {
         symbol: symbol.to_owned(),
         timeframe: "1h".to_owned(),
@@ -55,19 +55,19 @@ fn two_windows() -> Graph {
 }
 
 /// Undoes the latest step, which must exist and touch no node.
-fn undo(graph: &mut Graph) {
+pub(super) fn undo(graph: &mut Graph) {
     let undone = graph.undo(&mut factory(RandomWalk::new(100.0)));
     assert_eq!(undone, Ok(true), "there was a step to undo");
 }
 
 /// Redoes the latest undone step, which must exist and touch no node.
-fn redo(graph: &mut Graph) {
+pub(super) fn redo(graph: &mut Graph) {
     let redone = graph.redo(&mut factory(RandomWalk::new(100.0)));
     assert_eq!(redone, Ok(true), "there was a step to redo");
 }
 
 /// The host's edits since the last step.
-fn edits(graph: &mut Graph) -> Vec<HostEdit> {
+pub(super) fn edits(graph: &mut Graph) -> Vec<HostEdit> {
     graph.step(Timestamp(1)).unwrap();
     graph.journal().steps.last().unwrap().edits.clone()
 }
@@ -396,7 +396,7 @@ fn the_journal_records_chart_edits_and_a_replay_repeats_them() {
 }
 
 /// Replays `edits` into an empty graph, and checks that the replay refuses the last of them.
-fn assert_refused(case: &str, edits: Vec<HostEdit>) {
+pub(super) fn assert_refused(case: &str, edits: Vec<HostEdit>) {
     let last = edits.last().cloned().unwrap();
     let step = JournalStep {
         edits,

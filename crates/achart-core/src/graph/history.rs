@@ -32,7 +32,7 @@ use super::saved::{SavedEdit, SavedHistory, SavedNode};
 use super::wiring::{Built, Connection, Signature};
 use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
 use crate::InputPort;
-use crate::chart::{ChartId, ChartState, WindowId};
+use crate::chart::{ChartId, ChartState, Owner, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
@@ -322,6 +322,8 @@ pub(super) enum InverseEdit {
     SetChart { id: ChartId, chart: ChartState },
     /// [`HostEdit::RemoveChart`].
     RemoveChart { id: ChartId },
+    /// [`HostEdit::SetOwner`].
+    SetOwner { node: NodeId, owner: Option<Owner> },
 }
 
 impl InverseEdit {
@@ -359,7 +361,8 @@ impl InverseEdit {
             | Self::RemoveWindow { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => Vec::new(),
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. } => Vec::new(),
         }
     }
 
@@ -402,6 +405,10 @@ impl InverseEdit {
                 chart: chart.clone(),
             },
             Self::RemoveChart { id } => HostEdit::RemoveChart { id: *id },
+            Self::SetOwner { node, owner } => HostEdit::SetOwner {
+                node: *node,
+                owner: *owner,
+            },
         }
     }
 
@@ -452,6 +459,10 @@ impl InverseEdit {
                 chart: chart.clone(),
             },
             Self::RemoveChart { id } => SavedEdit::RemoveChart { id: *id },
+            Self::SetOwner { node, owner } => SavedEdit::SetOwner {
+                node: *node,
+                owner: *owner,
+            },
         }
     }
 
@@ -502,6 +513,10 @@ impl InverseEdit {
                 chart: chart.clone(),
             },
             SavedEdit::RemoveChart { id } => Self::RemoveChart { id: *id },
+            SavedEdit::SetOwner { node, owner } => Self::SetOwner {
+                node: *node,
+                owner: *owner,
+            },
         }
     }
 }
@@ -697,7 +712,8 @@ impl Inverse {
                 | InverseEdit::RemoveWindow { .. }
                 | InverseEdit::AddChart { .. }
                 | InverseEdit::SetChart { .. }
-                | InverseEdit::RemoveChart { .. },
+                | InverseEdit::RemoveChart { .. }
+                | InverseEdit::SetOwner { .. },
             )
             | None => None,
         };

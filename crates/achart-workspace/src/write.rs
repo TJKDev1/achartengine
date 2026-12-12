@@ -155,7 +155,8 @@ fn saved_edit(edit: &SavedEdit) -> Json {
         | SavedEdit::RemoveWindow { .. }
         | SavedEdit::AddChart { .. }
         | SavedEdit::SetChart { .. }
-        | SavedEdit::RemoveChart { .. } => Json::Null,
+        | SavedEdit::RemoveChart { .. }
+        | SavedEdit::SetOwner { .. } => Json::Null,
     }
 }
 

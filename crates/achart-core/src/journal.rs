@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::change::Change;
-use crate::chart::{ChartId, ChartState, WindowId};
+use crate::chart::{ChartId, ChartState, Owner, WindowId};
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
@@ -59,7 +59,8 @@ pub enum HostEdit {
         /// The new node's description.
         description: NodeDescription,
     },
-    /// [`Graph::remove`](crate::Graph::remove) took `node` out of the graph.
+    /// [`Graph::remove`](crate::Graph::remove) took `node` out of the graph. A node with an
+    /// owner loses it first, by a `SetOwner` edit in the same group.
     Remove {
         /// The node removed.
         node: NodeId,
@@ -133,7 +134,7 @@ pub enum HostEdit {
         id: WindowId,
     },
     /// [`Graph::remove_window`](crate::Graph::remove_window) removed a window with no charts
-    /// left in it. The removes of its charts come before it.
+    /// and no nodes it owns left. The removes of its charts and nodes come before it.
     RemoveWindow {
         /// The window.
         id: WindowId,
@@ -155,10 +156,19 @@ pub enum HostEdit {
         /// Its symbol, timeframe and window after the edit.
         chart: ChartState,
     },
-    /// [`Graph::remove_chart`](crate::Graph::remove_chart) removed chart `id`.
+    /// [`Graph::remove_chart`](crate::Graph::remove_chart) removed chart `id`. The removes of
+    /// the nodes it owned come before it.
     RemoveChart {
         /// The chart removed.
         id: ChartId,
+    },
+    /// [`Graph::set_owner`](crate::Graph::set_owner) gave `node` an owner or took it away, or
+    /// [`Graph::add_owned`](crate::Graph::add_owned) gave a node its owner right after its add.
+    SetOwner {
+        /// The node.
+        node: NodeId,
+        /// Its owner after the edit, or `None` for none.
+        owner: Option<Owner>,
     },
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
@@ -220,7 +230,8 @@ impl HostEdit {
             | Self::RemoveWindow { .. }
             | Self::AddChart { .. }
             | Self::SetChart { .. }
-            | Self::RemoveChart { .. } => true,
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. } => true,
             Self::Add { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
@@ -272,6 +283,11 @@ impl fmt::Display for HostEdit {
                 chart.symbol, chart.timeframe, id, chart.window
             ),
             Self::RemoveChart { id } => write!(f, "remove {id}"),
+            Self::SetOwner {
+                node,
+                owner: Some(owner),
+            } => write!(f, "give {node} to {owner}"),
+            Self::SetOwner { node, owner: None } => write!(f, "leave {node} with no owner"),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }

@@ -181,6 +181,7 @@ fn graph(
         drawings: root.items("drawings", drawing)?,
         windows: BTreeSet::new(),
         charts: BTreeMap::new(),
+        owners: BTreeMap::new(),
         history,
     })
 }

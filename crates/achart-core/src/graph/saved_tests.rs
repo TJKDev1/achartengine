@@ -57,6 +57,7 @@ fn a_save_lists_the_seed_nodes_and_connections() {
             drawings: Vec::new(),
             windows: alloc::collections::BTreeSet::new(),
             charts: alloc::collections::BTreeMap::new(),
+            owners: alloc::collections::BTreeMap::new(),
             history: SavedHistory::default(),
         }
     );
@@ -91,6 +92,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -98,6 +100,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
         loaded.unbuilt,
         vec![Unbuilt {
             node: node(1, "plugin"),
+            owner: None,
             error: NodeError {
                 message: "there is no plugin node".to_owned(),
             },
@@ -124,6 +127,7 @@ fn a_missing_node_is_reported_and_the_rest_loads() {
             drawings: Vec::new(),
             windows: alloc::collections::BTreeSet::new(),
             charts: alloc::collections::BTreeMap::new(),
+            owners: alloc::collections::BTreeMap::new(),
             history: SavedHistory::default(),
         },
         "the jitter keeps id 2 and its connection"
@@ -144,6 +148,7 @@ fn keep_unbuilt_puts_a_missing_node_back_into_the_next_save() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -161,6 +166,7 @@ fn keep_unbuilt_leaves_an_input_wired_since_the_load() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -191,6 +197,7 @@ fn keep_unbuilt_ignores_failed_connections_between_built_nodes() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -209,6 +216,7 @@ fn keep_unbuilt_drops_a_connection_to_a_node_removed_since() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -233,6 +241,7 @@ fn keep_unbuilt_doesnt_add_a_node_twice() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
@@ -251,6 +260,7 @@ fn a_new_node_after_a_load_gets_a_fresh_id() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let mut nodes = factory(RandomWalk::new(100.0));
@@ -269,6 +279,7 @@ fn ids_must_ascend() {
             drawings: Vec::new(),
             windows: alloc::collections::BTreeSet::new(),
             charts: alloc::collections::BTreeMap::new(),
+            owners: alloc::collections::BTreeMap::new(),
             history: SavedHistory::default(),
         };
         let refused = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).err();
@@ -292,6 +303,7 @@ fn ids_have_a_limit() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let loaded = Graph::load(&at_limit, &mut factory(RandomWalk::new(100.0)));
@@ -306,6 +318,7 @@ fn ids_have_a_limit() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     assert_eq!(
@@ -345,6 +358,7 @@ fn a_loaded_graph_replays_from_its_journal() {
         drawings: Vec::new(),
         windows: alloc::collections::BTreeSet::new(),
         charts: alloc::collections::BTreeMap::new(),
+        owners: alloc::collections::BTreeMap::new(),
         history: SavedHistory::default(),
     };
     let mut graph = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)))

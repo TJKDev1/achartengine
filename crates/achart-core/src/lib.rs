@@ -98,7 +98,10 @@ mod schema;
 mod validity;
 
 pub use change::{Change, first_changed_row};
-pub use chart::{ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
+pub use chart::{
+    AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,
+    WindowId,
+};
 pub use column::{Column, ColumnType, ColumnValues, StrValues, Timestamp};
 pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
