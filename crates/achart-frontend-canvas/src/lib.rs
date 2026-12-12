@@ -1,0 +1,97 @@
+//! Browser frontend of AChartEngine (DESIGN §4.5, ADR 0068): draws draw lists with Canvas2D.
+//!
+//! [`draw`] maps a list of [`Command`]s to calls on a [`Canvas2d`], the subset of
+//! `CanvasRenderingContext2D` the mapping uses. The browser host implements the trait on the real
+//! context with `web-sys`; this crate has no browser dependency, so the mapping is tested with a
+//! [`Recorder`] that writes the calls down.
+//!
+//! Commands are in CSS pixels. Each frame sets a transform that scales them by the device pixel
+//! ratio, and the mapping moves axis-aligned edges onto the device pixel grid, so a 1-pixel grid
+//! line covers whole device pixels instead of blurring across two.
+//!
+//! Where a command holds something the wgpu frontend can't draw, such as a point that isn't
+//! finite, both frontends leave it out, so a draw list looks the same in each.
+
+#![no_std]
+
+extern crate alloc;
+
+mod font;
+mod grid;
+mod painter;
+mod recorder;
+
+pub use recorder::{Call, Recorder};
+
+use achart_draw::Command;
+use achart_draw::theme::Theme;
+
+/// The calls on a Canvas2D context that [`draw`] makes, named after the methods and properties of
+/// `CanvasRenderingContext2D`.
+///
+/// Lengths are in the units of the current transform, which [`draw`] sets to CSS pixels.
+/// Colours and fonts are CSS strings, such as `#1a2b3cff` and `400 12px system-ui, sans-serif`.
+pub trait Canvas2d {
+    /// Replaces the transform with one that scales by `scale` and then moves by `(x, y)`.
+    fn set_transform(&mut self, scale: f64, x: f64, y: f64);
+    /// Sets the colour of fills and text.
+    fn set_fill_style(&mut self, color: &str);
+    /// Sets the colour of strokes.
+    fn set_stroke_style(&mut self, color: &str);
+    /// Sets the width of strokes.
+    fn set_line_width(&mut self, width: f64);
+    /// Sets the font of text.
+    fn set_font(&mut self, font: &str);
+    /// Starts a new, empty path.
+    fn begin_path(&mut self);
+    /// Starts a subpath at `(x, y)`.
+    fn move_to(&mut self, x: f64, y: f64);
+    /// Adds a straight line from the current point to `(x, y)`.
+    fn line_to(&mut self, x: f64, y: f64);
+    /// Closes the current subpath with a line back to its start.
+    fn close_path(&mut self);
+    /// Adds a rectangle to the path as its own subpath.
+    fn rect(&mut self, x: f64, y: f64, width: f64, height: f64);
+    /// Fills the path with the fill style.
+    fn fill(&mut self);
+    /// Strokes the path with the stroke style and line width.
+    fn stroke(&mut self);
+    /// Fills a rectangle with the fill style, leaving the path as it is.
+    fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64);
+    /// Draws `text` with the font and fill style, `(x, y)` being the left end of its baseline.
+    fn fill_text(&mut self, text: &str, x: f64, y: f64);
+}
+
+/// The canvas a frame draws on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    /// The width, in CSS pixels.
+    pub width: f64,
+    /// The height, in CSS pixels.
+    pub height: f64,
+    /// Device pixels per CSS pixel, the browser's `devicePixelRatio`: 2 on most phones, and 1.5
+    /// on a laptop screen at 150% scaling.
+    pub ratio: f64,
+}
+
+/// Draws one frame of `commands` onto `canvas`, with the colours and lengths `theme` gives their
+/// tokens.
+///
+/// The frame starts by setting the transform to the surface's ratio and filling the surface with
+/// the theme's `color.background`, as the wgpu frontend clears to it. A surface with no area, or
+/// a ratio that isn't a finite number above 0, draws nothing.
+pub fn draw(commands: &[Command], theme: &Theme, surface: Surface, canvas: &mut impl Canvas2d) {
+    let has_ratio = surface.ratio > 0.0 && surface.ratio.is_finite();
+    let is_drawable = surface.width > 0.0 && surface.height > 0.0 && has_ratio;
+    if !is_drawable {
+        return;
+    }
+    let mut painter = painter::Painter::new(canvas, theme, surface.ratio);
+    painter.clear(surface);
+    for command in commands {
+        painter.command(command);
+    }
+}
+
+#[cfg(test)]
+mod tests;

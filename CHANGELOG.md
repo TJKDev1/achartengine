@@ -103,6 +103,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   volume profile series (#83, #101, #143, #146).
 - **frontend-wgpu:** draw lists rendered with wgpu (#85), and text with harfrust, skrifa and a
   glyph atlas that grows to 4096 texels (#86, #189).
+- **frontend-canvas:** draw lists mapped to Canvas2D calls through a `Canvas2d` trait, with
+  edges and axis-aligned lines snapped to device pixels, and a `Recorder` for tests (#343,
+  ADR 0068).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a
