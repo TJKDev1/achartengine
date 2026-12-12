@@ -571,3 +571,15 @@ fn problems_explain_themselves() {
         assert_eq!(problem(source, kind).to_string(), message);
     }
 }
+
+#[test]
+fn missing_files_are_compared_as_written() {
+    let folder = empty_folder("theme-same-missing");
+    let missing = folder.join("nowhere").join(THEME_FILE);
+    assert!(missing.canonicalize().is_err(), "can't be resolved");
+    assert!(same_file(&missing, &missing.clone()), "equal paths");
+    assert!(
+        !same_file(&missing, &folder.join("elsewhere").join(THEME_FILE)),
+        "different paths"
+    );
+}
