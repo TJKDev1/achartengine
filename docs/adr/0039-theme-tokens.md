@@ -1,6 +1,6 @@
 # 0039: Draw commands name theme tokens, and the host resolves them
 
-- Status: accepted, amended for drawings (#212) and by [ADR 0060](0060-theme-layers-and-knobs.md) (a stack of layers, derived values, modes and plugin tokens)
+- Status: accepted, amended for drawings (#212) and by [ADR 0060](0060-theme-layers-and-knobs.md) (a stack of layers, derived values, modes and plugin tokens) and [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (renamed and new tokens)
 - Date: 2026-12-09
 - Issue: #100
 

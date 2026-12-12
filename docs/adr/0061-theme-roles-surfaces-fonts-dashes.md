@@ -82,13 +82,18 @@ paper trading. The host draws them outside every plugin's area, on the trust scr
 frame and the title bar, and that placement is what makes the marks trustworthy; a plugin can
 still draw a blue of its own inside its panel. To keep the marks meaning what they say:
 
-- a plugin's draw command that names a host-only token is refused as an unknown token, and a
-  plugin's token default may not refer to one;
-- only the base and the user's own layer may set them. A value for them in any other layer, such
-  as a theme from a gallery, is dropped with a warning;
-- the host checks that `color.live` differs from `color.paper` and from every other colour role by
-  at least 30° of OKLCH hue or a contrast of 3:1, and uses the base's value if the user's
-  doesn't. `color.paper` is a grey on purpose; its dashed outline and label set it apart.
+- a plugin's draw command that names a host-only token is refused as an unknown token;
+- no value outside the two may refer to them, in any layer or plugin default, so they can't leak
+  into a colour a plugin draws; such a value is dropped with a warning;
+- only trusted layers may set them: the base, the built-in layers, themes the app marks as its own
+  bundled ones, and the user's changes. The workspace and pane layers come from files a user may
+  have been sent, so they don't count, and neither does a theme from a gallery. Their values for
+  the two are dropped with a warning;
+- after resolving, the host checks the pair: `color.live` and `color.paper` must each lie at least
+  0.1 in OKLab from each other and from every other colour role, and `color.live` at least 30° of
+  hue from every colourful role. If the check fails, both fall back to the trusted values below
+  the failing layer, and if the base's own values fail against a theme's colours, the host keeps
+  them and warns: the label and the frame's shape still tell the marks apart.
 
 ### The ladder of surfaces
 
@@ -101,39 +106,41 @@ that step 1 is today's surface colour: about 0.04 in light mode and 0.07 in dark
 
 A theme may set any step itself. In light mode the ladder makes raised surfaces a shade darker,
 where many apps make them white with a shadow. A light theme that wants white panels sets
-`color.surface-1` to white and `knob.canvas` a shade darker, so the chart and the panels still
-differ. `Theme::warnings()` reports steps that don't move steadily from the background, or that
-two neighbours can't be told apart.
+`color.surface-1` to white and steps 2 to 4 as mixes from white toward `knob.ink`, and sets
+`knob.canvas` a shade darker than white so the chart and the panels still differ. The ladder may
+then turn back at step 1; what matters is that neighbours differ, and `Theme::warnings()` reports
+two neighbouring steps less than 0.01 apart in OKLab.
 
 A colour value may refer to the surface under the control:
 
 ```text
-term = ... | "{surface}" | "{surface+" digit "}"
+term = ... | "{surface}" | "{surface+" ("1" | "2" | "3" | "4") "}"
 ```
 
-`{surface}` is the surface the control sits on, and `{surface+n}`, for `n` from 1 to 4, a step
-above it; past step 4 it means step 4. Any other form, such as `{surface+5}` or `{surface + 1}`,
-is an unknown reference. A length, font, weight or dash value can't use it, and `below()` can't
+`{surface}` is the surface the control sits on, and `{surface+n}` the step `n` above it; past
+step 4 it means step 4. Any other form, such as `{surface+5}` or `{surface + 1}`, is an unknown
+reference. A length, font, weight or dash value can't use it, and `below()` can't
 wrap it.
 
 A token is **surface-relative** if its value depends on `{surface}`, directly or through any
 chain of references and `below()`, once the resolver has picked the values that win. The theme
-resolves a surface-relative token once for each of steps 0 to 3, and every other token once. A
-token that isn't surface-relative and refers to one gets its value on step 0.
+resolves a surface-relative token once for each of steps 0 to 3, and every other token once.
+Code outside a draw list, such as layout reading the theme, gets a surface-relative token's value
+on step 0.
 
-The five ladder tokens can't depend on `{surface}`. Before it looks for cycles, the resolver drops
-a ladder value that depends on `{surface}` or on a surface-relative token, with a warning, as it
-drops a value of the wrong type. A step's value then never depends on a step, so no cycle runs
+The five ladder tokens can't depend on `{surface}`. Before it looks for cycles, the resolver
+finds every chain by which a ladder value comes to depend on `{surface}` and drops the value on
+that chain from the topmost layer, with a warning, as it drops a value of the wrong type. If a
+theme sets `knob.canvas = "{color.divider}"`, that is the theme's knob, not the base's ladder. A step's value then never depends on a step, so no cycle runs
 through `{surface}`, and 0060's cycle rule applies unchanged.
 
-A draw list has a step, which the host gives when it draws the list: the step of the surface the
-host placed the panel or chart on, which the host fills before it draws the list. The title bar's
-content is drawn on step 1 over `color.chrome`. `Paint::Token(token)` resolves a surface-relative
+A draw list has a step: the host fills the surface it placed the panel or chart on and draws the
+list on that step. The title bar's content is drawn on step 1 over `color.chrome`. `Paint::Token(token)` resolves a surface-relative
 token on the list's step, so the same panel draws correctly in a docked pane and in a popover.
 `Paint::Raised(token, n)` resolves it `n` steps higher, for a part of the list that is itself
-raised, such as a menu a panel draws over its own content; the step stops at 3.
-`Paint::Surface(n)` is the surface itself, `n` steps above the list's, which is how a panel fills
-such a menu. Plugin tokens may be surface-relative too, and their `Paint` variant carries `n` the
+raised, such as a menu a panel draws over its own content. `Paint::Surface(n)` is the surface
+itself, `n` steps above the list's, which is how a panel fills such a menu. Both stop at step 3,
+so a menu a panel draws in a dialog shares the dialog's surface and stands apart by its border. Plugin tokens may be surface-relative too, and their `Paint` variant carries `n` the
 same way.
 
 `Theme::paint(paint, step)` resolves a paint on a step. Over the plugin ABI a raised token is
@@ -151,13 +158,14 @@ toolbar toggle. The main action of a view is neither and stays a solid `color.ac
 | `color.track` | `{surface+1}` | Behind a segmented control's options |
 | `color.selected-row` | `{surface+1}` | A selected row's fill |
 | `color.selected-row-text` | `{color.text}` | A selected row's text |
-| `color.selected-row-up`, `color.selected-row-down` | `{color.up}`, `{color.down}` | Prices on a selected row |
+| `color.selected-row-up`, `color.selected-row-down` | Fitted from `color.up-text` and `color.down-text` toward `color.selected-row-text` | Prices on a selected row, 4.5:1 on its fill |
 | `color.selected-row-mark` | `{color.accent}` | The bar at the start of a selected row |
 | `width.selected-row-mark` | 2 | Its width; 0 hides it |
 | `color.selected-option` | `{surface}` | A selected option's fill, cut out of the track |
 | `color.selected-option-edge` | `{color.border}` | A selected option's outline |
 | `color.selected-option-text` | `{color.text}` | A selected option's text |
 | `width.selected-option-underline` | 0 | A line under a selected option's label |
+| `color.selected-option-underline` | `{color.text}` | Its colour |
 | `weight.selected` | `{weight.strong}` | The text weight of a selected row or option |
 
 Steps of the ladder sit close together, so a selected option stands out by its outline and its
@@ -178,14 +186,15 @@ Consequences).
 | The app's name | The engine's token | In the base |
 |---|---|---|
 | `bg`, `surface`, `surface-raised` | `color.background`, `color.surface-1`, `color.surface-2` | The ladder |
-| `divider` | `color.divider` (new, surface-relative) | `mix({surface}, {color.text}, d)`, with `d` fitted so a divider shows on every step |
+| `divider` | `color.divider` (new, surface-relative) | `mix({surface}, {color.text}, d)`, with `d` fitted to 1.2:1 against the surface |
 | `control-border` | `color.border` | Refitted to reach 3:1 on steps 0 to 4 |
 | `text-muted` | `color.text-muted` | Refitted to reach 4.5:1 on steps 0 to 4 |
 | `scrim` | `color.scrim` (new) | `alpha(#000000, 0.4)` in light mode, `alpha(#000000, 0.6)` in dark |
 | `text-faint` | `color.text-faint` (new) | Fitted between `color.text-muted` and the canvas; for disabled controls only, 3:1 on steps 0 to 4 |
-| `accent-hover` | `color.accent-hover` (new) | Fitted from `color.accent` toward `knob.ink`, away from `color.on-accent` |
+| `accent-hover` | `color.accent-hover` (new) | Fitted from `color.accent` away from `color.on-accent` |
 | `focus` | `color.focus` (new) | `{color.accent}` |
 | `unchanged` | `color.neutral` | As now |
+| (none) | `color.up-text`, `color.down-text` (new) | Fitted from `color.up` and `color.down` toward `color.text`, 4.5:1 on steps 0 to 3; for prices and changes written in the market colours |
 | `candle-up-body`, `candle-up-border`, `candle-up-wick`, the same for down | `color.candle-up-body` and the other five, the same names (new) | `{color.up}` for the three up tokens, `{color.down}` for the three down ones |
 | `volume-up`, `volume-down` | `color.volume-up`, `color.volume-down` (new) | `{color.neutral}`, as volume bars are drawn now |
 | `axis-text` | `color.axis-text` (new) | `{color.text-muted}` |
@@ -196,20 +205,22 @@ Consequences).
 | `list-rule` | `color.list-rule` (new) | Transparent |
 | `heading-rule`, `heading-rule-color` | `width.heading-rule`, `color.heading-rule` (new) | 0, `{color.divider}` |
 | `chrome` | `color.chrome` (new) | `{color.surface-1}` |
-| `live`, `paper` | `color.live`, `color.paper` (new, host-only) | A blue at least 30° of hue from the accent and every series colour, and `{color.text-muted}` |
+| `live`, `paper` | `color.live`, `color.paper` (new, host-only) | A blue at least 30° of hue from the accent and every series colour, and a grey for each mode, both literals |
 | `text-xs` to `text-xl` | `size.text-xs` to `size.text-xl` (new names) | 10, 11, 12, 14 and 16 times `{knob.text-scale}` |
 | `radius-control`, `radius-panel`, `radius-popover` | `radius.small`, `radius.medium`, `radius.large` (new) | 2, 4 and 8 times `{knob.roundness}` |
 | `line-hairline`, `line-series`, `line-drawing` | `width.thin`, `width.line`, `width.drawing` | As now |
 
-Refitting `color.text-muted` and `color.border` so they pass on dialogs makes both a little
-stronger in dark mode than today. `color.text-faint` is only for disabled controls, which WCAG
+Refitting `color.text-muted` and `color.border` so they pass on dialogs makes both stronger than
+today in both modes, and muted text in dark mode noticeably so. `color.up` and `color.down` are
+colours for marks, such as candles, at 3:1; text in the market colours uses `color.up-text` and
+`color.down-text`. `color.text-faint` is only for disabled controls, which WCAG
 exempts from its text contrast; 3:1 keeps them readable anyway.
 
 The five text sizes keep today's three where they were: `size.text-small` becomes
 `size.text-xs`, `size.text` becomes `size.text-md` and `size.text-large` becomes `size.text-xl`,
 at 10, 12 and 16 pixels. The app sets its own five. `color.surface` becomes `color.surface-1`.
-Until the next plugin ABI version, theme files may use the old names: the parser reads them as
-the new ones and warns.
+For the two engine releases after the renames ship, theme files may use the old names: the parser
+reads them as the new ones and warns.
 
 `color.last-price-up` and `-down` let a theme colour the last-price tag by the last bar's
 direction; Print sets them to `{color.up}` and `{color.down}`, and other themes leave them
@@ -236,7 +247,7 @@ A **font** is a list of family names in order of preference that ends with one o
 families `ui`, `mono` or `serif`, written as one quoted string: `font.ui = "Inter, ui"`. A list
 may splice in another font token, `"Charter, {font.ui}"`. A list without a generic family at the
 end gets `ui` added. A **weight** is a number from 100 to 900, and every weight, literal or
-derived, rounds to the nearest 100.
+derived, rounds to the nearest 100 and is clamped to that range.
 
 | Token | Default |
 |---|---|
@@ -290,8 +301,10 @@ shift theirs too.
 An indicator that draws its second line in `color.series-2` draws it with `dash.series-2`, so a
 theme like Print tells the lines apart by dash where another theme uses hue. The `color-blind`
 layer sets the eight series colours for each mode, keeping the hues of Okabe and Ito's palette at
-lightnesses that reach 3:1, and sets `dash.series-5` to `dash.series-8` to four different
-patterns, so lines stay apart where hues run out.
+lightnesses that reach 3:1: blue, orange, bluish green, vermilion, sky blue, reddish purple and
+yellow, then `{knob.ink}` in place of their black. It sets `dash.series-5` to `dash.series-8` to
+four different patterns, so the sky blue stays apart from the blue and the lines stay apart where
+hues run out.
 
 ### Several overlays
 
@@ -309,15 +322,19 @@ picker or a gallery, and they change nothing about how it draws.
 
 ## Consequences
 
-- The engine has 115 tokens instead of 45: 68 colours, 18 lengths, 3 durations, 9 knobs,
+- The engine has 118 tokens instead of 45: 71 colours, 18 lengths, 3 durations, 9 knobs,
   3 fonts, 3 weights and 11 dashes. The base writes each new one in terms of the knobs and
   existing tokens.
-- The contrast test checks these pairs in both modes on each of steps 0 to 4, since a selected row
-  or a track in a dialog lies on step 4: every text colour, including the selected row's prices,
-  at 4.5:1, `color.text-faint` at 3:1, `color.on-accent` on `color.accent` and
-  `color.accent-hover` at 4.5:1, each selected text on its selected fill at 4.5:1, and
-  `color.border`, `color.focus`, `color.selected-row-mark`, the series, status and market colours
-  and `color.live` at 3:1.
+- The contrast test checks these pairs in both modes:
+  - on steps 0 to 4, since a selected row or a track in a dialog lies on step 4: `color.text`,
+    `color.text-muted` and `color.axis-text` at 4.5:1, `color.text-faint` at 3:1, and
+    `color.border` and `color.focus` at 3:1;
+  - on steps 0 to 3: `color.up-text` and `color.down-text` at 4.5:1, and the market, series and
+    status colours, `color.selected-row-mark` and `color.live` at 3:1, and `color.divider` at
+    1.2:1;
+  - each selected text and selected row price on its own fill at 4.5:1, `color.on-accent` on
+    `color.accent` and `color.accent-hover` at 4.5:1, and `color.text` and `color.text-muted` on
+    `color.chrome` at 4.5:1.
 - `Paint` gains `Raised` and `Surface`, `Command::Text` a font and a weight, and `Stroke` a dash.
   They break every caller that builds them. The plugin ABI carries them in the same new version
   as 0060's plugin tokens. Tool plugins (0048) that name a renamed token need that version
