@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 - Issue: #252
 
@@ -92,11 +92,23 @@ term  = literal | "{" token "}" | "below({" token "})" | function "(" value (","
 token = an engine token such as color.up, or a plugin token as "plugin/<plugin>/<token>"
 ```
 
-A literal is a number or a colour, `#rrggbb` or `#rrggbbaa`. There are two functions.
-`mix(a, b, t)` blends colour `a` toward `b` by `t` in OKLab, where equal steps look equal to the
-eye. It blends premultiplied colours, as CSS `color-mix` does, so a see-through end doesn't pull
-the colour toward black. `alpha(c, t)` multiplies a colour's opacity by `t`. `*` multiplies
-numbers, or a length or duration by a number.
+A literal is a number or a colour. A colour is hex, `#rrggbb` or `#rrggbbaa`, or OKLCH in the
+CSS form, `oklch(0.62 0.15 160)` or `oklch(0.62 0.15 160 / 0.5)`: lightness from 0 to 1, chroma,
+hue in degrees and an optional opacity. Both forms work everywhere a colour does, so nobody has to
+learn OKLCH to write a theme, and a value keeps the form it was written in. OKLCH is there for
+those who want lightness and hue as numbers, such as "the same green, darker". A colour outside
+the screen's sRGB range keeps its lightness and hue and loses chroma until it fits, found by
+halving the step 20 times, so every host gets the same colour.
+
+OKLCH is the engine's colour space. `Color` converts to and from OKLCH, and that conversion is
+the one the mixing, the app's hue checks and its colour picker all use, so they agree on what a
+colour's lightness and hue are. Contrast stays WCAG's, which is defined on sRGB.
+
+There are two functions. `mix(a, b, t)` blends colour `a` toward `b` by `t` in OKLab, which is
+OKLCH with the hue written as a direction, so a mix between two greys never swings through
+another hue, and equal steps look equal to the eye. It blends premultiplied colours, as CSS
+`color-mix` does, so a see-through end doesn't pull the colour toward black. `alpha(c, t)`
+multiplies a colour's opacity by `t`. `*` multiplies numbers, or a length or duration by a number.
 
 Each token has a type: colour, length, duration or number. A value's result has to match it,
 except that a number counts as pixels for a length and milliseconds for a duration, so
@@ -259,9 +271,9 @@ mode, and leaves out every file.
 
 - Drawing still looks a token up in a table. The table is rebuilt when a layer or the mode
   changes, which resolves about 45 tokens today.
-- Mixing in OKLab needs a cube root and the sRGB transfer curve, so `achart-draw` takes `libm`,
-  which `achart-view` already uses. CLAUDE.md asks for approval before adding a dependency, so
-  this ADR stays proposed until the user approves it.
+- OKLCH and OKLab need a cube root, the sRGB transfer curve and trigonometry for the hue, so
+  `achart-draw` takes `libm`, which `achart-view` already uses and which is deterministic, as
+  the engine's rules require. The user approved the dependency on 2026-12-12.
 - The engine's part of the base stays a `match` from token to value, so the compiler still checks
   that every token has a base value, though each one is now a `Value`.
 - `Overrides` gives way to `Layer`, `Palette` to the base and a `Mode`, and `Theme::with` adds a
