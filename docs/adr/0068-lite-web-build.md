@@ -28,24 +28,29 @@ These were settled with the user before this record:
 - The lite build is a build of the engine's crates. There is no fork and no second, lighter
   engine.
 - It comes first, because it is the smaller piece, and the website is its first user.
-- The way up is designed now. A page that starts with the lite chart can add a plugin later and
-  get the full engine, the plugin host on the browser's runtime (#227), without switching
-  libraries or rewriting its code. Lightweight Charts has no such path. So the lite build loads
-  data, themes and series the way the full engine will.
+- The **way up**, a lite page moving to the full engine when it adds a plugin, is designed now. A
+  page that starts with the lite chart can add a plugin later and get the full engine, the plugin
+  host on the browser's runtime (#227), without switching libraries or rewriting its code.
+  Lightweight Charts has no such path. So the lite build loads data, themes and series the way the
+  full engine will.
 - The package isn't published on npm, and nothing presents it as "a chart for your website",
   until the way up works. Until then only the website uses it.
 - `wasm-bindgen`, `js-sys` and `web-sys` are the expected browser glue, but each needs a reason,
   and none of them may reach the core crates, which stay `no_std` (D1, ADR 0002).
 
-What a chart needs end to end, from the crates as they are: a `Graph` (`achart-core`) with a
-source of rows and the indicator nodes; the series placed in panes (ADR 0065, being built in #285,
-#286, #287 and #316); the viewport, panes, crosshair, scales, ticks and locale formatting
-(`achart-view`); the draw commands and the theme (`achart-draw`, with ADR 0060's layers in #255
-and ADR 0061's fonts and dashes in #266); something that turns input into pans, zooms and a
-crosshair, which today is `ChartView` in `achart-desktop`; and a frontend that draws the commands
-and turns platform events into `achart_draw::input` events. The candle series lives in
-`achart-market-series` and SMA and EMA in `achart-indicators`, both first-party crates outside
-the engine (ADR 0030).
+What a chart needs end to end, from the crates as they are:
+
+- a `Graph` (`achart-core`) with a source of rows and the indicator nodes;
+- the series placed in panes (ADR 0065, being built in #285, #286, #287 and #316);
+- the viewport, panes, crosshair, scales, ticks and locale formatting (`achart-view`);
+- the draw commands and the theme (`achart-draw`, with ADR 0060's layers in #255 and ADR 0061's
+  fonts and dashes in #266);
+- something that turns input into pans, zooms and a crosshair, which today is `ChartView` in
+  `achart-desktop`;
+- a frontend that draws the commands and turns platform events into `achart_draw::input` events.
+
+The candle series lives in `achart-market-series` and SMA and EMA in `achart-indicators`, both
+first-party crates outside the engine (ADR 0030).
 
 ## Options
 
@@ -89,7 +94,8 @@ hand-written TS wrapper (typing option 2).
 
 ### Crates
 
-Three crates join `crates/`, one joins `crates/` for #227, and one package lives in `web/`:
+Four crates join `crates/`, among them `achart-host-browser` for #227. A fifth, the package
+crate, lives in `web/package/`:
 
 | Crate | What it is | May depend on |
 |---|---|---|
@@ -100,8 +106,9 @@ Three crates join `crates/`, one joins `crates/` for #227, and one package lives
 | `achart-web-package` (in `web/package/`) | The `cdylib` that becomes the `.wasm`: `achart-web` plus the series and indicators compiled in. Feature `full` turns on `achart-web/plugins`. | `achart-web`, `achart-core`, `achart-series`, `achart-market-series`, `achart-indicators` |
 
 `achart-chart` exists because the desktop and the web would otherwise each write the chart's
-input handling and drawing, which D3 puts in the engine. `ChartView` already uses winit only for
-`PhysicalSize`; it takes a plain size instead, and `achart-desktop` depends on `achart-chart`.
+input handling and drawing, which D3 puts in the engine. `ChartView` uses winit only for
+`PhysicalSize` and returns `DesktopError`; in the new crate it takes a plain size and returns an
+error of its own, and `achart-desktop` depends on `achart-chart`.
 #292, which makes `ChartView` draw the graph's series in panes, lands in the new crate. One-finger
 pan and two-finger pinch join the mouse and wheel handling there, since the desktop needs them for
 touchscreens too.
@@ -116,7 +123,9 @@ crate that forbids `wgpu*` now forbids these too, including `achart-chart` and
 `achart-frontend-canvas`. They are allowed in `achart-web`, `achart-host-browser` and
 `achart-web-package`, which forbid `wgpu*`, `winit*`, `wasmtime*`, `wasmi*`, `extism*`, `pyo3*`
 and `tokio*`. `achart-host` also forbids `achart-host-browser`, as it forbids the wasmtime backend.
-CI's `wasm32v1-none` check adds `achart-chart` and `achart-frontend-canvas`.
+The script's tree check reads each crate's default features only, so it gains an
+`--all-features` pass; without it the trees behind `plugins` and `full` would go unchecked. CI's
+`wasm32v1-none` check adds `achart-chart` and `achart-frontend-canvas`.
 
 ### The dependencies
 
@@ -170,7 +179,9 @@ pub fn draw(commands: &[Command], theme: &Theme, surface: Surface, canvas: &mut 
 `Surface` holds the size in CSS pixels and the device pixel ratio. `achart-web` implements
 `Canvas2d` for `web_sys::CanvasRenderingContext2d` in about a hundred lines that only forward.
 
-Draw commands are in CSS pixels. Each frame starts with `set_transform(ratio, 0, 0)` and a
+Draw commands are in CSS pixels, which are logical pixels on every host, so a theme's 1-pixel
+line is as thick on the desktop as in a browser. The desktop draws in physical pixels today; #358
+changes that. Each frame starts with `set_transform(ratio, 0, 0)` and a
 `fill_rect` over the surface in `color.background`, as the wgpu frontend clears to it. The
 mapping for each command:
 
@@ -184,31 +195,34 @@ mapping for each command:
   the line covers whole device pixels: its device width is `max(1, round(width * ratio))`, and its
   centre lies on a pixel centre when that width is odd and on a pixel edge when it's even. Other
   lines keep their positions. A line width of 0 draws nothing.
-- **`Text`**: `fill_text` at the origin with `textBaseline = "alphabetic"` and
-  `textAlign = "left"`, which the context is set to once, since the origin is the left end of the
-  baseline. The font string is `"<weight> <size>px <families>"`. A family the theme names, such as
-  Inter, goes in quotes; the generic families of ADR 0061 map to CSS ones: `ui` to `system-ui,
-  sans-serif`, `mono` to `ui-monospace, monospace`, `serif` to `serif`. A size of 0 draws nothing.
+- **`Text`**: `fill_text` at the origin, the left end of the baseline. `achart-web` sets
+  `textBaseline = "alphabetic"` and `textAlign = "left"` once, when it wraps the context, so the
+  trait has no setters for them. The font string is `"<weight> <size>px <families>"`. A family the
+  theme names, such as Inter, goes in quotes; the generic families of ADR 0061 map to CSS ones: `ui`
+  to `system-ui, sans-serif`, `mono` to `ui-monospace, monospace`, `serif` to `serif`. A size of 0
+  draws nothing.
 - **Clip** (#290): `save`, `translate` by the offset, a `rect` path, `clip`, the commands inside,
   `restore`. The mapping keeps the sum of the translations, so snapping still lands on device
   pixels inside a translated clip.
-- **Dashes** (#266): `set_line_dash` with the pattern times the line width, and `set_line_cap("butt")`
-  for ADR 0061's square-cut ends. A pattern with a drawn length of 0 needs round dots, which one
-  stroke can't mix with square ends, so it strokes twice: the pattern with butt caps, which skips
-  the zero lengths, then a pattern that draws only the dots with round caps. Canvas starts the
-  pattern again at each subpath, which is where ADR 0061 restarts it for `Segments`.
+- **Dashes** (#266): `set_line_dash` with the pattern times the line width, and
+  `set_line_cap(LineCap::Butt)` for ADR 0061's square-cut ends. A pattern with a drawn length of 0
+  needs round dots, which one stroke can't mix with square ends, so it strokes twice: the pattern
+  with butt caps, which skips the zero lengths, then a pattern that draws only the dots with round
+  caps. Canvas starts the pattern again at each subpath, which is where ADR 0061 restarts it for
+  `Segments`.
 
 Colours go to the canvas as `#rrggbbaa`. The mapping remembers the fill, stroke, width, dash and
 font it last set and skips a call that sets the same value, since a list draws many commands in
 the same few colours.
 
-Text is shaped, drawn and measured by the browser, with the fonts the page loads. Measurements
-can differ between browsers by a fraction of a pixel, which moves layout such as an axis's width
-and never a graph output, so D8 is untouched. `CanvasMeasure` implements
-`achart_draw::text::Measure` (#302) with `measure_text`, reading the advance from `width` and the
-ascent and descent from `fontBoundingBoxAscent` and `fontBoundingBoxDescent`, and caches results
-by font and text. The lite build has no text fields, so it needs no grapheme boundaries; the full
-build gets them from `Intl.Segmenter` when panels come to the web. When a web font finishes
+Text is shaped, drawn and measured by the browser, with the fonts the page loads. Measurements can
+differ between browsers by a fraction of a pixel, which moves layout such as an axis's width and
+never a graph output, so D8 is untouched. `CanvasMeasure` implements `achart_draw::text::Measure`
+(#302) with `measure_text`, reading the advance from `width` and the ascent and descent from
+`fontBoundingBoxAscent` and `fontBoundingBoxDescent`, and caches results by font and text. `Measure`
+also reports where a caret may stop. The lite build has no text fields, so `CanvasMeasure` reports
+every `char` boundary, which is wrong only inside combined characters; the full build will take
+grapheme boundaries from `Intl.Segmenter` once panels come to the web. When a web font finishes
 loading, `document.fonts` fires `loadingdone`, and the wrapper clears the cache and redraws.
 Canvas2D has no switch for tabular figures, so prices line up only if the page's font draws its
 figures tabular by default.
@@ -277,7 +291,8 @@ The host steps the graph after each call with the time the wrapper passes from `
 never letting it go back, as `achart-desktop` does (ADR 0053). The engine reads no clock. The
 lite build sets `Graph::set_undo_limit(0)`, since a page has no undo, and keeps no journal.
 
-The full build uses the same feeds. A plugin source is another way in, and the page can mix both.
+The full build uses the same feeds. A plugin source, added with `addSource`, is another way in,
+and the page can mix both.
 
 ### Themes
 
@@ -329,16 +344,19 @@ export interface ChartOptions {
 export type Time = number;                   // milliseconds since the Unix epoch, UTC
 export interface Bar { time: Time; open: number; high: number; low: number; close: number; volume?: number | null }
 export interface Point { time: Time; value: number | null }
+export type Columns<Row> = { [K in keyof Row]-?: Float64Array | number[] };
 export type ThemeInput = string | ThemeObject;
+export type Input = Feed<Bar> | Feed<Point> | Indicator | Source;
 
 export interface Chart {
-  addBars(rows?: Bar[] | BarColumns): Feed<Bar>;
-  addPoints(rows?: Point[] | PointColumns): Feed<Point>;
+  addBars(rows?: Bar[] | Columns<Bar>): Feed<Bar>;
+  addPoints(rows?: Point[] | Columns<Point>): Feed<Point>;
+  addSource(kind: PluginId, settings?: Settings): Source;
   addIndicator(kind: IndicatorKind | PluginId, input: Input, settings?: Settings): Indicator;
   addSeries(kind: SeriesKind | PluginId, input: Input, options?: SeriesOptions): Series;
   addPane(options?: { height?: number }): Pane;
-  addCandles(rows?: Bar[] | BarColumns, options?: SeriesOptions): CandleSeries;
-  addLine(rows?: Point[] | PointColumns, options?: SeriesOptions): LineSeries;
+  addCandles(rows?: Bar[] | Columns<Bar>, options?: SeriesOptions): CandleSeries;
+  addLine(rows?: Point[] | Columns<Point>, options?: SeriesOptions): LineSeries;
 
   setTheme(theme: ThemeInput | ThemeInput[]): ThemeWarning[];
   setMode(mode: "light" | "dark" | "system"): void;
@@ -349,8 +367,13 @@ export interface Chart {
   destroy(): void;
 }
 
-export interface Feed<Row> { setData(rows: Row[] | Columns): void; append(rows: Row | Row[]): void;
-  updateLast(row: Row): void; prepend(rows: Row[]): void; remove(): void }
+export interface Feed<Row> {
+  setData(rows: Row[] | Columns<Row>): void;
+  append(rows: Row | Row[] | Columns<Row>): void;
+  updateLast(row: Row): void;
+  prepend(rows: Row[] | Columns<Row>): void;
+  remove(): void;
+}
 
 export type SeriesKind = "candles" | "line" | "area" | "baseline" | "histogram";
 export type IndicatorKind = "sma" | "ema";
@@ -366,22 +389,22 @@ export interface ChartEvents {
 ```
 
 `addCandles` and `addLine` are a feed and a series in one call; the returned series has the feed's
-`setData`, `append`, `updateLast` and `prepend`. An `Input` is a feed or an indicator, and an
-indicator's settings are the settings of the node it adds, with the names its schema gives
-(ADR 0040), so `{ column: "close", period: 20 }` reaches the native SMA in the lite build exactly
-as it would reach the SMA plugin. `"sma"` is the node kind `achart.sma`, the SMA plugin's id; a
-kind with a dot is a plugin id, which the lite build refuses with a `ChartError` that says a
-plugin is needed. Series options are the series' settings (ADR 0065), with colours as theme tokens
-or colours (ADR 0039).
+`setData`, `append`, `updateLast` and `prepend`. An `Input` is a feed, a plugin source or an
+indicator, and an indicator's settings are the settings of the node it adds, with the names its
+schema gives (ADR 0040), so `{ column: "close", period: 20 }` reaches the native SMA in the lite
+build exactly as it would reach the SMA plugin. `"sma"` is the node kind `achart.sma`, the SMA
+plugin's id; a kind with a dot is a plugin id, which the lite build refuses with a `ChartError` that
+says a plugin is needed. Series options are the series' settings (ADR 0065), with colours as theme
+tokens or colours (ADR 0039).
 
 Events come out of Rust as return values: each input call returns the events it caused, as a
 small array the wrapper decodes and dispatches. Rust holds no JS callbacks, so there is no closure
 to leak and no re-entry from a handler into the engine while it is borrowed.
 
 `destroy` removes the listeners, disconnects the observers, cancels the pending frame, frees the
-engine's objects and removes the canvas. A chart whose module trapped emits `error` once and
-draws no more; with `panic = "abort"` a trap is how a panic would show, and the lints already keep
-panics out of library code.
+engine's objects and removes the canvas. With `panic = "abort"` a panic shows up as a trap, and the
+lints keep panics out of library code. A chart whose module trapped emits `error` once and stops
+drawing.
 
 Several charts on one page share one instance of the module, each with its own engine object.
 
@@ -398,16 +421,18 @@ web/
   tsconfig.json
 ```
 
-`scripts/build-web.sh` builds both modules and the wrapper into `web/dist/`:
+`scripts/build-web.sh` builds both modules and the wrapper into `web/dist/`. The two builds write
+the same file in `target/`, so each runs its three steps before the other starts, the lite one
+without features and the full one with `full`:
 
-1. `cargo build -p achart-web-package --profile web --target wasm32-unknown-unknown`, once
-   without features and once with `full`;
-2. `wasm-bindgen --target web --out-name achart_lite` (and `achart_full`);
+1. `cargo build -p achart-web-package --profile web --target wasm32-unknown-unknown`;
+2. `wasm-bindgen --target web --out-name achart_lite` (or `achart_full`);
 3. `wasm-opt -Oz`, with the features `rustc`'s target enables named one by one
    (`--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
    --enable-mutable-globals --enable-reference-types --enable-multivalue`), never `--all-features`,
-   which would let it use features some browsers lack;
-4. `tsc`.
+   which would let it use features some browsers lack.
+
+Then `tsc` compiles the wrapper.
 
 The entry point imports the lite glue, and locates its `.wasm` with
 `new URL("./achart_lite_bg.wasm", import.meta.url)`, which Vite and other bundlers copy as an
@@ -465,13 +490,19 @@ If the lite build doesn't fit, the order of things to try is: `wasm-opt` passes,
 - **The wrapper.** TS unit tests with `node --test` for what doesn't need a DOM: packing rows into
   columns, writing a theme object as a file, decoding events.
 - **A headless browser.** A Playwright test on Chromium, Firefox and WebKit loads a page with a
-  chart of 500 bars and an SMA at a device scale factor of 2, and checks that there are no console
-  errors; the canvas's backing size is the container's times 2; the pixel at a known candle's body
-  has `color.up`; a wheel over the focused chart emits `range`; resizing the container redraws at
-  the new size; `setTheme` changes the background pixel; `addPlugin` with the EMA plugin moves the
-  chart to the full module without changing the plot's pixels and then draws the plugin's line;
-  and `destroy` leaves no canvas and no listener that fires. It also times 100 crosshair moves
-  over a chart of 100,000 bars and reports the slowest frame for the 4 ms check above.
+  chart of 500 bars and an SMA at a device scale factor of 2, and checks:
+  - no console errors;
+  - the canvas's backing size is the container's times 2;
+  - the pixel at a known candle's body has `color.up`;
+  - a wheel over the focused chart emits `range`;
+  - resizing the container redraws at the new size;
+  - `setTheme` changes the background pixel;
+  - `addPlugin` with the random-walk test plugin moves the chart to the full module without
+    changing the plot's pixels, and a line on `addSource("test.random-walk")` then draws;
+  - `destroy` leaves no canvas and no listener that fires.
+
+  It also times 100 crosshair moves over a chart of 100,000 bars and reports the slowest frame
+  for the 4 ms check above.
 
 CI gets a `web` job: install `wasm-bindgen-cli` at the locked version and `wasm-opt` at a pinned
 binaryen release, `npm ci` in `web/`, `scripts/build-web.sh`, `scripts/check-web-size.sh`,
@@ -490,20 +521,25 @@ page wrote for the lite build changes.
    `WebAssembly.compileStreaming`, and fetch the plugin's bytes. The lite chart keeps drawing
    and taking input meanwhile.
 2. Ask the lite engine for its state: the `workspace.json` that `achart-workspace` writes, with
-   the graph's nodes, series and placements, the chart's panes and viewport, and the theme layers
-   and mode; and beside it each feed's rows, as one `Float64Array` per column. These are the
-   formats the desktop saves with, and the feeds' rows are the only part `workspace.json` doesn't
-   hold.
+   the graph's nodes, series and placements and the chart's panes and viewport, and beside it
+   each feed's rows, as one `Float64Array` per column. `workspace.json`, the desktop's save
+   format, holds neither the feeds' rows nor the theme (the desktop keeps themes in its
+   settings), so the wrapper passes the rows and its copy of the options alongside it: the theme
+   layers, mode, locale, time zone and the pointer's last position.
 3. Build a full engine on the same canvas from that state. Its factory builds the same native
-   kinds, each feed starts with a `reset` of its rows, and the graph steps once. It returns a map
-   from the lite build's series, feed, indicator and pane ids to its own.
-4. Between two animation frames, the wrapper points the `Chart` at the full engine, renumbers its
-   handles from the map, and frees the lite engine. The listeners and observers stay where they
-   are, because they belong to the wrapper. The first frame the full engine draws matches the
-   lite engine's last.
+   kinds, each feed starts with a `reset` of its rows, and the graph steps once. `Graph::load`
+   gives each node and series its saved id and the layout keeps its pane ids, so the wrapper's
+   handles name the same things in both engines. A node the factory didn't build or a connection
+   it didn't make fails the hand-off.
+4. Between two animation frames, the wrapper points the `Chart` at the full engine and frees the
+   lite engine. The listeners and observers stay where they are, because they belong to the
+   wrapper. The first frame the full engine draws matches the lite engine's last.
 5. Load the plugin: the host reads its manifest and sections as on the desktop, refuses it if it
    asks for a permission outside `grants`, and adds its kinds. The promise resolves with the
-   plugin, and the page uses its kinds by id, `chart.addIndicator("achart.rsi", bars, …)`.
+   plugin, and the page uses its kinds by id, `chart.addIndicator("achart.rsi", bars, …)`. A
+   plugin's node kind is its id, so a plugin whose id is a kind the package compiles in, such as
+   the SMA plugin's `achart.sma`, is refused with a `ChartError`: the chart has that kind already,
+   and a saved node of one kind must build the same node wherever it loads.
 
 If any step before 4 fails, the chart stays on the lite engine and the promise rejects. A chart
 already on the full engine skips to step 5. `createChart(el, { engine: "full" })` starts there.
