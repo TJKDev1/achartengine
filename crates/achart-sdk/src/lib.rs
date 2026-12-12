@@ -329,8 +329,22 @@ pub use achart_view as view;
 /// plugin declares its manifest through the macro, not with these types.
 #[doc(hidden)]
 pub mod __private {
-    pub use achart_abi::catalog::check_declaration as check_catalog;
+    pub use achart_abi::catalog::{
+        Declaration as CatalogDeclaration, check_declaration as check_catalog,
+    };
     pub use achart_abi::manifest::{Role, StaticManifest};
+}
+
+/// The version of `source.catalog` the services list as provided, or `None` with no services.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __catalog_version {
+    () => {
+        None
+    };
+    ($services:expr) => {
+        $services.provided_version($crate::catalog::SERVICE)
+    };
 }
 
 /// `true` if it is given anything, `false` if nothing: whether an optional argument of
@@ -502,12 +516,15 @@ macro_rules! __given {
 /// `fn(&Settings) -> Result<C, String>` that builds its catalog, a [`Node`](achart_core::Node)
 /// with no ports that serves the [`catalog`] contract. The host builds the catalog outside the
 /// graph when the app's picker opens on the source (ADR 0067). A plugin with a catalog lists
-/// [`catalog::SERVICE`] as provided in `services` and has `settings`, and one that provides the
-/// service has a catalog; a plugin that breaks either rule doesn't compile:
+/// [`catalog::SERVICE`] as provided in `services`, in a version [`catalog::VERSION`] can talk
+/// to, and has `settings`:
 ///
-/// ```compile_fail
+/// ```
 /// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
 /// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 /// # #[derive(Debug)]
 /// # struct Bars;
 /// # impl Recompute for Bars {
@@ -520,8 +537,124 @@ macro_rules! __given {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// // A catalog without the service or a settings schema.
-/// achart_sdk::compute_plugin!(bars, id = "example.bars", catalog = bars);
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A catalog, its service and a settings schema.
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = CATALOG,
+///     catalog = bars,
+/// );
+/// ```
+///
+/// The same without the schema doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A catalog and its service, without a settings schema.
+/// achart_sdk::compute_plugin!(bars, id = "example.bars", services = CATALOG, catalog = bars);
+/// ```
+///
+/// Nor does the service without a catalog:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // The service without a catalog.
+/// achart_sdk::compute_plugin!(bars, id = "example.bars", settings = SETTINGS, services = CATALOG);
+/// ```
+///
+/// Nor the service in a version the SDK's catalog module doesn't speak:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // Version 0.2 of the contract, which a 0.1 decoder can't read.
+/// const LATER: Services = Services {
+///     provides: &[Provided { name: SERVICE, version: "0.2.0" }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = LATER,
+///     catalog = bars,
+/// );
 /// ```
 ///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
@@ -575,6 +708,37 @@ macro_rules! compute_plugin {
 ///     achart_sdk::Permission::UserHosts,
 ///     achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
 /// ]);
+/// ```
+///
+/// A sink isn't a source, so one that provides `source.catalog` doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::catalog::{SERVICE, VERSION};
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema {
+/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
+/// # };
+/// # const CATALOG: Services = Services {
+/// #     provides: &[Provided { name: SERVICE, version: VERSION }],
+/// #     needs: &[],
+/// # };
+/// // A sink can't have a catalog.
+/// achart_sdk::sink_plugin!(bars, id = "example.sink", settings = SETTINGS, services = CATALOG);
 /// ```
 #[macro_export]
 macro_rules! sink_plugin {
@@ -790,11 +954,14 @@ macro_rules! __export_plugin {
         )?
 
         // Checked on every target, as the manifest is.
-        const _: () = if let Err(message) = $crate::__private::check_catalog(
-            false $(|| $services.provides($crate::catalog::SERVICE))?,
-            $crate::__given!($($catalog)?),
-            $crate::__given!($($settings)?),
-        ) {
+        const _: () = if let Err(message) =
+            $crate::__private::check_catalog($crate::__private::CatalogDeclaration {
+                provided: $crate::__catalog_version!($($services)?),
+                catalog: $crate::__given!($($catalog)?),
+                settings: $crate::__given!($($settings)?),
+                sink: matches!($crate::__private::Role::$role, $crate::__private::Role::Sink),
+            })
+        {
             panic!("{}", message)
         };
 

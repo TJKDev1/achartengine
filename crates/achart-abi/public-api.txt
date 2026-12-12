@@ -318,6 +318,29 @@ impl core::marker::Unpin for achart_abi::catalog::CatalogRequest
 impl core::marker::UnsafeUnpin for achart_abi::catalog::CatalogRequest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::CatalogRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::CatalogRequest
+pub struct achart_abi::catalog::Declaration
+pub achart_abi::catalog::Declaration::catalog: bool
+pub achart_abi::catalog::Declaration::provided: core::option::Option<&'static str>
+pub achart_abi::catalog::Declaration::settings: bool
+pub achart_abi::catalog::Declaration::sink: bool
+impl core::clone::Clone for achart_abi::catalog::Declaration
+pub fn achart_abi::catalog::Declaration::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::Declaration
+impl core::cmp::PartialEq for achart_abi::catalog::Declaration
+pub fn achart_abi::catalog::Declaration::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Declaration
+pub fn achart_abi::catalog::Declaration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::catalog::Declaration
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Declaration
+impl core::marker::Forget for achart_abi::catalog::Declaration
+impl core::marker::Freeze for achart_abi::catalog::Declaration
+impl core::marker::Move for achart_abi::catalog::Declaration
+impl core::marker::Send for achart_abi::catalog::Declaration
+impl core::marker::Sync for achart_abi::catalog::Declaration
+impl core::marker::Unpin for achart_abi::catalog::Declaration
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Declaration
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Declaration
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Declaration
 pub struct achart_abi::catalog::Entry
 pub achart_abi::catalog::Entry::detail: alloc::string::String
 pub achart_abi::catalog::Entry::id: alloc::string::String
@@ -326,7 +349,7 @@ pub achart_abi::catalog::Entry::settings: achart_abi::Settings
 pub achart_abi::catalog::Entry::timeframes: alloc::vec::Vec<achart_abi::catalog::Timeframe>
 pub achart_abi::catalog::Entry::title: alloc::string::String
 impl achart_abi::catalog::Entry
-pub fn achart_abi::catalog::Entry::node_settings(&self, core::option::Option<&achart_abi::catalog::Timeframe>) -> achart_abi::Settings
+pub fn achart_abi::catalog::Entry::node_settings(&self, core::option::Option<usize>) -> core::option::Option<achart_abi::Settings>
 impl core::clone::Clone for achart_abi::catalog::Entry
 pub fn achart_abi::catalog::Entry::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::catalog::Entry
@@ -395,7 +418,7 @@ pub const achart_abi::catalog::MAX_QUERY_BYTES: usize
 pub const achart_abi::catalog::MAX_TIMEFRAMES: usize
 pub const achart_abi::catalog::SERVICE: &str
 pub const achart_abi::catalog::VERSION: &str
-pub const fn achart_abi::catalog::check_declaration(bool, bool, bool) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::catalog::check_declaration(achart_abi::catalog::Declaration) -> core::result::Result<(), &'static str>
 pub mod achart_abi::commands
 pub enum achart_abi::commands::ChordKey
 pub achart_abi::commands::ChordKey::Character(alloc::string::String)
@@ -1023,7 +1046,7 @@ impl achart_abi::services::StaticServices
 pub const fn achart_abi::services::StaticServices::check(&self) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::services::StaticServices::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
 pub const fn achart_abi::services::StaticServices::encoded_len(&self) -> usize
-pub const fn achart_abi::services::StaticServices::provides(&self, &str) -> bool
+pub const fn achart_abi::services::StaticServices::provided_version(&self, &str) -> core::option::Option<&'static str>
 pub fn achart_abi::services::StaticServices::to_services(self) -> core::option::Option<achart_abi::services::Services>
 impl core::clone::Clone for achart_abi::services::StaticServices
 pub fn achart_abi::services::StaticServices::clone(&self) -> Self

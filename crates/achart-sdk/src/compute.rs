@@ -127,6 +127,8 @@ impl ComputePlugin {
     /// Handles `InitCatalog`: builds the source's catalog and answers that it has no ports.
     fn init_catalog(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
         check_abi_version(abi_version)?;
+        // A catalog has no orders grant, whatever an earlier Init in this instance said.
+        crate::host::set_granted_orders(None);
         let make = self
             .make_catalog
             .as_ref()

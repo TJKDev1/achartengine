@@ -1,7 +1,8 @@
 use super::{
-    CatalogAnswer, CatalogError, CatalogRequest, Entry, EntryKind, MAX_CURSOR_BYTES,
+    CatalogAnswer, CatalogError, CatalogRequest, Declaration, Entry, EntryKind, MAX_CURSOR_BYTES,
     MAX_ENTRY_BYTES, MAX_ID_BYTES, MAX_MESSAGE_BYTES, MAX_PAGE_ENTRIES, MAX_QUERY_BYTES,
-    MAX_TIMEFRAMES, Page, Problem, TimeUnit, Timeframe, write_cursor,
+    MAX_TIMEFRAMES, Page, Problem, TimeUnit, Timeframe, VERSION, check_declaration, compatible,
+    write_cursor,
 };
 use crate::settings::Settings;
 use crate::write::Writer;
@@ -599,34 +600,42 @@ fn node_settings_put_the_timeframe_over_the_entry() {
             .with("interval", "entry"),
         ..symbol("a")
     };
-    let four_hours = Timeframe {
-        count: 4,
-        unit: TimeUnit::Hours,
-        settings: Settings::new().with("interval", "4h"),
-    };
     let expected = |interval: &str| {
-        Settings::new()
-            .with("symbol", "BTCUSDT")
-            .with("interval", interval)
+        Some(
+            Settings::new()
+                .with("symbol", "BTCUSDT")
+                .with("interval", interval),
+        )
     };
     assert_eq!(
-        entry.node_settings(Some(&four_hours)),
-        expected("4h"),
-        "in a timeframe"
+        entry.node_settings(Some(1)),
+        expected("4Hours"),
+        "the second timeframe"
+    );
+    assert_eq!(
+        entry.node_settings(Some(0)),
+        expected("1Minutes"),
+        "the first"
     );
     assert_eq!(
         entry.node_settings(None),
         expected("1Minutes"),
-        "None takes the first timeframe"
+        "None takes the first"
     );
+    assert_eq!(entry.node_settings(Some(2)), None, "past the timeframes");
     let file = Entry {
         settings: Settings::new().with("path", "bars.csv"),
         ..file("bars.csv")
     };
     assert_eq!(
         file.node_settings(None),
-        Settings::new().with("path", "bars.csv"),
+        Some(Settings::new().with("path", "bars.csv")),
         "an entry without timeframes"
+    );
+    assert_eq!(
+        file.node_settings(Some(0)),
+        None,
+        "a timeframe it doesn't have"
     );
 }
 
@@ -693,31 +702,99 @@ fn too_many_timeframes_are_reported_where_the_list_starts() {
 }
 
 #[test]
-fn a_catalog_comes_with_its_service_and_a_settings_schema() {
+fn a_catalog_comes_with_its_service_a_version_and_a_settings_schema() {
+    let source = |provided, catalog, settings| Declaration {
+        provided,
+        catalog,
+        settings,
+        sink: false,
+    };
+    let sink = |provided, catalog| Declaration {
+        provided,
+        catalog,
+        settings: true,
+        sink: true,
+    };
     let cases = [
-        ((false, false, false), Ok(()), "neither"),
-        ((true, true, true), Ok(()), "both, with a schema"),
+        (source(None, false, false), Ok(()), "neither"),
         (
-            (true, false, true),
+            source(Some(VERSION), true, true),
+            Ok(()),
+            "both, with a schema",
+        ),
+        (source(Some("0.1.7"), true, true), Ok(()), "a later patch"),
+        (sink(None, false), Ok(()), "a sink without either"),
+        (
+            source(Some(VERSION), false, true),
             Err("a plugin that provides source.catalog needs a catalog"),
             "the service alone",
         ),
         (
-            (false, true, true),
+            source(None, true, true),
             Err("a plugin with a catalog must provide source.catalog"),
             "the catalog alone",
         ),
         (
-            (true, true, false),
+            source(Some(VERSION), true, false),
             Err("a plugin with a catalog needs a settings schema"),
             "no schema",
         ),
+        (
+            sink(Some(VERSION), false),
+            Err(SINK),
+            "a sink with the service",
+        ),
+        (sink(None, true), Err(SINK), "a sink with a catalog"),
     ];
-    for ((service, catalog, settings), expected, case) in cases {
+    for (declaration, expected, case) in cases {
+        assert_eq!(check_declaration(declaration), expected, "{case}");
+    }
+    for version in ["0.2.0", "0.0.9", "1.1.0", "not a version"] {
         assert_eq!(
-            super::check_declaration(service, catalog, settings),
+            check_declaration(source(Some(version), true, true)),
+            Err(
+                "a plugin must provide source.catalog in a version the SDK's catalog module speaks"
+            ),
+            "{version}"
+        );
+    }
+}
+
+const SINK: &str = "a sink isn't a source, so it can't have a catalog";
+
+#[test]
+fn each_rule_names_its_limit() {
+    let cases = [
+        (CatalogError::QueryTooLong, MAX_QUERY_BYTES.to_string()),
+        (CatalogError::LimitOutOfRange, MAX_PAGE_ENTRIES.to_string()),
+        (CatalogError::TooManyEntries, MAX_PAGE_ENTRIES.to_string()),
+        (CatalogError::CursorTooLong, MAX_CURSOR_BYTES.to_string()),
+        (CatalogError::EntryTooLarge, MAX_ENTRY_BYTES.to_string()),
+        (CatalogError::IdOutOfRange, MAX_ID_BYTES.to_string()),
+        (CatalogError::TooManyTimeframes, MAX_TIMEFRAMES.to_string()),
+        (CatalogError::MessageTooLong, MAX_MESSAGE_BYTES.to_string()),
+    ];
+    for (error, limit) in cases {
+        assert!(error.rule().contains(&limit), "{error:?}: {}", error.rule());
+    }
+}
+
+#[test]
+fn a_version_is_compatible_as_a_caret_range_takes_it() {
+    for (version, ours, expected) in [
+        ("0.1.7", "0.1.0", true),
+        ("0.2.0", "0.1.0", false),
+        ("1.4.0", "1.0.0", true),
+        ("1.0.0", "1.4.0", true),
+        ("2.0.0", "1.0.0", false),
+        ("0.1.0", "1.0.0", false),
+        ("bad", "1.0.0", false),
+        ("1.0.0", "bad", false),
+    ] {
+        assert_eq!(
+            compatible(version, ours),
             expected,
-            "{case}"
+            "{version} against {ours}"
         );
     }
 }

@@ -111,8 +111,8 @@ pub enum Request {
         /// Whether the drawing is selected.
         look: Look,
     },
-    /// Sets the plugin up as a source's catalog, which lists and searches what the source can
-    /// load, rather than as a node of the graph (ADR 0067). The plugin answers with
+    /// Sets the plugin up as a source's catalog, outside the graph, which lists and searches
+    /// what the source can load (ADR 0067). The plugin answers with
     /// [`Response::Ports`] and no ports, then gets Updates as a node does, in which it serves
     /// the [`catalog`](crate::catalog) contract. A plugin without a catalog, such as one built
     /// before this request, answers [`Response::Error`], which does no harm (ADR 0043), so the

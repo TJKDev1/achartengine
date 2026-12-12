@@ -36,9 +36,9 @@ What a source implements:
 1. **A service contract, `source.catalog`, served by a catalog instance outside the graph.**
    The plugin lists the service as provided, so an app finds every source that has a catalog
    from the sections it already reads. The host builds the plugin with a new request,
-   `InitCatalog`, rather than Init, and the plugin answers with no ports and serves the
-   contract in its updates, with the host calls a node has. The instance isn't a node of the
-   graph, so listing makes no host edit and nothing reaches the journal.
+   `InitCatalog`, and the plugin answers with no ports and serves the contract in its updates,
+   with the host calls a node has. The instance isn't a node of the graph, which keeps listing
+   out of the history (see [the journal](#determinism-the-journal-and-licences)).
 2. **A node of the source in the graph that serves the contract**, as ADR 0046 runs a plugin
    that is only a service. Adding the node is a host edit, so the journal and the undo history
    would record the user browsing a list, a replay would build it, and the node would be
@@ -55,10 +55,9 @@ What a source implements:
 
 What an entry gives the app:
 
-1. **The values that load it**, which go into the node's own settings layer, plus what it is:
-   a symbol, a file or a metric, and the timeframes it comes in, each with values of its own.
-   The resolver makes the node's description from the layers, so the description holds
-   nothing of the catalog.
+1. **The values that load it**, which go into the node's own settings layer
+   ([opening an entry](#opening-an-entry)), plus what it is: a symbol, a file or a metric, and
+   the timeframes it comes in, each with values of its own.
 2. **A symbol string only**, which the app passes in a setting every source names `symbol`.
    A file or a metric has no symbol, and a source can need more than one setting to load
    something, such as a market and a contract type.
@@ -78,37 +77,37 @@ Option 1 in each case.
 ### The contract
 
 A source with a catalog lists `source.catalog` as provided, at the version in
-`achart_abi::catalog::VERSION`, now `0.1.0`. A request is `[query: str, after: bin or nil,
-limit: uint]`: what the user typed, the cursor of the page before or nil for the first, and how
-many entries the page may hold, 1 to 50. An answer is a page, `[0, entries, next: bin or nil]`,
-or a problem, `[1, problem, message: str]`. An entry is `[id, title, detail, kind, settings,
-timeframes]`:
+`achart_abi::catalog::VERSION`, `0.1.0`. A request is `[query: str, after: bin or nil, limit:
+uint]`: what the user typed, at most 256 bytes, the cursor of the page before or nil for the
+first, and how many entries the page may hold, 1 to 50. An answer is a page, `[0, entries, next:
+bin or nil]`, or a problem, `[1, problem, message: str]`. An entry is `[id, title, detail, kind,
+settings, timeframes]`:
 
 | Field | Meaning |
 |-------|---------|
 | `id` | What the source calls it, 1 to 128 bytes, unique in the source and the same in every session, so the app can keep a list of recent entries |
 | `title`, `detail` | What the app shows: `BTC/USDT` and `Binance spot`. The title isn't empty, and the detail may be |
-| `kind` | `[0, symbol: str]` a market symbol, as the chart's symbol and `symbol.1` name it (ADR 0051, ADR 0052); `[1]` the rows of a file; `[2]` a measurement over time, such as a server's load |
+| `kind` | `[0, symbol: str]` a market symbol, not empty, as the chart's symbol and `symbol.1` name it (ADR 0051, ADR 0052); `[1]` the rows of a file; `[2]` a measurement over time, such as a server's load |
 | `settings` | The values that load it, as Init's settings map |
-| `timeframes` | Up to 16 `[count, unit, settings]`, the first the default, each once; empty if it comes in one form. The unit is `0` ticks to `6` months |
+| `timeframes` | Up to 16 `[count, unit, settings]`, the first the default, each once; empty if it comes in one form. The count is at least 1, and the unit is `0` ticks to `6` months |
 
-The source decides what a query matches and in what order, and keeps that order across the
-pages of one query; the contract makes no promise about where an exact match lands. An empty
-query asks for what the source shows first. A cursor is at most 1 KiB and holds only for the
-query it came with. A page holds at most 50 entries of at most 1 KiB each, so with its cursor
-it is at most 52 KiB, which leaves room in a respond call of `MAX_HOST_CALL_BYTES`, now in
-`achart-abi`. Every limit counts bytes as encoded: a str's UTF-8 bytes, and an entry's whole
-MessagePack value. An exchange with 10,000 symbols answers an empty query in 200 pages, which
-the app asks for as the user scrolls. `CatalogRequest` and `CatalogAnswer` in `achart-abi`'s
-`catalog` module encode and check all of this, and the SDK re-exports the module as
-`achart_sdk::catalog`. The decoder can't know which request a page answers, so the app checks
+The source decides what a query matches and in what order, and keeps that order across the pages
+of one query; the contract makes no promise about where an exact match lands. An empty query
+asks for what the source shows first. A cursor is at most 1 KiB and holds only for the query it
+came with. A page holds at most 50 entries of at most 1 KiB each, so with its cursor it is at
+most 52,224 bytes (51 KiB) plus 8 bytes of framing, which leaves room in a respond call of
+`MAX_HOST_CALL_BYTES` (64 KiB). Every limit counts bytes as encoded: a str's UTF-8 bytes, and an
+entry's whole MessagePack value. An exchange with 10,000 symbols answers an empty query in 200
+pages, which the app asks for as the user scrolls. `CatalogRequest` and `CatalogAnswer` in
+`achart-abi`'s `catalog` module encode and check all of this, and the SDK re-exports the module
+as `achart_sdk::catalog`. The decoder can't know which request a page answers, so the app checks
 that a page holds no more entries than it asked for with `Page::check_limit`, and treats one
 that holds more as `Failed`.
 
 A timeframe becomes the chart's timeframe string (ADR 0062) as its count and a letter: `t`
 ticks, `s`, `m`, `h`, `d`, `w`, and `M` months, so `[5, minutes]` is `5m` and `[1, months]` is
-`1M` (`Timeframe::chart_timeframe`). A unit counts calendar months apart from days, since a
-month has no fixed length.
+`1M` (`Timeframe::chart_timeframe`). Months are their own unit, since a month has no fixed
+number of days.
 
 ### The catalog instance
 
@@ -124,12 +123,13 @@ carries no orders grant, so `host::orders` is `None` in a catalog.
 In the SDK, `compute_plugin!` takes `catalog = make_catalog`, a function from the settings to
 that node, and `ComputePlugin` answers `InitCatalog` with it, or with an error for a plugin
 without one. The macro refuses at compile time a catalog without `source.catalog` in the
-plugin's services, the service without a catalog, and a catalog without a settings schema,
-which the entries' values are checked against. A catalog is for sources only: a plugin whose
-nodes have inputs reads rows of the graph, and a catalog's answers carry no licence (below). The
-SDK can't check that at compile time, since a node's ports come from its settings at run time,
-so the host checks it before it opens a catalog, from the ports the plugin's Init answers with
-the same settings (#321).
+plugin's services, the service without a catalog, the service in a version the SDK's `catalog`
+module doesn't speak, and a catalog without a settings schema, which the entries' values are
+checked against; `sink_plugin!` refuses `source.catalog`. A catalog is for sources only: a
+plugin whose nodes have inputs reads rows of the graph, and a catalog's answers carry no
+[licence](#determinism-the-journal-and-licences). The SDK can't check that at compile time,
+since a node's ports come from its settings at run time, so the host checks it before it opens
+a catalog, from the ports the plugin's Init answers with the same settings (#321).
 
 `ABI_VERSION` stays 10. A plugin without a catalog doesn't list `source.catalog`, so the host
 has no reason to send it `InitCatalog`; a hand-written plugin that lists the service and gets
@@ -138,15 +138,17 @@ the request without handling it answers with an error, which does no harm (ADR 0
 **Settings.** A catalog has no owner in ADR 0062's sense, so it resolves its settings from
 layers 1 to 3 of the workspace the picker opens a chart in: the plugin's defaults, the user's
 defaults and the workspace's values, without variants. A user who sets a region for every node
-of an exchange gets a catalog of that region.
+of an exchange gets a catalog of that region. Layer 2 is the workspace's copy of your defaults,
+and a workspace with no node of the plugin has no copy yet, so the catalog then reads your
+defaults from the preferences file. The copy is made when an entry is opened and its node
+added, as ADR 0062 makes it for a workspace's first node of a plugin.
 
-**Lifetime.** The app starts a source's catalog when the picker opens on that source and tears
-it down when the picker closes or moves to another source. The user picks a source first, or
-the app searches the sources the user pinned, and the app sends queries only to those
-catalogs, debounced as the user types. A catalog may drop every request it holds but the
-newest and answer only that one. If the catalog traps or
-runs out of fuel, the host fails its pending requests, and the app builds it again the next time
-the picker opens on the source.
+**Lifetime.** When the picker opens, the app starts the catalog of the source it opens on and
+those of the sources the user pinned, and a source the user moves to in the picker starts its
+catalog then. All of them stop when the picker closes. The app sends queries only to those
+catalogs, debounced as the user types. A catalog may drop every request it holds but the newest
+and answer only that one. If a catalog traps or runs out of fuel, the host fails its pending
+requests, and the app starts it again the next time the picker opens.
 
 **Store.** Catalogs get a store of their own, one per plugin, apart from the store its nodes
 share and outside every workspace, with a quota of its own (#321). A catalog keeps a fetched
@@ -159,14 +161,27 @@ while ADR 0046's calls resolve to one provider.
 
 ### Opening an entry
 
-Opening an entry is one undo group of host edits: replacing the chart's source node, or adding
-one if the chart has none, setting the chart's symbol from a symbol entry, and setting its
-timeframe from the chosen timeframe's `chart_timeframe`, or the first's. `Entry::node_settings`
-gives the values for the node's own layer: the entry's settings, with the chosen timeframe's
-over them, or the first timeframe's if the user chose none. The resolver lays that layer over
-the others and makes the description from the result (ADR 0062), so the description holds what
-the stack resolves to and nothing of the catalog, and a workspace opens the same chart without
-asking the catalog again.
+Opening an entry is one undo group, made of the edits ADR 0062 and ADR 0065 give these changes:
+
+- the source node's own settings layer;
+- the chart's symbol, from a symbol entry, and its timeframe, from the chosen timeframe's
+  `chart_timeframe` or the first's;
+- re-resolving the chart's other nodes and series against them, with the replaces and the
+  `set_series` rebinds that makes;
+- the symbol edits that linked charts get over `symbol.1` (ADR 0052);
+- the app's pane edit when a source is added.
+
+The picker opens on one of the chart's sources, and the entry replaces that source; the chart's
+other sources stay. A chart with no source gets one added. An entry of the same plugin as the
+source it replaces sets that node's own layer. An entry of another plugin removes that source's
+node and adds a node of the entry's plugin, and each wire from the old node moves to the new
+node's output port of the same kind; a wire with no port to match is dropped.
+
+`Entry::node_settings` gives the values for the node's own layer: the entry's settings, with
+the chosen timeframe's over them, or the first timeframe's if the user chose none. The resolver
+lays that layer over the others and makes the description from the result (ADR 0062), so the
+description holds what the stack resolves to and nothing of the catalog, and a workspace opens
+the same chart without asking the catalog again.
 
 An entry's values follow ADR 0062's rule for built-in presets: they may set input fields only,
 so a catalog never fixes a colour the theme decides. The app checks them against the plugin's
@@ -211,14 +226,18 @@ contract stays below 1.0 until a first-party source and the app's picker have us
 
 - The ABI has the contract and `InitCatalog`, and the SDK builds a catalog and checks its
   declaration at compile time. Their tests check each rule in both directions, the layout byte
-  for byte, and that a page at every limit fits in a respond call.
+  for byte, and that a page at every limit fits in a respond call. The `catalog_answer` fuzz
+  target decodes answers from any bytes, as the app will.
 - Nothing runs a catalog yet. #321 adds the host's side: the app's call to one plugin's service,
   the list of a service's providers, the check that the plugin is a source, the catalogs' own
-  store, the timeout and the rebuild after a trap, and no routing of plugins' calls to
-  catalogs, with a test plugin whose catalog pages through a few hundred symbols over wasmtime.
+  store, failing pending requests after a trap, and no routing of plugins' calls to catalogs,
+  with a test plugin whose catalog pages through a few hundred symbols over wasmtime. The
+  10-second timeout and starting a catalog again are the app's.
 - A plugin can't search every source's catalog. The app's picker calls each catalog itself. A
   plugin that searches across sources, such as the app's `svc.symbol-search`, waits on #322.
 - A source that offers something new to load, such as a kind other than a symbol, file or
   metric, raises the contract's version, and the app learns the new kind before it can show it.
+- Linked charts follow a symbol entry's symbol, and turning it into settings for their own
+  sources, which may be of other plugins, stays with the app (ADR 0051, achart-app #27).
 - A user who changes a source's settings in the workspace, such as its region, gets a catalog
   of the new settings the next time the picker opens on it.

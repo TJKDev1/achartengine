@@ -30,10 +30,10 @@
 //!
 //! A tool answers [`Response::Error`] when it can't, such as for a state that isn't its own.
 //!
-//! A source plugin with a catalog also answers **`InitCatalog`**, with the settings a new node
-//! of the plugin gets, by setting itself up as its catalog instead of a node: it answers with
-//! no ports and gets Updates as a node does, in which it serves the [`catalog`] contract, the
-//! list of what the source can load (ADR 0067).
+//! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
+//! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its
+//! catalog: it answers with no ports and gets Updates as a node does, in which it serves the
+//! [`catalog`] contract, the list of what the source can load (ADR 0067).
 //!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.

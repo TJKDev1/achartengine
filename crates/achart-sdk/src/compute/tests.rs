@@ -602,3 +602,14 @@ fn init_catalog_refuses_a_plugin_without_one_and_a_catalog_with_ports() {
         );
     }
 }
+
+#[test]
+fn a_catalog_has_no_orders_grant() {
+    let mut plugin = ComputePlugin::new(make).with_catalog(make_catalog);
+    let live = encode_init(&Settings::new().encode().unwrap(), Some(Orders::Live)).unwrap();
+    answer(&mut plugin, &live);
+    assert_eq!(crate::host::orders(), Some(Orders::Live), "after Init");
+    let spot = init_catalog(&Settings::new().with("market", "spot"));
+    answer(&mut plugin, &spot);
+    assert_eq!(crate::host::orders(), None, "after InitCatalog");
+}

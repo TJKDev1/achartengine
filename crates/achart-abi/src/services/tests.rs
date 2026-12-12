@@ -300,13 +300,13 @@ fn each_list_holds_at_most_64_services() {
 }
 
 #[test]
-fn provides_says_whether_a_service_is_listed_as_provided() {
-    for (name, provided) in [
-        ("symbols.search", true),
-        ("symbols.icons", true),
-        ("calendar", false),
-        ("symbols", false),
+fn provided_version_gives_the_version_a_service_is_provided_at() {
+    for (name, version) in [
+        ("symbols.search", Some("1.2.0")),
+        ("symbols.icons", Some("0.3.1")),
+        ("calendar", None),
+        ("symbols", None),
     ] {
-        assert_eq!(SEARCH.provides(name), provided, "{name}");
+        assert_eq!(SEARCH.provided_version(name), version, "{name}");
     }
 }

@@ -270,10 +270,18 @@ impl StaticServices {
         Ok(())
     }
 
-    /// Whether the plugin lists `name` as provided, in `const`.
+    /// The version of `name` the plugin lists as provided, or `None` if it doesn't, in
+    /// `const`.
     #[must_use]
-    pub const fn provides(&self, name: &str) -> bool {
-        provides_name(self.provides, name)
+    pub const fn provided_version(&self, name: &str) -> Option<&'static str> {
+        let mut rest = self.provides;
+        while let [provided, tail @ ..] = rest {
+            if same_str(provided.name, name) {
+                return Some(provided.version);
+            }
+            rest = tail;
+        }
+        None
     }
 
     /// The length of the encoded services in bytes, the `N` that [`StaticServices::encode`]

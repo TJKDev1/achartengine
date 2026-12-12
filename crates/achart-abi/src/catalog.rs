@@ -29,7 +29,7 @@
 //!
 //! [`CatalogRequest::decode`] and [`CatalogAnswer::decode`] apply the rules that
 //! [`CatalogError`] lists, and the encoders refuse what breaks them, so a page always fits in
-//! one host call of [`MAX_HOST_CALL_BYTES`](crate::MAX_HOST_CALL_BYTES): [`MAX_PAGE_ENTRIES`]
+//! one respond call of [`MAX_HOST_CALL_BYTES`](crate::MAX_HOST_CALL_BYTES): [`MAX_PAGE_ENTRIES`]
 //! entries of at most [`MAX_ENTRY_BYTES`] each, and a cursor of at most [`MAX_CURSOR_BYTES`].
 //! Every limit counts bytes as encoded: a str's UTF-8 bytes, and an entry's whole MessagePack
 //! value. The decoder can't know the request a page answers, so the app checks that a page
@@ -69,6 +69,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::read::{self, Reader};
+use crate::services::Version;
 use crate::settings::Settings;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -80,49 +81,128 @@ pub const SERVICE: &str = "source.catalog";
 /// major (ADR 0046), so a source that provides 0.1.x talks to an app that takes `^0.1`.
 pub const VERSION: &str = "0.1.0";
 
-/// Checks, in `const`, that a plugin declares a catalog together with what it needs: it
-/// provides [`SERVICE`] exactly when it has a catalog, and a plugin with one has a settings
-/// schema, which the entries' settings are checked against (ADR 0067). The SDK runs it when it
-/// writes a plugin's sections.
+/// What a plugin declares about its catalog, which [`check_declaration`] checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    /// The version of [`SERVICE`] the plugin lists as provided, or `None` if it doesn't.
+    pub provided: Option<&'static str>,
+    /// Whether the plugin gives a catalog.
+    pub catalog: bool,
+    /// Whether the plugin has a settings schema.
+    pub settings: bool,
+    /// Whether the plugin is a sink, which isn't a source and so has no catalog.
+    pub sink: bool,
+}
+
+/// Checks, in `const`, that a plugin declares a catalog together with what it needs (ADR 0067).
+/// The SDK runs it when it writes a plugin's sections.
+///
+/// - A sink provides no [`SERVICE`], since it isn't a source.
+/// - A plugin provides [`SERVICE`] exactly when it gives a catalog.
+/// - It provides a version this crate's [`VERSION`] can talk to: the same major version, and
+///   below 1.0 the same minor version too, as a range with Cargo's caret rule takes it.
+/// - A plugin with a catalog has a settings schema, which the entries' values are checked
+///   against.
 ///
 /// # Errors
 ///
 /// A message naming the rule the declaration breaks.
-pub const fn check_declaration(
-    provides_service: bool,
-    has_catalog: bool,
-    has_settings: bool,
-) -> Result<(), &'static str> {
-    match (provides_service, has_catalog) {
-        (true, false) => Err("a plugin that provides source.catalog needs a catalog"),
-        (false, true) => Err("a plugin with a catalog must provide source.catalog"),
-        (true, true) if !has_settings => Err("a plugin with a catalog needs a settings schema"),
-        (true, true) | (false, false) => Ok(()),
+pub const fn check_declaration(declaration: Declaration) -> Result<(), &'static str> {
+    let Declaration {
+        provided,
+        catalog,
+        settings,
+        sink,
+    } = declaration;
+    match (provided, catalog) {
+        (Some(_), _) | (None, true) if sink => {
+            Err("a sink isn't a source, so it can't have a catalog")
+        }
+        (Some(_), false) => Err("a plugin that provides source.catalog needs a catalog"),
+        (None, true) => Err("a plugin with a catalog must provide source.catalog"),
+        (Some(_), true) if !settings => Err("a plugin with a catalog needs a settings schema"),
+        (Some(version), true) => {
+            if compatible(version, VERSION) {
+                Ok(())
+            } else {
+                Err(
+                    "a plugin must provide source.catalog in a version the SDK's catalog module speaks",
+                )
+            }
+        }
+        (None, false) => Ok(()),
     }
 }
 
-/// The most bytes a query holds.
-pub const MAX_QUERY_BYTES: usize = 256;
+/// Whether a caret range on `ours`, the SDK's [`VERSION`], takes `version`, and the other way
+/// round: the same major version, and below 1.0 the same minor.
+const fn compatible(version: &str, ours: &str) -> bool {
+    let (Some(provided), Some(ours)) = (Version::parse(version), Version::parse(ours)) else {
+        return false;
+    };
+    provided.major == ours.major && (ours.major > 0 || provided.minor == ours.minor)
+}
 
-/// The most entries a request asks for and a page holds.
-pub const MAX_PAGE_ENTRIES: u32 = 50;
+/// Defines a limit and the rules that name it, from one literal, so a rule's text can't drift
+/// from the number it checks. A rule is a `&'static str`, as a decode error needs, which only
+/// `concat!` of literals can build.
+macro_rules! limit {
+    (
+        $(#[$doc:meta])*
+        $name:ident: $type:ty = $value:literal;
+        $($rule:ident = $before:literal, $after:literal;)+
+    ) => {
+        $(#[$doc])*
+        pub const $name: $type = $value;
+        $(const $rule: &str = concat!($before, $value, $after);)+
+    };
+}
 
-/// The most bytes of a cursor, the `after` of a request and the `next` of a page.
-pub const MAX_CURSOR_BYTES: usize = 1024;
+limit! {
+    /// The most bytes a query holds.
+    MAX_QUERY_BYTES: usize = 256;
+    QUERY_RULE = "a query of at most ", " bytes";
+}
 
-/// The most bytes one entry encodes to. With [`MAX_PAGE_ENTRIES`] and [`MAX_CURSOR_BYTES`], a
-/// page is at most 52 KiB, which leaves room in a 64 KiB host call for the respond call around
-/// it.
-pub const MAX_ENTRY_BYTES: usize = 1024;
+limit! {
+    /// The most entries a request asks for and a page holds.
+    MAX_PAGE_ENTRIES: u32 = 50;
+    LIMIT_RULE = "a limit of 1 to ", " entries";
+    PAGE_RULE = "a page of at most ", " entries";
+}
 
-/// The most bytes of an entry's id.
-pub const MAX_ID_BYTES: usize = 128;
+limit! {
+    /// The most bytes of a cursor, the `after` of a request and the `next` of a page.
+    MAX_CURSOR_BYTES: usize = 1024;
+    CURSOR_RULE = "a cursor of at most ", " bytes";
+}
 
-/// The most timeframes an entry offers.
-pub const MAX_TIMEFRAMES: usize = 16;
+limit! {
+    /// The most bytes one entry encodes to. With [`MAX_PAGE_ENTRIES`] and [`MAX_CURSOR_BYTES`],
+    /// a page holds at most 52,224 bytes of entries and cursor, 51 KiB, and 8 bytes of framing
+    /// around them, which leaves room in a host call of
+    /// [`MAX_HOST_CALL_BYTES`](crate::MAX_HOST_CALL_BYTES) for the respond call around it.
+    MAX_ENTRY_BYTES: usize = 1024;
+    ENTRY_RULE = "an entry of at most ", " bytes";
+}
 
-/// The most bytes of a problem's message.
-pub const MAX_MESSAGE_BYTES: usize = 1024;
+limit! {
+    /// The most bytes of an entry's id.
+    MAX_ID_BYTES: usize = 128;
+    ID_RULE = "an entry's id of 1 to ", " bytes";
+}
+
+limit! {
+    /// The most timeframes an entry offers.
+    MAX_TIMEFRAMES: usize = 16;
+    TIMEFRAMES_RULE = "at most ", " timeframes an entry";
+}
+
+limit! {
+    /// The most bytes of a problem's message.
+    MAX_MESSAGE_BYTES: usize = 1024;
+    MESSAGE_RULE = "a problem's message of at most ", " bytes";
+}
 
 /// A request for one page of a catalog.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,19 +394,19 @@ impl CatalogError {
     /// The rule, as a decode error names it.
     const fn rule(self) -> &'static str {
         match self {
-            Self::QueryTooLong => "a query of at most 256 bytes",
-            Self::LimitOutOfRange => "a limit of 1 to 50 entries",
-            Self::CursorTooLong => "a cursor of at most 1024 bytes",
-            Self::TooManyEntries => "a page of at most 50 entries",
+            Self::QueryTooLong => QUERY_RULE,
+            Self::LimitOutOfRange => LIMIT_RULE,
+            Self::CursorTooLong => CURSOR_RULE,
+            Self::TooManyEntries => PAGE_RULE,
             Self::RepeatedId => "an entry whose id no other entry of the page has",
-            Self::IdOutOfRange => "an entry's id of 1 to 128 bytes",
+            Self::IdOutOfRange => ID_RULE,
             Self::EmptyTitle => "an entry's title that isn't empty",
             Self::EmptySymbol => "a symbol that isn't empty",
-            Self::TooManyTimeframes => "at most 16 timeframes an entry",
+            Self::TooManyTimeframes => TIMEFRAMES_RULE,
             Self::RepeatedTimeframe => "each timeframe of an entry once",
             Self::ZeroCount => "a timeframe's count of at least 1",
-            Self::EntryTooLarge => "an entry of at most 1024 bytes",
-            Self::MessageTooLong => "a problem's message of at most 1024 bytes",
+            Self::EntryTooLarge => ENTRY_RULE,
+            Self::MessageTooLong => MESSAGE_RULE,
             Self::PastTheLimit => "a page of at most the request's limit of entries",
             Self::TooLarge => "lengths that fit in u32",
         }
@@ -521,22 +601,26 @@ fn check_unique_id(before: &[Entry], id: &str) -> Result<(), CatalogError> {
 }
 
 impl Entry {
-    /// The values that go into the node's own settings layer to load the entry in
-    /// `timeframe` (ADR 0062): the entry's settings, with the timeframe's over them. The host's
-    /// resolver lays the layer over the others and makes the node's description from the
-    /// result, so these are never the whole settings.
+    /// The values that go into the node's own settings layer to load the entry in its
+    /// timeframe at `index` in [`timeframes`](Self::timeframes) (ADR 0062): the entry's
+    /// settings, with the timeframe's over them. The host's resolver lays the layer over the
+    /// others and makes the node's description from the result, so these are never the whole
+    /// settings.
     ///
-    /// `timeframe` is one of [`timeframes`](Self::timeframes), or `None` for the first, the
-    /// default, which an entry without timeframes doesn't have.
+    /// `None` takes the first timeframe, the default, or none for an entry without any. An
+    /// index past the timeframes gives `None`.
     #[must_use]
-    pub fn node_settings(&self, timeframe: Option<&Timeframe>) -> Settings {
-        let timeframe = timeframe.or_else(|| self.timeframes.first());
+    pub fn node_settings(&self, index: Option<usize>) -> Option<Settings> {
+        let timeframe = match index {
+            Some(index) => Some(self.timeframes.get(index)?),
+            None => self.timeframes.first(),
+        };
         let over = timeframe
             .into_iter()
             .flat_map(|timeframe| timeframe.settings.iter());
-        over.fold(self.settings.clone(), |settings, (name, value)| {
+        Some(over.fold(self.settings.clone(), |settings, (name, value)| {
             settings.with(name, value.clone())
-        })
+        }))
     }
 
     fn check(&self) -> Result<(), CatalogError> {
