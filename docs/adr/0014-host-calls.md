@@ -1,6 +1,6 @@
 # 0014: Host calls, their answers, and the results of I/O calls
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (a fourth answer form, value, and the text-measure call)
 - Date: 2026-12-01
 - Issue: #108
 
