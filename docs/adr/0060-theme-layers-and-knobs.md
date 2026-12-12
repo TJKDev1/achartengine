@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: accepted
+- Status: proposed
 - Date: 2026-12-12
 - Issue: #252
 
@@ -71,12 +71,12 @@ Option 2 in each case.
 
 ### Layers
 
-A `Theme` is a built-in base, an ordered list of `Layer`s and a `Mode`, light or dark. A layer
-has a name the host gives it, such as "Stone", "Your changes" or "Chart 2", and the values it
-sets, each for both modes or for one. For each token, the topmost layer that sets it wins, and
-within a layer a value for the current mode beats one for both. The base gives every token a
-value at the bottom. The engine doesn't know what a layer stands for; the host decides the
-order.
+A `Theme` is a base, an ordered list of `Layer`s and a `Mode`, light or dark. The base is the
+engine's built-in values together with the defaults of every loaded plugin's tokens. A layer has
+a name the host gives it, such as "Stone", "Your changes" or "Chart 2", and the values it sets,
+each for both modes or for one. For each token, the topmost layer that sets it wins, and within a
+layer a value for the current mode beats one for both. The base gives every token a value at the
+bottom. The engine doesn't know what a layer stands for; the host decides the order.
 
 `Theme::source(token)` names the layer that set the token and returns its value as written, such
 as `mix({knob.canvas}, {knob.ink}, 0.06)`. That is what an inspector shows, and resetting a
@@ -88,40 +88,49 @@ A value is a literal, a reference, a function call, or several of these multipli
 
 ```text
 value = term ("*" term)*
-term  = literal | "{" token "}" | "below(" token ")" | function "(" value ("," value)* ")"
+term  = literal | "{" token "}" | "below({" token "})" | function "(" value ("," value)* ")"
+token = an engine token such as color.up, or a plugin token as "plugin/<plugin>/<token>"
 ```
 
 A literal is a number or a colour, `#rrggbb` or `#rrggbbaa`. There are two functions.
 `mix(a, b, t)` blends colour `a` toward `b` by `t` in OKLab, where equal steps look equal to the
-eye, and blends the opacity in a straight line. `alpha(c, t)` multiplies a colour's opacity by
-`t`. `*` multiplies numbers, or a length or duration by a number.
+eye. It blends premultiplied colours, as CSS `color-mix` does, so a see-through end doesn't pull
+the colour toward black. `alpha(c, t)` multiplies a colour's opacity by `t`. `*` multiplies
+numbers, or a length or duration by a number.
 
 Each token has a type: colour, length, duration or number. A value's result has to match it,
 except that a number counts as pixels for a length and milliseconds for a duration, so
 `radius.small = "2 * {knob.roundness}"` is 2 pixels times the knob. The resolver clamps `t` to 0
-to 1, lengths to finite values of at least 0, and durations to whole milliseconds of at least 0.
-It rounds halves up when it turns a result into a whole number, such as an opacity of 0.25 into
-64 of 255.
+to 1, lengths to at least 0, and durations to whole milliseconds from 0 to `u32::MAX`. It works
+in floating point and rounds only the final value, halves up, so `alpha(c, 0.5)` gives an
+opacity of 128 of 255.
 
-`{token}` resolves against the whole stack, not the layers below the one that wrote it. When the
-base writes `color.up-fill = "alpha({color.up}, {knob.fill-opacity})"` and the user sets
-`color.up`, the fill follows the user's colour. `below(token)` is the value that the layers under
-this one give the token. A theme for markets where red means up writes
-`color.up = "below(color.down)"` and `color.down = "below(color.up)"`, and swaps the colours of
-whatever theme it lies on. A `below` reference only looks down, so it can't be part of a cycle.
+`{token}` resolves against the whole stack. When the base writes
+`color.up-fill = "alpha({color.up}, {knob.fill-opacity})"` and the user sets `color.up`, the fill
+follows the user's colour. `below({token})` resolves as if the stack ended under the layer that
+wrote it, references inside included. A theme for markets where red means up writes
+`color.up = "below({color.down})"` and `color.down = "below({color.up})"`, and swaps the colours
+of whatever lies under it. Since `below` only ever looks at a shorter stack, it can't close a
+cycle. It may not appear in the base, which has nothing under it.
 
-A value that can't resolve doesn't break the theme. If a reference names a token that doesn't
-exist or the types don't match, the theme uses the token's next value down: the same layer's value
-for both modes if the failing value was for one mode, then the layers below. A cycle of
-references drops the value from the topmost layer in the cycle, a value for one mode counting
-above the same layer's value for both. When the cycle has several values at that level, it drops
-the one whose token name comes last in byte order. Then resolution starts again. Each round drops
-one value above the base, and the base's values are tested to resolve in both modes, so
-resolution ends and every token has a value.
+A value that can't resolve doesn't break the theme. The resolver works in rounds:
 
-`Theme::warnings()` lists every value it dropped, with the layer and the token, and every text or
-mark colour below the WCAG AA contrast that 0039's palettes meet. The engine never refuses a theme
-for its contrast; the host decides whether to warn.
+1. It resolves every token for the current mode.
+2. A value that refers to a token that doesn't exist, has the wrong type or gives a value that
+   isn't finite is dropped, and the token takes its next value down: the same layer's value for
+   both modes if the dropped value was for one mode, then the layers below.
+3. If some values lie on a cycle of references, it drops one of them: the one from the topmost
+   layer, where a value for one mode counts above the same layer's value for both. A tie goes to
+   the token whose name comes last in byte order. Then it starts the next round.
+
+Each round that doesn't finish drops at least one value above the base, and the base's values are checked to resolve in both
+modes, so resolution ends and every token has a value.
+
+`Theme::warnings()` lists every value the resolver dropped, with the layer and the token, and
+every engine text or mark colour below the WCAG AA contrast that 0039's palettes meet, with a
+see-through colour laid over the colour behind it first. Plugin colours have no role to check
+against, so they're left out. The engine never refuses a theme for its contrast; the host decides
+whether to warn.
 
 ### Knobs
 
@@ -138,7 +147,7 @@ writes these tokens in terms of them:
 | `knob.weight` | number | 1 | `width.line`, `width.thin` and `width.drawing` |
 | `knob.text-scale` | number | 1 | `size.text*` |
 | `knob.motion` | number | 1 | `motion.*` |
-| `knob.fill-opacity` | number | 0.25 | `color.up-fill`, `color.down-fill` and `color.area-fill`, and `color.neutral-fill` at twice it |
+| `knob.fill-opacity` | number | 0.25 | `color.up-fill`, `color.down-fill` and `color.area-fill`, and `color.neutral-fill` at twice the knob |
 
 `width.focus` stays out of `knob.weight`, so a theme with hairlines doesn't thin the focus ring.
 How warm or cool the greys are comes from the canvas and ink colours, so it needs no knob of its
@@ -148,8 +157,8 @@ user changes directly, so they need no knobs either; an app can show them next t
 The base also writes the tokens that equal another as references, so they follow it:
 `color.on-accent` and `color.handle-fill` are `{color.background}`, `color.crosshair` is
 `{color.text-muted}`, and `color.drawing-selected` and `color.handle-outline` are
-`{color.accent}`. Mixing in OKLab moves the base's greys slightly from today's values, and the
-contrast test checks the new ones.
+`{color.accent}`. The base picks its mix amounts to land as close to today's greys as OKLab steps
+allow, and the contrast test checks the result.
 
 Theme files name knobs, so adding a knob is cheap, since older files don't set it, but renaming
 or removing one breaks every file that sets it. A knob earns its place when it moves several
@@ -176,62 +185,75 @@ knob.canvas = "#1d1b18"
 knob.ink = "#ede7dc"
 ```
 
-A derived value is a string in quotes, as a colour already is. The file is an error, as today, if
-a line doesn't parse, a name repeats within a section, or a name under an engine prefix
-(`color.`, `width.`, `size.`, `space.`, `radius.`, `motion.`, `knob.`) isn't a token. Types and
-references are checked when the theme resolves, since a value may refer to tokens of plugins
-that aren't loaded yet. A host leaves out a layer whose file is an error and says why.
+A derived value is a string in quotes, as a colour already is. A file is an error only if a line
+doesn't parse or a name repeats within a section, and the host leaves out a layer whose file is
+an error and says why. A name that isn't `base`, `modes`, an engine token or a plugin token, such
+as a typo or a token from a newer engine, is skipped and listed in `Theme::warnings()`. Today's
+parser refuses such a file, but themes are shared, and one written for a newer app should still
+load on an older one. Types and references are checked when the theme resolves, since a value may
+refer to tokens of plugins that aren't loaded yet.
 
-`base` names the theme this one builds on, which the host loads as the layer below. A cycle of
-`base` names is an error in the theme that closes it. `modes = "dark"` marks a theme that only has
-a dark mode, such as a low-light theme, and the host shows it in that mode whatever the user
+`base` names the theme this one builds on, which the host loads as the layer below. The host
+stops at the first theme whose base it can't read or has already loaded in this chain, reports
+it, and puts that theme straight on the engine's base. `modes = "dark"` marks a theme that only
+has a dark mode, such as a low-light theme, and the host shows it in that mode whatever the user
 picked. A theme without `modes` takes its base's.
 
 The engine has one built-in base, `default`, with a light and a dark mode, and one built-in
-layer, `color-blind`, which sets the data and drawing colours with values for each mode. The
-engine resolves these names, and the host resolves the names of theme files. So that existing
-files read as before, `base = "light"` and `base = "dark"` mean `default` with `modes` set to that
-mode, and `base = "color-blind"` means `default` and the `color-blind` layer, in light mode only.
+layer, `color-blind`, which sets the data, drawing and accent colours with values for each mode.
+The engine resolves these names, and the host resolves the names of theme files. `base = "light"`
+and `base = "dark"` mean `default` with `modes` set to that mode, and `base = "color-blind"`
+means `default` with the `color-blind` layer on top, in light mode only. Existing theme files keep
+every colour they had, apart from the greys' shift above.
 
 ### Plugin tokens
 
-A plugin declares tokens in its manifest, each with a short name, a type and a default value
-that may refer to the engine's tokens and its own. A theme file names one as
-`"plugin/<plugin>/<token>"`, in quotes, as ADR 0056 names a plugin's command, since plugin ids
-contain dots: `"plugin/achart.rsi/overbought" = "#e8805c"`.
+A plugin declares tokens in its manifest, each with a short name, a type and a default value.
+Short names follow the rule for plugin ids, so they contain no `/`. Theme files and values name
+a plugin's token as `"plugin/<plugin>/<token>"`, the form ADR 0056 uses for commands, such as
+`"plugin/achart.rsi/overbought" = "#e8805c"`. The quotes are needed because plugin ids contain
+dots, which TOML reads as tables.
 
-The host checks the defaults when it loads the manifest, and refuses the plugin if one refers to
-an unknown token, has the wrong type or is part of a cycle. Once checked, the defaults sit in the
-base, so a cycle a theme makes with them always drops the theme's value first.
+A default may refer to the engine's tokens and the plugin's own, but not use `below`. The host
+checks the defaults when it loads the manifest, and refuses the plugin if one refers to another
+token, has the wrong type or is part of a cycle. Checked defaults sit in the base, so a cycle a
+theme makes with them always drops the theme's value first.
 
 A plugin draws with the engine's tokens and its own, not another plugin's. `Paint` and `Length`
-gain a variant for a declared token, which holds a number the host gives each declared token when
-it loads the plugin, so both types stay `Copy`. Over the ABI, a draw command names the plugin's
-token by its short name, and the host refuses a name the plugin didn't declare, as 0048 refuses
-an unknown engine token. A theme that sets a token no loaded plugin declares keeps it, and
-`Theme::warnings()` lists it as unused, so a theme shared with plugin tokens in it still loads
-where the plugin isn't installed. The manifest section and the ABI version that carries it are
-settled when they're built.
+gain a variant for a plugin token, which holds a number the host gives each token when it loads
+the plugin and never gives to another token in the same session, so both types stay `Copy`. A
+number the theme doesn't know draws nothing, as a transparent colour or a length of 0, and
+appears in `Theme::warnings()`.
+
+Over the ABI, a draw command names the plugin's token by its short name, and the host refuses a
+name the plugin didn't declare, as 0048 refuses an unknown engine token. The manifest section and
+the ABI version that carries it are settled when they're built.
+
+A theme that sets a token no loaded plugin declares keeps it, and `Theme::warnings()` lists it as
+unused, so a theme shared with plugin tokens in it still loads where the plugin isn't installed.
 
 ### The desktop host
 
-ADR 0056's single `theme` setting splits in two: `theme`, which names a built-in theme or a
-theme file, and `mode`, which is light, dark or system. Saved preferences with `theme = "light"`
-or `"dark"` read as the theme `default` in that mode, and `"color-blind"` as the theme
-`color-blind` in light mode.
+ADR 0056's single `theme` setting becomes three: `theme`, which names `default` or a theme file;
+`overlay`, which is none, `color-blind` or a theme file meant to lie on any theme, such as a red-up
+one; and `mode`, which is light, dark or system. Saved preferences with `theme = "light"` or
+`"dark"` read as the theme `default` in that mode, and `"color-blind"` as `default` with the
+`color-blind` overlay in light mode.
 
 The host builds the stack from the bottom up:
 
 1. the base;
 2. the themes the chosen theme builds on, then the theme itself;
-3. the user's changes, in `theme.toml` next to the preferences file;
-4. the workspace's `theme.toml`, in the workspace folder;
-5. a layer for each window and pane with overrides, kept with the pane in `workspace.json`,
+3. the overlay;
+4. the user's changes, in `theme.toml` next to the preferences file;
+5. the workspace's `theme.toml`, in the workspace folder;
+6. a layer for each window and pane with overrides, kept with the pane in `workspace.json`,
    which takes a new format version.
 
-When the operating system asks for reduced motion, the host sets every `motion.*` to 0 after the
-stack resolves, so no layer can bring animation back. Safe mode draws with the base alone, in the
-chosen mode.
+When the operating system asks for reduced motion, the host sets every duration token, the
+engine's and plugins', to 0 after the stack resolves, so no layer can bring animation back. Safe
+mode draws with the base, the built-in `color-blind` overlay if the user chose it, and the chosen
+mode, and leaves out every file.
 
 ## Consequences
 
@@ -239,9 +261,9 @@ chosen mode.
   changes, which resolves about 45 tokens today.
 - Mixing in OKLab needs a cube root and the sRGB transfer curve, so `achart-draw` takes `libm`,
   which `achart-view` already uses. CLAUDE.md asks for approval before adding a dependency, so
-  this needs it.
-- The base stays a `match` from token to value, so the compiler still checks that every token
-  has a base value, though each one is now a `Value`.
+  this ADR stays proposed until the user approves it.
+- The engine's part of the base stays a `match` from token to value, so the compiler still checks
+  that every token has a base value, though each one is now a `Value`.
 - `Overrides` gives way to `Layer`, `Palette` to the base and a `Mode`, and `Theme::with` adds a
   layer on top. `Paint` and `Length` gain a variant. All of these break callers.
 - 0039's rule that a plugin can't define tokens is replaced by the plugin tokens above, and
