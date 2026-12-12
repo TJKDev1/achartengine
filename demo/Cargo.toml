@@ -17,6 +17,8 @@ publish = false
 workspace = true
 
 [dependencies]
+# The charts in its windows (ADR 0068).
+achart-chart = { path = "../crates/achart-chart", version = "0.0.0" }
 achart-core = { path = "../crates/achart-core", version = "0.0.0" }
 achart-desktop = { path = "../crates/achart-desktop", version = "0.0.0" }
 achart-draw = { path = "../crates/achart-draw", version = "0.0.0" }

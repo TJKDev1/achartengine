@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
+use achart_chart::{ChartView, Size};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Input, PointerAction, PointerEvent};
 use achart_draw::theme::{ColorToken, LengthToken};
@@ -18,7 +19,6 @@ use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows}
 use winit::dpi::PhysicalSize;
 
 use crate::DesktopError;
-use crate::chart::{ChartView, window_area};
 
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
@@ -272,7 +272,7 @@ impl ChartWindow {
         area: Area,
     ) -> Result<Option<Timestamp>, DesktopError> {
         match (self.views.get(&chart), self.chart(chart)) {
-            (Some(view), Some(state)) => view.crosshair_time(graph, state, area),
+            (Some(view), Some(state)) => Ok(view.crosshair_time(graph, state, area)?),
             (None, _) | (_, None) => Ok(None),
         }
     }
@@ -839,9 +839,14 @@ fn view_input(
         .as_mut()
         .and_then(|layout| layout.chart_mut(chart));
     match (window.views.get_mut(&chart), state) {
-        (Some(view), Some(state)) => view.input_in(graph, state, input, area),
+        (Some(view), Some(state)) => Ok(view.input_in(graph, state, input, area)?),
         (None, _) | (_, None) => Ok(false),
     }
+}
+
+/// The area of a whole window of `size`.
+fn window_area(size: PhysicalSize<u32>) -> Area {
+    Size::new(size.width, size.height).area()
 }
 
 /// The line a divider is drawn on, from its area with no width or no height.
@@ -856,5 +861,7 @@ fn divider_line(area: Area) -> [Point; 2] {
     ]
 }
 
+#[cfg(test)]
+mod fixtures;
 #[cfg(test)]
 mod tests;

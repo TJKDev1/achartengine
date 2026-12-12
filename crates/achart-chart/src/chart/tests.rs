@@ -9,14 +9,17 @@ use achart_draw::input::{
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
-use winit::dpi::PhysicalSize;
+use alloc::boxed::Box;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use super::{ChartView, MARGIN, Plot};
-use crate::DesktopError;
+use crate::{ChartError, Size};
 
 /// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
 /// from the first row to the last.
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(248, 148);
+const SIZE: Size = Size::new(248, 148);
 const STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Line),
     width: Length::Token(LengthToken::LineWidth),
@@ -67,7 +70,7 @@ impl Node for Rows {
 }
 
 /// A graph with a [`Rows`] source of `count` rows, stepped once if `stepped`.
-pub(crate) fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
+fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     let mut graph = Graph::new();
     let description = NodeDescription {
         kind: "rows".into(),
@@ -80,7 +83,7 @@ pub(crate) fn graph(count: i32, stepped: bool) -> (Graph, NodeId) {
     (graph, rows)
 }
 
-pub(crate) fn plot(node: NodeId, column: &str) -> Plot {
+fn plot(node: NodeId, column: &str) -> Plot {
     Plot {
         port: node.output(0),
         column: column.into(),
@@ -88,7 +91,7 @@ pub(crate) fn plot(node: NodeId, column: &str) -> Plot {
     }
 }
 
-pub(crate) fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
+fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     Input::Pointer(PointerEvent {
         action,
         point: Point::new(x, y),
@@ -96,7 +99,7 @@ pub(crate) fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
     })
 }
 
-pub(crate) fn wheel(y: f32, at: f32) -> Input {
+fn wheel(y: f32, at: f32) -> Input {
     wheel_by(WheelDelta::Lines { x: 0.0, y }, at)
 }
 
@@ -108,7 +111,7 @@ fn wheel_by(delta: WheelDelta, at: f32) -> Input {
     })
 }
 
-pub(crate) fn key(key: Key, state: KeyState) -> Input {
+fn key(key: Key, state: KeyState) -> Input {
     Input::Key(KeyEvent {
         key: key.clone(),
         unmodified: key,
@@ -141,30 +144,25 @@ impl ShownChart {
         self.chart.viewport
     }
 
-    fn input(
-        &mut self,
-        graph: &Graph,
-        input: &Input,
-        size: PhysicalSize<u32>,
-    ) -> Result<bool, DesktopError> {
+    fn input(&mut self, graph: &Graph, input: &Input, size: Size) -> Result<bool, ChartError> {
         self.view.input(graph, &mut self.chart, input, size)
     }
 
-    fn draw(&self, graph: &Graph, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+    fn draw(&self, graph: &Graph, size: Size) -> Result<Vec<Command>, ChartError> {
         self.view.draw(graph, &self.chart, size)
     }
 
-    fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, DesktopError> {
+    fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, ChartError> {
         self.view.draw_in(graph, &self.chart, area)
     }
 
-    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, DesktopError> {
+    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, ChartError> {
         self.view.current_viewport(graph, self.chart.viewport)
     }
 }
 
 /// The range a viewport shows, in nanoseconds.
-pub(crate) fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
+fn range(viewport: Option<Viewport>) -> Option<(i64, i64)> {
     viewport.map(|viewport| (viewport.start().0, viewport.end().0))
 }
 
@@ -230,7 +228,7 @@ fn a_chart_draws_each_plot_and_their_last_values() {
 fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
     let (graph, rows) = graph(10, true);
     let chart = ShownChart::new(vec![plot(rows, "close")]);
-    for size in [PhysicalSize::new(48, 148), PhysicalSize::new(248, 48)] {
+    for size in [Size::new(48, 148), Size::new(248, 48)] {
         let commands = chart.draw(&graph, size).unwrap();
         assert_eq!(commands.len(), 1, "{size:?}: {commands:?}");
     }

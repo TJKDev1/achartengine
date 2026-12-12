@@ -1,0 +1,100 @@
+pub mod achart_chart
+pub enum achart_chart::ChartError
+pub achart_chart::ChartError::Scale(achart_view::scale::ScaleError)
+pub achart_chart::ChartError::Series(achart_series::SeriesError)
+impl core::clone::Clone for achart_chart::ChartError
+pub fn achart_chart::ChartError::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::ChartError
+impl core::cmp::PartialEq for achart_chart::ChartError
+pub fn achart_chart::ChartError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_series::SeriesError> for achart_chart::ChartError
+pub fn achart_chart::ChartError::from(achart_series::SeriesError) -> Self
+impl core::convert::From<achart_view::scale::ScaleError> for achart_chart::ChartError
+pub fn achart_chart::ChartError::from(achart_view::scale::ScaleError) -> Self
+impl core::error::Error for achart_chart::ChartError
+pub fn achart_chart::ChartError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_chart::ChartError
+pub fn achart_chart::ChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_chart::ChartError
+pub fn achart_chart::ChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::ChartError
+impl core::marker::Forget for achart_chart::ChartError
+impl core::marker::Freeze for achart_chart::ChartError
+impl core::marker::Move for achart_chart::ChartError
+impl core::marker::Send for achart_chart::ChartError
+impl core::marker::Sync for achart_chart::ChartError
+impl core::marker::Unpin for achart_chart::ChartError
+impl core::marker::UnsafeUnpin for achart_chart::ChartError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartError
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
+pub struct achart_chart::ChartView
+impl achart_chart::ChartView
+pub fn achart_chart::ChartView::crosshair_time(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_view::layout::Area) -> core::result::Result<core::option::Option<achart_core::column::Timestamp>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::draw(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_chart::Size) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::draw_in(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_view::layout::Area) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::follow(&mut self, core::option::Option<achart_core::column::Timestamp>) -> bool
+pub fn achart_chart::ChartView::forget_pointer(&mut self)
+pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
+pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_view::layout::Area) -> core::result::Result<bool, achart_chart::ChartError>
+pub fn achart_chart::ChartView::new(alloc::vec::Vec<achart_chart::Plot>) -> Self
+impl core::clone::Clone for achart_chart::ChartView
+pub fn achart_chart::ChartView::clone(&self) -> Self
+impl core::fmt::Debug for achart_chart::ChartView
+pub fn achart_chart::ChartView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_chart::ChartView
+impl core::marker::Freeze for achart_chart::ChartView
+impl core::marker::Move for achart_chart::ChartView
+impl core::marker::Send for achart_chart::ChartView
+impl core::marker::Sync for achart_chart::ChartView
+impl core::marker::Unpin for achart_chart::ChartView
+impl core::marker::UnsafeUnpin for achart_chart::ChartView
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartView
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartView
+pub struct achart_chart::Plot
+pub achart_chart::Plot::column: alloc::string::String
+pub achart_chart::Plot::port: achart_core::graph::OutputPort
+pub achart_chart::Plot::stroke: achart_draw::Stroke
+impl core::clone::Clone for achart_chart::Plot
+pub fn achart_chart::Plot::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_chart::Plot
+pub fn achart_chart::Plot::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::Plot
+pub fn achart_chart::Plot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::Plot
+impl core::marker::Forget for achart_chart::Plot
+impl core::marker::Freeze for achart_chart::Plot
+impl core::marker::Move for achart_chart::Plot
+impl core::marker::Send for achart_chart::Plot
+impl core::marker::Sync for achart_chart::Plot
+impl core::marker::Unpin for achart_chart::Plot
+impl core::marker::UnsafeUnpin for achart_chart::Plot
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Plot
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::Plot
+pub struct achart_chart::Size
+pub achart_chart::Size::height: u32
+pub achart_chart::Size::width: u32
+impl achart_chart::Size
+pub fn achart_chart::Size::area(self) -> achart_view::layout::Area
+pub const fn achart_chart::Size::new(u32, u32) -> Self
+impl core::clone::Clone for achart_chart::Size
+pub fn achart_chart::Size::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::Size
+impl core::cmp::PartialEq for achart_chart::Size
+pub fn achart_chart::Size::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::Size
+pub fn achart_chart::Size::default() -> Self
+impl core::fmt::Debug for achart_chart::Size
+pub fn achart_chart::Size::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_chart::Size
+pub fn achart_chart::Size::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_chart::Size
+impl core::marker::StructuralPartialEq for achart_chart::Size
+impl core::marker::Forget for achart_chart::Size
+impl core::marker::Freeze for achart_chart::Size
+impl core::marker::Move for achart_chart::Size
+impl core::marker::Send for achart_chart::Size
+impl core::marker::Sync for achart_chart::Size
+impl core::marker::Unpin for achart_chart::Size
+impl core::marker::UnsafeUnpin for achart_chart::Size
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Size
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::Size

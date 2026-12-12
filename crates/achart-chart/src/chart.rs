@@ -11,9 +11,12 @@ use achart_draw::{Command, Length, Paint, Point, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
 use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
-use winit::dpi::PhysicalSize;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
-use crate::DesktopError;
+use crate::{ChartError, Size};
 
 /// Pixels left free around the plot, for the legend at the top.
 const MARGIN: f64 = 24.0;
@@ -85,16 +88,16 @@ impl ChartView {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Series`] if a plotted dataset isn't keyed by time, and
-    /// [`DesktopError::Scale`] if the visible range can't be mapped onto the window.
+    /// [`ChartError::Series`] if a plotted dataset isn't keyed by time, and
+    /// [`ChartError::Scale`] if the visible range can't be mapped onto the window.
     pub fn input(
         &mut self,
         graph: &Graph,
         chart: &mut Chart,
         input: &Input,
-        size: PhysicalSize<u32>,
-    ) -> Result<bool, DesktopError> {
-        self.input_in(graph, chart, input, window_area(size))
+        size: Size,
+    ) -> Result<bool, ChartError> {
+        self.input_in(graph, chart, input, size.area())
     }
 
     /// Acts on `input` for the chart drawn in `area` of a window, as [`input`](Self::input)
@@ -109,7 +112,7 @@ impl ChartView {
         chart: &mut Chart,
         input: &Input,
         area: Area,
-    ) -> Result<bool, DesktopError> {
+    ) -> Result<bool, ChartError> {
         let viewport = &mut chart.viewport;
         match input {
             Input::Pointer(event) => self.pointer_event(graph, viewport, event, area),
@@ -127,15 +130,15 @@ impl ChartView {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Series`] if a plotted dataset isn't keyed by time or lacks its column,
-    /// and [`DesktopError::Scale`] if the visible range can't be mapped onto the window.
+    /// [`ChartError::Series`] if a plotted dataset isn't keyed by time or lacks its column,
+    /// and [`ChartError::Scale`] if the visible range can't be mapped onto the window.
     pub fn draw(
         &self,
         graph: &Graph,
         chart: &Chart,
-        size: PhysicalSize<u32>,
-    ) -> Result<Vec<Command>, DesktopError> {
-        self.draw_in(graph, chart, window_area(size))
+        size: Size,
+    ) -> Result<Vec<Command>, ChartError> {
+        self.draw_in(graph, chart, size.area())
     }
 
     /// The draw list for `chart` in `area` of a window, as [`draw`](Self::draw) gives it.
@@ -151,7 +154,7 @@ impl ChartView {
         graph: &Graph,
         chart: &Chart,
         area: Area,
-    ) -> Result<Vec<Command>, DesktopError> {
+    ) -> Result<Vec<Command>, ChartError> {
         let mut commands = Vec::new();
         let mut crosshair = None;
         if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
@@ -178,7 +181,7 @@ impl ChartView {
         graph: &Graph,
         chart: &Chart,
         area: Area,
-    ) -> Result<Option<Timestamp>, DesktopError> {
+    ) -> Result<Option<Timestamp>, ChartError> {
         if self.pointer.is_none() {
             return Ok(None);
         }
@@ -200,7 +203,7 @@ impl ChartView {
 
     /// Forgets where the pointer is and the crosshair it follows, as when the chart moves to
     /// another window.
-    pub(crate) fn forget_pointer(&mut self) {
+    pub fn forget_pointer(&mut self) {
         self.pointer = None;
         self.dragged_to = None;
         self.followed = None;
@@ -212,7 +215,7 @@ impl ChartView {
         viewport: &mut Option<Viewport>,
         event: &PointerEvent,
         area: Area,
-    ) -> Result<bool, DesktopError> {
+    ) -> Result<bool, ChartError> {
         match event.action {
             PointerAction::Pressed(Button::Primary) => {
                 self.dragged_to = Some(event.point);
@@ -248,7 +251,7 @@ impl ChartView {
         viewport: &mut Option<Viewport>,
         [from, to]: [Point; 2],
         area: Area,
-    ) -> Result<(), DesktopError> {
+    ) -> Result<(), ChartError> {
         let Some(mut moved) = self.current_viewport(graph, *viewport)? else {
             return Ok(());
         };
@@ -270,7 +273,7 @@ impl ChartView {
         viewport: &mut Option<Viewport>,
         event: &WheelEvent,
         area: Area,
-    ) -> Result<bool, DesktopError> {
+    ) -> Result<bool, ChartError> {
         // A touchpad reports many small scrolls in one gesture, so each zooms by its size.
         let notches = match event.delta {
             WheelDelta::Lines { y, .. } => f64::from(y),
@@ -279,7 +282,8 @@ impl ChartView {
         if notches == 0.0 || !notches.is_finite() {
             return Ok(false);
         }
-        let wider = (ZOOM_STEP - 1.0).mul_add(notches.abs(), 1.0);
+        // `core` has no `mul_add`, which would round once instead of twice.
+        let wider = (ZOOM_STEP - 1.0) * notches.abs() + 1.0;
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
@@ -305,7 +309,7 @@ impl ChartView {
         graph: &Graph,
         viewport: Option<Viewport>,
         area: Area,
-    ) -> Result<Option<(TimeScale, LinearScale)>, DesktopError> {
+    ) -> Result<Option<(TimeScale, LinearScale)>, ChartError> {
         let Some(viewport) = self.current_viewport(graph, viewport)? else {
             return Ok(None);
         };
@@ -326,7 +330,7 @@ impl ChartView {
         &self,
         graph: &Graph,
         viewport: Option<Viewport>,
-    ) -> Result<Option<Viewport>, DesktopError> {
+    ) -> Result<Option<Viewport>, ChartError> {
         if viewport.is_some() {
             return Ok(viewport);
         }
@@ -357,7 +361,7 @@ impl ChartView {
         &self,
         graph: &Graph,
         viewport: &Viewport,
-    ) -> Result<Option<Span>, DesktopError> {
+    ) -> Result<Option<Span>, ChartError> {
         let mut values: Option<Span> = None;
         for (plot, dataset) in self.datasets(graph) {
             let times = time_key(dataset)?;
@@ -381,7 +385,7 @@ impl ChartView {
         graph: &Graph,
         x: &TimeScale,
         area: Area,
-    ) -> Result<Option<Crosshair>, DesktopError> {
+    ) -> Result<Option<Crosshair>, ChartError> {
         let Some((_, dataset)) = self.datasets(graph).next() else {
             return Ok(None);
         };
@@ -405,7 +409,7 @@ impl ChartView {
         graph: &Graph,
         area: Area,
         at: Option<Timestamp>,
-    ) -> Result<Command, DesktopError> {
+    ) -> Result<Command, ChartError> {
         let mut parts = Vec::new();
         for plot in &self.plots {
             let value = match graph.output(plot.port) {
@@ -448,7 +452,7 @@ fn value_at(
     dataset: &Dataset,
     column: &str,
     at: Option<Timestamp>,
-) -> Result<Option<f64>, DesktopError> {
+) -> Result<Option<f64>, ChartError> {
     let times = time_key(dataset)?;
     let column = f64_column(dataset, column)?;
     let row = match at {
@@ -462,17 +466,9 @@ fn value_at(
         .filter(|value| value.is_finite()))
 }
 
-/// The area of a whole window of `size`.
-pub(crate) fn window_area(size: PhysicalSize<u32>) -> Area {
-    Area {
-        x: Span::new(0.0, f64::from(size.width)),
-        y: Span::new(0.0, f64::from(size.height)),
-    }
-}
-
 /// The time scale of `viewport` across the chart in `area`, or `None` if the area is too
 /// small for the margins.
-fn x_scale(viewport: &Viewport, area: Area) -> Result<Option<TimeScale>, DesktopError> {
+fn x_scale(viewport: &Viewport, area: Area) -> Result<Option<TimeScale>, ChartError> {
     let (left, right) = (area.x.min(), area.x.max());
     let (top, bottom) = (area.y.min(), area.y.max());
     if right - left <= 2.0 * MARGIN || bottom - top <= 2.0 * MARGIN {
@@ -522,4 +518,4 @@ fn crosshair_lines(x: &TimeScale, time: Timestamp, pointer: Option<Point>, area:
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

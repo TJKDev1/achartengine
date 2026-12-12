@@ -27,10 +27,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs};
 
+use achart_chart::{ChartView, Plot};
 use achart_core::{NodeId, Timestamp};
 use achart_desktop::{
-    APPEARANCE, Beside, ChartView, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
-    MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, Plot, PluginFile,
+    APPEARANCE, Beside, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
+    MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile,
     PluginFolder, Preferences, SavedWindow, THEME_SETTING, WORKSPACE_FILE, WindowKey,
     WindowOptions, Windows, chord_from_text, chosen_theme, run_windows,
 };

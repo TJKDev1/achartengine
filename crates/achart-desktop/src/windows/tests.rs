@@ -1,6 +1,7 @@
 use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
+use achart_chart::ChartView;
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction};
 use achart_draw::theme::ColorToken;
@@ -9,9 +10,9 @@ use achart_host::Bus;
 use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
+use super::fixtures::{graph, key, plot, pointer, range, wheel};
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
-use crate::chart::tests::{graph, key, plot, pointer, range, wheel};
-use crate::{ChartView, MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
+use crate::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);

@@ -11,9 +11,9 @@
 //! [`run`] opens a window and drives an [`App`] from winit's event loop: on each tick the app
 //! wakes its sources and the host steps, the window's input goes through the frontend's
 //! [`InputTranslator`](achart_frontend_wgpu::InputTranslator) to the app, and each frame the app
-//! builds a draw list that `achart-frontend-wgpu` renders. A [`ChartView`] is the plain chart
-//! such an app can show: lines of datasets in the graph, which the user pans, zooms and reads
-//! with a crosshair.
+//! builds a draw list that `achart-frontend-wgpu` renders. The charts such an app shows are
+//! `achart-chart`'s [`ChartView`](achart_chart::ChartView)s: lines of datasets in the graph,
+//! which the user pans, zooms and reads with a crosshair.
 //!
 //! [`run_windows`] runs a [`MultiWindowApp`] in several windows on the one host, all drawn with
 //! one GPU device. [`Windows`] keeps such an app's windows: the charts each lays out, which
@@ -30,7 +30,6 @@
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
-mod chart;
 mod grants_file;
 mod host;
 mod install;
@@ -44,7 +43,6 @@ mod windows;
 mod workspace;
 
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
-pub use chart::{ChartView, Plot};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 pub use install::{
@@ -65,17 +63,16 @@ pub use trust::{
 };
 pub use window::{App, MultiWindowApp, WindowIcon, WindowOptions, run, run_windows, step_time};
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
-/// The size of a window in pixels, which [`App`] and [`ChartView`] take.
+/// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;
 pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 
 use core::fmt;
 
+use achart_chart::ChartError;
 use achart_core::{NodeError, RunError};
 use achart_frontend_wgpu::RendererError;
 use achart_host::{InvokeError, PluginError};
-use achart_series::SeriesError;
-use achart_view::ScaleError;
 use winit::error::{EventLoopError, OsError};
 use winit::window::BadIcon;
 
@@ -95,10 +92,8 @@ pub enum DesktopError {
     UnknownPlugin(String),
     /// Nodes failed in a step, in the order they ran.
     Step(Vec<RunError>),
-    /// A dataset a chart plots lacks its time key or the column the chart draws.
-    Series(SeriesError),
-    /// A chart's scales couldn't be built for the window.
-    Scale(ScaleError),
+    /// A chart couldn't act on input or draw.
+    Chart(ChartError),
     /// The renderer couldn't start or draw a frame.
     Renderer(RendererError),
     /// winit's event loop couldn't start or failed.
@@ -128,8 +123,7 @@ impl fmt::Display for DesktopError {
                 let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
                 write!(f, "the step failed: {}", messages.join("; "))
             }
-            Self::Series(error) => write!(f, "can't plot: {error}"),
-            Self::Scale(error) => write!(f, "can't scale the chart: {error}"),
+            Self::Chart(error) => write!(f, "{error}"),
             Self::Renderer(error) => write!(f, "renderer error: {error}"),
             Self::EventLoop(error) => write!(f, "event loop error: {error}"),
             Self::Window(error) => write!(f, "couldn't open the window: {error}"),
@@ -145,8 +139,8 @@ impl std::error::Error for DesktopError {
         match self {
             Self::Plugin(error) => Some(error),
             Self::Node(error) => Some(error),
-            Self::Series(error) => Some(error),
-            Self::Scale(error) => Some(error),
+            // The message is the chart's, so the source is the chart error's cause.
+            Self::Chart(error) => error.source(),
             Self::Renderer(error) => Some(error),
             Self::EventLoop(error) => Some(error),
             Self::Window(error) => Some(error),
@@ -172,15 +166,9 @@ impl From<NodeError> for DesktopError {
     }
 }
 
-impl From<SeriesError> for DesktopError {
-    fn from(error: SeriesError) -> Self {
-        Self::Series(error)
-    }
-}
-
-impl From<ScaleError> for DesktopError {
-    fn from(error: ScaleError) -> Self {
-        Self::Scale(error)
+impl From<ChartError> for DesktopError {
+    fn from(error: ChartError) -> Self {
+        Self::Chart(error)
     }
 }
 

@@ -2,6 +2,7 @@ use std::error::Error as _;
 use std::fs;
 use std::path::PathBuf;
 
+use achart_chart::ChartError;
 use achart_core::{NodeError, Timestamp};
 use achart_frontend_wgpu::RendererError;
 use achart_host::{InvokeError, PluginError};
@@ -47,12 +48,12 @@ fn errors_explain_themselves() {
         ),
         (DesktopError::Step(Vec::new()), "the step failed: ", false),
         (
-            DesktopError::Series(SeriesError::NoTimeKey),
+            DesktopError::Chart(ChartError::Series(SeriesError::NoTimeKey)),
             "can't plot: the dataset isn't keyed by time",
             true,
         ),
         (
-            DesktopError::Scale(ScaleError::EmptyDomain),
+            DesktopError::Chart(ChartError::Scale(ScaleError::EmptyDomain)),
             "can't scale the chart: the domain starts and ends at the same value",
             true,
         ),
@@ -100,12 +101,8 @@ fn errors_convert_from_their_causes() {
     ));
     assert!(matches!(DesktopError::from(node), DesktopError::Node(_)));
     assert!(matches!(
-        DesktopError::from(SeriesError::NoTimeKey),
-        DesktopError::Series(SeriesError::NoTimeKey)
-    ));
-    assert!(matches!(
-        DesktopError::from(ScaleError::NotFinite),
-        DesktopError::Scale(ScaleError::NotFinite)
+        DesktopError::from(ChartError::Scale(ScaleError::NotFinite)),
+        DesktopError::Chart(ChartError::Scale(ScaleError::NotFinite))
     ));
     assert!(matches!(
         DesktopError::from(RendererError::SurfaceLost),

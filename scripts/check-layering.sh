@@ -42,6 +42,8 @@ declare -A allowed=(
   # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
   [achart-trading]="achart-core"
   [achart-market-series]="achart-core achart-draw achart-view achart-series"
+  # The chart a user pans, zooms and reads, shared by the desktop and web hosts (ADR 0068).
+  [achart-chart]="achart-core achart-draw achart-view achart-series"
   # First-party plugins: a native crate's node, built as a plugin with the SDK.
   [achart-plugin-sma]="achart-indicators achart-sdk"
   [achart-plugin-ema]="achart-indicators achart-sdk"
@@ -68,18 +70,19 @@ declare -A allowed=(
   [achart-example-sma]="achart-sdk"
   [achart-example-run]="achart-core achart-host achart-host-wasmtime"
   # The desktop host joins the engine to the frontend: the graph, plugins on wasmtime with the
-  # bus and real I/O, a chart drawn with the series and the view, and workspaces (ADR 0053,
-  # ADR 0055). No market crates or plugins.
-  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-host achart-host-wasmtime achart-frontend-wgpu achart-workspace"
+  # bus and real I/O, the charts in windows laid out with the view, and workspaces (ADR 0053,
+  # ADR 0055, ADR 0068). No market crates or plugins.
+  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-workspace"
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
-  [achart-demo]="achart-desktop achart-core achart-draw achart-host achart-view"
+  [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-view"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
-# wasmi builds on wasm32v1-none, so only this check would catch it (ADR 0005).
+# wasmi builds on wasm32v1-none, so only this check would catch it (ADR 0005), and the browser
+# glue stays in the web host (ADR 0068).
 # achart-host-wasmtime has no entry: it is the crate that brings in wasmtime.
-engine_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
+engine_forbidden="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio* wasm-bindgen* js-sys web-sys"
 declare -A forbidden=(
   [achart-core]="$engine_forbidden"
   [achart-abi]="$engine_forbidden"
@@ -95,6 +98,7 @@ declare -A forbidden=(
   [achart-frontend-canvas]="$engine_forbidden"
   [achart-tools]="$engine_forbidden"
   [achart-market-series]="$engine_forbidden"
+  [achart-chart]="$engine_forbidden"
   [achart-sdk]="$engine_forbidden"
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
@@ -125,14 +129,17 @@ members=$(names '.packages[].name')
 
 status=0
 
-# Fails if any crate in the normal and build dependency tree of $1 matches a forbidden pattern.
+# Fails if any crate in the normal and build dependency tree of $1, with its default features
+# or with all of them, matches a forbidden pattern. Features such as a host's `plugins` would
+# otherwise bring in crates the defaults keep out unchecked.
 check_tree() {
   local crate=$1 dep pattern patterns tree
   [[ -v "forbidden[$crate]" ]] || return 0
   read -ra patterns <<<"${forbidden[$crate]}"
-  # Assigned on its own line so a failing `cargo tree` stops the script instead of looping
+  # Assigned on their own lines so a failing `cargo tree` stops the script instead of looping
   # over nothing.
   tree=$(cargo tree -p "$crate" -e normal,build --prefix none --format '{p}' --locked)
+  tree+=$'\n'$(cargo tree -p "$crate" -e normal,build --prefix none --format '{p}' --locked --all-features)
   for dep in $(cut -d' ' -f1 <<<"$tree" | tr -d '\r' | sort -u); do
     for pattern in "${patterns[@]}"; do
       # shellcheck disable=SC2053 # the pattern is meant to glob
