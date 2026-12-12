@@ -198,7 +198,9 @@ impl NodeFactory for Factory<'_> {
             | DesktopError::Scale(_)
             | DesktopError::Renderer(_)
             | DesktopError::EventLoop(_)
-            | DesktopError::Window(_) => NodeError {
+            | DesktopError::Window(_)
+            | DesktopError::Preferences(_)
+            | DesktopError::Invoke(_) => NodeError {
                 message: error.to_string(),
             },
         })?;
@@ -230,7 +232,8 @@ impl Factory<'_> {
         )
         .with_storage(id, storage)
         .with_bus(self.bus.clone())
-        .with_services(id, loaded.services.clone());
+        .with_services(id, loaded.services.clone())
+        .with_commands(id, loaded.commands.clone());
         let link = services.link();
         let limits = Limits {
             // What starting the module may spend. The node then gives each request its own.

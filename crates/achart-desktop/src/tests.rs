@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use achart_core::{NodeError, Timestamp};
 use achart_frontend_wgpu::RendererError;
-use achart_host::PluginError;
+use achart_host::{InvokeError, PluginError};
 use achart_series::SeriesError;
 use achart_view::ScaleError;
 
-use crate::{DesktopError, step_time};
+use crate::{DesktopError, PreferencesError, step_time};
 
 /// An empty folder for one test, under the system's temporary folder. It doesn't exist yet.
 pub(crate) fn empty_folder(test: &str) -> PathBuf {
@@ -69,6 +69,27 @@ fn errors_explain_themselves() {
 }
 
 #[test]
+fn errors_of_keys_and_preferences_explain_themselves() {
+    let cases = [
+        (
+            DesktopError::Invoke(InvokeError::Full),
+            "couldn't run the command: the bus holds as many messages as it may until the next \
+             delivery",
+            true,
+        ),
+        (
+            DesktopError::Preferences(PreferencesError::TooLarge { path: "p".into() }),
+            "preferences error: p is larger than preferences can be (1048576 bytes)",
+            true,
+        ),
+    ];
+    for (error, message, has_source) in cases {
+        assert_eq!(error.to_string(), message, "message for {error:?}");
+        assert_eq!(error.source().is_some(), has_source, "source of {error:?}");
+    }
+}
+
+#[test]
 fn errors_convert_from_their_causes() {
     let node = NodeError {
         message: "no".into(),
@@ -89,6 +110,18 @@ fn errors_convert_from_their_causes() {
     assert!(matches!(
         DesktopError::from(RendererError::SurfaceLost),
         DesktopError::Renderer(RendererError::SurfaceLost)
+    ));
+    assert!(matches!(
+        DesktopError::from(InvokeError::UnknownCommand),
+        DesktopError::Invoke(InvokeError::UnknownCommand)
+    ));
+    let version = PreferencesError::Version {
+        path: "p".into(),
+        line: 1,
+    };
+    assert!(matches!(
+        DesktopError::from(version),
+        DesktopError::Preferences(PreferencesError::Version { line: 1, .. })
     ));
 }
 

@@ -1,0 +1,269 @@
+//! Which command a key press runs: the app's and the plugins' keybindings, with the user's
+//! changes on top (ADR 0056).
+//!
+//! The app declares its own commands as a [`Commands`], the type a plugin's `achart.commands`
+//! section decodes to (ADR 0052), and [`Bus::commands`] lists the plugins'. A [`Keymap`] built
+//! from both and the user's [`KeyOverrides`] says which command each chord runs, and
+//! [`Keymap::press`] runs the one a key press matches: a plugin's through [`Bus::invoke`], and
+//! the app's by handing it back to the app.
+//!
+//! When two keybindings claim one chord, the user's override wins, then the app's keybinding,
+//! then the plugin whose id comes first in byte order. [`Keymap::shadowed`] lists the
+//! keybindings that lost, so a settings screen can show them.
+
+mod chord_text;
+
+use std::collections::BTreeSet;
+
+use achart_draw::input::{Key, KeyEvent, KeyState};
+use achart_host::{Bus, Chord, ChordKey, Commands, Invocation, InvokeError, PluginCommands};
+
+pub use chord_text::{chord_from_text, chord_text};
+
+/// Who offers a command: the app, or a plugin by its id.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Owner {
+    /// The app on the host, whose commands it runs itself.
+    App,
+    /// A plugin, by its id, whose commands reach its nodes through the bus.
+    Plugin(String),
+}
+
+/// A command of the app or of a plugin.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CommandRef {
+    /// Who offers it.
+    pub owner: Owner,
+    /// The command's id, such as `mark`.
+    pub command: String,
+}
+
+/// The user's changes to the keybindings: for each chord they changed, the command it runs, or
+/// `None` if they took the chord away from whatever claimed it. A chord appears once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyOverrides {
+    overrides: Vec<KeyOverride>,
+}
+
+/// One chord the user changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyOverride {
+    /// The chord.
+    pub chord: Chord,
+    /// The command it runs, or `None` for nothing.
+    pub command: Option<CommandRef>,
+}
+
+impl KeyOverrides {
+    /// No changes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The changes in `overrides`, whose chords the caller has checked appear once each.
+    pub(crate) fn from_unique(overrides: Vec<KeyOverride>) -> Self {
+        Self { overrides }
+    }
+
+    /// Makes `chord` run `command`, or nothing if it's `None`, in place of what it ran.
+    ///
+    /// Moving a command to a new chord takes two calls: one that binds the new chord, and one
+    /// that unbinds the old, since the keybinding the command came with still runs it.
+    pub fn set(&mut self, chord: Chord, command: Option<CommandRef>) {
+        match self.overrides.iter_mut().find(|old| old.chord == chord) {
+            Some(old) => old.command = command,
+            None => self.overrides.push(KeyOverride { chord, command }),
+        }
+    }
+
+    /// Drops the user's change to `chord`, so the keybindings that claim it decide again.
+    /// Returns whether there was one.
+    pub fn reset(&mut self, chord: &Chord) -> bool {
+        let before = self.overrides.len();
+        self.overrides.retain(|old| old.chord != *chord);
+        self.overrides.len() != before
+    }
+
+    /// The user's change to `chord`, if they made one.
+    #[must_use]
+    pub fn get(&self, chord: &Chord) -> Option<&KeyOverride> {
+        self.overrides.iter().find(|old| old.chord == *chord)
+    }
+
+    /// Every change, in the order they were first made.
+    pub fn iter(&self) -> impl Iterator<Item = &KeyOverride> {
+        self.overrides.iter()
+    }
+
+    /// Whether the user changed nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.overrides.is_empty()
+    }
+}
+
+/// Which command each chord runs, built from the app's commands, the plugins' and the user's
+/// changes. Build it again when a plugin is loaded or removed, or the user changes a chord.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keymap {
+    bindings: Vec<Binding>,
+    shadowed: Vec<Binding>,
+}
+
+/// A chord and the command it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    /// The chord.
+    pub chord: Chord,
+    /// The command.
+    pub command: CommandRef,
+    /// Whether the user or the command's keybinding bound it.
+    pub bound_by: BoundBy,
+}
+
+/// Who bound a chord to a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundBy {
+    /// The user, with a [`KeyOverride`].
+    User,
+    /// The keybinding that the app or the plugin declared with the command.
+    Declared,
+}
+
+impl Keymap {
+    /// The keymap of the app's `app` commands, the plugins' `plugins`, as [`Bus::commands`]
+    /// lists them, and the user's `overrides`.
+    ///
+    /// A chord the user changed runs the command they picked, or nothing if they picked none or
+    /// the command is gone, as when its plugin was removed. Each other chord runs the app's
+    /// keybinding for it if there is one, or else the keybinding of the plugin whose id comes
+    /// first in byte order.
+    #[must_use]
+    pub fn new(app: &Commands, plugins: &[PluginCommands], overrides: &KeyOverrides) -> Self {
+        let mut plugins: Vec<&PluginCommands> = plugins.iter().collect();
+        plugins.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+        let offers = |command: &CommandRef| match &command.owner {
+            Owner::App => app.command(&command.command).is_some(),
+            Owner::Plugin(plugin) => plugins.iter().any(|offered| {
+                offered.plugin == *plugin && offered.commands.command(&command.command).is_some()
+            }),
+        };
+
+        let mut keymap = Self::default();
+        // The chords as text, since `Chord` isn't `Ord`. Each chord has one text, and a set
+        // keeps a keymap of many keys from taking time in the square of their number.
+        let mut claimed: BTreeSet<String> = overrides
+            .iter()
+            .map(|change| chord_text(&change.chord))
+            .collect();
+        for change in overrides.iter() {
+            if let Some(command) = change.command.as_ref().filter(|command| offers(command)) {
+                keymap.bindings.push(Binding {
+                    chord: change.chord.clone(),
+                    command: command.clone(),
+                    bound_by: BoundBy::User,
+                });
+            }
+        }
+        let declared = declared(Owner::App, app).chain(plugins.iter().flat_map(|offered| {
+            declared(Owner::Plugin(offered.plugin.clone()), &offered.commands)
+        }));
+        for binding in declared {
+            if claimed.insert(chord_text(&binding.chord)) {
+                keymap.bindings.push(binding);
+            } else {
+                keymap.shadowed.push(binding);
+            }
+        }
+        keymap
+    }
+
+    /// Every chord that runs a command: first those the user bound, in the order of their
+    /// overrides, then the app's keybindings, then each plugin's in the order of their ids.
+    #[must_use]
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// The keybindings that run nothing because a user's change, the app or a plugin earlier
+    /// in byte order claimed their chord, in the order [`bindings`](Self::bindings) uses.
+    #[must_use]
+    pub fn shadowed(&self) -> &[Binding] {
+        &self.shadowed
+    }
+
+    /// The command that the key going down in `event` runs, if one does. A repeat or release
+    /// runs nothing, so holding a key runs its command once.
+    ///
+    /// The modifiers must equal the chord's. A character matches the key the layout gives with
+    /// no modifier held, [`KeyEvent::unmodified`] (ADR 0052): Shift+1 is `shift+1` on a US
+    /// layout, where it types `!`, and `shift+&` on a French one, where it's the `&` key.
+    #[must_use]
+    pub fn command_for(&self, event: &KeyEvent) -> Option<&CommandRef> {
+        if event.state != KeyState::Pressed {
+            return None;
+        }
+        self.bindings
+            .iter()
+            .find(|binding| matches(&binding.chord, event))
+            .map(|binding| &binding.command)
+    }
+
+    /// Runs the command that `event` matches, if any, and returns it. A plugin's command is
+    /// queued on `bus` with [`Bus::invoke`], with no point on a chart, and reaches the
+    /// plugin's nodes at the next delivery. The app's command is only returned, for the app to
+    /// run.
+    ///
+    /// # Errors
+    ///
+    /// The [`InvokeError`] from [`Bus::invoke`] if the bus refused a plugin's command.
+    pub fn press(&self, event: &KeyEvent, bus: &Bus) -> Result<Option<&CommandRef>, InvokeError> {
+        let Some(command) = self.command_for(event) else {
+            return Ok(None);
+        };
+        match &command.owner {
+            Owner::App => {}
+            Owner::Plugin(plugin) => {
+                let invocation = Invocation {
+                    command: command.command.clone(),
+                    point: None,
+                };
+                bus.invoke(plugin, &invocation)?;
+            }
+        }
+        Ok(Some(command))
+    }
+}
+
+/// The keybindings `owner` declares in `commands`, in their order.
+fn declared(owner: Owner, commands: &Commands) -> impl Iterator<Item = Binding> + '_ {
+    commands.keybindings.iter().map(move |keybinding| Binding {
+        chord: keybinding.chord.clone(),
+        command: CommandRef {
+            owner: owner.clone(),
+            command: keybinding.command.clone(),
+        },
+        bound_by: BoundBy::Declared,
+    })
+}
+
+/// Whether `event` presses `chord`.
+fn matches(chord: &Chord, event: &KeyEvent) -> bool {
+    if chord.modifiers != event.modifiers {
+        return false;
+    }
+    match (&chord.key, &event.unmodified) {
+        (ChordKey::Named(declared), Key::Named(pressed)) => declared == pressed,
+        // Case is ignored because a platform that doesn't report the unmodified key gives the
+        // typed one, `K` when Shift or Caps Lock is on.
+        (ChordKey::Character(declared), Key::Character(unmodified)) => {
+            declared.to_lowercase() == unmodified.to_lowercase()
+        }
+        (ChordKey::Named(_), Key::Character(_) | Key::Other)
+        | (ChordKey::Character(_), Key::Named(_) | Key::Other) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

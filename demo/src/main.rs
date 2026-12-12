@@ -1,4 +1,4 @@
-//! A random walk and its 20-bar moving average, both plugins, on a plain chart.
+//! A random walk and its moving average, both plugins, on a plain chart.
 //!
 //! Usage: `achart-demo [plugin folder] [data folder]`. The plugin folder holds the wasm32
 //! builds of `achart-test-plugin-random-walk` and `achart-plugin-sma`, and defaults to
@@ -11,7 +11,11 @@
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press
 //! Home to see every bar again. N opens another window on the same graph, and M moves the
 //! chart last clicked into another window, beside its charts. Every chart is in one link
-//! group, so the crosshair of one shows in all of them.
+//! group, so the crosshair of one shows in all of them. Press T to switch every window between
+//! the light and dark themes. The choice is kept in `preferences.toml` in the data folder,
+//! which also holds the settings a new node of each plugin starts with, such as the moving
+//! average's period, and the user's changes to the keybindings. A key that a plugin binds to
+//! one of its commands runs it.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -20,22 +24,33 @@ use std::{env, fs};
 
 use achart_core::{NodeId, Timestamp};
 use achart_desktop::{
-    Beside, ChartView, DesktopError, FileStorage, Host, MultiWindowApp, PLUGINS_FOLDER,
-    PhysicalSize, Plot, WORKSPACE_FILE, WindowKey, WindowOptions, Windows, run_windows,
+    APPEARANCE, Beside, ChartView, DesktopError, FileStorage, Host, Keymap, MultiWindowApp, Owner,
+    PLUGINS_FOLDER, PhysicalSize, Plot, Preferences, THEME_SETTING, WORKSPACE_FILE, WindowKey,
+    WindowOptions, Windows, chord_from_text, palette, run_windows,
 };
-use achart_draw::input::{Input, Key, KeyState};
-use achart_draw::theme::{ColorToken, LengthToken, Theme};
+use achart_draw::input::Input;
+use achart_draw::theme::{ColorToken, LengthToken, Palette, Theme};
 use achart_draw::{Command, Length, Paint, Stroke};
-use achart_host::settings_schema::SettingsSchema;
-use achart_host::{read_manifest, read_settings_schema};
+use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
+use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
 use achart_view::{Chart, Direction, LinkGroup, PaneLayout, Place, Viewport};
 
 /// The random numbers the walk draws from. Any seed works.
 const SEED: u64 = 7;
 /// How many bytes each plugin may keep in its store: 1 MiB.
 const STORE_QUOTA: usize = 1 << 20;
-/// How many bars the moving average spans.
-const AVERAGE_BARS: i64 = 20;
+/// The demo's own settings: the theme.
+const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[APPEARANCE],
+};
+/// The demo's command that switches between the light and dark themes.
+const TOGGLE_THEME: &str = "toggle-theme";
+/// The demo's command that saves the graph as the workspace.
+const SAVE: &str = "save";
+/// The demo's command that opens another window on the same graph.
+const NEW_WINDOW: &str = "new-window";
+/// The demo's command that moves the chart last clicked into another window.
+const MOVE_CHART: &str = "move-chart";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
@@ -45,27 +60,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let data = PathBuf::from(args.next().unwrap_or_else(|| "target/demo-data".into()));
 
+    let preferences = open_preferences(&data.join("preferences.toml"));
     let mut host = Host::new(
         SEED,
         FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA),
     )?;
-    let walk_plugin = load(
-        &mut host,
-        &plugins.join("achart_test_plugin_random_walk.wasm"),
-    )?;
-    let sma_plugin = load(&mut host, &plugins.join("achart_plugin_sma.wasm"))?;
-    let (walk, sma) = if data.join(WORKSPACE_FILE).is_file() {
-        host.open_workspace(&data)?;
-        (
-            node_of(&host, &walk_plugin.id)?,
-            node_of(&host, &sma_plugin.id)?,
-        )
-    } else {
-        let walk = add_node(&mut host, &walk_plugin, &[])?;
-        let sma = add_node(&mut host, &sma_plugin, &[("period", AVERAGE_BARS)])?;
-        host.graph_mut().connect(walk.output(0), sma.input(0))?;
-        (walk, sma)
-    };
+    let (walk, sma) = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
     let plots = vec![
@@ -80,10 +80,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         symbol: None,
     };
     windows.open(ChartView::new(plots.clone()), linked.clone());
+    let settings = SETTINGS.to_schema();
+    let palette = palette(&preferences.app(&settings));
+    let theme = Theme::new(palette);
+    let commands = app_commands()?;
+    let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
     let options = WindowOptions {
         title: String::new(),
         step_every: Duration::from_millis(250),
-        theme: Theme::default(),
+        theme: theme.clone(),
     };
     let demo = Demo {
         walk,
@@ -91,15 +96,75 @@ fn main() -> Result<(), Box<dyn Error>> {
         plots,
         linked,
         data,
+        keymap,
+        preferences,
+        settings,
+        palette,
+        theme,
     };
     run_windows(host, demo, options)?;
     Ok(())
+}
+
+/// Loads the plugins in `plugins` and opens the workspace in `data`, or builds the walk and its
+/// average with the settings the preferences give them if none was saved. Returns the walk's
+/// node and the average's.
+fn open_graph(
+    host: &mut Host,
+    preferences: &Preferences,
+    plugins: &Path,
+    data: &Path,
+) -> Result<(NodeId, NodeId), Box<dyn Error>> {
+    let walk_plugin = load(host, &plugins.join("achart_test_plugin_random_walk.wasm"))?;
+    let sma_plugin = load(host, &plugins.join("achart_plugin_sma.wasm"))?;
+    if data.join(WORKSPACE_FILE).is_file() {
+        host.open_workspace(data)?;
+        return Ok((
+            node_of(host, &walk_plugin.id)?,
+            node_of(host, &sma_plugin.id)?,
+        ));
+    }
+    let walk = add_node(host, preferences, &walk_plugin)?;
+    let sma = add_node(host, preferences, &sma_plugin)?;
+    host.graph_mut().connect(walk.output(0), sma.input(0))?;
+    Ok((walk, sma))
 }
 
 /// A plugin the demo loaded: its id, and the schema of the settings its nodes take.
 struct Loaded {
     id: String,
     schema: SettingsSchema,
+}
+
+/// The preferences in the file at `path`. An app would show the problems on a screen; the
+/// demo prints them and carries on, with no preferences if the file can't be read.
+fn open_preferences(path: &Path) -> Preferences {
+    match Preferences::open(path) {
+        Ok(preferences) => {
+            for damaged in preferences.damaged_lines() {
+                report(&format!(
+                    "{} line {}: expected {}; the line is left out",
+                    path.display(),
+                    damaged.line,
+                    damaged.expected
+                ));
+            }
+            preferences
+        }
+        Err(error) => {
+            report(&format!("{error}; carrying on without preferences"));
+            Preferences::empty(path)
+        }
+    }
+}
+
+/// Tells the user what happened: a save, or a problem the demo carries on after.
+#[expect(
+    clippy::print_stderr,
+    reason = "the demo has no status bar, and its terminal is where it reports to the user"
+)]
+fn report(message: &str) {
+    eprintln!("{message}");
 }
 
 /// Loads the plugin at `path`, approving every permission it asks for.
@@ -114,17 +179,14 @@ fn load(host: &mut Host, path: &Path) -> Result<Loaded, Box<dyn Error>> {
     Ok(Loaded { id, schema })
 }
 
-/// Adds a node of `plugin` with its default settings and `settings` on top.
+/// Adds a node of `plugin` with the settings the preferences give it.
 fn add_node(
     host: &mut Host,
+    preferences: &Preferences,
     plugin: &Loaded,
-    settings: &[(&str, i64)],
 ) -> Result<NodeId, Box<dyn Error>> {
-    let mut values = plugin.schema.defaults();
-    for &(name, value) in settings {
-        values = values.with(name, value);
-    }
-    Ok(host.add_node(&plugin.id, values.encode()?)?)
+    let settings = preferences.plugin(&plugin.id, &plugin.schema);
+    Ok(host.add_node(&plugin.id, settings.encode()?)?)
 }
 
 /// The first node of `plugin` in the graph the host opened.
@@ -134,6 +196,36 @@ fn node_of(host: &Host, plugin: &str) -> Result<NodeId, Box<dyn Error>> {
         .find(|(_, description)| description.kind == plugin)
         .map(|(node, _)| node)
         .ok_or_else(|| format!("the workspace has no {plugin} node").into())
+}
+
+/// The demo's commands, which it declares as a plugin does: T switches the theme, Ctrl+S
+/// saves the workspace, N opens a window and M moves a chart.
+fn app_commands() -> Result<Commands, String> {
+    let commands = [
+        (TOGGLE_THEME, "Switch between light and dark", "t"),
+        (SAVE, "Save the workspace", "control+s"),
+        (NEW_WINDOW, "Open another window", "n"),
+        (MOVE_CHART, "Move the chart into the next window", "m"),
+    ];
+    let mut keybindings = Vec::new();
+    for (id, _, text) in commands {
+        let chord = chord_from_text(text).ok_or_else(|| format!("`{text}` isn't a chord"))?;
+        keybindings.push(Keybinding {
+            chord,
+            command: id.into(),
+        });
+    }
+    Ok(Commands {
+        commands: commands
+            .iter()
+            .map(|&(id, title, _)| achart_host::Command {
+                id: id.into(),
+                title: title.into(),
+            })
+            .collect(),
+        keybindings,
+        menu: Vec::new(),
+    })
 }
 
 fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
@@ -147,8 +239,8 @@ fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
     }
 }
 
-/// The walk, which makes a bar each time it's woken, the windows of charts of it, and the
-/// workspace's folder.
+/// The walk, which makes a bar each time it's woken, the windows of charts of it, the
+/// workspace's folder, and what the keys and the preferences decide.
 struct Demo {
     walk: NodeId,
     windows: Windows,
@@ -156,18 +248,62 @@ struct Demo {
     plots: Vec<Plot>,
     /// Each chart's link group.
     linked: Chart,
+    /// The workspace's folder.
     data: PathBuf,
+    keymap: Keymap,
+    preferences: Preferences,
+    /// The demo's settings schema.
+    settings: SettingsSchema,
+    /// The palette the user picked, which `theme` draws with.
+    palette: Palette,
+    theme: Theme,
 }
 
 impl Demo {
+    /// Switches between the light and dark themes, and saves the choice. A save that fails
+    /// still switches the theme for this run.
+    fn toggle_theme(&mut self) {
+        self.palette = match self.palette {
+            Palette::Light => Palette::Dark,
+            Palette::Dark | Palette::ColorBlind => Palette::Light,
+        };
+        self.theme = Theme::new(self.palette);
+        let settings = self
+            .preferences
+            .app(&self.settings)
+            .with(THEME_SETTING, self.palette.name());
+        if let Err(error) = self.preferences.set_app(&self.settings, settings) {
+            report(&format!("couldn't save the theme: {error}"));
+        }
+    }
+
+    /// Runs the demo's command `command`, pressed in `window`, and says whether the windows
+    /// should draw again.
+    fn run_command(&mut self, host: &mut Host, window: WindowKey, command: &str) -> bool {
+        match command {
+            TOGGLE_THEME => self.toggle_theme(),
+            SAVE => {
+                self.save(host);
+                return false;
+            }
+            NEW_WINDOW => {
+                let view = ChartView::new(self.plots.clone());
+                self.windows.open(view, self.linked.clone());
+            }
+            MOVE_CHART => self.move_focused_chart(window),
+            _ => return false,
+        }
+        true
+    }
+
     /// Saves the graph as the workspace.
     fn save(&self, host: &mut Host) {
         // A failed save leaves the old workspace, so the demo reports it and runs on.
-        let report = match host.save_workspace(&self.data, None) {
+        let message = match host.save_workspace(&self.data, None) {
             Ok(()) => format!("saved the workspace in {}", self.data.display()),
             Err(error) => format!("couldn't save the workspace: {error}"),
         };
-        report_save(&report);
+        report(&message);
     }
 
     /// Moves the chart last clicked in `from` into the window after it, or the first, beside
@@ -200,23 +336,6 @@ impl Demo {
     }
 }
 
-#[expect(
-    clippy::print_stderr,
-    reason = "the demo has no status bar, so it tells the terminal it was started from"
-)]
-fn report_save(report: &str) {
-    eprintln!("{report}");
-}
-
-/// Whether `input` is Ctrl+S going down.
-fn is_save(input: &Input) -> bool {
-    let Input::Key(event) = input else {
-        return false;
-    };
-    let s = matches!(&event.key, Key::Character(text) if text.eq_ignore_ascii_case("s"));
-    s && event.modifiers.control && event.state == KeyState::Pressed
-}
-
 impl MultiWindowApp for Demo {
     fn before_step(&mut self, host: &mut Host, _now: Timestamp) -> Result<(), DesktopError> {
         host.graph_mut().wake(self.walk);
@@ -231,7 +350,7 @@ impl MultiWindowApp for Demo {
             .into_iter()
             .map(|key| {
                 let title = format!(
-                    "AChartEngine demo {}: random walk, SMA {AVERAGE_BARS}",
+                    "AChartEngine demo {}: a random walk and its moving average",
                     key.0
                 );
                 (key, title)
@@ -246,24 +365,24 @@ impl MultiWindowApp for Demo {
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError> {
-        if is_save(input) {
-            self.save(host);
-            return Ok(false);
-        }
-        if let Input::Key(event) = input
-            && event.state == KeyState::Pressed
-        {
-            match &event.key {
-                Key::Character(text) if text == "n" => {
-                    let view = ChartView::new(self.plots.clone());
-                    self.windows.open(view, self.linked.clone());
-                    return Ok(true);
+        if let Input::Key(key) = input {
+            // A plugin's command is on the bus now, and reaches its nodes at the next step.
+            match self.keymap.press(key, host.bus()) {
+                // A bound key runs its command only, and doesn't reach the chart.
+                Ok(Some(command)) => {
+                    // The command borrows the keymap, which running it may not.
+                    let app_command =
+                        (command.owner == Owner::App).then(|| command.command.clone());
+                    let redraw = app_command.is_some_and(|id| self.run_command(host, window, &id));
+                    return Ok(redraw);
                 }
-                Key::Character(text) if text == "m" => {
-                    self.move_focused_chart(window);
-                    return Ok(true);
+                Ok(None) => {}
+                // The bus is full until the next step, or the plugin has gone: the key press
+                // is lost, and the demo carries on.
+                Err(error) => {
+                    report(&format!("couldn't run the command: {error}"));
+                    return Ok(false);
                 }
-                Key::Character(_) | Key::Named(_) | Key::Other => {}
             }
         }
         self.windows.input(host.graph(), window, input, size)
@@ -290,5 +409,9 @@ impl MultiWindowApp for Demo {
 
     fn focused(&mut self, window: WindowKey, focused: bool) {
         self.windows.set_focused(window, focused);
+    }
+
+    fn theme(&self) -> Option<&Theme> {
+        Some(&self.theme)
     }
 }

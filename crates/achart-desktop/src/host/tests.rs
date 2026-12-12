@@ -261,3 +261,65 @@ fn a_removed_nodes_link_is_dropped_when_its_results_arrive() {
 fn wasm_tool() -> Vec<u8> {
     wasm("achart-plugin-trendline")
 }
+
+#[test]
+fn a_key_runs_a_plugins_command_on_its_nodes() {
+    use achart_abi::bus::{Crosshair, CrosshairAt, TopicMessage};
+    use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers};
+    use achart_host::Commands;
+
+    use crate::{KeyOverrides, Keymap};
+
+    let folder = empty_folder("host-keys");
+    let mut host = host(&folder);
+    let marker = add(&mut host, "achart-test-plugin-marker");
+    host.step(Timestamp(1)).unwrap();
+    let crosshair = Crosshair {
+        source: "window".into(),
+        group: None,
+        at: Some(CrosshairAt {
+            time: Timestamp(5),
+            price: Some(2.5),
+        }),
+    };
+    host.bus()
+        .publish(Crosshair::TOPIC, crosshair.encode().unwrap())
+        .unwrap();
+    let keymap = Keymap::new(
+        &Commands::default(),
+        &host.bus().commands(),
+        &KeyOverrides::new(),
+    );
+    let control_m = KeyEvent {
+        key: Key::Character("m".into()),
+        unmodified: Key::Character("m".into()),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::CONTROL,
+    };
+    let command = keymap.press(&control_m, host.bus()).unwrap();
+    assert_eq!(
+        command.map(|command| command.command.as_str()),
+        Some("mark")
+    );
+    for now in 2..6 {
+        host.step(Timestamp(now)).unwrap();
+    }
+    assert_eq!(f64s(&host, marker, "price"), [2.5]);
+}
+
+#[test]
+fn settings_schemas_list_the_plugins_that_declare_one() {
+    let folder = empty_folder("host-schemas");
+    let mut host = host(&folder);
+    let _marker = add(&mut host, "achart-test-plugin-marker");
+    let sma = wasm("achart-plugin-sma");
+    let id = host.load_plugin(&sma, &[]).unwrap();
+    let schemas: Vec<_> = host
+        .settings_schemas()
+        .map(|(plugin, schema)| (plugin.to_owned(), schema.clone()))
+        .collect();
+    assert_eq!(
+        schemas,
+        [(id, read_settings_schema(&sma).unwrap().unwrap())]
+    );
+}

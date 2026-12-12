@@ -200,6 +200,7 @@ pub struct achart_draw::input::KeyEvent
 pub achart_draw::input::KeyEvent::key: achart_draw::input::Key
 pub achart_draw::input::KeyEvent::modifiers: achart_draw::input::Modifiers
 pub achart_draw::input::KeyEvent::state: achart_draw::input::KeyState
+pub achart_draw::input::KeyEvent::unmodified: achart_draw::input::Key
 impl core::clone::Clone for achart_draw::input::KeyEvent
 pub fn achart_draw::input::KeyEvent::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::input::KeyEvent

@@ -1,0 +1,283 @@
+use std::fs;
+
+use achart_abi::{Setting, Settings};
+use achart_host::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
+
+use super::*;
+use crate::keymap::{CommandRef, chord_from_text};
+use crate::tests::empty_folder;
+
+const APP: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[
+        crate::APPEARANCE,
+        StaticGroup {
+            label: "Chart",
+            fields: &[StaticField::bool("grid", "Grid", true)],
+        },
+    ],
+};
+
+const SMA: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Inputs",
+        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+    }],
+};
+
+#[test]
+fn a_missing_file_gives_the_defaults() {
+    let folder = empty_folder("prefs-missing");
+    let preferences = Preferences::open(folder.join("preferences.toml")).unwrap();
+    let app = APP.to_schema();
+    assert_eq!(preferences.app(&app), app.defaults());
+    assert_eq!(
+        preferences.plugin("achart.sma", &SMA.to_schema()),
+        SMA.to_schema().defaults()
+    );
+    assert!(preferences.keys().is_empty());
+    assert!(!folder.exists(), "opening creates nothing");
+}
+
+#[test]
+fn changes_are_saved_and_read_back() {
+    let folder = empty_folder("prefs-saved");
+    let path = folder.join("nested").join("preferences.toml");
+    let (app, sma) = (APP.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    let light = app.defaults().with("theme", "light");
+    preferences.set_app(&app, light.clone()).unwrap();
+    let period = Settings::new().with("period", 50_i64);
+    preferences
+        .set_plugin("achart.sma", &sma, period.clone())
+        .unwrap();
+    let mut keys = KeyOverrides::new();
+    keys.set(
+        chord_from_text("control+t").unwrap(),
+        Some(CommandRef {
+            owner: Owner::App,
+            command: "toggle-theme".into(),
+        }),
+    );
+    preferences.set_keys(keys.clone()).unwrap();
+
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(reopened, preferences);
+    assert_eq!(reopened.path(), path);
+    assert_eq!(reopened.app(&app), light);
+    assert_eq!(reopened.plugin("achart.sma", &sma), period);
+    assert_eq!(reopened.keys(), &keys);
+    assert!(!folder.join("nested/preferences.toml.partial").exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn settings_that_dont_fit_are_refused_and_nothing_changes() {
+    let folder = empty_folder("prefs-invalid");
+    let path = folder.join("preferences.toml");
+    let (app, sma) = (APP.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    let too_long = Settings::new().with("period", 501_i64);
+    assert!(matches!(
+        preferences.set_plugin("achart.sma", &sma, too_long),
+        Err(PreferencesError::Invalid(_))
+    ));
+    let unknown_theme = app.defaults().with("theme", "sepia");
+    assert!(matches!(
+        preferences.set_app(&app, unknown_theme),
+        Err(PreferencesError::Invalid(_))
+    ));
+    assert_eq!(preferences, Preferences::empty(&path));
+    assert!(!path.exists());
+}
+
+#[test]
+fn saved_values_that_no_longer_fit_fall_back_to_defaults() {
+    let folder = empty_folder("prefs-stale");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let text = "version = 1\n[app]\ntheme = \"sepia\"\ngrid = false\nold = 1\n\
+                [plugin.\"achart.sma\"]\nperiod = \"twenty\"\n";
+    fs::write(&path, text).unwrap();
+    let preferences = Preferences::open(&path).unwrap();
+    let app = preferences.app(&APP.to_schema());
+    assert_eq!(app.get("theme"), Some(&Setting::Str("dark".into())));
+    assert_eq!(app.get("grid"), Some(&Setting::Bool(false)));
+    assert_eq!(app.get("old"), None, "unknown settings are dropped");
+    assert_eq!(
+        preferences.plugin("achart.sma", &SMA.to_schema()),
+        SMA.to_schema().defaults()
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_damaged_line_is_reported_and_the_rest_kept_until_the_next_save() {
+    let folder = empty_folder("prefs-damaged");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 1\n[app]\ntheme = dark\ngrid = false\n").unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert_eq!(
+        preferences.damaged_lines(),
+        [DamagedLine {
+            line: 3,
+            expected: "`name = value`"
+        }]
+    );
+    let app = APP.to_schema();
+    let read = preferences.app(&app);
+    assert_eq!(
+        read.get("grid"),
+        Some(&Setting::Bool(false)),
+        "the rest is kept"
+    );
+    preferences.set_app(&app, read).unwrap();
+    assert_eq!(preferences.damaged_lines(), []);
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(reopened.damaged_lines(), []);
+    assert_eq!(reopened.app(&app).get("grid"), Some(&Setting::Bool(false)));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn another_version_or_a_huge_file_is_refused_and_left_alone() {
+    let folder = empty_folder("prefs-refused");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 2\n").unwrap();
+    let error = Preferences::open(&path).unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::Version { line: 1, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{} line 1: expected `version = 1`, so another version of the app wrote it",
+            path.display()
+        )
+    );
+    assert!(std::error::Error::source(&error).is_none());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "version = 2\n");
+
+    let limit = usize::try_from(Preferences::MAX_BYTES).unwrap();
+    let mut text = String::from("version = 1\n");
+    text.push_str(&"#".repeat(limit - text.len()));
+    fs::write(&path, &text).unwrap();
+    assert!(Preferences::open(&path).is_ok(), "the limit itself reads");
+    text.push('#');
+    fs::write(&path, &text).unwrap();
+    let error = Preferences::open(&path).unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::TooLarge { .. }),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("1048576 bytes"), "{error}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn keys_and_ids_the_file_cant_hold_are_refused() {
+    let folder = empty_folder("prefs-unwritable");
+    let path = folder.join("preferences.toml");
+    let mut preferences = Preferences::empty(&path);
+    let upper = Chord {
+        modifiers: achart_draw::input::Modifiers::SHIFT,
+        key: achart_host::ChordKey::Character("K".into()),
+    };
+    let mut keys = KeyOverrides::new();
+    keys.set(upper.clone(), None);
+    let error = preferences.set_keys(keys).unwrap_err();
+    assert!(
+        matches!(&error, PreferencesError::InvalidChord(chord) if *chord == upper),
+        "{error:?}"
+    );
+    for command in [
+        CommandRef {
+            owner: Owner::App,
+            command: "Bad".into(),
+        },
+        CommandRef {
+            owner: Owner::Plugin("my plugin".into()),
+            command: "mark".into(),
+        },
+    ] {
+        let mut keys = KeyOverrides::new();
+        keys.set(chord_from_text("k").unwrap(), Some(command.clone()));
+        let error = preferences.set_keys(keys).unwrap_err();
+        assert!(
+            matches!(error, PreferencesError::InvalidId(_)),
+            "{command:?}: {error:?}"
+        );
+    }
+    let sma = SMA.to_schema();
+    let error = preferences
+        .set_plugin("My Plugin", &sma, sma.defaults())
+        .unwrap_err();
+    assert!(matches!(error, PreferencesError::InvalidId(_)), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "\"My Plugin\" isn't a plugin or command id"
+    );
+    assert!(std::error::Error::source(&error).is_none());
+    assert!(!path.exists(), "nothing was saved");
+}
+
+#[test]
+fn a_file_that_cant_be_read_or_written_is_an_io_error() {
+    let folder = empty_folder("prefs-io");
+    fs::create_dir_all(folder.join("preferences.toml")).unwrap();
+    // The path is a folder, so reading it fails, and so does renaming a file over it.
+    let error = Preferences::open(folder.join("preferences.toml")).unwrap_err();
+    assert!(matches!(error, PreferencesError::Io { .. }), "{error:?}");
+    assert!(std::error::Error::source(&error).is_some());
+    let mut preferences = Preferences::empty(folder.join("preferences.toml"));
+    let error = preferences.set_keys(KeyOverrides::new()).unwrap_err();
+    assert!(error.to_string().contains("preferences.toml"), "{error}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn pages_list_the_app_then_each_plugin_by_id() {
+    let folder = empty_folder("prefs-pages");
+    let mut preferences = Preferences::empty(folder.join("preferences.toml"));
+    let (app, sma) = (APP.to_schema(), SMA.to_schema());
+    preferences
+        .set_plugin("b.sma", &sma, Settings::new().with("period", 9_i64))
+        .unwrap();
+    let pages = preferences.pages(&app, [("b.sma", &sma), ("a.sma", &sma)]);
+    let owners: Vec<_> = pages.iter().map(|page| page.owner.clone()).collect();
+    assert_eq!(
+        owners,
+        [
+            Owner::App,
+            Owner::Plugin("a.sma".into()),
+            Owner::Plugin("b.sma".into())
+        ]
+    );
+    let value = |page: &SettingsPage<'_>| {
+        page.form
+            .sections
+            .first()
+            .and_then(|section| section.entries.first())
+            .map(|entry| entry.value.clone())
+    };
+    let values: Vec<_> = pages.iter().map(value).collect();
+    assert_eq!(
+        values,
+        [
+            Some(Setting::Str("dark".into())),
+            Some(Setting::Int(20)),
+            Some(Setting::Int(9)),
+        ]
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn errors_explain_themselves() {
+    let invalid = SMA.to_schema().check(&Settings::new()).unwrap_err();
+    let error = PreferencesError::Invalid(invalid.clone());
+    assert_eq!(error.to_string(), invalid.to_string());
+    assert!(std::error::Error::source(&error).is_some());
+}

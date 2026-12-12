@@ -424,6 +424,7 @@ fn command(input: &Input) -> Option<ChartCommand> {
         key: Key::Character(text),
         state: KeyState::Pressed,
         modifiers,
+        ..
     }) = input
     else {
         return None;

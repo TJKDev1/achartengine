@@ -167,15 +167,28 @@ fn key_events_carry_the_key_and_modifiers() {
     ];
     for (winit, key) in cases {
         assert_eq!(
-            translator.key(&winit, ElementState::Pressed, false),
+            translator.key(&winit, &winit, ElementState::Pressed, false),
             Input::Key(KeyEvent {
-                key,
+                key: key.clone(),
+                unmodified: key,
                 state: KeyState::Pressed,
                 modifiers: SHIFT_AND_CONTROL,
             }),
             "{winit:?}"
         );
     }
+}
+
+#[test]
+fn key_events_carry_the_key_without_modifiers() {
+    // Shift+1 on a US layout.
+    let bang = keyboard::Key::Character(SmolStr::new("!"));
+    let one = keyboard::Key::Character(SmolStr::new("1"));
+    let Input::Key(event) = translator().key(&bang, &one, ElementState::Pressed, false) else {
+        panic!("a key event");
+    };
+    assert_eq!(event.key, Key::Character("!".into()));
+    assert_eq!(event.unmodified, Key::Character("1".into()));
 }
 
 #[test]
@@ -190,9 +203,10 @@ fn held_keys_repeat() {
     ];
     for (winit, repeat, state) in cases {
         assert_eq!(
-            translator.key(&escape, winit, repeat),
+            translator.key(&escape, &escape, winit, repeat),
             Input::Key(KeyEvent {
                 key: Key::Named(NamedKey::Escape),
+                unmodified: Key::Named(NamedKey::Escape),
                 state,
                 modifiers: SHIFT_AND_CONTROL,
             }),

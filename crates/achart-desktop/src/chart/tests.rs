@@ -109,7 +109,8 @@ fn wheel_by(delta: WheelDelta, at: f32) -> Input {
 
 pub(crate) fn key(key: Key, state: KeyState) -> Input {
     Input::Key(KeyEvent {
-        key,
+        key: key.clone(),
+        unmodified: key,
         state,
         modifiers: Modifiers::default(),
     })

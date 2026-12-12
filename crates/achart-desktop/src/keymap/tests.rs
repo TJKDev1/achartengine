@@ -1,0 +1,303 @@
+use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use achart_host::{
+    Bus, Chord, ChordKey, Command, Commands, InvokeError, Keybinding, PluginCommands,
+};
+
+use super::*;
+
+fn chord(text: &str) -> Chord {
+    chord_from_text(text).unwrap()
+}
+
+/// Commands with the ids in `ids`, each bound to the chord beside it, if any.
+fn commands(ids: &[(&str, Option<&str>)]) -> Commands {
+    Commands {
+        commands: ids
+            .iter()
+            .map(|&(id, _)| Command {
+                id: id.into(),
+                title: id.into(),
+            })
+            .collect(),
+        keybindings: ids
+            .iter()
+            .filter_map(|&(id, text)| {
+                Some(Keybinding {
+                    chord: chord(text?),
+                    command: id.into(),
+                })
+            })
+            .collect(),
+        menu: Vec::new(),
+    }
+}
+
+fn plugin(id: &str, ids: &[(&str, Option<&str>)]) -> PluginCommands {
+    PluginCommands {
+        plugin: id.into(),
+        commands: commands(ids),
+    }
+}
+
+fn app_command(id: &str) -> CommandRef {
+    CommandRef {
+        owner: Owner::App,
+        command: id.into(),
+    }
+}
+
+fn plugin_command(plugin: &str, id: &str) -> CommandRef {
+    CommandRef {
+        owner: Owner::Plugin(plugin.into()),
+        command: id.into(),
+    }
+}
+
+/// A key going down, on a platform that reports no unmodified key.
+fn press(modifiers: Modifiers, key: Key) -> KeyEvent {
+    press_typing(modifiers, key.clone(), key)
+}
+
+/// A key going down that types `key`, and `unmodified` with no modifier held.
+fn press_typing(modifiers: Modifiers, key: Key, unmodified: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        unmodified,
+        state: KeyState::Pressed,
+        modifiers,
+    }
+}
+
+fn typed(text: &str) -> Key {
+    Key::Character(text.into())
+}
+
+/// The command each chord in `texts` runs, by its id, or `-` for none.
+fn runs(keymap: &Keymap, texts: &[&str]) -> Vec<String> {
+    texts
+        .iter()
+        .map(|text| {
+            let Chord { modifiers, key } = chord(text);
+            let key = match key {
+                ChordKey::Named(named) => Key::Named(named),
+                ChordKey::Character(character) => Key::Character(character),
+            };
+            keymap
+                .command_for(&press(modifiers, key))
+                .map_or_else(|| "-".into(), |command| command.command.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn the_app_beats_plugins_and_plugins_go_by_id() {
+    let app = commands(&[("app-k", Some("control+k"))]);
+    let plugins = [
+        // Listed out of order: the keymap sorts them.
+        plugin(
+            "b.plugin",
+            &[("b-k", Some("control+k")), ("b-j", Some("j"))],
+        ),
+        plugin("a.plugin", &[("a-j", Some("j")), ("a-l", Some("l"))]),
+    ];
+    let keymap = Keymap::new(&app, &plugins, &KeyOverrides::new());
+    assert_eq!(
+        runs(&keymap, &["control+k", "j", "l"]),
+        ["app-k", "a-j", "a-l"]
+    );
+    assert_eq!(
+        keymap
+            .bindings()
+            .iter()
+            .map(|b| &b.command)
+            .collect::<Vec<_>>(),
+        [
+            &app_command("app-k"),
+            &plugin_command("a.plugin", "a-j"),
+            &plugin_command("a.plugin", "a-l"),
+        ],
+        "bindings in order"
+    );
+    let shadowed: Vec<_> = keymap.shadowed().iter().map(|b| &b.command).collect();
+    assert_eq!(
+        shadowed,
+        [
+            &plugin_command("b.plugin", "b-k"),
+            &plugin_command("b.plugin", "b-j"),
+        ]
+    );
+    assert!(
+        keymap
+            .bindings()
+            .iter()
+            .all(|binding| binding.bound_by == BoundBy::Declared)
+    );
+}
+
+#[test]
+fn the_user_rebinds_and_unbinds_chords() {
+    let app = commands(&[("app-k", Some("control+k")), ("app-m", None)]);
+    let plugins = [plugin(
+        "a.plugin",
+        &[("a-j", Some("j")), ("a-l", Some("l"))],
+    )];
+    let mut overrides = KeyOverrides::new();
+    overrides.set(chord("control+k"), Some(plugin_command("a.plugin", "a-l")));
+    overrides.set(chord("j"), None);
+    overrides.set(chord("m"), Some(app_command("app-m")));
+    let keymap = Keymap::new(&app, &plugins, &overrides);
+    assert_eq!(
+        runs(&keymap, &["control+k", "j", "l", "m"]),
+        ["a-l", "-", "a-l", "app-m"]
+    );
+    let user: Vec<_> = keymap
+        .bindings()
+        .iter()
+        .filter(|binding| binding.bound_by == BoundBy::User)
+        .map(|binding| binding.command.command.as_str())
+        .collect();
+    assert_eq!(user, ["a-l", "app-m"]);
+    let shadowed: Vec<_> = keymap
+        .shadowed()
+        .iter()
+        .map(|b| b.command.command.as_str())
+        .collect();
+    assert_eq!(shadowed, ["app-k", "a-j"]);
+}
+
+#[test]
+fn a_chord_bound_to_a_missing_command_runs_nothing() {
+    let app = commands(&[("app-k", Some("k"))]);
+    let plugins = [plugin("a.plugin", &[("a-j", Some("j"))])];
+    let mut overrides = KeyOverrides::new();
+    overrides.set(chord("k"), Some(plugin_command("gone.plugin", "x")));
+    overrides.set(chord("j"), Some(plugin_command("a.plugin", "gone")));
+    overrides.set(chord("x"), Some(app_command("gone")));
+    let keymap = Keymap::new(&app, &plugins, &overrides);
+    assert_eq!(runs(&keymap, &["k", "j", "x"]), ["-", "-", "-"]);
+    assert_eq!(keymap.shadowed().len(), 2, "both declared chords lost");
+}
+
+#[test]
+fn overrides_replace_and_reset() {
+    let mut overrides = KeyOverrides::new();
+    assert!(overrides.is_empty());
+    overrides.set(chord("k"), None);
+    overrides.set(chord("j"), None);
+    overrides.set(chord("k"), Some(app_command("a")));
+    assert!(!overrides.is_empty());
+    assert_eq!(overrides.iter().count(), 2, "k replaced, not added");
+    assert_eq!(
+        overrides.get(&chord("k")).and_then(|o| o.command.clone()),
+        Some(app_command("a"))
+    );
+    assert!(overrides.reset(&chord("k")));
+    assert!(!overrides.reset(&chord("k")), "already reset");
+    assert_eq!(overrides.get(&chord("k")), None);
+    assert!(overrides.get(&chord("j")).is_some());
+}
+
+#[test]
+fn a_key_matches_its_chord_exactly() {
+    let app = commands(&[
+        ("plain-k", Some("k")),
+        ("control-shift-k", Some("control+shift+k")),
+        ("home", Some("home")),
+    ]);
+    let keymap = Keymap::new(&app, &[], &KeyOverrides::new());
+    let control_shift = Modifiers {
+        shift: true,
+        ..Modifiers::CONTROL
+    };
+    let cases = [
+        (press(Modifiers::NONE, typed("k")), Some("plain-k")),
+        // Caps Lock types an upper-case letter with no Shift.
+        (press(Modifiers::NONE, typed("K")), Some("plain-k")),
+        (press(control_shift, typed("K")), Some("control-shift-k")),
+        (press(Modifiers::CONTROL, typed("k")), None),
+        // Shift+K on a platform that reports no unmodified key.
+        (press(Modifiers::SHIFT, typed("K")), None),
+        (
+            press(Modifiers::NONE, Key::Named(NamedKey::Home)),
+            Some("home"),
+        ),
+        (press(Modifiers::NONE, Key::Named(NamedKey::End)), None),
+        (press(Modifiers::NONE, Key::Other), None),
+        (press(Modifiers::NONE, typed("h")), None),
+        (
+            KeyEvent {
+                state: KeyState::Repeated,
+                ..press(Modifiers::NONE, typed("k"))
+            },
+            None,
+        ),
+        (
+            KeyEvent {
+                state: KeyState::Released,
+                ..press(Modifiers::NONE, typed("k"))
+            },
+            None,
+        ),
+    ];
+    for (key, expected) in cases {
+        let command = keymap.command_for(&key).map(|c| c.command.as_str());
+        assert_eq!(command, expected, "{key:?}");
+    }
+}
+
+#[test]
+fn a_character_matches_the_key_the_layout_gives_without_modifiers() {
+    let app = commands(&[
+        ("plain-k", Some("k")),
+        ("shift-1", Some("shift+1")),
+        ("shift-ampersand", Some("shift+&")),
+        ("bang", Some("!")),
+    ]);
+    let keymap = Keymap::new(&app, &[], &KeyOverrides::new());
+    let cases = [
+        // Caps Lock where the platform reports the unmodified key.
+        (
+            press_typing(Modifiers::NONE, typed("K"), typed("k")),
+            Some("plain-k"),
+        ),
+        // Shift+1 on a US layout types `!`.
+        (
+            press_typing(Modifiers::SHIFT, typed("!"), typed("1")),
+            Some("shift-1"),
+        ),
+        // Shift and the `&` key on a French layout types `1`.
+        (
+            press_typing(Modifiers::SHIFT, typed("1"), typed("&")),
+            Some("shift-ampersand"),
+        ),
+        // The `!` key of a French layout.
+        (press(Modifiers::NONE, typed("!")), Some("bang")),
+        (press(Modifiers::NONE, typed("1")), None),
+    ];
+    for (key, expected) in cases {
+        let command = keymap.command_for(&key).map(|c| c.command.as_str());
+        assert_eq!(command, expected, "{key:?}");
+    }
+}
+
+#[test]
+fn press_invokes_a_plugins_command_on_the_bus() {
+    let bus = Bus::new();
+    let marker = commands(&[("mark", Some("m"))]);
+    bus.install_commands("a.plugin", marker.clone());
+    let app = commands(&[("theme", Some("t"))]);
+    let keymap = Keymap::new(&app, &bus.commands(), &KeyOverrides::new());
+
+    let pressed = keymap.press(&press(Modifiers::NONE, typed("m")), &bus);
+    assert_eq!(pressed, Ok(Some(&plugin_command("a.plugin", "mark"))));
+    let pressed = keymap.press(&press(Modifiers::NONE, typed("t")), &bus);
+    assert_eq!(pressed, Ok(Some(&app_command("theme"))));
+    let pressed = keymap.press(&press(Modifiers::NONE, typed("x")), &bus);
+    assert_eq!(pressed, Ok(None));
+
+    // The keymap was built while the plugin was installed. Once it's gone, the bus refuses the
+    // command, and the keymap says so.
+    bus.remove_commands("a.plugin");
+    let pressed = keymap.press(&press(Modifiers::NONE, typed("m")), &bus);
+    assert_eq!(pressed, Err(InvokeError::UnknownCommand));
+}

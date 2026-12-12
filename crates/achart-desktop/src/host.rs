@@ -8,7 +8,8 @@ use achart_core::{Graph, Journal, NodeDescription, NodeId, Timestamp};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Logs, Runtime, Services, read_manifest, read_services, read_settings_schema,
+    Bus, Commands, Logs, Runtime, Services, read_commands, read_manifest, read_services,
+    read_settings_schema,
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 
@@ -52,6 +53,7 @@ struct Loaded {
     role: Role,
     schema: Option<SettingsSchema>,
     services: Services,
+    commands: Commands,
     approved: Vec<Permission>,
 }
 
@@ -80,12 +82,13 @@ impl Host {
     /// user the manifest from [`read_manifest`] first and passes what they approved.
     ///
     /// The plugin's services go on the bus (ADR 0046); [`Bus::unmet_needs`] lists what it
-    /// needs that no plugin loaded so far provides.
+    /// needs that no plugin loaded so far provides. So do its commands (ADR 0052), which
+    /// [`Bus::commands`] lists for a [`Keymap`](crate::Keymap).
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Plugin`] if the manifest, settings schema or services don't read or
-    /// wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has neither
+    /// [`DesktopError::Plugin`] if the manifest, settings schema, services or commands don't
+    /// read or wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has neither
     /// the compute nor the sink role, and [`DesktopError::AlreadyLoaded`] if a plugin with its
     /// id is loaded.
     pub fn load_plugin(
@@ -103,9 +106,11 @@ impl Host {
         }
         let schema = read_settings_schema(wasm)?;
         let services = read_services(wasm)?;
+        let commands = read_commands(wasm)?;
         let module = self.runtime.load(wasm)?;
         // What's unmet is the app's to ask about, once it has loaded every plugin.
         let _unmet = self.bus.install_services(&manifest.id, services.clone());
+        self.bus.install_commands(&manifest.id, commands.clone());
         let id = manifest.id.clone();
         self.plugins.insert(
             id.clone(),
@@ -115,6 +120,7 @@ impl Host {
                 role,
                 schema,
                 services,
+                commands,
                 approved: approved.to_vec(),
             },
         );
@@ -199,6 +205,14 @@ impl Host {
     #[must_use]
     pub fn manifest(&self, plugin: &str) -> Option<&Manifest> {
         self.plugins.get(plugin).map(|loaded| &loaded.manifest)
+    }
+
+    /// The settings schema of each loaded plugin that declares one, by id in byte order, for
+    /// [`Preferences::pages`](crate::Preferences::pages).
+    pub fn settings_schemas(&self) -> impl Iterator<Item = (&str, &SettingsSchema)> {
+        self.plugins
+            .iter()
+            .filter_map(|(id, loaded)| loaded.schema.as_ref().map(|schema| (id.as_str(), schema)))
     }
 }
 
