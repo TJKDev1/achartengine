@@ -672,3 +672,57 @@ fn any_oklch_part_may_be_none() {
         assert_eq!(theme.color(ColorToken::Up), color, "{case}");
     }
 }
+
+#[test]
+fn every_token_and_knob_finds_its_name_and_kind() {
+    use super::{Kind, Knob, Token};
+    let mut names = Vec::new();
+    for token in Token::all() {
+        assert_eq!(Token::from_name(token.name()), Some(token), "{token:?}");
+        let (kind, prefix) = match token {
+            Token::Knob(knob) => {
+                assert_eq!(Knob::from_name(knob.name()), Some(knob), "{knob:?}");
+                (knob.kind(), "knob.")
+            }
+            Token::Color(color) => {
+                assert_eq!(Token::from(color), token, "{color:?}");
+                (Kind::Color, "color.")
+            }
+            Token::Length(length) => {
+                assert_eq!(Token::from(length), token, "{length:?}");
+                (Kind::Length, "")
+            }
+            Token::Motion(motion) => {
+                assert_eq!(Token::from(motion), token, "{motion:?}");
+                (Kind::Duration, "motion.")
+            }
+        };
+        assert_eq!(token.kind(), kind, "{token:?}");
+        assert!(token.name().starts_with(prefix), "{token:?}");
+        names.push(token.name());
+    }
+    assert_eq!(
+        names.len(),
+        45,
+        "21 colours, 12 lengths, 3 durations and 9 knobs"
+    );
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 45, "names are unique");
+    assert_eq!(Token::from_name("knob.nope"), None, "unknown token");
+    assert_eq!(Knob::from_name("color.up"), None, "a colour isn't a knob");
+    assert_eq!(
+        Token::from(Knob::Ink),
+        Token::Knob(Knob::Ink),
+        "from a knob"
+    );
+    let kinds = Knob::ALL.map(Knob::kind);
+    let colors = kinds.iter().filter(|kind| **kind == Kind::Color).count();
+    assert_eq!(colors, 2, "the canvas and the ink are colours: {kinds:?}");
+    assert_eq!(Knob::Ink.kind(), Kind::Color, "the ink");
+    assert_eq!(
+        Knob::FillOpacity.kind(),
+        Kind::Number,
+        "the rest are numbers"
+    );
+}

@@ -4,11 +4,11 @@ use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
 use alloc::string::String;
-use alloc::vec::Vec;
 use core::fmt;
 
+use super::value::{Hex, read_hex, read_oklch};
 use super::{ColorToken, LengthToken, MotionToken, Overrides, Palette, Theme};
-use crate::{Color, Oklch};
+use crate::Color;
 
 impl Theme {
     /// Reads a theme file.
@@ -227,82 +227,7 @@ fn read_palette(value: &str) -> Result<Palette, Problem> {
 /// The colour written in quotes as hex or as OKLCH.
 fn read_color(value: &str) -> Option<Color> {
     let text = unquote(value)?;
-    read_hex(text).or_else(|| read_oklch(text))
-}
-
-/// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
-fn read_hex(text: &str) -> Option<Color> {
-    let digits = text.strip_prefix('#')?.as_bytes();
-    let bytes: Vec<u8> = digits.chunks(2).map(hex_byte).collect::<Option<_>>()?;
-    match *bytes.as_slice() {
-        [r, g, b] => Some(Color::rgb(r, g, b)),
-        [r, g, b, a] => Some(Color { r, g, b, a }),
-        _ => None,
-    }
-}
-
-/// The colour written as `oklch(L C H)` or `oklch(L C H / A)`, CSS's syntax without commas.
-/// The name and the units may be in either case.
-fn read_oklch(text: &str) -> Option<Color> {
-    let (name, rest) = text.split_once('(')?;
-    let arguments = rest.strip_suffix(')')?;
-    if !name.eq_ignore_ascii_case("oklch") {
-        return None;
-    }
-    let (lch, alpha) = match arguments.split_once('/') {
-        Some((lch, alpha)) => (lch, read_fraction(alpha.trim(), 1.0)?),
-        None => (arguments, 1.0),
-    };
-    let mut parts = lch.split_whitespace();
-    let (Some(lightness), Some(chroma), Some(hue), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    Some(Color::from_oklch(Oklch {
-        lightness: read_fraction(lightness, 1.0)?,
-        // CSS counts 100% chroma as 0.4.
-        chroma: read_fraction(chroma, 0.4)?,
-        hue: read_hue(hue)?,
-        alpha,
-    }))
-}
-
-/// A number, a percentage of `whole`, or `none`, which CSS counts as 0.
-fn read_fraction(text: &str, whole: f64) -> Option<f64> {
-    if text.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    match text.strip_suffix('%') {
-        Some(percent) => Some(read_finite(percent)? / 100.0 * whole),
-        None => read_finite(text),
-    }
-}
-
-/// A hue in degrees, with or without `deg`, or `none`, which CSS counts as 0.
-fn read_hue(text: &str) -> Option<f64> {
-    if text.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    let degrees = text
-        .len()
-        .checked_sub("deg".len())
-        .and_then(|at| text.split_at_checked(at))
-        .filter(|(_, unit)| unit.eq_ignore_ascii_case("deg"))
-        .map_or(text, |(number, _)| number);
-    read_finite(degrees)
-}
-
-/// A finite number. `f64` parsing takes `inf` and `NaN` too.
-fn read_finite(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|number: &f64| number.is_finite())
-}
-
-/// The byte two hex digits stand for.
-fn hex_byte(pair: &[u8]) -> Option<u8> {
-    let [high, low] = pair else { return None };
-    let digit = |byte: u8| char::from(byte).to_digit(16);
-    u8::try_from(digit(*high)? * 16 + digit(*low)?).ok()
+    read_hex(text).or_else(|| read_oklch(text).map(Color::from_oklch))
 }
 
 /// A length of at least 0 pixels. `f32` parsing takes `inf` and `NaN` too, which aren't lengths.
@@ -319,19 +244,4 @@ fn read_motion(value: &str) -> Option<u32> {
 /// The text between the double quotes `value` starts and ends with.
 fn unquote(value: &str) -> Option<&str> {
     value.strip_prefix('"')?.strip_suffix('"')
-}
-
-/// Writes a colour as `#rrggbb`, or `#rrggbbaa` when it isn't opaque.
-struct Hex(Color);
-
-impl fmt::Display for Hex {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Color { r, g, b, a } = self.0;
-        write!(f, "#{r:02x}{g:02x}{b:02x}")?;
-        if a == u8::MAX {
-            Ok(())
-        } else {
-            write!(f, "{a:02x}")
-        }
-    }
 }

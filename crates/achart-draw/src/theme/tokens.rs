@@ -248,3 +248,176 @@ impl MotionToken {
         }
     }
 }
+
+/// A broad control that other tokens are written in terms of, such as how round the corners are
+/// (ADR 0060).
+///
+/// The base writes many tokens from each knob, so setting one knob moves all of them, unless a
+/// layer sets such a token itself. Names start with `knob.`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Knob {
+    /// The colour behind everything, a colour per mode: `color.background`, and one end of every
+    /// grey.
+    Canvas,
+    /// The colour of text, a colour per mode: `color.text`, and the other end of every grey.
+    Ink,
+    /// How far the greys, `color.surface`, `color.border`, `color.grid` and `color.text-muted`,
+    /// step from the canvas toward the ink, 1 by default.
+    Contrast,
+    /// The corner radii, `radius.*`, 1 by default.
+    Roundness,
+    /// The gaps, `space.*`, 1 by default.
+    Density,
+    /// The line widths `width.line`, `width.thin` and `width.drawing`, 1 by default. The focus
+    /// ring keeps its width, so a theme with hairlines doesn't thin it.
+    Weight,
+    /// The text sizes, `size.text*`, 1 by default.
+    TextScale,
+    /// The durations, `motion.*`, 1 by default.
+    Motion,
+    /// The opacity of `color.up-fill`, `color.down-fill` and `color.area-fill`, and half that of
+    /// `color.neutral-fill`, 0.25 by default.
+    FillOpacity,
+}
+
+impl Knob {
+    /// Every knob, in the order theme files list them.
+    pub const ALL: [Self; 9] = [
+        Self::Canvas,
+        Self::Ink,
+        Self::Contrast,
+        Self::Roundness,
+        Self::Density,
+        Self::Weight,
+        Self::TextScale,
+        Self::Motion,
+        Self::FillOpacity,
+    ];
+
+    /// The knob's name in theme files, such as `knob.roundness`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Canvas => "knob.canvas",
+            Self::Ink => "knob.ink",
+            Self::Contrast => "knob.contrast",
+            Self::Roundness => "knob.roundness",
+            Self::Density => "knob.density",
+            Self::Weight => "knob.weight",
+            Self::TextScale => "knob.text-scale",
+            Self::Motion => "knob.motion",
+            Self::FillOpacity => "knob.fill-opacity",
+        }
+    }
+
+    /// The knob called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|knob| knob.name() == name)
+    }
+
+    /// What the knob holds: a colour for the canvas and the ink, a number for the rest.
+    #[must_use]
+    pub const fn kind(self) -> Kind {
+        match self {
+            Self::Canvas | Self::Ink => Kind::Color,
+            Self::Contrast
+            | Self::Roundness
+            | Self::Density
+            | Self::Weight
+            | Self::TextScale
+            | Self::Motion
+            | Self::FillOpacity => Kind::Number,
+        }
+    }
+}
+
+/// What a token holds. A value has to give a result of its token's kind, except that a number
+/// counts as pixels for a length and milliseconds for a duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// A colour.
+    Color,
+    /// A length in pixels, at least 0.
+    Length,
+    /// A whole number of milliseconds.
+    Duration,
+    /// A plain number.
+    Number,
+}
+
+/// Any token of the theme: a colour, a length, a duration or a knob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Token {
+    /// A colour token.
+    Color(ColorToken),
+    /// A length token.
+    Length(LengthToken),
+    /// A duration token.
+    Motion(MotionToken),
+    /// A knob.
+    Knob(Knob),
+}
+
+impl Token {
+    /// Every token, in the order theme files list them: colours, lengths, durations, knobs.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let colors = ColorToken::ALL.into_iter().map(Self::Color);
+        let lengths = LengthToken::ALL.into_iter().map(Self::Length);
+        let motions = MotionToken::ALL.into_iter().map(Self::Motion);
+        let knobs = Knob::ALL.into_iter().map(Self::Knob);
+        colors.chain(lengths).chain(motions).chain(knobs)
+    }
+
+    /// The token's name in theme files, such as `color.up` or `knob.density`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Color(token) => token.name(),
+            Self::Length(token) => token.name(),
+            Self::Motion(token) => token.name(),
+            Self::Knob(knob) => knob.name(),
+        }
+    }
+
+    /// The token called `name`, if there is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::all().find(|token| token.name() == name)
+    }
+
+    /// What the token holds.
+    #[must_use]
+    pub const fn kind(self) -> Kind {
+        match self {
+            Self::Color(_) => Kind::Color,
+            Self::Length(_) => Kind::Length,
+            Self::Motion(_) => Kind::Duration,
+            Self::Knob(knob) => knob.kind(),
+        }
+    }
+}
+
+impl From<ColorToken> for Token {
+    fn from(token: ColorToken) -> Self {
+        Self::Color(token)
+    }
+}
+
+impl From<LengthToken> for Token {
+    fn from(token: LengthToken) -> Self {
+        Self::Length(token)
+    }
+}
+
+impl From<MotionToken> for Token {
+    fn from(token: MotionToken) -> Self {
+        Self::Motion(token)
+    }
+}
+
+impl From<Knob> for Token {
+    fn from(knob: Knob) -> Self {
+        Self::Knob(knob)
+    }
+}
