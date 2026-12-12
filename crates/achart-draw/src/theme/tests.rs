@@ -11,6 +11,8 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod file;
+
 /// A layer called `name` with each token set to its value in both modes.
 fn layer(name: &str, values: &[(Token, &str)]) -> Layer {
     let mut layer = Layer::new(name);
