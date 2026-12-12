@@ -311,8 +311,9 @@ impl Knob {
 }
 
 /// What a token holds. A value has to give a result of its token's kind, except that a number
-/// counts as pixels for a length, milliseconds for a duration and a weight for a weight. A theme
-/// file reads a font's or a dash's value in its own form ([`Value::parse_for`](super::Value::parse_for)).
+/// counts as pixels for a length, as milliseconds for a duration and as itself for a weight. A
+/// theme file reads a font's or a dash's value in its own form
+/// ([`Value::parse_for`](super::Value::parse_for)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     /// A colour.

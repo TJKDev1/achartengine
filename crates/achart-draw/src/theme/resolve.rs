@@ -296,8 +296,8 @@ impl Lookup for Scope<'_, '_> {
     }
 }
 
-/// `operand` as a value of `kind`: a number counts as pixels for a length, milliseconds for a
-/// duration and a weight for a weight, lengths are at least 0, durations lie from 0 to
+/// `operand` as a value of `kind`: a number counts as pixels for a length, as milliseconds for a
+/// duration and as itself for a weight, lengths are at least 0, durations lie from 0 to
 /// `u32::MAX`, and weights round to a hundred from 100 to 900.
 fn fit(kind: Kind, operand: Operand) -> Result<Operand, Reason> {
     if !is_finite(&operand) {
@@ -341,7 +341,7 @@ fn is_finite(operand: &Operand) -> bool {
     numbers.iter().all(|number| number.is_finite())
 }
 
-/// The kind of token `operand` is a value of, counting a number as a number.
+/// The kind of token `operand` is a value of.
 const fn kind_of(operand: &Operand) -> Kind {
     match operand {
         Operand::Number(_) => Kind::Number,
@@ -376,7 +376,7 @@ fn zero(kind: Kind) -> Operand {
         Kind::Duration => Operand::Duration(0.0),
         Kind::Number => Operand::Number(0.0),
         Kind::Font => Operand::Font(vec![GenericFamily::Ui.name().to_owned()]),
-        Kind::Weight => Operand::Weight(400.0),
+        Kind::Weight => Operand::Weight(f64::from(super::REGULAR)),
         Kind::Dash => Operand::Dash(DashPattern::SOLID),
     }
 }

@@ -304,7 +304,7 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
 }
 
 /// Reads a draw command. Text of ABI version 10, without a font and a weight, still reads, in the
-/// theme's `font.ui` and `weight.text`; ABI version 11 drops it (#314).
+/// theme's `font.ui` and `weight.text`; ABI version 11 stops reading it (#314).
 fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
 }
@@ -496,7 +496,7 @@ fn write_stroke(writer: &mut Writer, stroke: Stroke) {
 }
 
 /// Reads a stroke. A stroke of ABI version 10, without a dash, still reads as a solid line; ABI
-/// version 11 drops it (#314).
+/// version 11 stops reading it (#314).
 fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
     const EXPECTED: &str = "a stroke: [paint, length, dash]";
     let at = reader.at();

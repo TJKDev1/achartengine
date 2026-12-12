@@ -217,11 +217,15 @@ fn fonts_weights_and_dashes_keep_to_their_kinds() {
 }
 
 #[test]
-fn the_source_of_a_font_is_its_list() {
+fn the_source_of_a_font_weight_or_dash_is_as_written() {
     let base = Theme::default();
-    assert_eq!(base.source(UI).value.to_string(), "Inter, ui");
-    assert_eq!(base.source(GRID).value.to_string(), "none");
-    assert_eq!(base.source(STRONG).value.to_string(), "600");
+    assert_eq!(base.source(UI).value.to_string(), "Inter, ui", "font.ui");
+    assert_eq!(base.source(GRID).value.to_string(), "none", "dash.grid");
+    assert_eq!(
+        base.source(STRONG).value.to_string(),
+        "600",
+        "weight.strong"
+    );
 }
 
 #[test]

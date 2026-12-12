@@ -33,7 +33,7 @@ fn describe(kind: &str) -> NodeDescription {
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
 const LINEAR_DRAW_HASH: u64 = 0x84b3_b5c9_a407_14f7;
 const LOG_DRAW_HASH: u64 = 0x3e6b_2307_7c15_80c3;
-/// The area's line names `dash.series-1` since ADR 0061.
+/// Includes the area line's `dash.series-1`.
 const MARKS_DRAW_HASH: u64 = 0x0e17_5743_557b_a26e;
 
 struct Slice {

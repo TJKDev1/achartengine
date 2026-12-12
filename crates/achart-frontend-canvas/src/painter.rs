@@ -64,7 +64,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             Command::FillTriangles { color, triangles } => self.fill_triangles(*color, triangles),
             Command::Segments { stroke, segments } => self.segments(*stroke, segments),
             Command::Polyline { stroke, points } => self.polyline(*stroke, points),
-            // The font and the weight are #344's.
+            // #344 maps the font and the weight to Canvas2D.
             Command::Text {
                 origin,
                 content,

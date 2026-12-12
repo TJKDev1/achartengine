@@ -42,7 +42,7 @@ const LINEAR_DRAW_HASH: u64 = 0xf8fc_c840_67c5_3a7f;
 const LOG_DRAW_HASH: u64 = 0x9d54_7938_09b5_02d4;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0x48ea_0782_dfca_ae1a;
-/// The area's line names `dash.series-1` since ADR 0061.
+/// Includes the area line's `dash.series-1`.
 const MARKS_DRAW_HASH: u64 = 0x39c1_bcdb_9d69_6837;
 const MARKERS_DRAW_HASH: u64 = 0xbbfb_6890_5b3f_59e1;
 

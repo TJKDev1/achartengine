@@ -39,8 +39,8 @@ impl FontToken {
     }
 }
 
-/// A family that stands for whichever fonts the app registered for it, which every font list
-/// ends in (ADR 0061).
+/// A family that stands for whichever fonts the app registered for it. Every font list ends in
+/// one (ADR 0061).
 ///
 /// The app registers each of its fonts for one of these, which is how the frontend knows which
 /// font is a serif.
