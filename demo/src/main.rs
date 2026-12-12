@@ -498,8 +498,10 @@ impl MultiWindowApp for Demo {
         Ok(commands)
     }
 
-    fn close_requested(&mut self, window: WindowKey) {
+    fn close_requested(&mut self, _: &mut Host, window: WindowKey) -> Result<(), DesktopError> {
+        // The demo saves nothing, so a window closes at once.
         self.windows.close(window);
+        Ok(())
     }
 
     fn focused(&mut self, window: WindowKey, focused: bool) {

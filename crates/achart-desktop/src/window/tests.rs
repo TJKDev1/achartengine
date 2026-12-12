@@ -23,6 +23,10 @@ struct Recorder {
     changed: bool,
     failed: usize,
     theme: Option<Theme>,
+    /// Whether a close keeps the window open, as an app does when its save fails.
+    keep_open: bool,
+    /// How many times the user asked to close the window.
+    close_requests: usize,
 }
 
 const DRAWN: Command = Command::Text {
@@ -59,6 +63,11 @@ impl App for Recorder {
 
     fn theme(&self) -> Option<&Theme> {
         self.theme.as_ref()
+    }
+
+    fn close_requested(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+        self.close_requests += 1;
+        Ok(!self.keep_open)
     }
 }
 
@@ -119,7 +128,12 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     one.app.theme = Some(light.clone());
     assert_eq!(one.theme(), Some(&light), "the app's theme");
 
-    one.close_requested(ONLY);
+    one.app.keep_open = true;
+    one.close_requested(&mut host, ONLY).unwrap();
+    assert_eq!(one.windows().len(), 1, "the app kept it open");
+    one.app.keep_open = false;
+    one.close_requested(&mut host, ONLY).unwrap();
+    assert_eq!(one.app.close_requests, 2, "the app was asked each time");
     assert!(one.windows().is_empty(), "closed");
     let _cleanup = fs::remove_dir_all(&folder);
 }
@@ -263,5 +277,35 @@ fn a_strategy_gets_its_fills_in_back_to_back_steps() {
     let placed = host.graph().output(strategy.output(0)).unwrap().row_count();
     let filled = host.graph().output(broker.output(0)).unwrap().row_count();
     assert_eq!((placed, filled), (4, 4), "every order filled");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+/// An app that leaves the default close in place.
+struct Defaults;
+
+impl App for Defaults {
+    fn before_step(&mut self, _: &mut Host, _: Timestamp) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
+    fn input(
+        &mut self,
+        _: &mut Host,
+        _: &Input,
+        _: PhysicalSize<u32>,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    fn draw(&mut self, _: &Host, _: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_window_closes_by_default() {
+    let folder = empty_folder("close-default");
+    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    assert!(Defaults.close_requested(&mut host).unwrap());
     let _cleanup = fs::remove_dir_all(&folder);
 }

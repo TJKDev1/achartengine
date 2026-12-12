@@ -56,6 +56,17 @@ pub trait App {
         None
     }
 
+    /// Runs when the user asks to close the window, and returns whether it closes. An app
+    /// saves its work here with `host`. If the save fails, it keeps the window open, so the
+    /// user can see why and try again. The default closes it.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn close_requested(&mut self, _host: &mut Host) -> Result<bool, DesktopError> {
+        Ok(true)
+    }
+
     /// Called when a step fails, with the error [`Host::step`] returned. The default stops the
     /// app with it; an app that shows the failure and carries on returns `Ok`.
     ///
@@ -121,8 +132,15 @@ pub trait MultiWindowApp {
     ) -> Result<Vec<Command>, DesktopError>;
 
     /// The user asked to close the window `window`. It closes once [`windows`](Self::windows)
-    /// no longer lists it.
-    fn close_requested(&mut self, window: WindowKey);
+    /// no longer lists it, which the loop checks right after this returns, and every window
+    /// draws again. The loop and the host end once the list is empty, so an app saves its work
+    /// here with `host` before it drops the last window. If the save fails, it keeps the window
+    /// listed.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn close_requested(&mut self, host: &mut Host, window: WindowKey) -> Result<(), DesktopError>;
 
     /// The window `window` got the keyboard, or lost it.
     fn focused(&mut self, window: WindowKey, focused: bool);
@@ -299,8 +317,11 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         self.app.draw(host, size)
     }
 
-    fn close_requested(&mut self, _: WindowKey) {
-        self.open = false;
+    fn close_requested(&mut self, host: &mut Host, _: WindowKey) -> Result<(), DesktopError> {
+        if self.app.close_requested(host)? {
+            self.open = false;
+        }
+        Ok(())
     }
 
     fn focused(&mut self, _: WindowKey, _: bool) {}
@@ -481,7 +502,11 @@ impl<A: MultiWindowApp> Runner<A> {
             self.input(key, &input)?;
         }
         match *event {
-            WindowEvent::CloseRequested => self.app.close_requested(key),
+            WindowEvent::CloseRequested => {
+                self.app.close_requested(&mut self.host, key)?;
+                // A window the app kept open may show why.
+                self.redraw_all();
+            }
             WindowEvent::Focused(focused) => self.app.focused(key, focused),
             WindowEvent::Resized(size) => {
                 if let Some(shown) = self.shown.get_mut(&key) {
