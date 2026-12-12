@@ -111,6 +111,8 @@ fn a_run_ends_exactly_at_its_end() {
     assert_eq!(slanted.at(slanted.length), (3.7, 9.3), "at its length");
     assert_eq!(slanted.at(slanted.length + 1.0), (3.7, 9.3), "past it");
     assert_eq!(slanted.at(0.0), (0.1, 0.2), "at its start");
+    let three_four = run((1.0, 1.0), (4.0, 5.0));
+    assert_eq!(three_four.at(2.5), (2.5, 3.0), "halfway along a slant");
     let across = run((0.0, 5.0), (10.0, 5.0));
     assert_eq!(across.at(4.0), (4.0, 5.0), "along it");
 }
@@ -171,7 +173,9 @@ fn the_visible_part_is_measured_where_the_run_lands() {
         right: -1.0,
         ..SURFACE
     };
-    let inside = run((10.0, 10.0), (20.0, 10.0));
+    // The run crosses the clip's edges widened by the margin, so only the clip's own edges
+    // keep it out.
+    let inside = run((-5.0, 10.0), (5.0, 10.0));
     assert_eq!(
         visible(&inside, (0.0, 0.0), empty, 2.0),
         None,

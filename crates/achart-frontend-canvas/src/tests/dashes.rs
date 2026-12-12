@@ -388,3 +388,37 @@ fn a_line_with_no_length_draws_no_dashes() {
     expected.extend([BeginPath, StrokePath]);
     assert_eq!(shape_calls(&[line], 1.0), expected);
 }
+
+#[test]
+fn a_clip_limits_dashes_along_both_axes() {
+    // The clip covers x 15 to 45 and y 26 to 66 on the surface. The vertical line enters the
+    // 2 pixel margin at y 24, 204 pixels along and 8 into a repeat, so it starts at 196, -4 in
+    // the clip's pixels, and stops at 68, 48 in them. The horizontal one enters at x 13, 203
+    // along and 7 into a repeat, and stops at 47.
+    let lines = Command::Segments {
+        stroke: dashed(2.0, &[4.0, 3.0]),
+        segments: vec![
+            segment((10.0, -200.0), (10.0, 200.0)),
+            segment((-200.0, 30.0), (200.0, 30.0)),
+        ],
+    };
+    let inside = clip((10.0, 20.0), rect(5.0, 6.0, 30.0, 40.0), vec![lines]);
+    let mut expected = vec![
+        Save,
+        Translate(10.0, 20.0),
+        BeginPath,
+        Call::Rect(5.0, 6.0, 30.0, 40.0),
+        Clip,
+    ];
+    expected.extend(line_style(2.0, &[8.0, 6.0]));
+    expected.extend([
+        BeginPath,
+        MoveTo(10.0, -4.0),
+        LineTo(10.0, 48.0),
+        MoveTo(-4.0, 30.0),
+        LineTo(37.0, 30.0),
+        StrokePath,
+        Restore,
+    ]);
+    assert_eq!(shape_calls(&[inside], 1.0), expected);
+}
