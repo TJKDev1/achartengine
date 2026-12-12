@@ -2,13 +2,15 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, Theme};
-use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
+use achart_draw::{Color, Command, Font, Paint, Point, Rect, Stroke, Weight};
 
-use crate::font::{TEXT_FAMILIES, TEXT_WEIGHT, css_font};
+use crate::dash::{Bounds, Dashes, Run, visible, wrap};
+use crate::font::css_font;
 use crate::grid::Grid;
-use crate::{Canvas2d, Surface};
+use crate::{Canvas2d, LineCap, Surface};
 
 /// Draws commands onto one canvas for one frame.
 pub(crate) struct Painter<'a, C> {
@@ -18,6 +20,9 @@ pub(crate) struct Painter<'a, C> {
     /// Where the canvas's `(0, 0)` lies on the surface, in CSS pixels: the sum of the offsets of
     /// the clips around the current command.
     origin: Origin,
+    /// Where the current command may draw on the surface: the surface, cut down by the clips
+    /// around the command, in CSS pixels.
+    clip: Bounds,
     styles: Styles,
 }
 
@@ -34,17 +39,49 @@ struct Styles {
     fill: Option<Color>,
     stroke: Option<Color>,
     line_width: Option<f64>,
+    line_cap: Option<LineCap>,
+    line_dash: Option<Vec<f64>>,
+    line_dash_offset: Option<f64>,
     font: Option<String>,
 }
 
+/// A stroke's width and dashes once its tokens are resolved.
+struct Line {
+    /// The device pixels the line covers across, from [`Grid::line_pixels`].
+    pixels: f64,
+    /// The width drawn, in CSS pixels.
+    width: f64,
+    /// `None` for a solid line.
+    dashes: Option<Dashes>,
+}
+
+/// Where a dashed path has got to.
+#[derive(Clone, Copy)]
+struct Pen {
+    /// Whether the last subpath ends where the next piece of a polyline starts, so the piece
+    /// carries it on.
+    is_open: bool,
+    /// The dash offset the path is stroked with, in pixels into the pattern: where each of its
+    /// subpaths starts in it.
+    offset: f64,
+}
+
 impl<'a, C: Canvas2d> Painter<'a, C> {
-    /// A painter for a surface with `ratio` device pixels per CSS pixel, which must be above 0.
-    pub(crate) fn new(canvas: &'a mut C, theme: &'a Theme, ratio: f64) -> Self {
+    /// A painter for `surface`, whose ratio must be above 0.
+    pub(crate) fn new(canvas: &'a mut C, theme: &'a Theme, surface: Surface) -> Self {
         Self {
             canvas,
             theme,
-            grid: Grid { ratio },
+            grid: Grid {
+                ratio: surface.ratio,
+            },
             origin: Origin::default(),
+            clip: Bounds {
+                left: 0.0,
+                top: 0.0,
+                right: surface.width,
+                bottom: surface.height,
+            },
             styles: Styles::default(),
         }
     }
@@ -64,14 +101,21 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             Command::FillTriangles { color, triangles } => self.fill_triangles(*color, triangles),
             Command::Segments { stroke, segments } => self.segments(*stroke, segments),
             Command::Polyline { stroke, points } => self.polyline(*stroke, points),
-            // #344 maps the font and the weight to Canvas2D.
             Command::Text {
                 origin,
                 content,
                 size,
                 color,
-                ..
-            } => self.text(*origin, content, self.theme.pixels(*size), *color),
+                font,
+                weight,
+            } => {
+                let font = TextFont {
+                    font: *font,
+                    weight: *weight,
+                    size: self.theme.pixels(*size),
+                };
+                self.text(*origin, content, font, *color);
+            }
             Command::Clip {
                 offset,
                 rect,
@@ -111,13 +155,20 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         self.canvas
             .rect(across.start, down.start, across.length, down.length);
         self.canvas.clip();
-        let outer = (self.origin, self.styles.clone());
+        let clip = Bounds {
+            left: origin.x + across.start,
+            top: origin.y + down.start,
+            right: origin.x + across.start + across.length,
+            bottom: origin.y + down.start + down.length,
+        };
+        let outer = (self.origin, self.clip, self.styles.clone());
         self.origin = origin;
+        self.clip = self.clip.intersect(clip);
         for command in commands {
             self.command(command);
         }
         self.canvas.restore();
-        (self.origin, self.styles) = outer;
+        (self.origin, self.clip, self.styles) = outer;
     }
 
     /// Fills `rects` as one path, each with its edges on device pixels. A rectangle with no width
@@ -161,8 +212,11 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
     }
 
     /// Strokes `segments` as one path. A segment with an end that isn't finite is left out.
+    ///
+    /// Each segment is its own subpath, so a dash pattern starts again at each, with the offset
+    /// at 0.
     fn segments(&mut self, stroke: Stroke, segments: &[[Point; 2]]) {
-        let Some(pixels) = self.line_style(stroke) else {
+        let Some(line) = self.line_style(stroke) else {
             return;
         };
         self.canvas.begin_path();
@@ -170,57 +224,165 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             if !is_finite(from) || !is_finite(to) {
                 continue;
             }
-            let (x, y) = self.snap_point(from, [Some(to), None], pixels);
-            self.canvas.move_to(x, y);
-            let (x, y) = self.snap_point(to, [Some(from), None], pixels);
-            self.canvas.line_to(x, y);
+            let start = self.snap_point(from, [Some(to), None], line.pixels);
+            let end = self.snap_point(to, [Some(from), None], line.pixels);
+            if line.dashes.is_some() {
+                let pen = Pen {
+                    is_open: false,
+                    offset: 0.0,
+                };
+                if let Some(run) = Run::new(start, end) {
+                    self.dashed_piece(&run, 0.0, pen, &line);
+                }
+                continue;
+            }
+            self.canvas.move_to(start.0, start.1);
+            self.canvas.line_to(end.0, end.1);
         }
-        self.canvas.stroke();
+        self.stroke_path(&line);
     }
 
     /// Strokes the line through `points` as one path. A point that isn't finite breaks the line,
     /// and the next one starts it again, as the wgpu frontend leaves out the two pieces that
     /// touch such a point.
+    ///
+    /// A dash pattern runs on through the corners, and on across a break, as in the wgpu
+    /// frontend.
     fn polyline(&mut self, stroke: Stroke, points: &[Point]) {
-        let Some(pixels) = self.line_style(stroke) else {
+        let Some(line) = self.line_style(stroke) else {
             return;
         };
         self.canvas.begin_path();
-        let mut is_drawing = false;
+        let snapped = self.snapped_points(points, line.pixels);
+        if line.dashes.is_some() {
+            self.dashed_polyline(&snapped, &line);
+        } else {
+            let mut is_drawing = false;
+            for point in snapped {
+                match point {
+                    Some((x, y)) if is_drawing => self.canvas.line_to(x, y),
+                    Some((x, y)) => self.canvas.move_to(x, y),
+                    None => {}
+                }
+                is_drawing = point.is_some();
+            }
+        }
+        self.stroke_path(&line);
+    }
+
+    /// Each of `points` where it goes on a line `pixels` device pixels wide, or `None` for one
+    /// that isn't finite.
+    fn snapped_points(&self, points: &[Point], pixels: f64) -> Vec<Option<(f64, f64)>> {
+        let mut snapped = Vec::with_capacity(points.len());
         for (i, &point) in points.iter().enumerate() {
             if !is_finite(point) {
-                is_drawing = false;
+                snapped.push(None);
                 continue;
             }
             let previous = i.checked_sub(1).and_then(|previous| points.get(previous));
             let next = points.get(i + 1);
-            let (x, y) = self.snap_point(point, [previous.copied(), next.copied()], pixels);
-            if is_drawing {
-                self.canvas.line_to(x, y);
-            } else {
-                self.canvas.move_to(x, y);
-            }
-            is_drawing = true;
+            snapped.push(Some(self.snap_point(
+                point,
+                [previous.copied(), next.copied()],
+                pixels,
+            )));
         }
+        snapped
+    }
+
+    /// Adds the dashed line through `points` to the path, keeping how far into the pattern each
+    /// piece starts: the length of the pieces before it, leaving out those that touch a point
+    /// that isn't finite.
+    fn dashed_polyline(&mut self, points: &[Option<(f64, f64)>], line: &Line) {
+        let mut phase = 0.0;
+        let mut pen = Pen {
+            is_open: false,
+            offset: 0.0,
+        };
+        for pair in points.windows(2) {
+            let Some(&[Some(from), Some(to)]) = pair.get(..2) else {
+                pen.is_open = false;
+                continue;
+            };
+            // A piece with no length has no direction to lay dashes along; the line carries on
+            // from the same point.
+            if let Some(run) = Run::new(from, to) {
+                pen = self.dashed_piece(&run, phase, pen, line);
+                phase += run.length;
+            }
+        }
+    }
+
+    /// Adds the part of `run` near the clip to the path, `phase` pixels into the dash pattern,
+    /// and returns where the path has got to.
+    ///
+    /// The part starts at a whole repeat of the pattern measured from where the path's
+    /// subpaths start, so its dashes lie where they would on the whole run. When the run's start
+    /// is in view and doesn't carry on the subpath before it, it can't start earlier, so the
+    /// path so far is stroked and a new one starts with the dash offset at `phase`.
+    fn dashed_piece(&mut self, run: &Run, phase: f64, mut pen: Pen, line: &Line) -> Pen {
+        let origin = (self.origin.x, self.origin.y);
+        let near = visible(run, origin, self.clip, line.width);
+        let (Some(dashes), Some(near)) = (&line.dashes, near) else {
+            pen.is_open = false;
+            return pen;
+        };
+        let carries_on = near.0 == 0.0 && pen.is_open;
+        if near.0 == 0.0 && !carries_on && wrap(phase - pen.offset, dashes.period) != 0.0 {
+            self.stroke_path(line);
+            self.canvas.begin_path();
+            pen.offset = wrap(phase, dashes.period);
+            self.dash_style(dashes, pen.offset);
+        }
+        let (start, end) = dashes.cut(phase - pen.offset, near);
+        if !carries_on {
+            let (x, y) = run.at(start);
+            self.canvas.move_to(x, y);
+        }
+        let (x, y) = run.at(end);
+        self.canvas.line_to(x, y);
+        pen.is_open = end >= run.length;
+        pen
+    }
+
+    /// Strokes the path. A dash pattern with dots strokes it again with a pattern of only the
+    /// dots and round caps, since one stroke can't have round dots and square-cut dashes. The
+    /// next line sets its own cap and pattern again.
+    fn stroke_path(&mut self, line: &Line) {
+        self.canvas.stroke();
+        let Some(dashes) = &line.dashes else {
+            return;
+        };
+        let Some(dots) = &dashes.dots else {
+            return;
+        };
+        let offset = self.styles.line_dash_offset.unwrap_or(0.0);
+        self.line_cap(LineCap::Round);
+        self.line_dash(&dots.lengths);
+        self.line_dash_offset(wrap(offset - dots.start, dashes.period));
         self.canvas.stroke();
     }
 
-    /// Draws `content` at `origin` in the text font of `size` pixels. A size that isn't a finite
-    /// number above 0, or an origin that isn't finite, draws nothing.
-    fn text(&mut self, origin: Point, content: &str, size: f32, color: Paint) {
+    /// Draws `content` at `origin` in `font`. A size that isn't a finite number above 0, or an
+    /// origin that isn't finite, draws nothing.
+    fn text(&mut self, origin: Point, content: &str, font: TextFont, color: Paint) {
+        let size = font.size;
         if !(size > 0.0 && size.is_finite() && is_finite(origin)) {
             return;
         }
         self.fill_style(color);
-        self.font(css_font(TEXT_WEIGHT, size, TEXT_FAMILIES));
+        let weight = self.theme.weight(font.weight);
+        self.font(css_font(weight, size, self.theme.families(font.font)));
         self.canvas
             .fill_text(content, f64::from(origin.x), f64::from(origin.y));
     }
 
-    /// Sets the stroke colour and line width of `stroke`, and returns the device pixels the line
-    /// covers across. A width that isn't a finite number above 0 draws nothing, and returns
-    /// `None`.
-    fn line_style(&mut self, stroke: Stroke) -> Option<f64> {
+    /// Sets the stroke colour, line width and dashes of `stroke`, and returns them. A width that
+    /// isn't a finite number above 0 draws nothing, and returns `None`.
+    ///
+    /// The dash pattern is in multiples of the width drawn, which is the theme's width rounded
+    /// to device pixels, so the dashes keep their shape against the line on the screen.
+    fn line_style(&mut self, stroke: Stroke) -> Option<Line> {
         let width = f64::from(self.theme.pixels(stroke.width));
         if !(width > 0.0 && width.is_finite()) {
             return None;
@@ -236,7 +398,46 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             self.canvas.set_line_width(width);
             self.styles.line_width = Some(width);
         }
-        Some(pixels)
+        let dashes = Dashes::new(self.theme.dash(stroke.dash), width);
+        if let Some(dashes) = &dashes {
+            self.dash_style(dashes, 0.0);
+        } else {
+            self.line_cap(LineCap::Butt);
+            self.line_dash(&[]);
+        }
+        Some(Line {
+            pixels,
+            width,
+            dashes,
+        })
+    }
+
+    /// Sets the square-cut dashes of `dashes`, starting `offset` pixels into the pattern.
+    fn dash_style(&mut self, dashes: &Dashes, offset: f64) {
+        self.line_cap(LineCap::Butt);
+        self.line_dash(&dashes.lengths);
+        self.line_dash_offset(offset);
+    }
+
+    fn line_cap(&mut self, cap: LineCap) {
+        if self.styles.line_cap != Some(cap) {
+            self.canvas.set_line_cap(cap);
+            self.styles.line_cap = Some(cap);
+        }
+    }
+
+    fn line_dash(&mut self, pattern: &[f64]) {
+        if self.styles.line_dash.as_deref() != Some(pattern) {
+            self.canvas.set_line_dash(pattern);
+            self.styles.line_dash = Some(pattern.to_vec());
+        }
+    }
+
+    fn line_dash_offset(&mut self, offset: f64) {
+        if self.styles.line_dash_offset != Some(offset) {
+            self.canvas.set_line_dash_offset(offset);
+            self.styles.line_dash_offset = Some(offset);
+        }
     }
 
     /// Sets the text font.
@@ -275,6 +476,14 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         }
         (x, y)
     }
+}
+
+/// The font, weight and size, in pixels, of a text.
+#[derive(Clone, Copy)]
+struct TextFont {
+    font: Font,
+    weight: Weight,
+    size: f32,
 }
 
 /// `color` as CSS, `#rrggbbaa`.

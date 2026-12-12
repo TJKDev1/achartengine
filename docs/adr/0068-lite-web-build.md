@@ -159,6 +159,7 @@ pub trait Canvas2d {
     fn set_line_width(&mut self, width: f64);
     fn set_line_cap(&mut self, cap: LineCap);
     fn set_line_dash(&mut self, pattern: &[f64]);
+    fn set_line_dash_offset(&mut self, offset: f64);
     fn set_font(&mut self, font: &str);
     fn begin_path(&mut self);
     fn move_to(&mut self, x: f64, y: f64);
@@ -204,12 +205,17 @@ mapping for each command:
 - **Clip** (#290): `save`, `translate` by the offset, a `rect` path, `clip`, the commands inside,
   `restore`. The mapping keeps the sum of the translations, so snapping still lands on device
   pixels inside a translated clip.
-- **Dashes** (#266): `set_line_dash` with the pattern times the line width, and
+- **Dashes** (#266): `set_line_dash` with the pattern times the line width drawn, and
   `set_line_cap(LineCap::Butt)` for ADR 0061's square-cut ends. A pattern with a drawn length of 0
   needs round dots, which one stroke can't mix with square ends, so it strokes twice: the pattern
   with butt caps, which skips the zero lengths, then a pattern that draws only the dots with round
-  caps. Canvas starts the pattern again at each subpath, which is where ADR 0061 restarts it for
-  `Segments`.
+  caps, its dash offset putting the first dot where it lies in the pattern. Canvas starts the
+  pattern again at each subpath, at the dash offset, which is where ADR 0061 restarts it for
+  `Segments`. Around that the mapping does what the wgpu frontend does: a pattern whose repeat is
+  under 2 pixels draws solid, and only the part of a line within its width of the clip is drawn,
+  in `f64`, starting at a whole repeat of the pattern so its dashes lie where they would on the
+  whole line. A polyline whose pattern has to start again partway in, after a point that isn't
+  finite, strokes the path so far and starts a new one with the dash offset at that point.
 
 Colours go to the canvas as `#rrggbbaa`. The mapping remembers the fill, stroke, width, dash and
 font it last set and skips a call that sets the same value, since a list draws many commands in

@@ -3,13 +3,16 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::Canvas2d;
+use crate::{Canvas2d, LineCap, TextSize};
 
 /// A [`Canvas2d`] that draws nothing and keeps each call, in order, in `calls`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recorder {
     /// The calls made so far, oldest first.
     pub calls: Vec<Call>,
+    /// What [`Canvas2d::measure_text`] gives each `char` of a text: their widths add up, and
+    /// every text has this ascent and descent.
+    pub char_size: TextSize,
 }
 
 /// One call on a [`Canvas2d`], with its arguments.
@@ -36,6 +39,12 @@ pub enum Call {
     SetStrokeStyle(String),
     /// [`Canvas2d::set_line_width`] with this width.
     SetLineWidth(f64),
+    /// [`Canvas2d::set_line_cap`] with this cap.
+    SetLineCap(LineCap),
+    /// [`Canvas2d::set_line_dash`] with this pattern.
+    SetLineDash(Vec<f64>),
+    /// [`Canvas2d::set_line_dash_offset`] with this offset.
+    SetLineDashOffset(f64),
     /// [`Canvas2d::set_font`] with this font.
     SetFont(String),
     /// [`Canvas2d::begin_path`].
@@ -58,6 +67,8 @@ pub enum Call {
     FillRect(f64, f64, f64, f64),
     /// [`Canvas2d::fill_text`] with this text at this point.
     FillText(String, f64, f64),
+    /// [`Canvas2d::measure_text`] with this text.
+    MeasureText(String),
 }
 
 impl Canvas2d for Recorder {
@@ -87,6 +98,18 @@ impl Canvas2d for Recorder {
 
     fn set_line_width(&mut self, width: f64) {
         self.calls.push(Call::SetLineWidth(width));
+    }
+
+    fn set_line_cap(&mut self, cap: LineCap) {
+        self.calls.push(Call::SetLineCap(cap));
+    }
+
+    fn set_line_dash(&mut self, pattern: &[f64]) {
+        self.calls.push(Call::SetLineDash(pattern.to_vec()));
+    }
+
+    fn set_line_dash_offset(&mut self, offset: f64) {
+        self.calls.push(Call::SetLineDashOffset(offset));
     }
 
     fn set_font(&mut self, font: &str) {
@@ -131,5 +154,13 @@ impl Canvas2d for Recorder {
 
     fn fill_text(&mut self, text: &str, x: f64, y: f64) {
         self.calls.push(Call::FillText(String::from(text), x, y));
+    }
+
+    fn measure_text(&mut self, text: &str) -> TextSize {
+        self.calls.push(Call::MeasureText(String::from(text)));
+        TextSize {
+            width: text.chars().map(|_| self.char_size.width).sum(),
+            ..self.char_size
+        }
     }
 }

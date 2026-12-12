@@ -11,6 +11,9 @@
 //! by its offset, and snapping adds up the offsets of the clips around a command, so its edges
 //! still land on device pixels.
 //!
+//! [`CanvasMeasure`] measures text with the same canvas calls, for layout to know how wide a
+//! label is before it is drawn.
+//!
 //! Where a command holds something the wgpu frontend can't draw, such as a point that isn't
 //! finite, both frontends leave it out, so a draw list looks the same in each.
 
@@ -18,11 +21,14 @@
 
 extern crate alloc;
 
+mod dash;
 mod font;
 mod grid;
+mod measure;
 mod painter;
 mod recorder;
 
+pub use measure::CanvasMeasure;
 pub use recorder::{Call, Recorder};
 
 use achart_draw::Command;
@@ -48,6 +54,12 @@ pub trait Canvas2d {
     fn set_stroke_style(&mut self, color: &str);
     /// Sets the width of strokes.
     fn set_line_width(&mut self, width: f64);
+    /// Sets how the ends of strokes and of their dashes are drawn.
+    fn set_line_cap(&mut self, cap: LineCap);
+    /// Sets the lengths strokes alternately draw and skip, empty for solid strokes.
+    fn set_line_dash(&mut self, pattern: &[f64]);
+    /// Sets how far into the dash pattern each subpath of a stroke starts, `lineDashOffset`.
+    fn set_line_dash_offset(&mut self, offset: f64);
     /// Sets the font of text.
     fn set_font(&mut self, font: &str);
     /// Starts a new, empty path.
@@ -70,6 +82,29 @@ pub trait Canvas2d {
     fn fill_rect(&mut self, x: f64, y: f64, width: f64, height: f64);
     /// Draws `text` with the font and fill style, `(x, y)` being the left end of its baseline.
     fn fill_text(&mut self, text: &str, x: f64, y: f64);
+    /// Measures `text` in the font, as `measureText` does.
+    fn measure_text(&mut self, text: &str) -> TextSize;
+}
+
+/// How the ends of a stroke, and of each of its dashes, are drawn: `lineCap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCap {
+    /// Cut square at the end, `"butt"`.
+    Butt,
+    /// Rounded with a half circle as wide as the line, `"round"`. A dash of length 0 becomes a
+    /// dot.
+    Round,
+}
+
+/// The size of a text as `measureText` gives it, in the units of the current transform.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextSize {
+    /// How far the pen moves across the text, `width`.
+    pub width: f64,
+    /// How far the font's line reaches above the baseline, `fontBoundingBoxAscent`.
+    pub ascent: f64,
+    /// How far the font's line reaches below the baseline, `fontBoundingBoxDescent`.
+    pub descent: f64,
 }
 
 /// The canvas a frame draws on.
@@ -97,7 +132,7 @@ pub fn draw(commands: &[Command], theme: &Theme, surface: Surface, canvas: &mut 
     if !is_drawable {
         return;
     }
-    let mut painter = painter::Painter::new(canvas, theme, surface.ratio);
+    let mut painter = painter::Painter::new(canvas, theme, surface);
     painter.clear(surface);
     for command in commands {
         painter.command(command);

@@ -8,12 +8,12 @@ use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 
 use crate::Call::{
     BeginPath, Clip, ClosePath, Fill, FillRect, FillText, LineTo, MoveTo, Restore, Save,
-    SetFillStyle, SetFont, SetLineWidth, SetStrokeStyle, SetTransform, Stroke as StrokePath,
-    Translate,
+    SetFillStyle, SetFont, SetLineCap, SetLineDash, SetLineWidth, SetStrokeStyle, SetTransform,
+    Stroke as StrokePath, Translate,
 };
-use crate::{Call, Recorder, Surface, draw};
+use crate::{Call, LineCap, Recorder, Surface, draw};
 
-const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
+pub(crate) const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
 const BLUE: Paint = Paint::Color(Color::rgb(0, 0, 255));
 const FONT: &str = "400 12px \"Inter\", system-ui, sans-serif";
 
@@ -224,6 +224,8 @@ fn horizontal_and_vertical_segments_cover_whole_device_pixels() {
             [
                 SetStrokeStyle(String::from("#ff0000ff")),
                 SetLineWidth(width),
+                SetLineCap(LineCap::Butt),
+                SetLineDash(Vec::new()),
                 BeginPath,
                 MoveTo(0.25, y),
                 LineTo(50.0, y),
@@ -261,6 +263,8 @@ fn line_widths_round_to_whole_device_pixels() {
             [
                 SetStrokeStyle(String::from("#ff0000ff")),
                 SetLineWidth(drawn),
+                SetLineCap(LineCap::Butt),
+                SetLineDash(Vec::new()),
                 BeginPath,
                 MoveTo(0.0, y),
                 LineTo(5.0, y),
@@ -318,6 +322,8 @@ fn polylines_snap_their_axis_aligned_pieces() {
             [
                 SetStrokeStyle(String::from("#ff0000ff")),
                 SetLineWidth(width),
+                SetLineCap(LineCap::Butt),
+                SetLineDash(Vec::new()),
                 BeginPath,
                 MoveTo(0.25, y),
                 LineTo(x, y),
@@ -406,6 +412,8 @@ fn tokens_resolve_against_the_theme() {
         [
             SetStrokeStyle(String::from("#123456ff")),
             SetLineWidth(2.0),
+            SetLineCap(LineCap::Butt),
+            SetLineDash(Vec::new()),
             BeginPath,
             MoveTo(1.25, 2.5),
             LineTo(3.0, 4.0),
@@ -449,7 +457,12 @@ fn a_style_already_set_is_not_set_again() {
         .filter(|call| {
             matches!(
                 call,
-                SetFillStyle(_) | SetStrokeStyle(_) | SetLineWidth(_) | SetFont(_)
+                SetFillStyle(_)
+                    | SetStrokeStyle(_)
+                    | SetLineWidth(_)
+                    | SetLineCap(_)
+                    | SetLineDash(_)
+                    | SetFont(_)
             )
         })
         .collect();
@@ -463,6 +476,8 @@ fn a_style_already_set_is_not_set_again() {
             SetFont(String::from(font_14)),
             SetStrokeStyle(String::from("#ff0000ff")),
             SetLineWidth(1.0),
+            SetLineCap(LineCap::Butt),
+            SetLineDash(Vec::new()),
             SetLineWidth(2.0),
         ],
         "the background fill carries over from the frame's clear, and each repeat is skipped"
@@ -554,6 +569,8 @@ fn clips_nest_and_snap_to_the_device_pixels_they_land_on() {
             Clip,
             SetStrokeStyle(String::from("#ff0000ff")),
             SetLineWidth(1.0),
+            SetLineCap(LineCap::Butt),
+            SetLineDash(Vec::new()),
             BeginPath,
             MoveTo(0.0, 1.25),
             LineTo(4.0, 1.25),
@@ -619,3 +636,6 @@ fn a_clip_with_no_area_or_no_place_draws_nothing() {
         "a clip reaching left and up from its corner"
     );
 }
+
+mod dashes;
+mod fonts;
