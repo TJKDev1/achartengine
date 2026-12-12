@@ -115,6 +115,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   variants for fonts, weights and dashes, and `Resolved` is no longer `Copy`. A tool plugin's
   text and strokes carry them. The host still reads text and strokes from ABI version 10
   plugins, and draws them in `font.ui` at `weight.text`, with solid lines (#266, ADR 0061).
+- **core, workspace, desktop:** `Graph::undo` and `redo`, and `Host::undo` and `redo`, return
+  `Result<Walked, UndoError>`. `Walked::Nothing` means there was nothing to walk, and
+  `Walked::Step` holds the step's app edits for the app to apply: each one's `take_back` for an
+  undo, latest first, and each one's `apply` for a redo, in the order they were made.
+  `UndoError::Diverged` has the app edits walked before the edit that failed. `HostEdit` and
+  `SavedEdit` have an `App` variant, and `Host::save_workspace` returns `NeedsVersion6` for a
+  history with app edits (#317, ADR 0065).
 
 ### Added
 
@@ -145,6 +152,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Graph::set_layer`, `remove_layer`, `layer`, `layers` and `layers_scoped`. Removing a chart,
   a window or a node takes the layers scoped to it in the same group, and a load refuses a
   layer whose scope wasn't saved (#296, ADR 0062).
+- **core:** app edits in the undo history (`Graph::app_edit`): an `AppEdit` holds bytes the
+  graph doesn't read, where `apply` makes the edit and `take_back` takes it back, such as a
+  pane split. The graph records it in the open group and hands the bytes back in a `Walked`.
+  The journal records app edits as marks only, and a replay applies none (#317, ADR 0065).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

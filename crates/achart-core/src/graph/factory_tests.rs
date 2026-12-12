@@ -51,7 +51,10 @@ fn edited(factory: &mut Recording) -> Graph {
     graph.restart(walk, factory).unwrap();
     graph.step(Timestamp(3)).unwrap();
     assert!(graph.remove(jitter), "the jitter is removed");
-    assert!(graph.undo(factory).unwrap(), "the removal is undone");
+    assert!(
+        graph.undo(factory).unwrap().is_step(),
+        "the removal is undone"
+    );
     graph.step(Timestamp(4)).unwrap();
     graph
 }
@@ -81,11 +84,14 @@ fn a_load_and_the_undos_after_it_tell_the_factory_each_nodes_id() {
     let mut loaded = Graph::load(&saved, &mut factory).unwrap().graph;
     assert_eq!(factory.ids, ids(&[1, 2]), "the load skips the empty id 0");
     assert!(
-        loaded.redo(&mut factory).unwrap(),
+        loaded.redo(&mut factory).unwrap().is_step(),
         "the jitter is removed again"
     );
-    assert!(loaded.undo(&mut factory).unwrap(), "and put back");
-    assert!(loaded.undo(&mut factory).unwrap(), "the restart is undone");
+    assert!(loaded.undo(&mut factory).unwrap().is_step(), "and put back");
+    assert!(
+        loaded.undo(&mut factory).unwrap().is_step(),
+        "the restart is undone"
+    );
     assert_eq!(
         factory.ids,
         ids(&[1, 2, 2, 1, 2]),

@@ -110,11 +110,17 @@ fn every_edit_undoes_and_redoes() {
         edit(&mut graph, nodes);
         let after = shape(&graph);
         assert_ne!(before, after, "{case}: the edit changes the graph");
-        assert_eq!(graph.undo(&mut built), Ok(true), "{case}: undo");
+        let walked = graph.undo(&mut built);
+        assert!(walked.is_ok_and(|walked| walked.is_step()), "{case}: undo");
         assert_eq!(shape(&graph), before, "{case}: undone");
-        assert_eq!(graph.redo(&mut built), Ok(true), "{case}: redo");
+        let walked = graph.redo(&mut built);
+        assert!(walked.is_ok_and(|walked| walked.is_step()), "{case}: redo");
         assert_eq!(shape(&graph), after, "{case}: redone");
-        assert_eq!(graph.undo(&mut built), Ok(true), "{case}: undo again");
+        let walked = graph.undo(&mut built);
+        assert!(
+            walked.is_ok_and(|walked| walked.is_step()),
+            "{case}: undo again"
+        );
         assert_eq!(shape(&graph), before, "{case}: undone again");
     }
 }
@@ -126,14 +132,30 @@ fn undoing_everything_empties_the_graph() {
     let built_up = shape(&graph);
     // Four adds and two connects.
     for step in 0..6 {
-        assert_eq!(graph.undo(&mut built), Ok(true), "undo {step}");
+        assert_eq!(
+            graph.undo(&mut built).map(|walked| walked.is_step()),
+            Ok(true),
+            "undo {step}"
+        );
     }
-    assert_eq!(graph.undo(&mut built), Ok(false), "nothing left to undo");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "nothing left to undo"
+    );
     assert_eq!(shape(&graph), [], "no nodes");
     for step in 0..6 {
-        assert_eq!(graph.redo(&mut built), Ok(true), "redo {step}");
+        assert_eq!(
+            graph.redo(&mut built).map(|walked| walked.is_step()),
+            Ok(true),
+            "redo {step}"
+        );
     }
-    assert_eq!(graph.redo(&mut built), Ok(false), "nothing left to redo");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "nothing left to redo"
+    );
     assert_eq!(shape(&graph), built_up, "all back");
 }
 
@@ -144,7 +166,7 @@ fn undos_are_journaled_and_replay() {
     run(&mut graph, walk, 2);
     graph.remove(jitter);
     graph.step(Timestamp(30)).unwrap();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph.wake(walk);
     graph.step(Timestamp(40)).unwrap();
     assert_eq!(
@@ -170,9 +192,9 @@ fn undos_are_journaled_and_replay() {
         ],
         "the undo is recorded as the edits it made, marked as an undo"
     );
-    graph.undo(&mut built).unwrap();
-    graph.redo(&mut built).unwrap();
-    graph.redo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
+    assert!(graph.redo(&mut built).unwrap().is_step());
+    assert!(graph.redo(&mut built).unwrap().is_step());
     graph.wake(walk);
     graph.step(Timestamp(50)).unwrap();
 
@@ -198,7 +220,7 @@ fn a_node_put_back_starts_over_from_its_seed() {
     run(&mut graph, walk, 3);
     let first_close = closes(graph.output(walk.output(0)))[0];
     graph.remove(walk);
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     assert!(
         graph.output(walk.output(0)).is_none(),
         "no dataset until it runs"
@@ -231,11 +253,23 @@ fn a_group_is_one_step() {
     // The group is closed, so this is a step of its own.
     graph.connect(walk.output(0), spare.input(0)).unwrap();
 
-    assert_eq!(graph.undo(&mut built), Ok(true), "undo the connect");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "undo the connect"
+    );
     assert_eq!(shape(&graph), after, "only the connect is undone");
-    assert_eq!(graph.undo(&mut built), Ok(true), "undo the group");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "undo the group"
+    );
     assert_eq!(shape(&graph), before, "all of it is undone");
-    assert_eq!(graph.redo(&mut built), Ok(true), "redo the group");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "redo the group"
+    );
     assert_eq!(shape(&graph), after, "all of it is redone");
 }
 
@@ -247,15 +281,27 @@ fn an_undo_keeps_the_group_open() {
     graph.begin_group();
     graph.replace(jitter, describe("walk"), &mut built).unwrap();
     assert!(graph.can_undo(), "the open group can be undone");
-    assert_eq!(graph.undo(&mut built), Ok(true), "undo the replace");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "undo the replace"
+    );
     assert_eq!(shape(&graph), before, "the jitter is back");
     // The group is still open, so these are one step.
     graph.replace(last, describe("walk"), &mut built).unwrap();
     graph.replace(spare, describe("walk"), &mut built).unwrap();
     graph.end_group();
-    assert_eq!(graph.undo(&mut built), Ok(true), "undo both replaces");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "undo both replaces"
+    );
     assert_eq!(shape(&graph), before, "both are undone");
-    assert_eq!(graph.undo(&mut built), Ok(true), "the chain's last connect");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the chain's last connect"
+    );
     assert_eq!(shape(&graph)[2].2, [None], "the last jitter isn't fed");
 
     // Nested groups stay open too, and end with the outermost.
@@ -264,12 +310,12 @@ fn an_undo_keeps_the_group_open() {
     graph.begin_group();
     graph.begin_group();
     graph.disconnect(last.input(0)).unwrap();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph.connect(walk.output(0), spare.input(0)).unwrap();
     graph.end_group();
     graph.disconnect(jitter.input(0)).unwrap();
     graph.end_group();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     assert_eq!(
         shape(&graph),
         before,
@@ -284,10 +330,14 @@ fn empty_groups_leave_no_step() {
     graph.begin_group();
     assert!(!graph.can_undo(), "an empty group has nothing to undo");
     graph.end_group();
-    assert_eq!(graph.undo(&mut built), Ok(false), "no step");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "no step"
+    );
 
     graph.add_described(describe("walk"), &mut built).unwrap();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph.begin_group();
     graph.end_group();
     assert!(graph.can_redo(), "and leave the redo alone");
@@ -307,22 +357,25 @@ fn a_new_edit_clears_the_redo() {
     let (mut graph, [walk, _, _, spare]) = chain();
     let mut built = factory(RandomWalk::new(100.0));
     assert!(!graph.can_redo(), "nothing undone yet");
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     assert!(graph.can_redo(), "one undone step");
     graph.connect(walk.output(0), spare.input(0)).unwrap();
     assert!(!graph.can_redo(), "gone after an edit");
-    assert_eq!(graph.redo(&mut built), Ok(false));
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(false)
+    );
 }
 
 #[test]
 fn wakes_are_not_undone() {
     let (mut graph, [walk, jitter, last, _]) = chain();
     let mut built = factory(RandomWalk::new(100.0));
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph.wake(walk);
     assert!(graph.can_redo(), "a wake keeps the redo");
     // The undo after the wake takes back the edit before the first undo.
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     let nodes = shape(&graph);
     assert_eq!(
         nodes[1],
@@ -365,7 +418,11 @@ fn a_failed_undo_changes_nothing() {
     assert_eq!(state(&graph), removed, "nothing changed");
 
     let mut built = factory(RandomWalk::new(100.0));
-    assert_eq!(graph.undo(&mut built), Ok(true), "a factory that works");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "a factory that works"
+    );
     assert_eq!(shape(&graph), before, "the jitter and its wires are back");
     assert_eq!(
         graph.edits[removed.1.len()..],
@@ -436,7 +493,7 @@ fn an_undo_that_doesnt_fit_changes_nothing() {
     let mut built = factory(RandomWalk::new(100.0));
     // Bounded, so a history that never empties fails instead of hanging.
     let undone = (0..10)
-        .take_while(|_| graph.undo(&mut built).unwrap())
+        .take_while(|_| graph.undo(&mut built).unwrap().is_step())
         .count();
     assert_eq!(undone, 7, "the remove and the chain's six steps undo");
 
@@ -475,6 +532,7 @@ fn an_undo_that_diverges_clears_the_history() {
                 from: jitter.output(0),
                 to: last.input(0),
             },
+            app_edits: Vec::new(),
         })
     );
     assert_eq!(shape(&graph).len(), 4, "the edits before it stay made");
@@ -490,11 +548,15 @@ fn a_failed_redo_changes_nothing() {
     let mut built = factory(RandomWalk::new(100.0));
     graph.replace(jitter, describe("walk"), &mut built).unwrap();
     let replaced = shape(&graph);
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     let undone = state(&graph);
     assert!(graph.redo(&mut broken).is_err(), "the walk can't be built");
     assert_eq!(state(&graph), undone, "nothing changed");
-    assert_eq!(graph.redo(&mut built), Ok(true), "a factory that works");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "a factory that works"
+    );
     assert_eq!(shape(&graph), replaced, "redone");
 }
 
@@ -510,7 +572,7 @@ fn the_history_keeps_the_latest_steps() {
     }
     // Bounded, so a history that never empties fails instead of hanging.
     let undone = (0..2000)
-        .take_while(|_| graph.undo(&mut built).unwrap())
+        .take_while(|_| graph.undo(&mut built).unwrap().is_step())
         .count();
     assert_eq!(undone, 1000, "the default limit");
     assert_eq!(shape(&graph), chained, "the chain's steps were dropped");
@@ -518,17 +580,28 @@ fn the_history_keeps_the_latest_steps() {
     let (mut graph, [walk, _, _, spare]) = chain();
     graph.set_undo_limit(2);
     graph.connect(walk.output(0), spare.input(0)).unwrap();
-    assert!(graph.undo(&mut built).unwrap(), "the connect");
-    assert!(graph.undo(&mut built).unwrap(), "the chain's last connect");
-    assert_eq!(graph.undo(&mut built), Ok(false), "only two steps kept");
+    assert!(graph.undo(&mut built).unwrap().is_step(), "the connect");
+    assert!(
+        graph.undo(&mut built).unwrap().is_step(),
+        "the chain's last connect"
+    );
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "only two steps kept"
+    );
 
     let (mut graph, _) = chain();
     graph.set_undo_limit(1);
     assert!(
-        graph.undo(&mut built).unwrap(),
+        graph.undo(&mut built).unwrap().is_step(),
         "lowering the limit keeps the latest"
     );
-    assert_eq!(graph.undo(&mut built), Ok(false), "and drops the others");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "and drops the others"
+    );
 
     // A replay keeps the limit.
     let mut graph = Graph::new();
@@ -541,8 +614,12 @@ fn the_history_keeps_the_latest_steps() {
     graph.replay(&empty, &mut built).unwrap();
     graph.add_described(describe("walk"), &mut built).unwrap();
     graph.add_described(describe("walk"), &mut built).unwrap();
-    assert!(graph.undo(&mut built).unwrap(), "the second add");
-    assert_eq!(graph.undo(&mut built), Ok(false), "the limit is still 1");
+    assert!(graph.undo(&mut built).unwrap().is_step(), "the second add");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "the limit is still 1"
+    );
 }
 
 #[test]
@@ -550,28 +627,48 @@ fn lowering_the_limit_drops_the_furthest_redo_steps() {
     let mut built = factory(RandomWalk::new(100.0));
     let (mut graph, _) = chain();
     for _ in 0..3 {
-        graph.undo(&mut built).unwrap();
+        assert!(graph.undo(&mut built).unwrap().is_step());
     }
     graph.set_undo_limit(1);
-    assert_eq!(graph.redo(&mut built), Ok(true), "the latest undone");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the latest undone"
+    );
     let nodes = shape(&graph);
     assert_eq!(nodes.len(), 4, "the spare is back");
     assert_eq!(nodes[1].2, [None], "the jitter isn't fed");
-    assert_eq!(graph.redo(&mut built), Ok(false), "the others were dropped");
-    assert_eq!(graph.undo(&mut built), Ok(true), "the spare's add");
-    assert_eq!(graph.undo(&mut built), Ok(false), "only one step kept");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "the others were dropped"
+    );
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the spare's add"
+    );
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "only one step kept"
+    );
 
     // An undo after lowering the limit keeps the redo steps within it too.
     let (mut graph, [walk, _, _, spare]) = chain();
     graph.connect(walk.output(0), spare.input(0)).unwrap();
     for _ in 0..6 {
-        graph.undo(&mut built).unwrap();
+        assert!(graph.undo(&mut built).unwrap().is_step());
     }
     graph.set_undo_limit(3);
-    assert_eq!(graph.undo(&mut built), Ok(true), "the walk's add");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the walk's add"
+    );
     // Bounded, so a redo stack that never empties fails instead of hanging.
     let redone = (0..10)
-        .take_while(|_| graph.redo(&mut built).unwrap())
+        .take_while(|_| graph.redo(&mut built).unwrap().is_step())
         .count();
     assert_eq!(redone, 3, "the limit");
 }
@@ -592,9 +689,17 @@ fn a_replay_keeps_the_groups_open() {
     graph.end_group();
     graph.add_described(describe("walk"), &mut built).unwrap();
     graph.end_group();
-    assert_eq!(graph.undo(&mut built), Ok(true), "the group");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the group"
+    );
     assert!(shape(&graph).is_empty(), "takes back both adds");
-    assert_eq!(graph.undo(&mut built), Ok(false), "as one step");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "as one step"
+    );
 }
 
 #[test]
@@ -608,7 +713,11 @@ fn a_limit_of_0_records_nothing() {
     assert!(!graph.can_undo(), "nor recorded, even in a group");
     graph.end_group();
     graph.connect(walk.output(0), spare.input(0)).unwrap();
-    assert_eq!(graph.undo(&mut built), Ok(false), "nothing to undo");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(false),
+        "nothing to undo"
+    );
 
     // Setting 0 in a group drops its edits so far.
     let (mut graph, _) = chain();
@@ -630,7 +739,7 @@ fn a_dragged_setting_undoes_with_one_replace() {
     }
     graph.end_group();
     let made = graph.edits.len();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     assert_eq!(
         graph.edits[made..],
         [HostEdit::Undo {
@@ -660,7 +769,7 @@ fn a_dragged_setting_undoes_with_one_replace() {
         .replace(jitter, describe("jitter"), &mut built)
         .unwrap();
     graph.end_group();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     assert!(
         matches!(graph.edits.last(), Some(HostEdit::Undo { edits }) if edits.len() == 3),
         "each replace is undone"
@@ -689,7 +798,11 @@ fn replays_put_back_only_removed_nodes() {
     graph.remove(NodeId(0));
     assert!(graph.can_undo(), "the remove can be undone");
     assert_eq!(graph.replay(&restore, &mut built), Ok(()), "it was removed");
-    assert_eq!(graph.undo(&mut built), Ok(true), "the replayed restore");
+    assert_eq!(
+        graph.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the replayed restore"
+    );
     assert_eq!(shape(&graph), [], "is a step of its own");
 }
 
@@ -723,6 +836,7 @@ fn error_messages() {
                 edit: HostEdit::Disconnect {
                     input: NodeId(1).input(0),
                 },
+                app_edits: vec![vec![1]],
             }
             .to_string(),
             "can't disconnect input 0 of node 1, because the undo history doesn't match the \

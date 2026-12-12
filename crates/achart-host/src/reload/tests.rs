@@ -248,7 +248,10 @@ fn a_failed_reload_leaves_the_graph_unchanged() {
         "and its outputs"
     );
     assert_eq!(
-        fixture.graph.undo(&mut factory),
+        fixture
+            .graph
+            .undo(&mut factory)
+            .map(|walked| walked.is_step()),
         Ok(true),
         "the latest step to undo is still the connect"
     );
@@ -264,7 +267,14 @@ fn one_undo_takes_back_the_whole_reload() {
     let mut fixture = Fixture::new();
     let before = fixture.kinds();
     reload(&mut fixture.graph, "plugin#1", "plugin#2", &mut factory).unwrap();
-    assert_eq!(fixture.graph.undo(&mut factory), Ok(true), "undone");
+    assert_eq!(
+        fixture
+            .graph
+            .undo(&mut factory)
+            .map(|walked| walked.is_step()),
+        Ok(true),
+        "undone"
+    );
     assert_eq!(
         fixture.kinds(),
         before,

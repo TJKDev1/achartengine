@@ -41,7 +41,10 @@ fn every_saved_edit_changes_the_revision() {
         }),
         ("undo", |graph, _| {
             let mut nodes = factory(RandomWalk::new(100.0));
-            assert_eq!(graph.undo(&mut nodes), Ok(true));
+            assert_eq!(
+                graph.undo(&mut nodes).map(|walked| walked.is_step()),
+                Ok(true)
+            );
         }),
         ("a lower undo limit", |graph, _| graph.set_undo_limit(1)),
     ];
@@ -57,9 +60,12 @@ fn every_saved_edit_changes_the_revision() {
 fn a_redo_and_drawing_edits_change_the_revision() {
     let (mut graph, _) = chain();
     let mut nodes = factory(RandomWalk::new(100.0));
-    graph.undo(&mut nodes).unwrap();
+    assert!(graph.undo(&mut nodes).unwrap().is_step());
     let undone = graph.revision();
-    assert_eq!(graph.redo(&mut nodes), Ok(true));
+    assert_eq!(
+        graph.redo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(true)
+    );
     assert_ne!(graph.revision(), undone, "the redo");
 
     let id = graph.add_drawing(line());
@@ -85,7 +91,11 @@ fn steps_wakes_empty_groups_and_nothing_to_redo_leave_the_revision() {
     graph.begin_group();
     graph.end_group();
     let mut nodes = factory(RandomWalk::new(100.0));
-    assert_eq!(graph.redo(&mut nodes), Ok(false), "nothing to redo");
+    assert_eq!(
+        graph.redo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(false),
+        "nothing to redo"
+    );
     assert_eq!(graph.revision(), revision);
     assert_eq!(graph.save(), saved, "and the save is the same");
 }

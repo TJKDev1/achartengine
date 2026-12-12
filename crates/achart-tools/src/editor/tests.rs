@@ -104,7 +104,7 @@ impl Chart {
     }
 
     fn undo(&mut self) -> bool {
-        self.graph.undo(&mut no_nodes).unwrap()
+        self.graph.undo(&mut no_nodes).unwrap().is_step()
     }
 
     fn draw(&self) -> super::Layer {

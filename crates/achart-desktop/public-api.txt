@@ -681,11 +681,11 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
 impl achart_desktop::Host
-pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<bool, achart_core::graph::error::UndoError>
+pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_core::graph::error::ReplaceError>
 pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalStep) -> core::result::Result<(), achart_core::graph::error::ReplayError>
 pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_core::graph::error::RestartError>
-pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<bool, achart_core::graph::error::UndoError>
+pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
 impl core::fmt::Debug for achart_desktop::Host
 pub fn achart_desktop::Host::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

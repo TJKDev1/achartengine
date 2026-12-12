@@ -9,7 +9,7 @@ use achart_core::Change;
 use achart_core::{
     Context, Graph, Input, JournalStep, LoadError, Node, NodeDescription, NodeError, NodeFactory,
     NodeId, ReplaceError, ReplayError, RestartError, SavedGraph, Schema, Unbuilt, Unconnected,
-    UndoError,
+    UndoError, Walked,
 };
 use achart_host::{
     Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
@@ -23,23 +23,24 @@ use crate::storage::FileStorage;
 
 impl Host {
     /// Takes back the latest step of the graph's [undo history](Graph::undo), building the
-    /// plugin nodes it puts back with the host's factory. Returns `false` if there is nothing
-    /// to undo.
+    /// plugin nodes it puts back with the host's factory. Returns [`Walked::Nothing`] if there
+    /// is nothing to undo, and otherwise the app edits to apply.
     ///
     /// # Errors
     ///
     /// What [`Graph::undo`] reports, such as a node whose plugin is no longer loaded.
-    pub fn undo(&mut self) -> Result<bool, UndoError> {
+    pub fn undo(&mut self) -> Result<Walked, UndoError> {
         self.with_factory(|graph, factory| graph.undo(factory))
     }
 
     /// Makes the latest undone step again, as [`Graph::redo`] does, building plugin nodes with
-    /// the host's factory. Returns `false` if there is nothing to redo.
+    /// the host's factory. Returns [`Walked::Nothing`] if there is nothing to redo, and
+    /// otherwise the app edits to apply.
     ///
     /// # Errors
     ///
     /// What [`Graph::redo`] reports.
-    pub fn redo(&mut self) -> Result<bool, UndoError> {
+    pub fn redo(&mut self) -> Result<Walked, UndoError> {
         self.with_factory(|graph, factory| graph.redo(factory))
     }
 

@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset, Drawing,
-    DrawingId, Graph, Input, LayerScope, Node, NodeDescription, NodeError, NodeId, Owner,
+    AppEdit, Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset,
+    Drawing, DrawingId, Graph, Input, LayerScope, Node, NodeDescription, NodeError, NodeId, Owner,
     SavedEdit, SavedGraph, SavedHistory, SavedNode, Schema, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
@@ -472,7 +472,11 @@ fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
     // Bounded, so a history that never empties fails instead of hanging.
     for step in 0..10 {
         let undone = graph.undo(&mut factory).unwrap();
-        assert_eq!(reopened.undo(&mut factory), Ok(undone), "undo {step}");
+        assert_eq!(
+            reopened.undo(&mut factory),
+            Ok(undone.clone()),
+            "undo {step}"
+        );
         let (saved, reopened_saved) = (graph.save(), reopened.save());
         assert_eq!(
             (saved.nodes, saved.connections, saved.drawings),
@@ -483,7 +487,7 @@ fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
             ),
             "the same graph after undo {step}"
         );
-        if !undone {
+        if !undone.is_step() {
             assert_eq!(step, 6, "three adds, a remove, a connect and a drawing");
             break;
         }
@@ -2302,6 +2306,10 @@ fn the_format_holds_no_graph_windows_or_charts() {
         SavedEdit::RemoveLayer {
             key: b"sma".to_vec(),
         },
+        SavedEdit::App(AppEdit {
+            apply: vec![1],
+            take_back: vec![2],
+        }),
     ];
     let (_, plain) = saved_chart();
     assert!(fits_format(&plain.graph), "a graph of nodes and drawings");

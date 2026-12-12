@@ -393,13 +393,13 @@ fn rewiring_upstream_drops_the_connections_that_no_longer_fit() {
 fn an_undo_connects_the_dropped_connections_again() {
     let mut chain = Chain::new();
     chain.graph.disconnect(chain.first.input(0)).unwrap();
-    assert!(chain.graph.undo(&mut build).unwrap());
+    assert!(chain.graph.undo(&mut build).unwrap().is_step());
     assert_eq!(chain.reader_source(), Some(chain.second.output(0)));
     assert_eq!(
         chain.graph.output_schema(chain.second.output(0)),
         Some(&volume_bars().schema())
     );
-    assert!(chain.graph.redo(&mut build).unwrap());
+    assert!(chain.graph.redo(&mut build).unwrap().is_step());
     assert_eq!(chain.reader_source(), None, "the redo drops it again");
 }
 
@@ -407,7 +407,7 @@ fn an_undo_connects_the_dropped_connections_again() {
 fn a_dropped_connection_made_again_is_no_longer_reported() {
     let mut chain = Chain::new();
     chain.graph.disconnect(chain.first.input(0)).unwrap();
-    assert!(chain.graph.undo(&mut build).unwrap());
+    assert!(chain.graph.undo(&mut build).unwrap().is_step());
     assert_eq!(
         chain.graph.take_dropped(),
         Vec::new(),
@@ -448,7 +448,7 @@ fn a_dropped_connection_made_again_is_no_longer_reported() {
 fn an_undo_of_a_connect_puts_back_what_it_dropped() {
     let mut chain = Chain::new();
     chain.graph.disconnect(chain.first.input(0)).unwrap();
-    assert!(chain.graph.undo(&mut build).unwrap());
+    assert!(chain.graph.undo(&mut build).unwrap().is_step());
     // Swap the source for one without a volume by hand, as two edits.
     let close = add(&mut chain.graph, "close");
     chain.graph.disconnect(chain.first.input(0)).unwrap();
@@ -456,9 +456,12 @@ fn an_undo_of_a_connect_puts_back_what_it_dropped() {
         .graph
         .connect(close.output(0), chain.first.input(0))
         .unwrap();
-    assert!(chain.graph.undo(&mut build).unwrap(), "undoes the connect");
     assert!(
-        chain.graph.undo(&mut build).unwrap(),
+        chain.graph.undo(&mut build).unwrap().is_step(),
+        "undoes the connect"
+    );
+    assert!(
+        chain.graph.undo(&mut build).unwrap().is_step(),
         "undoes the disconnect"
     );
     assert_eq!(chain.reader_source(), Some(chain.second.output(0)));
@@ -477,7 +480,7 @@ fn removing_a_source_drops_what_relied_on_it_downstream() {
         vec![chain.read_wire()],
         "the removed node's own connection isn't listed"
     );
-    assert!(chain.graph.undo(&mut build).unwrap());
+    assert!(chain.graph.undo(&mut build).unwrap().is_step());
     assert_eq!(chain.reader_source(), Some(chain.second.output(0)));
 }
 
@@ -490,7 +493,7 @@ fn replacing_a_source_rederives_downstream() {
         .unwrap();
     assert_eq!(chain.reader_source(), None);
     assert_eq!(chain.graph.take_dropped(), vec![chain.read_wire()]);
-    assert!(chain.graph.undo(&mut build).unwrap());
+    assert!(chain.graph.undo(&mut build).unwrap().is_step());
     assert_eq!(chain.reader_source(), Some(chain.second.output(0)));
 }
 

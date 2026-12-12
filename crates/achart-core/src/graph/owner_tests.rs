@@ -552,7 +552,7 @@ fn a_saved_cascade_undoes_and_redoes_after_a_load() {
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&graph.save(), &mut nodes).unwrap();
     assert!(!loaded.history_dropped, "the cascade's history fits");
-    loaded.graph.undo(&mut nodes).unwrap();
+    assert!(loaded.graph.undo(&mut nodes).unwrap().is_step());
     assert_eq!(
         owners(&loaded.graph),
         owners(&before),
@@ -564,7 +564,7 @@ fn a_saved_cascade_undoes_and_redoes_after_a_load() {
     undo(&mut graph);
     let mut loaded = Graph::load(&graph.save(), &mut nodes).unwrap();
     assert!(!loaded.history_dropped, "the undone cascade's history fits");
-    loaded.graph.redo(&mut nodes).unwrap();
+    assert!(loaded.graph.redo(&mut nodes).unwrap().is_step());
     assert_eq!(owners(&loaded.graph), after, "the redo removes it again");
     assert!(!loaded.graph.has_window(RIGHT));
 }

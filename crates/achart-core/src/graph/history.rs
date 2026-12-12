@@ -67,8 +67,36 @@ impl Graph {
         self.edits.push(HostEdit::EndGroup);
     }
 
-    /// Takes back the latest step. Returns `false` if there is nothing to undo. Nodes it puts
-    /// back or rewires start over, as after [`replace`](Self::replace).
+    /// Records an app edit in the history (ADR 0065). The app makes the edit itself, then
+    /// records it here in the group of the host edits it goes with, such as a new pane in the
+    /// group that adds an indicator, so one undo takes back both. A drag is one app edit, on
+    /// release.
+    ///
+    /// [`undo`](Self::undo) hands the edit's `take_back` to the app and [`redo`](Self::redo)
+    /// its `apply`, in a [`Walked`]. The graph makes all of the step's host edits first, and
+    /// the app applies the bytes after them. The app can't refuse an edit, so it should put a
+    /// version in its bytes and skip those it can't read. View state such as a chart's
+    /// viewport stays out of them (ADR 0066), and they should be small: a diff rather than the
+    /// whole layout.
+    ///
+    /// The journal records the app edit only as a mark for the history, and a replay applies
+    /// none, since they change no output.
+    pub fn app_edit(&mut self, edit: AppEdit) {
+        self.put_app_edit(edit);
+    }
+
+    /// Records an app edit, for [`app_edit`](Self::app_edit) and for an undo or a replay.
+    pub(super) fn put_app_edit(&mut self, edit: AppEdit) {
+        let inverse = InverseEdit::App(AppEdit {
+            apply: edit.take_back.clone(),
+            take_back: edit.apply.clone(),
+        });
+        self.record(HostEdit::App(edit), vec![inverse]);
+    }
+
+    /// Takes back the latest step. Returns [`Walked::Nothing`] if there is nothing to undo,
+    /// and otherwise the app edits the app has to apply. Nodes it puts back or rewires start
+    /// over, as after [`replace`](Self::replace).
     ///
     /// In an open group, the group's edits so far become a step, which is the one taken back.
     /// The group stays open, and the edits after the undo are a step of their own when the
@@ -79,11 +107,12 @@ impl Graph {
     /// `factory` fails to build a node the undo puts back, or builds one with other ports than
     /// before. Nothing changes then: the step stays to be undone, and a later undo with a
     /// factory that works takes it back.
-    pub fn undo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
+    pub fn undo(&mut self, factory: &mut dyn NodeFactory) -> Result<Walked, UndoError> {
         self.take_step(Direction::Undo, factory)
     }
 
-    /// Makes the latest undone step again. Returns `false` if there is nothing to redo.
+    /// Makes the latest undone step again. Returns [`Walked::Nothing`] if there is nothing to
+    /// redo, and otherwise the app edits the app has to apply.
     ///
     /// In an open group it works as an undo does: the group stays open, and the edits after
     /// the redo are a step of their own when the outermost group ends.
@@ -91,7 +120,7 @@ impl Graph {
     /// # Errors
     ///
     /// As for [`undo`](Self::undo).
-    pub fn redo(&mut self, factory: &mut dyn NodeFactory) -> Result<bool, UndoError> {
+    pub fn redo(&mut self, factory: &mut dyn NodeFactory) -> Result<Walked, UndoError> {
         self.take_step(Direction::Redo, factory)
     }
 
@@ -138,18 +167,20 @@ impl Graph {
         &mut self,
         direction: Direction,
         factory: &mut dyn NodeFactory,
-    ) -> Result<bool, UndoError> {
+    ) -> Result<Walked, UndoError> {
         let Some(step) = self.history.next_step(direction) else {
-            return Ok(false);
+            return Ok(Walked::Nothing);
         };
         let built = build_nodes(step, factory)?;
         self.history.close_group_for(direction);
         let Some(step) = self.history.pop(direction) else {
-            return Ok(false);
+            return Ok(Walked::Nothing);
         };
         let inverse = self.apply_step(&step, built, direction)?;
         self.history.push_inverse(direction, inverse);
-        Ok(true)
+        Ok(Walked::Step {
+            app_edits: app_edits(&step),
+        })
     }
 
     /// Makes `step`'s edits for an undo or a redo, putting `built` in place in order, and
@@ -175,7 +206,10 @@ impl Graph {
         // factory that builds a different node diverges here. For a live history `build_nodes`
         // checked the ports.
         self.make_step(&edits, &mut next_built, direction)
-            .map_err(|(edit, _)| UndoError::Diverged { edit: edit.clone() })
+            .map_err(|(failed, edit, _)| UndoError::Diverged {
+                edit: edit.clone(),
+                app_edits: app_edits(step.iter().take(failed)),
+            })
     }
 
     /// Makes `edits` for an undo or a redo, building the nodes they put in place with `build`,
@@ -183,18 +217,19 @@ impl Graph {
     /// them back.
     ///
     /// If an edit fails, the edits before it stay made and the history is cleared, since it no
-    /// longer matches the graph. The error names the edit.
+    /// longer matches the graph. The error gives the edit and its place in `edits`.
     fn make_step<'a>(
         &mut self,
         edits: &'a [HostEdit],
         build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
         direction: Direction,
-    ) -> Result<Vec<InverseEdit>, (&'a HostEdit, ReplayError)> {
+    ) -> Result<Vec<InverseEdit>, (usize, &'a HostEdit, ReplayError)> {
         let start = self.edits.len();
         self.history.applying = Some(Inverse::default());
         let made = edits
             .iter()
-            .try_for_each(|edit| self.apply(edit, build).map_err(|error| (edit, error)));
+            .enumerate()
+            .try_for_each(|(at, edit)| self.apply(edit, build).map_err(|error| (at, edit, error)));
         let applying = self.history.applying.take().unwrap_or_default();
         if let Err(failed) = made {
             self.set_history(SavedHistory::default());
@@ -233,7 +268,7 @@ impl Graph {
         }
         let inverse = self
             .make_step(edits, build, direction)
-            .map_err(|(_, error)| error)?;
+            .map_err(|(_, _, error)| error)?;
         self.history.push_inverse(direction, inverse);
         Ok(())
     }
@@ -256,6 +291,83 @@ impl Graph {
     /// to undo.
     pub(super) fn saved_history(&self) -> SavedHistory {
         self.history.save()
+    }
+}
+
+/// The bytes of the app edits in `step`, in order: the `apply` of each, which for a step to
+/// undo is what takes the edit back.
+fn app_edits<'a>(step: impl IntoIterator<Item = &'a InverseEdit>) -> Vec<Vec<u8>> {
+    step.into_iter()
+        .filter_map(|edit| {
+            if let InverseEdit::App(edit) = edit {
+                Some(edit.apply.clone())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// An edit the app makes to its own arrangement, such as its panes, in bytes the graph doesn't
+/// read: `apply` makes it and `take_back` takes it back. The app records it in the undo history
+/// with [`Graph::app_edit`], which says what the bytes should hold (ADR 0065).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppEdit {
+    /// What makes the edit.
+    pub apply: Vec<u8>,
+    /// What takes it back.
+    pub take_back: Vec<u8>,
+}
+
+/// What an [undo](Graph::undo) or a [redo](Graph::redo) walked.
+///
+/// The graph has made all of the step's host edits when it returns this, and the app applies
+/// the app edits after them, in order. It can't refuse one, so it skips bytes it can't read,
+/// such as those of a version it doesn't know ([`Graph::app_edit`] says more). Dropping a
+/// `Walked` loses the app edits, so it is `#[must_use]`:
+///
+/// ```
+/// #![deny(unused_must_use)]
+/// # use achart_core::{Graph, NodeFactory, UndoError, Walked};
+/// # fn apply(_: &[u8]) {}
+/// fn undo(graph: &mut Graph, factory: &mut dyn NodeFactory) -> Result<(), UndoError> {
+///     if let Walked::Step { app_edits } = graph.undo(factory)? {
+///         for bytes in &app_edits {
+///             apply(bytes);
+///         }
+///     }
+///     Ok(())
+/// }
+/// ```
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// # use achart_core::{Graph, NodeFactory, UndoError};
+/// fn undo(graph: &mut Graph, factory: &mut dyn NodeFactory) -> Result<(), UndoError> {
+///     graph.undo(factory)?;
+///     Ok(())
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[must_use = "the app has to apply the step's app edits"]
+pub enum Walked {
+    /// There was no step to walk.
+    Nothing,
+    /// The graph walked a step.
+    Step {
+        /// The bytes of each app edit of the step, in the order to apply them: each one's
+        /// `take_back` for an undo, latest first, and each one's `apply` for a redo, in the
+        /// order they were made.
+        app_edits: Vec<Vec<u8>>,
+    },
+}
+
+impl Walked {
+    /// Whether the graph walked a step.
+    #[must_use]
+    pub fn is_step(&self) -> bool {
+        matches!(self, Self::Step { .. })
     }
 }
 
@@ -325,6 +437,8 @@ pub(super) enum InverseEdit {
     RemoveChart { id: ChartId },
     /// [`HostEdit::SetOwner`].
     SetOwner { node: NodeId, owner: Option<Owner> },
+    /// [`HostEdit::App`]. Its `apply` is what the step hands the app.
+    App(AppEdit),
     /// [`HostEdit::SetLayer`], putting a layer back or setting its old values.
     SetLayer { key: Vec<u8>, layer: SettingsLayer },
     /// [`HostEdit::RemoveLayer`].
@@ -369,7 +483,8 @@ impl InverseEdit {
             | Self::RemoveChart { .. }
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
-            | Self::RemoveLayer { .. } => Vec::new(),
+            | Self::RemoveLayer { .. }
+            | Self::App(_) => Vec::new(),
         }
     }
 
@@ -421,6 +536,7 @@ impl InverseEdit {
                 layer: layer.clone(),
             },
             Self::RemoveLayer { key } => HostEdit::RemoveLayer { key: key.clone() },
+            Self::App(edit) => HostEdit::App(edit.clone()),
         }
     }
 
@@ -480,6 +596,7 @@ impl InverseEdit {
                 layer: layer.clone(),
             },
             Self::RemoveLayer { key } => SavedEdit::RemoveLayer { key: key.clone() },
+            Self::App(edit) => SavedEdit::App(edit.clone()),
         }
     }
 
@@ -539,6 +656,7 @@ impl InverseEdit {
                 layer: layer.clone(),
             },
             SavedEdit::RemoveLayer { key } => Self::RemoveLayer { key: key.clone() },
+            SavedEdit::App(edit) => Self::App(edit.clone()),
         }
     }
 }
@@ -737,7 +855,8 @@ impl Inverse {
                 | InverseEdit::RemoveChart { .. }
                 | InverseEdit::SetOwner { .. }
                 | InverseEdit::SetLayer { .. }
-                | InverseEdit::RemoveLayer { .. },
+                | InverseEdit::RemoveLayer { .. }
+                | InverseEdit::App(_),
             )
             | None => None,
         };

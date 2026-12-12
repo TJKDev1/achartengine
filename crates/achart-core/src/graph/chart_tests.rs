@@ -57,13 +57,19 @@ fn two_windows() -> Graph {
 /// Undoes the latest step, which must exist and touch no node.
 pub(super) fn undo(graph: &mut Graph) {
     let undone = graph.undo(&mut factory(RandomWalk::new(100.0)));
-    assert_eq!(undone, Ok(true), "there was a step to undo");
+    assert!(
+        undone.is_ok_and(|walked| walked.is_step()),
+        "there was a step to undo"
+    );
 }
 
 /// Redoes the latest undone step, which must exist and touch no node.
 pub(super) fn redo(graph: &mut Graph) {
     let redone = graph.redo(&mut factory(RandomWalk::new(100.0)));
-    assert_eq!(redone, Ok(true), "there was a step to redo");
+    assert!(
+        redone.is_ok_and(|walked| walked.is_step()),
+        "there was a step to redo"
+    );
 }
 
 /// The host's edits since the last step.
@@ -501,7 +507,7 @@ fn chart_and_window_edits_read_as_sentences() {
                 id,
                 chart: hourly("ETH", RIGHT),
             },
-            "show ETH at 1h on chart 3 in window 9",
+            "set chart 3 to show ETH at 1h in window 9",
         ),
         (HostEdit::RemoveChart { id }, "remove chart 3"),
     ];

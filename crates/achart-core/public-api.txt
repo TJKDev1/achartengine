@@ -317,6 +317,7 @@ pub achart_core::HostEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::HostEdit::AddDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::AddWindow
 pub achart_core::HostEdit::AddWindow::id: achart_core::WindowId
+pub achart_core::HostEdit::App(achart_core::AppEdit)
 pub achart_core::HostEdit::BeginGroup
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
@@ -713,6 +714,7 @@ pub achart_core::SavedEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::SavedEdit::AddDrawing::id: achart_core::DrawingId
 pub achart_core::SavedEdit::AddWindow
 pub achart_core::SavedEdit::AddWindow::id: achart_core::WindowId
+pub achart_core::SavedEdit::App(achart_core::AppEdit)
 pub achart_core::SavedEdit::Connect(achart_core::Connection)
 pub achart_core::SavedEdit::Disconnect
 pub achart_core::SavedEdit::Disconnect::input: achart_core::InputPort
@@ -801,6 +803,7 @@ pub achart_core::UndoError::Build
 pub achart_core::UndoError::Build::edit: achart_core::HostEdit
 pub achart_core::UndoError::Build::error: achart_core::NodeError
 pub achart_core::UndoError::Diverged
+pub achart_core::UndoError::Diverged::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
 pub achart_core::UndoError::Diverged::edit: achart_core::HostEdit
 pub achart_core::UndoError::OtherPorts
 pub achart_core::UndoError::OtherPorts::edit: achart_core::HostEdit
@@ -847,6 +850,51 @@ impl core::marker::Unpin for achart_core::Unit
 impl core::marker::UnsafeUnpin for achart_core::Unit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unit
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Unit
+#[non_exhaustive] pub enum achart_core::Walked
+pub achart_core::Walked::Nothing
+pub achart_core::Walked::Step
+pub achart_core::Walked::Step::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
+impl achart_core::Walked
+pub fn achart_core::Walked::is_step(&self) -> bool
+impl core::clone::Clone for achart_core::Walked
+pub fn achart_core::Walked::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Walked
+impl core::cmp::PartialEq for achart_core::Walked
+pub fn achart_core::Walked::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Walked
+pub fn achart_core::Walked::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Walked
+impl core::marker::Forget for achart_core::Walked
+impl core::marker::Freeze for achart_core::Walked
+impl core::marker::Move for achart_core::Walked
+impl core::marker::Send for achart_core::Walked
+impl core::marker::Sync for achart_core::Walked
+impl core::marker::Unpin for achart_core::Walked
+impl core::marker::UnsafeUnpin for achart_core::Walked
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Walked
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Walked
+pub struct achart_core::AppEdit
+pub achart_core::AppEdit::apply: alloc::vec::Vec<u8>
+pub achart_core::AppEdit::take_back: alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_core::AppEdit
+pub fn achart_core::AppEdit::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::AppEdit
+impl core::cmp::PartialEq for achart_core::AppEdit
+pub fn achart_core::AppEdit::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::AppEdit
+pub fn achart_core::AppEdit::default() -> Self
+impl core::fmt::Debug for achart_core::AppEdit
+pub fn achart_core::AppEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::AppEdit
+impl core::marker::Forget for achart_core::AppEdit
+impl core::marker::Freeze for achart_core::AppEdit
+impl core::marker::Move for achart_core::AppEdit
+impl core::marker::Send for achart_core::AppEdit
+impl core::marker::Sync for achart_core::AppEdit
+impl core::marker::Unpin for achart_core::AppEdit
+impl core::marker::UnsafeUnpin for achart_core::AppEdit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::AppEdit
+impl core::panic::unwind_safe::UnwindSafe for achart_core::AppEdit
 pub struct achart_core::ChartId(pub u64)
 impl core::clone::Clone for achart_core::ChartId
 pub fn achart_core::ChartId::clone(&self) -> Self
@@ -884,6 +932,8 @@ impl core::cmp::Eq for achart_core::ChartState
 impl core::cmp::PartialEq for achart_core::ChartState
 pub fn achart_core::ChartState::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_core::ChartState
+pub fn achart_core::ChartState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::ChartState
 pub fn achart_core::ChartState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for achart_core::ChartState
 impl core::marker::Forget for achart_core::ChartState
@@ -1147,13 +1197,14 @@ pub fn achart_core::Graph::drawings(&self) -> impl core::iter::traits::iterator:
 pub fn achart_core::Graph::remove_drawing(&mut self, achart_core::DrawingId) -> core::option::Option<achart_core::Drawing>
 pub fn achart_core::Graph::set_drawing_state(&mut self, achart_core::DrawingId, alloc::vec::Vec<u8>) -> bool
 impl achart_core::Graph
+pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
 pub fn achart_core::Graph::begin_group(&mut self)
 pub fn achart_core::Graph::can_redo(&self) -> bool
 pub fn achart_core::Graph::can_undo(&self) -> bool
 pub fn achart_core::Graph::end_group(&mut self)
-pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
+pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
-pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<bool, achart_core::UndoError>
+pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 impl achart_core::Graph
 pub fn achart_core::Graph::layer(&self, &[u8]) -> core::option::Option<&achart_core::SettingsLayer>
 pub fn achart_core::Graph::layers(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&[u8], &achart_core::SettingsLayer)>

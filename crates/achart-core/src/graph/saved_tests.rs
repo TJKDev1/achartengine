@@ -359,7 +359,10 @@ fn a_load_itself_cant_be_undone() {
     };
     let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
     assert!(!graph.can_undo(), "nothing to undo");
-    assert_eq!(graph.undo(&mut nodes), Ok(false));
+    assert_eq!(
+        graph.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(false)
+    );
 }
 
 #[test]
@@ -534,11 +537,15 @@ fn a_loaded_drawing_is_not_an_edit_to_undo() {
     assert!(!graph.can_undo(), "nothing to undo");
     graph.add_drawing(drawing("line", &[5]));
     assert_eq!(
-        graph.undo(&mut nodes),
+        graph.undo(&mut nodes).map(|walked| walked.is_step()),
         Ok(true),
         "the new drawing is undone"
     );
-    assert_eq!(graph.undo(&mut nodes), Ok(false), "and nothing before it");
+    assert_eq!(
+        graph.undo(&mut nodes).map(|walked| walked.is_step()),
+        Ok(false),
+        "and nothing before it"
+    );
     assert_eq!(
         graph.save().drawings,
         saved.drawings,

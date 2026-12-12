@@ -150,7 +150,7 @@ fn saved_edit(edit: &SavedEdit) -> Json {
             object([("edit", text("remove-drawing")), drawing_id(*id)])
         }
         // A save refuses these edits until version 6 (`fits_format`), and the names they'll be
-        // written under are decided with it, in #296. Until then they write nothing a reader
+        // written under are decided with it, in #315. Until then they write nothing a reader
         // takes for an edit.
         SavedEdit::AddWindow { .. }
         | SavedEdit::RemoveWindow { .. }
@@ -159,7 +159,8 @@ fn saved_edit(edit: &SavedEdit) -> Json {
         | SavedEdit::RemoveChart { .. }
         | SavedEdit::SetOwner { .. }
         | SavedEdit::SetLayer { .. }
-        | SavedEdit::RemoveLayer { .. } => Json::Null,
+        | SavedEdit::RemoveLayer { .. }
+        | SavedEdit::App(_) => Json::Null,
     }
 }
 

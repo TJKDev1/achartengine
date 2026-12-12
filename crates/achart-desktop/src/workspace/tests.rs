@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    Drawing, LayerScope, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode,
+    AppEdit, Drawing, LayerScope, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode,
     SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::ChartId;
@@ -184,7 +184,10 @@ fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
         "the counter went on from the count in the workspace's store"
     );
 
-    assert!(reopened.host.undo().unwrap(), "the removal is undone");
+    assert!(
+        reopened.host.undo().unwrap().is_step(),
+        "the removal is undone"
+    );
     reopened.host.step(Timestamp(6)).unwrap();
     assert_eq!(
         f64s(&reopened.host, reopened.removed, "sma").len(),
@@ -495,7 +498,7 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
 }
 
 #[test]
-fn a_save_refuses_a_graph_with_windows_or_layers() {
+fn a_save_refuses_a_graph_with_windows_layers_or_app_edits() {
     let folder = empty_folder("workspace-graph-charts");
     let mut host = reopening_host(&empty_folder("workspace-graph-charts-stores"), &[]);
     assert!(host.graph_mut().add_window(WindowId(3)));
@@ -503,8 +506,8 @@ fn a_save_refuses_a_graph_with_windows_or_layers() {
     assert!(matches!(error, WorkspaceError::NeedsVersion6), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "can't save the graph's windows, charts, owners or settings layers in workspace.json \
-         format version 5"
+        "can't save the graph's windows, charts, owners, settings layers or app edits in \
+         workspace.json format version 5"
     );
     assert!(error.source().is_none());
     assert!(!folder.exists(), "nothing was written");
@@ -520,6 +523,18 @@ fn a_save_refuses_a_graph_with_windows_or_layers() {
     assert!(
         matches!(error, WorkspaceError::NeedsVersion6),
         "a layer: {error:?}"
+    );
+    assert!(!folder.exists(), "nothing was written");
+
+    let mut host = reopening_host(&empty_folder("workspace-graph-app-stores"), &[]);
+    host.graph_mut().app_edit(AppEdit {
+        apply: vec![1],
+        take_back: vec![2],
+    });
+    let error = host.save_workspace(&folder, &[]).unwrap_err();
+    assert!(
+        matches!(error, WorkspaceError::NeedsVersion6),
+        "an app edit: {error:?}"
     );
     assert!(!folder.exists(), "nothing was written");
 }

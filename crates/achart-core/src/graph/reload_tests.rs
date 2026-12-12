@@ -38,7 +38,7 @@ fn edited_within(limit: usize) -> Graph {
     graph.replace(spare, describe("walk"), &mut built).unwrap();
     graph.remove(spare);
     graph.disconnect(last.input(0)).unwrap();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph
 }
 
@@ -54,17 +54,21 @@ fn reload(graph: &Graph) -> Graph {
 fn walk_through(graph: &mut Graph) -> Vec<Vec<NodeShape>> {
     let mut built = nodes();
     let mut shapes = vec![shape(graph)];
-    assert_eq!(graph.redo(&mut built), Ok(true), "the step to redo");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the step to redo"
+    );
     shapes.push(shape(graph));
     // Bounded, so a history that never empties fails instead of hanging.
     for _ in 0..20 {
-        if !graph.undo(&mut built).unwrap() {
+        if !graph.undo(&mut built).unwrap().is_step() {
             break;
         }
         shapes.push(shape(graph));
     }
     for _ in 0..20 {
-        if !graph.redo(&mut built).unwrap() {
+        if !graph.redo(&mut built).unwrap().is_step() {
             break;
         }
         shapes.push(shape(graph));
@@ -91,7 +95,11 @@ fn a_reload_reserves_the_ids_the_history_puts_nodes_back_in() {
     let (mut graph, [.., spare]) = chain();
     graph.remove(spare);
     let mut reloaded = reload(&graph);
-    assert_eq!(reloaded.undo(&mut nodes()), Ok(true), "the remove");
+    assert_eq!(
+        reloaded.undo(&mut nodes()).map(|walked| walked.is_step()),
+        Ok(true),
+        "the remove"
+    );
     assert_eq!(shape(&reloaded), shape(&chain().0), "the spare is back");
     assert!(
         reloaded.edits.contains(&HostEdit::Reserve { node: spare }),
@@ -107,7 +115,11 @@ fn an_open_group_is_saved_as_a_step() {
     graph.disconnect(spare.input(0)).unwrap();
     graph.connect(walk.output(0), spare.input(0)).unwrap();
     let mut reloaded = reload(&graph);
-    assert_eq!(reloaded.undo(&mut nodes()), Ok(true), "the group");
+    assert_eq!(
+        reloaded.undo(&mut nodes()).map(|walked| walked.is_step()),
+        Ok(true),
+        "the group"
+    );
     assert_eq!(shape(&reloaded), shape(&chain().0), "every edit in it");
 }
 
@@ -123,12 +135,12 @@ fn grouped() -> Graph {
     graph.end_group();
     graph.step(Timestamp(20)).unwrap();
     graph.replace(jitter, describe("walk"), &mut built).unwrap();
-    graph.undo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
     graph.remove(last);
     graph.end_group();
-    graph.undo(&mut built).unwrap();
-    graph.undo(&mut built).unwrap();
-    graph.redo(&mut built).unwrap();
+    assert!(graph.undo(&mut built).unwrap().is_step());
+    assert!(graph.undo(&mut built).unwrap().is_step());
+    assert!(graph.redo(&mut built).unwrap().is_step());
     graph.step(Timestamp(30)).unwrap();
     graph
 }
@@ -154,7 +166,7 @@ fn a_replay_builds_the_same_history() {
 #[test]
 fn a_replay_of_a_reloaded_graph_builds_the_loaded_history() {
     let mut reloaded = reload(&edited());
-    reloaded.undo(&mut nodes()).unwrap();
+    assert!(reloaded.undo(&mut nodes()).unwrap().is_step());
     reloaded.step(Timestamp(10)).unwrap();
     let (mut replayed, results) = replay_all(&reloaded, RandomWalk::new(100.0));
     assert!(results.iter().all(Result::is_ok), "every step replays");
@@ -171,10 +183,10 @@ fn a_replay_of_a_reloaded_graph_builds_the_loaded_history() {
 fn undo_redo_counts(graph: &mut Graph) -> (usize, usize) {
     let mut built = nodes();
     let undos = (0..20)
-        .take_while(|_| graph.undo(&mut built).unwrap())
+        .take_while(|_| graph.undo(&mut built).unwrap().is_step())
         .count();
     let redos = (0..40)
-        .take_while(|_| graph.redo(&mut built).unwrap())
+        .take_while(|_| graph.redo(&mut built).unwrap().is_step())
         .count();
     (undos, redos)
 }
@@ -183,8 +195,9 @@ fn undo_redo_counts(graph: &mut Graph) -> (usize, usize) {
 fn a_replay_keeps_the_history_within_its_own_limit() {
     let mut built = nodes();
     let undone = |mut graph: Graph| {
+        // With a limit of 2 the last two find no step.
         for _ in 0..4 {
-            graph.undo(&mut nodes()).unwrap();
+            let _walked = graph.undo(&mut nodes()).unwrap();
         }
         graph
     };
@@ -250,7 +263,11 @@ fn a_replayed_undo_with_no_step_still_leaves_a_redo() {
     };
     graph.replay(&step(vec![undo]), &mut built).unwrap();
     assert_eq!(shape(&graph), [], "the undo's edits are made");
-    assert_eq!(graph.redo(&mut built), Ok(true), "and can be redone");
+    assert_eq!(
+        graph.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "and can be redone"
+    );
     assert_eq!(shape(&graph).len(), 1, "redone");
 }
 
@@ -264,7 +281,7 @@ fn a_replayed_undo_of_another_step_clears_the_history() {
     let second = recorded
         .add_described(describe("walk"), &mut built)
         .unwrap();
-    recorded.undo(&mut built).unwrap();
+    assert!(recorded.undo(&mut built).unwrap().is_step());
     recorded.step(Timestamp(1)).unwrap();
     let mut step = recorded.journal().steps[0].clone();
     // The undo took back the second add; make the journal say it removed the first.
@@ -276,7 +293,7 @@ fn a_replayed_undo_of_another_step_clears_the_history() {
     assert_eq!(shape(&replayed)[0].0, second, "the edits are made");
     assert!(!replayed.can_undo(), "the steps to undo are dropped");
     assert_eq!(
-        replayed.redo(&mut built),
+        replayed.redo(&mut built).map(|walked| walked.is_step()),
         Ok(true),
         "the undo can be redone"
     );
@@ -322,7 +339,11 @@ fn a_step_that_does_nothing_in_a_group_leaves_the_group_whole() {
     let (mut recorded, [walk, jitter, _, spare]) = chain();
     recorded.begin_group();
     recorded.remove(jitter);
-    assert_eq!(recorded.redo(&mut nodes()), Ok(false), "nothing to redo");
+    assert_eq!(
+        recorded.redo(&mut nodes()).map(|walked| walked.is_step()),
+        Ok(false),
+        "nothing to redo"
+    );
     assert!(
         recorded.undo(&mut broken).is_err(),
         "the jitter can't be put back"
@@ -338,7 +359,11 @@ fn a_step_that_does_nothing_in_a_group_leaves_the_group_whole() {
         "the same history"
     );
     for graph in [&mut recorded, &mut replayed] {
-        assert_eq!(graph.undo(&mut nodes()), Ok(true), "the group");
+        assert_eq!(
+            graph.undo(&mut nodes()).map(|walked| walked.is_step()),
+            Ok(true),
+            "the group"
+        );
         assert_eq!(shape(graph), shape(&chain().0), "is one step");
     }
 }
@@ -545,7 +570,7 @@ fn a_loaded_step_that_cant_build_its_node_changes_nothing() {
     );
     assert_eq!(shape(&reloaded), before, "nothing changed");
     assert_eq!(
-        reloaded.undo(&mut nodes()),
+        reloaded.undo(&mut nodes()).map(|walked| walked.is_step()),
         Ok(true),
         "a factory that works"
     );
@@ -624,12 +649,28 @@ fn an_undo_after_a_reload_takes_back_a_drawing_move() {
     graph.end_group();
     let mut reloaded = reload(&graph);
     let mut built = nodes();
-    assert_eq!(reloaded.undo(&mut built), Ok(true), "the move");
+    assert_eq!(
+        reloaded.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the move"
+    );
     assert_eq!(drawn(&reloaded), [(0, vec![1])], "back where it was drawn");
-    assert_eq!(reloaded.redo(&mut built), Ok(true), "the move again");
+    assert_eq!(
+        reloaded.redo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the move again"
+    );
     assert_eq!(drawn(&reloaded), [(0, vec![3])], "where it was dragged to");
-    assert_eq!(reloaded.undo(&mut built), Ok(true), "the move");
-    assert_eq!(reloaded.undo(&mut built), Ok(true), "the add");
+    assert_eq!(
+        reloaded.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the move"
+    );
+    assert_eq!(
+        reloaded.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the add"
+    );
     assert_eq!(drawn(&reloaded), [], "no drawing left");
 }
 
@@ -657,8 +698,16 @@ fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
         "a new drawing gets no id the history names"
     );
     let mut built = nodes();
-    assert_eq!(reloaded.undo(&mut built), Ok(true), "the new drawing");
-    assert_eq!(reloaded.undo(&mut built), Ok(true), "the remove");
+    assert_eq!(
+        reloaded.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the new drawing"
+    );
+    assert_eq!(
+        reloaded.undo(&mut built).map(|walked| walked.is_step()),
+        Ok(true),
+        "the remove"
+    );
     assert_eq!(
         drawn(&reloaded),
         [(0, vec![1]), (1, vec![3]), (2, vec![2])],
@@ -674,8 +723,8 @@ fn a_replay_of_a_reloaded_graph_repeats_its_drawing_undos() {
     graph.remove_drawing(id);
     let mut reloaded = reload(&graph);
     let mut built = nodes();
-    reloaded.undo(&mut built).unwrap();
-    reloaded.undo(&mut built).unwrap();
+    assert!(reloaded.undo(&mut built).unwrap().is_step());
+    assert!(reloaded.undo(&mut built).unwrap().is_step());
     reloaded.step(Timestamp(10)).unwrap();
     let (replayed, results) = replay_all(&reloaded, RandomWalk::new(100.0));
     assert!(results.iter().all(Result::is_ok), "every step replays");
