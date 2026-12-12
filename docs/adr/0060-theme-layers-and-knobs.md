@@ -92,13 +92,15 @@ term  = literal | "{" token "}" | "below({" token "})" | function "(" value (","
 token = an engine token such as color.up, or a plugin token as "plugin/<plugin>/<token>"
 ```
 
-A literal is a number or a colour. A colour is hex, `#rrggbb` or `#rrggbbaa`, or OKLCH in the
-CSS form, `oklch(0.62 0.15 160)` or `oklch(0.62 0.15 160 / 0.5)`: lightness from 0 to 1, chroma,
-hue in degrees and an optional opacity. Both forms work everywhere a colour does, so nobody has to
-learn OKLCH to write a theme, and a value keeps the form it was written in. OKLCH is there for
-those who want lightness and hue as numbers, such as "the same green, darker". A colour outside
-the screen's sRGB range keeps its lightness and hue and loses chroma until it fits, found by
-halving the step 20 times, so every host gets the same colour.
+A literal is a number or a colour. A colour is hex, `#rrggbb` or `#rrggbbaa`, or OKLCH in the CSS
+form, `oklch(0.62 0.15 160)` or `oklch(0.62 0.15 160 / 0.5)`: lightness from 0 to 1, chroma, hue in
+degrees and an optional opacity. As in CSS, lightness, chroma and opacity may also be percentages,
+where 100% chroma is 0.4, the hue may end in `deg`, and any part may be `none`, which counts as 0.
+Both forms work everywhere a colour does, so nobody has to learn OKLCH to write a theme, and a
+value keeps the form it was written in. OKLCH is there for those who want lightness and hue as
+numbers, such as "the same green, darker". A colour outside the screen's sRGB range keeps its
+lightness and hue and loses chroma until it fits, found by halving the step 20 times, so every host
+gets the same colour.
 
 OKLCH is the engine's colour space. `Color` converts to and from OKLCH, and that conversion is
 the one the mixing, the app's hue checks and its colour picker all use, so they agree on what a

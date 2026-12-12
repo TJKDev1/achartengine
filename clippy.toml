@@ -11,6 +11,7 @@ avoid-breaking-exported-api = false
 doc-valid-idents = [
   "AChartEngine",
   "MessagePack",
+  "OKLab",
   "WebAssembly",
   "PyO3",
   "SplitMix64",
