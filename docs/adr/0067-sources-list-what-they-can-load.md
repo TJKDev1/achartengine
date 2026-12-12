@@ -171,6 +171,9 @@ Opening an entry is one undo group, made of the edits ADR 0062 and ADR 0065 give
 - the symbol edits that linked charts get over `symbol.1` (ADR 0052);
 - the app's pane edit when a source is added.
 
+The chart's viewport is view state and stays out of the group, as ADR 0066 keeps it out of
+chart-layout edits.
+
 The picker opens on one of the chart's sources, and the entry replaces that source; the chart's
 other sources stay. A chart with no source gets one added. An entry of the same plugin as the
 source it replaces sets that node's own layer. An entry of another plugin removes that source's
