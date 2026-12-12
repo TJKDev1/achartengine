@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-12
 - Issue: #269
-- Depends on: #267 (ADR 0062, PR #312)
+- Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
 - Amends: [ADR 0056](0056-keymap-and-preferences.md) (keys reach the shell and panels before the keymap, and the host reserves chords), [ADR 0058](0058-several-windows-on-one-host.md) (a window holds panels as well as charts)
 
 ## Context
@@ -19,21 +19,22 @@ the shell declares (`"plugin/shell.default/readout-size"`,
 remove it (achart-app VISION §3).
 
 What exists: `achart-desktop`'s `Windows` keeps each window's `ChartLayout`
-([ADR 0051](0051-chart-layouts-and-link-groups.md), [ADR 0058](0058-several-windows-on-one-host.md)),
-draws its charts and dividers, routes the pointer to the chart under it and keys to the chart last
-clicked, and links charts through the bus. Panels are graph nodes that draw into an area the host
-gives them ([ADR 0063](0063-panel-role-and-achart-ui.md)). The trust screens are the host's
+([ADR 0051](0051-chart-layouts-and-link-groups.md),
+[ADR 0058](0058-several-windows-on-one-host.md)), draws its charts and dividers, routes the pointer
+to the chart under it and keys to the chart last clicked, and links charts through the bus. Panels
+are graph nodes that draw into an area the host gives them
+([ADR 0063](0063-panel-role-and-achart-ui.md)). The trust screens are the host's
 ([ADR 0059](0059-plugin-installs-and-grants.md)), `color.live` and `color.paper` are host-only and
-mark real money on the window frame and the title bar (ADR 0061), and the app's title bar is
-drawn by the host where the platform allows it (DESIGN-SYSTEM §7). #243 will save the windows in
+mark real money on the window frame and the title bar (ADR 0061), and the app's title bar is drawn
+by the host where the platform allows it (DESIGN-SYSTEM §7). #243 will save the windows in
 `workspace.json` version 5.
 
-ADR 0062 (#267, not merged yet) makes windows, a chart's identity, symbol and timeframe, and
-each node's owner (the chart or window it belongs to) a part of the graph, changed by typed host
-edits that the journal records and undo takes back. This record depends on it for every call
-below that changes a window or a chart. ADR 0065 (#270) adds app edits to the undo history: "The
-history keeps app edits as bytes it doesn't read", two byte strings in the open group that apply
-an edit and take it back, which an undo hands back for the app to apply (#317).
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) (#267) makes windows, a chart's identity,
+symbol and timeframe, and each node's owner (the chart or window it belongs to) a part of the graph,
+changed by typed host edits that the journal records and undo takes back. This record depends on it
+for every call below that changes a window or a chart. ADR 0065 (#270) adds app edits to the undo
+history: "The history keeps app edits as bytes it doesn't read", two byte strings in the open group
+that apply an edit and take it back, which an undo hands back for the app to apply (#317).
 
 A shell sees each window's charts with their symbols and readouts, the panels and their titles,
 the keys typed into its own controls and its own commands. Anyone can write one, so it can't be
@@ -116,8 +117,9 @@ The host draws and owns:
 - the title bar where the host draws it, with the window buttons, the app's icon and an entry
   that opens the plain window's Shells menu, and the `color.live` and `color.paper` marks on it
   and on the window frame;
-- the trust screens, the message dialogs of #277 and the settings form of ADR 0062, on a layer
-  above everything the shell and panels draw, with the input they take while open;
+- the trust screens, the message dialogs of #277 and the settings form of
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md), on a layer above everything the shell
+  and panels draw, with the input they take while open;
 - each window's chart layout, the charts in it and their input (pan, zoom, the crosshair,
   drawing tools), and the dividers between charts;
 - the panels open in each window, as graph nodes (ADR 0063), and a mark for each hidden panel
@@ -216,10 +218,12 @@ What a call changes goes in the undo history if it changes what the user's work 
 outside it if it changes only how the work is viewed:
 
 - Opening and closing a window, opening, closing and moving a panel, and setting a chart's symbol
-  and timeframe are ADR 0062's typed host edits, which the journal records and undo takes back.
-  Closing a window is one group: the window, its charts and the panels it owns go together.
-- Splitting, removing and moving a chart are ADR 0062's host edits for the chart together with an
-  app edit for the window's split tree, in one group, so an undo puts the chart back in its place
+  and timeframe are [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s typed host edits,
+  which the journal records and undo takes back. Closing a window is one group: the window, its
+  charts and the panels it owns go together.
+- Splitting, removing and moving a chart are
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s host edits for the chart together with
+  an app edit for the window's split tree, in one group, so an undo puts the chart back in its place
   in the layout.
 - Putting a chart in a link group, and the shares of a layout's dividers, are app edits (#317) in
   the history. The host draws the dividers and records a drag as one app edit on release.
@@ -231,8 +235,8 @@ A window holding only panels, with no chart, stays open.
 Run command sends the app's commands to the app and a plugin's through `Bus::invoke`. For a
 chart-plot entry the time and price come from the host's last secondary-button press on a chart,
 never from the shell, so a shell can't make up the point a command acts at. Open settings takes
-ADR 0062's target layer (a node, a chart, a window, the workspace, your defaults or a preset) and
-its view (primary or full).
+[ADR 0062](0062-layered-settings-presets-and-sharing.md)'s target layer (a node, a chart, a window,
+the workspace, your defaults or a preset) and its view (primary or full).
 
 Nothing a shell calls skips a trust screen: arming a live broker and approving a plugin stay the
 host's, and a command that sends an order passes the gate of ADR 0031 as one from a key press
@@ -251,7 +255,8 @@ writes its answer under its id; the other shells' states are kept as they were r
 workspace starts the shell with its state from the map, or nil.
 
 How a shell's state goes into a shared layout file, kept readable so the import preview can show
-what it changes, is #299's to decide (ADR 0062's share format).
+what it changes, is #299's to decide ([ADR 0062](0062-layered-settings-presets-and-sharing.md)'s
+share format).
 
 ### Swapping shells
 
@@ -294,8 +299,8 @@ area.
 - Replacing the shell replaces the whole look of the app without touching the charts, panels or
   graph, which is customization level 7 of achart-app VISION §4.
 - A shell can't keep a library of layouts in a store or fetch one from a gallery. A gallery is a
-  panel, which may have permissions, and a shared layout arrives as a share file of ADR 0062,
-  whose shell part #299 settles.
+  panel, which may have permissions, and a shared layout arrives as a share file of
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md), whose shell part #299 settles.
 - `Windows` gains panels per window and the items the shell placed, and its divider drawing and
   chart routing move inside a charts region. `MultiWindowApp` keeps `before_step` and the app's
   commands; most of `input` and `draw` moves to the shell.

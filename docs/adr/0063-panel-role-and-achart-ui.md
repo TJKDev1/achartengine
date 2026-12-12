@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-12
 - Issue: #268
-- Depends on: #267 (ADR 0062, PR #312)
+- Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
 - Amends: [ADR 0014](0014-host-calls.md) (a value answer and the text-measure call), [ADR 0059](0059-plugin-installs-and-grants.md) (the trust screens measure their text)
 
 ## Context
@@ -38,10 +38,11 @@ Several earlier records constrain it:
   what it returned.
 - #132: the widget library emits a semantic tree beside the draw list for screen readers.
 
-The settings a panel takes come from the layered settings of ADR 0062 (#267), which this record
-depends on and which isn't merged yet. It needs two things from 0062: a node's resolved settings
-in the map of [ADR 0008](0008-settings-replace-the-node.md), which Init already carries, and a
-description of the form to draw for them.
+The settings a panel takes come from the layered settings of
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) (#267), which this record depends on. It
+needs two things from 0062: a node's resolved settings in the map of
+[ADR 0008](0008-settings-replace-the-node.md), which Init already carries, and a description of the
+form to draw for them.
 
 `ABI_VERSION` is 10. The ADRs of 2026-12-12 change the plugin interface in several places (plugin
 tokens, the settings layout, the series, panel and shell roles, a clip command), and they all ship
@@ -116,33 +117,36 @@ Option 1 in each case.
 
 ### The role
 
-`Role::Panel` is tag 4 in the manifest. A panel is a graph node: its description names the
-plugin and the panel role, and its settings are the node's settings, resolved from ADR 0062's
-layers and checked against its schema before Init as any node's are. It answers Init, Update and
-OutputsFor as a compute plugin does, with whatever ports it declares, none included, as a service
-without ports already does ([ADR 0046](0046-service-contracts.md)).
+`Role::Panel` is tag 4 in the manifest. A panel is a graph node: its description names the plugin
+and the panel role, and its settings are the node's settings, resolved from
+[ADR 0062](0062-layered-settings-presets-and-sharing.md)'s layers and checked against its schema
+before Init as any node's are. It answers Init, Update and OutputsFor as a compute plugin does, with
+whatever ports it declares, none included, as a service without ports already does
+([ADR 0046](0046-service-contracts.md)).
 
 A panel is always journaled, because the user reaches it between steps. Journaling is what keeps a
 replay exact: a replay feeds back the changes the panel returned in each step and never sends it
 panel messages, so nothing the user did in the panel has to happen again.
 
-Opening a panel adds its node and closing it removes the node. These are host edits like any
-other, so the journal records them and an undo reopens a panel the user closed, with its settings
-and wires. Which window a panel is in is its node's owner, the record ADR 0062 keeps for each
-node (#326), and nothing else records it. The owner is set with the add and journaled with it, so
-an undo of a close puts the node back with the owner it had, in the window it was closed from, and
-removing a window removes the panels it owns in the same group. Whether a panel is shown or hidden,
-such as one the shell shows only when asked ([ADR 0064](0064-shell-role.md)), is view state
-outside the graph; hiding keeps its node and state.
+Opening a panel adds its node and closing it removes the node. These are host edits like any other,
+so the journal records them and an undo reopens a panel the user closed, with its settings and
+wires. Which window a panel is in is its node's owner, the record
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) keeps for each node (#326), and nothing
+else records it. The owner is set with the add and journaled with it, so an undo of a close puts the
+node back with the owner it had, in the window it was closed from, and removing a window removes the
+panels it owns in the same group. Whether a panel is shown or hidden, such as one the shell shows
+only when asked ([ADR 0064](0064-shell-role.md)), is view state outside the graph; hiding keeps its
+node and state.
 
-A settings edit replaces the node (ADR 0008), so the panel starts again from Init and loses what
-it held in memory, such as a scroll position or a half-typed field. That is acceptable because a
+A settings edit replaces the node (ADR 0008), so the panel starts again from Init and loses what it
+held in memory, such as a scroll position or a half-typed field. That is acceptable because a
 settings edit is something the user does in the settings form, away from the panel, and two rules
-keep it cheap: a panel's look comes from theme tokens, its own declared under ADR 0060 for
-anything the engine doesn't name, and never from settings, so restyling a panel replaces nothing
-(the decoder refuses a panel's settings schema that has style groups, ADR 0062);
-and whatever UI state should outlast a replace, a restart or a reopen, such as a watchlist's
-symbols, its column widths or its sort, goes in the plugin's store, which saves with the workspace
+keep it cheap: a panel's look comes from theme tokens, its own declared under ADR 0060 for anything
+the engine doesn't name, and never from settings, so restyling a panel replaces nothing (the decoder
+refuses a panel's settings schema that has style groups,
+[ADR 0062](0062-layered-settings-presets-and-sharing.md)); and whatever UI state should outlast a
+replace, a restart or a reopen, such as a watchlist's symbols, its column widths or its sort, goes
+in the plugin's store, which saves with the workspace
 ([ADR 0055](0055-desktop-workspaces-and-node-links.md)).
 
 ### The messages
@@ -252,8 +256,9 @@ host. `achart-desktop` may depend on `achart-ui`, and draws its trust screens an
 with it. The trust screens then measure their text, in place of ADR 0059's estimate of 0.6 font
 sizes a character; their rules about what they show don't change.
 
-A panel draws no settings form. The host draws it from ADR 0062's form description with these
-widgets, so every plugin's settings look and behave alike.
+A panel draws no settings form. The host draws it from
+[ADR 0062](0062-layered-settings-presets-and-sharing.md)'s form description with these widgets, so
+every plugin's settings look and behave alike.
 
 Each widget emits an `achart_draw::semantic::Node`: a role such as button, list, row, text field,
 table or cell, a name, a value, its states (focused, selected, disabled) and its rectangle. The
@@ -271,8 +276,9 @@ messages' types live in a `panel` module of `achart-abi`, which already depends 
 ## Consequences
 
 - A panel reuses what every node has: ports and tags, grants, the licence record, the order gate,
-  the store and journaling. What it needs besides is written above: ADR 0062's owner record for
-  its window, and what a settings edit costs it.
+  the store and journaling. What it needs besides is written above:
+  [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s owner record for its window, and what a
+  settings edit costs it.
 - `achart-ui` is linked into each panel, so a panel built with an older version keeps its
   behaviour and takes the current theme's look. A fix to a widget reaches a panel when it is built
   again.
