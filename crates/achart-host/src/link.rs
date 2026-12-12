@@ -12,7 +12,7 @@ use core::cell::{Cell, RefCell};
 use core::mem;
 
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
-use crate::{MAX_UNANSWERED_REQUESTS, Meter};
+use crate::{MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -292,6 +292,19 @@ struct Stream {
     /// The events waiting in `arrived`, and the bytes of their messages.
     unread_events: usize,
     unread_bytes: usize,
+    /// The limits its unread results count against.
+    budget: Budget,
+}
+
+/// The limits a stream's unread results count against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Budget {
+    /// [`MAX_UNREAD_SOCKET_EVENTS`] and [`MAX_UNREAD_SOCKET_BYTES`], shared by the node's
+    /// connections, subscriptions and serve calls.
+    #[default]
+    Shared,
+    /// [`MAX_UNREAD_INVOCATIONS`], for the stream of the node's command invocations alone.
+    Invocations,
 }
 
 /// Whether a connection may take a send (see [`Inbox::stream_state`]).
@@ -356,6 +369,16 @@ impl Inbox {
     /// Expects a stream of events for connect call `id`.
     pub(crate) fn open_stream(&self, id: u64) {
         self.0.borrow_mut().streams.insert(id, Stream::default());
+    }
+
+    /// Expects a stream of invocations for handle-commands call `id`, with a budget of its own
+    /// (see [`MAX_UNREAD_INVOCATIONS`]).
+    pub(crate) fn open_invocations(&self, id: u64) {
+        let stream = Stream {
+            budget: Budget::Invocations,
+            ..Stream::default()
+        };
+        self.0.borrow_mut().streams.insert(id, stream);
     }
 
     /// Queues an event of connection `id` for the node, or a failure, which ends the stream.
@@ -428,9 +451,12 @@ impl Inbox {
     }
 
     /// Queues `invocation`, an encoded [`Invocation`](achart_abi::commands::Invocation), for
-    /// handle-commands call `id`, whose stream [`open_stream`](Self::open_stream) opened
-    /// (ADR 0052). Invocations come from the app, so they add no licence, and count against the
-    /// limits a subscription's messages do.
+    /// handle-commands call `id`, whose stream [`open_invocations`](Self::open_invocations)
+    /// opened (ADR 0052). Invocations come from the app, so they add no licence. They count
+    /// against [`MAX_UNREAD_INVOCATIONS`], past which the call fails.
+    ///
+    /// The invocation is a declared command's id and a point, so its bytes aren't limited apart
+    /// from that count.
     ///
     /// # Errors
     ///
@@ -452,12 +478,19 @@ impl Inbox {
         encode: impl FnOnce() -> Result<Vec<u8>, HostError>,
     ) -> Result<(), StreamEnded> {
         let mut results = self.0.borrow_mut();
-        let budget = unread_budget(&results.streams);
+        let shared = unread_budget(&results.streams);
         let stream = results
             .streams
             .get_mut(&id)
             .filter(|stream| !stream.ended)
             .ok_or(StreamEnded)?;
+        let budget = match stream.budget {
+            Budget::Shared => shared,
+            Budget::Invocations => (
+                MAX_UNREAD_INVOCATIONS.saturating_sub(stream.unread_events),
+                usize::MAX,
+            ),
+        };
         let outcome = count_unread(stream, budget, len).and_then(|()| encode());
         let failed = outcome.is_err();
         // The failure is the last result the stream gets.
@@ -645,10 +678,13 @@ fn hide_in<T>(outcome: &mut Result<T, HostError>, hidden: &[String]) {
     }
 }
 
-/// How many more unread events, and bytes of messages, the node may hold over all its
-/// connections.
+/// How many more unread events, and bytes of messages, the node may hold over all its streams
+/// but the one of its invocations, which has its own.
 fn unread_budget(streams: &BTreeMap<u64, Stream>) -> (usize, usize) {
-    let (events, bytes) = streams.values().fold((0, 0), |(events, bytes), stream| {
+    let shared = streams
+        .values()
+        .filter(|stream| stream.budget == Budget::Shared);
+    let (events, bytes) = shared.fold((0, 0), |(events, bytes), stream| {
         (events + stream.unread_events, bytes + stream.unread_bytes)
     });
     (

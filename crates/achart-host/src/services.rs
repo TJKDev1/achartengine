@@ -1012,7 +1012,7 @@ impl HostServices {
         let id = self.next_id;
         self.next_id += 1;
         let inbox = self.link.inbox();
-        inbox.open_stream(id);
+        inbox.open_invocations(id);
         bus.add_handler(&self.plugin, inbox, id);
         self.handling = Some(id);
         Ok(id)

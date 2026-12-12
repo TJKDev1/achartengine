@@ -13,8 +13,8 @@ use alloc::vec::Vec;
 use super::{HostServices, Logs};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_SOCKET_EVENTS, NodeLink,
-    Plugin, PluginCommands, Region, Runtime, copy_in, copy_out,
+    Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_INVOCATIONS,
+    MAX_UNREAD_SOCKET_EVENTS, NodeLink, Plugin, PluginCommands, Region, Runtime, copy_in, copy_out,
 };
 
 const MARKER: &str = "test.marker";
@@ -264,6 +264,51 @@ fn invocations_and_messages_arrive_in_the_order_they_were_sent() {
 }
 
 #[test]
+fn a_node_full_of_messages_still_takes_an_invocation() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let permission = Permission::Bus {
+        publish: Vec::new(),
+        subscribe: vec!["crosshair.1".into()],
+    };
+    let (mut node, link) = node_on(Some(&bus), MARKER, marker_commands(), &[permission]);
+    let subscribe = HostRequest::Subscribe {
+        topic: "crosshair.1",
+    };
+    assert_eq!(call(&mut node, &subscribe), HostResponse::Pending { id: 0 });
+    assert_eq!(
+        call(&mut node, &HostRequest::HandleCommands),
+        HostResponse::Pending { id: 1 }
+    );
+    for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
+        bus.publish("crosshair.1", vec![1]).unwrap();
+    }
+    bus.deliver();
+    let mark = invocation("mark", None);
+    bus.invoke(MARKER, &mark).unwrap();
+    bus.publish("crosshair.1", vec![2]).unwrap();
+    bus.deliver();
+    let results = link.take_results();
+    let [.., invocation, message] = results.as_slice() else {
+        panic!("too few results: {}", results.len());
+    };
+    assert_eq!(invocation, &invoked(1, &mark), "the command arrives");
+    assert!(
+        matches!(
+            message,
+            CallResult {
+                id: 0,
+                outcome: Err(HostError {
+                    kind: ErrorKind::TooLarge,
+                    ..
+                }),
+            }
+        ),
+        "the messages' limit still holds: {message:?}"
+    );
+}
+
+#[test]
 fn handling_commands_needs_commands_and_a_bus_and_happens_once() {
     let bus = Bus::new();
     let (mut without, _link) = node_on(Some(&bus), MARKER, Commands::default(), &[]);
@@ -339,16 +384,20 @@ fn a_node_that_falls_behind_loses_its_handling() {
     bus.install_commands(MARKER, marker_commands());
     let (mut node, link) = handling_marker(&bus);
     let mark = invocation("mark", None);
-    // The bus holds as many in its queue as a node may hold unread, so the last arrives in
-    // a second delivery, before the node takes the others.
-    for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
+    for _ in 0..=MAX_UNREAD_INVOCATIONS {
         bus.invoke(MARKER, &mark).unwrap();
     }
     bus.deliver();
-    bus.invoke(MARKER, &mark).unwrap();
-    bus.deliver();
     let results = link.take_results();
-    assert_eq!(results.len(), MAX_UNREAD_SOCKET_EVENTS + 1);
+    assert_eq!(results.len(), MAX_UNREAD_INVOCATIONS + 1);
+    assert!(
+        results
+            .iter()
+            .rev()
+            .skip(1)
+            .all(|result| result.outcome.is_ok()),
+        "as many as the limit arrive"
+    );
     assert!(
         matches!(
             results.last(),
