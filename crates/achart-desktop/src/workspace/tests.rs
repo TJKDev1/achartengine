@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    Drawing, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode, Timestamp, WindowId,
+    Drawing, LayerScope, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode,
+    SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, Workspace};
@@ -480,16 +481,31 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
 }
 
 #[test]
-fn a_save_refuses_a_graph_with_windows_or_charts() {
+fn a_save_refuses_a_graph_with_windows_or_layers() {
     let folder = empty_folder("workspace-graph-charts");
     let mut host = reopening_host(&empty_folder("workspace-graph-charts-stores"), &[]);
     assert!(host.graph_mut().add_window(WindowId(3)));
     let error = host.save_workspace(&folder, &[]).unwrap_err();
-    assert!(matches!(error, WorkspaceError::ChartsInGraph), "{error:?}");
+    assert!(matches!(error, WorkspaceError::NeedsVersion6), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "can't save the graph's windows and charts in workspace.json format version 5"
+        "can't save the graph's windows, charts, owners or settings layers in workspace.json \
+         format version 5"
     );
     assert!(error.source().is_none());
+    assert!(!folder.exists(), "nothing was written");
+
+    let mut host = reopening_host(&empty_folder("workspace-graph-layers-stores"), &[]);
+    let layer = SettingsLayer {
+        scope: LayerScope::Workspace,
+        version: 1,
+        values: Vec::new(),
+    };
+    host.graph_mut().set_layer(b"sma".to_vec(), layer).unwrap();
+    let error = host.save_workspace(&folder, &[]).unwrap_err();
+    assert!(
+        matches!(error, WorkspaceError::NeedsVersion6),
+        "a layer: {error:?}"
+    );
     assert!(!folder.exists(), "nothing was written");
 }

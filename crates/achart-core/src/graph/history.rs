@@ -36,6 +36,7 @@ use crate::chart::{ChartId, ChartState, Owner, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
+use crate::layer::SettingsLayer;
 
 /// How many steps the history keeps unless the host sets another limit.
 const DEFAULT_UNDO_LIMIT: usize = 1000;
@@ -324,6 +325,10 @@ pub(super) enum InverseEdit {
     RemoveChart { id: ChartId },
     /// [`HostEdit::SetOwner`].
     SetOwner { node: NodeId, owner: Option<Owner> },
+    /// [`HostEdit::SetLayer`], putting a layer back or setting its old values.
+    SetLayer { key: Vec<u8>, layer: SettingsLayer },
+    /// [`HostEdit::RemoveLayer`].
+    RemoveLayer { key: Vec<u8> },
 }
 
 impl InverseEdit {
@@ -362,7 +367,9 @@ impl InverseEdit {
             | Self::AddChart { .. }
             | Self::SetChart { .. }
             | Self::RemoveChart { .. }
-            | Self::SetOwner { .. } => Vec::new(),
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. } => Vec::new(),
         }
     }
 
@@ -409,6 +416,11 @@ impl InverseEdit {
                 node: *node,
                 owner: *owner,
             },
+            Self::SetLayer { key, layer } => HostEdit::SetLayer {
+                key: key.clone(),
+                layer: layer.clone(),
+            },
+            Self::RemoveLayer { key } => HostEdit::RemoveLayer { key: key.clone() },
         }
     }
 
@@ -463,6 +475,11 @@ impl InverseEdit {
                 node: *node,
                 owner: *owner,
             },
+            Self::SetLayer { key, layer } => SavedEdit::SetLayer {
+                key: key.clone(),
+                layer: layer.clone(),
+            },
+            Self::RemoveLayer { key } => SavedEdit::RemoveLayer { key: key.clone() },
         }
     }
 
@@ -517,6 +534,11 @@ impl InverseEdit {
                 node: *node,
                 owner: *owner,
             },
+            SavedEdit::SetLayer { key, layer } => Self::SetLayer {
+                key: key.clone(),
+                layer: layer.clone(),
+            },
+            SavedEdit::RemoveLayer { key } => Self::RemoveLayer { key: key.clone() },
         }
     }
 }
@@ -713,7 +735,9 @@ impl Inverse {
                 | InverseEdit::AddChart { .. }
                 | InverseEdit::SetChart { .. }
                 | InverseEdit::RemoveChart { .. }
-                | InverseEdit::SetOwner { .. },
+                | InverseEdit::SetOwner { .. }
+                | InverseEdit::SetLayer { .. }
+                | InverseEdit::RemoveLayer { .. },
             )
             | None => None,
         };

@@ -91,6 +91,7 @@ mod drawing;
 mod graph;
 mod hash;
 mod journal;
+mod layer;
 mod meta;
 mod recompute;
 mod rng;
@@ -112,6 +113,7 @@ pub use graph::{
     RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt, Unconnected, UndoError,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
+pub use layer::{LayerError, LayerScope, SettingsLayer};
 pub use meta::{ColumnMeta, Licence, LicenceRule, Precision, Unit};
 pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;

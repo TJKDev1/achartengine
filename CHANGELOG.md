@@ -95,6 +95,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   with `WorkspaceError::ChartsInGraph` until format version 6 (#326, ADR 0062).
 - **draw, frontend-canvas:** `Command` has a `Clip` variant, so exhaustive matches on it need a
   new arm, and `Canvas2d` has `save`, `restore`, `translate` and `clip` (#290).
+- **core, workspace, desktop:** `HostEdit` and `SavedEdit` have `SetLayer` and `RemoveLayer`
+  variants, `LoadError` has `EmptyLayerKey` and `NoSuchScope` variants, `SavedGraph` has a
+  `layers` field and `Unbuilt` a `layers` field. `Graph::remove`, `remove_chart` and
+  `remove_window` also remove the settings layers scoped to what they remove, in the same group.
+  `WorkspaceError`'s `ChartsInGraph` is `NeedsVersion6`, and `Host::save_workspace` returns it
+  for a graph with settings layers too (#296, ADR 0062).
 
 ### Added
 
@@ -119,6 +125,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   records and undo takes back. `Graph::add_owned` and `add_described_owned` add a node with its
   owner in one step, `set_owner` changes it, and `owner` and `owned_by` read it. Removing a
   chart or a window removes the nodes it owns in the same group (#326, ADR 0062).
+- **core:** settings layers (`SettingsLayer`), each under a key the host chooses, with a scope
+  (`LayerScope`: the workspace, a chart, a window or a node), a settings version and values the
+  graph doesn't read, as host edits the journal records and undo takes back:
+  `Graph::set_layer`, `remove_layer`, `layer`, `layers` and `layers_scoped`. Removing a chart,
+  a window or a node takes the layers scoped to it in the same group, and a load refuses a
+  layer whose scope wasn't saved (#296, ADR 0062).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

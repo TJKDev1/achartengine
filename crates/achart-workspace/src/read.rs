@@ -182,6 +182,7 @@ fn graph(
         windows: BTreeSet::new(),
         charts: BTreeMap::new(),
         owners: BTreeMap::new(),
+        layers: BTreeMap::new(),
         history,
     })
 }

@@ -54,10 +54,10 @@ pub enum WorkspaceError {
     /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
-    /// The graph has windows, charts or node owners, or its undo history names some, which
-    /// this format version can't hold ([`fits_format`]). An owner can't exist without a chart
-    /// or window, so the message names only those.
-    ChartsInGraph,
+    /// The graph has windows, charts, node owners or settings layers, or its undo history
+    /// names some, which this format version can't hold ([`fits_format`]). Version 6 (#296)
+    /// holds them.
+    NeedsVersion6,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -67,10 +67,10 @@ impl fmt::Display for WorkspaceError {
             Self::Read(error) => write!(f, "{error}"),
             Self::Load(error) => write!(f, "can't load the graph: {error}"),
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
-            Self::ChartsInGraph => write!(
+            Self::NeedsVersion6 => write!(
                 f,
-                "can't save the graph's windows and charts in workspace.json format version \
-                 {FORMAT_VERSION}"
+                "can't save the graph's windows, charts, owners or settings layers in \
+                 workspace.json format version {FORMAT_VERSION}"
             ),
         }
     }
@@ -83,7 +83,7 @@ impl error::Error for WorkspaceError {
             Self::Read(error) => Some(error),
             Self::Load(error) => Some(error),
             Self::Windows(error) => Some(error),
-            Self::ChartsInGraph => None,
+            Self::NeedsVersion6 => None,
         }
     }
 }
@@ -162,10 +162,10 @@ impl Host {
     /// # Errors
     ///
     /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
-    /// [`WorkspaceError::ChartsInGraph`] if the graph has windows, charts or owners, both before
-    /// anything is written, and [`WorkspaceError::Io`] if a file or folder can't be read,
-    /// written, renamed or deleted. The host keeps its stores where they were unless every file
-    /// was renamed into place.
+    /// [`WorkspaceError::NeedsVersion6`] if the graph has windows, charts, owners or settings
+    /// layers, both before anything is written, and [`WorkspaceError::Io`] if a file or folder
+    /// can't be read, written, renamed or deleted. The host keeps its stores where they were
+    /// unless every file was renamed into place.
     pub fn save_workspace(
         &mut self,
         folder: &Path,
@@ -174,7 +174,7 @@ impl Host {
         check_windows(windows).map_err(WorkspaceError::Windows)?;
         let mut graph = self.graph().save();
         if !fits_format(&graph) {
-            return Err(WorkspaceError::ChartsInGraph);
+            return Err(WorkspaceError::NeedsVersion6);
         }
         let plugins = folder.join(PLUGINS_FOLDER);
         let stores = self.storage.borrow().folder().to_path_buf();
