@@ -336,6 +336,24 @@ fn the_users_and_the_workspaces_changes_lie_on_top() {
         ["stone", "Your changes"],
         "a workspace beside the preferences shares the user's file"
     );
+    let folder_of_user = files.user.parent().unwrap().to_owned();
+    for other in [
+        folder_of_user.join(".").join(THEME_FILE),
+        folder_of_user.join("workspace").join("..").join(THEME_FILE),
+    ] {
+        files.workspace = Some(other.clone());
+        let shared = ThemeStack::build(
+            &appearance("stone", &[], ModeSetting::Dark),
+            &files,
+            options(Mode::Dark),
+        );
+        assert_eq!(
+            names(&shared),
+            ["stone", "Your changes"],
+            "the same file by another path: {}",
+            other.display()
+        );
+    }
     fs::remove_dir_all(folder).unwrap();
 }
 

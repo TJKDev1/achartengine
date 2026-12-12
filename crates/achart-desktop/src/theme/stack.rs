@@ -60,8 +60,8 @@ impl ThemeFiles {
 pub struct ThemeOptions {
     /// The operating system's mode, which the `system` mode setting follows.
     pub system_mode: Mode,
-    /// Whether the operating system asks for reduced motion. Every duration is then 0, whatever a
-    /// layer sets.
+    /// Whether to stop motion, as the operating system asks (#373). Every duration is then 0,
+    /// whatever a layer sets.
     pub reduced_motion: bool,
     /// Whether the app runs in safe mode, which reads no theme file: the stack is the base, the
     /// built-in `color-blind` overlay if the user picked it, and the mode.
@@ -132,7 +132,8 @@ impl ThemeStack {
             }
         }
         stack.read_changes(ThemeSource::User, &files.user, "Your changes");
-        if let Some(workspace) = files.workspace.as_ref().filter(|path| **path != files.user) {
+        let shared = |path: &&PathBuf| same_file(path, &files.user);
+        if let Some(workspace) = files.workspace.as_ref().filter(|path| !shared(path)) {
             stack.read_changes(ThemeSource::Workspace, workspace, "This workspace");
         }
         stack
@@ -231,6 +232,15 @@ impl ThemeStack {
 
     fn report(&mut self, source: ThemeSource, problem: FileProblem) {
         self.problems.push(ThemeProblem { source, problem });
+    }
+}
+
+/// Whether `a` and `b` name one file, such as `data/./theme.toml` and `data/theme.toml`. Paths
+/// that can't be resolved, as when a file is missing, are compared as they are written.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        (Err(_), _) | (_, Err(_)) => a == b,
     }
 }
 

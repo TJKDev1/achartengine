@@ -361,7 +361,8 @@ impl Demo {
     /// Switches between light and dark mode, and saves the choice. A save that fails still
     /// switches the mode for this run.
     fn toggle_theme(&mut self) {
-        self.appearance.mode = match self.theme.mode() {
+        // The user's mode, not the theme's: a theme fixed to one mode would swallow the toggle.
+        self.appearance.mode = match self.appearance.mode.mode(self.system_mode) {
             Mode::Light => ModeSetting::Dark,
             Mode::Dark => ModeSetting::Light,
         };
