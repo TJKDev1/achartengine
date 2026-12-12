@@ -6,8 +6,10 @@
 //! hue checks and its colour picker all convert through here, so they agree on what a colour's
 //! lightness and hue are.
 //!
-//! The conversions are Björn Ottosson's, which CSS Color 4 uses. They run in `f64` with `libm`
-//! for the cube root, the sRGB curve and the trigonometry, so every platform gets the same bits.
+//! The conversions are Björn Ottosson's, with the matrices CSS Color 4 computes to 16 digits.
+//! White's lightness then lies within 1e-15 of 1, and every grey's chroma below 1e-15, where
+//! Ottosson's published 10-digit matrices miss by up to 4e-8. They run in `f64` with `libm` for the cube root, the sRGB
+//! curve and the trigonometry, so every platform gets the same bits.
 
 use core::f64::consts::PI;
 
@@ -65,16 +67,22 @@ impl Color {
     /// The sRGB colour for `color`.
     ///
     /// A colour outside sRGB keeps its lightness and hue and loses chroma until it fits. The
-    /// chroma is found by halving the step 20 times, so it lies below the edge of sRGB by less
-    /// than a millionth of the original chroma, and every platform finds the same colour. A
-    /// lightness above 1 gives white and one below 0 black, and a negative chroma counts as 0.
+    /// search starts from a chroma of 0.5, above sRGB's largest of about 0.32, and halves its
+    /// step 20 times, so the chroma it finds lies below the edge of sRGB by less than
+    /// 0.5 / 2^20, about 5e-7, and every platform finds the same colour.
+    ///
+    /// A lightness above 1 gives white and one below 0 black, and a negative chroma counts as 0.
+    /// A NaN lightness or chroma counts as 0, as does a hue that isn't finite
+    /// ([`Oklch::to_oklab`]), so a NaN lightness gives black and a NaN chroma a grey.
     #[must_use]
     pub fn from_oklch(color: Oklch) -> Self {
         let linear_at = |chroma| Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
+        // `max` returns 0 for a NaN chroma.
         let chroma = color.chroma.max(0.0);
         let mut linear = linear_at(chroma);
         if !fits(linear) {
-            linear = linear_at(largest_fitting_chroma(chroma, |c| fits(linear_at(c))));
+            let start = chroma.min(MAX_SEARCHED_CHROMA);
+            linear = linear_at(largest_fitting_chroma(start, |c| fits(linear_at(c))));
         }
         let [r, g, b] = linear.map(byte_from_linear);
         Self {
@@ -94,13 +102,19 @@ impl Color {
 
 impl Oklch {
     /// The same colour in OKLab.
+    ///
+    /// A NaN lightness or chroma counts as 0, as does a hue that isn't finite, so no NaN reaches
+    /// the result and a grey with a NaN hue stays a grey.
     #[must_use]
     pub fn to_oklab(self) -> Oklab {
-        let radians = self.hue * PI / 180.0;
+        let zero_if_nan = |part: f64| if part.is_nan() { 0.0 } else { part };
+        let chroma = zero_if_nan(self.chroma);
+        let hue = if self.hue.is_finite() { self.hue } else { 0.0 };
+        let radians = hue * PI / 180.0;
         Oklab {
-            lightness: self.lightness,
-            a: self.chroma * libm::cos(radians),
-            b: self.chroma * libm::sin(radians),
+            lightness: zero_if_nan(self.lightness),
+            a: chroma * libm::cos(radians),
+            b: chroma * libm::sin(radians),
             alpha: self.alpha,
         }
     }
@@ -108,12 +122,25 @@ impl Oklch {
 
 impl Oklab {
     /// The same colour in OKLCH, with the hue from 0 up to 360.
+    ///
+    /// A chroma below 1e-6 becomes 0 with a hue of 0, so every grey reads as a grey. A grey's
+    /// chroma from rounding is at most about 1e-15, and the least colourful colour that isn't
+    /// a grey, `#feffff`, has a chroma of about 1e-3.
     #[must_use]
     pub fn to_oklch(self) -> Oklch {
+        let chroma = libm::hypot(self.a, self.b);
+        if chroma < GREY_CHROMA {
+            return Oklch {
+                lightness: self.lightness,
+                chroma: 0.0,
+                hue: 0.0,
+                alpha: self.alpha,
+            };
+        }
         let degrees = libm::atan2(self.b, self.a) * 180.0 / PI;
         Oklch {
             lightness: self.lightness,
-            chroma: libm::hypot(self.a, self.b),
+            chroma,
             hue: libm::fmod(degrees + 360.0, 360.0),
             alpha: self.alpha,
         }
@@ -126,32 +153,75 @@ impl Oklab {
     }
 }
 
+/// Below this chroma, [`Oklab::to_oklch`] calls a colour a grey.
+const GREY_CHROMA: f64 = 1e-6;
+
+/// Where the search for a chroma that fits sRGB starts, above sRGB's largest of about 0.32. A
+/// larger start, such as an infinite chroma, would spend the 20 halvings far outside sRGB.
+const MAX_SEARCHED_CHROMA: f64 = 0.5;
+
 /// Linear sRGB to the cone responses OKLab starts from, before their cube roots.
 const LINEAR_SRGB_TO_LMS: [[f64; 3]; 3] = [
-    [0.412_221_470_8, 0.536_332_536_3, 0.051_445_992_9],
-    [0.211_903_498_2, 0.680_699_545_1, 0.107_396_956_6],
-    [0.088_302_461_9, 0.281_718_837_6, 0.629_978_700_5],
+    [
+        0.412_221_469_470_762_9,
+        0.536_332_537_261_734_9,
+        0.051_445_993_267_502_2,
+    ],
+    [
+        0.211_903_495_817_825_1,
+        0.680_699_550_645_234_4,
+        0.107_396_953_536_940_5,
+    ],
+    [
+        0.088_302_459_190_056_4,
+        0.281_718_839_136_121_5,
+        0.629_978_701_673_822_2,
+    ],
 ];
 
 /// The cube roots of the cone responses to OKLab.
 const LMS_TO_OKLAB: [[f64; 3]; 3] = [
-    [0.210_454_255_3, 0.793_617_785, -0.004_072_046_8],
-    [1.977_998_495_1, -2.428_592_205, 0.450_593_709_9],
-    [0.025_904_037_1, 0.782_771_766_2, -0.808_675_766],
+    [
+        0.210_454_268_309_314,
+        0.793_617_774_702_305_4,
+        -0.004_072_043_011_619_3,
+    ],
+    [
+        1.977_998_532_431_168_4,
+        -2.428_592_242_048_58,
+        0.450_593_709_617_411,
+    ],
+    [
+        0.025_904_042_465_547_8,
+        0.782_771_712_457_529_6,
+        -0.808_675_754_923_077_4,
+    ],
 ];
 
 /// OKLab to the cube roots of the cone responses.
 const OKLAB_TO_LMS: [[f64; 3]; 3] = [
-    [1.0, 0.396_337_777_4, 0.215_803_757_3],
-    [1.0, -0.105_561_345_8, -0.063_854_172_8],
-    [1.0, -0.089_484_177_5, -1.291_485_548],
+    [1.0, 0.396_337_777_376_174_9, 0.215_803_757_309_913_6],
+    [1.0, -0.105_561_345_815_658_6, -0.063_854_172_825_813_3],
+    [1.0, -0.089_484_177_529_811_9, -1.291_485_548_019_409_2],
 ];
 
 /// The cone responses to linear sRGB.
 const LMS_TO_LINEAR_SRGB: [[f64; 3]; 3] = [
-    [4.076_741_662_1, -3.307_711_591_3, 0.230_969_929_2],
-    [-1.268_438_004_6, 2.609_757_401_1, -0.341_319_396_5],
-    [-0.004_196_086_3, -0.703_418_614_7, 1.707_614_701],
+    [
+        4.076_741_636_075_958,
+        -3.307_711_539_258_063,
+        0.230_969_903_182_104_3,
+    ],
+    [
+        -1.268_437_973_285_031_5,
+        2.609_757_349_287_688,
+        -0.341_319_376_002_657,
+    ],
+    [
+        -0.004_196_076_138_675_6,
+        -0.703_418_617_935_936_2,
+        1.707_614_694_074_611_7,
+    ],
 ];
 
 /// `matrix` times the column `vector`.
@@ -160,10 +230,20 @@ fn multiply(matrix: &[[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     matrix.map(|[a, b, c]| a * x + b * y + c * z)
 }
 
-/// Whether linear red, green and blue light all lie in sRGB.
+/// Whether linear red, green and blue light all lie in sRGB, give or take [`ROUNDING`].
 fn fits(linear: [f64; 3]) -> bool {
-    linear.iter().all(|c| (0.0..=1.0).contains(c))
+    linear
+        .iter()
+        .all(|c| (-ROUNDING..=1.0 + ROUNDING).contains(c))
 }
+
+/// How far outside 0 to 1 a channel of linear light may lie and still count as in sRGB.
+///
+/// Some hues run along a face of sRGB, such as `#000005`'s along the face where red is 0. On
+/// one, rounding puts a channel a few times 1e-19 either side of 0, and without this margin the
+/// search for the largest chroma that fits would stop far short of the face. Half a byte is at
+/// least 1.5e-4 of linear light, so the margin never changes a byte.
+const ROUNDING: f64 = 1e-9;
 
 /// The largest chroma up to `chroma` that `fits`, found by halving the step 20 times from
 /// `chroma`. The result is below the true edge by less than `chroma` / 2^20.

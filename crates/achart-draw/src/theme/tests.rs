@@ -474,6 +474,11 @@ fn bad_colours_are_refused() {
         "\"oklch(0.5 0 inf)\"",
         "\"oklch(0.5 0 x%)\"",
         "\"oklch(inf% 0 0)\"",
+        "\"oklch(none% 0 0)\"",
+        "\"oklch(0.5 0 nonedeg)\"",
+        "\"oklch(0.5 0 20de)\"",
+        "\"oklch(0.5 0 deg)\"",
+        "\"oklch(0.5 0 20dég)\"",
     ];
     for value in values {
         assert_refused(&[(
@@ -508,7 +513,11 @@ fn theme_files_take_oklch_as_well_as_hex() {
             "opacity as a percentage",
         ),
         ("oklch(1 0 0)", Color::rgb(255, 255, 255), "white"),
-        ("oklch(0% 0 0)", Color::rgb(0, 0, 0), "black"),
+        (
+            "oklch(0.62796 0.25768 29.234DEG)",
+            red,
+            "degrees in capitals",
+        ),
         ("oklch(0.7 0.4 150)", Color::rgb(0, 190, 88), "outside sRGB"),
     ];
     for (value, color, case) in cases {
@@ -633,4 +642,33 @@ fn override_files_refuse_a_base() {
         Ok([(LengthToken::ThinLineWidth, 0.0)].into()),
         "a length of 0"
     );
+}
+
+#[test]
+fn any_oklch_part_may_be_none() {
+    let red = Color::rgb(255, 0, 0);
+    let cases = [
+        ("oklch(1 none 120)", Color::rgb(255, 255, 255), "no chroma"),
+        ("oklch(NONE 0 0)", Color::rgb(0, 0, 0), "no lightness"),
+        (
+            "oklch(0.62796 0.25768 none)",
+            Color::from_oklch(crate::Oklch {
+                lightness: 0.627_96,
+                chroma: 0.257_68,
+                hue: 0.0,
+                alpha: 1.0,
+            }),
+            "no hue",
+        ),
+        (
+            "oklch(0.62796 0.25768 29.234 / none)",
+            Color { a: 0, ..red },
+            "no opacity",
+        ),
+        ("oklch(0% 0 0)", Color::rgb(0, 0, 0), "black"),
+    ];
+    for (value, color, case) in cases {
+        let theme = Theme::parse(&alloc::format!("color.up = \"{value}\"")).unwrap();
+        assert_eq!(theme.color(ColorToken::Up), color, "{case}");
+    }
 }

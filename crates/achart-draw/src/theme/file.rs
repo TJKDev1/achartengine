@@ -26,10 +26,10 @@ impl Theme {
     ///
     /// `base` names the [`Palette`] and may come before or after the tokens; without it the theme
     /// starts from the default palette. Colours are `"#rrggbb"` or `"#rrggbbaa"` in quotes, or
-    /// OKLCH as in CSS, `"oklch(L C H)"` or `"oklch(L C H / A)"`: lightness from 0 to 1, chroma,
-    /// hue in degrees and opacity from 0 to 1, where lightness, chroma and opacity may also be
-    /// percentages and a colour outside sRGB loses chroma until it fits ([`Color::from_oklch`]).
-    /// Lengths are a number of pixels, at least 0, and durations a whole number of milliseconds. A
+    /// OKLCH as in CSS: `"oklch(L C H)"` or `"oklch(L C H / A)"`, with lightness and opacity from
+    /// 0 to 1 and the hue in degrees. Lightness, chroma and opacity may be percentages, and any
+    /// part may be `none`, which counts as 0. A colour outside sRGB loses chroma until it fits
+    /// ([`Color::from_oklch`]). Lengths are a number of pixels, at least 0, and durations a whole number of milliseconds. A
     /// length of 0 hides what it sizes, such as text or a line. Blank lines and lines starting
     /// with `#` are skipped; a `#` after a value is part of the value, unlike in TOML. Each name
     /// may appear once.
@@ -242,7 +242,7 @@ fn read_hex(text: &str) -> Option<Color> {
 }
 
 /// The colour written as `oklch(L C H)` or `oklch(L C H / A)`, CSS's syntax without commas.
-/// The name may be in either case.
+/// The name and the units may be in either case.
 fn read_oklch(text: &str) -> Option<Color> {
     let (name, rest) = text.split_once('(')?;
     let arguments = rest.strip_suffix(')')?;
@@ -263,17 +263,34 @@ fn read_oklch(text: &str) -> Option<Color> {
         lightness: read_fraction(lightness, 1.0)?,
         // CSS counts 100% chroma as 0.4.
         chroma: read_fraction(chroma, 0.4)?,
-        hue: read_finite(hue.strip_suffix("deg").unwrap_or(hue))?,
+        hue: read_hue(hue)?,
         alpha,
     }))
 }
 
-/// A number, or a percentage of `whole`.
+/// A number, a percentage of `whole`, or `none`, which CSS counts as 0.
 fn read_fraction(text: &str, whole: f64) -> Option<f64> {
+    if text.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
     match text.strip_suffix('%') {
         Some(percent) => Some(read_finite(percent)? / 100.0 * whole),
         None => read_finite(text),
     }
+}
+
+/// A hue in degrees, with or without `deg`, or `none`, which CSS counts as 0.
+fn read_hue(text: &str) -> Option<f64> {
+    if text.eq_ignore_ascii_case("none") {
+        return Some(0.0);
+    }
+    let degrees = text
+        .len()
+        .checked_sub("deg".len())
+        .and_then(|at| text.split_at_checked(at))
+        .filter(|(_, unit)| unit.eq_ignore_ascii_case("deg"))
+        .map_or(text, |(number, _)| number);
+    read_finite(degrees)
 }
 
 /// A finite number. `f64` parsing takes `inf` and `NaN` too.

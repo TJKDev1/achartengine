@@ -1,4 +1,4 @@
-use super::{Oklab, Oklch, fits, largest_fitting_chroma};
+use super::{MAX_SEARCHED_CHROMA, Oklab, Oklch, fits, largest_fitting_chroma};
 use crate::Color;
 
 /// Checks that `measured` lies within `tolerance` of `expected`.
@@ -43,17 +43,37 @@ fn colours_match_the_css_reference_values() {
 }
 
 #[test]
-fn greys_have_no_chroma() {
-    let cases = [
-        (Color::rgb(0, 0, 0), 0.0, "black"),
-        (Color::rgb(128, 128, 128), 0.599_87, "gray"),
-        (Color::rgb(255, 255, 255), 1.0, "white"),
-    ];
-    for (color, lightness, case) in cases {
-        let oklch = color.to_oklch();
-        assert_near(oklch.lightness, lightness, 1e-4, case);
-        assert_near(oklch.chroma, 0.0, 1e-6, case);
+fn greys_have_no_chroma_and_hue_0() {
+    for level in 0..=255 {
+        let oklch = Color::rgb(level, level, level).to_oklch();
+        let case = alloc::format!("grey {level}");
+        assert_near(oklch.chroma, 0.0, 0.0, &case);
+        assert_near(oklch.hue, 0.0, 0.0, &case);
     }
+    let lightness = |level| Color::rgb(level, level, level).to_oklch().lightness;
+    assert_near(lightness(0), 0.0, 0.0, "black");
+    assert_near(lightness(128), 0.599_87, 1e-4, "gray");
+    assert_near(lightness(255), 1.0, 1e-12, "white");
+}
+
+#[test]
+fn chroma_below_a_millionth_is_a_grey() {
+    let at = |a| {
+        Oklab {
+            lightness: 0.5,
+            a,
+            b: 0.0,
+            alpha: 1.0,
+        }
+        .to_oklch()
+    };
+    assert_near(at(1e-6).chroma, 1e-6, 0.0, "a millionth stays");
+    assert_near(at(-1e-6).hue, 180.0, 0.0, "with its hue");
+    assert_near(at(0.9e-6).chroma, 0.0, 0.0, "less is a grey");
+    assert_near(at(-0.9e-6).hue, 0.0, 0.0, "with hue 0");
+    // The least colourful colour that isn't a grey.
+    let near_white = Color::rgb(254, 255, 255).to_oklch();
+    assert!(near_white.chroma > 1e-3, "#feffff: {}", near_white.chroma);
 }
 
 #[test]
@@ -147,8 +167,9 @@ fn colours_outside_srgb_lose_chroma_only() {
         assert!(shown.chroma < chroma, "{case}: chroma {}", shown.chroma);
 
         let linear_at = |chroma| Oklch { chroma, ..wanted }.to_oklab().to_linear_srgb();
-        let found = largest_fitting_chroma(chroma, |c| fits(linear_at(c)));
-        let step = chroma / f64::from(1 << 20);
+        let start = chroma.min(MAX_SEARCHED_CHROMA);
+        let found = largest_fitting_chroma(start, |c| fits(linear_at(c)));
+        let step = start / f64::from(1 << 20);
         assert!(fits(linear_at(found)), "{case}: the chroma found fits");
         assert!(
             !fits(linear_at(found + step)),
@@ -221,4 +242,72 @@ fn values_out_of_range_give_the_nearest_colour() {
         Color::rgb(99, 99, 99),
         "OKLab grey"
     );
+}
+
+#[test]
+fn a_huge_chroma_gives_the_most_colourful_colour() {
+    let at = |chroma| {
+        Color::from_oklch(Oklch {
+            lightness: 0.5,
+            chroma,
+            hue: 30.0,
+            alpha: 1.0,
+        })
+    };
+    let most = at(1.0);
+    for chroma in [1e5, 1e6, f64::INFINITY] {
+        assert_eq!(at(chroma), most, "chroma {chroma}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "each part is exactly 0 or passes through unchanged"
+)]
+fn parts_that_are_not_numbers_count_as_0() {
+    let at = |lightness, chroma, hue| {
+        Color::from_oklch(Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha: 1.0,
+        })
+    };
+    let grey = at(0.6, 0.0, 0.0);
+    assert_eq!(at(0.6, 0.0, f64::NAN), grey, "a grey with a NaN hue");
+    assert_eq!(at(0.6, 0.1, f64::NAN), at(0.6, 0.1, 0.0), "a NaN hue");
+    assert_eq!(
+        at(0.6, 0.1, f64::INFINITY),
+        at(0.6, 0.1, 0.0),
+        "an infinite hue"
+    );
+    assert_eq!(at(0.6, f64::NAN, 30.0), grey, "a NaN chroma");
+    assert_eq!(
+        at(f64::NAN, 0.1, 30.0),
+        at(0.0, 0.1, 30.0),
+        "a NaN lightness"
+    );
+    assert_eq!(
+        at(f64::NAN, 0.0, 0.0),
+        Color::rgb(0, 0, 0),
+        "which is black"
+    );
+    let lab = |lightness, chroma, hue| {
+        let lab = Oklch {
+            lightness,
+            chroma,
+            hue,
+            alpha: 1.0,
+        }
+        .to_oklab();
+        [lab.lightness, lab.a, lab.b]
+    };
+    assert_eq!(lab(0.6, 0.0, f64::NAN), [0.6, 0.0, 0.0], "OKLab: a NaN hue");
+    assert_eq!(
+        lab(0.6, f64::NAN, 30.0),
+        [0.6, 0.0, 0.0],
+        "OKLab: a NaN chroma"
+    );
+    assert_eq!(lab(f64::NAN, 0.0, 0.0), [0.0; 3], "OKLab: a NaN lightness");
 }
