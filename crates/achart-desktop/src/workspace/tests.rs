@@ -103,7 +103,12 @@ fn add_sma(host: &mut Host, period: i64) -> NodeId {
 /// A host with a seed other than [`Session`]'s, keeping stores under `stores`, with `plugins`
 /// loaded with every permission they ask for.
 fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
-    let mut host = Host::new(99, FileStorage::new(stores, 1000)).unwrap();
+    let mut host = Host::new(
+        99,
+        FileStorage::new(stores, 1000),
+        FileStorage::new(stores.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     for package in plugins {
         let wasm = wasm(package);
         let manifest = achart_host::read_manifest(&wasm).unwrap();

@@ -470,3 +470,39 @@ fn a_description_is_found_by_its_node() {
     assert_eq!(graph.description(jitter), None, "a removed node has none");
     assert_eq!(graph.description(NodeId::from_index(9)), None);
 }
+
+#[test]
+fn connections_lists_the_wires_into_and_out_of_a_node() {
+    let (mut graph, walk, jitter) = walk_into_jitter();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let second = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.connect(jitter.output(0), second.input(0)).unwrap();
+    let into = crate::Connection::forward(walk.output(0), jitter.input(0));
+    let out = crate::Connection::forward(jitter.output(0), second.input(0));
+    assert_eq!(
+        graph.connections(jitter),
+        [into, out],
+        "into it, then out of it"
+    );
+    assert_eq!(
+        graph.connections(walk),
+        [into],
+        "a source has only wires out"
+    );
+    graph.remove(jitter);
+    assert_eq!(graph.connections(jitter), [], "a removed node has none");
+    assert_eq!(graph.connections(walk), [], "its wire went with it");
+}
+
+#[test]
+fn inputs_lists_the_schemas_a_node_declared() {
+    let (mut graph, walk, jitter) = walk_into_jitter();
+    assert_eq!(
+        graph.inputs(walk).map(<[_]>::len),
+        Some(0),
+        "a source has none"
+    );
+    assert_eq!(graph.inputs(jitter).map(<[_]>::len), Some(1));
+    graph.remove(jitter);
+    assert_eq!(graph.inputs(jitter), None, "a removed node has none");
+}

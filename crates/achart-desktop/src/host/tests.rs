@@ -22,7 +22,12 @@ pub(crate) fn wasm(package: &str) -> Vec<u8> {
 
 /// A host keeping stores under `folder`.
 pub(crate) fn host(folder: &Path) -> Host {
-    Host::new(1, FileStorage::new(folder, 1000)).unwrap()
+    Host::new(
+        1,
+        FileStorage::new(folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap()
 }
 
 /// Loads `package` into `host` with every permission it asks for, and starts a node of it with
@@ -233,7 +238,12 @@ fn a_step_reports_the_nodes_that_failed() {
     storage
         .set("test.counter", "count".into(), vec![1, 2, 3])
         .unwrap();
-    let mut host = Host::new(1, storage).unwrap();
+    let mut host = Host::new(
+        1,
+        storage,
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let counter = add(&mut host, "achart-test-plugin-counter");
     let error = host.step(Timestamp(1)).unwrap_err();
     assert!(
@@ -425,7 +435,12 @@ fn a_plugin_compiled_ahead_loads_from_the_module_cache() {
     let cache = folder.join("modules");
     let key = [3; 32];
     let cached = || WasmtimeRuntime::with_cache(&cache, &key).unwrap();
-    let installing = Host::with_runtime(1, FileStorage::new(&folder, 1000), cached());
+    let installing = Host::with_runtime(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+        cached(),
+    );
     let compiler = installing.module_compiler();
     let wasm = wasm("achart-test-plugin-random-walk");
     std::thread::spawn(move || compiler.compile_ahead(&wasm))
@@ -438,7 +453,12 @@ fn a_plugin_compiled_ahead_loads_from_the_module_cache() {
         "the install compiled the plugin"
     );
 
-    let mut launched = Host::with_runtime(1, FileStorage::new(&folder, 1000), cached());
+    let mut launched = Host::with_runtime(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+        cached(),
+    );
     let node = add(&mut launched, "achart-test-plugin-random-walk");
     assert_eq!(launched.compile_count(), 0, "the launch compiled nothing");
     wake_and_step(&mut launched, node, 1);

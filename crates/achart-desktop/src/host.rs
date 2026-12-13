@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use achart_core::{Graph, Journal, NodeDescription, NodeId, Timestamp};
+use achart_core::{Graph, Journal, NodeDescription, NodeId, Rng, Timestamp};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
@@ -13,11 +13,16 @@ use achart_host::{
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
+pub use catalog::CatalogFailed;
+
 use crate::DesktopError;
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
 use factory::Linked;
-pub use settings_stack::{LayerTarget, StackError, Subject, TargetScope, Variant};
+pub use settings_stack::{
+    EntryError, LayerTarget, OpenEntry, OpenedEntry, StackError, Subject, TargetScope, Variant,
+    YourDefaults,
+};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -33,13 +38,24 @@ pub const MEMORY_BYTES: usize = 256 << 20;
 /// An app [loads](Self::load_plugin) each plugin's module once, with the permissions the user
 /// approved, then [adds nodes](Self::add_node) that run it, and [steps](Self::step) the graph
 /// whenever a source has new data or a call has results.
+///
+/// It also runs the catalogs of the sources the app's symbol picker lists, outside the graph
+/// ([`open_catalog`](Self::open_catalog), ADR 0067), each with a store of its own in a second
+/// [`FileStorage`] that no workspace holds.
 pub struct Host {
     graph: Graph,
     runtime: WasmtimeRuntime,
     bus: Bus,
     logs: Logs,
     pub(crate) storage: Rc<RefCell<FileStorage>>,
+    /// Each plugin's catalog's store, apart from its nodes' and outside every workspace.
+    catalog_storage: Rc<RefCell<FileStorage>>,
     plugins: BTreeMap<String, Loaded>,
+    /// The catalogs the app opened, by plugin id.
+    catalogs: BTreeMap<String, catalog::Catalog>,
+    /// Seeds each catalog's generator as it opens. Nothing replays a catalog, so the numbers
+    /// need not repeat, and taking them from here keeps the host from reading the clock.
+    catalog_seeds: Rng,
     /// The link of each node that runs a plugin, which says when its calls have results.
     links: BTreeMap<NodeId, Linked>,
     /// What the latest opened workspace couldn't load, which each save keeps.
@@ -62,13 +78,24 @@ struct Loaded {
 
 impl Host {
     /// An empty graph whose random numbers come from `seed`, with each plugin's store kept in
-    /// `storage`.
+    /// `storage` and its catalog's in `catalog_storage`. The app picks a folder for the
+    /// catalogs' stores that no workspace holds, such as one beside the preferences file, so a
+    /// workspace save never deletes them (ADR 0067).
     ///
     /// # Errors
     ///
     /// [`DesktopError::Plugin`] if wasmtime can't set up a compiler for this machine.
-    pub fn new(seed: u64, storage: FileStorage) -> Result<Self, DesktopError> {
-        Ok(Self::with_runtime(seed, storage, WasmtimeRuntime::new()?))
+    pub fn new(
+        seed: u64,
+        storage: FileStorage,
+        catalog_storage: FileStorage,
+    ) -> Result<Self, DesktopError> {
+        Ok(Self::with_runtime(
+            seed,
+            storage,
+            catalog_storage,
+            WasmtimeRuntime::new()?,
+        ))
     }
 
     /// An empty graph as [`new`](Self::new) makes, whose plugins run on `runtime`. An app passes
@@ -76,14 +103,22 @@ impl Host {
     /// without compiling them again (ADR 0071), and falls back to [`WasmtimeRuntime::new`] if
     /// the cache's folder can't be made.
     #[must_use]
-    pub fn with_runtime(seed: u64, storage: FileStorage, runtime: WasmtimeRuntime) -> Self {
+    pub fn with_runtime(
+        seed: u64,
+        storage: FileStorage,
+        catalog_storage: FileStorage,
+        runtime: WasmtimeRuntime,
+    ) -> Self {
         Self {
             graph: Graph::with_seed(seed),
             runtime,
             bus: Bus::new(),
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(storage)),
+            catalog_storage: Rc::new(RefCell::new(catalog_storage)),
             plugins: BTreeMap::new(),
+            catalogs: BTreeMap::new(),
+            catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             unreached: Vec::new(),
@@ -283,10 +318,12 @@ impl std::fmt::Debug for Host {
         f.debug_struct("Host")
             .field("plugins", &self.plugins.keys().collect::<Vec<_>>())
             .field("nodes_with_links", &self.links.keys().collect::<Vec<_>>())
+            .field("catalogs", &self.catalogs.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
 
+mod catalog;
 pub(crate) mod factory;
 mod settings_stack;
 

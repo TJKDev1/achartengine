@@ -272,6 +272,29 @@ impl core::marker::Unpin for achart_core::settings::StaticSettingsSchema
 impl core::marker::UnsafeUnpin for achart_core::settings::StaticSettingsSchema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticSettingsSchema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticSettingsSchema
+pub enum achart_core::AbandonError
+pub achart_core::AbandonError::Undo(achart_core::UndoError)
+pub achart_core::AbandonError::Untracked
+impl core::clone::Clone for achart_core::AbandonError
+pub fn achart_core::AbandonError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::AbandonError
+impl core::cmp::PartialEq for achart_core::AbandonError
+pub fn achart_core::AbandonError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::AbandonError
+impl core::fmt::Debug for achart_core::AbandonError
+pub fn achart_core::AbandonError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::AbandonError
+pub fn achart_core::AbandonError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::AbandonError
+impl core::marker::Forget for achart_core::AbandonError
+impl core::marker::Freeze for achart_core::AbandonError
+impl core::marker::Move for achart_core::AbandonError
+impl core::marker::Send for achart_core::AbandonError
+impl core::marker::Sync for achart_core::AbandonError
+impl core::marker::Unpin for achart_core::AbandonError
+impl core::marker::UnsafeUnpin for achart_core::AbandonError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::AbandonError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::AbandonError
 pub enum achart_core::AddOwnedError
 pub achart_core::AddOwnedError::Build(achart_core::NodeError)
 pub achart_core::AddOwnedError::Owner(achart_core::OwnerError)
@@ -579,6 +602,8 @@ impl core::marker::UnsafeUnpin for achart_core::HistoryDropped
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::HistoryDropped
 impl core::panic::unwind_safe::UnwindSafe for achart_core::HistoryDropped
 pub enum achart_core::HostEdit
+pub achart_core::HostEdit::AbandonGroup
+pub achart_core::HostEdit::AbandonGroup::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Add
 pub achart_core::HostEdit::Add::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Add::node: achart_core::NodeId
@@ -1539,6 +1564,16 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DrawingId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingId
 pub struct achart_core::Graph
 impl achart_core::Graph
+pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::AbandonError>
+pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
+pub fn achart_core::Graph::begin_group(&mut self)
+pub fn achart_core::Graph::can_redo(&self) -> bool
+pub fn achart_core::Graph::can_undo(&self) -> bool
+pub fn achart_core::Graph::end_group(&mut self)
+pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
+pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+impl achart_core::Graph
 pub fn achart_core::Graph::add_chart(&mut self, achart_core::ChartState) -> core::result::Result<achart_core::ChartId, achart_core::ChartError>
 pub fn achart_core::Graph::add_described_owned(&mut self, achart_core::NodeDescription, achart_core::Owner, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::AddOwnedError>
 pub fn achart_core::Graph::add_owned(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription, achart_core::Owner) -> core::result::Result<achart_core::NodeId, achart_core::OwnerError>
@@ -1560,10 +1595,12 @@ pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
 pub fn achart_core::Graph::connect_feedback(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
+pub fn achart_core::Graph::connections(&self, achart_core::NodeId) -> alloc::vec::Vec<achart_core::Connection>
 pub fn achart_core::Graph::description(&self, achart_core::NodeId) -> core::option::Option<&achart_core::NodeDescription>
 pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::feedback_waiting(&self) -> bool
+pub fn achart_core::Graph::inputs(&self, achart_core::NodeId) -> core::option::Option<&[achart_core::Schema]>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
 pub fn achart_core::Graph::licence(&self, achart_core::OutputPort) -> core::option::Option<achart_core::Licence>
 pub fn achart_core::Graph::load_older(&mut self, achart_core::NodeId, achart_core::Timestamp) -> bool
@@ -1599,15 +1636,6 @@ pub fn achart_core::Graph::series_in_pane(&self, achart_core::ChartId, achart_co
 pub fn achart_core::Graph::series_layer_scopes(&self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<achart_core::LayerScope>>
 pub fn achart_core::Graph::set_series(&mut self, achart_core::SeriesId, achart_core::Series) -> core::result::Result<(), achart_core::SeriesError>
 pub fn achart_core::Graph::take_series_changes(&mut self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>>
-impl achart_core::Graph
-pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
-pub fn achart_core::Graph::begin_group(&mut self)
-pub fn achart_core::Graph::can_redo(&self) -> bool
-pub fn achart_core::Graph::can_undo(&self) -> bool
-pub fn achart_core::Graph::end_group(&mut self)
-pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
-pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
-pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 impl achart_core::Graph
 pub fn achart_core::Graph::check_history(&mut self, &dyn achart_core::NodeFactory) -> core::option::Option<achart_core::HistoryDropped>
 pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>

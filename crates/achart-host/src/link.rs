@@ -50,6 +50,12 @@ pub struct NodeLink {
     arming: Arming,
     /// What the node used in its latest update (ADR 0034).
     meter: Meter,
+    /// Whether the services are a source's catalog's, outside the graph (ADR 0067), so their
+    /// serve calls take only the app's requests.
+    catalog: bool,
+    /// Whether the host is reading a catalog's ports from Init, while it refuses every call
+    /// except a log or a forget, so checking the source has no effect outside the plugin.
+    probing: Rc<Cell<bool>>,
 }
 
 impl NodeLink {
@@ -139,6 +145,27 @@ impl NodeLink {
     /// clone keeps what this link said when it was made.
     pub(crate) fn make_journaled(&mut self) {
         self.journaled = true;
+    }
+
+    /// Whether the link is a catalog's, from
+    /// [`HostServices::for_catalog`](crate::HostServices::for_catalog).
+    #[must_use]
+    pub fn is_catalog(&self) -> bool {
+        self.catalog
+    }
+
+    /// Makes the link a catalog's, as [`make_journaled`](Self::make_journaled) makes it
+    /// journaled.
+    pub(crate) fn make_catalog(&mut self) {
+        self.catalog = true;
+    }
+
+    pub(crate) fn probing(&self) -> bool {
+        self.probing.get()
+    }
+
+    pub(crate) fn set_probing(&self, probing: bool) {
+        self.probing.set(probing);
     }
 }
 
@@ -237,21 +264,53 @@ struct Unanswered {
     serve: u64,
 }
 
-/// A plugin's call to a service, which the answer goes back to (ADR 0046).
+/// A call to a service, which the answer goes back to: a plugin's (ADR 0046), or the app's to
+/// a catalog (ADR 0067).
 #[derive(Clone, Debug)]
-pub(crate) struct Caller {
-    /// The calling node's inbox, which is gone once the node is.
-    pub(crate) inbox: WeakInbox,
-    /// The id of its call.
-    pub(crate) id: u64,
+pub(crate) enum Caller {
+    /// A node's call.
+    Node {
+        /// The calling node's inbox, which is gone once the node is.
+        inbox: WeakInbox,
+        /// The id of its call.
+        id: u64,
+    },
+    /// The app's call, whose answer waits in the [`Reply`](crate::Reply) the app holds. It is
+    /// gone once the app drops the reply.
+    App(Weak<RefCell<Option<Answer>>>),
 }
+
+/// An answer to the app's call, or why there is none.
+pub(crate) type Answer = Result<crate::Delivered, HostError>;
 
 impl Caller {
     /// Gives the caller `answer`, which carries `licence`, or why there is none. Does nothing if
     /// the caller is gone or forgot the call.
     pub(crate) fn answer(&self, answer: Result<&[u8], HostError>, licence: Licence) {
-        if let Some(inbox) = self.inbox.upgrade() {
-            inbox.push_answer(self.id, answer, licence);
+        match self {
+            Self::Node { inbox, id } => {
+                if let Some(inbox) = inbox.upgrade() {
+                    inbox.push_answer(*id, answer, licence);
+                }
+            }
+            Self::App(slot) => {
+                if let Some(slot) = slot.upgrade() {
+                    let answer = answer.map(|message| crate::Delivered {
+                        message: message.to_vec(),
+                        licence,
+                    });
+                    *slot.borrow_mut() = Some(answer);
+                }
+            }
+        }
+    }
+
+    /// Whether the caller still waits for the answer: the app hasn't dropped its reply. A
+    /// node's call counts as waiting, since only its node knows whether it forgot it.
+    pub(crate) fn is_waiting(&self) -> bool {
+        match self {
+            Self::Node { .. } => true,
+            Self::App(slot) => slot.strong_count() > 0,
         }
     }
 
@@ -591,6 +650,22 @@ impl Inbox {
                 ErrorKind::Failed,
                 "the provider stopped serving the service before it answered",
             );
+        }
+    }
+
+    /// Ends every stream, so the node takes no more requests, and fails each request it hasn't
+    /// answered with `message`, for a catalog that failed (ADR 0067). Its callers then don't
+    /// wait for an answer that won't come.
+    pub(crate) fn fail_all(&self, message: &str) {
+        let mut results = self.0.borrow_mut();
+        for stream in results.streams.values_mut() {
+            stream.ended = true;
+        }
+        let unanswered = mem::take(&mut results.unanswered);
+        // Not while the inbox is borrowed, as in `end_serve`.
+        drop(results);
+        for Unanswered { caller, .. } in unanswered.into_values() {
+            caller.fail(ErrorKind::Failed, message);
         }
     }
 

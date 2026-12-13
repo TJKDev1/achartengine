@@ -6,13 +6,13 @@
 cap_lints = true
 
 exclude_re = [
-  # Sources, and the visitor test plugin, have no inputs, so replacing `inputs` with `vec![]`
-  # returns the same empty list and no test can tell. Add a node here only when its `inputs` is
-  # `Vec::new()`.
-  "<impl Node for (Bars|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Visitor)>::inputs",
-  # Sinks, and the visitor test plugin, have no outputs, so replacing `outputs` with `vec![]` is
-  # the same. Add a node here only when its `outputs` is `Vec::new()`.
-  "<impl Node for (AlertSink|Visitor)>::outputs",
+  # Sources, catalogs and the visitor test plugin have no inputs, so replacing `inputs` with
+  # `vec![]` returns the same empty list and no test can tell. Add a node here only when its
+  # `inputs` is `Vec::new()`.
+  "<impl Node for (Bars|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor)>::inputs",
+  # Sinks, the visitor test plugin and the catalog test plugin's catalog (`Symbols`) have no
+  # outputs, so replacing `outputs` with `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
+  "<impl Node for (AlertSink|Symbols|Visitor)>::outputs",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another
   # package, are what run it, and cargo-mutants runs only the mutated package's tests.
   "<impl Node for Greeter>::",
@@ -41,6 +41,9 @@ exclude_re = [
   # generations each call is for.
   'achart-sdk/src/host/storage/range_cache\.rs:.* replace RangeCache::(store|write_list|delete_rows) with \(\)',
   'achart-sdk/src/host/storage/range_cache\.rs:.* (delete ! in RangeCache::forget|replace (list_key|rows_key) -> String)',
+  # The catalog test plugin's node outputs one empty list of changes, which is what
+  # `vec![vec![]]` gives too.
+  'test-plugins/catalog/src/lib\.rs:.* replace <impl Node for Bars>::update -> .* with Ok\(vec!\[vec!\[\]\]\)',
   # The test host answers every host call before the node's next update, so the history plugin
   # never runs while its cache's list or a load is still on the way, and no test can reach the
   # guard that waits for them. A real host answers later, which is why the guard exists.

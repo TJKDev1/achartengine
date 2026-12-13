@@ -255,7 +255,7 @@ pub(super) fn disconnect_all(ports: &mut [Ports], node: NodeId) -> Vec<Connectio
 }
 
 /// The connections into and out of `node`, as [`disconnect_all`] lists them.
-fn connections_of(ports: &[Ports], node: NodeId) -> Vec<Connection> {
+pub(super) fn connections_of(ports: &[Ports], node: NodeId) -> Vec<Connection> {
     let into = (0..ports.get(node.0).map_or(0, |own| own.sources.len()))
         .filter_map(|port| connection_into(ports, node.input(port)));
     let out_of = consumer_connections(ports, node);

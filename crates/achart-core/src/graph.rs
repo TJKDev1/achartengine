@@ -48,7 +48,7 @@ mod series;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
-pub use history::{AppEdit, Walked};
+pub use history::{AbandonError, AppEdit, Walked};
 use history::{Direction, History, InverseEdit};
 use run::{
     Failure, Inbox, Key, Plan, Update, appends_history, brings_stale_rows, feedback_brings_history,
@@ -1144,6 +1144,7 @@ impl Graph {
             | HostEdit::ConnectFeedback { .. }
             | HostEdit::Disconnect { .. }
             | HostEdit::Wake { .. }
+            | HostEdit::AbandonGroup { .. }
             | HostEdit::Undo { .. }
             | HostEdit::Redo { .. } => return None,
         };
@@ -1223,6 +1224,7 @@ impl Graph {
                 debug_assert!(made.is_some(), "apply_without_build doesn't handle {edit}");
                 made.map_or_else(|| Err(diverged()), found)
             }
+            HostEdit::AbandonGroup { edits } => self.replay_abandon(edits, build),
             HostEdit::Undo { edits } => self.replay_step(edits, build, Direction::Undo),
             HostEdit::Redo { edits } => self.replay_step(edits, build, Direction::Redo),
         }
@@ -1330,6 +1332,22 @@ impl Graph {
     #[must_use]
     pub fn description(&self, node: NodeId) -> Option<&NodeDescription> {
         self.ports.get(node.0)?.description.as_ref()
+    }
+
+    /// The schemas of `node`'s input ports, as the node declared them, or `None` if the graph
+    /// doesn't have the node. A source has none.
+    #[must_use]
+    pub fn inputs(&self, node: NodeId) -> Option<&[Schema]> {
+        let ports = self.ports.get(node.0)?;
+        ports.description.as_ref()?;
+        Some(&ports.inputs)
+    }
+
+    /// The connections into `node`, by input port, then those out of it, so a host that puts
+    /// another node in its place can move them. Empty if the graph doesn't have the node.
+    #[must_use]
+    pub fn connections(&self, node: NodeId) -> Vec<Connection> {
+        wiring::connections_of(&self.ports, node)
     }
 
     /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.

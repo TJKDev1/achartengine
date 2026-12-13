@@ -111,8 +111,8 @@ pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
 pub use drawing::{Drawing, DrawingId};
 pub use graph::{
-    AppEdit, ConnectError, Connection, Context, Edge, Graph, HistoryDropped, Input, InputPort,
-    LoadError, Loaded, MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError,
+    AbandonError, AppEdit, ConnectError, Connection, Context, Edge, Graph, HistoryDropped, Input,
+    InputPort, LoadError, Loaded, MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError,
     ReplayError, RestartError, RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode,
     SavedSeries, Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };

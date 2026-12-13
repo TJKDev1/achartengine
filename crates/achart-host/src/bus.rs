@@ -17,8 +17,8 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::NodeLink;
-use crate::link::{Caller, Inbox, WeakInbox};
-use crate::service_registry::{Dependent, ServiceRegistry, UnmetNeed};
+use crate::link::{Answer, Caller, Inbox, WeakInbox};
+use crate::service_registry::{Dependent, Provider, ServiceRegistry, UnmetNeed};
 
 use commands::{CommandRegistry, Handler};
 pub use commands::{InvokeError, PluginCommands};
@@ -86,6 +86,11 @@ pub(crate) const UNKNOWN_LICENCE: Licence = Licence {
 /// delivery, and its answer reaches the caller at the delivery after the provider sends it. A
 /// request and an answer carry the licence of what their sender held, as a message does.
 ///
+/// The app lists a service's [`providers`](Self::providers), and sends a request to the
+/// catalog of one of them with [`call_catalog`](Self::call_catalog) (ADR 0067). A catalog
+/// serves only the app: a plugin's request never reaches one, until #322 decides how a plugin
+/// calls every provider.
+///
 /// # Commands
 ///
 /// The app installs each plugin's commands, with their keybindings and menu entries, from
@@ -118,10 +123,11 @@ struct Topics {
 enum Queued {
     /// A message published on `topic`.
     Message { topic: String, delivered: Delivered },
-    /// A request to `service`, for a node of `provider`.
+    /// A request to `service`, for a node of `provider`, or for its catalog if `catalog`.
     Request {
         provider: String,
         service: String,
+        catalog: bool,
         caller: Caller,
         delivered: Delivered,
     },
@@ -156,6 +162,8 @@ pub struct Unreached {
 struct Server {
     plugin: String,
     service: String,
+    /// Whether the node is the plugin's catalog, which takes only the app's requests.
+    catalog: bool,
     inbox: WeakInbox,
     /// The id of the serve call.
     id: u64,
@@ -248,11 +256,12 @@ impl Bus {
     /// So does a plugin's subscription that falls behind its node's limits, which fails it
     /// (see [`HostServices`](crate::HostServices)).
     ///
-    /// It also hands each queued request to the first node that serves it, and each answer to
-    /// its caller. A request whose provider has no such node fails. Each invocation goes to
-    /// the nodes it's for that handle commands, and it returns the invocations that reached
-    /// none ([`Unreached`]), in the order the app ran them. They are at most as many as the
-    /// bus holds ([`MAX_QUEUED_BUS_MESSAGES`]).
+    /// It also hands each queued request to the first node that serves it, or for the app's
+    /// request the first catalog, and each answer to its caller. A request whose provider has
+    /// no such node or catalog fails, and one whose [`Reply`] the app dropped goes nowhere.
+    /// Each invocation goes to the nodes it's for that handle commands, and it returns the
+    /// invocations that reached none ([`Unreached`]), in the order the app ran them. They are at
+    /// most as many as the bus holds ([`MAX_QUEUED_BUS_MESSAGES`]).
     #[must_use = "an invocation that reached no node did nothing, which the app tells the user"]
     pub fn deliver(&self) -> Vec<Unreached> {
         let mut topics = self.0.borrow_mut();
@@ -276,9 +285,17 @@ impl Bus {
                 Queued::Request {
                     provider,
                     service,
+                    catalog,
                     caller,
                     delivered,
-                } => deliver_request(servers, &provider, &service, &caller, &delivered),
+                } => {
+                    let to = Route {
+                        provider: &provider,
+                        service: &service,
+                        catalog,
+                    };
+                    deliver_request(servers, &to, &caller, &delivered);
+                }
                 Queued::Answer { caller, delivered } => {
                     caller.answer(Ok(&delivered.message), delivered.licence);
                 }
@@ -399,6 +416,51 @@ impl Bus {
         self.0.borrow().registry.unmet_needs()
     }
 
+    /// Every installed plugin that provides `service`, with the version it provides, in the
+    /// byte order of their ids. The app lists the sources with a catalog it can talk to this
+    /// way: those that provide `source.catalog` in a version its range takes (ADR 0067).
+    #[must_use]
+    pub fn providers(&self, service: &str) -> Vec<Provider> {
+        self.0.borrow().registry.providers(service)
+    }
+
+    /// Queues the app's `request` to `service` for the catalog of `plugin`, for the next
+    /// [`deliver`](Self::deliver), and returns where its answer will wait (ADR 0067).
+    ///
+    /// The app names the plugin, since it lists every source with a catalog, while a plugin's
+    /// call resolves to one provider. The delivery hands the request to the first instance of
+    /// `plugin` made with [`HostServices::for_catalog`](crate::HostServices::for_catalog)
+    /// that serves `service`, and never to a node; a plugin's own call never reaches a
+    /// catalog. The catalog's answer reaches the [`Reply`] at the delivery after it answers,
+    /// or the reply fails at the next delivery if no catalog of `plugin` serves `service`
+    /// then. The app's request allows everything, as its messages do.
+    ///
+    /// Dropping the reply drops the answer, and the request too if it hasn't been delivered,
+    /// so an app that stops waiting for a page throws away an answer that comes later.
+    ///
+    /// # Errors
+    ///
+    /// [`BusFull`] if the bus is full.
+    pub fn call_catalog(
+        &self,
+        plugin: &str,
+        service: &str,
+        request: Vec<u8>,
+    ) -> Result<Reply, BusFull> {
+        let slot = Rc::new(RefCell::new(None));
+        self.0.borrow_mut().enqueue(Queued::Request {
+            provider: plugin.into(),
+            service: service.into(),
+            catalog: true,
+            caller: Caller::App(Rc::downgrade(&slot)),
+            delivered: Delivered {
+                message: request,
+                licence: Licence::default(),
+            },
+        })?;
+        Ok(Reply { slot })
+    }
+
     /// The plugins whose needs `plugin` meets, by plugin id, with the provider each would turn
     /// to without it. An app asks before it removes `plugin`, and can warn about each
     /// dependent without a fallback.
@@ -449,6 +511,7 @@ impl Bus {
             .enqueue(Queued::Request {
                 provider: provider.plugin,
                 service: need.name.clone(),
+                catalog: false,
                 caller,
                 delivered: request,
             })
@@ -466,9 +529,15 @@ impl Bus {
         })
     }
 
-    /// Records that serve call `id` of the node with `inbox` takes the requests to `service`
-    /// sent to `plugin`. Each request goes to the earliest such call still serving.
-    pub(crate) fn add_server(&self, plugin: &str, service: &str, inbox: &Inbox, id: u64) {
+    /// Records that serve call `id` of the node with `inbox` takes the requests `served` names:
+    /// the app's, if the node is the plugin's catalog, and other plugins' otherwise. Each
+    /// request goes to the earliest such call still serving.
+    pub(crate) fn add_server(&self, served: &Route<'_>, inbox: &Inbox, id: u64) {
+        let Route {
+            provider: plugin,
+            service,
+            catalog,
+        } = *served;
         let mut topics = self.0.borrow_mut();
         // A plugin that serves and forgets in a loop would otherwise pile up servers until the
         // next delivery.
@@ -476,6 +545,7 @@ impl Bus {
         topics.servers.push(Server {
             plugin: plugin.into(),
             service: service.into(),
+            catalog,
             inbox: inbox.downgrade(),
             id,
         });
@@ -528,25 +598,39 @@ impl Topics {
     }
 }
 
-/// Hands `delivered`, a request from `caller` to `service`, to the first node of `provider`
-/// in `servers` that serves it, or fails the caller's call.
-fn deliver_request(
-    servers: &[Server],
-    provider: &str,
-    service: &str,
-    caller: &Caller,
-    delivered: &Delivered,
-) {
+/// Where a request goes: a service of a plugin, served by one of its nodes or by its catalog.
+#[derive(Clone, Copy)]
+pub(crate) struct Route<'a> {
+    pub(crate) provider: &'a str,
+    pub(crate) service: &'a str,
+    pub(crate) catalog: bool,
+}
+
+/// Hands `delivered`, a request from `caller`, to the first server in `servers` that `to`
+/// names, or fails the caller's call. A request whose caller stopped waiting goes nowhere.
+fn deliver_request(servers: &[Server], to: &Route<'_>, caller: &Caller, delivered: &Delivered) {
+    if !caller.is_waiting() {
+        return;
+    }
+    let Route {
+        provider,
+        service,
+        catalog,
+    } = *to;
     let target = servers
         .iter()
         .find(|server| {
-            server.plugin == provider && server.service == service && server.is_serving()
+            server.plugin == provider
+                && server.service == service
+                && server.catalog == catalog
+                && server.is_serving()
         })
         .and_then(|server| Some((server.inbox.upgrade()?, server.id)));
     let Some((inbox, serve)) = target else {
+        let server = if catalog { "catalog" } else { "node" };
         caller.fail(
             ErrorKind::Failed,
-            &format!("no node of `{provider}` serves `{service}`"),
+            &format!("no {server} of `{provider}` serves `{service}`"),
         );
         return;
     };
@@ -640,6 +724,31 @@ impl Listener {
     #[must_use]
     pub fn dropped(&self) -> u64 {
         self.mailbox.borrow().dropped
+    }
+}
+
+/// Where the answer to the app's call to a catalog waits, from [`Bus::call_catalog`].
+///
+/// The engine reads no clock, so the app measures how long a page takes and drops the reply of
+/// one it gives up on: the answer is then thrown away when it comes.
+#[derive(Debug)]
+pub struct Reply {
+    slot: Rc<RefCell<Option<Answer>>>,
+}
+
+impl Reply {
+    /// The answer, with the licence of what the catalog held when it answered, or why the
+    /// call failed, once a delivery has brought it. Each answer is taken once; `None` until it
+    /// comes and after it was taken.
+    ///
+    /// # Errors
+    ///
+    /// Failed if no catalog of the plugin served the service at the delivery, or the catalog
+    /// stopped serving it, failed or was closed before it answered. Too large if the catalog
+    /// held as many requests as it may.
+    #[must_use]
+    pub fn take(&self) -> Option<Result<Delivered, HostError>> {
+        self.slot.borrow_mut().take()
     }
 }
 

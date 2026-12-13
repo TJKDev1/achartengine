@@ -244,6 +244,12 @@ pub enum HostEdit {
     BeginGroup,
     /// [`Graph::end_group`](crate::Graph::end_group) ended the latest group started.
     EndGroup,
+    /// [`Graph::abandon_group`](crate::Graph::abandon_group) took back the edits of the
+    /// innermost group by making `edits`, kept nothing of them to redo, and ended the group.
+    AbandonGroup {
+        /// The edits the abandon made, in order, of the same kinds as an `Undo`'s.
+        edits: Vec<HostEdit>,
+    },
     /// [`Graph::undo`](crate::Graph::undo) took back the latest step by making `edits`.
     Undo {
         /// The edits the undo made, in order. None of them is an `Add`, a `Wake`, a `Reserve`
@@ -301,6 +307,7 @@ impl HostEdit {
             | Self::Reserve { .. }
             | Self::BeginGroup
             | Self::EndGroup
+            | Self::AbandonGroup { .. }
             | Self::Undo { .. }
             | Self::Redo { .. }
             | Self::SetHistory { .. } => false,
@@ -360,6 +367,7 @@ impl fmt::Display for HostEdit {
             Self::Reserve { node } => write!(f, "leave {node} empty"),
             Self::BeginGroup => write!(f, "start a group of edits"),
             Self::EndGroup => write!(f, "end a group of edits"),
+            Self::AbandonGroup { .. } => write!(f, "take back a group of edits and end it"),
             Self::Undo { .. } => write!(f, "undo the latest step"),
             Self::Redo { .. } => write!(f, "redo the latest step undone"),
             Self::SetHistory { history } => write!(

@@ -87,20 +87,29 @@ impl ServiceRegistry {
         without: Option<&str>,
     ) -> Result<Provider, NeedProblem> {
         let offered: Vec<Provider> = self
-            .plugins
-            .iter()
-            .filter(|&(id, _)| id != plugin && Some(id.as_str()) != without)
-            .filter_map(|(id, services)| {
-                Some(Provider {
-                    plugin: id.clone(),
-                    version: services.provided(&need.name)?,
-                })
+            .providers(&need.name)
+            .into_iter()
+            .filter(|provider| {
+                provider.plugin != plugin && Some(provider.plugin.as_str()) != without
             })
             .collect();
         if offered.is_empty() {
             return Err(NeedProblem::Missing);
         }
         highest_in(&need.range, &offered).ok_or(NeedProblem::Incompatible { offered })
+    }
+
+    /// Every installed plugin that provides `service`, in id order.
+    pub(crate) fn providers(&self, service: &str) -> Vec<Provider> {
+        self.plugins
+            .iter()
+            .filter_map(|(id, services)| {
+                Some(Provider {
+                    plugin: id.clone(),
+                    version: services.provided(service)?,
+                })
+            })
+            .collect()
     }
 
     /// The needs of the installed plugins that no installed plugin meets, by plugin id and then

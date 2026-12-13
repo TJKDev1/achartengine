@@ -29,6 +29,10 @@
 //! the plugins that need one before it's removed, and sends each request to the provider it
 //! picked (ADR 0046).
 //!
+//! A source's [`PluginCatalog`] runs outside the graph and lists what the source can load for
+//! the app, which pages through it with [`Bus::call_catalog`] and checks each entry with
+//! [`check_entry`] (ADR 0067).
+//!
 //! [`read_commands`] reads the commands a plugin offers the app, with their keybindings and
 //! context-menu entries. The app installs them on the [`Bus`], lists them, and invokes them on
 //! the plugin's nodes (ADR 0052).
@@ -53,6 +57,7 @@ mod meter;
 mod net;
 mod node;
 mod order_gate;
+mod plugin_catalog;
 mod reload;
 mod runtime;
 mod secrets;
@@ -75,6 +80,8 @@ pub use achart_abi::LogLevel;
 pub use achart_abi::SettingsCodec;
 /// The messages of the topics the engine defines (ADR 0029, ADR 0052).
 pub use achart_abi::bus as topics;
+/// The `source.catalog` contract a source's catalog serves (ADR 0067).
+pub use achart_abi::catalog;
 pub use achart_abi::commands::{
     ChartPoint, Chord, ChordKey, Command, Invocation, Keybinding, MenuContext, MenuEntry,
 };
@@ -95,7 +102,7 @@ pub use achart_abi::{
 pub use achart_abi::{SocketEvent, SocketMessage};
 pub use bus::{
     Bus, BusFull, Delivered, InvokeError, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
-    MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands, Unreached,
+    MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands, Reply, Unreached,
 };
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
@@ -110,6 +117,7 @@ pub use net::{
     RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
+pub use plugin_catalog::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry};
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};

@@ -5,7 +5,8 @@
 //! `features = ["testing"]`. A test then builds the plugin with [`build_plugin!`], makes a node
 //! of it with [`plugin_node`], and runs it beside its native build with [`compare`]. A test that
 //! checks what the plugin logs, stores or fetches makes the node with [`plugin_node_in`]
-//! instead, which runs it in a [`TestHost`]. The test plugins under `plugins/` and
+//! instead, which runs it in a [`TestHost`]. A source's test opens its catalog with
+//! [`plugin_catalog_in`] and pages through it over the host's bus (ADR 0067). The test plugins under `plugins/` and
 //! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
 //! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048).
 //!
@@ -51,6 +52,9 @@ pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services
 use achart_host::{
     Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
 };
+/// A source's catalog, which [`plugin_catalog_in`] opens, the answer to a call to it, and what
+/// checks the entries it lists (ADR 0067).
+pub use achart_host::{InvalidEntry, PluginCatalog, Reply, catalog, check_entry};
 
 use crate::WasmtimePlugin;
 /// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
@@ -182,6 +186,9 @@ pub struct TestHost {
     pub logs: Logs,
     /// Each plugin's store, at most [`TEST_STORAGE_QUOTA`] bytes.
     pub storage: Rc<RefCell<MemoryStorage>>,
+    /// The store of each plugin's catalog, apart from its nodes', at most
+    /// [`TEST_STORAGE_QUOTA`] bytes (ADR 0067).
+    pub catalog_storage: Rc<RefCell<MemoryStorage>>,
     /// The responses to HTTP requests, which the test sets, and the requests the plugins sent.
     /// A request to a URL without a response fails. It also keeps the connections the plugins
     /// open, whose events the test reports.
@@ -203,6 +210,7 @@ impl Default for TestHost {
         Self {
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
+            catalog_storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
             net: Rc::new(RefCell::new(CannedNet::new())),
             secrets: Rc::new(CannedSecrets::new()),
             bus: Bus::new(),
@@ -260,6 +268,57 @@ pub fn plugin_node_in(
         .with_services(&manifest.id, services)
         .with_commands(&manifest.id, commands);
     node_without_manifest(wasm, role, settings, fuel, services)
+}
+
+/// A source's catalog on wasmtime, as [`plugin_catalog_in`] opens it.
+pub type TestCatalog = PluginCatalog<WasmtimePlugin<HostServices>>;
+
+/// Opens the catalog of the source plugin `wasm` with `settings` in `host`, as an app does when
+/// its picker opens on the source (ADR 0067), giving each request `fuel`. Its updates draw from
+/// a generator seeded with `seed`.
+///
+/// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, and
+/// installs the plugin's services on the host's bus. The catalog gets the permissions the host
+/// approves, the host's network, secrets and bus, and the plugin's store in
+/// [`catalog_storage`](TestHost::catalog_storage), but no commands. A test sends it requests
+/// with [`Bus::call_catalog`], and after each delivery updates it at a step time of its choice
+/// while [`PluginCatalog::has_work`], as an app does.
+///
+/// # Errors
+///
+/// As [`plugin_node`], and what [`PluginCatalog::open`] reports, such as a plugin whose node
+/// has inputs or one without a catalog.
+pub fn plugin_catalog_in(
+    host: &TestHost,
+    wasm: &[u8],
+    settings: &[u8],
+    fuel: u64,
+    seed: u64,
+) -> Result<TestCatalog, NodeError> {
+    let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
+    if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
+        check_settings(&schema, settings)?;
+    }
+    let services = read_services(wasm).map_err(|error| node_error(&error))?;
+    let _unmet = host.bus.install_services(&manifest.id, services.clone());
+    let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
+    let services = HostServices::new(host.logs.clone(), Grants::new(&manifest, approved))
+        .with_storage(
+            &manifest.id,
+            Rc::<RefCell<MemoryStorage>>::clone(&host.catalog_storage),
+        )
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
+        .with_bus(host.bus.clone())
+        .with_services(&manifest.id, services)
+        .for_catalog();
+    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
+    let link = services.link();
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| node_error(&error))?;
+    PluginCatalog::open(plugin, settings, fuel, seed, link)
 }
 
 /// [`plugin_node`] without reading the manifest, answering host calls with `services`. Tests

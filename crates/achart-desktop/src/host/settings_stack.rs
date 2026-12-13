@@ -1158,23 +1158,23 @@ impl Host {
     /// Makes `edit`, then writes the seeds of `plan` and makes its replaces and series edits,
     /// in one undo group. The seeds were made from the stacks before the edit, so writing them
     /// after it doesn't change them, and an edit the graph refuses leaves none to undo.
-    fn apply(
+    fn apply<T>(
         &mut self,
         plan: Plan,
-        edit: impl FnOnce(&mut Graph) -> Result<(), StackError>,
-    ) -> Result<(), StackError> {
+        edit: impl FnOnce(&mut Graph) -> Result<T, StackError>,
+    ) -> Result<T, StackError> {
         self.graph.begin_group();
         let made = self.apply_grouped(plan, edit);
         self.graph.end_group();
         made
     }
 
-    fn apply_grouped(
+    fn apply_grouped<T>(
         &mut self,
         plan: Plan,
-        edit: impl FnOnce(&mut Graph) -> Result<(), StackError>,
-    ) -> Result<(), StackError> {
-        edit(&mut self.graph)?;
+        edit: impl FnOnce(&mut Graph) -> Result<T, StackError>,
+    ) -> Result<T, StackError> {
+        let made = edit(&mut self.graph)?;
         for (key, seed) in plan.seeds {
             self.graph.set_layer(key, seed).map_err(StackError::Layer)?;
         }
@@ -1190,7 +1190,7 @@ impl Host {
                 .set_series(id, series)
                 .map_err(StackError::Series)?;
         }
-        Ok(())
+        Ok(made)
     }
 }
 
@@ -1263,6 +1263,10 @@ fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
     }
     Ok(Some(bytes))
 }
+
+mod entry;
+
+pub use entry::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
 
 #[cfg(test)]
 mod tests;

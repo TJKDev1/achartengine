@@ -57,6 +57,7 @@ declare -A allowed=(
   # that provide and call a service, one that offers commands and follows the crosshair, and
   # a source that caches the older bars it fetches.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
+  [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
@@ -105,6 +106,7 @@ declare -A forbidden=(
   [achart-plugin-ema]="$engine_forbidden"
   [achart-plugin-trendline]="$engine_forbidden"
   [achart-test-plugin-bar-replay]="$engine_forbidden"
+  [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"

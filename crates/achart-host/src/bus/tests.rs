@@ -2,7 +2,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::deliver_all;
-use super::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
+use super::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES, Route};
+
+/// A node's serve call of `s` for the plugin `p`.
+const SERVED: Route<'static> = Route {
+    provider: "p",
+    service: "s",
+    catalog: false,
+};
 
 /// The messages a listener holds, without their licences.
 fn messages(listener: &Listener) -> Vec<Vec<u8>> {
@@ -195,12 +202,12 @@ fn a_new_server_clears_out_those_that_stopped_serving() {
     // A plugin that serves and forgets in a loop, within one step.
     for id in 0..3 {
         inbox.open_stream(id);
-        bus.add_server("p", "s", inbox, id);
+        bus.add_server(&SERVED, inbox, id);
         inbox.end_serve(id);
     }
     assert_eq!(servers(), 1, "only the last, which also stopped");
     inbox.open_stream(3);
-    bus.add_server("p", "s", inbox, 3);
+    bus.add_server(&SERVED, inbox, 3);
     assert_eq!(servers(), 1, "the one serving now");
     deliver_all(&bus);
     assert_eq!(servers(), 1, "a delivery keeps it");

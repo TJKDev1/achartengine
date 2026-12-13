@@ -80,10 +80,10 @@ impl<P: Plugin> PluginNode<P> {
     ///
     /// # Errors
     ///
-    /// That `role` is [`Role::Tool`], the plugin's own error if it refuses the settings, why the
-    /// request failed (a trap, a limit, or a response that breaks the ABI), that a sink
-    /// declared outputs, that a port has a tag the host doesn't know, or that an input needing
-    /// [`LIVE_ORDERS`] has no time key.
+    /// That `role` is [`Role::Tool`], that `link` is a catalog's, the plugin's own error if it
+    /// refuses the settings, why the request failed (a trap, a limit, or a response that breaks
+    /// the ABI), that a sink declared outputs, that a port has a tag the host doesn't know, or
+    /// that an input needing [`LIVE_ORDERS`] has no time key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -99,6 +99,11 @@ impl<P: Plugin> PluginNode<P> {
                     message: "a tool plugin isn't a node; run it as a tool".into(),
                 });
             }
+        }
+        if link.is_catalog() {
+            return Err(NodeError {
+                message: "a catalog's services can't run a node; run it as a catalog".into(),
+            });
         }
         let request =
             encode_init(settings, link.granted_orders()).map_err(|error| node_error(&error))?;
@@ -371,7 +376,7 @@ fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
 ///
 /// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
 /// the plugin's gauge then still shows what the previous request left.
-fn exchange(
+pub(crate) fn exchange(
     plugin: &mut dyn Plugin,
     fuel: u64,
     request: &[u8],
@@ -402,7 +407,7 @@ pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec
     copy_out(plugin, Region::unpack(response))
 }
 
-fn node_error(error: &impl ToString) -> NodeError {
+pub(crate) fn node_error(error: &impl ToString) -> NodeError {
     NodeError {
         message: error.to_string(),
     }
