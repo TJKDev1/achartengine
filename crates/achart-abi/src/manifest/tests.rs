@@ -91,11 +91,11 @@ fn paper_orders_survive_a_round_trip() {
 #[test]
 fn the_layout_matches_adr_0012() {
     assert_eq!(
-        ABI_VERSION, 10,
-        "the expected bytes start with ABI version 10"
+        ABI_VERSION, 11,
+        "the expected bytes start with ABI version 11"
     );
-    // An array of 5, then ABI version 10
-    let mut expected = vec![0x95, 10];
+    // An array of 5, then ABI version 11
+    let mut expected = vec![0x95, 11];
     // A str of 10 bytes, the id
     expected.push(0xaa);
     expected.extend_from_slice(b"achart.sma");
@@ -270,12 +270,28 @@ fn ids_are_short_lowercase_ascii() {
 
 #[test]
 fn decode_refuses_another_abi_version_before_reading_the_rest() {
-    // [6, then fields that ABI version 10 wouldn't accept]
+    // [6, then fields that ABI version 11 wouldn't accept]
     let bytes = [0x95, 6, 0xc0, 0xc0, 0xc0, 0xc0];
     assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(6)));
-    // [11, then six fields where version 10 has four: an array of 7, not 5]
-    let bytes = [0x97, 11, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
-    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(11)));
+    // [12, then six fields where version 11 has four: an array of 7, not 5]
+    let bytes = [0x97, 12, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0];
+    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(12)));
+}
+
+#[test]
+fn a_plugin_built_for_abi_version_10_is_refused() {
+    let mut bytes = encode(&SMA);
+    assert_eq!(
+        bytes.get(1),
+        Some(&11),
+        "the version follows the array's marker"
+    );
+    bytes[1] = 10;
+    assert_eq!(Manifest::decode(&bytes), Err(ManifestError::AbiVersion(10)));
+    assert_eq!(
+        ManifestError::AbiVersion(10).to_string(),
+        "the plugin was built for ABI version 10, but the host speaks 11"
+    );
 }
 
 /// The SMA's manifest with `roles` and `permissions` replaced by raw MessagePack.
@@ -304,7 +320,7 @@ fn decode_refuses_bad_roles() {
         "no roles"
     );
     assert_eq!(
-        malformed_at(&sma_with(&[0x91, 3], &[0x90])),
+        malformed_at(&sma_with(&[0x91, 6], &[0x90])),
         roles_at + 1,
         "an unknown role"
     );
@@ -358,7 +374,7 @@ fn decode_refuses_a_bad_id_or_version() {
 
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
-    assert_eq!(malformed_at(&[0x94, 10]), 0, "an array of 4");
+    assert_eq!(malformed_at(&[0x94, 11]), 0, "an array of 4");
     let mut six_fields = encode(&SMA);
     six_fields[0] = 0x96;
     six_fields.push(0xc0);
@@ -378,10 +394,43 @@ fn decode_refuses_other_shapes_and_trailing_bytes() {
 fn errors_say_what_went_wrong() {
     assert_eq!(
         ManifestError::AbiVersion(2).to_string(),
-        "the plugin was built for ABI version 2, but the host speaks 10"
+        "the plugin was built for ABI version 2, but the host speaks 11"
     );
     assert_eq!(
         ManifestError::Decode(DecodeError::TrailingBytes { at: 5 }).to_string(),
         "invalid manifest: the message is complete at byte 5, but more bytes follow"
     );
+}
+
+#[test]
+fn abi_11_reserves_the_series_panel_and_shell_roles() {
+    let mut tags = vec![
+        Role::Compute.tag(),
+        Role::Sink.tag(),
+        Role::Tool.tag(),
+        super::SERIES,
+        super::PANEL,
+        super::SHELL,
+    ];
+    tags.sort_unstable();
+    assert_eq!(tags, [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn a_reserved_role_is_refused_by_name() {
+    for (tag, role) in [(3, "series"), (4, "panel"), (5, "shell")] {
+        let error = Manifest::decode(&sma_with(&[0x92, 0, tag], &[0x90]));
+        assert_eq!(
+            error,
+            Err(ManifestError::UnsupportedRole(role)),
+            "role {tag}"
+        );
+        assert_eq!(
+            error.map_err(|error| error.to_string()),
+            Err(alloc::format!(
+                "the plugin exports the {role} role, which this host doesn't support yet"
+            )),
+            "role {tag}'s message"
+        );
+    }
 }

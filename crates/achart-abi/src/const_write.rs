@@ -76,6 +76,10 @@ impl<const N: usize> ConstWriter<N> {
         self.raw(&value.to_bits().to_be_bytes());
     }
 
+    pub(crate) const fn nil(&mut self) {
+        self.byte(0xc0);
+    }
+
     pub(crate) const fn bool(&mut self, value: bool) {
         self.byte(if value { 0xc3 } else { 0xc2 });
     }

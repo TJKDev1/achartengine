@@ -1,5 +1,5 @@
-//! The decoder of ADR 0062's layout of the settings section, which the parent module's second
-//! table gives.
+//! The decoder of the settings section, in ADR 0062's layout, which the parent module's table
+//! gives.
 
 use achart_core::ColumnType;
 use alloc::string::String;
@@ -8,43 +8,16 @@ use core::ops::RangeInclusive;
 
 use super::migration::same_setting;
 use super::{
-    EXPECTED_FIELD_LABEL, EXPECTED_FIELDS, EXPECTED_SETTING_NAME, EXPECTED_UNIQUE_NAME, Field,
-    FieldKind, Group, GroupRole, Importance, Layout, OutOfRange, Preset, Rename, SettingsSchema,
-    Slider, Step, Transform, ValuePair, When, malformed, name_taken, read_kind, read_label,
-    read_name,
+    ADVANCED, BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, GroupRole,
+    INPUTS, INT, Importance, LINE_STYLE, LineStyle, OutOfRange, PRIMARY, Preset, Rename, SECONDARY,
+    STYLE, SettingsSchema, Slider, Step, TEXT, Transform, ValuePair, When, colour_rgba, f64_fits,
+    int_fits,
 };
 use crate::data::read_type;
+use crate::manifest::valid_id;
 use crate::read::Reader;
 use crate::settings::read_setting;
 use crate::{DecodeError, Setting, Settings};
-
-// Each limit is a macro as well as a constant, so the error messages can name it with `concat!`,
-// which takes literals only.
-macro_rules! max_fields {
-    () => {
-        256
-    };
-}
-macro_rules! max_options {
-    () => {
-        256
-    };
-}
-macro_rules! max_presets {
-    () => {
-        64
-    };
-}
-macro_rules! max_steps {
-    () => {
-        256
-    };
-}
-macro_rules! column_types {
-    () => {
-        5
-    };
-}
 
 /// How many fields a schema may have across its groups, how many values a preset may set, and
 /// how many renames, transforms and resets a step may have, each.
@@ -72,26 +45,26 @@ pub enum StyleGroups {
     Refused,
 }
 
-// The tags of `GroupRole`'s variants.
-const INPUTS: u64 = 0;
-const STYLE: u64 = 1;
-
-// The tags of `Importance`'s variants.
-const PRIMARY: u64 = 0;
-const SECONDARY: u64 = 1;
-const ADVANCED: u64 = 2;
-
 // The tags of `Transform`'s variants.
 const VALUE_MAP: u64 = 0;
 const LINEAR_MAP: u64 = 1;
 const COPY: u64 = 2;
 
 impl SettingsSchema {
-    /// Decodes a settings section of ABI version 11's layout, which the
-    /// [module's](crate::settings_schema) second table gives.
+    /// Decodes the contents of a plugin's [`SECTION`](super::SECTION), whose layout the
+    /// [module](crate::settings_schema) gives.
     ///
-    /// A schema follows [`decode`](Self::decode)'s rules, and these:
+    /// A schema follows these rules. [`StaticSettingsSchema::check`](super::StaticSettingsSchema::check)
+    /// applies those that concern groups and fields at compile time too.
     ///
+    /// - Every group has a label and at least one field.
+    /// - Every field has a label and a name that follows [`valid_id`]'s
+    ///   rule and no other field uses.
+    /// - An integer's or `f64`'s default is from its min to its max, and none of them is NaN. An
+    ///   integer's step is at least 1, and an `f64`'s is finite and above 0.
+    /// - A choice's options have labels and values used once, and its default is one of the
+    ///   values.
+    /// - A colour's default is a colour, and a column's default isn't empty.
     /// - Its settings version is from 1, and its steps lead to consecutive versions from 2 up,
     ///   the last to the schema's version.
     /// - A field's `when` names a bool or choice field earlier in the schema, and lists 1 to
@@ -99,8 +72,8 @@ impl SettingsSchema {
     /// - A slider range lies inside its field's limits with its minimum below its maximum, and
     ///   an `f64` one is finite.
     /// - A column's types list each type once.
-    /// - A preset's name follows [`valid_id`](crate::manifest::valid_id)'s rule and no other
-    ///   preset has it, its label isn't empty, and its values fit fields of input groups.
+    /// - A preset's name follows `valid_id`'s rule and no other preset has it, its label isn't
+    ///   empty, and its values fit fields of input groups.
     /// - A linear map's factor and offset are finite, and no value matches two of a value map's
     ///   pairs ([`ValuePair::matches`](super::ValuePair::matches)), so `0.0` and `-0.0` can't
     ///   both be olds.
@@ -117,7 +90,7 @@ impl SettingsSchema {
     ///
     /// A [`DecodeError`] if `bytes` isn't exactly one schema that follows the layout and the
     /// rules.
-    pub fn decode_abi_11(bytes: &[u8], style_groups: StyleGroups) -> Result<Self, DecodeError> {
+    pub fn decode(bytes: &[u8], style_groups: StyleGroups) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         reader.fields(4, "a settings schema: an array of 4")?;
         let version = read_version(&mut reader, 1, "a settings version: an integer from 1")?;
@@ -223,7 +196,7 @@ fn read_field(
     Ok(Field {
         name: read_name(reader, EXPECTED_SETTING_NAME)?,
         label: read_label(reader, EXPECTED_FIELD_LABEL)?,
-        kind: read_kind(reader, Layout::Abi11)?,
+        kind: read_kind(reader)?,
         importance: read_importance(reader)?,
         help: reader.str("a field's help: a str")?.into(),
         when: read_when(reader, schema, group)?,
@@ -295,8 +268,177 @@ const fn can_be_depended_on(kind: &FieldKind) -> bool {
     }
 }
 
+const EXPECTED_FIELDS: &str = "a group's fields: an array of at least one";
+const EXPECTED_UNIQUE_NAME: &str = "a field: one whose name no other field has";
+
+/// Whether a field of `schema`, or of `group`, the group being read, is called `name`.
+fn name_taken(schema: &SettingsSchema, group: &[Field], name: &str) -> bool {
+    schema.fields().chain(group).any(|field| field.name == name)
+}
+
+const EXPECTED_SETTING_NAME: &str = "a setting's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+const EXPECTED_FIELD_LABEL: &str = "a field's label: a str that isn't empty";
+
+/// A str that follows [`valid_id`]'s rule, such as a setting's or a preset's name.
+fn read_name(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
+    let at = reader.at();
+    let name = reader.str(expected)?;
+    if !valid_id(name) {
+        return Err(malformed(expected, at));
+    }
+    Ok(name.into())
+}
+
+fn read_kind(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let fields = reader.array("a field's kind: an array")?;
+    let tag = reader.uint("a field's kind: tag 0 to 7")?;
+    match (tag, fields) {
+        (INT, 7) => read_int(reader),
+        (F64, 7) => read_f64(reader),
+        (BOOL, 2) => Ok(FieldKind::Bool {
+            default: reader.bool("a bool's default: a bool")?,
+        }),
+        (TEXT, 2) => Ok(FieldKind::Text {
+            default: reader.str("a text's default: a str")?.into(),
+        }),
+        (CHOICE, 3) => read_choice(reader),
+        (COLOUR, 2) => read_colour(reader),
+        (LINE_STYLE, 2) => read_line_style(reader),
+        (COLUMN, 3) => read_column(reader),
+        _ => Err(malformed("a field's kind: tag 0 to 7, with its fields", at)),
+    }
+}
+
+fn read_int(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let default = reader.int("an integer's default: an integer")?;
+    let min = reader.int("an integer's min: an integer")?;
+    let max = reader.int("an integer's max: an integer")?;
+    let step = reader.uint("an integer's step: an integer above 0")?;
+    if !int_fits(default, min, max, step) {
+        return Err(malformed(
+            "an integer field: min <= default <= max, and a step of at least 1",
+            at,
+        ));
+    }
+    let slider = read_int_slider(reader, min, max)?;
+    let unit = read_unit(reader)?;
+    Ok(FieldKind::Int {
+        default,
+        min,
+        max,
+        step,
+        slider,
+        unit,
+    })
+}
+
+fn read_f64(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    let at = reader.at();
+    let default = reader.f64("an f64's default: an f64")?;
+    let min = reader.f64("an f64's min: an f64")?;
+    let max = reader.f64("an f64's max: an f64")?;
+    let step = reader.f64("an f64's step: an f64")?;
+    if !f64_fits(default, min, max, step) {
+        return Err(malformed(
+            "an f64 field: min <= default <= max, none NaN, and a finite step above 0",
+            at,
+        ));
+    }
+    let slider = read_f64_slider(reader, min, max)?;
+    let unit = read_unit(reader)?;
+    Ok(FieldKind::F64 {
+        default,
+        min,
+        max,
+        step,
+        slider,
+        unit,
+    })
+}
+
+fn read_choice(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED_OPTION: &str = "an option: [value: str, label: str], with a value used once";
+    let default_at = reader.at();
+    let default = reader.str("a choice's default: a str")?;
+    let len = read_options_len(reader)?;
+    let mut options: Vec<Choice> = reader.vec_for(len);
+    for _ in 0..len {
+        let at = reader.at();
+        reader.fields(2, EXPECTED_OPTION)?;
+        let value = reader.str(EXPECTED_OPTION)?;
+        let label = read_label(reader, "an option's label: a str that isn't empty")?;
+        if options.iter().any(|option| option.value == value) {
+            return Err(malformed(EXPECTED_OPTION, at));
+        }
+        options.push(Choice {
+            value: value.into(),
+            label,
+        });
+    }
+    if !options.iter().any(|option| option.value == default) {
+        return Err(malformed(
+            "a choice's default: one of its options' values",
+            default_at,
+        ));
+    }
+    Ok(FieldKind::Choice {
+        default: default.into(),
+        options,
+    })
+}
+
+fn read_colour(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a colour's default: `#rrggbb` or `#rrggbbaa`";
+    let at = reader.at();
+    let default = reader.str(EXPECTED)?;
+    if colour_rgba(default).is_none() {
+        return Err(malformed(EXPECTED, at));
+    }
+    Ok(FieldKind::Colour {
+        default: default.into(),
+    })
+}
+
+fn read_line_style(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a line style's default: `solid`, `dashed` or `dotted`";
+    let at = reader.at();
+    let default = LineStyle::from_name(reader.str(EXPECTED)?);
+    default
+        .map(|default| FieldKind::LineStyle { default })
+        .ok_or_else(|| malformed(EXPECTED, at))
+}
+
+fn read_column(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a column's default: a str that isn't empty";
+    let at = reader.at();
+    let default = reader.str(EXPECTED)?;
+    if default.is_empty() {
+        return Err(malformed(EXPECTED, at));
+    }
+    let types = read_column_types(reader)?;
+    Ok(FieldKind::Column {
+        default: default.into(),
+        types,
+    })
+}
+
+fn read_label(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
+    let at = reader.at();
+    let label = reader.str(expected)?;
+    if label.is_empty() {
+        return Err(malformed(expected, at));
+    }
+    Ok(label.into())
+}
+
+fn malformed(expected: &'static str, at: usize) -> DecodeError {
+    DecodeError::Malformed { expected, at }
+}
+
 /// An integer field's slider, which lies inside `min..=max`.
-pub(super) fn read_int_slider(
+fn read_int_slider(
     reader: &mut Reader<'_>,
     min: i64,
     max: i64,
@@ -320,7 +462,7 @@ pub(super) fn read_int_slider(
 }
 
 /// An `f64` field's slider, which is finite and lies inside `min..=max`.
-pub(super) fn read_f64_slider(
+fn read_f64_slider(
     reader: &mut Reader<'_>,
     min: f64,
     max: f64,
@@ -350,12 +492,12 @@ fn slider_fits<T: PartialOrd + Copy>(slider: &Slider<T>, min: T, max: T) -> bool
     min <= slider.min && slider.min < slider.max && slider.max <= max
 }
 
-pub(super) fn read_unit(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
+fn read_unit(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
     Ok(reader.str("a number's unit: a str")?.into())
 }
 
 /// The length of a choice's options.
-pub(super) fn read_options_len(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
+fn read_options_len(reader: &mut Reader<'_>) -> Result<usize, DecodeError> {
     read_len(
         reader,
         0..=MAX_OPTIONS,
@@ -364,7 +506,7 @@ pub(super) fn read_options_len(reader: &mut Reader<'_>) -> Result<usize, DecodeE
 }
 
 /// A column field's types, each listed once.
-pub(super) fn read_column_types(reader: &mut Reader<'_>) -> Result<Vec<ColumnType>, DecodeError> {
+fn read_column_types(reader: &mut Reader<'_>) -> Result<Vec<ColumnType>, DecodeError> {
     const EXPECTED: &str = concat!(
         "a column's types: an array of at most ",
         column_types!(),

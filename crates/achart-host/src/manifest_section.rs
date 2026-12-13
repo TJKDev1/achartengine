@@ -2,6 +2,7 @@
 //! commands (ADR 0052) from its module before anything runs.
 
 use achart_abi::manifest::SECTION;
+use achart_abi::settings_schema::StyleGroups;
 use achart_abi::{
     Commands, Manifest, Services, SettingsSchema, commands, services, settings_schema,
 };
@@ -46,7 +47,8 @@ pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, Plugi
         .settings
         .payload(settings_schema::SECTION)?
         .map(|payload| {
-            SettingsSchema::decode(payload).map_err(|error| {
+            // Every role so far may have style groups; #300 refuses them for a panel.
+            SettingsSchema::decode(payload, StyleGroups::Allowed).map_err(|error| {
                 PluginError::InvalidModule(format!("invalid settings schema: {error}"))
             })
         })

@@ -71,7 +71,7 @@ type Values = BTreeMap<String, Setting>;
 ///
 /// Each rename, transform and reset is a lookup by name, so the work grows with the values
 /// times the logarithm of their count, plus the schema's steps and fields, which
-/// [`SettingsSchema::decode_abi_11`] limits: never with the values times the steps.
+/// [`SettingsSchema::decode`] limits: never with the values times the steps.
 #[must_use]
 pub fn migrate(schema: &SettingsSchema, version: u32, values: Settings) -> Migration {
     if version > schema.version {

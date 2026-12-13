@@ -63,7 +63,7 @@
 //! | Value | Encoding |
 //! |-------|----------|
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool |
-//! | Settings schema, in the `achart.settings` section | `[group, ...]`, which [`settings_schema`] describes |
+//! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
@@ -144,6 +144,20 @@
 //! | Error answer to a host call | `[2, kind, message: str]` |
 //! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
 //! | Call values, in a call result's `bin` | see [`CallValue`] |
+//!
+//! ABI version 11 numbers the messages of the series, panel and shell roles, so each lands
+//! without another version. Until a role's messages exist, a manifest that lists it is refused
+//! with [`ManifestError::UnsupportedRole`], and a message with one of its tags doesn't decode.
+//!
+//! | Role | Manifest | Requests | Responses | Host calls |
+//! |------|----------|----------|-----------|------------|
+//! | Series ([ADR 0065](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0065-series-plugins.md)) | `3` | Bind `6`, Feed `7`, Draw series `8` | Bound `7`, Fed `8`, Series drawn `9` | none |
+//! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]` |
+//! | Shell ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) | `5` | Theme `9` and Input `11` as a panel's, Start `12`, Installed `13`, View `14`, Command `15`, Save `16` | Done `10`, Handled `12`, Viewed `13`, Saved `14` | `17` to `32` |
+//!
+//! Input is `[11, window or nil, event]`, the window nil for a panel, and its answer is
+//! `[12, handled, redraw, wake, cursor]`, where wake is always false for a shell. `InitCatalog`
+//! keeps request tag 17, after these.
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`

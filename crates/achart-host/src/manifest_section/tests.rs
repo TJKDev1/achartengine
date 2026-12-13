@@ -231,6 +231,31 @@ fn leb128_writes_7_bits_a_byte() {
 fn a_manifest_that_doesnt_decode_says_why() {
     let message = invalid(&module(&[custom("achart.manifest", &[0x95, 2])]));
     assert!(message.contains("ABI version 2"), "{message}");
+    // A plugin built for ABI version 10: its manifest, and a schema in ADR 0040's layout,
+    // [["Inputs", [["period", "Period", [0, 20, 1, 500, 1]]]]].
+    let mut manifest = sma_bytes();
+    assert_eq!(
+        manifest.get(1),
+        Some(&11),
+        "the version follows the array's marker"
+    );
+    manifest[1] = 10;
+    let mut abi_10_schema = vec![0x91, 0x92, 0xa6];
+    abi_10_schema.extend_from_slice(b"Inputs");
+    abi_10_schema.extend_from_slice(&[0x91, 0x93, 0xa6]);
+    abi_10_schema.extend_from_slice(b"period");
+    abi_10_schema.push(0xa6);
+    abi_10_schema.extend_from_slice(b"Period");
+    abi_10_schema.extend_from_slice(&[0x95, 0, 20, 1, 0xcd, 0x01, 0xf4, 1]);
+    let abi_10 = module(&[
+        custom("achart.manifest", &manifest),
+        custom("achart.settings", &abi_10_schema),
+    ]);
+    let message = invalid_schema(&abi_10);
+    assert!(
+        message.contains("the plugin was built for ABI version 10, but the host speaks 11"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -314,16 +339,30 @@ fn a_module_has_at_most_one_schema() {
 fn a_schema_that_doesnt_decode_says_why() {
     let wasm = module(&[
         custom("achart.manifest", &sma_bytes()),
-        custom("achart.settings", &[0x91, 0x92, 0xa0]),
+        // [1, [["", ...]]]
+        custom("achart.settings", &[0x94, 1, 0x91, 0x93, 0xa0]),
     ]);
     assert_eq!(
         invalid_schema(&wasm),
-        "invalid settings schema: expected a group's label: a str that isn't empty at byte 2"
+        "invalid settings schema: expected a group's label: a str that isn't empty at byte 4"
     );
+    let empty = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &[0x94, 1, 0x90, 0x90, 0x90]),
+    ]);
     assert_eq!(
-        SettingsSchema::decode(&[0x90]),
-        Ok(SettingsSchema::default()),
+        read_settings_schema(&empty),
+        Ok(Some(SettingsSchema::default())),
         "while an empty one is fine"
+    );
+    let abi_10 = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &[0x90]),
+    ]);
+    assert_eq!(
+        invalid_schema(&abi_10),
+        "invalid settings schema: expected a settings schema: an array of 4 at byte 0",
+        "nor does ADR 0040's layout"
     );
 }
 

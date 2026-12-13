@@ -16,7 +16,7 @@ pub use migrate::{DropReason, Dropped, Migration, migrate};
 ///
 /// The limit bounds how many values a layer has, and how long their names and strs are. The
 /// work and memory each layer then takes grow with that count times its logarithm, plus the
-/// schema's fields and steps, which [`SettingsSchema::decode_abi_11`] limits: [`migrate`] looks
+/// schema's fields and steps, which [`SettingsSchema::decode`] limits: [`migrate`] looks
 /// each rename, transform and reset up by name, and the resolver looks each value's field up
 /// by name.
 pub const MAX_LAYER_BYTES: usize = 64 * 1024;

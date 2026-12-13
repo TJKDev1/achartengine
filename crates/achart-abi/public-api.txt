@@ -749,6 +749,7 @@ pub mod achart_abi::manifest
 pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)
 pub achart_abi::manifest::ManifestError::Decode(achart_abi::DecodeError)
+pub achart_abi::manifest::ManifestError::UnsupportedRole(&'static str)
 impl core::clone::Clone for achart_abi::manifest::ManifestError
 pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::ManifestError
@@ -1542,14 +1543,13 @@ pub achart_abi::settings_schema::SettingsSchema::steps: alloc::vec::Vec<achart_a
 pub achart_abi::settings_schema::SettingsSchema::version: u32
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_abi::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
-pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_abi::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
-pub fn achart_abi::settings_schema::SettingsSchema::decode_abi_11(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema
@@ -2006,6 +2006,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::MacAlgorithm
 pub enum achart_abi::ManifestError
 pub achart_abi::ManifestError::AbiVersion(u32)
 pub achart_abi::ManifestError::Decode(achart_abi::DecodeError)
+pub achart_abi::ManifestError::UnsupportedRole(&'static str)
 impl core::clone::Clone for achart_abi::manifest::ManifestError
 pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::ManifestError
@@ -2533,14 +2534,13 @@ pub achart_abi::SettingsSchema::steps: alloc::vec::Vec<achart_abi::settings_sche
 pub achart_abi::SettingsSchema::version: u32
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_abi::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
-pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_abi::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_abi::Settings) -> achart_abi::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_abi::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
-pub fn achart_abi::settings_schema::SettingsSchema::decode_abi_11(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema

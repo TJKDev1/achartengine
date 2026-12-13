@@ -234,7 +234,7 @@ fn field_mut<'a>(schema: &'a mut SettingsSchema, name: &str) -> &'a mut Field {
 }
 
 fn decode(bytes: &[u8]) -> Result<SettingsSchema, DecodeError> {
-    SettingsSchema::decode_abi_11(bytes, StyleGroups::Allowed)
+    SettingsSchema::decode(bytes, StyleGroups::Allowed)
 }
 
 #[track_caller]
@@ -286,7 +286,7 @@ fn a_settings_version_is_from_1_and_fits_a_u32() {
 fn a_panel_refuses_style_groups() {
     let bytes = encode_schema(&average());
     assert_eq!(
-        SettingsSchema::decode_abi_11(&bytes, StyleGroups::Refused),
+        SettingsSchema::decode(&bytes, StyleGroups::Refused),
         Err(DecodeError::Malformed {
             expected: "a panel's group: inputs, since a panel's looks come from its plugin tokens",
             at: style_role_at(&average()),
@@ -296,7 +296,7 @@ fn a_panel_refuses_style_groups() {
         schema.groups.truncate(1);
     });
     assert_eq!(
-        SettingsSchema::decode_abi_11(&encode_schema(&no_style), StyleGroups::Refused),
+        SettingsSchema::decode(&encode_schema(&no_style), StyleGroups::Refused),
         Ok(no_style)
     );
 }
@@ -397,7 +397,7 @@ fn trailing_bytes_are_refused() {
 }
 
 #[test]
-fn abi_10_rules_still_apply() {
+fn groups_and_fields_follow_their_rules() {
     let twice = inputs(vec![
         field("on", FieldKind::Bool { default: true }),
         field("on", FieldKind::Bool { default: false }),
@@ -1121,7 +1121,7 @@ fn a_column_lists_each_type_once() {
 
 #[test]
 fn the_fuzz_seeds_decode() {
-    let seeds: [(&str, &[u8]); 2] = [
+    let seeds: [(&str, &[u8]); 3] = [
         (
             "average",
             include_bytes!("../../../../../fuzz/corpus/settings_schema/average"),
@@ -1130,6 +1130,10 @@ fn the_fuzz_seeds_decode() {
             "empty",
             include_bytes!("../../../../../fuzz/corpus/settings_schema/empty"),
         ),
+        (
+            "sdk",
+            include_bytes!("../../../../../fuzz/corpus/settings_schema/sdk"),
+        ),
     ];
     for (name, bytes) in seeds {
         let schema = decode(bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -1137,7 +1141,8 @@ fn the_fuzz_seeds_decode() {
     }
 }
 
-// An encoder of the layout for these tests. The SDK's `const` encoder comes with #323.
+// An encoder of the whole layout for these tests. The SDK's `const` encoder writes groups and
+// fields only, until #323.
 
 fn encode_schema(schema: &SettingsSchema) -> Vec<u8> {
     let mut bytes = Vec::new();

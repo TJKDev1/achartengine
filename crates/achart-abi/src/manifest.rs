@@ -35,8 +35,29 @@ const FILES_PICK: u64 = 7;
 const BUS: u64 = 8;
 const USER_HOSTS: u64 = 9;
 
-/// A role a plugin exports (DESIGN §6.1). The other roles get variants when their messages
-/// exist.
+// The manifest's tags for the roles ABI version 11 reserves. Each becomes a variant of `Role`
+// with its messages, and until then a manifest that lists it is refused with
+// `ManifestError::UnsupportedRole`.
+
+/// A series, which the host draws in a chart's pane (ADR 0065, #288).
+const SERIES: u64 = 3;
+/// A panel, a graph node with an area of its own in a window (ADR 0063, #300).
+const PANEL: u64 = 4;
+/// The shell, which arranges every window (ADR 0064, #306).
+const SHELL: u64 = 5;
+
+/// The name of the reserved role `tag` stands for, if it is one.
+const fn reserved_role(tag: u64) -> Option<&'static str> {
+    match tag {
+        SERIES => Some("series"),
+        PANEL => Some("panel"),
+        SHELL => Some("shell"),
+        _ => None,
+    }
+}
+
+/// A role a plugin exports (DESIGN §6.1). The series, panel and shell roles have tags and get
+/// variants when their messages exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// Indicators and analytics: a graph node that computes outputs from inputs.
@@ -136,8 +157,10 @@ impl Manifest {
     ///
     /// # Errors
     ///
-    /// [`ManifestError::AbiVersion`] if the plugin was built for another [`ABI_VERSION`], and
-    /// [`ManifestError::Decode`] if `bytes` isn't exactly one manifest that follows ADR 0012.
+    /// [`ManifestError::AbiVersion`] if the plugin was built for another [`ABI_VERSION`],
+    /// [`ManifestError::UnsupportedRole`] if it exports a role whose number ABI version 11
+    /// reserves but whose messages this build doesn't have yet, and [`ManifestError::Decode`] if
+    /// `bytes` isn't exactly one manifest that follows ADR 0012.
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
         let mut reader = Reader::new(bytes);
         // The field count is checked after the ABI version, because another version's manifest
@@ -171,23 +194,28 @@ impl Manifest {
     }
 }
 
-fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {
+fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, ManifestError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
-    const EXPECTED_ROLE: &str = "a role: 0 to 2";
+    const EXPECTED_ROLE: &str = "a role: 0 to 5";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
         let tag = reader.uint(EXPECTED_ROLE)?;
-        let role = Role::from_tag(tag).ok_or_else(|| malformed(EXPECTED_ROLE, at))?;
+        let Some(role) = Role::from_tag(tag) else {
+            return Err(reserved_role(tag).map_or_else(
+                || malformed(EXPECTED_ROLE, at).into(),
+                ManifestError::UnsupportedRole,
+            ));
+        };
         if roles.contains(&role) {
-            return Err(malformed(EXPECTED, at));
+            return Err(malformed(EXPECTED, at).into());
         }
         roles.push(role);
     }
     if roles.is_empty() {
-        return Err(malformed(EXPECTED, at));
+        return Err(malformed(EXPECTED, at).into());
     }
     Ok(roles)
 }
@@ -319,6 +347,9 @@ pub const fn valid_id(id: &str) -> bool {
 pub enum ManifestError {
     /// The ABI version the plugin was built for, which isn't [`ABI_VERSION`].
     AbiVersion(u32),
+    /// The plugin exports a role ABI version 11 numbers, such as `series`, which this build
+    /// of the host doesn't support yet.
+    UnsupportedRole(&'static str),
     /// The manifest isn't one that ADR 0012 describes.
     Decode(DecodeError),
 }
@@ -335,6 +366,10 @@ impl fmt::Display for ManifestError {
             Self::AbiVersion(version) => write!(
                 f,
                 "the plugin was built for ABI version {version}, but the host speaks {ABI_VERSION}"
+            ),
+            Self::UnsupportedRole(role) => write!(
+                f,
+                "the plugin exports the {role} role, which this host doesn't support yet"
             ),
             Self::Decode(error) => write!(f, "invalid manifest: {error}"),
         }

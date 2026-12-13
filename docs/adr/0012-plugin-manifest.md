@@ -36,9 +36,11 @@ Option 1. The section holds one MessagePack value:
   `achart.sma`. Two plugins with the same id are the same plugin.
 - `version` is the plugin's version, which the SDK takes from the crate's `Cargo.toml`. The host
   only checks that it isn't empty until it compares versions (#130).
-- `roles` lists at least one role, each once. A role is an integer: `0` is compute and `1` is
-  sink ([ADR 0029](0029-bus-and-sinks.md)). The other roles of DESIGN §6.1 get numbers when
-  their messages exist.
+- `roles` lists at least one role, each once. A role is an integer: `0` is compute, `1` is
+  sink ([ADR 0029](0029-bus-and-sinks.md)) and `2` is tool ([ADR 0048](0048-tool-plugins.md)).
+  ABI version 11 gives `3` to series, `4` to panel and `5` to shell
+  ([ADR 0065](0065-series-plugins.md), [ADR 0063](0063-panel-role-and-achart-ui.md),
+  [ADR 0064](0064-shell-role.md)), which decode once their messages exist.
 - `permissions` lists each kind at most once:
 
   | Permission | Encoding |

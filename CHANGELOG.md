@@ -22,6 +22,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   grant. The Update request carries the time the host asked a source to load older rows from
   (#191, ADR 0054). `ABI_VERSION` is now 10, so plugins built against an older SDK must be
   rebuilt.
+- **ABI:** `ABI_VERSION` is 11, and the host refuses a plugin built for 10 when it reads the
+  manifest. A manifest that lists the series, panel or shell role is refused with the new
+  `ManifestError::UnsupportedRole` until the role's messages exist. The `achart.settings` section has ADR 0062's layout, which the SDK writes with
+  settings version 1, input groups and secondary fields, and `SettingsSchema::decode` takes
+  `StyleGroups` and reads only that layout; `decode_abi_11` is gone. `StaticSettingsSchema::check`
+  keeps the decoder's limits on fields, options and column types too. Text without a font and a
+  weight, and a stroke without a dash, no longer decode. The clip and `StrokeRects` draw
+  commands are part of 11, and it reserves the manifest, message and host-call tags of the
+  series, panel and shell roles (#314).
 - **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
   over and its generator (#191).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).

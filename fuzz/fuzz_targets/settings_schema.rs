@@ -1,6 +1,6 @@
-//! `SettingsSchema::decode_abi_11` on any bytes: a plugin's `achart.settings` section in ABI
-//! version 11's layout (ADR 0062). The SDK's `const` encoder for the layout comes with #323, so
-//! there is no round trip; the target checks what a decoded schema promises.
+//! `SettingsSchema::decode` on any bytes: a plugin's `achart.settings` section, in ADR 0062's
+//! layout. The SDK's `const` encoder writes groups and fields only until #323, so there is no
+//! round trip; the target checks what a decoded schema promises.
 
 #![no_main]
 
@@ -12,8 +12,8 @@ use achart_abi::settings_schema::{
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
-    let panel = SettingsSchema::decode_abi_11(bytes, StyleGroups::Refused);
-    let Ok(schema) = SettingsSchema::decode_abi_11(bytes, StyleGroups::Allowed) else {
+    let panel = SettingsSchema::decode(bytes, StyleGroups::Refused);
+    let Ok(schema) = SettingsSchema::decode(bytes, StyleGroups::Allowed) else {
         assert!(
             panel.is_err(),
             "a panel's schema follows every other rule too"
