@@ -175,6 +175,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **draw:** `Command` has a `StrokeRects` variant, so exhaustive matches on it need a new arm.
   The candle series sends its body outlines as one `StrokeRects` for each direction in place of
   a `Polyline` for each body (#389).
+- **desktop:** `DesktopError` has a `Settings` variant for a refused settings edit, so
+  exhaustive matches on it need a new arm, and `Host::replace` returns a `StackError` (#297).
 
 ### Added
 
@@ -369,6 +371,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a layer written for an older settings version up to the schema's with its steps and reports
   each value it dropped, and `SettingsForm::for_layer` describes the form for one layer of the
   stack, in the primary or the full view (#295, ADR 0062).
+- **desktop:** the host resolves each node's and series' settings from its stack of layers.
+  `Host::set_settings_layer`, `set_layer_value`, `set_chart_symbol`, `set_chart_timeframe`,
+  `move_chart` and `set_owner` replace what they change in one undo step, and
+  `settings_form` and `settings_layer` serve a settings screen (#297, ADR 0062).
+- **core:** `Graph::description` finds a node's description, and `LayerScope::owner_chain`
+  gives the scopes an owner's nodes and series resolve from (#297).
 - **abi:** `settings_schema::same_setting`, the comparison a value map and a `when` use (#295).
 - **draw:** `Theme::resolve_tokens` puts a theme's colours, lengths, dashes and weights in place
   of the tokens in draw commands, so a host can draw part of a window in a theme of its own. A

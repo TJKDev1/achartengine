@@ -82,6 +82,7 @@ pub achart_desktop::DesktopError::NotANode(alloc::string::String)
 pub achart_desktop::DesktopError::Plugin(achart_host::runtime::PluginError)
 pub achart_desktop::DesktopError::Preferences(achart_desktop::PreferencesError)
 pub achart_desktop::DesktopError::Renderer(achart_frontend_wgpu::RendererError)
+pub achart_desktop::DesktopError::Settings(achart_desktop::StackError)
 pub achart_desktop::DesktopError::Step(alloc::vec::Vec<achart_core::graph::error::RunError>)
 pub achart_desktop::DesktopError::UnknownPlugin(alloc::string::String)
 pub achart_desktop::DesktopError::Window(winit::error::OsError)
@@ -91,6 +92,8 @@ impl core::convert::From<achart_core::graph::NodeError> for achart_desktop::Desk
 pub fn achart_desktop::DesktopError::from(achart_core::graph::NodeError) -> Self
 impl core::convert::From<achart_desktop::PreferencesError> for achart_desktop::DesktopError
 pub fn achart_desktop::DesktopError::from(achart_desktop::PreferencesError) -> Self
+impl core::convert::From<achart_desktop::StackError> for achart_desktop::DesktopError
+pub fn achart_desktop::DesktopError::from(achart_desktop::StackError) -> Self
 impl core::convert::From<achart_frontend_wgpu::RendererError> for achart_desktop::DesktopError
 pub fn achart_desktop::DesktopError::from(achart_frontend_wgpu::RendererError) -> Self
 impl core::convert::From<achart_host::bus::commands::InvokeError> for achart_desktop::DesktopError
@@ -412,6 +415,92 @@ impl core::marker::Unpin for achart_desktop::RowState
 impl core::marker::UnsafeUnpin for achart_desktop::RowState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RowState
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RowState
+pub enum achart_desktop::StackError
+pub achart_desktop::StackError::Build
+pub achart_desktop::StackError::Build::error: achart_core::graph::NodeError
+pub achart_desktop::StackError::Build::node: achart_core::graph::NodeId
+pub achart_desktop::StackError::Chart(achart_core::chart::ChartError)
+pub achart_desktop::StackError::Layer(achart_core::layer::LayerError)
+pub achart_desktop::StackError::NoSchema(alloc::string::String)
+pub achart_desktop::StackError::NoSuchSubject(achart_desktop::Subject)
+pub achart_desktop::StackError::NotInStack(achart_desktop::LayerTarget)
+pub achart_desktop::StackError::Overridden
+pub achart_desktop::StackError::Overridden::field: alloc::string::String
+pub achart_desktop::StackError::Overridden::target: achart_desktop::LayerTarget
+pub achart_desktop::StackError::Owner(achart_core::chart::OwnerError)
+pub achart_desktop::StackError::Replace(achart_core::graph::error::ReplaceError)
+pub achart_desktop::StackError::Series(achart_core::series::SeriesError)
+pub achart_desktop::StackError::TooLarge
+pub achart_desktop::StackError::TooLarge::len: usize
+pub achart_desktop::StackError::Unencodable
+pub achart_desktop::StackError::Unwritable(achart_desktop::LayerTarget)
+pub achart_desktop::StackError::WrongPlugin(achart_desktop::LayerTarget)
+impl core::convert::From<achart_desktop::StackError> for achart_desktop::DesktopError
+pub fn achart_desktop::DesktopError::from(achart_desktop::StackError) -> Self
+impl core::error::Error for achart_desktop::StackError
+impl core::fmt::Debug for achart_desktop::StackError
+pub fn achart_desktop::StackError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::StackError
+pub fn achart_desktop::StackError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::StackError
+impl core::marker::Freeze for achart_desktop::StackError
+impl core::marker::Move for achart_desktop::StackError
+impl core::marker::Send for achart_desktop::StackError
+impl core::marker::Sync for achart_desktop::StackError
+impl core::marker::Unpin for achart_desktop::StackError
+impl core::marker::UnsafeUnpin for achart_desktop::StackError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StackError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StackError
+pub enum achart_desktop::Subject
+pub achart_desktop::Subject::Node(achart_core::graph::NodeId)
+pub achart_desktop::Subject::Series(achart_core::series::SeriesId)
+impl core::clone::Clone for achart_desktop::Subject
+pub fn achart_desktop::Subject::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Subject
+impl core::cmp::Ord for achart_desktop::Subject
+pub fn achart_desktop::Subject::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::Subject
+pub fn achart_desktop::Subject::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::Subject
+pub fn achart_desktop::Subject::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::Subject
+pub fn achart_desktop::Subject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::Subject
+impl core::marker::StructuralPartialEq for achart_desktop::Subject
+impl core::marker::Forget for achart_desktop::Subject
+impl core::marker::Freeze for achart_desktop::Subject
+impl core::marker::Move for achart_desktop::Subject
+impl core::marker::Send for achart_desktop::Subject
+impl core::marker::Sync for achart_desktop::Subject
+impl core::marker::Unpin for achart_desktop::Subject
+impl core::marker::UnsafeUnpin for achart_desktop::Subject
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Subject
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Subject
+pub enum achart_desktop::TargetScope
+pub achart_desktop::TargetScope::Chart(achart_core::chart::ChartId)
+pub achart_desktop::TargetScope::Defaults
+pub achart_desktop::TargetScope::Node(achart_core::graph::NodeId)
+pub achart_desktop::TargetScope::Series(achart_core::series::SeriesId)
+pub achart_desktop::TargetScope::Window(achart_core::chart::WindowId)
+pub achart_desktop::TargetScope::Workspace
+impl core::clone::Clone for achart_desktop::TargetScope
+pub fn achart_desktop::TargetScope::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TargetScope
+impl core::cmp::PartialEq for achart_desktop::TargetScope
+pub fn achart_desktop::TargetScope::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::TargetScope
+pub fn achart_desktop::TargetScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::TargetScope
+impl core::marker::StructuralPartialEq for achart_desktop::TargetScope
+impl core::marker::Forget for achart_desktop::TargetScope
+impl core::marker::Freeze for achart_desktop::TargetScope
+impl core::marker::Move for achart_desktop::TargetScope
+impl core::marker::Send for achart_desktop::TargetScope
+impl core::marker::Sync for achart_desktop::TargetScope
+impl core::marker::Unpin for achart_desktop::TargetScope
+impl core::marker::UnsafeUnpin for achart_desktop::TargetScope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TargetScope
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TargetScope
 pub enum achart_desktop::ThemeSource
 pub achart_desktop::ThemeSource::Overlay(alloc::string::String)
 pub achart_desktop::ThemeSource::Theme(alloc::string::String)
@@ -436,6 +525,30 @@ impl core::marker::Unpin for achart_desktop::ThemeSource
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeSource
+pub enum achart_desktop::Variant
+pub achart_desktop::Variant::All
+pub achart_desktop::Variant::Both
+pub achart_desktop::Variant::Both::symbol: alloc::string::String
+pub achart_desktop::Variant::Both::timeframe: alloc::string::String
+pub achart_desktop::Variant::Symbol(alloc::string::String)
+pub achart_desktop::Variant::Timeframe(alloc::string::String)
+impl core::clone::Clone for achart_desktop::Variant
+pub fn achart_desktop::Variant::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Variant
+impl core::cmp::PartialEq for achart_desktop::Variant
+pub fn achart_desktop::Variant::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Variant
+pub fn achart_desktop::Variant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Variant
+impl core::marker::Forget for achart_desktop::Variant
+impl core::marker::Freeze for achart_desktop::Variant
+impl core::marker::Move for achart_desktop::Variant
+impl core::marker::Send for achart_desktop::Variant
+impl core::marker::Sync for achart_desktop::Variant
+impl core::marker::Unpin for achart_desktop::Variant
+impl core::marker::UnsafeUnpin for achart_desktop::Variant
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Variant
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Variant
 pub enum achart_desktop::WindowError
 pub achart_desktop::WindowError::Layout(achart_view::layout::ChartLayoutError)
 pub achart_desktop::WindowError::NoSuchWindow(achart_desktop::WindowKey)
@@ -704,11 +817,24 @@ pub fn achart_desktop::Host::step(&mut self, achart_core::column::Timestamp) -> 
 pub fn achart_desktop::Host::take_journal(&mut self) -> achart_core::journal::Journal
 pub fn achart_desktop::Host::take_unreached(&mut self) -> alloc::vec::Vec<achart_host::bus::Unreached>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::add_resolved_series(&mut self, achart_core::series::Series) -> core::result::Result<achart_core::series::SeriesId, achart_desktop::StackError>
+pub fn achart_desktop::Host::move_chart(&mut self, achart_core::chart::ChartId, achart_core::chart::WindowId) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::resolve_settings(&self, achart_desktop::Subject) -> core::result::Result<achart_host::settings_stack::Resolved, achart_desktop::StackError>
+pub fn achart_desktop::Host::set_chart_symbol(&mut self, achart_core::chart::ChartId, alloc::string::String) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_chart_timeframe(&mut self, achart_core::chart::ChartId, alloc::string::String) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_layer_value(&mut self, &achart_desktop::LayerTarget, &str, core::option::Option<achart_abi::settings::Setting>) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_owner(&mut self, achart_desktop::Subject, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_settings_layer(&mut self, &achart_desktop::LayerTarget, &achart_abi::settings::Settings) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject, &achart_desktop::LayerTarget, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_host::settings_form::SettingsForm<'a>, achart_desktop::StackError>
+pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
+pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
-pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_core::graph::error::ReplaceError>
+pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalStep) -> core::result::Result<(), achart_core::graph::error::ReplayError>
 pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_core::graph::error::RestartError>
 pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
@@ -816,6 +942,29 @@ impl core::marker::Unpin for achart_desktop::Keymap
 impl core::marker::UnsafeUnpin for achart_desktop::Keymap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Keymap
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Keymap
+pub struct achart_desktop::LayerTarget
+pub achart_desktop::LayerTarget::plugin: alloc::string::String
+pub achart_desktop::LayerTarget::scope: achart_desktop::TargetScope
+pub achart_desktop::LayerTarget::variant: achart_desktop::Variant
+impl core::clone::Clone for achart_desktop::LayerTarget
+pub fn achart_desktop::LayerTarget::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::LayerTarget
+impl core::cmp::PartialEq for achart_desktop::LayerTarget
+pub fn achart_desktop::LayerTarget::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::LayerTarget
+pub fn achart_desktop::LayerTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::LayerTarget
+pub fn achart_desktop::LayerTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::LayerTarget
+impl core::marker::Forget for achart_desktop::LayerTarget
+impl core::marker::Freeze for achart_desktop::LayerTarget
+impl core::marker::Move for achart_desktop::LayerTarget
+impl core::marker::Send for achart_desktop::LayerTarget
+impl core::marker::Sync for achart_desktop::LayerTarget
+impl core::marker::Unpin for achart_desktop::LayerTarget
+impl core::marker::UnsafeUnpin for achart_desktop::LayerTarget
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::LayerTarget
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::LayerTarget
 pub struct achart_desktop::Listed
 pub achart_desktop::Listed::id: alloc::string::String
 pub achart_desktop::Listed::plugin: core::result::Result<achart_desktop::InstalledPlugin, achart_desktop::InstallError>

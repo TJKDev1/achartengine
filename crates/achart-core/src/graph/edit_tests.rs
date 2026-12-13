@@ -460,3 +460,13 @@ fn descriptions_list_the_nodes_in_the_graph() {
         "every node but the removed one, in the order of their ids"
     );
 }
+
+#[test]
+fn a_description_is_found_by_its_node() {
+    let (mut graph, walk, jitter) = walk_into_jitter();
+    assert_eq!(graph.description(walk), Some(&describe("walk")));
+    assert_eq!(graph.description(jitter), Some(&describe("jitter")));
+    graph.remove(jitter);
+    assert_eq!(graph.description(jitter), None, "a removed node has none");
+    assert_eq!(graph.description(NodeId::from_index(9)), None);
+}

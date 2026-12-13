@@ -458,6 +458,8 @@ pub achart_core::LayerScope::Node(achart_core::NodeId)
 pub achart_core::LayerScope::Series(achart_core::SeriesId)
 pub achart_core::LayerScope::Window(achart_core::WindowId)
 pub achart_core::LayerScope::Workspace
+impl achart_core::LayerScope
+pub fn achart_core::LayerScope::owner_chain(core::option::Option<achart_core::Owner>, impl core::ops::function::FnOnce(achart_core::ChartId) -> core::option::Option<achart_core::WindowId>) -> alloc::vec::Vec<Self>
 impl core::clone::Clone for achart_core::LayerScope
 pub fn achart_core::LayerScope::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::LayerScope
@@ -1283,6 +1285,7 @@ pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
 pub fn achart_core::Graph::connect_feedback(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
+pub fn achart_core::Graph::description(&self, achart_core::NodeId) -> core::option::Option<&achart_core::NodeDescription>
 pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::feedback_waiting(&self) -> bool

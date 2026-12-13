@@ -198,17 +198,9 @@ impl Graph {
     pub fn series_layer_scopes(&self, id: SeriesId) -> Option<Vec<LayerScope>> {
         let series = self.series(id)?;
         let mut scopes = vec![LayerScope::Series(id)];
-        match series.owner {
-            Some(Owner::Chart(chart)) => {
-                scopes.push(LayerScope::Chart(chart));
-                if let Some(kept) = self.charts.get(&chart) {
-                    scopes.push(LayerScope::Window(kept.window));
-                }
-            }
-            Some(Owner::Window(window)) => scopes.push(LayerScope::Window(window)),
-            None => {}
-        }
-        scopes.push(LayerScope::Workspace);
+        scopes.extend(LayerScope::owner_chain(series.owner, |chart| {
+            self.charts.get(&chart).map(|kept| kept.window)
+        }));
         Some(scopes)
     }
 
