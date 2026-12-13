@@ -522,9 +522,6 @@ pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner
 pub achart_core::LoadError::NoSuchOwner::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner::owner: achart_core::Owner
-pub achart_core::LoadError::NoSuchPlacementChart
-pub achart_core::LoadError::NoSuchPlacementChart::chart: achart_core::ChartId
-pub achart_core::LoadError::NoSuchPlacementChart::series: achart_core::SeriesId
 pub achart_core::LoadError::NoSuchScope
 pub achart_core::LoadError::NoSuchScope::scope: achart_core::LayerScope
 pub achart_core::LoadError::NoSuchSeriesOwner
@@ -1497,6 +1494,7 @@ pub achart_core::Loaded::graph: achart_core::Graph
 pub achart_core::Loaded::history_dropped: core::option::Option<achart_core::HistoryDropped>
 pub achart_core::Loaded::unbuilt: alloc::vec::Vec<achart_core::Unbuilt>
 pub achart_core::Loaded::unconnected: alloc::vec::Vec<achart_core::Unconnected>
+pub achart_core::Loaded::unplaced: alloc::vec::Vec<achart_core::Unplaced>
 impl core::fmt::Debug for achart_core::Loaded
 pub fn achart_core::Loaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_core::Loaded
@@ -2002,6 +2000,29 @@ impl core::marker::Unpin for achart_core::Unconnected
 impl core::marker::UnsafeUnpin for achart_core::Unconnected
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unconnected
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Unconnected
+pub struct achart_core::Unplaced
+pub achart_core::Unplaced::placement: achart_core::Placement
+pub achart_core::Unplaced::series: achart_core::SeriesId
+impl core::clone::Clone for achart_core::Unplaced
+pub fn achart_core::Unplaced::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Unplaced
+impl core::cmp::PartialEq for achart_core::Unplaced
+pub fn achart_core::Unplaced::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Unplaced
+pub fn achart_core::Unplaced::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::Unplaced
+pub fn achart_core::Unplaced::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::Unplaced
+impl core::marker::StructuralPartialEq for achart_core::Unplaced
+impl core::marker::Forget for achart_core::Unplaced
+impl core::marker::Freeze for achart_core::Unplaced
+impl core::marker::Move for achart_core::Unplaced
+impl core::marker::Send for achart_core::Unplaced
+impl core::marker::Sync for achart_core::Unplaced
+impl core::marker::Unpin for achart_core::Unplaced
+impl core::marker::UnsafeUnpin for achart_core::Unplaced
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unplaced
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Unplaced
 pub struct achart_core::Validity
 impl achart_core::Validity
 pub fn achart_core::Validity::all_valid(usize) -> Self
