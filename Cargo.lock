@@ -135,6 +135,7 @@ dependencies = [
  "achart-core",
  "achart-host",
  "achart-indicators",
+ "achart-view",
  "hmac",
  "sha2 0.11.3",
  "wasmtime",
@@ -173,12 +174,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-plugin-candles"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-market-series",
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-plugin-ema"
 version = "0.0.0"
 dependencies = [
  "achart-abi",
  "achart-host-wasmtime",
  "achart-indicators",
+ "achart-sdk",
+]
+
+[[package]]
+name = "achart-plugin-line"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
  "achart-sdk",
 ]
 

@@ -15,6 +15,9 @@ and volume profile in `plugins/market-series` (ADR 0030). Each is a plain functi
 dataset and two scales to draw commands, and the desktop host's `ChartView` calls `line` for
 each `Plot` the app gives it. The app's first-party series must be WASM plugins that a user can
 replace (the app's VISION §3), starting with `chart.candles` and `chart.line` (achart-app #19).
+First-party series plugins take these role-prefixed ids, as the app names its plugins, rather
+than the `achart.*` ids of the engine's compute and tool plugins: a series' kind is its plugin's
+id, and a saved workspace stores the kind (#291, #437).
 
 A series differs from the roles that exist in three ways. It reads datasets, as a compute node
 does, but its output is a draw list that depends on the viewport, which DESIGN §4.1 keeps out of

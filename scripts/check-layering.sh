@@ -21,7 +21,8 @@ declare -A allowed=(
   # `PluginTool` runs a tool plugin as a `Tool` of achart-tools (ADR 0048), and `PluginSeries`
   # a series plugin with achart-series' types (ADR 0065).
   [achart-host]="achart-core achart-abi achart-draw achart-tools achart-series"
-  [achart-host-wasmtime]="achart-host achart-core"
+  # Its test harness runs plugins in a graph, and gives series plugins frames (ADR 0065).
+  [achart-host-wasmtime]="achart-host achart-core achart-view"
   [achart-draw]=""
   # Series read their settings and declare their schemas with core's types (ADR 0073).
   [achart-series]="achart-core achart-draw achart-view"
@@ -54,6 +55,10 @@ declare -A allowed=(
   [achart-plugin-alert]="achart-sdk"
   # achart-tools' trendline as a tool plugin (ADR 0048).
   [achart-plugin-trendline]="achart-tools achart-sdk"
+  # The candles of achart-market-series and the line of achart-series as series plugins
+  # (ADR 0065); the SDK re-exports achart-series.
+  [achart-plugin-candles]="achart-market-series achart-sdk"
+  [achart-plugin-line]="achart-sdk"
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
   # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
@@ -109,6 +114,8 @@ declare -A forbidden=(
   [achart-plugin-sma]="$engine_forbidden"
   [achart-plugin-ema]="$engine_forbidden"
   [achart-plugin-trendline]="$engine_forbidden"
+  [achart-plugin-candles]="$engine_forbidden"
+  [achart-plugin-line]="$engine_forbidden"
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
