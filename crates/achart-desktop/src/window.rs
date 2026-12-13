@@ -85,14 +85,19 @@ pub trait App {
         Err(error)
     }
 
-    /// The loop is ending while the window is still open: the user quit from the macOS app
-    /// menu, or `failure` stopped the app. This is the app's last call with `host`, so it saves
+    /// The loop is ending while the window is still open, after a quit from the macOS app menu
+    /// or a `failure` that stopped the app. This is the app's last call with `host`, so it saves
     /// what it can. The default does nothing.
+    ///
+    /// A save that failed in [`close_requested`](Self::close_requested) kept the window open,
+    /// so the app tries again here. After a quit from the macOS app menu the process ends when
+    /// this returns and [`run`] never returns, so the app reports a failed save itself. On
+    /// macOS, logging off and shutting down reach this too. On Windows they don't yet (#396),
+    /// and on Linux a SIGTERM ends the process without it.
     ///
     /// # Errors
     ///
-    /// Whatever went wrong; [`run`] returns it, unless `failure` stopped the app, which it
-    /// returns instead.
+    /// A failed save. After a `failure`, [`run`] returns both as [`DesktopError::Exit`].
     fn exiting(
         &mut self,
         _host: &mut Host,
@@ -198,14 +203,16 @@ pub trait MultiWindowApp {
         Err(error)
     }
 
-    /// The loop is ending while [`windows`](Self::windows) still lists windows, as
-    /// [`App::exiting`] says: the user quit from the macOS app menu, or `failure` stopped the
-    /// app. A loop that ends because the list is empty doesn't call it, since the app saved in
-    /// [`close_requested`](Self::close_requested). The default does nothing.
+    /// The loop is ending while [`windows`](Self::windows) still lists windows, after a quit
+    /// from the macOS app menu or a `failure` that stopped the app, as [`App::exiting`] says. A
+    /// loop that ends because the list is empty doesn't call it, since the app saved in
+    /// [`close_requested`](Self::close_requested). A save that failed there kept a window
+    /// listed, so the app tries again here. The default does nothing.
     ///
     /// # Errors
     ///
-    /// Whatever went wrong; [`run_windows`] returns it, unless `failure` stopped the app.
+    /// A failed save. After a `failure`, [`run_windows`] returns both as
+    /// [`DesktopError::Exit`]; after a quit from the macOS app menu it never returns.
     fn exiting(
         &mut self,
         _host: &mut Host,
@@ -694,16 +701,20 @@ impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
 }
 
 /// Gives `app` its last call with `host` if it still lists windows as the loop ends, which it
-/// does when the user quits from the macOS app menu or `failure` stopped the app. An error of
-/// the last call becomes the failure, unless there already is one.
+/// does after a quit from the macOS app menu or a `failure` that stopped the app. A failed
+/// save becomes the failure, or joins it as [`DesktopError::Exit`].
 fn last_call<A: MultiWindowApp>(app: &mut A, host: &mut Host, failure: &mut Option<DesktopError>) {
     if app.windows().is_empty() {
         return;
     }
-    if let Err(error) = app.exiting(host, failure.as_ref())
-        && failure.is_none()
-    {
-        *failure = Some(error);
+    if let Err(save) = app.exiting(host, failure.as_ref()) {
+        *failure = Some(match failure.take() {
+            Some(failure) => DesktopError::Exit {
+                failure: Box::new(failure),
+                save: Box::new(save),
+            },
+            None => save,
+        });
     }
 }
 

@@ -409,44 +409,99 @@ fn every_window_gets_the_title_and_the_icon() {
     );
 }
 
+/// What [`last_call`] left as the loop's failure.
+#[derive(Debug, PartialEq)]
+enum Left {
+    Nothing,
+    /// The step failure that stopped the loop.
+    Failure,
+    /// The failed save.
+    Save,
+    /// Both, as [`DesktopError::Exit`].
+    Both,
+}
+
+fn left(failure: Option<&DesktopError>) -> Left {
+    match failure {
+        None => Left::Nothing,
+        Some(DesktopError::Step(_)) => Left::Failure,
+        Some(DesktopError::NotANode(save)) if save == "the save" => Left::Save,
+        Some(DesktopError::Exit { failure, save }) => {
+            assert!(matches!(**failure, DesktopError::Step(_)), "{failure:?}");
+            assert!(matches!(**save, DesktopError::NotANode(_)), "{save:?}");
+            Left::Both
+        }
+        Some(other) => panic!("unexpected {other:?}"),
+    }
+}
+
 #[test]
 fn an_app_with_open_windows_gets_a_last_call_as_the_loop_ends() {
     let folder = empty_folder("last-call");
     let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
-    let mut one = OneWindow {
-        title: "chart".into(),
-        app: Recorder::default(),
-        open: true,
-    };
-    let mut failure = None;
-    last_call(&mut one, &mut host, &mut failure);
-    assert_eq!(one.app.exits, [false], "a quit from the app menu");
-    assert!(failure.is_none());
-
-    let mut failure = Some(DesktopError::Step(Vec::new()));
-    one.app.exit_fails = true;
-    last_call(&mut one, &mut host, &mut failure);
-    assert_eq!(one.app.exits, [false, true], "the app sees the failure");
-    assert!(
-        matches!(failure, Some(DesktopError::Step(ref failed)) if failed.is_empty()),
-        "the first failure stays"
-    );
-
-    let mut failure = None;
-    last_call(&mut one, &mut host, &mut failure);
-    assert!(
-        failure.is_some(),
-        "a failed last call is what the loop returns"
-    );
-
-    one.open = false;
-    let mut failure = None;
-    last_call(&mut one, &mut host, &mut failure);
-    assert_eq!(
-        one.app.exits.len(),
-        3,
-        "closed windows saved on the close request"
-    );
-    assert!(failure.is_none());
+    // Whether the window is open, whether a failure stopped the loop, whether the save fails;
+    // then the calls the app got, and the failure the loop returns.
+    let cases = [
+        (
+            "a quit from the app menu",
+            true,
+            false,
+            false,
+            vec![false],
+            Left::Nothing,
+        ),
+        ("a failure", true, true, false, vec![true], Left::Failure),
+        (
+            "a failed save after a quit",
+            true,
+            false,
+            true,
+            vec![false],
+            Left::Save,
+        ),
+        (
+            "a failure and a failed save",
+            true,
+            true,
+            true,
+            vec![true],
+            Left::Both,
+        ),
+        (
+            "closed, so saved already",
+            false,
+            true,
+            true,
+            vec![],
+            Left::Failure,
+        ),
+    ];
+    for (case, open, failed, save_fails, exits, expected) in cases {
+        let mut one = OneWindow {
+            title: "chart".into(),
+            app: Recorder {
+                exit_fails: save_fails,
+                ..Recorder::default()
+            },
+            open,
+        };
+        let mut failure = failed.then(|| DesktopError::Step(Vec::new()));
+        last_call(&mut one, &mut host, &mut failure);
+        assert_eq!(one.app.exits, exits, "{case}");
+        assert_eq!(left(failure.as_ref()), expected, "{case}");
+    }
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_exit_error_names_the_failure_and_the_save() {
+    let error = DesktopError::Exit {
+        failure: Box::new(DesktopError::UnknownPlugin("a".into())),
+        save: Box::new(DesktopError::NotANode("b".into())),
+    };
+    assert_eq!(
+        error.to_string(),
+        "no plugin `a` is loaded, and the save before exiting failed: \
+         `b` is neither a compute nor a sink plugin"
+    );
 }

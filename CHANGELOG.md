@@ -170,6 +170,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Host::save_workspace` returns `NeedsVersion6` for a description at another.
   `achart_host::ReloadError` is an enum, and `reload` refuses a new kind the factory builds at
   another settings version than a node's (#327, #328, ADR 0062).
+- **desktop:** `DesktopError` has an `Exit` variant, so exhaustive matches on it need a new arm
+  (#281).
 
 ### Added
 
@@ -372,9 +374,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   no node, as `Unreached`, and the desktop host keeps them until the app takes them with
   `Host::take_unreached`, so the app can tell the user a command did nothing. `Host::deliver`
   delivers the bus outside a step (#282).
-- **desktop:** `App::exiting` and `MultiWindowApp::exiting` give the app a last call with the
-  host when the loop ends while its windows are still open, as a quit from the macOS app menu
-  or a failure that stops the app does, so it can save (#281).
+- **desktop:** when the loop ends with windows still open, after a quit from the macOS app menu
+  or a failure, `App::exiting` and `MultiWindowApp::exiting` give the app the host to save. A
+  failure and a failed save come back together as `DesktopError::Exit` (#281).
 
 ### Changed
 

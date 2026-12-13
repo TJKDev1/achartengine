@@ -72,6 +72,9 @@ pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::Chart(achart_chart::ChartError)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)
+pub achart_desktop::DesktopError::Exit
+pub achart_desktop::DesktopError::Exit::failure: alloc::boxed::Box<achart_desktop::DesktopError>
+pub achart_desktop::DesktopError::Exit::save: alloc::boxed::Box<achart_desktop::DesktopError>
 pub achart_desktop::DesktopError::Icon(winit::icon::BadIcon)
 pub achart_desktop::DesktopError::Invoke(achart_host::bus::commands::InvokeError)
 pub achart_desktop::DesktopError::Node(achart_core::graph::NodeError)
