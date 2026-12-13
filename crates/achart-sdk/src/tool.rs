@@ -42,7 +42,10 @@ fn answer(tool: &dyn Tool, request: Request) -> Result<Response, String> {
         Request::Init { .. }
         | Request::Update { .. }
         | Request::OutputsFor { .. }
-        | Request::InitCatalog { .. } => {
+        | Request::InitCatalog { .. }
+        | Request::Bind { .. }
+        | Request::Feed { .. }
+        | Request::DrawSeries { .. } => {
             Err("a tool plugin answers only Create, Drag and Draw".into())
         }
     }

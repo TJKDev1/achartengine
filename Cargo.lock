@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "achart-core",
  "achart-draw",
+ "achart-series",
  "achart-tools",
  "achart-view",
  "rmp",
@@ -119,6 +120,7 @@ dependencies = [
  "achart-abi",
  "achart-core",
  "achart-draw",
+ "achart-series",
  "achart-tools",
  "achart-view",
  "hmac",
@@ -206,6 +208,7 @@ dependencies = [
  "achart-abi",
  "achart-core",
  "achart-draw",
+ "achart-series",
  "achart-tools",
  "achart-view",
 ]
@@ -266,6 +269,14 @@ dependencies = [
 name = "achart-test-plugin-greeter"
 version = "0.0.0"
 dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
+name = "achart-test-plugin-histogram"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
  "achart-sdk",
 ]
 

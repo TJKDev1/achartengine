@@ -1,6 +1,6 @@
-//! What [`compute_plugin!`](crate::compute_plugin) and [`tool_plugin!`](crate::tool_plugin)
-//! export: `alloc`, `free` and `call` (ADR 0001). The macros define the exported functions in
-//! the plugin, and they call these.
+//! What [`compute_plugin!`](crate::compute_plugin), [`tool_plugin!`](crate::tool_plugin) and
+//! [`series_plugin!`](crate::series_plugin) export: `alloc`, `free` and `call` (ADR 0001).
+//! The macros define the exported functions in the plugin, and they call these.
 //!
 //! The plugin's one import, `achart::host_call`, is here too, behind [`call_host`].
 
@@ -9,14 +9,18 @@ use std::cell::RefCell;
 use std::ptr;
 use std::slice;
 
+use achart_series::Series;
 use achart_tools::Tool;
 
-use crate::ComputePlugin;
+use crate::{ComputePlugin, SeriesInputs};
 
 thread_local! {
     /// wasm32 without threads has one thread, so this is the plugin's only state. The first
     /// `call` creates it.
     static PLUGIN: RefCell<Option<ComputePlugin>> = const { RefCell::new(None) };
+
+    /// A series plugin's copies of its inputs, its only state.
+    static SERIES_INPUTS: RefCell<SeriesInputs> = RefCell::new(SeriesInputs::new());
 }
 
 /// Returns a buffer of `len` bytes, or 0 if memory is exhausted.
@@ -73,6 +77,19 @@ pub unsafe fn call(ptr: u32, len: u32, make_plugin: fn() -> ComputePlugin) -> u6
 pub unsafe fn call_tool(ptr: u32, len: u32, tool: &dyn Tool) -> u64 {
     // SAFETY: the caller's promise, passed on.
     unsafe { answer_with(ptr, len, |request| crate::answer_tool(tool, request)) }
+}
+
+/// [`call`] for a series plugin, which `series` answers with the plugin's copies of its inputs.
+///
+/// # Safety
+///
+/// As for [`call`].
+pub unsafe fn call_series(ptr: u32, len: u32, series: &dyn Series) -> u64 {
+    let answer = |request: &[u8]| {
+        SERIES_INPUTS.with_borrow_mut(|inputs| crate::answer_series(series, inputs, request))
+    };
+    // SAFETY: the caller's promise, passed on.
+    unsafe { answer_with(ptr, len, answer) }
 }
 
 /// Answers the request in `len` bytes at `ptr` with `answer`, frees the request, and returns

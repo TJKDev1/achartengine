@@ -100,6 +100,9 @@ impl ComputePlugin {
             Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
                 Err("a compute plugin doesn't answer the tool messages".into())
             }
+            Request::Bind { .. } | Request::Feed { .. } | Request::DrawSeries { .. } => {
+                Err("a compute plugin doesn't answer the series messages".into())
+            }
         }
     }
 
@@ -207,7 +210,7 @@ fn check_abi_version(abi_version: u32) -> Result<(), String> {
     }
 }
 
-fn decode_settings(settings: &[u8]) -> Result<Settings, String> {
+pub(crate) fn decode_settings(settings: &[u8]) -> Result<Settings, String> {
     Settings::decode(settings).map_err(|error| format!("couldn't decode the settings: {error}"))
 }
 
@@ -227,8 +230,9 @@ impl fmt::Debug for ComputePlugin {
     }
 }
 
-/// Applies `change` to the plugin's copy of an input, which a reset creates.
-fn apply(input: &mut Option<Dataset>, change: &Change) -> Result<(), String> {
+/// Applies `change` to the plugin's copy of an input, which a reset creates. A series plugin
+/// keeps its copies with it too.
+pub(crate) fn apply(input: &mut Option<Dataset>, change: &Change) -> Result<(), String> {
     match (input.as_mut(), change) {
         (Some(dataset), change) => change.apply(dataset).map_err(|error| error.to_string()),
         (None, Change::Reset(dataset)) => {

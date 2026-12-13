@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "achart-core",
  "achart-draw",
+ "achart-series",
  "achart-tools",
  "achart-view",
  "rmp",
@@ -32,6 +33,7 @@ dependencies = [
  "achart-core",
  "achart-draw",
  "achart-host",
+ "achart-series",
  "achart-tools",
  "achart-view",
  "libfuzzer-sys",
@@ -44,9 +46,19 @@ dependencies = [
  "achart-abi",
  "achart-core",
  "achart-draw",
+ "achart-series",
  "achart-tools",
  "hmac",
  "sha2",
+]
+
+[[package]]
+name = "achart-series"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-draw",
+ "achart-view",
 ]
 
 [[package]]

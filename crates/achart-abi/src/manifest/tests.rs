@@ -140,6 +140,19 @@ fn the_tool_role_is_tag_2_and_decodes() {
 }
 
 #[test]
+fn the_series_role_is_tag_3_and_decodes() {
+    const CANDLES: StaticManifest = StaticManifest {
+        roles: &[Role::Series],
+        ..SMA
+    };
+    let bytes = encode(&CANDLES);
+    // Roles: [3]. Permissions: [].
+    assert!(bytes.ends_with(&[0x91, 3, 0x90]), "{bytes:x?}");
+    let manifest = Manifest::decode(&bytes).unwrap();
+    assert_eq!(manifest.roles, vec![Role::Series], "the role reads back");
+}
+
+#[test]
 fn encode_works_in_const_with_the_measured_length() {
     const BYTES: Result<[u8; SMA.encoded_len()], &str> = SMA.encode();
     assert_eq!(BYTES.map(|bytes| bytes.to_vec()), Ok(encode(&SMA)));
@@ -408,7 +421,7 @@ fn abi_11_reserves_the_series_panel_and_shell_roles() {
         Role::Compute.tag(),
         Role::Sink.tag(),
         Role::Tool.tag(),
-        super::SERIES,
+        Role::Series.tag(),
         super::PANEL,
         super::SHELL,
     ];
@@ -418,7 +431,7 @@ fn abi_11_reserves_the_series_panel_and_shell_roles() {
 
 #[test]
 fn a_reserved_role_is_refused_by_name() {
-    for (tag, role) in [(3, "series"), (4, "panel"), (5, "shell")] {
+    for (tag, role) in [(4, "panel"), (5, "shell")] {
         let error = Manifest::decode(&sma_with(&[0x92, 0, tag], &[0x90]));
         assert_eq!(
             error,

@@ -92,7 +92,10 @@ impl<P: Plugin> PluginCatalog<P> {
             | Response::Outputs(_)
             | Response::Created(_)
             | Response::Dragged(_)
-            | Response::Drawn(_) => return Err(wrong_answer("Init", "its ports")),
+            | Response::Drawn(_)
+            | Response::Bound(_)
+            | Response::Fed
+            | Response::SeriesDrawn(_) => return Err(wrong_answer("Init", "its ports")),
         }
         let request = encode_init_catalog(settings).map_err(|error| node_error(&error))?;
         let read_licence = link.read_licence();
@@ -119,7 +122,10 @@ impl<P: Plugin> PluginCatalog<P> {
             | Response::Outputs(_)
             | Response::Created(_)
             | Response::Dragged(_)
-            | Response::Drawn(_) => Err(wrong_answer("InitCatalog", "no ports")),
+            | Response::Drawn(_)
+            | Response::Bound(_)
+            | Response::Fed
+            | Response::SeriesDrawn(_) => Err(wrong_answer("InitCatalog", "no ports")),
         }
     }
 
@@ -182,7 +188,10 @@ impl<P: Plugin> PluginCatalog<P> {
             | Response::Outputs(_)
             | Response::Created(_)
             | Response::Dragged(_)
-            | Response::Drawn(_) => Err(wrong_answer("Update", "changes")),
+            | Response::Drawn(_)
+            | Response::Bound(_)
+            | Response::Fed
+            | Response::SeriesDrawn(_) => Err(wrong_answer("Update", "changes")),
         }
     }
 }

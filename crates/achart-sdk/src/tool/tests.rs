@@ -103,3 +103,17 @@ fn a_tool_refuses_the_compute_messages_and_bytes_that_dont_decode() {
         "{message}"
     );
 }
+
+#[test]
+fn a_tool_refuses_the_series_messages() {
+    for request in [
+        achart_abi::encode_bind(&[0x80]).unwrap(),
+        achart_abi::encode_feed::<Vec<achart_core::Change>>(&[]).unwrap(),
+        achart_abi::encode_draw_series(&[0x80], &frame()).unwrap(),
+    ] {
+        assert_eq!(
+            answer(&request),
+            Response::Error("a tool plugin answers only Create, Drag and Draw".into())
+        );
+    }
+}

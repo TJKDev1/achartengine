@@ -1,11 +1,12 @@
 //! The [`Series`] trait: what a series reads, and how it draws a frame (ADR 0065).
 
 use achart_core::settings::{Settings, StaticSettingsSchema};
-use achart_core::{Dataset, Schema};
+use achart_core::{Dataset, Schema, SchemaMismatch};
 use achart_draw::{Command, Paint};
 use achart_view::{AxisFit, Frame, Shape};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::SeriesError;
 
@@ -65,6 +66,75 @@ pub struct Bound {
     /// The values a legend shows at the crosshair, in order.
     pub legend: Vec<LegendValue>,
 }
+
+impl Bound {
+    /// Checks that `outputs`, the schemas of the outputs bound to the series' inputs in order,
+    /// give what the series reads, with the rule a connection follows (DESIGN §6.2). A host
+    /// checks after each bind and after each edit that changes the outputs' schemas, and draws
+    /// no series that fails.
+    ///
+    /// # Errors
+    ///
+    /// [`Unfit::Inputs`] if the series reads another number of inputs than `outputs` holds,
+    /// and [`Unfit::Input`] for the first output that doesn't satisfy its input's schema.
+    pub fn check(&self, outputs: &[Schema]) -> Result<(), Unfit> {
+        if outputs.len() != self.inputs.len() {
+            return Err(Unfit::Inputs {
+                reads: self.inputs.len(),
+                outputs: outputs.len(),
+            });
+        }
+        for (input, (output, needed)) in outputs.iter().zip(&self.inputs).enumerate() {
+            output
+                .satisfies(needed)
+                .map_err(|mismatch| Unfit::Input { input, mismatch })?;
+        }
+        Ok(())
+    }
+}
+
+/// Why the outputs bound to a series don't give what it reads, from [`Bound::check`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// The series reads `reads` inputs, but `outputs` outputs are bound to it.
+    Inputs {
+        /// How many inputs the series reads.
+        reads: usize,
+        /// How many outputs are bound to the series.
+        outputs: usize,
+    },
+    /// The output bound to input `input` lacks something the input needs.
+    Input {
+        /// The input, by its position in [`Bound::inputs`].
+        input: usize,
+        /// What the output lacks.
+        mismatch: SchemaMismatch,
+    },
+}
+
+impl fmt::Display for Unfit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Inputs { reads, outputs } => {
+                let inputs = if *reads == 1 { "input" } else { "inputs" };
+                let are = if *outputs == 1 {
+                    "output is"
+                } else {
+                    "outputs are"
+                };
+                write!(
+                    f,
+                    "the series reads {reads} {inputs}, but {outputs} {are} bound to it"
+                )
+            }
+            Self::Input { input, mismatch } => {
+                write!(f, "the output bound to input {input} {mismatch}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for Unfit {}
 
 /// A value a legend shows for a series: a column of one of its inputs, with a label and a
 /// paint.

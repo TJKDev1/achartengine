@@ -1,7 +1,8 @@
-//! The compute role's messages.
+//! The messages between the host and a plugin, of every role.
 
 use achart_core::{Change, Context, Rng, Schema, Timestamp};
 use achart_draw::Point;
+use achart_series::Bound;
 use achart_tools::{Created, Drag, Drawn, Look};
 use achart_view::Frame;
 use alloc::string::String;
@@ -11,6 +12,7 @@ use crate::data::{read_port_changes, read_schema, write_port_changes, write_sche
 use crate::host_call::{CallResult, read_results, write_results};
 use crate::manifest::Orders;
 use crate::read::Reader;
+use crate::series::{read_bound, read_series_drawn, write_bound, write_series_drawn};
 use crate::tool::{
     read_created, read_drag, read_drawn, read_frame, read_look, read_point, write_bin,
     write_created, write_drag, write_drawn, write_frame, write_look, write_point,
@@ -23,7 +25,8 @@ use crate::{DecodeError, TooLarge};
 ///
 /// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
 /// for [`Request::OutputsFor`] (ADR 0043), or when only a plugin of a new role gets it, as for
-/// the tool role's (ADR 0048). Changing a message a plugin already answers does.
+/// the tool role's (ADR 0048) and the series role's (ADR 0065). Changing a message a plugin
+/// already answers does.
 pub const ABI_VERSION: u32 = 11;
 
 /// The tags of [`Request`]'s variants.
@@ -33,25 +36,14 @@ const OUTPUTS_FOR: u64 = 2;
 const CREATE: u64 = 3;
 const DRAG: u64 = 4;
 const DRAW: u64 = 5;
+const BIND: u64 = 6;
+const FEED: u64 = 7;
+const DRAW_SERIES: u64 = 8;
 /// After the series, panel and shell roles' tags (ADR 0067).
 const INIT_CATALOG: u64 = 17;
 
-// The tags ABI version 11 reserves for the series, panel and shell roles. Until the issue named
-// on each gives its messages variants, a request or response with one of them doesn't decode.
-
-/// The series role's requests and responses (ADR 0065, #288).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "#288 gives the series role its messages")
-)]
-mod series {
-    pub(super) const BIND: u64 = 6;
-    pub(super) const FEED: u64 = 7;
-    pub(super) const DRAW_SERIES: u64 = 8;
-    pub(super) const BOUND: u64 = 7;
-    pub(super) const FED: u64 = 8;
-    pub(super) const SERIES_DRAWN: u64 = 9;
-}
+// The tags ABI version 11 reserves for the panel and shell roles. Until the issue named on each
+// gives its messages variants, a request or response with one of them doesn't decode.
 
 /// The panel role's requests and responses (ADR 0063, #300). A shell sends Theme and Input
 /// too, and answers them as a panel does.
@@ -96,6 +88,9 @@ const OUTPUTS: u64 = 3;
 const CREATED: u64 = 4;
 const DRAGGED: u64 = 5;
 const DRAWN: u64 = 6;
+const BOUND: u64 = 7;
+const FED: u64 = 8;
+const SERIES_DRAWN: u64 = 9;
 
 /// A message from the host to a plugin.
 #[derive(Clone, Debug, PartialEq)]
@@ -163,6 +158,27 @@ pub enum Request {
         /// Whether the drawing is selected.
         look: Look,
     },
+    /// Asks a series what it reads with these settings, as
+    /// [`Series::bind`](achart_series::Series::bind) does (ADR 0065).
+    Bind {
+        /// The series' settings, in the encoding of Init's.
+        settings: Vec<u8>,
+    },
+    /// The changes on each of a series' inputs since the last Feed, which the plugin applies to
+    /// its copies of them. Each change carries only the key and the columns Bind declared.
+    Feed {
+        /// The changes on each input, in the order Bind gave the inputs.
+        inputs: Vec<Vec<Change>>,
+    },
+    /// Asks a series for the commands and shapes of its rows on a frame, as
+    /// [`Series::draw`](achart_series::Series::draw) does with the plugin's copies.
+    DrawSeries {
+        /// The series' settings, in the encoding of Init's. Every Draw carries them, so a
+        /// settings drag draws with the draft.
+        settings: Vec<u8>,
+        /// The scales of the series' pane and axis.
+        frame: Frame,
+    },
     /// Sets the plugin up as a source's catalog, outside the graph, which lists and searches
     /// what the source can load (ADR 0067). The plugin answers with
     /// [`Response::Ports`] and no ports, then gets Updates as a node does, in which it serves
@@ -211,6 +227,9 @@ impl Request {
             Self::Create { at, frame } => encode_create(*at, frame),
             Self::Drag { state, drag, frame } => encode_drag(state, drag, frame),
             Self::Draw { state, frame, look } => encode_draw(state, frame, *look),
+            Self::Bind { settings } => encode_bind(settings),
+            Self::Feed { inputs } => encode_feed(inputs),
+            Self::DrawSeries { settings, frame } => encode_draw_series(settings, frame),
             Self::InitCatalog {
                 abi_version,
                 settings,
@@ -226,7 +245,7 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 5 or 17")?;
+        let tag = reader.uint("a request's tag: 0 to 8 or 17")?;
         let request = match (tag, fields) {
             (INIT, 4) => Self::Init {
                 abi_version: read_abi_version(&mut reader)?,
@@ -258,13 +277,23 @@ impl Request {
                 frame: read_frame(&mut reader)?,
                 look: read_look(&mut reader)?,
             },
+            (BIND, 2) => Self::Bind {
+                settings: reader.bin("settings: a bin")?.to_vec(),
+            },
+            (FEED, 2) => Self::Feed {
+                inputs: read_port_changes(&mut reader)?,
+            },
+            (DRAW_SERIES, 3) => Self::DrawSeries {
+                settings: reader.bin("settings: a bin")?.to_vec(),
+                frame: read_frame(&mut reader)?,
+            },
             (INIT_CATALOG, 3) => Self::InitCatalog {
                 abi_version: read_abi_version(&mut reader)?,
                 settings: reader.bin("settings: a bin")?.to_vec(),
             },
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 5 or 17, with its fields",
+                    expected: "a request: tag 0 to 8 or 17, with its fields",
                     at: 0,
                 });
             }
@@ -453,6 +482,50 @@ pub fn encode_draw(state: &[u8], frame: &Frame, look: Look) -> Result<Vec<u8>, T
     writer.finish()
 }
 
+/// Encodes a Bind request for a series' settings, without copying them into a [`Request`]
+/// first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
+pub fn encode_bind(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(2);
+    writer.uint(BIND);
+    write_bin(&mut writer, settings);
+    writer.finish()
+}
+
+/// Encodes a Feed request from the changes on each of a series' inputs, held either way,
+/// without copying them into a [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if a length doesn't fit in a `u32`.
+pub fn encode_feed<C: AsRef<[Change]>>(inputs: &[C]) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(2);
+    writer.uint(FEED);
+    write_port_changes(&mut writer, inputs);
+    writer.finish()
+}
+
+/// Encodes a Draw series request for a series' settings, without copying them into a
+/// [`Request`] first.
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes, or the frame holds more
+/// sessions than that.
+pub fn encode_draw_series(settings: &[u8], frame: &Frame) -> Result<Vec<u8>, TooLarge> {
+    let mut writer = Writer::new();
+    writer.array(3);
+    writer.uint(DRAW_SERIES);
+    write_bin(&mut writer, settings);
+    write_frame(&mut writer, frame);
+    writer.finish()
+}
+
 /// Writes a generator's state as an array of its four words.
 fn write_rng(writer: &mut Writer, rng: &Rng) {
     let state = rng.state();
@@ -514,6 +587,13 @@ pub enum Response {
     Dragged(Vec<u8>),
     /// The answer to [`Request::Draw`]: the drawing's commands and the shapes of its parts.
     Drawn(Drawn),
+    /// The answer to [`Request::Bind`]: what the series reads.
+    Bound(Bound),
+    /// The answer to [`Request::Feed`]: the plugin applied the changes to its copies.
+    Fed,
+    /// The answer to [`Request::DrawSeries`]: the series' commands, and the shapes a pointer
+    /// may hit, each naming a row of the main input.
+    SeriesDrawn(achart_series::Drawn),
 }
 
 impl Response {
@@ -562,6 +642,20 @@ impl Response {
                 writer.uint(DRAWN);
                 write_drawn(&mut writer, drawn);
             }
+            Self::Bound(bound) => {
+                writer.array(5);
+                writer.uint(BOUND);
+                write_bound(&mut writer, bound);
+            }
+            Self::Fed => {
+                writer.array(1);
+                writer.uint(FED);
+            }
+            Self::SeriesDrawn(drawn) => {
+                writer.array(3);
+                writer.uint(SERIES_DRAWN);
+                write_series_drawn(&mut writer, drawn);
+            }
         }
         writer.finish()
     }
@@ -574,7 +668,7 @@ impl Response {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a response: an array")?;
-        let tag = reader.uint("a response's tag: 0 to 6")?;
+        let tag = reader.uint("a response's tag: 0 to 9")?;
         let response = match (tag, fields) {
             (PORTS, 3) => Self::Ports {
                 inputs: read_schemas(&mut reader)?,
@@ -589,9 +683,12 @@ impl Response {
             (CREATED, 3) => Self::Created(read_created(&mut reader)?),
             (DRAGGED, 2) => Self::Dragged(reader.bin("a drawing's state: a bin")?.to_vec()),
             (DRAWN, 3) => Self::Drawn(read_drawn(&mut reader)?),
+            (BOUND, 5) => Self::Bound(read_bound(&mut reader)?),
+            (FED, 1) => Self::Fed,
+            (SERIES_DRAWN, 3) => Self::SeriesDrawn(read_series_drawn(&mut reader)?),
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a response: tag 0 to 6, with its fields",
+                    expected: "a response: tag 0 to 9, with its fields",
                     at: 0,
                 });
             }

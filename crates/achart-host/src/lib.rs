@@ -15,7 +15,9 @@
 //! (ADR 0034).
 //!
 //! [`PluginTool`] runs a plugin with the `tool` role as a drawing tool that the editor of
-//! `achart-tools` calls like a native one (ADR 0048).
+//! `achart-tools` calls like a native one (ADR 0048). [`PluginSeries`] runs a plugin with the
+//! `series` role, one instance per series: it binds the series, feeds it the changes on its
+//! inputs, and draws it, refusing every host call the plugin makes (ADR 0065).
 //!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
@@ -61,6 +63,7 @@ mod plugin_catalog;
 mod reload;
 mod runtime;
 mod secrets;
+mod series;
 mod service_registry;
 mod services;
 mod settings_form;
@@ -121,6 +124,7 @@ pub use plugin_catalog::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
+pub use series::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,

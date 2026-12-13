@@ -112,7 +112,15 @@ fn too_large(error: TooLarge) -> ToolError {
 
 /// The error for an answer of the wrong kind to `request`.
 fn wrong_answer(request: &str, answer: &Response) -> ToolError {
-    let answer = match answer {
+    ToolError::Plugin(format!(
+        "the plugin answered {request} with {}",
+        answer_name(answer)
+    ))
+}
+
+/// What `answer` is, as an error about an answer of the wrong kind names it.
+pub(crate) fn answer_name(answer: &Response) -> &'static str {
+    match answer {
         Response::Ports { .. } => "ports",
         Response::Changes { .. } => "changes",
         Response::Error(_) => "an error",
@@ -120,8 +128,10 @@ fn wrong_answer(request: &str, answer: &Response) -> ToolError {
         Response::Created(_) => "a new drawing",
         Response::Dragged(_) => "a dragged state",
         Response::Drawn(_) => "draw commands",
-    };
-    ToolError::Plugin(format!("the plugin answered {request} with {answer}"))
+        Response::Bound(_) => "what a series binds",
+        Response::Fed => "fed",
+        Response::SeriesDrawn(_) => "a series' draw commands",
+    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,8 @@
 //! instead, which runs it in a [`TestHost`]. A source's test opens its catalog with
 //! [`plugin_catalog_in`] and pages through it over the host's bus (ADR 0067). The test plugins under `plugins/` and
 //! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
-//! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048).
+//! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048), and a series
+//! plugin's test runs it with [`plugin_series`] beside the native series (ADR 0065).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -36,6 +37,8 @@ pub use achart_host::read_settings_schema;
 /// Puts a custom section in a plugin's module in place of any of that name, so a test can run
 /// the plugin's code under another manifest (#370).
 pub use achart_host::with_section;
+/// The series [`plugin_series`] returns, what its calls return, and the host it runs with.
+pub use achart_host::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
@@ -246,6 +249,11 @@ pub fn plugin_node_in(
                     "`{}` is a tool plugin; run it with `plugin_tool`",
                     manifest.id
                 )
+            } else if manifest.roles.contains(&Role::Series) {
+                format!(
+                    "`{}` is a series plugin; run it with `plugin_series`",
+                    manifest.id
+                )
             } else {
                 format!("`{}` is neither a compute nor a sink plugin", manifest.id)
             },
@@ -363,6 +371,27 @@ pub fn plugin_tool(
         .instantiate(&module, start_limits(), services)
         .map_err(|error| error.to_string())?;
     Ok(PluginTool::new(plugin, manifest.id, fuel))
+}
+
+/// Runs the series plugin in `wasm` as a [`PluginSeries`] whose kind is the plugin's id, giving
+/// each call `fuel`. Its host calls are refused, as an app refuses them.
+///
+/// # Errors
+///
+/// If the manifest can't be read or lacks the `series` role, or the module can't be loaded or
+/// started.
+pub fn plugin_series(
+    wasm: &[u8],
+    fuel: u64,
+) -> Result<PluginSeries<WasmtimePlugin<NoHostCalls>>, String> {
+    let manifest = read_manifest(wasm).map_err(|error| error.to_string())?;
+    if !manifest.roles.contains(&Role::Series) {
+        return Err(format!("`{}` isn't a series plugin", manifest.id));
+    }
+    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let module = runtime.load(wasm).map_err(|error| error.to_string())?;
+    PluginSeries::start(&runtime, &module, start_limits(), manifest.id, fuel)
+        .map_err(|error| error.to_string())
 }
 
 /// The limits a plugin starts with: [`START_FUEL`] for its start function, and 64 MiB of memory.

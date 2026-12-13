@@ -193,6 +193,9 @@ fn orders_passed(broker: &Broker) -> Vec<i64> {
             | Request::Create { .. }
             | Request::Drag { .. }
             | Request::Draw { .. }
+            | Request::Bind { .. }
+            | Request::Feed { .. }
+            | Request::DrawSeries { .. }
             | Request::InitCatalog { .. } => None,
         })
         .flatten()

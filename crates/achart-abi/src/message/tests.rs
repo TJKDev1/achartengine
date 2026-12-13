@@ -25,7 +25,13 @@ fn closes(values: &[f64]) -> Dataset {
     .unwrap()
 }
 
-fn requests() -> [Request; 9] {
+fn requests() -> impl Iterator<Item = Request> {
+    node_and_tool_requests()
+        .into_iter()
+        .chain(series_requests())
+}
+
+fn node_and_tool_requests() -> [Request; 9] {
     [
         Request::Init {
             abi_version: ABI_VERSION,
@@ -85,6 +91,21 @@ fn requests() -> [Request; 9] {
     ]
 }
 
+fn series_requests() -> [Request; 3] {
+    [
+        Request::Bind {
+            settings: vec![0x81, 0xa1, b'x', 1],
+        },
+        Request::Feed {
+            inputs: vec![vec![Change::Reset(closes(&[1.0]))], Vec::new()],
+        },
+        Request::DrawSeries {
+            settings: Vec::new(),
+            frame: crate::series::tests::frame(),
+        },
+    ]
+}
+
 /// A schema with a tag and no key.
 fn tagged_schema() -> Schema {
     Schema {
@@ -94,7 +115,7 @@ fn tagged_schema() -> Schema {
     }
 }
 
-fn responses() -> [Response; 6] {
+fn responses() -> [Response; 9] {
     [
         Response::Ports {
             inputs: vec![Schema {
@@ -121,6 +142,9 @@ fn responses() -> [Response; 6] {
         Response::Error("the period must be positive".into()),
         Response::Outputs(vec![closes(&[]).schema(), tagged_schema()]),
         Response::Outputs(Vec::new()),
+        Response::Bound(crate::series::tests::bound()),
+        Response::Fed,
+        Response::SeriesDrawn(crate::series::tests::drawn()),
     ]
 }
 
@@ -351,15 +375,18 @@ fn the_layout_is_fixed() {
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 to 5 or 17, with its fields";
-    let expected_response = "a response: tag 0 to 6, with its fields";
+    let expected_request = "a request: tag 0 to 8 or 17, with its fields";
+    let expected_response = "a response: tag 0 to 9, with its fields";
     for bytes in [
-        &[0x92, 6, 0x90][..],          // tag 6
+        &[0x92, 9, 0x90][..],          // tag 9
         &[0x92, 16, 0x90],             // tag 16
         &[0x92, 18, 0x90],             // tag 18
         &[0x92, 17, 0],                // a catalog init of 2 fields
         &[0x94, 17, 0, 0xc4, 0, 0xc0], // a catalog init of 4 fields, as Init has
         &[0x92, 3, 0x90],              // a create of 2 fields
+        &[0x93, 6, 0xc4, 0, 0],        // a bind of 3 fields
+        &[0x91, 7],                    // a feed of 1 field
+        &[0x92, 8, 0xc4, 0],           // a draw series of 2 fields
         &[0x93, 2, 0x90, 0x90],        // outputs for of 3 fields
         &[0x95, 1, 0, 0, 0, 0],        // an update of 5 fields, as before ABI version 4
         &[0x92, 0, 0],                 // an init of 2 fields
@@ -376,7 +403,10 @@ fn unknown_messages_are_refused() {
         );
     }
     for bytes in [
-        &[0x92, 7, 0x90][..],   // tag 7
+        &[0x92, 10, 0x90][..],  // tag 10
+        &[0x92, 7, 0x90],       // bound of 2 fields
+        &[0x92, 8, 0x90],       // fed of 2 fields
+        &[0x92, 9, 0x90],       // series drawn of 2 fields
         &[0x92, 6, 0x90],       // drawn of 2 fields
         &[0x93, 3, 0x90, 0x90], // outputs of 3 fields
         &[0x93, 2, 0, 0],       // an error of 3 fields
@@ -401,7 +431,7 @@ fn bytes_after_a_message_are_refused() {
         Response::decode(&bytes),
         Err(DecodeError::TrailingBytes { at: 5 })
     );
-    let mut bytes = requests()[0].encode().unwrap();
+    let mut bytes = node_and_tool_requests()[0].encode().unwrap();
     let at = bytes.len();
     bytes.push(0);
     assert_eq!(
@@ -557,7 +587,7 @@ fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
 
 #[test]
 fn abi_11_numbers_every_request_and_response_once() {
-    use super::{panel, series, shell};
+    use super::{panel, shell};
     let mut requests = vec![
         super::INIT,
         super::UPDATE,
@@ -565,9 +595,9 @@ fn abi_11_numbers_every_request_and_response_once() {
         super::CREATE,
         super::DRAG,
         super::DRAW,
-        series::BIND,
-        series::FEED,
-        series::DRAW_SERIES,
+        super::BIND,
+        super::FEED,
+        super::DRAW_SERIES,
         panel::THEME,
         panel::VIEW,
         panel::INPUT,
@@ -588,9 +618,9 @@ fn abi_11_numbers_every_request_and_response_once() {
         super::CREATED,
         super::DRAGGED,
         super::DRAWN,
-        series::BOUND,
-        series::FED,
-        series::SERIES_DRAWN,
+        super::BOUND,
+        super::FED,
+        super::SERIES_DRAWN,
         panel::DONE,
         panel::VIEWED,
         panel::HANDLED,
@@ -603,21 +633,21 @@ fn abi_11_numbers_every_request_and_response_once() {
 
 #[test]
 fn a_reserved_tag_doesnt_decode_yet() {
-    for tag in 6..=16 {
+    for tag in 9..=16 {
         assert_eq!(
             Request::decode(&[0x91, tag]),
             Err(DecodeError::Malformed {
-                expected: "a request: tag 0 to 5 or 17, with its fields",
+                expected: "a request: tag 0 to 8 or 17, with its fields",
                 at: 0
             }),
             "request {tag}, which a role issue decodes"
         );
     }
-    for tag in 7..=14 {
+    for tag in 10..=14 {
         assert_eq!(
             Response::decode(&[0x91, tag]),
             Err(DecodeError::Malformed {
-                expected: "a response: tag 0 to 6, with its fields",
+                expected: "a response: tag 0 to 9, with its fields",
                 at: 0
             }),
             "response {tag}, which a role issue decodes"

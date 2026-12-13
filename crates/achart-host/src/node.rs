@@ -73,17 +73,18 @@ impl<P: Plugin> PluginNode<P> {
     /// [`HostServices::link`](crate::HostServices::link).
     ///
     /// Both roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029). A
-    /// [`Role::Tool`] isn't a node: run it as a [`PluginTool`](crate::PluginTool) instead.
+    /// [`Role::Tool`] isn't a node: run it as a [`PluginTool`](crate::PluginTool) instead, and
+    /// a [`Role::Series`] as a [`PluginSeries`](crate::PluginSeries).
     ///
     /// The node drops an output tag the plugin's grants don't allow, so a strategy without the
     /// `orders` grant runs but can't feed a broker. Its link starts disarmed (ADR 0031).
     ///
     /// # Errors
     ///
-    /// That `role` is [`Role::Tool`], that `link` is a catalog's, the plugin's own error if it
-    /// refuses the settings, why the request failed (a trap, a limit, or a response that breaks
-    /// the ABI), that a sink declared outputs, that a port has a tag the host doesn't know, or
-    /// that an input needing [`LIVE_ORDERS`] has no time key.
+    /// That `role` is [`Role::Tool`] or [`Role::Series`], that `link` is a catalog's, the
+    /// plugin's own error if it refuses the settings, why the request failed (a trap, a limit,
+    /// or a response that breaks the ABI), that a sink declared outputs, that a port has a tag
+    /// the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no time key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -94,11 +95,8 @@ impl<P: Plugin> PluginNode<P> {
         // A match, so a new role must be placed on one side or the other.
         match role {
             Role::Compute | Role::Sink => {}
-            Role::Tool => {
-                return Err(NodeError {
-                    message: "a tool plugin isn't a node; run it as a tool".into(),
-                });
-            }
+            Role::Tool => return Err(not_a_node("tool")),
+            Role::Series => return Err(not_a_node("series")),
         }
         if link.is_catalog() {
             return Err(NodeError {
@@ -151,6 +149,10 @@ impl<P: Plugin> PluginNode<P> {
                 message: "the plugin answered Init with a tool's answer instead of its ports"
                     .into(),
             }),
+            Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
+                message: "the plugin answered Init with a series' answer instead of its ports"
+                    .into(),
+            }),
         }
     }
 
@@ -193,7 +195,10 @@ impl<P: Plugin> PluginNode<P> {
             | Response::Error(_)
             | Response::Created(_)
             | Response::Dragged(_)
-            | Response::Drawn(_) => {
+            | Response::Drawn(_)
+            | Response::Bound(_)
+            | Response::Fed
+            | Response::SeriesDrawn(_) => {
                 return None;
             }
         };
@@ -267,6 +272,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             }),
             Response::Created(_) | Response::Dragged(_) | Response::Drawn(_) => Err(NodeError {
                 message: "the plugin answered Update with a tool's answer instead of changes"
+                    .into(),
+            }),
+            Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
+                message: "the plugin answered Update with a series' answer instead of changes"
                     .into(),
             }),
         }
@@ -405,6 +414,13 @@ pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec
         )));
     };
     copy_out(plugin, Region::unpack(response))
+}
+
+/// The error for a plugin of a role that isn't a node, such as `tool`.
+fn not_a_node(role: &str) -> NodeError {
+    NodeError {
+        message: format!("a {role} plugin isn't a node; run it as a {role}"),
+    }
 }
 
 pub(crate) fn node_error(error: &impl ToString) -> NodeError {
