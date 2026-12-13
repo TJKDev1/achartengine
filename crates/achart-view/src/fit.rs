@@ -52,16 +52,18 @@ impl SeriesFit<'_> {
     /// The lowest and the highest finite value the series asks its axis to fit in `viewport`,
     /// or `None` if it has none.
     ///
-    /// A series counts once every input has a dataset and its main input has a row in view,
-    /// since otherwise it draws nothing. Each column is read over the rows in view of its own
-    /// input, so inputs with different keys can be fitted together; an input not keyed by
-    /// time, such as a volume profile keyed by price, is read whole. Missing values, columns
-    /// that aren't numbers, and columns or inputs the series doesn't have are skipped.
+    /// A series counts once every input has rows and its main input has a row in view, since
+    /// otherwise it draws nothing. Each column is read over the rows in view of its own input,
+    /// so inputs with different keys can be fitted together; an input not keyed by time, such
+    /// as a volume profile keyed by price, is read whole. Missing values, columns that aren't
+    /// numbers, and columns or inputs the series doesn't have are skipped.
     #[must_use]
     pub fn extent(&self, viewport: &Viewport) -> Option<(f64, f64)> {
         let inputs: Vec<&Dataset> = self.inputs.iter().copied().collect::<Option<_>>()?;
         let main = inputs.first()?;
-        if rows_in_view(main, viewport).is_empty() {
+        let drawn = inputs.iter().all(|input| input.row_count() > 0)
+            && !rows_in_view(main, viewport).is_empty();
+        if !drawn {
             return None;
         }
         let columns = self.fit.columns.iter().filter_map(|fitted| {
@@ -69,8 +71,7 @@ impl SeriesFit<'_> {
             let column = dataset.column(&fitted.column)?;
             Some(values(column, rows_in_view(dataset, viewport)))
         });
-        let mut all = columns.flatten().chain(self.fit.include.iter().copied());
-        extent_of(&mut all)
+        extent_of(columns.flatten().chain(self.fit.include.iter().copied()))
     }
 }
 
@@ -110,7 +111,7 @@ fn number(values: &ColumnValues, row: usize) -> Option<f64> {
 }
 
 /// The lowest and the highest finite value of `values`, or `None` if there is none.
-pub(crate) fn extent_of(values: &mut dyn Iterator<Item = f64>) -> Option<(f64, f64)> {
+pub(crate) fn extent_of(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
     let mut finite = values.filter(|value| value.is_finite());
     let first = finite.next()?;
     Some(finite.fold((first, first), |(low, high), value| {

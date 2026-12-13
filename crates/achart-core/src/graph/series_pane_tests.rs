@@ -70,6 +70,14 @@ fn moving_a_series_changes_the_order_its_pane_draws_in() {
             .is_ok_and(|walked| walked.is_step())
     );
     assert_eq!(in_pane(&graph, BTC, 0), [(0, 0), (2, 0)], "undone");
+    edits(&mut graph);
+    graph.move_series(SeriesId(2), 2).unwrap();
+    assert_eq!(edits(&mut graph), [], "a move onto itself records nothing");
+    assert_eq!(
+        in_pane(&graph, BTC, 0),
+        [(0, 0), (2, 0)],
+        "and keeps the order"
+    );
 }
 
 #[test]

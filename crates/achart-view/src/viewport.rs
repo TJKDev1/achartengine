@@ -301,11 +301,11 @@ fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
 
 /// The lowest and the highest finite value of `columns` in `rows`, or `None` if there is none.
 fn extent(columns: &[&[f64]], rows: Range<usize>) -> Option<(f64, f64)> {
-    let mut values = columns
+    let values = columns
         .iter()
         .flat_map(|column| column.iter().take(rows.end).skip(rows.start))
         .copied();
-    extent_of(&mut values)
+    extent_of(values)
 }
 
 /// The span from `low` to `high`, widened by 1% of their absolute value each way (or by 1 around

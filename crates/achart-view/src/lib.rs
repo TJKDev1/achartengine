@@ -4,11 +4,12 @@
 //! axis shows, among them the [`SessionScale`] that leaves out the closed time between
 //! [`Sessions`], the [`Viewport`], which says which keys are visible and fits the y range to
 //! them, the [`PaneLayout`], which stacks the chart's panes and gives each y-axis its pixels,
-//! the [`AxisFit`] a series asks its axis to fit, the [`ChartLayout`], which splits a window
-//! into charts and links their crosshairs and symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
+//! the [`ChartLayout`], which splits a window into charts and links their crosshairs and
+//! symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
-//! few marks per column. A [`Locale`] writes the numbers and times that tick labels and
-//! tooltips show, and [`hit_test`] finds the series row, drawing or handle under a point.
+//! few marks per column. An [`AxisFit`] is what a series asks its axis to fit. A [`Locale`]
+//! writes the numbers and times that tick labels and tooltips show, and [`hit_test`] finds the
+//! series row, drawing or handle under a point.
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 

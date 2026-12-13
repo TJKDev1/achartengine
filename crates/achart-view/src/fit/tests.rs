@@ -45,10 +45,12 @@ fn fit(columns: &[&str], include: &[f64]) -> AxisFit {
     }
 }
 
+/// What `fit` asks of its axis in `viewport`, with `inputs` as the series' datasets.
 fn extent(fit: &AxisFit, inputs: &[Option<&Dataset>], viewport: &Viewport) -> Option<(f64, f64)> {
     SeriesFit { fit, inputs }.extent(viewport)
 }
 
+/// An axis that fits its series.
 fn fitted() -> YAxis {
     YAxis {
         id: AxisId(1),
@@ -123,7 +125,13 @@ fn a_series_counts_only_while_it_shows_something() {
     assert_eq!(
         extent(&declared, &[Some(&candles), None], &view(0, 30)),
         None,
-        "a series isn't drawn until every input has rows"
+        "a series isn't drawn until every input has a dataset"
+    );
+    let empty = bars(&[], &[], &[]);
+    assert_eq!(
+        extent(&declared, &[Some(&candles), Some(&empty)], &view(0, 30)),
+        None,
+        "nor until every input has rows"
     );
     assert_eq!(
         extent(&declared, &[], &view(0, 30)),
@@ -213,34 +221,38 @@ fn an_axis_fits_every_series_on_it() {
         &[-8.0, f64::NAN, 900.0],
         &[-8.0, f64::NAN, 900.0],
     );
-    let candles = fit(&["high", "low"], &[]);
-    let line = fit(&["low"], &[]);
+    let candles_fit = fit(&["high", "low"], &[]);
+    let line_fit = fit(&["low"], &[]);
     let price_inputs = [Some(&price)];
     let average_inputs = [Some(&average)];
-    let price = SeriesFit {
-        fit: &candles,
+    let candles = SeriesFit {
+        fit: &candles_fit,
         inputs: &price_inputs,
     };
-    let other = SeriesFit {
-        fit: &line,
+    let line = SeriesFit {
+        fit: &line_fit,
         inputs: &average_inputs,
     };
     let viewport = view(15, 30);
     // (series, span, case)
     let cases = [
         (
-            vec![price, other],
+            vec![candles, line],
             Some(Span::new(-8.0, 14.0)),
             "both, each by its own times",
         ),
         (
-            vec![other, price],
+            vec![line, candles],
             Some(Span::new(-8.0, 14.0)),
             "in either order",
         ),
-        (vec![price], Some(Span::new(9.0, 14.0)), "the price alone"),
         (
-            vec![other],
+            vec![candles],
+            Some(Span::new(9.0, 14.0)),
+            "the candles alone",
+        ),
+        (
+            vec![line],
             Some(Span::new(-8.0 - 0.08, -8.0 + 0.08)),
             "one value is widened",
         ),
@@ -250,17 +262,27 @@ fn an_axis_fits_every_series_on_it() {
         assert_eq!(fitted().y_span(&viewport, &series), expected, "{case}");
     }
     assert_eq!(
-        fitted().y_span(&view(100, 200), &[price, other]),
+        fitted().y_span(&view(100, 200), &[candles, line]),
         None,
         "nothing visible"
     );
+}
+
+#[test]
+fn a_fixed_axis_ignores_its_series() {
+    let price = bars(&[10, 20], &[5.0, 6.0], &[4.0, 5.0]);
+    let declared = fit(&["high", "low"], &[]);
+    let inputs = [Some(&price)];
+    let candles = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
     let fixed = YAxis {
         y: YRange::Fixed(Span::new(0.0, 100.0)),
         ..fitted()
     };
     assert_eq!(
-        fixed.y_span(&viewport, &[price, other]),
-        Some(Span::new(0.0, 100.0)),
-        "a fixed range ignores the series"
+        fixed.y_span(&view(0, 30), &[candles]),
+        Some(Span::new(0.0, 100.0))
     );
 }
