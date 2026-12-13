@@ -7,7 +7,7 @@ use achart_host_wasmtime::testing::{
 use achart_sdk::Settings;
 use achart_sdk::SettingsCodec as _;
 use achart_sdk::core::Timestamp;
-use achart_sdk::host::{ErrorKind, HostError};
+use achart_sdk::host::{ErrorKind, HostError, HttpResponse};
 
 const FUEL: u64 = 100_000_000;
 const PLUGIN: &str = "test.catalog";
@@ -183,6 +183,55 @@ fn a_catalog_without_its_net_grant_answers_denied() {
         message.contains("symbols.example.com"),
         "the message names the host: {message}"
     );
+}
+
+#[test]
+fn an_online_catalog_answers_a_page_of_the_symbols_its_server_lists() {
+    let host = TestHost::default();
+    let url = "https://symbols.example.com/list";
+    host.net.borrow_mut().respond(
+        url,
+        Ok(HttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: b"AAA\n\nBBB\n".to_vec(),
+        }),
+    );
+    let mut run = Run::new(host.clone(), "online");
+    let reply = run.send(&CatalogRequest {
+        query: String::new(),
+        after: None,
+        limit: 20,
+    });
+    // The first step sends the fetch, and the second answers from its response.
+    run.step().unwrap();
+    run.step().unwrap();
+    let answer = reply.take().expect("an answer").unwrap();
+    let CatalogAnswer::Page(page) = CatalogAnswer::decode(&answer.message).unwrap() else {
+        panic!("a page");
+    };
+    assert_eq!(ids(&[page]), ["AAA", "BBB"], "each line but the empty one");
+    let mut net = host.net.borrow_mut();
+    assert_eq!(net.sent().len(), 1, "it fetched the list");
+    assert!(net.event_streams().is_empty(), "and opened no event stream");
+}
+
+#[test]
+fn an_online_catalog_opens_an_event_stream_for_the_query_stream() {
+    let host = TestHost::default();
+    let mut run = Run::new(host.clone(), "online");
+    let request = CatalogRequest {
+        query: "stream".into(),
+        after: None,
+        limit: 20,
+    };
+    let CatalogAnswer::Page(page) = run.ask(&request) else {
+        panic!("a page");
+    };
+    assert!(page.entries.is_empty());
+    let mut net = host.net.borrow_mut();
+    assert_eq!(net.event_streams().len(), 1, "it opened a stream");
+    assert!(net.sent().is_empty(), "and fetched nothing");
 }
 
 #[test]
