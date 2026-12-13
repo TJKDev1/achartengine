@@ -183,6 +183,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
   need a new arm. `WindowRenderer::new` takes the display the windows are on first, such as
   winit's `ActiveEventLoop::owned_display_handle`, since the GPU holds it as long as it lives
   and a window held there stayed on screen after it closed (#249).
+- **workspace, desktop:** `workspace.json` is format version 6. It saves the graph's windows,
+  charts, owners, series and settings layers, each description's settings version, and the
+  history's edits of them and app edits. The app's windows move from `windows` to `layouts`
+  and lose `panels`. `SavedWindow::panels` now means the nodes the graph's owners put in the
+  window: a read fills it from the owners, `Workspace::take_panels_from_owners` and
+  `Host::save_workspace` set it from them, and the new `check_workspace` refuses panels that
+  differ (`WindowsError::PanelsNotOwned`). Version 5 files still open, their panels turned into
+  owners, and save as version 6. `fits_format` and `WorkspaceError::NeedsVersion6` are gone,
+  and `Opened` has `unplaced`, the placements an open dropped. An app puts a version of its
+  own in its app edits' bytes, since no format conversion can renumber ids inside them (#296,
+  #315, #317, #327, ADR 0066).
 
 ### Added
 

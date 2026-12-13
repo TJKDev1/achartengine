@@ -11,8 +11,9 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, Drawing, DrawingId, Edge, InputPort, NodeDescription, NodeId, OutputPort,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, Timestamp,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, InputPort, LayerScope,
+    NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory,
+    SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup, Pane, PaneId,
@@ -28,10 +29,275 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     match version {
         1 => old_chart(&root, connection_1, SavedHistory::default()),
         2 => old_chart(&root, connection_2, SavedHistory::default()),
-        3 => old_chart(&root, connection_2, saved_history(&root)?),
+        3 => old_chart(
+            &root,
+            connection_2,
+            saved_history(&root, Format::BeforeSix)?,
+        ),
         4 => version_4(&root),
         5 => version_5(&root),
+        6 => version_6(&root),
         version => Err(ReadError::UnknownVersion { version }),
+    }
+}
+
+/// Version 6 adds the graph's windows, charts, series and settings layers, each node's owner
+/// and settings version, and the history's edits of them (ADR 0062, ADR 0065). The app's
+/// windows move to `layouts`, without `panels`: a window's panels are the nodes the graph's
+/// owners put in it.
+fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let owned_nodes = root.items("nodes", owned_node)?;
+    let owners = owned_nodes
+        .iter()
+        .filter_map(|(node, owner)| Some((node.id, (*owner)?)))
+        .collect();
+    let graph = SavedGraph {
+        seed: root.field("seed", "an unsigned integer", as_u64)?,
+        nodes: owned_nodes.into_iter().map(|(node, _)| node).collect(),
+        connections: root.items("connections", connection_2)?,
+        drawings: root.items("drawings", drawing)?,
+        windows: unique(
+            root.items("windows", |json, path| {
+                id_below_bound(json, path).map(|id| (WindowId(id), ()))
+            })?,
+            root.path("windows"),
+        )?
+        .into_keys()
+        .collect(),
+        charts: unique(
+            root.items("charts", |json, path| {
+                chart_state(&Object::new(json, path)?)
+            })?,
+            root.path("charts"),
+        )?,
+        owners,
+        layers: unique(
+            root.items("layers", |json, path| layer(&Object::new(json, path)?))?,
+            root.path("layers"),
+        )?,
+        series: root.items("series", |json, path| {
+            saved_series(&Object::new(json, path)?)
+        })?,
+        history: saved_history(root, Format::Six)?,
+    };
+    let mut windows = root.items("layouts", |json, path| {
+        saved_window(json, path, Format::Six)
+    })?;
+    for window in &mut windows {
+        window.panels = crate::panels_of(&graph, window.key);
+    }
+    check_windows(&windows).map_err(ReadError::Windows)?;
+    Ok(Workspace {
+        graph,
+        windows,
+        shells: optional_shells(root)?,
+    })
+}
+
+/// Which format version a part of the file is read in, where versions differ inside a part.
+#[derive(Clone, Copy)]
+enum Format {
+    /// Versions 1 to 5: descriptions have no settings version, a window lists its panels, and
+    /// the history has no edits of windows, charts, owners, layers or series and no app edits.
+    BeforeSix,
+    /// Version 6.
+    Six,
+}
+
+/// `pairs` as a map, refusing a key that comes twice, since keeping either would drop the
+/// other.
+fn unique<K: Ord, V>(pairs: Vec<(K, V)>, path: String) -> Result<BTreeMap<K, V>, ReadError> {
+    let count = pairs.len();
+    let map: BTreeMap<K, V> = pairs.into_iter().collect();
+    if map.len() == count {
+        Ok(map)
+    } else {
+        Err(ReadError::Field {
+            path,
+            expected: "an array with each id or key once",
+        })
+    }
+}
+
+/// The bound the graph keeps window, chart and series ids below: 2^53 for each, the integers
+/// every JSON reader keeps exactly.
+const ID_BOUND: u64 = achart_core::MAX_CHART_ID;
+
+// One bound serves the three kinds of id only while they are equal.
+const _: () = assert!(
+    ID_BOUND == achart_core::MAX_WINDOW_ID && ID_BOUND == achart_core::MAX_SERIES_ID,
+    "window, chart and series ids share one bound"
+);
+
+/// What an id of a window, a chart or a series must be.
+const ID_BELOW_BOUND: &str = "an unsigned integer below 2^53";
+
+/// An id of a window, a chart or a series, below [`ID_BOUND`].
+fn id_below_bound(json: &Json, path: String) -> Result<u64, ReadError> {
+    as_u64(json)
+        .filter(|&id| id < ID_BOUND)
+        .ok_or(ReadError::Field {
+            path,
+            expected: ID_BELOW_BOUND,
+        })
+}
+
+/// The member `name` of `object` as an id below [`ID_BOUND`].
+fn bounded(object: &Object<'_>, name: &str) -> Result<u64, ReadError> {
+    let path = object.path(name);
+    match object.get(name) {
+        Some(json) => id_below_bound(json, path),
+        None => Err(ReadError::Field {
+            path,
+            expected: ID_BELOW_BOUND,
+        }),
+    }
+}
+
+/// A node of version 6 with its owner, if it has one.
+fn owned_node(json: &Json, path: String) -> Result<(SavedNode, Option<Owner>), ReadError> {
+    let node_object = Object::new(json, path.clone())?;
+    let owner = match node_object.get("owner") {
+        None => None,
+        Some(json) => Some(owner(json, node_object.path("owner"))?),
+    };
+    Ok((node(json, path, Format::Six)?, owner))
+}
+
+/// What an owner must be.
+const OWNER: &str = r#"{"chart": an id} or {"window": an id}"#;
+
+/// An owner: an object with one member, `chart` or `window`, holding the id.
+fn owner(json: &Json, path: String) -> Result<Owner, ReadError> {
+    match one_member(json, &["chart", "window"]) {
+        Some(("chart", id)) => Ok(Owner::Chart(ChartId(id))),
+        Some(("window", id)) => Ok(Owner::Window(WindowId(id))),
+        _ => Err(ReadError::Field {
+            path,
+            expected: OWNER,
+        }),
+    }
+}
+
+/// What a layer's scope must be.
+const SCOPE: &str =
+    r#""workspace", or {"chart": an id}, {"window": an id}, {"node": an id} or {"series": an id}"#;
+
+/// A layer's scope: `"workspace"`, or an object with one member, `chart`, `window`, `node` or
+/// `series`, holding the id.
+fn scope(json: &Json) -> Option<LayerScope> {
+    if as_str(json) == Some("workspace") {
+        return Some(LayerScope::Workspace);
+    }
+    match one_member(json, &["chart", "window", "node", "series"])? {
+        ("chart", id) => Some(LayerScope::Chart(ChartId(id))),
+        ("window", id) => Some(LayerScope::Window(WindowId(id))),
+        ("series", id) => Some(LayerScope::Series(SeriesId(id))),
+        ("node", id) => Some(LayerScope::Node(NodeId::from_index(
+            usize::try_from(id).ok()?,
+        ))),
+        _ => None,
+    }
+}
+
+/// The one member of the object `json`, if it has one and `names` lists its name, with its
+/// value as an id below [`ID_BOUND`].
+fn one_member(json: &Json, names: &[&'static str]) -> Option<(&'static str, u64)> {
+    let Json::Object(members) = json else {
+        return None;
+    };
+    let [(name, id)] = members.as_slice() else {
+        return None;
+    };
+    let name = names.iter().copied().find(|known| known == name)?;
+    let id = as_u64(id).filter(|&id| id < ID_BOUND)?;
+    Some((name, id))
+}
+
+/// A chart of the graph: `chart`, its id, with its `window`, `symbol` and `timeframe`.
+fn chart_state(chart: &Object<'_>) -> Result<(ChartId, ChartState), ReadError> {
+    Ok((
+        ChartId(bounded(chart, "chart")?),
+        ChartState {
+            window: WindowId(bounded(chart, "window")?),
+            symbol: chart.field("symbol", "a string", as_string)?,
+            timeframe: chart.field("timeframe", "a string", as_string)?,
+        },
+    ))
+}
+
+/// A series with its id: `id`, `kind`, its settings as a node has them, `inputs`, the outputs
+/// it reads, `placements` and an optional `owner`.
+fn saved_series(series: &Object<'_>) -> Result<SavedSeries, ReadError> {
+    let owner = match series.get("owner") {
+        None => None,
+        Some(json) => Some(owner(json, series.path("owner"))?),
+    };
+    Ok(SavedSeries {
+        id: SeriesId(bounded(series, "id")?),
+        series: Series {
+            kind: series.field("kind", "a string", as_string)?,
+            settings: settings_member(series, "settings")?,
+            inputs: series.items("inputs", |json, path| {
+                let (node, port) = port(json).ok_or(ReadError::Field {
+                    path,
+                    expected: "a port",
+                })?;
+                Ok(NodeId::from_index(node).output(port))
+            })?,
+            owner,
+            placements: series.items("placements", placement)?,
+        },
+    })
+}
+
+fn placement(json: &Json, path: String) -> Result<Placement, ReadError> {
+    let placement = Object::new(json, path)?;
+    Ok(Placement {
+        chart: ChartId(bounded(&placement, "chart")?),
+        pane: PaneId(placement.field("pane", "an unsigned integer", as_u64)?),
+        axis: AxisId(placement.field("axis", "an unsigned integer", as_u64)?),
+    })
+}
+
+/// A settings layer with its key: `key`, or `key_hex` for a key that isn't UTF-8, `scope`,
+/// `settings_version` and its values as a node has its settings.
+fn layer(layer: &Object<'_>) -> Result<(Vec<u8>, SettingsLayer), ReadError> {
+    Ok((
+        layer_key(layer)?,
+        SettingsLayer {
+            scope: layer.field("scope", SCOPE, scope)?,
+            version: layer.field("settings_version", "an unsigned 32-bit integer", as_u32)?,
+            values: settings_member(layer, "values")?,
+        },
+    ))
+}
+
+/// A layer's key: `key_hex` if it is there, and otherwise `key`, a string.
+fn layer_key(layer: &Object<'_>) -> Result<Vec<u8>, ReadError> {
+    match layer.get("key_hex") {
+        Some(_) => layer.field("key_hex", "a string of hex digits", as_hex),
+        None => layer.field("key", "a string", |json| {
+            as_str(json).map(|key| key.as_bytes().to_vec())
+        }),
+    }
+}
+
+/// MessagePack settings: `<name>_msgpack` in hex if it is there, and otherwise `name`, an
+/// object of settings.
+fn settings_member(object: &Object<'_>, name: &str) -> Result<Vec<u8>, ReadError> {
+    let raw = format!("{name}_msgpack");
+    match object.get(&raw) {
+        Some(_) => object.field(&raw, "a string of hex digits", as_hex),
+        None => object.field(name, "an object of settings", settings_bytes),
+    }
+}
+
+/// The `shells` member, or none if it is missing.
+fn optional_shells(root: &Object<'_>) -> Result<BTreeMap<String, Vec<u8>>, ReadError> {
+    match root.get("shells") {
+        None => Ok(BTreeMap::new()),
+        Some(json) => shells(json, root.path("shells")),
     }
 }
 
@@ -39,18 +305,34 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
 /// place of one layout, a chart's viewport that may be `null`, and the shells' states
 /// (ADR 0066). A missing `panels` or `shells` is empty. The windows may come in any order.
 /// A window or a chart may have a `theme` (ADR 0060).
+///
+/// Its panels become owners, as version 6 keeps them (ADR 0066): the graph gets each window
+/// that has a panel, with the window's key as its id, and each panel's node is owned by it. A
+/// panel whose node isn't saved is dropped, since nothing could own it, and so is a window
+/// left with neither a chart nor a panel. No engine or app ever wrote a version 5 file with a
+/// panel, so nothing is lost silently in practice.
 fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let windows = root.items("windows", saved_window)?;
+    let windows = root.items("windows", |json, path| {
+        saved_window(json, path, Format::BeforeSix)
+    })?;
     check_windows(&windows).map_err(ReadError::Windows)?;
-    let shells = match root.get("shells") {
-        None => BTreeMap::new(),
-        Some(json) => shells(json, root.path("shells"))?,
-    };
-    Ok(Workspace {
-        graph: graph(root, connection_2, saved_history(root)?)?,
+    let mut graph = graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?;
+    for window in &windows {
+        let id = WindowId(window.key);
+        for &panel in &window.panels {
+            if graph.nodes.iter().any(|node| node.id == panel) {
+                graph.windows.insert(id);
+                graph.owners.insert(panel, Owner::Window(id));
+            }
+        }
+    }
+    let mut workspace = Workspace {
+        graph,
         windows,
-        shells,
-    })
+        shells: optional_shells(root)?,
+    };
+    workspace.take_panels_from_owners();
+    Ok(workspace)
 }
 
 /// The `shells` member: an object of each shell's state in hex, by the shell's id. The parser
@@ -69,7 +351,8 @@ fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadEr
         .collect()
 }
 
-fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
+/// A window of `windows` in version 5 or of `layouts` in version 6, which has no `panels`.
+fn saved_window(json: &Json, path: String, format: Format) -> Result<SavedWindow, ReadError> {
     let window = Object::new(json, path)?;
     let key = window.field("window", "an unsigned integer", as_u64)?;
     let layout = match window.get("layout") {
@@ -85,9 +368,9 @@ fn saved_window(json: &Json, path: String) -> Result<SavedWindow, ReadError> {
             Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
         }
     };
-    let panels = match window.get("panels") {
-        None => Vec::new(),
-        Some(_) => window.items("panels", panel)?,
+    let panels = match (format, window.get("panels")) {
+        (Format::BeforeSix, Some(_)) => window.items("panels", panel)?,
+        (Format::BeforeSix | Format::Six, None) | (Format::Six, Some(_)) => Vec::new(),
     };
     let mut saved = SavedWindow::new(key, layout, panels);
     if let Some(json) = window.get("theme") {
@@ -177,7 +460,7 @@ fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
         }
     };
     Ok(Workspace {
-        graph: graph(root, connection_2, saved_history(root)?)?,
+        graph: graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?,
         windows: first_window(layout),
         shells: BTreeMap::new(),
     })
@@ -233,7 +516,7 @@ fn graph(
 ) -> Result<SavedGraph, ReadError> {
     Ok(SavedGraph {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
-        nodes: root.items("nodes", node)?,
+        nodes: root.items("nodes", |json, path| node(json, path, Format::BeforeSix))?,
         connections: root.items("connections", connection)?,
         drawings: root.items("drawings", drawing)?,
         windows: BTreeSet::new(),
@@ -246,7 +529,7 @@ fn graph(
 }
 
 /// The `history` member, which versions 3 and later must have.
-fn saved_history(root: &Object<'_>) -> Result<SavedHistory, ReadError> {
+fn saved_history(root: &Object<'_>, format: Format) -> Result<SavedHistory, ReadError> {
     let path = root.path("history");
     let Some(json) = root.get("history") else {
         return Err(ReadError::Field {
@@ -254,25 +537,25 @@ fn saved_history(root: &Object<'_>) -> Result<SavedHistory, ReadError> {
             expected: "an object",
         });
     };
-    history(json, path)
+    history(json, path, format)
 }
 
-fn node(json: &Json, path: String) -> Result<SavedNode, ReadError> {
+/// A node: `id`, `kind`, its settings, and in version 6 `settings_version`. Versions before
+/// it saved no settings version, and their engines resolved every description at version 1.
+fn node(json: &Json, path: String, format: Format) -> Result<SavedNode, ReadError> {
     let node = Object::new(json, path)?;
     let id = node.field("id", "an unsigned integer", as_usize)?;
     let kind = node.field("kind", "a string", as_string)?;
-    let bytes = match node.get("settings_msgpack") {
-        Some(_) => node.field("settings_msgpack", "a string of hex digits", as_hex)?,
-        None => node.field("settings", "an object of settings", settings_bytes)?,
+    let settings_version = match format {
+        Format::BeforeSix => 1,
+        Format::Six => node.field("settings_version", "an unsigned 32-bit integer", as_u32)?,
     };
     Ok(SavedNode {
         id: NodeId::from_index(id),
         description: NodeDescription {
             kind,
-            settings: bytes,
-            // No format up to version 5 saves a settings version, and a save writes only
-            // descriptions at settings version 1.
-            settings_version: 1,
+            settings: settings_member(&node, "settings")?,
+            settings_version,
         },
     })
 }
@@ -512,8 +795,9 @@ fn direction(json: &Json) -> Option<Direction> {
     }
 }
 
-fn history(json: &Json, path: String) -> Result<SavedHistory, ReadError> {
+fn history(json: &Json, path: String, format: Format) -> Result<SavedHistory, ReadError> {
     let history = Object::new(json, path)?;
+    let step = |json: &Json, path| step(json, path, format);
     Ok(SavedHistory {
         undo: history.items("undo", step)?,
         redo: history.items("redo", step)?,
@@ -521,7 +805,7 @@ fn history(json: &Json, path: String) -> Result<SavedHistory, ReadError> {
 }
 
 /// A step of the undo history: an array of edits.
-fn step(json: &Json, path: String) -> Result<Vec<SavedEdit>, ReadError> {
+fn step(json: &Json, path: String, format: Format) -> Result<Vec<SavedEdit>, ReadError> {
     let Json::Array(edits) = json else {
         return Err(ReadError::Field {
             path,
@@ -531,18 +815,29 @@ fn step(json: &Json, path: String) -> Result<Vec<SavedEdit>, ReadError> {
     edits
         .iter()
         .enumerate()
-        .map(|(i, edit)| saved_edit(edit, format!("{path}[{i}]")))
+        .map(|(i, edit)| saved_edit(edit, format!("{path}[{i}]"), format))
         .collect()
 }
 
-/// The kinds of edit a step of the undo history holds, as an error names them.
+/// The kinds of edit a step of the undo history holds before version 6, as an error names
+/// them.
 const EDIT_KINDS: &str = "one of remove, restore, replace, restart, connect, disconnect, \
     add-drawing, set-drawing and remove-drawing";
 
+/// The kinds of edit a step of the undo history holds in version 6, as an error names them.
+pub(crate) const EDIT_KINDS_6: &str = "one of remove, restore, replace, restart, connect, \
+    disconnect, add-drawing, set-drawing, remove-drawing, add-window, remove-window, add-chart, \
+    set-chart, remove-chart, set-owner, set-layer, remove-layer, app, add-series, set-series, \
+    remove-series and move-series";
+
 /// An edit of the undo history: an object whose `edit` member names the kind of edit, with
 /// that kind's members beside it.
-fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
+fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, ReadError> {
     let edit = Object::new(json, path.clone())?;
+    let kinds = match format {
+        Format::BeforeSix => EDIT_KINDS,
+        Format::Six => EDIT_KINDS_6,
+    };
     let node_id = |name: &str| {
         edit.field(name, "an unsigned integer", as_usize)
             .map(NodeId::from_index)
@@ -551,20 +846,20 @@ fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
         edit.field("id", "an unsigned integer", as_u64)
             .map(DrawingId)
     };
-    let kind = edit.field("edit", EDIT_KINDS, as_string)?;
+    let kind = edit.field("edit", kinds, as_string)?;
     match kind.as_str() {
         "remove" => Ok(SavedEdit::Remove {
             node: node_id("node")?,
         }),
         "restore" => Ok(SavedEdit::Restore {
-            node: node(json, path)?,
+            node: node(json, path, format)?,
         }),
         "replace" => Ok(SavedEdit::Replace {
-            node: node(json, path)?,
+            node: node(json, path, format)?,
         }),
         "restart" => Ok(SavedEdit::Restart {
             node: node_id("node")?,
-            nodes: edit.items("nodes", node)?,
+            nodes: edit.items("nodes", |json, path| node(json, path, format))?,
         }),
         "connect" => Ok(SavedEdit::Connect(connection_2(json, path)?)),
         "disconnect" => {
@@ -582,11 +877,88 @@ fn saved_edit(json: &Json, path: String) -> Result<SavedEdit, ReadError> {
             state: edit.field("state", "a string of hex digits", as_hex)?,
         }),
         "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
-        _ => Err(ReadError::Field {
-            path: edit.path("edit"),
-            expected: EDIT_KINDS,
-        }),
+        other => {
+            let graph_edit = match format {
+                Format::Six => graph_edit(&edit, other),
+                Format::BeforeSix => None,
+            };
+            graph_edit.unwrap_or_else(|| {
+                Err(ReadError::Field {
+                    path: edit.path("edit"),
+                    expected: kinds,
+                })
+            })
+        }
     }
+}
+
+/// An edit of version 6 of a window, a chart, an owner, a layer or a series, or an app edit,
+/// or `None` if `kind` names none of them.
+fn graph_edit(edit: &Object<'_>, kind: &str) -> Option<Result<SavedEdit, ReadError>> {
+    let window_id = || bounded(edit, "window").map(WindowId);
+    let series_id = || bounded(edit, "id").map(SeriesId);
+    let edit = match kind {
+        "add-window" => window_id().map(|id| SavedEdit::AddWindow { id }),
+        "remove-window" => window_id().map(|id| SavedEdit::RemoveWindow { id }),
+        "add-chart" => chart_state(edit).map(|(id, chart)| SavedEdit::AddChart { id, chart }),
+        "set-chart" => chart_state(edit).map(|(id, chart)| SavedEdit::SetChart { id, chart }),
+        "remove-chart" => {
+            bounded(edit, "chart").map(|id| SavedEdit::RemoveChart { id: ChartId(id) })
+        }
+        "set-owner" => set_owner(edit),
+        "set-layer" => layer(edit).map(|(key, layer)| SavedEdit::SetLayer { key, layer }),
+        "remove-layer" => layer_key(edit).map(|key| SavedEdit::RemoveLayer { key }),
+        "app" => app_edit(edit),
+        "add-series" => saved_series(edit).and_then(|SavedSeries { id, series }| {
+            Ok(SavedEdit::AddSeries {
+                id,
+                at: edit.field("at", "an unsigned integer", as_usize)?,
+                series,
+            })
+        }),
+        "set-series" => {
+            saved_series(edit).map(|SavedSeries { id, series }| SavedEdit::SetSeries { id, series })
+        }
+        "remove-series" => series_id().map(|id| SavedEdit::RemoveSeries { id }),
+        "move-series" => series_id().and_then(|id| {
+            Ok(SavedEdit::MoveSeries {
+                id,
+                to: edit.field("to", "an unsigned integer", as_usize)?,
+            })
+        }),
+        _ => return None,
+    };
+    Some(edit)
+}
+
+/// A `set-owner` edit: `node`, and `owner`, an owner or `null` for none.
+fn set_owner(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {
+    let node = edit.field("node", "an unsigned integer", as_usize)?;
+    let owner = match edit.get("owner") {
+        Some(Json::Null) => None,
+        Some(json) => Some(owner(json, edit.path("owner"))?),
+        None => {
+            return Err(ReadError::Field {
+                path: edit.path("owner"),
+                expected: OWNER_OR_NULL,
+            });
+        }
+    };
+    Ok(SavedEdit::SetOwner {
+        node: NodeId::from_index(node),
+        owner,
+    })
+}
+
+/// What a `set-owner` edit's `owner` must be.
+const OWNER_OR_NULL: &str = r#"{"chart": an id}, {"window": an id} or null"#;
+
+/// An app edit: `apply` and `take_back`, each in hex.
+fn app_edit(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {
+    Ok(SavedEdit::App(AppEdit {
+        apply: edit.field("apply", "a string of hex digits", as_hex)?,
+        take_back: edit.field("take_back", "a string of hex digits", as_hex)?,
+    }))
 }
 
 fn drawing(json: &Json, path: String) -> Result<Drawing, ReadError> {
@@ -705,6 +1077,10 @@ fn number(json: &Json) -> Option<&str> {
 }
 
 fn as_u64(json: &Json) -> Option<u64> {
+    number(json)?.parse().ok()
+}
+
+fn as_u32(json: &Json) -> Option<u32> {
     number(json)?.parse().ok()
 }
 

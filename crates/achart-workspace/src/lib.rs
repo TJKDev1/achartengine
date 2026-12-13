@@ -1,12 +1,12 @@
 //! Workspace format of AChartEngine: what goes in a workspace's `workspace.json` (ADR 0010).
 //!
-//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it
-//! (drawings included) and the app's windows, each a [`ChartLayout`] of charts with their
-//! viewports and panes, and the theme layers of the windows and charts that have one.
-//! [`Workspace::to_json`] writes it, and [`Workspace::from_json`] reads it back from the current
-//! format version or any older one. [`Graph::load`](achart_core::Graph::load) then builds the
-//! graph through the host's factory, and reports the nodes whose plugin is missing without failing
-//! the rest.
+//! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it, with
+//! its drawings, windows, charts, owners, series, settings layers and undo history, and the
+//! app's windows, each a [`ChartLayout`] of charts with their viewports and panes, and the
+//! theme layers of the windows and charts that have one. [`Workspace::to_json`] writes it, and
+//! [`Workspace::from_json`] reads it back from the current format version or any older one.
+//! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
+//! and reports the nodes whose plugin is missing without failing the rest.
 //!
 //! This crate only turns a workspace into text and back. Where workspaces live, and writing the
 //! text to a temporary file and renaming it over the old one, is the host's job (ADR 0035).
@@ -15,38 +15,69 @@
 //!
 //! # Format
 //!
-//! Version 5 looks like this:
+//! Version 6 looks like this, shortened; `fixtures/version-6.json` has every member and every
+//! kind of edit:
 //!
 //! ```json
 //! {
-//!   "version": 5,
+//!   "version": 6,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
 //!       "id": 0,
-//!       "kind": "random-walk",
+//!       "kind": "achart.sma",
+//!       "settings_version": 2,
 //!       "settings": {
-//!         "start": 100.0
-//!       }
-//!     },
-//!     {
-//!       "id": 2,
-//!       "kind": "sma",
-//!       "settings": {
-//!         "column": "close",
 //!         "period": 20
+//!       },
+//!       "owner": {
+//!         "chart": 0
 //!       }
 //!     }
 //!   ],
-//!   "connections": [
+//!   "connections": [],
+//!   "drawings": [],
+//!   "windows": [1],
+//!   "charts": [
 //!     {
-//!       "from": {
-//!         "node": 0,
-//!         "port": 0
+//!       "chart": 0,
+//!       "window": 1,
+//!       "symbol": "BTC-USD",
+//!       "timeframe": "1h"
+//!     }
+//!   ],
+//!   "series": [
+//!     {
+//!       "id": 0,
+//!       "kind": "chart.line",
+//!       "settings": {},
+//!       "inputs": [
+//!         {
+//!           "node": 0,
+//!           "port": 0
+//!         }
+//!       ],
+//!       "placements": [
+//!         {
+//!           "chart": 0,
+//!           "pane": 0,
+//!           "axis": 1
+//!         }
+//!       ],
+//!       "owner": {
+//!         "chart": 0
+//!       }
+//!     }
+//!   ],
+//!   "layers": [
+//!     {
+//!       "key": "10:achart.sma,5:chart,1:0,3:all,",
+//!       "scope": {
+//!         "chart": 0
 //!       },
-//!       "to": {
-//!         "node": 2,
-//!         "port": 0
+//!       "settings_version": 2,
+//!       "values": {
+//!         "period": 20
 //!       }
 //!     }
 //!   ],
@@ -54,135 +85,104 @@
 //!     "undo": [
 //!       [
 //!         {
-//!           "edit": "restore",
-//!           "id": 1,
-//!           "kind": "sma",
-//!           "settings": {
-//!             "column": "close",
-//!             "period": 10
-//!           }
-//!         }
-//!       ],
-//!       [
+//!           "edit": "remove-layer",
+//!           "key": "10:achart.sma,5:chart,1:0,3:all,"
+//!         },
 //!         {
-//!           "edit": "set-drawing",
-//!           "id": 0,
-//!           "state": "92cd03e8cd07d0"
+//!           "edit": "app",
+//!           "apply": "01",
+//!           "take_back": "02"
 //!         }
 //!       ]
 //!     ],
 //!     "redo": []
 //!   },
-//!   "windows": [
+//!   "layouts": [
 //!     {
-//!       "window": 0,
+//!       "window": 1,
 //!       "layout": {
-//!         "split": 1,
-//!         "direction": "left-to-right",
-//!         "children": [
+//!         "chart": 0,
+//!         "viewport": null,
+//!         "panes": [
 //!           {
-//!             "share": 2.0,
-//!             "node": {
-//!               "chart": 0,
-//!               "viewport": {
-//!                 "start": 0,
-//!                 "end": 86400000000000,
+//!             "id": 0,
+//!             "height": 1.0,
+//!             "axes": [
+//!               {
+//!                 "id": 1,
+//!                 "side": "right",
 //!                 "y": "auto"
-//!               },
-//!               "panes": [
-//!                 {
-//!                   "id": 0,
-//!                   "height": 1.0,
-//!                   "axes": [
-//!                     {
-//!                       "id": 1,
-//!                       "side": "right",
-//!                       "y": "auto"
-//!                     }
-//!                   ]
-//!                 }
-//!               ],
-//!               "link": 1,
-//!               "symbol": "BTC-USD",
-//!               "theme": {
-//!                 "values": {
-//!                   "knob.weight": "2"
-//!                 },
-//!                 "dark": {
-//!                   "color.up": "#7ed3bc"
-//!                 }
 //!               }
-//!             }
-//!           },
-//!           {
-//!             "share": 1.0,
-//!             "node": {
-//!               "chart": 2,
-//!               "viewport": null,
-//!               "panes": [
-//!                 {
-//!                   "id": 0,
-//!                   "height": 1.0,
-//!                   "axes": [
-//!                     {
-//!                       "id": 1,
-//!                       "side": "right",
-//!                       "y": "auto"
-//!                     }
-//!                   ]
-//!                 }
-//!               ],
-//!               "link": 1,
-//!               "symbol": "BTC-USD"
-//!             }
+//!             ]
 //!           }
-//!         ]
-//!       },
-//!       "panels": []
-//!     }
-//!   ],
-//!   "drawings": [
-//!     {
-//!       "tool": "trendline",
-//!       "state": "92cd03e8cd07d0"
+//!         ],
+//!         "link": null,
+//!         "symbol": "BTC-USD"
+//!       }
 //!     }
 //!   ],
 //!   "shells": {}
 //! }
 //! ```
 //!
-//! - A node's settings are the MessagePack map of `achart-abi`'s `Settings`, written as a JSON
-//!   object so people can read and edit them. An integer is written without a decimal point
-//!   and an `f64` always with one or an exponent, so each reads back as the type it was. A NaN
-//!   or infinite `f64` is written `{"f64": "NaN"}`, `"inf"` or `"-inf"`. Settings in another
-//!   encoding are kept byte for byte as `settings_msgpack`, in hex.
+//! - A node has its `settings_version`, the version of its plugin's settings schema its
+//!   settings were resolved for (ADR 0062), and an `owner` if it has one, `{"chart": id}` or
+//!   `{"window": id}`. Its settings are the MessagePack map of `achart-abi`'s `Settings`,
+//!   written as a JSON object so people can read and edit them. An integer is written without a
+//!   decimal point and an `f64` always with one or an exponent, so each reads back as the type
+//!   it was. A NaN or infinite `f64` is written `{"f64": "NaN"}`, `"inf"` or `"-inf"`. Settings
+//!   in another encoding are kept byte for byte as `settings_msgpack`, in hex. Versions 1 to 5
+//!   have no settings version, and read each description at version 1.
+//! - `windows` are the ids of the graph's windows, `charts` its charts with the window each is
+//!   in, its symbol and its timeframe, which the engine doesn't read (ADR 0062). The graph's
+//!   window, chart and series ids, wherever they appear (owners, scopes, placements and the
+//!   history's edits included), are below 2^53, which every JSON reader keeps exactly.
+//! - `series` are the graph's series in the order the panes draw them (ADR 0065), each with its
+//!   `id`, `kind` and settings as a node has them, the outputs it reads in `inputs`, its
+//!   `placements`, each a chart, a pane and an axis, and an `owner` if it has one. A series of a
+//!   kind the app doesn't have is kept.
+//! - `layers` are the graph's settings layers in the order of their keys, each with its `key`,
+//!   or `key_hex` for a key that isn't UTF-8, its `scope`, `"workspace"` or `{"chart": id}`,
+//!   `{"window": id}`, `{"node": id}` or `{"series": id}`, its `settings_version`, and its
+//!   `values` as a node has its settings, or `values_msgpack`. The engine keeps a layer it can't
+//!   read. `achart-desktop` makes its keys as ADR 0062 sets out.
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
-//! - `windows` are the app's windows (ADR 0066), each with its key in `window` and its
+//! - `layouts` are the app's windows (ADR 0066), each with its key in `window` and its
 //!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes, its `link`
 //!   group and its `symbol`, the last two `null` when it has none. A `null` viewport shows every
-//!   row, with new rows coming into view. `windows` is empty in a workspace without a chart,
+//!   row, with new rows coming into view. `layouts` is empty in a workspace without a chart,
 //!   such as a headless run. They are written in the order of their keys and read in any
-//!   order. Each key is below 2^53 and names one window ([`check_windows`]).
-//! - A window or a chart may have a `theme`: the values its theme layer sets (ADR 0060), as a
-//!   `values` object for both modes and `light` and `dark` objects for one, each from a token's
-//!   name to its value as a theme file writes it in quotes. A missing `theme`, or a missing
-//!   object in it, sets nothing, and neither is written empty. The names and values are kept as
-//!   strings: the host checks them when it builds the theme. `theme` came after version 5 did,
-//!   so a file without it is no older; an engine from before reads past it and drops the layers.
-//!   Version 6 moves the layers into the graph's settings layers (#296, ADR 0060).
-//! - A window's `panels` are the node ids of its panels, and `shells` holds each shell's state
-//!   in hex by the shell's id (#309). Nothing in the engine fills them yet: a read keeps what
-//!   they hold for the next write, and a missing one is empty. No node is a panel twice. A
-//!   window of panels alone has a `null` layout, and a window has a chart or a panel.
-//! - Version 4 has one `layout` in place of `windows`, `null` without a chart, and its charts
-//!   always have a viewport. It opens as one window with key 0, or none. Version 3 has a
-//!   top-level `viewport` and `panes` for its one chart in place of `layout`, and differs from
-//!   version 4 in nothing else. A version 1 to 3 file opens as one window with key 0 holding a
-//!   layout of that chart with id 0, the default panes if `panes` is `null` and no link group or
-//!   symbol, or with no window if `viewport` is `null`.
+//!   order. Each key is below 2^53 and names one window ([`check_windows`]). In versions 5
+//!   and 6 a layout's chart ids are its own, and its window key names the graph window whose
+//!   owners give its panels; `achart-desktop` numbers each layout's charts itself until it opens
+//!   them through the graph (#357). Version 7 makes the ids the graph's (ADR 0066).
+//! - A window's panels are the nodes the graph's owners put in it, so version 6 writes none
+//!   and reads past a `panels` member: a read gives each window those nodes, in order of id
+//!   ([`check_workspace`]). A window of panels alone has a `null` layout, and a window has a
+//!   chart or a panel. Version 5 lists each window's node ids in `panels`. Reading version 5
+//!   turns its panels into owners and adds each window that has one to the graph's windows
+//!   under its key. It drops a panel whose node isn't saved, then a window left with nothing,
+//!   and a save writes version 6 (ADR 0066).
+//! - A window or a chart of a layout may have a `theme`: the values its theme layer sets
+//!   (ADR 0060), as a `values` object for both modes and `light` and `dark` objects for one,
+//!   each from a token's name to its value as a theme file writes it in quotes. A missing
+//!   `theme`, or a missing object in it, sets nothing, and neither is written empty. The names
+//!   and values are kept as strings: the host checks them when it builds the theme. Theme
+//!   layers move into the graph's settings layers in version 7 (#357), since their scopes are
+//!   the graph's windows and charts.
+//! - `shells` holds each shell's state in hex by the shell's id (#309). Nothing in the engine
+//!   fills it yet: a read keeps what it holds for the next write, and a missing one is empty.
+//! - Version 5 has the app's windows in `windows`, with their `panels`, and none of the
+//!   graph's windows, charts, series or layers. Version 4 has one `layout` in place of
+//!   `windows`, `null` without a chart, and its charts always have a viewport. It opens as one
+//!   window with key 0, or none. Version 3 has a top-level `viewport` and `panes` for its one
+//!   chart in place of `layout`, and differs from version 4 in nothing else. A version 1 to 3
+//!   file opens as one window with key 0 holding a layout of that chart with id 0, the default
+//!   panes if `panes` is `null` and no link group or symbol, or with no window if `viewport` is
+//!   `null`.
 //! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
 //!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
 //!   connections are all forward edges.
@@ -198,6 +198,14 @@
 //!   the number a load gives it: the drawings in `drawings` are numbered from 0, and one only
 //!   the history names comes after them. History is all version 3 adds to version 2, and
 //!   versions 1 and 2 open with an empty history.
+//! - Version 6 adds the edits `add-window` and `remove-window` (with `window`), `add-chart`
+//!   and `set-chart` (with a chart's members), `remove-chart` (with `chart`), `set-owner` (with
+//!   `node` and `owner`, `null` for none), `set-layer` (with a layer's members), `remove-layer`
+//!   (with `key` or `key_hex`), `app` (with `apply` and `take_back` in hex, ADR 0065),
+//!   `add-series` (with `at`, its place in the order, and a series' members), `set-series`
+//!   (with a series' members), `remove-series` (with `id`) and `move-series` (with `id` and
+//!   `to`). An app edit's bytes are the app's: the engine keeps them as they are and can't
+//!   renumber ids inside them, so an app puts a version of its own in them.
 
 #![no_std]
 
@@ -212,7 +220,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{NodeId, SavedEdit, SavedGraph};
+use achart_core::{NodeId, Owner, SavedGraph, WindowId};
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
@@ -222,7 +230,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 5;
+pub const FORMAT_VERSION: u64 = 6;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -230,8 +238,8 @@ pub struct Workspace {
     /// The graph, as [`Graph::save`](achart_core::Graph::save) gives it, with its drawings.
     pub graph: SavedGraph,
     /// The app's windows, each with its charts and panels. Empty without a window, as in a
-    /// headless run. [`check_windows`] gives the rules they keep, which reading checks and
-    /// `achart-desktop` checks before it writes.
+    /// headless run. [`check_workspace`] gives the rules they keep with the graph, which
+    /// reading keeps and `achart-desktop` checks before it writes.
     pub windows: Vec<SavedWindow>,
     /// Each shell's state, by the shell's id, in the bytes the shell gave (#309). Nothing in
     /// the engine writes one yet, and a load keeps those it reads.
@@ -248,8 +256,10 @@ pub struct SavedWindow {
     /// The window's charts, with their viewports, panes, link groups and symbols, or `None` if
     /// it holds only panels.
     pub layout: Option<ChartLayout>,
-    /// The node ids of the panels in the window (#309). Nothing in the engine opens a panel
-    /// yet, and a load keeps those it reads.
+    /// The node ids of the panels in the window, in order of id: the nodes the graph's owners
+    /// put in it. Version 6 doesn't write them, since the owners hold them; a read fills them
+    /// from the owners, and [`Workspace::take_panels_from_owners`] does the same before a save.
+    /// Nothing in the engine opens a panel yet (#309).
     pub panels: Vec<NodeId>,
     /// The window's theme layer, which lies under its charts' (ADR 0060).
     pub theme: SavedTheme,
@@ -321,6 +331,9 @@ pub enum WindowsError {
     EmptyWindow(u64),
     /// This node is listed as a panel twice, in one window or in two.
     DuplicatePanel(NodeId),
+    /// The panels of the window with this key aren't the nodes the graph's owners put in it,
+    /// in order of id ([`check_workspace`]).
+    PanelsNotOwned(u64),
     /// The window with this key has a theme layer for a chart its layout doesn't have.
     NoSuchChart {
         /// The window's key.
@@ -341,6 +354,10 @@ impl fmt::Display for WindowsError {
             Self::DuplicatePanel(node) => {
                 write!(f, "node {} is listed as a panel twice", node.index())
             }
+            Self::PanelsNotOwned(key) => write!(
+                f,
+                "the panels of window {key} aren't the nodes the graph's owners put in it"
+            ),
             Self::NoSuchChart { window, chart } => write!(
                 f,
                 "window {window} has a theme for chart {}, which it doesn't have",
@@ -391,59 +408,36 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
     Ok(())
 }
 
-/// Whether format version [`FORMAT_VERSION`] holds `graph`: it has no windows, charts, node
-/// owners, series or settings layers, its undo history names none and holds no app edits, and
-/// every description in it and its history is at settings version 1, which a read of version 5
-/// gives each. Version 6, the bump of #296 and #315, holds them.
-#[must_use]
-pub fn fits_format(graph: &SavedGraph) -> bool {
-    graph.windows.is_empty()
-        && graph.charts.is_empty()
-        && graph.owners.is_empty()
-        && graph.layers.is_empty()
-        && graph.series.is_empty()
-        && graph
-            .nodes
-            .iter()
-            .map(|node| &node.description)
-            .chain(graph.history.descriptions())
-            .all(|description| description.settings_version == 1)
-        && graph
-            .history
-            .undo
-            .iter()
-            .chain(&graph.history.redo)
-            .flatten()
-            .all(|edit| !needs_version_6(edit))
+/// Checks the rules `workspace.json` keeps for a whole workspace: those of [`check_windows`],
+/// and that each window's panels are the nodes the graph's owners put in that window, in
+/// order of id. Version 6 writes no panels: a read gives each window the nodes its owners put
+/// in it (ADR 0066), so panels that differ wouldn't read back.
+///
+/// # Errors
+///
+/// The first rule broken, as a [`WindowsError`].
+pub fn check_workspace(workspace: &Workspace) -> Result<(), WindowsError> {
+    check_windows(&workspace.windows)?;
+    match workspace
+        .windows
+        .iter()
+        .find(|window| window.panels != panels_of(&workspace.graph, window.key))
+    {
+        Some(window) => Err(WindowsError::PanelsNotOwned(window.key)),
+        None => Ok(()),
+    }
 }
 
-/// Whether `edit` needs version 6: it edits a chart, a window, a node's owner, a series or a
-/// settings layer, or it is an app edit.
-fn needs_version_6(edit: &SavedEdit) -> bool {
-    match edit {
-        SavedEdit::AddWindow { .. }
-        | SavedEdit::RemoveWindow { .. }
-        | SavedEdit::AddChart { .. }
-        | SavedEdit::SetChart { .. }
-        | SavedEdit::RemoveChart { .. }
-        | SavedEdit::SetOwner { .. }
-        | SavedEdit::SetLayer { .. }
-        | SavedEdit::RemoveLayer { .. }
-        | SavedEdit::App(_)
-        | SavedEdit::AddSeries { .. }
-        | SavedEdit::SetSeries { .. }
-        | SavedEdit::RemoveSeries { .. }
-        | SavedEdit::MoveSeries { .. } => true,
-        SavedEdit::Remove { .. }
-        | SavedEdit::Restore { .. }
-        | SavedEdit::Replace { .. }
-        | SavedEdit::Restart { .. }
-        | SavedEdit::Connect(_)
-        | SavedEdit::Disconnect { .. }
-        | SavedEdit::AddDrawing { .. }
-        | SavedEdit::SetDrawing { .. }
-        | SavedEdit::RemoveDrawing { .. } => false,
-    }
+/// The nodes of `graph` owned by the window with key `key`, in order of id: the window's
+/// panels (ADR 0062).
+pub(crate) fn panels_of(graph: &SavedGraph, key: u64) -> Vec<NodeId> {
+    let window = Owner::Window(WindowId(key));
+    graph
+        .owners
+        .iter()
+        .filter(|&(_, &owner)| owner == window)
+        .map(|(&node, _)| node)
+        .collect()
 }
 
 /// Why [`Workspace::from_json`] couldn't read a workspace.
@@ -497,9 +491,8 @@ impl Workspace {
     /// Writes the workspace as `workspace.json` text, in format version [`FORMAT_VERSION`],
     /// with the windows in the order of their keys.
     ///
-    /// It doesn't check the windows or the graph: text from windows that break a rule of
-    /// [`check_windows`], or from a graph [`fits_format`] refuses, won't read back. The graph's
-    /// windows and charts are left out.
+    /// It doesn't check the workspace: text from one that breaks a rule of
+    /// [`check_workspace`] won't read back.
     #[must_use]
     pub fn to_json(&self) -> String {
         json::write(&write::workspace(self))
@@ -514,6 +507,19 @@ impl Workspace {
     /// out of place.
     pub fn from_json(text: &str) -> Result<Self, ReadError> {
         read::workspace(&json::parse(text).map_err(ReadError::Syntax)?)
+    }
+
+    /// Gives each window the nodes the graph's owners put in it as its panels, in order of id,
+    /// and drops a window left with neither a chart nor a panel, which would show nothing
+    /// (ADR 0062 closes such a window). Owners are the one record of which window a panel is in
+    /// (ADR 0066), so a host that saves windows it opened from a workspace calls this to bring
+    /// their panels up to date with the graph's edits since.
+    pub fn take_panels_from_owners(&mut self) {
+        for window in &mut self.windows {
+            window.panels = panels_of(&self.graph, window.key);
+        }
+        self.windows
+            .retain(|window| window.layout.is_some() || !window.panels.is_empty());
     }
 }
 

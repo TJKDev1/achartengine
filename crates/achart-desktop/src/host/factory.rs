@@ -9,7 +9,7 @@ use achart_core::Change;
 use achart_core::{
     Context, Graph, HistoryDropped, Input, JournalStep, LoadError, Node, NodeDescription,
     NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema, Unbuilt,
-    Unconnected, UndoError, Walked,
+    Unconnected, UndoError, Unplaced, Walked,
 };
 use achart_host::{
     Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
@@ -110,8 +110,8 @@ impl Host {
     }
 
     /// Builds `saved` with the host's factory and runs it in place of the graph, keeping the
-    /// links of its nodes. Returns what [`Graph::load`] couldn't build and connect, and why it
-    /// dropped the undo history, if it did.
+    /// links of its nodes. Returns what [`Graph::load`] couldn't build, connect and place, and
+    /// why it dropped the undo history, if it did.
     pub(crate) fn run_loaded(&mut self, saved: &SavedGraph) -> Result<LoadReport, LoadError> {
         let mut factory = Factory {
             runtime: &self.runtime,
@@ -131,6 +131,7 @@ impl Host {
             unbuilt: loaded.unbuilt,
             unconnected: loaded.unconnected,
             history_dropped: loaded.history_dropped,
+            unplaced: loaded.unplaced,
         })
     }
 
@@ -221,6 +222,8 @@ pub(crate) struct LoadReport {
     pub(crate) unconnected: Vec<Unconnected>,
     /// Why it dropped the undo history, if it did.
     pub(crate) history_dropped: Option<HistoryDropped>,
+    /// The placements it dropped because their chart wasn't saved.
+    pub(crate) unplaced: Vec<Unplaced>,
 }
 
 impl NodeFactory for Factory<'_> {
