@@ -58,6 +58,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   and `Setting`, so exhaustive matches on it need new arms.
 - **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
   over and its generator (#191).
+- **abi, host and sdk:** `Role` has a `Series` variant, tag 3, and the host no longer refuses
+  a manifest that lists it. `Request` gains `Bind`, `Feed` and `DrawSeries`, and `Response`
+  gains `Bound`, `Fed` and `SeriesDrawn`, so exhaustive matches on any of the three need new
+  arms. `PluginNode::new` refuses `Role::Series` (#288, ADR 0065).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
   `HostEdit` has `Restart` and `Reserve` variants (#157, #196), so exhaustive matches on it
   need new arms.
@@ -238,6 +242,21 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **abi, host and sdk:** the series role (#288, ADR 0065). The ABI's Bind `[6, settings]`,
+  Feed `[7, inputs]` and Draw series `[8, settings, frame]` requests are answered by Bound
+  `[7, inputs, fit, include, legend]`, Fed `[8]` and Series drawn `[9, commands, shapes]`, with
+  `encode_bind`, `encode_feed` and `encode_draw_series`; a Bound whose main input isn't keyed by
+  time, or that names an input it doesn't read, doesn't decode. `achart_host::PluginSeries`
+  runs one series plugin instance per series: each call gets the same fuel, a plugin's error or
+  an answer that doesn't decode fails that call, and a trap or running out of fuel fails every
+  later one. It checks
+  the bound outputs' schemas after each Bind and on `check`, feeds only the key and the columns
+  Bind declared, drops hit shapes past the main input's rows, and answers every host call the
+  plugin makes with a refusal (`NoHostCalls`). The SDK's `series_plugin!` exports any
+  `achart_series::Series` with its settings schema, and `answer_series` with `SeriesInputs`
+  answers each request the way the export does, keeping a copy of each input. `Bound::check`
+  and `Unfit` in `achart-series` check bound outputs for native series too, and
+  `achart_host_wasmtime::testing::plugin_series` runs a series plugin in a test.
 - **series:** the `achart_series::Series` trait, with `settings`, `bind` and `draw` (ADR 0065).
   `Line`, `Area`, `Baseline` and `Histogram`, and the `Candles`, `OhlcBars`, `Markers` and
   `VolumeProfile` of `achart-market-series`, implement it, each with a settings schema. `bind`

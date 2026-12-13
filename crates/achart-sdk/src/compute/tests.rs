@@ -615,3 +615,35 @@ fn a_catalog_has_no_orders_grant() {
     answer(&mut plugin, &spot);
     assert_eq!(crate::host::orders(), None, "after InitCatalog");
 }
+
+#[test]
+fn a_compute_plugin_refuses_the_series_messages() {
+    let mut plugin = initialized();
+    let frame = achart_view::Frame {
+        x: achart_view::XScale::Time(
+            achart_view::TimeScale::new(
+                Timestamp(0),
+                Timestamp(1),
+                achart_view::Span::new(0.0, 1.0),
+            )
+            .unwrap(),
+        ),
+        y: achart_view::YScale::Linear(
+            achart_view::LinearScale::new(
+                achart_view::Span::new(0.0, 1.0),
+                achart_view::Span::new(0.0, 1.0),
+            )
+            .unwrap(),
+        ),
+    };
+    for request in [
+        achart_abi::encode_bind(&[0x80]).unwrap(),
+        achart_abi::encode_feed::<Vec<Change>>(&[]).unwrap(),
+        achart_abi::encode_draw_series(&[0x80], &frame).unwrap(),
+    ] {
+        assert_eq!(
+            answer(&mut plugin, &request),
+            error("a compute plugin doesn't answer the series messages")
+        );
+    }
+}

@@ -21,8 +21,9 @@
 //! shows as a form, and they draw with the functions above. Their hit shapes name rows of the
 //! main input, so a pointer finds the row under it.
 //!
-//! The series are native code until the plugin SDK can build them as plugins (#288). The crate
-//! is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
+//! The SDK builds any [`Series`] as a plugin with `series_plugin!`, which binds and draws the
+//! same to the bit (ADR 0065). The crate is `no_std` + `alloc` under the same rules as
+//! `achart-core` (ADR 0002).
 
 #![no_std]
 
@@ -44,7 +45,7 @@ pub use area::{Area, AreaStyle, area};
 pub use baseline::{Baseline, BaselineStyle, baseline};
 pub use histogram::{Histogram, HistogramColors, HistogramStyle, histogram};
 pub use line::{Line, line};
-pub use series::{Bound, Drawn, LegendValue, RowShape, Series};
+pub use series::{Bound, Drawn, LegendValue, RowShape, Series, Unfit};
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.
 pub trait ValueScale {

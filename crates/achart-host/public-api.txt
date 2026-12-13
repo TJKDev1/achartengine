@@ -292,6 +292,36 @@ impl core::marker::Unpin for achart_host::SentMessage
 impl core::marker::UnsafeUnpin for achart_host::SentMessage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SentMessage
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SentMessage
+pub enum achart_host::SeriesCallError
+pub achart_host::SeriesCallError::Answer(alloc::string::String)
+pub achart_host::SeriesCallError::Failed(achart_host::PluginError)
+pub achart_host::SeriesCallError::Lists
+pub achart_host::SeriesCallError::Lists::fed: usize
+pub achart_host::SeriesCallError::Lists::reads: usize
+pub achart_host::SeriesCallError::Plugin(alloc::string::String)
+pub achart_host::SeriesCallError::TooLarge
+pub achart_host::SeriesCallError::Unbound
+pub achart_host::SeriesCallError::Unfit(achart_series::series::Unfit)
+impl core::clone::Clone for achart_host::SeriesCallError
+pub fn achart_host::SeriesCallError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::SeriesCallError
+impl core::cmp::PartialEq for achart_host::SeriesCallError
+pub fn achart_host::SeriesCallError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::SeriesCallError
+impl core::fmt::Debug for achart_host::SeriesCallError
+pub fn achart_host::SeriesCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::SeriesCallError
+pub fn achart_host::SeriesCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::SeriesCallError
+impl core::marker::Forget for achart_host::SeriesCallError
+impl core::marker::Freeze for achart_host::SeriesCallError
+impl core::marker::Move for achart_host::SeriesCallError
+impl core::marker::Send for achart_host::SeriesCallError
+impl core::marker::Sync for achart_host::SeriesCallError
+impl core::marker::Unpin for achart_host::SeriesCallError
+impl core::marker::UnsafeUnpin for achart_host::SeriesCallError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SeriesCallError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SeriesCallError
 pub enum achart_host::Source
 pub achart_host::Source::Base
 pub achart_host::Source::Layer(usize)
@@ -426,6 +456,26 @@ impl core::marker::Unpin for achart_host::WarningKind
 impl core::marker::UnsafeUnpin for achart_host::WarningKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::WarningKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::WarningKind
+pub struct achart_host::Binding
+pub achart_host::Binding::new_inputs: bool
+pub achart_host::Binding::outputs_fit: core::result::Result<(), achart_series::series::Unfit>
+impl core::clone::Clone for achart_host::Binding
+pub fn achart_host::Binding::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Binding
+impl core::cmp::PartialEq for achart_host::Binding
+pub fn achart_host::Binding::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Binding
+pub fn achart_host::Binding::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Binding
+impl core::marker::Forget for achart_host::Binding
+impl core::marker::Freeze for achart_host::Binding
+impl core::marker::Move for achart_host::Binding
+impl core::marker::Send for achart_host::Binding
+impl core::marker::Sync for achart_host::Binding
+impl core::marker::Unpin for achart_host::Binding
+impl core::marker::UnsafeUnpin for achart_host::Binding
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Binding
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Binding
 pub struct achart_host::Bus(_)
 impl achart_host::Bus
 pub fn achart_host::Bus::call_catalog(&self, &str, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
@@ -957,6 +1007,29 @@ impl core::marker::Unpin for achart_host::Metered
 impl core::marker::UnsafeUnpin for achart_host::Metered
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Metered
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Metered
+pub struct achart_host::NoHostCalls
+impl achart_host::HostCall for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
+impl core::clone::Clone for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::NoHostCalls
+impl core::cmp::PartialEq for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::default() -> Self
+impl core::fmt::Debug for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::NoHostCalls
+impl core::marker::StructuralPartialEq for achart_host::NoHostCalls
+impl core::marker::Forget for achart_host::NoHostCalls
+impl core::marker::Freeze for achart_host::NoHostCalls
+impl core::marker::Move for achart_host::NoHostCalls
+impl core::marker::Send for achart_host::NoHostCalls
+impl core::marker::Sync for achart_host::NoHostCalls
+impl core::marker::Unpin for achart_host::NoHostCalls
+impl core::marker::UnsafeUnpin for achart_host::NoHostCalls
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NoHostCalls
+impl core::panic::unwind_safe::UnwindSafe for achart_host::NoHostCalls
 pub struct achart_host::NodeLink
 impl achart_host::NodeLink
 pub fn achart_host::NodeLink::arm(&self) -> bool
@@ -1037,6 +1110,26 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::Ref
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::PluginSeries<P>
+impl<P: achart_host::Plugin> achart_host::PluginSeries<P>
+pub fn achart_host::PluginSeries<P>::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::bound(&self) -> core::option::Option<&achart_series::series::Bound>
+pub fn achart_host::PluginSeries<P>::check(&mut self, &[achart_core::schema::Schema]) -> core::result::Result<(), achart_series::series::Unfit>
+pub fn achart_host::PluginSeries<P>::draw(&mut self, &[u8], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::feed(&mut self, &[alloc::vec::Vec<achart_core::change::Change>]) -> core::result::Result<(), achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::kind(&self) -> &str
+pub fn achart_host::PluginSeries<P>::start<R>(&R, &<R as achart_host::Runtime>::Module, achart_host::Limits, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginSeries<P>
+pub fn achart_host::PluginSeries<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginSeries<P>
+impl<P> core::marker::Freeze for achart_host::PluginSeries<P> where P: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::PluginSeries<P>
+impl<P> core::marker::Send for achart_host::PluginSeries<P> where P: core::marker::Send
+impl<P> core::marker::Sync for achart_host::PluginSeries<P> where P: core::marker::Sync
+impl<P> core::marker::Unpin for achart_host::PluginSeries<P> where P: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginSeries<P> where P: core::marker::UnsafeUnpin
+impl<P> core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::RefUnwindSafe
+impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::PluginTool<P>
 impl<P: achart_host::Plugin> achart_host::PluginTool<P>
 pub fn achart_host::PluginTool<P>::new(P, impl core::convert::Into<alloc::string::String>, u64) -> Self
@@ -1431,6 +1524,8 @@ pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
+impl achart_host::HostCall for achart_host::NoHostCalls
+pub fn achart_host::NoHostCalls::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 pub trait achart_host::NetBackend
 pub fn achart_host::NetBackend::close(&mut self, achart_host::SocketId)
 pub fn achart_host::NetBackend::connect(&mut self, &str, achart_host::SocketRequest, achart_host::SocketEvents) -> achart_host::SocketId

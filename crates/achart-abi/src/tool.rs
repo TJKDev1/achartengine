@@ -308,7 +308,7 @@ fn read_part(reader: &mut Reader<'_>) -> Result<Part, DecodeError> {
     }
 }
 
-fn write_command(writer: &mut Writer, command: &Command) {
+pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
     match command {
         Command::FillRects { color, rects } => {
             writer.array(3);
@@ -384,7 +384,7 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
 }
 
 /// Reads a draw command.
-fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
+pub(crate) fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
 }
 
@@ -449,10 +449,10 @@ fn read_clip(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeErr
 }
 
 /// Reads an array whose items `read_item` reads.
-fn read_list<T>(
+pub(crate) fn read_list<T>(
     reader: &mut Reader<'_>,
     expected: &'static str,
-    read_item: fn(&mut Reader<'_>) -> Result<T, DecodeError>,
+    mut read_item: impl FnMut(&mut Reader<'_>) -> Result<T, DecodeError>,
 ) -> Result<Vec<T>, DecodeError> {
     let len = reader.array(expected)?;
     let mut items = reader.vec_for(len);
@@ -462,7 +462,7 @@ fn read_list<T>(
     Ok(items)
 }
 
-fn write_shape(writer: &mut Writer, shape: Shape) {
+pub(crate) fn write_shape(writer: &mut Writer, shape: Shape) {
     match shape {
         Shape::Disc { center, radius } => {
             writer.array(3);
@@ -483,7 +483,7 @@ fn write_shape(writer: &mut Writer, shape: Shape) {
     }
 }
 
-fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
+pub(crate) fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
     const EXPECTED: &str = "a hit shape: tag 0 to 2, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
@@ -501,7 +501,7 @@ fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
 
 /// Writes a paint as `[0, 0xRRGGBBAA]` for a colour, `[1, name: str]` for a token,
 /// `[2, name: str, steps: uint]` for a raised token, or `[3, steps: uint]` for a surface.
-fn write_paint(writer: &mut Writer, paint: Paint) {
+pub(crate) fn write_paint(writer: &mut Writer, paint: Paint) {
     match paint {
         Paint::Color(color) => {
             writer.array(2);
@@ -529,7 +529,7 @@ fn write_paint(writer: &mut Writer, paint: Paint) {
 
 /// Reads a paint. A token name this build doesn't know is an error (ADR 0048), and so are a
 /// host-only token, which only the host draws (ADR 0061), and a step count above 255.
-fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
+pub(crate) fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
     const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA], [1, a colour token's name], \
                             [2, a colour token's name, steps] or [3, steps]";
     let at = reader.at();

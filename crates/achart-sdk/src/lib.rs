@@ -46,9 +46,14 @@
 //! [`Tool`](achart_tools::Tool), which [`tool_plugin!`] exports, and the host's editor calls it
 //! as it calls a native tool (ADR 0038, ADR 0048).
 //!
+//! A series plugin draws one kind of series, such as candles. It is a
+//! [`Series`](achart_series::Series), which [`series_plugin!`] exports: the SDK keeps a copy of
+//! each input the series binds, fed by the changes the host sends, and calls the series' `bind`
+//! and `draw` as the host calls a native series (ADR 0065).
+//!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
-//! so the plugin's own tests run natively and can drive it through [`ComputePlugin`], which
-//! answers requests the way the exports do.
+//! so the plugin's own tests run natively and can drive it through [`ComputePlugin`],
+//! [`answer_tool`] and [`answer_series`], which answer requests the way the exports do.
 //!
 //! The SDK keeps a copy of each input by applying the changes the host sends, so the node gets
 //! the whole dataset with each update, as it would in a graph. [`Recomputed`] turns a function
@@ -78,6 +83,7 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 pub mod host;
+mod series_role;
 mod tool;
 
 pub use achart_abi::manifest::Orders;
@@ -86,6 +92,7 @@ pub use achart_abi::manifest::Orders;
 pub use achart_abi::manifest::StaticPermission as Permission;
 pub use achart_abi::{Setting, SettingError, Settings, SettingsCodec};
 pub use compute::ComputePlugin;
+pub use series_role::{SeriesInputs, answer_series};
 pub use tool::answer_tool;
 
 /// The settings schema a plugin declares in [`compute_plugin!`], so the host can check a
@@ -325,12 +332,16 @@ pub mod commands {
 
 /// The engine's core, which a plugin builds its nodes from.
 pub use achart_core as core;
-/// Draw commands and theme tokens, which a tool plugin draws with.
+/// Draw commands and theme tokens, which tool and series plugins draw with.
 pub use achart_draw as draw;
+/// Series: the [`Series`](achart_series::Series) trait a series plugin implements, what it binds
+/// and what it draws, and the native series a plugin can build on.
+pub use achart_series as series;
 /// Drawing tools: the [`Tool`](achart_tools::Tool) trait a tool plugin implements, and the
 /// frame, parts and shapes its calls take and return.
 pub use achart_tools as tools;
-/// Scales and hit shapes, which a tool plugin's frame and parts are made of.
+/// Scales and hit shapes, which the frames, parts and shapes of tool and series plugins are
+/// made of.
 pub use achart_view as view;
 
 /// Items that [`compute_plugin!`]'s expansion uses. They aren't part of the SDK's API: a
@@ -838,6 +849,83 @@ macro_rules! tool_plugin {
     };
 }
 
+/// Exports a series plugin and writes its manifest and settings schema. `series` is an
+/// expression whose value is an [`achart_series::Series`]. It is evaluated for every call, so
+/// make it a unit struct or a constant, which cost nothing to build.
+///
+/// ```
+/// use achart_sdk::core::Dataset;
+/// use achart_sdk::core::settings::Settings;
+/// use achart_sdk::series::{Bound, Drawn, Series, SeriesError};
+/// use achart_sdk::settings_schema::SettingsSchema;
+/// use achart_sdk::view::Frame;
+///
+/// /// A series that reads nothing and draws nothing, to keep the example short.
+/// struct Nothing;
+///
+/// impl Nothing {
+///     const SETTINGS: SettingsSchema = SettingsSchema { groups: &[] };
+/// }
+///
+/// impl Series for Nothing {
+///     fn settings(&self) -> SettingsSchema {
+///         Self::SETTINGS
+///     }
+///
+///     fn bind(&self, _settings: &Settings) -> Result<Bound, SeriesError> {
+///         Ok(Bound::default())
+///     }
+///
+///     fn draw(
+///         &self,
+///         _settings: &Settings,
+///         _inputs: &[&Dataset],
+///         _frame: &Frame,
+///     ) -> Result<Drawn, SeriesError> {
+///         Ok(Drawn::default())
+///     }
+/// }
+///
+/// achart_sdk::series_plugin!(Nothing, id = "example.nothing", settings = Nothing::SETTINGS);
+/// ```
+///
+/// `id` follows the rule of [`compute_plugin!`], and `settings` is the schema
+/// [`Series::settings`](achart_series::Series::settings) returns, which the macro writes into
+/// the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
+/// services or permissions, and the host refuses every host call it makes, so the rows it reads
+/// stay in the app (ADR 0065).
+///
+/// The SDK keeps a copy of each input the last Bind declared and applies each Feed's changes to
+/// it, so the series' `draw` gets whole datasets, as a native series does. The macro writes the
+/// manifest with the `series` role, and defines the ABI's `alloc`, `free` and `call` exports
+/// when the target is wasm32. `call` answers each request with [`answer_series`]. Use it once
+/// per plugin.
+#[macro_export]
+macro_rules! series_plugin {
+    ($series:expr, id = $id:literal, settings = $settings:expr $(,)?) => {
+        $crate::__export_manifest!(Series, $id, []);
+        $crate::__export_settings!($settings);
+
+        // Elsewhere only the plugin's tests would use the series, so this keeps it from looking
+        // unused, and checks its type. The closure never runs.
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: fn() = || {
+            let _series: &dyn $crate::series::Series = &$series;
+        };
+
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            $crate::__export_buffers!();
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
+                // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
+                unsafe { $crate::export::call_series(ptr, len, &$series) }
+            }
+        };
+    };
+}
+
 /// The manifest section of a plugin of `role`, checked on every target.
 #[doc(hidden)]
 #[macro_export]
@@ -863,6 +951,34 @@ macro_rules! __export_manifest {
                 Ok(bytes) => bytes,
                 Err(message) => panic!("{}", message),
             };
+        };
+    };
+}
+
+/// The settings section of a plugin, checked on every target.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_settings {
+    ($settings:expr) => {
+        const _: () = {
+            // A plugin usually names its own schema `SETTINGS`, and a `const SETTINGS =
+            // SETTINGS` here would refer to itself, so this one has another name.
+            const __ACHART_SETTINGS: $crate::settings_schema::SettingsSchema = $settings;
+
+            // Checked on every target, as the manifest is.
+            const _: () =
+                if let Err(message) = $crate::settings_schema::check_static(&__ACHART_SETTINGS) {
+                    panic!("{}", message)
+                };
+
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(link_section = "achart.settings")]
+            #[used]
+            static SECTION: [u8; $crate::__private::static_len(&__ACHART_SETTINGS)] =
+                match $crate::__private::encode_static(&__ACHART_SETTINGS) {
+                    Ok(bytes) => bytes,
+                    Err(message) => panic!("{}", message),
+                };
         };
     };
 }
@@ -901,29 +1017,7 @@ macro_rules! __export_plugin {
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
 
-        $(
-            const _: () = {
-                // A plugin usually names its own schema `SETTINGS`, and a `const SETTINGS =
-                // SETTINGS` here would refer to itself, so this one has another name.
-                const __ACHART_SETTINGS: $crate::settings_schema::SettingsSchema = $settings;
-
-                // Checked on every target, as the manifest is.
-                const _: () = if let Err(message) =
-                    $crate::settings_schema::check_static(&__ACHART_SETTINGS)
-                {
-                    panic!("{}", message)
-                };
-
-                #[cfg(target_arch = "wasm32")]
-                #[unsafe(link_section = "achart.settings")]
-                #[used]
-                static SECTION: [u8; $crate::__private::static_len(&__ACHART_SETTINGS)] =
-                    match $crate::__private::encode_static(&__ACHART_SETTINGS) {
-                    Ok(bytes) => bytes,
-                    Err(message) => panic!("{}", message),
-                };
-            };
-        )?
+        $($crate::__export_settings!($settings);)?
 
         $(
             const _: () = {

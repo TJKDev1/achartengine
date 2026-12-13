@@ -18,10 +18,11 @@ use achart_core::{
 
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
 use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
 use achart_view::{
-    Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
-    YScale,
+    AxisFit, FitColumn, Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span,
+    TimeScale, XScale, YScale,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -117,7 +118,30 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             "draw",
             achart_abi::encode_draw(&trendline()?, &log_frame()?, Look::Selected)?,
         ),
+        ("bind", achart_abi::encode_bind(&histogram_settings()?)?),
+        (
+            "feed",
+            achart_abi::encode_feed(&[
+                vec![
+                    Change::Reset(closes(&[1.0, 2.0])?),
+                    Change::Revise {
+                        rows: 1..2,
+                        with: closes(&[f64::NAN])?,
+                    },
+                ],
+                Vec::new(),
+            ])?,
+        ),
+        (
+            "draw_series",
+            achart_abi::encode_draw_series(&histogram_settings()?, &session_frame()?)?,
+        ),
     ])
+}
+
+/// The histogram series' default settings, encoded.
+fn histogram_settings() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    Ok(Histogram.settings().defaults().encode()?)
 }
 
 /// A frame on a linear y scale.
@@ -225,7 +249,55 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
             "drawn_other_commands",
             Response::Drawn(other_commands()).encode()?,
         ),
+        ("bound", Response::Bound(volume_profile_bound()).encode()?),
+        ("fed", Response::Fed.encode()?),
+        (
+            "series_drawn",
+            Response::SeriesDrawn(achart_series::Drawn {
+                commands: other_commands().commands,
+                shapes: vec![
+                    RowShape {
+                        row: 0,
+                        shape: Shape::Disc {
+                            center: Point::new(1.0, 2.0),
+                            radius: 3.0,
+                        },
+                    },
+                    RowShape {
+                        row: 99_999,
+                        shape: Shape::Segment([Point::new(0.0, 0.0), Point::new(5.0, -5.0)]),
+                    },
+                ],
+            })
+            .encode()?,
+        ),
     ])
+}
+
+/// What a volume profile binds: bars keyed by time and a profile keyed by price, with values
+/// to fit and a legend.
+fn volume_profile_bound() -> Bound {
+    let profile = Schema {
+        columns: vec![ColumnSpec::new("volume", ColumnType::F64)],
+        key: Some(ColumnType::F64),
+        tags: Vec::new(),
+    };
+    Bound {
+        inputs: vec![orders_schema(), profile],
+        fit: AxisFit {
+            columns: vec![FitColumn {
+                input: 1,
+                column: "price".into(),
+            }],
+            include: vec![0.0, f64::INFINITY],
+        },
+        legend: vec![LegendValue {
+            input: 0,
+            column: "close".into(),
+            label: "C".into(),
+            paint: Paint::Raised(ColorToken::Line, 1),
+        }],
+    }
 }
 
 /// The commands and shapes a trendline doesn't draw, with the text in a clip.

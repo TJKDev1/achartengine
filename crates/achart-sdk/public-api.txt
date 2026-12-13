@@ -8,6 +8,7 @@ pub use achart_sdk::SettingsCodec
 pub use achart_sdk::catalog
 pub use achart_sdk::core
 pub use achart_sdk::draw
+pub use achart_sdk::series
 pub use achart_sdk::tools
 pub use achart_sdk::view
 pub mod achart_sdk::commands
@@ -285,6 +286,7 @@ pub use achart_sdk::settings_schema::SettingsSchema
 pub use achart_sdk::settings_schema::ToSchema
 pub use achart_sdk::settings_schema::check_static
 pub macro achart_sdk::compute_plugin!
+pub macro achart_sdk::series_plugin!
 pub macro achart_sdk::sink_plugin!
 pub macro achart_sdk::tool_plugin!
 pub struct achart_sdk::ComputePlugin
@@ -303,4 +305,27 @@ impl core::marker::Unpin for achart_sdk::ComputePlugin
 impl core::marker::UnsafeUnpin for achart_sdk::ComputePlugin
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::ComputePlugin
 impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::ComputePlugin
+pub struct achart_sdk::SeriesInputs
+impl achart_sdk::SeriesInputs
+pub fn achart_sdk::SeriesInputs::get(&self, usize) -> core::option::Option<&achart_core::dataset::Dataset>
+pub fn achart_sdk::SeriesInputs::new() -> Self
+impl core::clone::Clone for achart_sdk::SeriesInputs
+pub fn achart_sdk::SeriesInputs::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_sdk::SeriesInputs
+pub fn achart_sdk::SeriesInputs::eq(&self, &Self) -> bool
+impl core::default::Default for achart_sdk::SeriesInputs
+pub fn achart_sdk::SeriesInputs::default() -> Self
+impl core::fmt::Debug for achart_sdk::SeriesInputs
+pub fn achart_sdk::SeriesInputs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_sdk::SeriesInputs
+impl core::marker::Forget for achart_sdk::SeriesInputs
+impl core::marker::Freeze for achart_sdk::SeriesInputs
+impl core::marker::Move for achart_sdk::SeriesInputs
+impl core::marker::Send for achart_sdk::SeriesInputs
+impl core::marker::Sync for achart_sdk::SeriesInputs
+impl core::marker::Unpin for achart_sdk::SeriesInputs
+impl core::marker::UnsafeUnpin for achart_sdk::SeriesInputs
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::SeriesInputs
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::SeriesInputs
+pub fn achart_sdk::answer_series(&dyn achart_series::series::Series, &mut achart_sdk::SeriesInputs, &[u8]) -> alloc::vec::Vec<u8>
 pub fn achart_sdk::answer_tool(&dyn achart_tools::Tool, &[u8]) -> alloc::vec::Vec<u8>

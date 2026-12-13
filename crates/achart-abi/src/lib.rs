@@ -30,6 +30,19 @@
 //!
 //! A tool answers [`Response::Error`] when it can't, such as for a state that isn't its own.
 //!
+//! A series plugin, which draws one kind of series such as candles, answers three more, the
+//! calls of `achart_series::Series` with its inputs' rows kept in the plugin (ADR 0065):
+//!
+//! - **Bind**, with the series' settings. The plugin answers with what the series reads: a
+//!   schema for each input, the main one first and keyed by time, the columns its axis fits and
+//!   the values its legend shows, [`Response::Bound`].
+//! - **Feed**, with the changes on each input since the last Feed, carrying only the key and
+//!   the columns Bind declared. The plugin applies them to its copy of each input and answers
+//!   [`Response::Fed`].
+//! - **Draw series**, with the settings and the frame of the series' pane. The plugin answers
+//!   with draw commands and the shapes a pointer may hit, each naming a row of the main input,
+//!   [`Response::SeriesDrawn`].
+//!
 //! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
 //! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its
 //! catalog: it answers with no ports and gets Updates as a node does, in which it serves the
@@ -62,7 +75,7 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
-//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool |
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series |
 //! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
@@ -74,6 +87,9 @@
 //! | Create request | `[3, at: point, frame]` |
 //! | Drag request | `[4, state: bin, drag, frame]` |
 //! | Draw request | `[5, state: bin, frame, look]` |
+//! | Bind request | `[6, settings: bin]` |
+//! | Feed request | `[7, inputs: [changes, ...]]` |
+//! | Draw series request | `[8, settings: bin, frame]` |
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
@@ -83,6 +99,9 @@
 //! | Created response | `[4, state: bin, dragging: part]` |
 //! | Dragged response | `[5, state: bin]` |
 //! | Drawn response | `[6, commands: [command, ...], parts: [[part, shape], ...]]` |
+//! | Bound response | `[7, inputs: [schema, ...], fit: [[input, column: str], ...], include: [f64, ...], legend: [[input, column: str, label: str, paint], ...]]`; at least one input, the first keyed by time, and every `input` one of them |
+//! | Fed response | `[8]` |
+//! | Series drawn response | `[9, commands: [command, ...], shapes: [[row, shape], ...]]` |
 //! | Frame | `[x scale, y scale]` |
 //! | X scale | `[0, start, end, pixels: span]` a time scale, or `[1, start, end, pixels: span, origin, sessions: [[open, close], ...]]` a session-time scale, whose origin is the session time of the first session's open, or 0 without sessions |
 //! | Y scale | `[scale, domain: span, pixels: span]`; scale `0` linear, `1` log |
@@ -148,8 +167,9 @@
 //! | Call values, in a call result's `bin` | see [`CallValue`] |
 //!
 //! ABI version 11 numbers the messages of the series, panel and shell roles, so each lands
-//! without another version. Until a role's messages exist, a manifest that lists it is refused
-//! with [`ManifestError::UnsupportedRole`], and a message with one of its tags doesn't decode.
+//! without another version. The series role's are above. Until the panel's and the shell's
+//! exist, a manifest that lists either role is refused with
+//! [`ManifestError::UnsupportedRole`], and a message with one of their tags doesn't decode.
 //!
 //! | Role | Manifest | Requests | Responses | Host calls |
 //! |------|----------|----------|-----------|------------|
@@ -198,6 +218,7 @@ mod host_call;
 pub mod manifest;
 mod message;
 mod read;
+mod series;
 pub mod services;
 mod settings;
 pub mod settings_schema;
@@ -213,8 +234,9 @@ pub use host_call::{
 };
 pub use manifest::{Manifest, ManifestError};
 pub use message::{
-    ABI_VERSION, Request, Response, encode_create, encode_drag, encode_draw, encode_init,
-    encode_init_catalog, encode_outputs_for, encode_update,
+    ABI_VERSION, Request, Response, encode_bind, encode_create, encode_drag, encode_draw,
+    encode_draw_series, encode_feed, encode_init, encode_init_catalog, encode_outputs_for,
+    encode_update,
 };
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings, SettingsCodec};

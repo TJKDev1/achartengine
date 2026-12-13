@@ -3,20 +3,21 @@
 
 use achart_abi::settings_schema::check_static;
 use achart_core::settings::Settings;
-use achart_core::{ColumnSpec, ColumnType, Dataset, Schema, Timestamp};
+use achart_core::{ColumnSpec, ColumnType, Dataset, Schema, SchemaMismatch, Timestamp};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Paint, Point, Rect};
 use achart_view::{
     AxisFit, FitColumn, Frame, Session, SessionScale, Sessions, Shape, Span, XScale, YScale,
 };
+use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::test_support::{bars, closes, price_scale, time_scale};
 use crate::{
     Area, AreaStyle, Baseline, BaselineStyle, Bound, Drawn, Histogram, HistogramColors,
-    HistogramStyle, LegendValue, Line, RowShape, Series, SeriesError, area, baseline, histogram,
-    line,
+    HistogramStyle, LegendValue, Line, RowShape, Series, SeriesError, Unfit, area, baseline,
+    histogram, line,
 };
 
 /// Times 0 to 10 across 100 pixels and prices 0 to 100 across 100 pixels, so the row at time `t`
@@ -382,5 +383,97 @@ fn a_missing_main_input_dataset_names_its_column() {
     assert_eq!(
         Line.draw(&Settings::new().with("column", "close"), &[&data], &frame()),
         Err(SeriesError::NoTimeKey)
+    );
+}
+
+#[test]
+fn a_bound_checks_the_outputs_bound_to_it() {
+    let Ok(bound) = Line.bind(&Settings::new().with("column", "sma")) else {
+        panic!("the line binds a column");
+    };
+    let mut bars = schema(&["open", "close", "sma"]);
+    assert_eq!(
+        bound.check(&[bars.clone()]),
+        Ok(()),
+        "extra columns are fine"
+    );
+    assert_eq!(
+        bound.check(&[]),
+        Err(Unfit::Inputs {
+            reads: 1,
+            outputs: 0
+        }),
+        "no outputs"
+    );
+    assert_eq!(
+        bound.check(&[bars.clone(), bars.clone()]),
+        Err(Unfit::Inputs {
+            reads: 1,
+            outputs: 2
+        }),
+        "two outputs"
+    );
+    let missing = Unfit::Input {
+        input: 0,
+        mismatch: SchemaMismatch::MissingColumn {
+            column: "sma".into(),
+        },
+    };
+    assert_eq!(
+        bound.check(&[schema(&["close"])]),
+        Err(missing.clone()),
+        "no sma"
+    );
+    assert_eq!(
+        missing.to_string(),
+        "the output bound to input 0 has no column named `sma`"
+    );
+    bars.key = None;
+    assert!(
+        matches!(
+            bound.check(&[bars]),
+            Err(Unfit::Input {
+                input: 0,
+                mismatch: SchemaMismatch::MissingKey { .. }
+            })
+        ),
+        "no time key"
+    );
+}
+
+#[test]
+fn unfit_counts_its_inputs_and_outputs_in_words() {
+    assert_eq!(
+        Unfit::Inputs {
+            reads: 2,
+            outputs: 1
+        }
+        .to_string(),
+        "the series reads 2 inputs, but 1 output is bound to it"
+    );
+    assert_eq!(
+        Unfit::Inputs {
+            reads: 1,
+            outputs: 2
+        }
+        .to_string(),
+        "the series reads 1 input, but 2 outputs are bound to it"
+    );
+}
+
+#[test]
+fn a_series_with_two_inputs_checks_the_second_too() {
+    let bound = Bound {
+        inputs: vec![schema(&["close"]), schema(&["volume"])],
+        ..Bound::default()
+    };
+    assert_eq!(
+        bound.check(&[schema(&["close"]), schema(&["close"])]),
+        Err(Unfit::Input {
+            input: 1,
+            mismatch: SchemaMismatch::MissingColumn {
+                column: "volume".into()
+            }
+        })
     );
 }

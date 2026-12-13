@@ -15,10 +15,12 @@ declare -A allowed=(
   [achart-core]=""
   # The view: scales, the viewport, layout and hit-testing (ADR 0013); hit shapes use draw points.
   [achart-view]="achart-core achart-draw"
-  # The tool role's messages carry frames, draw commands and hit shapes (ADR 0048).
-  [achart-abi]="achart-core achart-draw achart-view achart-tools"
-  # `PluginTool` runs a tool plugin as a `Tool` of achart-tools (ADR 0048).
-  [achart-host]="achart-core achart-abi achart-draw achart-tools"
+  # The tool role's messages carry frames, draw commands and hit shapes (ADR 0048), and the
+  # series role's what a series binds and draws (ADR 0065).
+  [achart-abi]="achart-core achart-draw achart-view achart-tools achart-series"
+  # `PluginTool` runs a tool plugin as a `Tool` of achart-tools (ADR 0048), and `PluginSeries`
+  # a series plugin with achart-series' types (ADR 0065).
+  [achart-host]="achart-core achart-abi achart-draw achart-tools achart-series"
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-draw]=""
   # Series read their settings and declare their schemas with core's types (ADR 0073).
@@ -33,8 +35,9 @@ declare -A allowed=(
   # the view (ADR 0035).
   [achart-workspace]="achart-core achart-abi achart-view"
   # The plugin side of the ABI: plugins link it instead of the host. A tool plugin implements
-  # achart-tools' `Tool` and draws with achart-draw (ADR 0048).
-  [achart-sdk]="achart-core achart-abi achart-draw achart-view achart-tools"
+  # achart-tools' `Tool` and draws with achart-draw (ADR 0048), and a series plugin
+  # achart-series' `Series` (ADR 0065).
+  [achart-sdk]="achart-core achart-abi achart-draw achart-view achart-tools achart-series"
   # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
   # as dev-dependencies; the test plugins below may build them as plugins.
   [achart-sources]="achart-core"
@@ -54,13 +57,14 @@ declare -A allowed=(
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
   # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
-  # that provide and call a service, one that offers commands and follows the crosshair, and
-  # a source that caches the older bars it fetches.
+  # that provide and call a service, one that offers commands and follows the crosshair, a
+  # source that caches the older bars it fetches, and achart-series' histogram as a series.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
+  [achart-test-plugin-histogram]="achart-sdk"
   [achart-test-plugin-history]="achart-sdk"
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
@@ -110,6 +114,7 @@ declare -A forbidden=(
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"
+  [achart-test-plugin-histogram]="$engine_forbidden"
   [achart-test-plugin-history]="$engine_forbidden"
   [achart-test-plugin-listener]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"

@@ -12,7 +12,7 @@ use achart_host::{Grants, HostServices, Limits, read_manifest};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, plugin_tool, start_limits, with_section, workspace_dir,
+    plugin_node_in, plugin_series, plugin_tool, start_limits, with_section, workspace_dir,
 };
 
 #[test]
@@ -40,6 +40,14 @@ fn plugin_tool_refuses_a_plugin_without_the_tool_role() {
         panic!("the SMA is a compute plugin");
     };
     assert_eq!(error, "`achart.sma` isn't a tool plugin");
+}
+
+#[test]
+fn plugin_series_refuses_a_plugin_without_the_series_role() {
+    let Err(error) = plugin_series(&sma_wasm(), FUEL) else {
+        panic!("the SMA is a compute plugin");
+    };
+    assert_eq!(error, "`achart.sma` isn't a series plugin");
 }
 
 #[test]

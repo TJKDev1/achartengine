@@ -99,6 +99,10 @@ impl core::error::Error for SessionError {}
 impl Sessions {
     /// Sessions from a list in time order. An empty list hides nothing.
     ///
+    /// The first open is the origin, which leaves no room to add older sessions in front, so a
+    /// chart's long-lived list uses [`Sessions::with_origin`] with an early origin instead (0 for
+    /// data after 1970).
+    ///
     /// # Errors
     ///
     /// [`SessionError::EmptySession`] if a session doesn't close after it opens, and

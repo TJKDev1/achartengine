@@ -118,6 +118,33 @@ impl core::marker::Unpin for achart_series::SeriesError
 impl core::marker::UnsafeUnpin for achart_series::SeriesError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::SeriesError
 impl core::panic::unwind_safe::UnwindSafe for achart_series::SeriesError
+pub enum achart_series::Unfit
+pub achart_series::Unfit::Input
+pub achart_series::Unfit::Input::input: usize
+pub achart_series::Unfit::Input::mismatch: achart_core::schema::SchemaMismatch
+pub achart_series::Unfit::Inputs
+pub achart_series::Unfit::Inputs::outputs: usize
+pub achart_series::Unfit::Inputs::reads: usize
+impl core::clone::Clone for achart_series::Unfit
+pub fn achart_series::Unfit::clone(&self) -> Self
+impl core::cmp::Eq for achart_series::Unfit
+impl core::cmp::PartialEq for achart_series::Unfit
+pub fn achart_series::Unfit::eq(&self, &Self) -> bool
+impl core::error::Error for achart_series::Unfit
+impl core::fmt::Debug for achart_series::Unfit
+pub fn achart_series::Unfit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_series::Unfit
+pub fn achart_series::Unfit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_series::Unfit
+impl core::marker::Forget for achart_series::Unfit
+impl core::marker::Freeze for achart_series::Unfit
+impl core::marker::Move for achart_series::Unfit
+impl core::marker::Send for achart_series::Unfit
+impl core::marker::Sync for achart_series::Unfit
+impl core::marker::Unpin for achart_series::Unfit
+impl core::marker::UnsafeUnpin for achart_series::Unfit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Unfit
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Unfit
 pub struct achart_series::Area
 impl achart_series::Area
 pub const achart_series::Area::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
@@ -223,6 +250,8 @@ pub struct achart_series::Bound
 pub achart_series::Bound::fit: achart_view::fit::AxisFit
 pub achart_series::Bound::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_series::Bound::legend: alloc::vec::Vec<achart_series::LegendValue>
+impl achart_series::Bound
+pub fn achart_series::Bound::check(&self, &[achart_core::schema::Schema]) -> core::result::Result<(), achart_series::Unfit>
 impl core::clone::Clone for achart_series::Bound
 pub fn achart_series::Bound::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_series::Bound

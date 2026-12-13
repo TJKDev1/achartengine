@@ -126,7 +126,10 @@ impl StandIn {
             other @ (Request::Create { .. }
             | Request::Drag { .. }
             | Request::Draw { .. }
-            | Request::InitCatalog { .. }) => panic!("the node sent {other:?}"),
+            | Request::InitCatalog { .. }
+            | Request::Bind { .. }
+            | Request::Feed { .. }
+            | Request::DrawSeries { .. }) => panic!("the node sent {other:?}"),
         }
     }
 }
