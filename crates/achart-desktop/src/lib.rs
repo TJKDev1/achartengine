@@ -1,8 +1,10 @@
 //! Native desktop host of AChartEngine (DESIGN §4.7, ADR 0023, ADR 0053).
 //!
 //! A [`Host`] holds what an app on the engine runs: the graph, the plugins it loaded on
-//! wasmtime, the bus they share, and the real I/O behind `achart-host`'s backends. Today that
-//! is [`FileStorage`], which keeps each plugin's store in a file under a folder the app picks.
+//! wasmtime, the bus they share, and the real I/O behind `achart-host`'s backends:
+//! [`FileStorage`], which keeps each plugin's store in a file under a folder the app picks, and
+//! a network that sends plugins' HTTP requests and holds their WebSocket connections and event
+//! streams on worker threads (ADR 0072).
 //! [`Host::step`] wakes the nodes whose calls have results, steps the graph and delivers the
 //! bus, in that order. The edits that build nodes from their descriptions, such as
 //! [`Host::undo`], go through the host's factory, and [`Host::open_workspace`] and
@@ -35,6 +37,7 @@ mod grants_file;
 mod host;
 mod install;
 mod keymap;
+mod net;
 mod settings;
 mod storage;
 mod theme;

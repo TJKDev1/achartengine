@@ -42,8 +42,8 @@ pub const MAX_HTTP_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 ///   [`ErrorKind::Failed`]. The host has no clock (DESIGN §7).
 /// - **stop reading a body past [`MAX_HTTP_RESPONSE_BYTES`]** and fail the call with
 ///   [`ErrorKind::TooLarge`].
-/// - **give header names in lower case**, in the order the server sent them, and decode each
-///   value as UTF-8, with U+FFFD for the bytes that aren't.
+/// - **give header names in lower case**, grouped by name, each name's values in the order the
+///   server sent them, and decode each value as UTF-8, with U+FFFD for the bytes that aren't.
 /// - **fail a status outside 100 to 599** with [`ErrorKind::Failed`]. A plugin can't decode
 ///   one.
 ///
@@ -129,8 +129,11 @@ pub struct HttpRequest {
 
 /// The headers a plugin may not set, in lower case, because the backend sets them from the URL
 /// and the body, or because they control the connection rather than the request. A plugin that
-/// set `host` could reach a server other than the one its grant names.
-pub const RESERVED_HEADERS: [&str; 11] = [
+/// set `host` could reach a server other than the one its grant names. One that set
+/// `accept-encoding` would get the body compressed, since a backend undoes only the encodings it
+/// asked for itself, and a browser sets it too.
+pub const RESERVED_HEADERS: [&str; 12] = [
+    "accept-encoding",
     "connection",
     "content-length",
     "expect",

@@ -110,4 +110,5 @@ reads the response in its first update.
 - **Private addresses.** A granted name may resolve to a private or loopback address, through
   the server's DNS or a rebinding attack. Options: leave it, since the user granted the name;
   or have the backend refuse a private address unless the grant names it. Proposed: leave it
-  until the app's backend exists, and decide there.
+  until the app's backend exists, and decide there. Settled by
+  [ADR 0072](0072-desktop-network-backends.md): left, since TLS stops a rebound name.

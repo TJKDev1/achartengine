@@ -437,6 +437,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a layer written for an older settings version up to the schema's with its steps and reports
   each value it dropped, and `SettingsForm::for_layer` describes the form for one layer of the
   stack, in the primary or the full view (#295, ADR 0062).
+- **desktop:** plugins' HTTP requests, WebSocket connections and server-sent event streams
+  reach the network. Requests run on a pool of six worker threads with ureq, and each
+  connection and event stream on a thread of its own with tungstenite or ureq, over rustls with
+  ring and the system's certificate verifier. Each response and event wakes the event loop,
+  which steps the graph at once. No redirects are followed, a body past 16 MiB fails, each
+  plugin has at most 6 requests in flight, and closing a node or the host closes its
+  connections. Plugins may no longer set `accept-encoding`, which joins `RESERVED_HEADERS`
+  (#231, #232, #233, ADR 0072).
 - **desktop:** the host resolves each node's and series' settings from its stack of layers.
   `Host::set_settings_layer`, `set_layer_value`, `set_chart_symbol`, `set_chart_timeframe`,
   `move_chart` and `set_owner` replace what they change in one undo step, and

@@ -12,13 +12,14 @@ use achart_core::{
     Unconnected, UndoError, Unplaced, Walked,
 };
 use achart_host::{
-    Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
-    check_settings,
+    Bus, Grants, HostServices, Limits, Logs, NetBackend, NodeLink, PluginNode, Runtime,
+    StorageBackend, check_settings,
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 
 use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
+use crate::net::Network;
 use crate::storage::FileStorage;
 
 impl Host {
@@ -99,6 +100,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             storage: &self.storage,
+            network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
             built: Vec::new(),
@@ -117,6 +119,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             storage: &self.storage,
+            network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
             built: Vec::new(),
@@ -145,6 +148,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             storage: &self.storage,
+            network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
             built: Vec::new(),
@@ -209,6 +213,7 @@ struct Factory<'a> {
     runtime: &'a WasmtimeRuntime,
     plugins: &'a BTreeMap<String, Loaded>,
     storage: &'a Rc<RefCell<FileStorage>>,
+    network: &'a Rc<RefCell<Network>>,
     bus: &'a Bus,
     logs: &'a Logs,
     built: Vec<(NodeId, Linked)>,
@@ -269,11 +274,13 @@ impl Factory<'_> {
         let id = &loaded.manifest.id;
         let storage: Rc<RefCell<dyn StorageBackend>> =
             Rc::<RefCell<FileStorage>>::clone(self.storage);
+        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
         let services = HostServices::new(
             self.logs.clone(),
             Grants::new(&loaded.manifest, &loaded.approved),
         )
         .with_storage(id, storage)
+        .with_net(id, network)
         .with_bus(self.bus.clone())
         .with_services(id, loaded.services.clone())
         .with_commands(id, loaded.commands.clone());

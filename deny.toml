@@ -24,6 +24,11 @@ allow = [
   # The Inter font built into achart-frontend-wgpu (ADR 0007).
   "OFL-1.1",
 ]
+# Mozilla's root certificates, which rustls-platform-verifier carries for systems whose own store
+# it can't use. The licence covers the certificate data only (the network backends' ADR).
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
 
 [bans]
 multiple-versions = "warn"
