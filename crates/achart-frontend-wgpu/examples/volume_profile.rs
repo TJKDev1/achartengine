@@ -15,7 +15,7 @@ use achart_frontend_wgpu::WindowRenderer;
 use achart_market_series::{CandleStyle, ProfileStyle, candles, volume_profile};
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
-use achart_view::{LinearScale, Span, TimeScale};
+use achart_view::{LinearScale, Span, TimeScale, XScale};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -124,7 +124,12 @@ impl Chart {
             Span::new(right, right - PROFILE_WIDTH * (right - left)),
         )?;
         let mut commands = volume_profile(&self.profile, &y, &volume, ProfileStyle::default())?;
-        commands.extend(candles(&self.bars, &x, &y, CandleStyle::default())?);
+        commands.extend(candles(
+            &self.bars,
+            &XScale::Time(x),
+            &y,
+            CandleStyle::default(),
+        )?);
         commands.push(self.title()?);
         Ok(commands)
     }

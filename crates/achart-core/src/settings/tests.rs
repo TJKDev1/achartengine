@@ -2,7 +2,11 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{LineStyle, Setting, SettingError, Settings};
+use super::{
+    LineStyle, Setting, SettingError, Settings, StaticChoice, StaticField, StaticGroup,
+    StaticSettingsSchema,
+};
+use crate::ColumnType;
 
 fn sma() -> Settings {
     Settings::new()
@@ -109,4 +113,44 @@ fn line_styles_go_by_name() {
         "the names"
     );
     assert_eq!(LineStyle::from_name("wavy"), None, "a name that isn't one");
+}
+
+#[test]
+fn a_declared_schema_gives_every_fields_default() {
+    const OPTIONS: &[StaticChoice] = &[StaticChoice {
+        value: "simple",
+        label: "Simple",
+    }];
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[
+            StaticGroup {
+                label: "Inputs",
+                fields: &[
+                    StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+                    StaticField::int("period", "Period", 20, 1..=500, 1),
+                    StaticField::choice("average", "Average", "simple", OPTIONS),
+                ],
+            },
+            StaticGroup {
+                label: "Style",
+                fields: &[
+                    StaticField::f64("base", "Base", 0.5, 0.0..=1.0, 0.1),
+                    StaticField::bool("filled", "Filled", true),
+                    StaticField::text("title", "Title", "SMA"),
+                    StaticField::colour("color", "Colour", "#2962ff"),
+                    StaticField::line_style("style", "Style", LineStyle::Dashed),
+                ],
+            },
+        ],
+    };
+    let expected = Settings::new()
+        .with("column", "close")
+        .with("period", 20_i64)
+        .with("average", "simple")
+        .with("base", 0.5)
+        .with("filled", true)
+        .with("title", "SMA")
+        .with("color", "#2962ff")
+        .with("style", "dashed");
+    assert_eq!(SCHEMA.defaults(), expected);
 }

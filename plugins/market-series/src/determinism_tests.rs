@@ -21,7 +21,7 @@ use achart_series::{
 };
 use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
-use achart_view::{LinearScale, LogScale, Span, TimeScale};
+use achart_view::{LinearScale, LogScale, Span, TimeScale, XScale};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::format;
@@ -89,13 +89,15 @@ fn run() -> Slice {
 }
 
 /// The last 200 minutes of the walk across a 1200-pixel-wide surface.
-fn last_200_minutes() -> TimeScale {
-    TimeScale::new(
-        Timestamp(100 * 60_000),
-        Timestamp(300 * 60_000),
-        Span::new(0.0, 1200.0),
+fn last_200_minutes() -> XScale {
+    XScale::Time(
+        TimeScale::new(
+            Timestamp(100 * 60_000),
+            Timestamp(300 * 60_000),
+            Span::new(0.0, 1200.0),
+        )
+        .unwrap(),
     )
-    .unwrap()
 }
 
 /// The candles and the three lines on a 1200 by 600 surface, showing the last 200 minutes.

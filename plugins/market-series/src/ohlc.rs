@@ -2,14 +2,15 @@
 //! open and a tick to the right at the close.
 
 use achart_core::Dataset;
+use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
-use achart_view::TimeScale;
+use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::bars::{Ohlc, merged_bars};
-use achart_series::rows::{Columns, bar_width};
-use achart_series::{SeriesError, ValueScale};
+use crate::bars::{Ohlc, bar_shape, bind_bars, merged_bars};
+use achart_series::rows::{Columns, bar_width, input, to_f32};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
 
 /// How OHLC bars look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,15 +57,82 @@ impl Default for OhlcStyle {
 /// price column.
 pub fn ohlc_bars(
     bars: &Dataset,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: OhlcStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    ohlc_drawn(bars, x, y, style, None)
+}
+
+/// The OHLC bar series as a [`Series`]: [`ohlc_bars()`] of its one input, in the theme's up and
+/// down colours.
+///
+/// Its one setting, `tick_fraction`, is how much of the space between bars the open and close
+/// ticks span together, 0.7 unless set. The axis fits the highs and lows, and the legend shows
+/// the open, high, low and close. Each bar is a hit shape from its high to its low, as wide as
+/// its ticks, naming the last bar it merges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OhlcBars;
+
+impl OhlcBars {
+    /// The OHLC bars' settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[StaticGroup {
+            label: "Style",
+            fields: &[StaticField::f64(
+                "tick_fraction",
+                "Tick width",
+                0.7,
+                0.0..=1.0,
+                0.05,
+            )],
+        }],
+    };
+}
+
+impl Series for OhlcBars {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, _settings: &Settings) -> Result<Bound, SeriesError> {
+        Ok(bind_bars())
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = OhlcStyle {
+            tick_fraction: to_f32(settings.f64("tick_fraction")?),
+            ..OhlcStyle::default()
+        };
+        let mut shapes = Vec::new();
+        let data = input(inputs, 0)?;
+        let commands = ohlc_drawn(data, &frame.x, &frame.y, style, Some(&mut shapes))?;
+        Ok(Drawn { commands, shapes })
+    }
+}
+
+/// [`ohlc_bars()`]' commands. With `shapes`, it adds the hit shape of each bar; the plain
+/// function passes none, so it builds no shapes.
+fn ohlc_drawn(
+    bars: &Dataset,
+    x: &XScale,
+    y: &impl ValueScale,
+    style: OhlcStyle,
+    mut shapes: Option<&mut Vec<RowShape>>,
 ) -> Result<Vec<Command>, SeriesError> {
     let ohlc = Ohlc::read(bars)?;
     let columns = Columns::in_view(ohlc.times, x);
     let (mut up, mut down) = (Vec::new(), Vec::new());
     let tick = bar_width(columns.spacing(), style.tick_fraction) / 2.0;
     for bar in merged_bars(&ohlc, &columns, x, y) {
+        if let Some(shapes) = shapes.as_deref_mut() {
+            shapes.push(bar_shape(&bar, 2.0 * tick));
+        }
         let (center, [open_y, high_y, low_y, close_y]) = (bar.center, bar.pixels);
         let segments = if bar.up { &mut up } else { &mut down };
         segments.extend([

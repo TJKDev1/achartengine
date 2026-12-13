@@ -20,5 +20,7 @@ achart-draw = { path = "../achart-draw", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
 
 [dev-dependencies]
+# Checks each series' settings schema against the rules a plugin's must follow (ADR 0073).
+achart-abi = { path = "../achart-abi" }
 achart-indicators = { path = "../../plugins/indicators" }
 achart-sources = { path = "../../plugins/sources" }

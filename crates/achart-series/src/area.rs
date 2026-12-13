@@ -1,14 +1,15 @@
 //! The area series: a line with the space between it and a base value filled.
 
 use achart_core::Dataset;
+use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Command, Paint, Point, Stroke};
-use achart_view::TimeScale;
+use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::line::{LinePoint, polylines, runs};
-use crate::rows::to_f32;
-use crate::{SeriesError, ValueScale};
+use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
+use crate::rows::{input, to_f32};
+use crate::{Bound, Drawn, Series, SeriesError, ValueScale};
 
 /// How an area looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,12 +56,78 @@ impl Default for AreaStyle {
 pub fn area(
     dataset: &Dataset,
     column: &str,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: AreaStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let runs = runs(dataset, column, x, y)?;
-    let [above, below] = fill_between(&runs, style.base, y);
+    Ok(area_commands(&runs(dataset, column, x, y)?, y, style))
+}
+
+/// The area series as a [`Series`]: [`area()`] in its default style, through one `f64` column of
+/// its one input.
+///
+/// Its settings are `column`, the column, `close` unless set, and `base`, the value the fill
+/// reaches to, 0 unless set. The axis fits the column and the base, and the legend shows the
+/// column. Each segment of the line is a hit shape naming the row it runs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Area;
+
+impl Area {
+    /// The area's settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[
+            StaticGroup {
+                label: "Inputs",
+                fields: &[COLUMN],
+            },
+            StaticGroup {
+                label: "Style",
+                fields: &[BASE],
+            },
+        ],
+    };
+}
+
+/// The `base` setting of the area, baseline and histogram series: any finite value.
+pub(crate) const BASE: StaticField =
+    StaticField::f64("base", "Base", 0.0, f64::MIN..=f64::MAX, 1.0);
+
+impl Series for Area {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
+        let base = settings.f64("base")?;
+        bind_column(settings, &[base], AreaStyle::default().line.color)
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = AreaStyle {
+            base: settings.f64("base")?,
+            ..AreaStyle::default()
+        };
+        let runs = runs(
+            input(inputs, 0)?,
+            settings.str("column")?,
+            &frame.x,
+            &frame.y,
+        )?;
+        Ok(Drawn {
+            commands: area_commands(&runs, &frame.y, style),
+            shapes: segment_shapes(&runs),
+        })
+    }
+}
+
+/// The commands of an area along `runs`, as [`area()`] documents them.
+fn area_commands(runs: &[Vec<LinePoint>], y: &impl ValueScale, style: AreaStyle) -> Vec<Command> {
+    let [above, below] = fill_between(runs, style.base, y);
     let triangles: Vec<_> = above.into_iter().chain(below).collect();
     let mut commands = Vec::new();
     if !triangles.is_empty() {
@@ -69,8 +136,8 @@ pub fn area(
             triangles,
         });
     }
-    commands.extend(polylines(&runs, style.line));
-    Ok(commands)
+    commands.extend(polylines(runs, style.line));
+    commands
 }
 
 /// The triangles that fill between each of `runs` and `base`: first those where the values are

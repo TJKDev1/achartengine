@@ -44,6 +44,33 @@ impl core::marker::Unpin for achart_market_series::CandleStyle
 impl core::marker::UnsafeUnpin for achart_market_series::CandleStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::CandleStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::CandleStyle
+pub struct achart_market_series::Candles
+impl achart_market_series::Candles
+pub const achart_market_series::Candles::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::series::Series for achart_market_series::Candles
+pub fn achart_market_series::Candles::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::series::Bound, achart_series::SeriesError>
+pub fn achart_market_series::Candles::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_series::SeriesError>
+pub fn achart_market_series::Candles::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_market_series::Candles
+pub fn achart_market_series::Candles::clone(&self) -> Self
+impl core::cmp::Eq for achart_market_series::Candles
+impl core::cmp::PartialEq for achart_market_series::Candles
+pub fn achart_market_series::Candles::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::Candles
+pub fn achart_market_series::Candles::default() -> Self
+impl core::fmt::Debug for achart_market_series::Candles
+pub fn achart_market_series::Candles::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::Candles
+impl core::marker::StructuralPartialEq for achart_market_series::Candles
+impl core::marker::Forget for achart_market_series::Candles
+impl core::marker::Freeze for achart_market_series::Candles
+impl core::marker::Move for achart_market_series::Candles
+impl core::marker::Send for achart_market_series::Candles
+impl core::marker::Sync for achart_market_series::Candles
+impl core::marker::Unpin for achart_market_series::Candles
+impl core::marker::UnsafeUnpin for achart_market_series::Candles
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::Candles
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::Candles
 pub struct achart_market_series::MarkerStyle
 pub achart_market_series::MarkerStyle::above: achart_draw::Paint
 pub achart_market_series::MarkerStyle::below: achart_draw::Paint
@@ -69,6 +96,60 @@ impl core::marker::Unpin for achart_market_series::MarkerStyle
 impl core::marker::UnsafeUnpin for achart_market_series::MarkerStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::MarkerStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::MarkerStyle
+pub struct achart_market_series::Markers
+impl achart_market_series::Markers
+pub const achart_market_series::Markers::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::series::Series for achart_market_series::Markers
+pub fn achart_market_series::Markers::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::series::Bound, achart_series::SeriesError>
+pub fn achart_market_series::Markers::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_series::SeriesError>
+pub fn achart_market_series::Markers::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_market_series::Markers
+pub fn achart_market_series::Markers::clone(&self) -> Self
+impl core::cmp::Eq for achart_market_series::Markers
+impl core::cmp::PartialEq for achart_market_series::Markers
+pub fn achart_market_series::Markers::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::Markers
+pub fn achart_market_series::Markers::default() -> Self
+impl core::fmt::Debug for achart_market_series::Markers
+pub fn achart_market_series::Markers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::Markers
+impl core::marker::StructuralPartialEq for achart_market_series::Markers
+impl core::marker::Forget for achart_market_series::Markers
+impl core::marker::Freeze for achart_market_series::Markers
+impl core::marker::Move for achart_market_series::Markers
+impl core::marker::Send for achart_market_series::Markers
+impl core::marker::Sync for achart_market_series::Markers
+impl core::marker::Unpin for achart_market_series::Markers
+impl core::marker::UnsafeUnpin for achart_market_series::Markers
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::Markers
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::Markers
+pub struct achart_market_series::OhlcBars
+impl achart_market_series::OhlcBars
+pub const achart_market_series::OhlcBars::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::series::Series for achart_market_series::OhlcBars
+pub fn achart_market_series::OhlcBars::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::series::Bound, achart_series::SeriesError>
+pub fn achart_market_series::OhlcBars::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_series::SeriesError>
+pub fn achart_market_series::OhlcBars::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_market_series::OhlcBars
+pub fn achart_market_series::OhlcBars::clone(&self) -> Self
+impl core::cmp::Eq for achart_market_series::OhlcBars
+impl core::cmp::PartialEq for achart_market_series::OhlcBars
+pub fn achart_market_series::OhlcBars::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::OhlcBars
+pub fn achart_market_series::OhlcBars::default() -> Self
+impl core::fmt::Debug for achart_market_series::OhlcBars
+pub fn achart_market_series::OhlcBars::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::OhlcBars
+impl core::marker::StructuralPartialEq for achart_market_series::OhlcBars
+impl core::marker::Forget for achart_market_series::OhlcBars
+impl core::marker::Freeze for achart_market_series::OhlcBars
+impl core::marker::Move for achart_market_series::OhlcBars
+impl core::marker::Send for achart_market_series::OhlcBars
+impl core::marker::Sync for achart_market_series::OhlcBars
+impl core::marker::Unpin for achart_market_series::OhlcBars
+impl core::marker::UnsafeUnpin for achart_market_series::OhlcBars
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::OhlcBars
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::OhlcBars
 pub struct achart_market_series::OhlcStyle
 pub achart_market_series::OhlcStyle::down: achart_draw::Paint
 pub achart_market_series::OhlcStyle::line_width: achart_draw::Length
@@ -115,7 +196,34 @@ impl core::marker::Unpin for achart_market_series::ProfileStyle
 impl core::marker::UnsafeUnpin for achart_market_series::ProfileStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::ProfileStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_market_series::ProfileStyle
-pub fn achart_market_series::candles(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_market_series::markers(&achart_core::dataset::Dataset, &achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::MarkerStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_market_series::ohlc_bars(&achart_core::dataset::Dataset, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_market_series::OhlcStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub struct achart_market_series::VolumeProfile
+impl achart_market_series::VolumeProfile
+pub const achart_market_series::VolumeProfile::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::series::Series for achart_market_series::VolumeProfile
+pub fn achart_market_series::VolumeProfile::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::series::Bound, achart_series::SeriesError>
+pub fn achart_market_series::VolumeProfile::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_series::SeriesError>
+pub fn achart_market_series::VolumeProfile::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_market_series::VolumeProfile
+pub fn achart_market_series::VolumeProfile::clone(&self) -> Self
+impl core::cmp::Eq for achart_market_series::VolumeProfile
+impl core::cmp::PartialEq for achart_market_series::VolumeProfile
+pub fn achart_market_series::VolumeProfile::eq(&self, &Self) -> bool
+impl core::default::Default for achart_market_series::VolumeProfile
+pub fn achart_market_series::VolumeProfile::default() -> Self
+impl core::fmt::Debug for achart_market_series::VolumeProfile
+pub fn achart_market_series::VolumeProfile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::VolumeProfile
+impl core::marker::StructuralPartialEq for achart_market_series::VolumeProfile
+impl core::marker::Forget for achart_market_series::VolumeProfile
+impl core::marker::Freeze for achart_market_series::VolumeProfile
+impl core::marker::Move for achart_market_series::VolumeProfile
+impl core::marker::Send for achart_market_series::VolumeProfile
+impl core::marker::Sync for achart_market_series::VolumeProfile
+impl core::marker::Unpin for achart_market_series::VolumeProfile
+impl core::marker::UnsafeUnpin for achart_market_series::VolumeProfile
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::VolumeProfile
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::VolumeProfile
+pub fn achart_market_series::candles(&achart_core::dataset::Dataset, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_market_series::CandleStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_market_series::markers(&achart_core::dataset::Dataset, &achart_core::dataset::Dataset, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_market_series::MarkerStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_market_series::ohlc_bars(&achart_core::dataset::Dataset, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_market_series::OhlcStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_market_series::volume_profile(&achart_core::dataset::Dataset, &impl achart_series::ValueScale, &achart_view::scale::linear::LinearScale, achart_market_series::ProfileStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>

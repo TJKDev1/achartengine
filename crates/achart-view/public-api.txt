@@ -1435,4 +1435,4 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ZoneOffsets
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ZoneOffsets
 pub const achart_view::VERSION: &str
 pub fn achart_view::hit_test(&[achart_view::HitShape], achart_draw::Point, f64) -> core::option::Option<achart_view::Hit>
-pub fn achart_view::pixel_columns<'a>(&'a [achart_core::column::Timestamp], core::ops::range::Range<usize>, &achart_view::TimeScale) -> achart_view::PixelColumns<'a>
+pub fn achart_view::pixel_columns<'a>(&'a [achart_core::column::Timestamp], core::ops::range::Range<usize>, &'a achart_view::XScale) -> achart_view::PixelColumns<'a>

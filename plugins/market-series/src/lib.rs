@@ -12,7 +12,9 @@
 //! [`LinearScale`](achart_view::LinearScale) for volume.
 //!
 //! All four read their datasets with [`achart_series::rows`], as the series of `achart-series`
-//! do.
+//! do. [`Candles`], [`OhlcBars`], [`Markers`] and [`VolumeProfile`] are the four as
+//! [`achart_series::Series`], each with a settings schema, which draw on a frame of either x
+//! scale (ADR 0065).
 //!
 //! Like `achart-indicators`, they are native code until the plugin SDK can build them as
 //! plugins. The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
@@ -27,12 +29,14 @@ mod markers;
 mod ohlc;
 mod profile;
 
-pub use candles::{CandleColors, CandleStyle, candles};
-pub use markers::{MarkerStyle, markers};
-pub use ohlc::{OhlcStyle, ohlc_bars};
-pub use profile::{ProfileStyle, volume_profile};
+pub use candles::{CandleColors, CandleStyle, Candles, candles};
+pub use markers::{MarkerStyle, Markers, markers};
+pub use ohlc::{OhlcBars, OhlcStyle, ohlc_bars};
+pub use profile::{ProfileStyle, VolumeProfile, volume_profile};
 
 #[cfg(test)]
 mod determinism_tests;
+#[cfg(test)]
+mod series_tests;
 #[cfg(test)]
 mod test_support;

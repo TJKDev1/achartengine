@@ -145,6 +145,7 @@ dependencies = [
 name = "achart-market-series"
 version = "0.0.0"
 dependencies = [
+ "achart-abi",
  "achart-core",
  "achart-draw",
  "achart-indicators",
@@ -209,6 +210,7 @@ dependencies = [
 name = "achart-series"
 version = "0.0.0"
 dependencies = [
+ "achart-abi",
  "achart-core",
  "achart-draw",
  "achart-indicators",

@@ -21,6 +21,8 @@ achart-series = { path = "../../crates/achart-series", version = "0.0.0" }
 achart-view = { path = "../../crates/achart-view", version = "0.0.0" }
 
 [dev-dependencies]
+# Checks each series' settings schema against the rules a plugin's must follow (ADR 0073).
+achart-abi = { path = "../../crates/achart-abi" }
 achart-indicators = { path = "../indicators" }
 achart-sources = { path = "../sources" }
 achart-transforms = { path = "../transforms" }

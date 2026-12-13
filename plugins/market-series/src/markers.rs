@@ -1,18 +1,20 @@
 //! The marker series: a triangle over or under a bar for each row of an event dataset, such as
 //! a signal, a fill or an earnings date, with an optional label.
 
-use achart_core::{Dataset, Timestamp};
+use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
+use achart_core::{ColumnSpec, ColumnType, Dataset, Schema, Timestamp};
 use achart_draw::theme::{ColorToken, FontToken, WeightToken};
-use achart_draw::{Command, Paint, Point};
-use achart_view::{TimeScale, pixel_columns};
+use achart_draw::{Command, Paint, Point, Rect};
+use achart_view::{Frame, Shape, XScale, pixel_columns};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use achart_series::rows::{
-    F64Column, StrColumn, f64_column, str_column, time_key, to_f32, visible,
+    F64Column, StrColumn, f64_column, fit, input, str_column, time_key, time_keyed, to_f32, visible,
 };
-use achart_series::{SeriesError, ValueScale};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
 
 /// How markers look.
 ///
@@ -94,13 +96,117 @@ impl Default for MarkerStyle {
 pub fn markers(
     events: &Dataset,
     bars: &Dataset,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: MarkerStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let events = Events::read(events)?;
+    let labels = events.column("text").is_some();
+    markers_drawn(events, bars, x, y, style, labels, None)
+}
+
+/// The marker series as a [`Series`]: [`markers()`] for the events of its main input at the
+/// bars of its second, in the theme's colours.
+///
+/// The main input needs a string column `position`, and a string column `text` when `labels` is
+/// on; the bars need `high` and `low`, which the axis fits. The legend shows nothing. Each
+/// marker's triangle is a hit shape, the square around it, naming its event's row.
+///
+/// # Settings
+///
+/// - `labels`: whether to draw each event's `text` next to its marker, off unless set.
+/// - `size`: the width and height of each triangle, 8 pixels unless set.
+/// - `gap`: the space between a bar and its marker, and between a marker and its label, 4
+///   pixels unless set.
+/// - `text_size`: the labels' font size, 12 pixels unless set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Markers;
+
+impl Markers {
+    /// The markers' settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[
+            StaticGroup {
+                label: "Inputs",
+                // `labels` decides whether the series reads `text`, so it is an input (ADR 0062).
+                fields: &[StaticField::bool("labels", "Labels", false)],
+            },
+            StaticGroup {
+                label: "Style",
+                fields: &[
+                    StaticField::f64("size", "Size", 8.0, 1.0..=64.0, 1.0),
+                    StaticField::f64("gap", "Gap", 4.0, 0.0..=64.0, 1.0),
+                    StaticField::f64("text_size", "Text size", 12.0, 6.0..=72.0, 1.0),
+                ],
+            },
+        ],
+    };
+}
+
+impl Series for Markers {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
+        let mut columns = vec![ColumnSpec::new("position", ColumnType::Str)];
+        if settings.bool("labels")? {
+            columns.push(ColumnSpec::new("text", ColumnType::Str));
+        }
+        let events = Schema {
+            columns,
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        };
+        Ok(Bound {
+            inputs: vec![events, time_keyed(&["high", "low"])],
+            fit: fit(1, &["high", "low"], &[]),
+            legend: Vec::new(),
+        })
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = MarkerStyle {
+            size: to_f32(settings.f64("size")?),
+            gap: to_f32(settings.f64("gap")?),
+            text_size: to_f32(settings.f64("text_size")?),
+            ..MarkerStyle::default()
+        };
+        let labels = settings.bool("labels")?;
+        let (events, bars) = (input(inputs, 0)?, input(inputs, 1)?);
+        let mut shapes = Vec::new();
+        let (x, y) = (&frame.x, &frame.y);
+        let commands = markers_drawn(events, bars, x, y, style, labels, Some(&mut shapes))?;
+        Ok(Drawn { commands, shapes })
+    }
+}
+
+/// [`markers()`]' commands, with labels from the events' `text` column if `labels`. With
+/// `shapes`, it adds the hit shape of each marker; the plain function passes none, so it builds
+/// no shapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the plain function's five, whether to draw labels, and where to put the shapes"
+)]
+fn markers_drawn(
+    events: &Dataset,
+    bars: &Dataset,
+    x: &XScale,
+    y: &impl ValueScale,
+    style: MarkerStyle,
+    labels: bool,
+    shapes: Option<&mut Vec<RowShape>>,
+) -> Result<Vec<Command>, SeriesError> {
+    let events = Events::read(events, labels)?;
     let bars = Bars::read(bars, x)?;
-    let mut drawn = Drawn::default();
+    let mut placed = Placed {
+        shapes,
+        ..Placed::default()
+    };
     for (row, &time) in events.times.iter().enumerate() {
         let Some(position) = events.position(row) else {
             continue;
@@ -109,9 +215,9 @@ pub fn markers(
             continue;
         };
         let label = events.text(row).filter(|text| !text.is_empty());
-        drawn.add(&marker, label, style);
+        placed.add(row, &marker, label, style);
     }
-    Ok(drawn.into_commands(style))
+    Ok(placed.into_commands(style))
 }
 
 /// Which side of its bar a marker is on.
@@ -129,12 +235,14 @@ struct Events<'a> {
 }
 
 impl<'a> Events<'a> {
-    fn read(events: &'a Dataset) -> Result<Self, SeriesError> {
+    /// Reads the key and `position`, and `text` if `labels`.
+    fn read(events: &'a Dataset, labels: bool) -> Result<Self, SeriesError> {
         let times = time_key(events)?;
         let positions = str_column(events, "position")?;
-        let texts = match events.column("text") {
-            Some(_) => Some(str_column(events, "text")?),
-            None => None,
+        let texts = if labels {
+            Some(str_column(events, "text")?)
+        } else {
+            None
         };
         Ok(Self {
             times,
@@ -167,7 +275,7 @@ struct Bars<'a> {
 }
 
 impl<'a> Bars<'a> {
-    fn read(bars: &'a Dataset, x: &TimeScale) -> Result<Self, SeriesError> {
+    fn read(bars: &'a Dataset, x: &XScale) -> Result<Self, SeriesError> {
         let times = time_key(bars)?;
         Ok(Self {
             times,
@@ -183,7 +291,7 @@ impl<'a> Bars<'a> {
         &self,
         time: Timestamp,
         position: Position,
-        x: &TimeScale,
+        x: &XScale,
         y: &impl ValueScale,
     ) -> Option<Marker> {
         if self.last_bar_ends_by(time) {
@@ -318,16 +426,19 @@ impl Direction {
     }
 }
 
-/// The triangles and labels [`markers`] has placed so far.
+/// The triangles and labels [`markers`] has placed so far, and the hit shapes if it was asked
+/// for them.
 #[derive(Default)]
-struct Drawn {
+struct Placed<'a> {
     above: Vec<[Point; 3]>,
     below: Vec<[Point; 3]>,
     labels: Vec<Command>,
+    shapes: Option<&'a mut Vec<RowShape>>,
 }
 
-impl Drawn {
-    fn add(&mut self, marker: &Marker, label: Option<&str>, style: MarkerStyle) {
+impl Placed<'_> {
+    /// Adds the marker of the event in `row`.
+    fn add(&mut self, row: usize, marker: &Marker, label: Option<&str>, style: MarkerStyle) {
         let (triangles, color) = match marker.position {
             Position::Above => (&mut self.above, style.above),
             Position::Below => (&mut self.below, style.below),
@@ -342,6 +453,17 @@ impl Drawn {
             Point::new(left, flat_side),
             Point::new(marker.center + half, flat_side),
         ]);
+        if let Some(shapes) = self.shapes.as_deref_mut() {
+            shapes.push(RowShape {
+                row,
+                shape: Shape::Rect(Rect {
+                    x: left,
+                    y: tip.min(flat_side),
+                    width: style.size,
+                    height: style.size,
+                }),
+            });
+        }
         let Some(content) = label else {
             return;
         };

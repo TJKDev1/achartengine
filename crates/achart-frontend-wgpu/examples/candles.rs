@@ -23,7 +23,7 @@ use achart_series::line;
 use achart_sources::RandomWalk;
 use achart_tools::{ChartPoint, Editor, Frame, Response, Tool, Trendline, TrendlineState};
 use achart_view::{
-    HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, hit_test,
+    HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, XScale, hit_test,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -130,8 +130,9 @@ impl Chart {
         let Some((x, y)) = self.scales(size)? else {
             return Ok(Vec::new());
         };
-        let mut commands = candles(&self.bars, &x, &y, CandleStyle::default())?;
-        commands.extend(line(&self.average, "sma", &x, &y, AVERAGE_STROKE)?);
+        let on_x = XScale::Time(x);
+        let mut commands = candles(&self.bars, &on_x, &y, CandleStyle::default())?;
+        commands.extend(line(&self.average, "sma", &on_x, &y, AVERAGE_STROKE)?);
         commands.extend(editor.draw(&self.graph, tools, &frame(x, y))?.commands);
         commands.push(self.title()?);
         Ok(commands)

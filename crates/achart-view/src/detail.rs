@@ -9,7 +9,7 @@
 use achart_core::Timestamp;
 use core::ops::Range;
 
-use crate::TimeScale;
+use crate::{Sessions, XScale};
 
 /// Groups the rows in `rows` of `times` by the pixel column of `x` they fall in, in row order.
 ///
@@ -18,18 +18,32 @@ use crate::TimeScale;
 /// view pans, so a spike doesn't flicker between columns. A column can hold no rows, one row or
 /// many. `times` must be ascending, as a dataset's key always is, and rows past its end are
 /// ignored. A scale with no pixel width puts every row from the epoch on in one column.
+///
+/// On a session-time scale, time is session time: a column is a pixel's worth of open time,
+/// counted from session time 0, so closed periods hold no columns. Session times come from the
+/// scale's sessions, whose origin keeps them the same however the host cut them (ADR 0065), so
+/// a native series and its plugin build group the same rows from the same frame. The groups
+/// hold still only while session time does: the host keeps one origin for a chart's life, and
+/// when older history loads it extends the sessions with
+/// [`Sessions::with_origin`](crate::Sessions::with_origin) rather than starting them again.
 #[must_use]
 pub fn pixel_columns<'a>(
     times: &'a [Timestamp],
     rows: Range<usize>,
-    x: &TimeScale,
+    x: &'a XScale,
 ) -> PixelColumns<'a> {
-    let (column_nanos, width) = column_size(x);
+    let sessions = match x {
+        XScale::Time(_) => None,
+        XScale::Session(scale) => Some(scale.sessions()),
+    };
+    let domain = (counted(sessions, x.end()) - counted(sessions, x.start())).unsigned_abs();
+    let (column_nanos, width) = column_size(domain, x.pixels().max() - x.pixels().min());
     PixelColumns {
         rest: times
             .get(rows.start..rows.end.min(times.len()))
             .unwrap_or_default(),
         first_row: rows.start,
+        sessions,
         column_nanos,
         width,
     }
@@ -42,6 +56,8 @@ pub struct PixelColumns<'a> {
     rest: &'a [Timestamp],
     // The row number of `rest`'s first time.
     first_row: usize,
+    // The sessions of a session-time scale, whose session times the columns count.
+    sessions: Option<&'a Sessions>,
     // Invariant: at least 1.
     column_nanos: i128,
     // Invariant: not negative.
@@ -61,7 +77,7 @@ impl Iterator for PixelColumns<'_> {
     type Item = Range<usize>;
 
     fn next(&mut self) -> Option<Range<usize>> {
-        let first = i128::from(self.rest.first()?.0);
+        let first = counted(self.sessions, *self.rest.first()?);
         // Searching for the column's end instead of testing each row keeps the cost per column
         // instead of per row: a million rows in 2,000 columns take 2,000 searches.
         let column = first.div_euclid(self.column_nanos);
@@ -70,7 +86,7 @@ impl Iterator for PixelColumns<'_> {
         // adding to a row number, means the loop always ends.
         let len = self
             .rest
-            .partition_point(|time| i128::from(time.0) < next_column)
+            .partition_point(|&time| counted(self.sessions, time) < next_column)
             .max(1);
         self.rest = self.rest.get(len..).unwrap_or_default();
         let start = self.first_row;
@@ -79,15 +95,20 @@ impl Iterator for PixelColumns<'_> {
     }
 }
 
-/// The nanoseconds one pixel of `x` spans, rounded up and at least 1, and how many pixels
-/// that many nanoseconds cover.
+/// The time columns count for `time`: the time itself, or its session time on a session-time
+/// scale's `sessions`.
+fn counted(sessions: Option<&Sessions>, time: Timestamp) -> i128 {
+    sessions.map_or(i128::from(time.0), |sessions| sessions.session_nanos(time))
+}
+
+/// The nanoseconds one pixel spans, when `domain` nanoseconds span `pixels`, rounded up and at
+/// least 1, and how many pixels that many nanoseconds cover.
 #[expect(
     clippy::cast_precision_loss,
     reason = "durations of up to 2^64 ns round to the nearest f64, far finer than a pixel"
 )]
-fn column_size(x: &TimeScale) -> (i128, f64) {
-    let domain = (i128::from(x.end().0) - i128::from(x.start().0)).unsigned_abs() as f64;
-    let pixels = x.pixels().max() - x.pixels().min();
+fn column_size(domain: u128, pixels: f64) -> (i128, f64) {
+    let domain = domain as f64;
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the cast saturates, so a scale without width gives one column for every row"
@@ -147,17 +168,20 @@ impl Extremes {
 #[cfg(test)]
 mod tests {
     use super::{Extremes, pixel_columns};
-    use crate::{Span, TimeScale};
+    use crate::{Session, SessionScale, Sessions, Span, TimeScale, XScale};
     use achart_core::Timestamp;
+    use alloc::vec;
     use alloc::vec::Vec;
     use core::ops::Range;
 
-    fn scale(start: i64, end: i64, left: f64, right: f64) -> TimeScale {
-        TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap()
+    fn scale(start: i64, end: i64, left: f64, right: f64) -> XScale {
+        XScale::Time(
+            TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap(),
+        )
     }
 
     /// The first and last-plus-one row of each group.
-    fn groups(times: &[i64], rows: Range<usize>, x: &TimeScale) -> Vec<(usize, usize)> {
+    fn groups(times: &[i64], rows: Range<usize>, x: &XScale) -> Vec<(usize, usize)> {
         let times: Vec<Timestamp> = times.iter().copied().map(Timestamp).collect();
         pixel_columns(&times, rows, x)
             .map(|group| (group.start, group.end))
@@ -242,6 +266,46 @@ mod tests {
             let width = pixel_columns(&[], 0..0, &x).width();
             assert!((width - expected).abs() < 1e-12, "{case}: {width}");
         }
+    }
+
+    /// A session-time scale over 100 ns of open time and 10 pixels, so 10 ns of open time per
+    /// pixel: open 0 to 50 and 1,000 to 1,050, cut from a list whose closed time before them
+    /// was 100 ns, so session time is 100 ns behind time in the first session.
+    fn session_scale() -> XScale {
+        let sessions = Sessions::with_origin(
+            vec![
+                Session {
+                    open: Timestamp(0),
+                    close: Timestamp(50),
+                },
+                Session {
+                    open: Timestamp(1_000),
+                    close: Timestamp(1_050),
+                },
+            ],
+            -100,
+        )
+        .unwrap();
+        let x = SessionScale::new(
+            sessions,
+            Timestamp(0),
+            Timestamp(1_050),
+            Span::new(0.0, 10.0),
+        );
+        XScale::Session(x.unwrap())
+    }
+
+    #[test]
+    fn a_session_time_scale_counts_columns_in_session_time() {
+        // Session times -100, -95, -91, -90, -55, -50 (the second open), -45 and -40.
+        let times = [0, 5, 9, 10, 45, 1_000, 1_005, 1_010];
+        assert_eq!(
+            groups(&times, 0..8, &session_scale()),
+            [(0, 3), (3, 4), (4, 5), (5, 7), (7, 8)],
+            "10 ns of open time per column, and the closed time between sessions takes none"
+        );
+        let width = pixel_columns(&[], 0..0, &session_scale()).width();
+        assert!((width - 1.0).abs() < 1e-12, "a column is a pixel: {width}");
     }
 
     #[test]

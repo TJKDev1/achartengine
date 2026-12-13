@@ -51,6 +51,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `static_len` and `encode_static`, and `to_schema` comes from the `ToSchema` trait in
   `achart_abi::settings_schema` and `achart_sdk::settings_schema`. Code that uses only the SDK
   checks a schema with `achart_sdk::settings_schema::check_static` (#286, ADR 0073).
+- **series and view:** `line`, `area`, `baseline`, `histogram`, `candles`, `ohlc_bars`,
+  `markers`, `achart_series::rows::visible`, `Columns::in_view` and `achart_view::pixel_columns`
+  take an `XScale` in place of a `TimeScale`, so they draw on a session-time scale too, where
+  `pixel_columns` counts columns in open time (#286, #319). `SeriesError` gains `MissingInput`
+  and `Setting`, so exhaustive matches on it need new arms.
 - **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
   over and its generator (#191).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
@@ -226,6 +231,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **series:** the `achart_series::Series` trait, with `settings`, `bind` and `draw` (ADR 0065).
+  `Line`, `Area`, `Baseline` and `Histogram`, and the `Candles`, `OhlcBars`, `Markers` and
+  `VolumeProfile` of `achart-market-series`, implement it, each with a settings schema. `bind`
+  returns the input schemas, the axis fit and the legend's values; `draw` takes a `Frame` of
+  either x scale and returns commands and hit shapes that name rows of the main input, a merged
+  candle or bar its last row, and a bar that shows one row's value that row (#286). Markers
+  read their events' `text` only with the new `labels` setting on, so a series binds every
+  column it reads. `StaticSettingsSchema::defaults` and
+  `StaticFieldKind::default_value` give a declared schema's defaults.
 - **core:** typed columns and datasets (#41), built `no_std` + `alloc`.
 - **core:** the dataflow graph with typed ports (#71), and the update protocol with a step
   scheduler (#72).

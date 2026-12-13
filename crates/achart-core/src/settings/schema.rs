@@ -2,6 +2,7 @@
 
 use core::ops::RangeInclusive;
 
+use super::{Setting, Settings};
 use crate::ColumnType;
 
 /// A settings schema as a plugin or a native series declares it, with lists a `const` can
@@ -120,6 +121,37 @@ pub struct StaticChoice {
     pub value: &'static str,
     /// What a form shows. Not empty.
     pub label: &'static str,
+}
+
+impl StaticSettingsSchema {
+    /// Every field's default: the settings "reset to defaults" gives, and what a native series
+    /// draws with until the user changes something.
+    #[must_use]
+    pub fn defaults(&self) -> Settings {
+        self.groups
+            .iter()
+            .flat_map(|group| group.fields)
+            .fold(Settings::new(), |settings, field| {
+                settings.with(field.name, field.kind.default_value())
+            })
+    }
+}
+
+impl StaticFieldKind {
+    /// The default, as the setting holds it.
+    #[must_use]
+    pub fn default_value(&self) -> Setting {
+        match *self {
+            Self::Int { default, .. } => Setting::Int(default),
+            Self::F64 { default, .. } => Setting::F64(default),
+            Self::Bool { default } => Setting::Bool(default),
+            Self::Text { default }
+            | Self::Choice { default, .. }
+            | Self::Colour { default }
+            | Self::Column { default, .. } => Setting::Str(default.into()),
+            Self::LineStyle { default } => Setting::Str(default.name().into()),
+        }
+    }
 }
 
 impl StaticField {

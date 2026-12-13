@@ -319,8 +319,9 @@ reports the series as failed and draws nothing for it until the user reloads it.
 Each shape in a Series drawn response names a row of the main input, and the host tags it with
 the series' id as `Target::Series` for `hit_test` (ADR 0033). The host drops a shape whose row is
 at or past the main input's length. A mark that merges several rows, such as a candle zoomed out,
-names the last of them, the latest value it shows. Shapes come with every Draw, so a pointer move
-hit-tests against the last list.
+names the last of them, the latest value it shows. A bar that shows one row's value, such as
+a histogram's tallest bar in a pixel column, names that row. Shapes come with every Draw, so a
+pointer move hit-tests against the last list.
 
 The crosshair doesn't reach the series. The host builds it from the main input's key of the
 series the chart snaps to, which the app picks, usually the first series of the top pane, and
