@@ -32,7 +32,7 @@ mod zone;
 pub use achart_core::{AxisId, DrawingId, PaneId, SeriesId};
 pub use crosshair::{Crosshair, Snap};
 pub use detail::{Extremes, PixelColumns, pixel_columns};
-pub use fit::{AxisFit, FitColumn, SeriesFit};
+pub use fit::{AxisFit, AxisScale, FitColumn, SeriesFit};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };

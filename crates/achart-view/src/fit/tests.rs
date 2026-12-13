@@ -1,6 +1,6 @@
 //! Tests of fitting an axis to what the series on it declared (ADR 0065, #316).
 
-use super::{AxisFit, FitColumn, SeriesFit};
+use super::{AxisFit, AxisScale, FitColumn, SeriesFit};
 use crate::panes::{AxisSide, YAxis};
 use crate::scale::Span;
 use crate::viewport::{Viewport, YRange};
@@ -45,9 +45,9 @@ fn fit(columns: &[&str], include: &[f64]) -> AxisFit {
     }
 }
 
-/// What `fit` asks of its axis in `viewport`, with `inputs` as the series' datasets.
+/// What `fit` asks of a linear axis in `viewport`, with `inputs` as the series' datasets.
 fn extent(fit: &AxisFit, inputs: &[Option<&Dataset>], viewport: &Viewport) -> Option<(f64, f64)> {
-    SeriesFit { fit, inputs }.extent(viewport)
+    SeriesFit { fit, inputs }.extent(viewport, AxisScale::Linear)
 }
 
 /// An axis that fits its series.
@@ -259,10 +259,14 @@ fn an_axis_fits_every_series_on_it() {
         (vec![], None, "no series"),
     ];
     for (series, expected, case) in cases {
-        assert_eq!(fitted().y_span(&viewport, &series), expected, "{case}");
+        assert_eq!(
+            fitted().y_span(&viewport, &series, AxisScale::Linear),
+            expected,
+            "{case}"
+        );
     }
     assert_eq!(
-        fitted().y_span(&view(100, 200), &[candles, line]),
+        fitted().y_span(&view(100, 200), &[candles, line], AxisScale::Linear),
         None,
         "nothing visible"
     );
@@ -282,7 +286,103 @@ fn a_fixed_axis_ignores_its_series() {
         ..fitted()
     };
     assert_eq!(
-        fixed.y_span(&view(0, 30), &[candles]),
-        Some(Span::new(0.0, 100.0))
+        fixed.y_span(&view(0, 30), &[candles], AxisScale::Linear),
+        Some(Span::new(0.0, 100.0)),
+        "linear"
+    );
+    assert_eq!(
+        fixed.y_span(&view(0, 30), &[candles], AxisScale::Log),
+        Some(Span::new(0.0, 100.0)),
+        "log: a fixed range is the user's, so the app checks it when it builds the scale"
+    );
+}
+
+/// What a series with `highs` and `lows` in view and `include` asks of a linear axis and of a
+/// log one.
+fn linear_and_log(highs: &[f64], lows: &[f64], include: &[f64]) -> [Option<(f64, f64)>; 2] {
+    let dataset = bars(&[10, 20], highs, lows);
+    let declared = fit(&["high", "low"], include);
+    let inputs = [Some(&dataset)];
+    let series = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    [AxisScale::Linear, AxisScale::Log].map(|scale| series.extent(&view(0, 100), scale))
+}
+
+#[test]
+fn a_log_axis_fits_only_values_above_zero() {
+    assert_eq!(
+        linear_and_log(&[5.0, 8.0], &[0.0, 2.0], &[]),
+        [Some((0.0, 8.0)), Some((2.0, 8.0))],
+        "a column with a zero"
+    );
+    assert_eq!(
+        linear_and_log(&[3.0, 8.0], &[-4.0, -0.0], &[]),
+        [Some((-4.0, 8.0)), Some((3.0, 8.0))],
+        "a negative column beside a positive one"
+    );
+    assert_eq!(
+        linear_and_log(&[3.0, 8.0], &[1.5, 2.0], &[0.0]),
+        [Some((0.0, 8.0)), Some((1.5, 8.0))],
+        "a histogram's base of 0 isn't included"
+    );
+    assert_eq!(
+        linear_and_log(&[3.0, 8.0], &[1.5, 2.0], &[0.5]),
+        [Some((0.5, 8.0)), Some((0.5, 8.0))],
+        "an included value above zero is"
+    );
+    assert_eq!(
+        linear_and_log(&[0.0, -1.0], &[-2.0, -3.0], &[0.0]),
+        [Some((-3.0, 0.0)), None],
+        "nothing above zero"
+    );
+    assert_eq!(
+        linear_and_log(&[f64::MIN_POSITIVE, -1.0], &[-2.0, -3.0], &[]),
+        [
+            Some((-3.0, f64::MIN_POSITIVE)),
+            Some((f64::MIN_POSITIVE, f64::MIN_POSITIVE))
+        ],
+        "the smallest value above zero"
+    );
+}
+
+#[test]
+fn a_log_axis_with_nothing_above_zero_is_an_empty_axis() {
+    let viewport = view(0, 100);
+    let volume = bars(&[10, 20], &[0.0, 0.0], &[0.0, 0.0]);
+    let histogram_fit = fit(&["high"], &[0.0]);
+    let inputs = [Some(&volume)];
+    let histogram = SeriesFit {
+        fit: &histogram_fit,
+        inputs: &inputs,
+    };
+    assert_eq!(
+        fitted().y_span(&viewport, &[histogram], AxisScale::Log),
+        fitted().y_span(&viewport, &[], AxisScale::Log),
+        "a histogram of zeros fits as no series at all"
+    );
+    assert_eq!(
+        fitted().y_span(&viewport, &[histogram], AxisScale::Log),
+        None,
+        "which has no span"
+    );
+    assert_eq!(
+        fitted().y_span(&viewport, &[histogram], AxisScale::Linear),
+        Some(Span::new(-1.0, 1.0)),
+        "a linear axis widens the zeros"
+    );
+
+    let price = bars(&[10, 20], &[0.5, 0.5], &[0.5, 0.5]);
+    let price_fit = fit(&["high"], &[]);
+    let price_inputs = [Some(&price)];
+    let line = SeriesFit {
+        fit: &price_fit,
+        inputs: &price_inputs,
+    };
+    assert_eq!(
+        fitted().y_span(&viewport, &[histogram, line], AxisScale::Log),
+        Some(Span::new(0.495, 0.505)),
+        "the zeros beside a positive line leave the line's span, widened and above zero"
     );
 }

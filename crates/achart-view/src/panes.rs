@@ -8,7 +8,7 @@ use core::fmt;
 
 use achart_core::{AxisId, PaneId};
 
-use crate::fit::SeriesFit;
+use crate::fit::{AxisScale, SeriesFit};
 use crate::scale::Span;
 use crate::viewport::{Viewport, YRange, widened};
 
@@ -113,19 +113,27 @@ impl core::error::Error for LayoutError {}
 impl YAxis {
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
     /// the highest value every series on the axis asks it to fit in `viewport`, as
-    /// [`SeriesFit::extent`] reads them.
+    /// [`SeriesFit::extent`] reads them for an axis on `scale`.
     ///
     /// Each series is fitted over its own rows in view, so series with different keys can share
-    /// an axis. With no values to fit the answer is `None`. Equal lowest and highest values are
-    /// widened as [`Viewport::y_span`] widens them.
+    /// an axis. With no values to fit the answer is `None`, as it is on a log axis whose values
+    /// are all at or below zero. Equal lowest and highest values are widened as
+    /// [`Viewport::y_span`] widens them, which keeps a positive value above zero. A fixed span
+    /// is the user's and comes back as it is on a log axis too, where an end at or below zero
+    /// makes [`LogScale::new`](crate::LogScale::new) fail.
     #[must_use]
-    pub fn y_span(&self, viewport: &Viewport, series: &[SeriesFit<'_>]) -> Option<Span> {
+    pub fn y_span(
+        &self,
+        viewport: &Viewport,
+        series: &[SeriesFit<'_>],
+        scale: AxisScale,
+    ) -> Option<Span> {
         match self.y {
             YRange::Fixed(span) => Some(span),
             YRange::Auto => {
                 let (low, high) = series
                     .iter()
-                    .filter_map(|one| one.extent(viewport))
+                    .filter_map(|one| one.extent(viewport, scale))
                     .reduce(|(low, high), (other_low, other_high)| {
                         (low.min(other_low), high.max(other_high))
                     })?;
@@ -564,6 +572,7 @@ fn check_id(id: u64) -> Result<(), LayoutError> {
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
     use super::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, YAxis};
+    use crate::fit::AxisScale;
     use crate::scale::{LinearScale, Span};
     use crate::viewport::{Viewport, YRange};
     use achart_core::Timestamp;
@@ -1233,7 +1242,9 @@ mod tests {
         assert_eq!(layout.axis_pixels(AxisId(99), CHART), None, "no such axis");
 
         let rsi_scale = LinearScale::new(
-            rsi_axis.y_span(&view(0, 10), &[]).unwrap(),
+            rsi_axis
+                .y_span(&view(0, 10), &[], AxisScale::Linear)
+                .unwrap(),
             layout.axis_pixels(rsi, CHART).unwrap(),
         )
         .unwrap();

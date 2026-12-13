@@ -4,6 +4,27 @@ pub use achart_view::ChartId
 pub use achart_view::DrawingId
 pub use achart_view::PaneId
 pub use achart_view::SeriesId
+pub enum achart_view::AxisScale
+pub achart_view::AxisScale::Linear
+pub achart_view::AxisScale::Log
+impl core::clone::Clone for achart_view::AxisScale
+pub fn achart_view::AxisScale::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::AxisScale
+impl core::cmp::PartialEq for achart_view::AxisScale
+pub fn achart_view::AxisScale::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::AxisScale
+pub fn achart_view::AxisScale::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::AxisScale
+impl core::marker::StructuralPartialEq for achart_view::AxisScale
+impl core::marker::Forget for achart_view::AxisScale
+impl core::marker::Freeze for achart_view::AxisScale
+impl core::marker::Move for achart_view::AxisScale
+impl core::marker::Send for achart_view::AxisScale
+impl core::marker::Sync for achart_view::AxisScale
+impl core::marker::Unpin for achart_view::AxisScale
+impl core::marker::UnsafeUnpin for achart_view::AxisScale
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisScale
+impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisScale
 pub enum achart_view::AxisSide
 pub achart_view::AxisSide::Hidden
 pub achart_view::AxisSide::Left
@@ -1000,7 +1021,7 @@ pub struct achart_view::SeriesFit<'a>
 pub achart_view::SeriesFit::fit: &'a achart_view::AxisFit
 pub achart_view::SeriesFit::inputs: &'a [core::option::Option<&'a achart_core::dataset::Dataset>]
 impl achart_view::SeriesFit<'_>
-pub fn achart_view::SeriesFit<'_>::extent(&self, &achart_view::Viewport) -> core::option::Option<(f64, f64)>
+pub fn achart_view::SeriesFit<'_>::extent(&self, &achart_view::Viewport, achart_view::AxisScale) -> core::option::Option<(f64, f64)>
 impl<'a> core::clone::Clone for achart_view::SeriesFit<'a>
 pub fn achart_view::SeriesFit<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for achart_view::SeriesFit<'a>
@@ -1256,7 +1277,7 @@ pub achart_view::YAxis::id: achart_core::series::AxisId
 pub achart_view::YAxis::side: achart_view::AxisSide
 pub achart_view::YAxis::y: achart_view::YRange
 impl achart_view::YAxis
-pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
+pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>], achart_view::AxisScale) -> core::option::Option<achart_view::Span>
 impl core::clone::Clone for achart_view::YAxis
 pub fn achart_view::YAxis::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::YAxis
