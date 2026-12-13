@@ -18,8 +18,11 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Mutation tests: CI runs them on every PR. Run `cargo mutants --in-diff <(git diff HEAD)`
   locally only to fix a mutant CI reported missed.
 
-While iterating, lint and test only the crates you changed (`-p <crate>`). The pre-push hook
-runs the whole workspace once, and CI runs everything.
+While iterating, lint and test only the crates you changed (`-p <crate>`), plus the crates
+that depend on them when you change a public API. Don't run the workspace-wide commands above
+yourself before pushing: the pre-push hook runs them and blocks the push on a failure, and CI
+runs everything. Several agents often build on this machine at once, and each workspace-wide
+run in a fresh worktree compiles wasmtime and Cranelift.
 
 Hooks: rustfmt runs after every Edit/Write, an edit that adds a dependency to a `Cargo.toml`
 asks the user first, and a Stop hook runs clippy when `.rs`/`.toml`
