@@ -281,18 +281,21 @@ fn linear_map(
                 min: *min,
                 max: *max,
             };
-            let nearest = match round_half_up(result) {
-                Rounded::Int(rounded) if (*min..=*max).contains(&rounded) => {
-                    return Ok(Setting::Int(rounded));
+            // The nearest whole number inside the limits, and whether the result was already.
+            let (nearest, inside) = match round_half_up(result) {
+                Rounded::Int(rounded) => {
+                    let nearest = rounded.max(*min).min(*max);
+                    (nearest, nearest == rounded)
                 }
-                Rounded::Int(rounded) if rounded < *min => *min,
-                Rounded::Below => *min,
-                Rounded::Int(_) | Rounded::Above => *max,
+                Rounded::Below => (*min, false),
+                Rounded::Above => (*max, false),
                 Rounded::NotANumber => return Err(problem),
             };
-            match out_of_range {
-                OutOfRange::Clamp => Ok(Setting::Int(nearest)),
-                OutOfRange::Reset => Err(problem),
+            match (inside, out_of_range) {
+                (true, OutOfRange::Clamp | OutOfRange::Reset) | (false, OutOfRange::Clamp) => {
+                    Ok(Setting::Int(nearest))
+                }
+                (false, OutOfRange::Reset) => Err(problem),
             }
         }
         Some(FieldKind::F64 { min, max, .. }) => {

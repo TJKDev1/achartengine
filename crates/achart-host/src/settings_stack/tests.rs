@@ -218,6 +218,7 @@ fn a_layer_that_doesnt_decode_isnt_applied() {
 
 #[test]
 fn a_layer_past_the_byte_limit_isnt_decoded() {
+    assert_eq!(MAX_LAYER_BYTES, 65_536, "64 KiB");
     let at_limit = vec![0x90; MAX_LAYER_BYTES];
     let past_limit = vec![0x90; MAX_LAYER_BYTES + 1];
     let resolved = resolved(&[layer("At", 2, &at_limit), layer("Past", 2, &past_limit)]);

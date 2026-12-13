@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use crate::settings_stack::MAX_LAYER_BYTES;
 
 use super::{
-    DropReason, Dropped, Migration, Rounded, TWO_TO_52, TWO_TO_63, migrate, round_half_up,
+    DropReason, Dropped, Migration, Rounded, TWO_TO_52, TWO_TO_63, floor, migrate, round_half_up,
 };
 
 const MACD: StaticSettingsSchema = StaticSettingsSchema {
@@ -637,4 +637,27 @@ fn migration_work_grows_with_the_values_not_with_values_times_steps() {
     let took = started.elapsed();
     assert_eq!(drops.len(), FULL_LAYER);
     assert!(took.as_secs() < 5, "{took:?}");
+}
+
+#[test]
+fn floor_keeps_a_whole_number() {
+    for value in [-3.0, -1.0, 0.0, 2.0, TWO_TO_52 - 1.0, TWO_TO_52, -TWO_TO_52] {
+        assert_eq!(floor(value).to_bits(), value.to_bits(), "{value}");
+    }
+    assert_eq!(floor(-2.5).to_bits(), (-3.0_f64).to_bits());
+    assert_eq!(floor(2.5).to_bits(), 2.0_f64.to_bits());
+}
+
+#[test]
+fn a_linear_map_keeps_a_result_on_a_limit() {
+    for (multiply, fast) in [(1.0, 500), (0.002, 1)] {
+        let map = linear("fast", multiply, 0.0, OutOfRange::Reset);
+        let (values, drops) = map_one(map, Settings::new().with("fast", 500_i64));
+        assert_eq!(
+            values,
+            Settings::new().with("fast", i64::from(fast)),
+            "{multiply}"
+        );
+        assert_eq!(drops, Vec::new());
+    }
 }
