@@ -66,7 +66,9 @@ pub use trust::{
     PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,
     describe_host,
 };
-pub use window::{App, MultiWindowApp, WindowIcon, WindowOptions, run, run_windows, step_time};
+pub use window::{
+    App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, run, run_windows, step_time,
+};
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;

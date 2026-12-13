@@ -116,6 +116,27 @@ impl core::marker::Unpin for achart_desktop::DesktopError
 impl core::marker::UnsafeUnpin for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DesktopError
+pub enum achart_desktop::FileDrop
+pub achart_desktop::FileDrop::Cancelled
+pub achart_desktop::FileDrop::Dropped(alloc::vec::Vec<std::path::PathBuf>)
+pub achart_desktop::FileDrop::Hovered(alloc::vec::Vec<std::path::PathBuf>)
+impl core::clone::Clone for achart_desktop::FileDrop
+pub fn achart_desktop::FileDrop::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::FileDrop
+impl core::cmp::PartialEq for achart_desktop::FileDrop
+pub fn achart_desktop::FileDrop::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::FileDrop
+pub fn achart_desktop::FileDrop::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::FileDrop
+impl core::marker::Forget for achart_desktop::FileDrop
+impl core::marker::Freeze for achart_desktop::FileDrop
+impl core::marker::Move for achart_desktop::FileDrop
+impl core::marker::Send for achart_desktop::FileDrop
+impl core::marker::Sync for achart_desktop::FileDrop
+impl core::marker::Unpin for achart_desktop::FileDrop
+impl core::marker::UnsafeUnpin for achart_desktop::FileDrop
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FileDrop
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FileDrop
 pub enum achart_desktop::FileProblem
 pub achart_desktop::FileProblem::BadName
 pub achart_desktop::FileProblem::Invalid(achart_draw::theme::file::FileError)
@@ -1336,6 +1357,7 @@ pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, ac
 pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::draw(&mut self, &achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
@@ -1346,6 +1368,7 @@ pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_de
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::draw(&mut self, &achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::file_drop(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, achart_desktop::WindowKey, bool)
 pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>

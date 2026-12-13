@@ -1,6 +1,7 @@
 //! The windows and winit's event loop, which tick the host and draw the app.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -73,6 +74,18 @@ pub trait App {
     /// Whatever stops the app; [`run`] returns it.
     fn close_requested(&mut self, _host: &mut Host) -> Result<bool, DesktopError> {
         Ok(true)
+    }
+
+    /// Files are dragged over the window, leave it, or are dropped on it, as `drop` says. An
+    /// app highlights the window while files hover over it, and installs, imports or opens them
+    /// once the user drops them. Returns whether the window should draw again. The default
+    /// ignores it and returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn file_drop(&mut self, _host: &mut Host, _drop: &FileDrop) -> Result<bool, DesktopError> {
+        Ok(false)
     }
 
     /// Called when a step fails, with the error [`Host::step`] returned. The default stops the
@@ -194,6 +207,23 @@ pub trait MultiWindowApp {
         self.theme()
     }
 
+    /// Files are dragged over the window `window`, leave it, or are dropped on it, as
+    /// [`App::file_drop`] says. Returns whether the windows should draw again. After it the bus
+    /// delivers, as after [`input`](Self::input), so what the app published reaches the other
+    /// windows at once.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn file_drop(
+        &mut self,
+        _host: &mut Host,
+        _window: WindowKey,
+        _drop: &FileDrop,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
     /// Called when a step fails, as [`App::step_failed`] is.
     ///
     /// # Errors
@@ -220,6 +250,25 @@ pub trait MultiWindowApp {
     ) -> Result<(), DesktopError> {
         Ok(())
     }
+}
+
+/// Files dragged over a window or dropped on it, which [`App::file_drop`] and
+/// [`MultiWindowApp::file_drop`] get.
+///
+/// A drag that enters the window gives `Hovered` with every file it carries, and dropping them
+/// gives `Dropped` with the same files, so an app asks once about a drop of several plugins.
+/// No `Cancelled` follows a drop, so an app clears its highlight on `Dropped` as well.
+/// `Cancelled` can come with no `Hovered` before it, because macOS reports any drag leaving the
+/// window, files or not, so clearing a highlight that isn't shown must do nothing. Wayland
+/// reports no drags: winit doesn't support them there yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileDrop {
+    /// The files are dragged over the window, in the order the system lists them.
+    Hovered(Vec<PathBuf>),
+    /// The drag left the window without a drop.
+    Cancelled,
+    /// The files were dropped on the window, in the order the system lists them.
+    Dropped(Vec<PathBuf>),
 }
 
 /// How [`run`] and [`run_windows`] set up the windows and how often they step the graph.
@@ -307,6 +356,7 @@ pub fn run_windows(
         last_step: None,
         failure: None,
         system_mode: None,
+        drops: PendingDrops::default(),
     };
     EventLoop::new()?.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
@@ -344,6 +394,46 @@ fn system_mode_change(last: Option<Mode>, theme: Option<SystemTheme>) -> Option<
         SystemTheme::Dark => Mode::Dark,
     };
     (last != Some(mode)).then_some(mode)
+}
+
+/// The file drops winit reported since the loop last handed them to the app.
+///
+/// The system gives a drag's files as one group, and winit 0.30 splits it into an event for
+/// each file, all sent before the loop waits again. Joining a window's run of hovers, or of
+/// drops, gives the app the group back.
+#[derive(Debug, Default)]
+struct PendingDrops(Vec<(WindowKey, FileDrop)>);
+
+impl PendingDrops {
+    /// Keeps `event` if it is about files, joined to the last drop if that is of the same kind
+    /// in the same window.
+    fn add(&mut self, window: WindowKey, event: &WindowEvent) {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "three of winit's many window events are about files"
+        )]
+        let (path, hovered) = match event {
+            WindowEvent::HoveredFile(path) => (path, true),
+            WindowEvent::DroppedFile(path) => (path, false),
+            WindowEvent::HoveredFileCancelled => {
+                self.0.push((window, FileDrop::Cancelled));
+                return;
+            }
+            _ => return,
+        };
+        let last = self.0.last_mut().filter(|(key, _)| *key == window);
+        match (last, hovered) {
+            (Some((_, FileDrop::Hovered(paths))), true)
+            | (Some((_, FileDrop::Dropped(paths))), false) => paths.push(path.clone()),
+            (Some(_) | None, true) => self.0.push((window, FileDrop::Hovered(vec![path.clone()]))),
+            (Some(_) | None, false) => self.0.push((window, FileDrop::Dropped(vec![path.clone()]))),
+        }
+    }
+
+    /// The drops in the order they came, each with its window, leaving none.
+    fn take(&mut self) -> Vec<(WindowKey, FileDrop)> {
+        std::mem::take(&mut self.0)
+    }
 }
 
 /// The attributes of a window titled `title`, with the icon in `options`.
@@ -433,6 +523,15 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
 
     fn focused(&mut self, _: WindowKey, _: bool) {}
 
+    fn file_drop(
+        &mut self,
+        host: &mut Host,
+        _: WindowKey,
+        drop: &FileDrop,
+    ) -> Result<bool, DesktopError> {
+        self.app.file_drop(host, drop)
+    }
+
     fn theme(&self) -> Option<&Theme> {
         self.app.theme()
     }
@@ -480,6 +579,8 @@ struct Runner<A> {
     failure: Option<DesktopError>,
     /// The mode the app was last told the system shows.
     system_mode: Option<Mode>,
+    /// The file drops the app gets before the loop waits again.
+    drops: PendingDrops,
 }
 
 impl<A: MultiWindowApp> Runner<A> {
@@ -585,6 +686,18 @@ impl<A: MultiWindowApp> Runner<A> {
         self.delivered()
     }
 
+    /// Hands the app the file drops winit reported, and delivers what it published.
+    fn file_drops(&mut self) -> Result<(), DesktopError> {
+        for (key, drop) in self.drops.take() {
+            if self.app.file_drop(&mut self.host, key, &drop)? {
+                self.redraw_all();
+            }
+            self.host.deliver();
+            self.delivered()?;
+        }
+        Ok(())
+    }
+
     /// Tells the app the system shows `theme`, if that's news, and draws again if the app asks.
     fn system_theme(&mut self, theme: Option<SystemTheme>) {
         if let Some(mode) = system_mode_change(self.system_mode, theme) {
@@ -632,6 +745,7 @@ impl<A: MultiWindowApp> Runner<A> {
         if let Some(input) = input {
             self.input(key, &input)?;
         }
+        self.drops.add(key, event);
         match *event {
             WindowEvent::CloseRequested => {
                 self.app.close_requested(&mut self.host, key)?;
@@ -690,6 +804,17 @@ impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
             return;
         };
         let handled = self.on_window_event(key, &event);
+        if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
+            self.fail(event_loop, failure);
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // winit has sent every file of a drag by now, so the app gets them as one group.
+        if self.drops.0.is_empty() {
+            return;
+        }
+        let handled = self.file_drops();
         if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
