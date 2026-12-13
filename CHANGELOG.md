@@ -124,8 +124,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   history with app edits (#317, ADR 0065).
 - **core, view, workspace:** `SeriesId`, `PaneId` and `AxisId` moved to `achart-core`, and
   `achart-view` re-exports them. `HostEdit` and `SavedEdit` have `AddSeries`, `SetSeries`,
-  `RemoveSeries` and `MoveSeries` variants, `LoadError` has `SeriesIdTooHigh`, `SeriesIdTwice`,
-  `NoSuchSeriesOwner` and `NoSuchPlacementChart`, and `SavedGraph` has a `series` field.
+  `RemoveSeries` and `MoveSeries` variants, `LoadError` has `SeriesIdTooHigh`, `SeriesIdTwice` and
+  `NoSuchSeriesOwner`, and `SavedGraph` has a `series` field.
   `Graph::remove_chart` and `Graph::remove_window` also remove the series the chart or window
   owns, and a chart removal takes the chart out of other series' placements, in one group.
   `Host::save_workspace` refuses a graph with series until format version 6 (#285, ADR 0065).
@@ -178,8 +178,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** `DesktopError` has a `Settings` variant for a refused settings edit, so
   exhaustive matches on it need a new arm, and `Host::replace` returns a `StackError` (#297).
 - **core:** `Graph::load` drops a series' placement on a chart that wasn't saved and reports it
-  in the new `Loaded::unplaced`, in place of refusing the file with
-  `LoadError::NoSuchPlacementChart`, which is gone. `Loaded` gains the field (#315, ADR 0065).
+  in the new `Loaded::unplaced`, as an `Unplaced` (#315, ADR 0065).
 
 ### Added
 

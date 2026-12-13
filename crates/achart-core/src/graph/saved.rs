@@ -242,26 +242,31 @@ pub struct Loaded {
     /// ([`NodeFactory::settings_version`] gives `None`) skips the settings version check.
     pub history_dropped: Option<HistoryDropped>,
     /// The placements the load dropped because their chart wasn't saved, in the order of the
-    /// saved series (ADR 0065). The series stays with its other placements, or none.
+    /// saved series and of each series' placements (ADR 0065). The series stays with its other
+    /// placements, or none.
     pub unplaced: Vec<Unplaced>,
 }
 
-/// A placement a load dropped because the chart or the pane it names is gone (ADR 0065).
+/// A placement [`Graph::load`] dropped because its chart wasn't saved (ADR 0065).
+///
+/// The graph keeps pane ids without reading them, so it can't tell a pane that is gone. Dropping
+/// a placement whose pane is gone needs the charts' layouts to name the graph's charts, which
+/// comes with #357.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unplaced {
     /// The series it was a placement of.
     pub series: SeriesId,
-    /// The placement.
+    /// The placement it dropped.
     pub placement: Placement,
 }
 
 impl fmt::Display for Unplaced {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Placement { chart, pane, axis } = self.placement;
+        let Placement { chart, pane, .. } = self.placement;
         write!(
             f,
-            "{} was on pane {} and axis {} of {chart}, which is gone",
-            self.series, pane.0, axis.0
+            "{} was on pane {} of {chart}, which is gone",
+            self.series, pane.0
         )
     }
 }
@@ -615,7 +620,7 @@ impl Graph {
         }
         let mut unplaced = Vec::new();
         for saved_series in &saved.series {
-            let (series, dropped) = saved.placed(saved_series);
+            let (series, dropped) = saved.split_placements(saved_series);
             unplaced.extend(dropped);
             graph.put_series(saved_series.id, graph.series.len(), series);
         }
@@ -885,16 +890,17 @@ impl SavedGraph {
             .collect()
     }
 
-    /// `saved`'s series without its placements on charts that aren't saved, and those
-    /// placements.
-    fn placed(&self, saved: &SavedSeries) -> (Series, Vec<Unplaced>) {
-        let mut series = saved.series.clone();
+    /// `series` without its placements on charts that weren't saved, and those placements as
+    /// [`Unplaced`].
+    fn split_placements(&self, series: &SavedSeries) -> (Series, Vec<Unplaced>) {
+        let id = series.id;
+        let mut series = series.series.clone();
         let mut unplaced = Vec::new();
         series.placements.retain(|&placement| {
             let kept = self.charts.contains_key(&placement.chart);
             if !kept {
                 unplaced.push(Unplaced {
-                    series: saved.id,
+                    series: id,
                     placement,
                 });
             }

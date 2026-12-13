@@ -5,6 +5,7 @@
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::{Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, Unplaced};
+use crate::Timestamp;
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::journal::HostEdit;
 use crate::series::{AxisId, MAX_SERIES_ID, PaneId, Placement, Series, SeriesError, SeriesId};
@@ -604,13 +605,52 @@ fn a_load_drops_and_reports_placements_on_charts_not_saved() {
     );
     assert_eq!(
         lost[0].to_string(),
-        "series 1 was on pane 3 and axis 0 of chart 8, which is gone"
+        "series 1 was on pane 3 of chart 8, which is gone"
     );
     let whole = Graph::load(&four_series().save(), &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
         whole.unplaced,
         [],
         "nothing is reported when every chart is saved"
+    );
+}
+
+#[test]
+fn a_series_that_loses_every_placement_loads_with_none() {
+    let mut saved = four_series().save();
+    let gone = ChartId(8);
+    saved.series[2].series.placements = vec![on(gone, 0)];
+    let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
+    assert_eq!(
+        loaded.unplaced,
+        [Unplaced {
+            series: SeriesId(2),
+            placement: on(gone, 0),
+        }]
+    );
+    let mut expected = four_series().save().series;
+    expected[2].series.placements = Vec::new();
+    assert_eq!(
+        loaded.graph.save().series,
+        expected,
+        "the series stays, placed nowhere"
+    );
+}
+
+#[test]
+fn a_replay_of_a_load_that_dropped_placements_ends_with_the_same_graph() {
+    let mut saved = four_series().save();
+    saved.series[1].series.placements.push(on(ChartId(8), 2));
+    let mut loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)))
+        .unwrap()
+        .graph;
+    loaded.step(Timestamp(1)).unwrap();
+    let (replayed, results) = replay_all(&loaded, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(
+        replayed.save(),
+        loaded.save(),
+        "the journal holds the series as loaded, without the placement"
     );
 }
 
