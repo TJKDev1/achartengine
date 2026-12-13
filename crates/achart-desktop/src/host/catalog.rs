@@ -6,11 +6,14 @@ use std::rc::Rc;
 
 use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::SERVICE;
-use achart_host::{Grants, HostServices, Limits, PluginCatalog, Runtime, StorageBackend};
+use achart_host::{
+    Grants, HostServices, Limits, NetBackend, PluginCatalog, Runtime, StorageBackend,
+};
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults};
 use crate::DesktopError;
+use crate::net::Network;
 use crate::storage::FileStorage;
 
 /// A source's catalog on wasmtime.
@@ -35,9 +38,11 @@ impl Host {
     /// your defaults and the workspace's values. A workspace with no node of the plugin has no
     /// copy yet, so `your_defaults`, the plugin's section of the preferences file, stands in
     /// for it. The catalog runs with the plugin's grants, serves the app over the bus, keeps its
-    /// store apart from its nodes' and outside the workspace, and gets no commands. It gets no
-    /// network yet (#430). It isn't a node, so nothing it does reaches the graph, the journal
-    /// or the undo history.
+    /// store apart from its nodes' and outside the workspace, and gets no commands and no
+    /// secrets, as the host gives its nodes none. It reaches the network as the plugin's nodes
+    /// do, under the plugin's id, so their requests share the plugin's place in the queue, and
+    /// closing it closes the connections and event streams it opened. It isn't a node, so
+    /// nothing it does reaches the graph, the journal or the undo history.
     ///
     /// The app sends it a request for each page with [`Bus::call_catalog`] on
     /// [`bus`](Self::bus), and [`step_catalogs`](Self::step_catalogs) runs it.
@@ -72,11 +77,13 @@ impl Host {
         let id = &loaded.manifest.id;
         let storage: Rc<RefCell<dyn StorageBackend>> =
             Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
+        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
         let services = HostServices::new(
             self.logs.clone(),
             Grants::new(&loaded.manifest, &loaded.approved),
         )
         .with_storage(id, storage)
+        .with_net(id, network)
         .with_bus(self.bus.clone())
         .with_services(id, loaded.services.clone())
         .for_catalog();
@@ -93,8 +100,8 @@ impl Host {
         Ok(())
     }
 
-    /// Closes the catalog of `plugin`, failing the requests it hasn't answered. Returns whether
-    /// it was open.
+    /// Closes the catalog of `plugin`, failing the requests it hasn't answered and closing its
+    /// connections and event streams. Returns whether it was open.
     pub fn close_catalog(&mut self, plugin: &str) -> bool {
         self.catalogs.remove(plugin).is_some()
     }
@@ -109,14 +116,18 @@ impl Host {
         self.catalogs.keys().map(String::as_str)
     }
 
-    /// Delivers the bus, runs each open catalog that a request or a host call's result waits
-    /// for at `now`, the step time, and delivers again, so the answers they sent reach their
-    /// replies. The app calls it while its picker is open, as often as it steps the graph or
-    /// more. A catalog that fails is closed, and returned.
+    /// Passes on what the network received, delivers the bus, runs each open catalog that a
+    /// request or a host call's result waits for at `now`, the step time, and delivers again,
+    /// so the answers they sent reach their replies. The app calls it while its picker is open,
+    /// as often as it steps the graph or more. A response to a catalog wakes the event loop as
+    /// a node's does, and the step it runs passes the response on, so the app also calls this
+    /// from [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered) to answer at once.
+    /// A catalog that fails is closed, and returned.
     ///
     /// `now` must not go back, as for [`step`](Self::step).
     #[must_use = "a catalog that failed is closed, which the picker shows"]
     pub fn step_catalogs(&mut self, now: Timestamp) -> Vec<CatalogFailed> {
+        self.network.borrow_mut().deliver();
         self.deliver();
         let mut failed = Vec::new();
         self.catalogs.retain(|plugin, catalog| {

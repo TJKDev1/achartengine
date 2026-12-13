@@ -1,15 +1,19 @@
 use achart_abi::SettingsCodec as _;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use achart_abi::ErrorKind;
 use achart_abi::Settings;
 use achart_core::{NodeError, Timestamp};
-use achart_host::catalog::{CatalogAnswer, CatalogRequest, SERVICE};
+use achart_host::catalog::{CatalogAnswer, CatalogRequest, Problem, SERVICE};
+use achart_host::manifest::Permission;
 use achart_host::{Reply, read_manifest};
 
 use super::CatalogFailed;
 use crate::host::tests::wasm;
 use crate::host::{LayerTarget, TargetScope, Variant, YourDefaults};
+use crate::net::tests::{http_server, reply, silent_server, wait_for_hang_up};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::{DesktopError, Host};
@@ -281,4 +285,101 @@ fn a_workspace_with_a_node_of_the_plugin_reads_no_defaults_from_the_file() {
         Some(&"symbols".into()),
         "its copy, which is empty, stands for your defaults"
     );
+}
+
+/// A host with the catalog test plugin loaded with only `approved`, its stores under `folder`.
+fn host_approving(folder: &Path, approved: &[Permission]) -> Host {
+    let mut host = Host::new(
+        1,
+        FileStorage::new(folder, 10_000),
+        FileStorage::new(catalogs(folder), 10_000),
+    )
+    .unwrap();
+    host.load_plugin(&wasm("achart-test-plugin-catalog"), approved)
+        .unwrap();
+    host
+}
+
+/// The approval of the catalog's store and of `host`, a server on 127.0.0.1, which the
+/// plugin's `user-hosts` takes as its `net` grant.
+fn approving(host: &str) -> Vec<Permission> {
+    vec![
+        Permission::Storage,
+        Permission::Net(vec![host.into()]),
+        Permission::UserHosts,
+    ]
+}
+
+/// Your defaults for the online catalog, fetching `url`.
+fn online(url: &str) -> Settings {
+    defaults("online").with("url", url)
+}
+
+/// Steps the catalogs as the network's wake rings, as the event loop does, until `reply` has
+/// its answer.
+fn answer(host: &mut Host, reply: &Reply) -> CatalogAnswer {
+    let (rang, rings) = mpsc::channel();
+    host.network_wake().set(move || {
+        let _gone = rang.send(());
+    });
+    // 100 waits of at most 50 ms: 5 seconds.
+    for now in 1..=100 {
+        assert_eq!(host.step_catalogs(Timestamp(now)), []);
+        if let Some(answer) = reply.take() {
+            return CatalogAnswer::decode(&answer.unwrap().message).unwrap();
+        }
+        let _quiet = rings.recv_timeout(Duration::from_millis(50));
+    }
+    panic!("the catalog didn't answer in time");
+}
+
+#[test]
+fn a_catalog_answers_a_page_from_a_server_its_grant_names() {
+    let (port, requests) = http_server(vec![reply("200 OK", &[], b"AAA\nBBB\n")]);
+    let server = format!("127.0.0.1:{port}");
+    let folder = empty_folder("catalog-net");
+    let mut host = host_approving(&folder, &approving(&server));
+    let url = format!("http://{server}/list");
+    host.open_catalog(CATALOG, yours(&online(&url))).unwrap();
+    let reply = ask(&host, "");
+    let CatalogAnswer::Page(page) = answer(&mut host, &reply) else {
+        panic!("a page");
+    };
+    let ids: Vec<&str> = page.entries.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, ["AAA", "BBB"], "the symbols in the response");
+    let request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        request.starts_with(b"GET /list "),
+        "{}",
+        String::from_utf8_lossy(&request)
+    );
+}
+
+#[test]
+fn a_catalog_without_a_grant_for_the_server_answers_denied() {
+    let folder = empty_folder("catalog-net-denied");
+    let mut host = host_approving(&folder, &approving("127.0.0.1:1"));
+    host.open_catalog(CATALOG, yours(&online("http://127.0.0.1:2/list")))
+        .unwrap();
+    let reply = ask(&host, "");
+    let CatalogAnswer::Problem { problem, message } = answer(&mut host, &reply) else {
+        panic!("a refused fetch is a problem");
+    };
+    assert_eq!(problem, Problem::Denied, "{message}");
+    assert!(message.contains("127.0.0.1:2"), "{message}");
+}
+
+#[test]
+fn closing_a_catalog_closes_its_event_streams() {
+    let (port, accepted) = silent_server();
+    let server = format!("127.0.0.1:{port}");
+    let folder = empty_folder("catalog-net-close");
+    let mut host = host_approving(&folder, &approving(&server));
+    let url = format!("http://{server}/events");
+    host.open_catalog(CATALOG, yours(&online(&url))).unwrap();
+    let reply = ask(&host, "stream");
+    assert!(matches!(answer(&mut host, &reply), CatalogAnswer::Page(_)));
+    let stream = accepted.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(host.close_catalog(CATALOG));
+    wait_for_hang_up(stream);
 }

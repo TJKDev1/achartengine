@@ -197,12 +197,15 @@ agree, since only the source knows which of its settings names the symbol.
 
 ### Network, keys and slow answers
 
-The catalog runs with the plugin's grants, as its nodes do. A host call it needs and isn't
-granted, such as a `net` host or a secret the user hasn't entered, is refused as Denied
-(ADR 0020), and the catalog answers the problem `Denied`, for which the app offers to review the
-plugin's grants (ADR 0059). `Unavailable` says the server can't be reached or turned the request
-away for now, and the app offers to try again; `Failed` is anything else. A message of at most
-1 KiB goes with each for the user. The engine sets no timeout, since it reads no wall clock
+The catalog runs with the plugin's grants, as its nodes do, and the desktop host gives it the
+network its nodes reach (ADR 0072) under the plugin's id: their requests share the plugin's
+place in the queue, a response wakes the event loop as a node's does, and closing the catalog
+closes the connections and event streams it opened (#430). As for nodes, the desktop host gives
+it no secrets. A host call it needs and isn't granted, such as a `net` host or a secret the
+user hasn't entered, is refused as Denied (ADR 0020), and the catalog answers the problem
+`Denied`, for which the app offers to review the plugin's grants (ADR 0059). `Unavailable` says
+the server can't be reached or turned the request away for now, and the app offers to try
+again; `Failed` is anything else. A message of at most 1 KiB goes with each for the user. The engine sets no timeout, since it reads no wall clock
 (DESIGN §7) and ADR 0046 has none. The app does: a page not answered in 10 seconds shows as
 `Unavailable`, and an answer that arrives later is ignored.
 
@@ -247,7 +250,9 @@ contract stays below 1.0 until a first-party source and the app's picker have us
   the source's own layer rather than merge with it, so values of the entry the source showed
   before don't linger. If the graph refuses an edit partway, the host abandons the group
   (`Graph::abandon_group`, ADR 0045). The 10-second timeout and starting a catalog again are
-  the app's.
+  the app's. #430 gave the desktop host's catalogs its network, which #321 had left out since
+  the host's nodes had none yet, with a test catalog that answers a page from a server on
+  `127.0.0.1` its grant names and is refused one it doesn't.
 - A plugin can't search every source's catalog. The app's picker calls each catalog itself. A
   plugin that searches across sources, such as the app's `svc.symbol-search`, waits on #322.
 - A source that offers something new to load, such as a kind other than a symbol, file or

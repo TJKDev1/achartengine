@@ -7,16 +7,22 @@
 //!   matches each symbol that holds it, in any case, and a cursor is the offset of the next
 //!   page in decimal. Each entry loads its symbol in 1 or 5 minutes. The catalog stores
 //!   `listed` when it's built, and a request whose query is `trap` makes it trap.
-//! - `online`: a source whose catalog asks `symbols.example.com` for each page, and answers
-//!   `Denied` if the host refuses the request, `Unavailable` if it fails, and an empty page
-//!   if it succeeds.
+//! - `online`: a source whose catalog asks its setting `url`, `https://symbols.example.com/list`
+//!   unless set, for each page. It answers `Denied` if the host refuses the request,
+//!   `Unavailable` if it fails, and otherwise a page of the symbols in the response's body, one
+//!   per line. A request whose query is `stream` opens an event stream to `url`
+//!   instead, which the catalog keeps open, and gets an empty page.
 //! - `filter`: a node with an input, which isn't a source, so the host opens no catalog for it.
+//!
+//! It asks for `user-hosts`, so its `net` grant is the hosts the user approves, and a test can
+//! grant it a server on `127.0.0.1`.
 
 use achart_sdk::Settings;
 use achart_sdk::catalog::{
     self, CatalogAnswer, CatalogRequest, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe,
 };
 use achart_sdk::core::{Change, ColumnSpec, ColumnType, Context, Input, Node, NodeError, Schema};
+use achart_sdk::host::net::EventStream;
 use achart_sdk::host::service::{self, Serving};
 use achart_sdk::host::{ErrorKind, HostError, HttpResponse, Token, net, storage};
 use achart_sdk::services::{Provided, Services};
@@ -49,6 +55,7 @@ const SETTINGS: SettingsSchema = SettingsSchema {
                 ],
             ),
             Field::text("symbol", "Symbol", "SYM000"),
+            Field::text("url", "Symbol list", "https://symbols.example.com/list"),
             Field::int("minutes", "Minutes", 1, 1..=1440, 1),
         ],
     }],
@@ -117,9 +124,12 @@ fn node(settings: &Settings) -> Result<Bars, String> {
 #[derive(Debug)]
 struct Symbols {
     serving: Option<Serving>,
-    online: bool,
+    /// The URL the online catalog fetches, or `None` for the one that lists 300 symbols.
+    online: Option<String>,
     /// The fetches of the online catalog, with the request each answers.
     fetching: Vec<(u64, Token<HttpResponse>)>,
+    /// The event streams the online catalog opened, kept open until the host closes it.
+    streams: Vec<EventStream>,
 }
 
 impl Node for Symbols {
@@ -144,16 +154,28 @@ impl Node for Symbols {
         }
         for request in requests {
             let asked = CatalogRequest::decode(&request.request);
-            let answer = match asked {
-                Ok(_) if self.online => match net::get("https://symbols.example.com/list") {
+            let answer = match (asked, &self.online) {
+                (Ok(asked), Some(url)) if asked.query == "stream" => {
+                    match net::event_stream(url, &[]) {
+                        Ok(stream) => {
+                            self.streams.push(stream);
+                            CatalogAnswer::Page(Page {
+                                entries: Vec::new(),
+                                next: None,
+                            })
+                        }
+                        Err(error) => refused(&error),
+                    }
+                }
+                (Ok(_), Some(url)) => match net::get(url) {
                     Ok(token) => {
                         self.fetching.push((request.id, token));
                         continue;
                     }
                     Err(error) => refused(&error),
                 },
-                Ok(asked) => page(&asked)?,
-                Err(error) => CatalogAnswer::Problem {
+                (Ok(asked), None) => page(&asked)?,
+                (Err(error), _) => CatalogAnswer::Problem {
                     problem: Problem::Failed,
                     message: error.to_string(),
                 },
@@ -166,10 +188,7 @@ impl Node for Symbols {
                 return true;
             };
             let answer = match fetched {
-                Ok(_response) => CatalogAnswer::Page(Page {
-                    entries: Vec::new(),
-                    next: None,
-                }),
+                Ok(response) => listed(&response),
                 Err(error) => refused(&error),
             };
             // A refused answer is lost; the app's timeout covers it.
@@ -179,6 +198,19 @@ impl Node for Symbols {
         self.fetching = fetching;
         Ok(Vec::new())
     }
+}
+
+/// The page of the symbols in `response`'s body, one per line.
+fn listed(response: &HttpResponse) -> CatalogAnswer {
+    let entries = String::from_utf8_lossy(&response.body)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(entry)
+        .collect();
+    CatalogAnswer::Page(Page {
+        entries,
+        next: None,
+    })
 }
 
 /// The problem a refused or failed fetch gives.
@@ -264,7 +296,16 @@ fn node_error(error: HostError) -> NodeError {
 }
 
 fn symbols(settings: &Settings) -> Result<Symbols, String> {
-    let online = mode(settings)? == "online";
+    let online = if mode(settings)? == "online" {
+        Some(
+            settings
+                .str("url")
+                .map_err(|error| error.to_string())?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     let _stored = storage::set("listed", b"300 symbols");
     // Natively there's no host, so the catalog runs without serving.
     let serving = service::serve(catalog::SERVICE).ok();
@@ -272,6 +313,7 @@ fn symbols(settings: &Settings) -> Result<Symbols, String> {
         serving,
         online,
         fetching: Vec::new(),
+        streams: Vec::new(),
     })
 }
 
@@ -284,6 +326,7 @@ achart_sdk::compute_plugin!(
     permissions = [
         achart_sdk::Permission::Storage,
         achart_sdk::Permission::Net(&["symbols.example.com"]),
+        achart_sdk::Permission::UserHosts,
     ],
 );
 

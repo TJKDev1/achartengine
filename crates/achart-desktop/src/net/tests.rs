@@ -219,7 +219,7 @@ impl EventSink for TestEvents {
 
 /// An HTTP server that answers each connection with the next of `responses` and closes it,
 /// and sends the test each request it read.
-fn http_server(responses: Vec<Vec<u8>>) -> (u16, Receiver<Vec<u8>>) {
+pub(crate) fn http_server(responses: Vec<Vec<u8>>) -> (u16, Receiver<Vec<u8>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, requests) = mpsc::channel();
@@ -236,7 +236,7 @@ fn http_server(responses: Vec<Vec<u8>>) -> (u16, Receiver<Vec<u8>>) {
 }
 
 /// A response with `status`, `headers` and `body`, which closes the connection.
-fn reply(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
+pub(crate) fn reply(status: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
     let mut head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n");
     for header in headers {
         head.push_str(header);
@@ -270,7 +270,7 @@ fn read_request(stream: &mut TcpStream) -> Vec<u8> {
 }
 
 /// A server that accepts connections and hands them to the test without answering.
-fn silent_server() -> (u16, Receiver<TcpStream>) {
+pub(crate) fn silent_server() -> (u16, Receiver<TcpStream>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sent, accepted) = mpsc::channel();
@@ -294,7 +294,7 @@ fn closed_port() -> u16 {
 }
 
 /// Waits until the client closes `stream`.
-fn wait_for_hang_up(mut stream: TcpStream) {
+pub(crate) fn wait_for_hang_up(mut stream: TcpStream) {
     stream.set_read_timeout(Some(PATIENCE)).unwrap();
     let mut buffer = [0; 1024];
     loop {
