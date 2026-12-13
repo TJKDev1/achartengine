@@ -2,6 +2,7 @@
 //! makes go through the host's checks to the network, and the results come back through
 //! `achart-host`'s `Completion`, `SocketEvents` and `ServerEvents` to the node's next update.
 
+use achart_abi::SettingsCodec as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
