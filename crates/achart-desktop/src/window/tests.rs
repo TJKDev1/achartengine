@@ -14,9 +14,14 @@ use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
 use winit::window::Theme as SystemTheme;
 
+use std::collections::BTreeMap;
+
+use achart_frontend_wgpu::RendererError;
+
 use super::{
-    IconSize, MultiWindowApp, ONLY, OneWindow, PendingDrops, attributes, last_call, monotonic_now,
-    next_step_at, system_mode_change, windows_to_change,
+    DrawFailure, IconSize, MultiWindowApp, ONLY, OneWindow, PendingDrops, SinceRebuild, attributes,
+    draw_failure, ending_failure, last_call, monotonic_now, next_step_at, system_mode_change,
+    windows_to_change,
 };
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileDrop, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
@@ -121,8 +126,76 @@ fn the_windows_to_open_and_close_are_the_difference() {
         ("all closed", vec![a, b], vec![], vec![], vec![a, b]),
     ];
     for (case, shown, wanted, open, close) in cases {
-        assert_eq!(windows_to_change(&shown, &wanted), (open, close), "{case}");
+        assert_eq!(
+            windows_to_change(&shown, &wanted, &[]),
+            (open, close),
+            "{case}"
+        );
     }
+}
+
+#[test]
+fn a_window_that_failed_stays_closed() {
+    let [a, b, c] = [WindowKey(1), WindowKey(2), WindowKey(3)];
+    assert_eq!(
+        windows_to_change(&[a], &[a, b, c], &[b]),
+        (vec![c], vec![]),
+        "the others open"
+    );
+    assert_eq!(
+        windows_to_change(&[], &[a, b], &[a, b]),
+        (vec![], vec![]),
+        "none opens again"
+    );
+}
+
+#[test]
+fn a_lost_device_rebuilds_and_any_other_error_closes_its_window() {
+    use DrawFailure::{CloseWindow, Rebuild, Stop};
+    use RendererError as E;
+    use SinceRebuild::{Drawn, NothingDrawn};
+    let cases = [
+        (E::DeviceLost, Drawn, Rebuild),
+        (E::DeviceLost, NothingDrawn, Stop),
+        (E::SurfaceLost, Drawn, CloseWindow),
+        (E::SurfaceLost, NothingDrawn, CloseWindow),
+        (E::SurfaceInvalid, Drawn, CloseWindow),
+        (E::UnsupportedSurface, Drawn, CloseWindow),
+        (E::DrawListTooLarge, Drawn, CloseWindow),
+        (E::FontUnreadable, Drawn, CloseWindow),
+    ];
+    for (error, since_rebuild, expected) in cases {
+        assert_eq!(
+            draw_failure(&error, since_rebuild),
+            expected,
+            "{error:?}, {since_rebuild:?} since the last rebuild"
+        );
+    }
+}
+
+#[test]
+fn the_loop_ends_with_the_error_of_a_window_that_failed() {
+    let mut failed = BTreeMap::new();
+    assert!(
+        ending_failure(&mut failed).is_none(),
+        "the app closed every window"
+    );
+    failed.insert(
+        WindowKey(2),
+        DesktopError::Renderer(RendererError::SurfaceLost),
+    );
+    failed.insert(
+        WindowKey(1),
+        DesktopError::Renderer(RendererError::UnsupportedSurface),
+    );
+    let failure = ending_failure(&mut failed);
+    assert!(
+        matches!(
+            failure,
+            Some(DesktopError::Renderer(RendererError::UnsupportedSurface))
+        ),
+        "the first window's error: {failure:?}"
+    );
 }
 
 #[test]
@@ -408,6 +481,13 @@ fn a_window_closes_by_default() {
             .file_drop(&mut host, WindowKey(1), &dropped)
             .unwrap(),
         "nor in an app of several windows"
+    );
+    let failure = DesktopError::Renderer(RendererError::SurfaceLost);
+    assert!(
+        MultiDefaults
+            .window_failed(&mut host, WindowKey(1), &failure)
+            .is_ok(),
+        "a window that fails leaves the others running by default"
     );
     let _cleanup = fs::remove_dir_all(&folder);
 }

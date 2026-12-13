@@ -19,6 +19,7 @@
 //!
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
+mod frame;
 mod input;
 mod measure;
 mod mesh;
@@ -42,8 +43,13 @@ pub enum RendererError {
     NoDevice(wgpu::RequestDeviceError),
     /// The adapter can't present to the window's surface.
     UnsupportedSurface,
-    /// The window's surface is gone, so the renderer has to be created again.
+    /// The window's surface was lost, and was still lost after the renderer made it again
+    /// from the window twice.
     SurfaceLost,
+    /// The GPU device is gone, such as after a driver update or when an external GPU is
+    /// unplugged. Nothing draws on it again: every renderer that shares its [`Gpu`] has to be
+    /// made again, the first with [`WindowRenderer::new`], which opens a new device.
+    DeviceLost,
     /// wgpu rejected the window's next frame with a validation error.
     SurfaceInvalid,
     /// The draw list makes more vertices than fit in one vertex buffer on this GPU.
@@ -60,6 +66,7 @@ impl fmt::Display for RendererError {
             Self::NoDevice(error) => write!(f, "couldn't open the GPU device: {error}"),
             Self::UnsupportedSurface => write!(f, "the GPU can't draw to this window"),
             Self::SurfaceLost => write!(f, "the window's surface was lost"),
+            Self::DeviceLost => write!(f, "the GPU device was lost"),
             Self::SurfaceInvalid => write!(f, "wgpu rejected the window's next frame"),
             Self::DrawListTooLarge => write!(f, "the draw list doesn't fit in one vertex buffer"),
             Self::FontUnreadable => write!(f, "the built-in font didn't load"),
@@ -75,6 +82,7 @@ impl std::error::Error for RendererError {
             Self::NoDevice(error) => Some(error),
             Self::UnsupportedSurface
             | Self::SurfaceLost
+            | Self::DeviceLost
             | Self::SurfaceInvalid
             | Self::DrawListTooLarge
             | Self::FontUnreadable => None,
@@ -95,6 +103,7 @@ mod tests {
                 "the GPU can't draw to this window",
             ),
             (RendererError::SurfaceLost, "the window's surface was lost"),
+            (RendererError::DeviceLost, "the GPU device was lost"),
             (
                 RendererError::SurfaceInvalid,
                 "wgpu rejected the window's next frame",

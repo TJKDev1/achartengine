@@ -197,7 +197,12 @@ impl App {
         let attributes = Window::default_attributes().with_title("AChartEngine volume profile");
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
-        let renderer = WindowRenderer::new(Arc::clone(&window), size.width, size.height)?;
+        let renderer = WindowRenderer::new(
+            event_loop.owned_display_handle(),
+            Arc::clone(&window),
+            size.width,
+            size.height,
+        )?;
         Ok(Shown { window, renderer })
     }
 

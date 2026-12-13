@@ -2,6 +2,7 @@
 
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command};
@@ -9,6 +10,7 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::util::DeviceExt as _;
 
 use crate::RendererError;
+use crate::frame::{self, Attempt, Device, NoFrame, Recovery};
 use crate::mesh;
 use crate::text::{Text, largest_size};
 
@@ -55,7 +57,26 @@ pub struct Gpu {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Set by wgpu's device-lost callback. wgpu reports a lost device there alone: a frame
+    /// asked of its surfaces comes back as a validation error, which says nothing of why.
+    lost: Arc<AtomicBool>,
 }
+
+impl Gpu {
+    /// Whether the device works, or is gone, after which nothing drawn with it shows.
+    fn device_state(&self) -> Device {
+        if self.lost.load(Ordering::Relaxed) {
+            Device::Lost
+        } else {
+            Device::Working
+        }
+    }
+}
+
+/// A window the renderer can make a surface for, and print in its `Debug` output.
+trait SurfaceWindow: wgpu::WindowHandle + HasDisplayHandle + Debug {}
+
+impl<W: wgpu::WindowHandle + HasDisplayHandle + Debug> SurfaceWindow for W {}
 
 /// Draws draw lists into one window.
 ///
@@ -63,6 +84,8 @@ pub struct Gpu {
 /// stores them unchanged, and blends in sRGB the way a browser canvas does.
 #[derive(Debug)]
 pub struct WindowRenderer {
+    /// The window the surface draws into, kept to make the surface again when it's lost.
+    window: Arc<dyn SurfaceWindow>,
     surface: wgpu::Surface<'static>,
     gpu: Gpu,
     config: wgpu::SurfaceConfiguration,
@@ -81,19 +104,30 @@ pub struct WindowRenderer {
 }
 
 impl WindowRenderer {
-    /// Opens the GPU and prepares to draw into `window`, whose inner size is `width` by
-    /// `height` pixels. The size comes from the caller because a raw window handle doesn't
-    /// carry one. This blocks until the GPU is ready.
+    /// Opens the GPU on `display` and prepares to draw into `window`, whose inner size is
+    /// `width` by `height` pixels. The size comes from the caller because a raw window handle
+    /// doesn't carry one. This blocks until the GPU is ready.
+    ///
+    /// `display` is the display the windows are on, such as winit's
+    /// `ActiveEventLoop::owned_display_handle`. wgpu keeps it for as long as the GPU lives, so
+    /// it mustn't be a window: that window would stay on screen while any renderer on the GPU
+    /// draws.
     ///
     /// # Errors
     ///
     /// If wgpu can't make a surface for the window, finds no adapter that draws to it or can't
     /// open a device, or if the built-in font doesn't load.
-    pub fn new<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
+    pub fn new<D, W>(
+        display: D,
+        window: Arc<W>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RendererError>
     where
+        D: HasDisplayHandle + Debug + Send + Sync + 'static,
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
     {
-        pollster::block_on(Self::new_async(window, width, height))
+        pollster::block_on(Self::new_async(display, window, width, height))
     }
 
     /// Prepares to draw into `window`, of `width` by `height` pixels, with the GPU another
@@ -113,14 +147,9 @@ impl WindowRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
     {
-        let surface = gpu
-            .instance
-            .create_surface(window)
-            .map_err(RendererError::CreateSurface)?;
-        if !gpu.adapter.is_surface_supported(&surface) {
-            return Err(RendererError::UnsupportedSurface);
-        }
-        Self::on_surface(gpu.clone(), surface, width, height)
+        let window: Arc<dyn SurfaceWindow> = window;
+        let surface = create_surface(gpu, &window)?;
+        Self::on_surface(gpu.clone(), window, surface, width, height)
     }
 
     /// The GPU this renderer draws with, for [`with_gpu`](Self::with_gpu).
@@ -129,15 +158,21 @@ impl WindowRenderer {
         self.gpu.clone()
     }
 
-    async fn new_async<W>(window: Arc<W>, width: u32, height: u32) -> Result<Self, RendererError>
+    async fn new_async<D, W>(
+        display: D,
+        window: Arc<W>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RendererError>
     where
+        D: HasDisplayHandle + Debug + Send + Sync + 'static,
         W: HasWindowHandle + HasDisplayHandle + Debug + Send + Sync + 'static,
     {
-        let display = Box::new(Arc::clone(&window));
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(display));
+        let descriptor = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display));
+        let instance = wgpu::Instance::new(descriptor);
+        let window: Arc<dyn SurfaceWindow> = window;
         let surface = instance
-            .create_surface(window)
+            .create_surface(Arc::clone(&window))
             .map_err(RendererError::CreateSurface)?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -150,28 +185,31 @@ impl WindowRenderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await
             .map_err(RendererError::NoDevice)?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        device.set_device_lost_callback(move |_reason, _message| {
+            flag.store(true, Ordering::Relaxed);
+        });
         let gpu = Gpu {
             instance,
             adapter,
             device,
             queue,
+            lost,
         };
-        Self::on_surface(gpu, surface, width, height)
+        Self::on_surface(gpu, window, surface, width, height)
     }
 
     /// Sets up the pipeline and the glyph atlas to draw into `surface` with `gpu`.
     fn on_surface(
         gpu: Gpu,
+        window: Arc<dyn SurfaceWindow>,
         surface: wgpu::Surface<'static>,
         width: u32,
         height: u32,
     ) -> Result<Self, RendererError> {
         let device = &gpu.device;
-        let mut config = surface
-            .get_default_config(&gpu.adapter, width, height)
-            .ok_or(RendererError::UnsupportedSurface)?;
-        let formats = surface.get_capabilities(&gpu.adapter).formats;
-        let view_format = plain_format(&mut config, &formats);
+        let (config, view_format) = surface_config(&gpu, &surface, width, height)?;
         let max_atlas_size = largest_size(device.limits().max_texture_dimension_2d);
         let text = Text::new(max_atlas_size).ok_or(RendererError::FontUnreadable)?;
         let atlas_texture = create_atlas(device, text.atlas().size());
@@ -179,6 +217,7 @@ impl WindowRenderer {
         let bind_group = create_bind_group(device, &bind_group_layout, &atlas_texture);
         let pipeline = create_pipeline(device, &bind_group_layout, view_format);
         let renderer = Self {
+            window,
             surface,
             gpu,
             config,
@@ -204,12 +243,18 @@ impl WindowRenderer {
     /// `commands` in order, in the colours and lengths `theme` gives their tokens.
     ///
     /// A frame that can't be shown right now, because the window is hidden or has no area, is
-    /// skipped without an error.
+    /// skipped without an error. A lost surface is made again from the window, and the frame
+    /// draws on the new one.
     ///
     /// # Errors
     ///
-    /// If the window's surface is lost or invalid, or the draw list doesn't fit on the GPU.
+    /// [`RendererError::DeviceLost`] once the GPU device is gone, after which every renderer
+    /// on its [`Gpu`] has to be made again. Otherwise, if the surface can't be made again or
+    /// is lost once more, or is invalid, or the draw list doesn't fit on the GPU.
     pub fn draw(&mut self, theme: &Theme, commands: &[Command]) -> Result<(), RendererError> {
+        if self.gpu.device_state() == Device::Lost {
+            return Err(RendererError::DeviceLost);
+        }
         if !self.has_area() {
             return Ok(());
         }
@@ -313,24 +358,47 @@ impl WindowRenderer {
     /// again after it. `None` when there's no frame to draw right now.
     ///
     /// An outdated surface, which happens when the window changes without a resize, is
-    /// configured again and asked once more, so the frame isn't lost.
-    fn next_frame(&self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RendererError> {
-        for _ in 0..2 {
-            match self.surface.get_current_texture() {
+    /// configured again, and a lost one made again, and each asked once more, so the frame
+    /// isn't lost ([`frame::recovery`]).
+    fn next_frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RendererError> {
+        for attempt in 1..=frame::TRIES {
+            let no_frame = match self.surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => return Ok(Some((frame, false))),
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => return Ok(Some((frame, true))),
-                // The next redraw tries again.
-                wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                    return Ok(None);
-                }
-                wgpu::CurrentSurfaceTexture::Outdated => self.configure(),
-                wgpu::CurrentSurfaceTexture::Lost => return Err(RendererError::SurfaceLost),
-                wgpu::CurrentSurfaceTexture::Validation => {
-                    return Err(RendererError::SurfaceInvalid);
-                }
+                wgpu::CurrentSurfaceTexture::Timeout => NoFrame::Timeout,
+                wgpu::CurrentSurfaceTexture::Occluded => NoFrame::Occluded,
+                wgpu::CurrentSurfaceTexture::Outdated => NoFrame::Outdated,
+                wgpu::CurrentSurfaceTexture::Lost => NoFrame::Lost,
+                wgpu::CurrentSurfaceTexture::Validation => NoFrame::Validation,
+            };
+            match frame::recovery(no_frame, self.gpu.device_state(), Attempt::of(attempt)) {
+                Recovery::Skip => return Ok(None),
+                Recovery::Configure => self.configure(),
+                Recovery::Remake => self.remake_surface()?,
+                Recovery::Fail(error) => return Err(error),
             }
         }
         Ok(None)
+    }
+
+    /// Makes a new surface for the window after wgpu lost the old one, and configures it.
+    ///
+    /// The new surface may offer other formats, so the pipeline is made again for its format
+    /// if that changed.
+    fn remake_surface(&mut self) -> Result<(), RendererError> {
+        let surface = create_surface(&self.gpu, &self.window)?;
+        let (config, view_format) =
+            surface_config(&self.gpu, &surface, self.config.width, self.config.height)?;
+        // Assigning drops the old surface before the new one is configured: Vulkan and DX12
+        // give a window one swap chain at a time.
+        self.surface = surface;
+        self.config = config;
+        if view_format != self.view_format {
+            self.view_format = view_format;
+            self.pipeline = create_pipeline(&self.gpu.device, &self.bind_group_layout, view_format);
+        }
+        self.configure();
+        Ok(())
     }
 
     /// Records the render pass that clears `view` to `background` and draws `triangles`, a draw
@@ -385,6 +453,38 @@ impl WindowRenderer {
             self.surface.configure(&self.gpu.device, &self.config);
         }
     }
+}
+
+/// A new surface for `window` on `gpu`'s instance, which `gpu`'s adapter can draw to.
+fn create_surface(
+    gpu: &Gpu,
+    window: &Arc<dyn SurfaceWindow>,
+) -> Result<wgpu::Surface<'static>, RendererError> {
+    let surface = gpu
+        .instance
+        .create_surface(Arc::clone(window))
+        .map_err(RendererError::CreateSurface)?;
+    if gpu.adapter.is_surface_supported(&surface) {
+        Ok(surface)
+    } else {
+        Err(RendererError::UnsupportedSurface)
+    }
+}
+
+/// The configuration of `surface` at `width` by `height` pixels, and the format the pipeline
+/// writes to it ([`plain_format`]).
+fn surface_config(
+    gpu: &Gpu,
+    surface: &wgpu::Surface<'_>,
+    width: u32,
+    height: u32,
+) -> Result<(wgpu::SurfaceConfiguration, wgpu::TextureFormat), RendererError> {
+    let mut config = surface
+        .get_default_config(&gpu.adapter, width, height)
+        .ok_or(RendererError::UnsupportedSurface)?;
+    let formats = surface.get_capabilities(&gpu.adapter).formats;
+    let view_format = plain_format(&mut config, &formats);
+    Ok((config, view_format))
 }
 
 /// Draws each of `batches` with its scissor rectangle. The caller has checked that the vertex
