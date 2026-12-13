@@ -19,8 +19,8 @@ use crate::font::css_font;
 /// labels every frame and a text of `n` chars takes `n + 1` calls to `measure_text`. When a web
 /// font finishes loading, the same key measures differently, so the page's wrapper calls
 /// [`CanvasMeasure::clear`] and redraws. A label that changes as the pointer moves, such as the
-/// crosshair's price, is a new text each frame, so the results are forgotten each time
-/// [`MAX_KEPT`] of them are kept, rather than piling up for as long as the page is open.
+/// crosshair's price, is a new text each frame, so the results are forgotten each time 4096 of
+/// them are kept, rather than piling up for as long as the page is open.
 ///
 /// A caret may stand at every `char` boundary. That is wrong only inside characters made of
 /// several `char`s, which the lite build never puts a caret in, as it has no text fields.
