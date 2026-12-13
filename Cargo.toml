@@ -107,6 +107,13 @@ excessive_nesting = "deny"
 lto = "thin"
 codegen-units = 1
 
+# Several agent worktrees often build at once on one machine. Full debug info makes every
+# compile and link do more work and grows each worktree's target/ by gigabytes. Line tables keep
+# file and line numbers in panics and backtraces; a debugger shows no local variables, so set
+# `CARGO_PROFILE_DEV_DEBUG=true` for a session that needs them.
+[profile.dev]
+debug = "line-tables-only"
+
 # Tests that run plugins spend most of their time in Cranelift compiling the plugins' debug
 # builds, and an unoptimized Cranelift is about ten times slower. Optimizing wasmtime and its
 # compiler took achart-desktop's tests from 72-132 s to 12 s, which every mutant in it waits for
