@@ -167,15 +167,21 @@ impl Viewport {
     /// The session-time scale that maps the range onto `pixels`, leaving out the closed time
     /// between `sessions`.
     ///
+    /// The scale holds `sessions` as they are, and maps a time the way they do, so pass every
+    /// session from the earliest time it will map to the latest, cut with
+    /// [`Sessions::between`]: for a series, from its main input's last row before the range to
+    /// its first row after it, and for a tool, the rows the chart has loaded (ADR 0065). A list
+    /// cut to the range alone would count the closed time before a row just outside it in full.
+    ///
     /// # Errors
     ///
     /// [`ScaleError::EmptyDomain`] if the range shows no open time, and
     /// [`ScaleError::NotFinite`] if an end of `pixels` is NaN or infinite.
-    pub fn session_scale<'a>(
+    pub fn session_scale(
         &self,
-        sessions: &'a Sessions,
+        sessions: Sessions,
         pixels: Span,
-    ) -> Result<SessionScale<'a>, ScaleError> {
+    ) -> Result<SessionScale, ScaleError> {
         SessionScale::new(sessions, self.start, self.end, pixels)
     }
 
@@ -850,7 +856,7 @@ mod tests {
     fn the_session_scale_spans_the_range() {
         let sessions = sessions();
         let x = viewport(0, 720 * MINUTE)
-            .session_scale(&sessions, Span::new(0.0, 420.0))
+            .session_scale(sessions.clone(), Span::new(0.0, 420.0))
             .unwrap();
         assert_eq!(
             [
@@ -862,9 +868,40 @@ mod tests {
             "a pixel a minute of open time"
         );
         assert_eq!(
-            viewport(180 * MINUTE, 240 * MINUTE).session_scale(&sessions, Span::new(0.0, 1.0)),
+            viewport(180 * MINUTE, 240 * MINUTE).session_scale(sessions, Span::new(0.0, 1.0)),
             Err(ScaleError::EmptyDomain),
             "a range with no open time"
+        );
+    }
+
+    #[test]
+    fn a_session_scale_maps_a_time_outside_the_range_by_the_sessions_it_is_given() {
+        // The range shows 05:30 to 07:00; the last row before it is at 01:30, in the first
+        // session, so a series' frame covers from there.
+        let view = viewport(330 * MINUTE, 420 * MINUTE);
+        let pixels = Span::new(0.0, 90.0);
+        let all = sessions();
+        let full = view.session_scale(all.clone(), pixels).unwrap();
+        let cut = all.between(Timestamp(90 * MINUTE), view.end());
+        let covered = view.session_scale(cut, pixels).unwrap();
+        let row_before = Timestamp(90 * MINUTE);
+        assert_eq!(
+            covered.pixel_of(row_before),
+            full.pixel_of(row_before),
+            "sessions cut to cover the row map it as the full list does"
+        );
+        assert_eq!(
+            full.pixel_of(row_before),
+            -60.0,
+            "30 minutes of the first session and 30 of the second before the range"
+        );
+        let range_only = view
+            .session_scale(all.between(view.start(), view.end()), pixels)
+            .unwrap();
+        assert_eq!(
+            range_only.pixel_of(row_before),
+            -240.0,
+            "sessions cut to the range alone count the gap before 05:00 in full"
         );
     }
 

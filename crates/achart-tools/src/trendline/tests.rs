@@ -2,10 +2,11 @@
 
 use super::{Trendline, TrendlineState};
 use crate::tests::{at, frame};
-use crate::{Created, Drag, Drawn, Frame, Look, Part, PartShape, Tool, ToolError, YScale};
+use crate::{Created, Drag, Drawn, Look, Part, PartShape, Tool, ToolError};
+use achart_core::Timestamp;
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
-use achart_view::{LogScale, Shape, Span};
+use achart_view::{Frame, LogScale, Session, SessionScale, Sessions, Shape, Span, XScale, YScale};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -365,7 +366,7 @@ fn a_line_with_its_own_colour_keeps_it_until_selected() {
 #[test]
 fn a_line_with_an_end_a_log_scale_cant_place_draws_nothing() {
     let log = Frame {
-        value: YScale::Log(LogScale::new(Span::new(1.0, 1000.0), Span::new(1000.0, 0.0)).unwrap()),
+        y: YScale::Log(LogScale::new(Span::new(1.0, 1000.0), Span::new(1000.0, 0.0)).unwrap()),
         ..frame()
     };
     let cases = [
@@ -394,6 +395,72 @@ fn a_line_with_an_end_a_log_scale_cant_place_draws_nothing() {
         (drawn.commands.len(), drawn.parts.len()),
         (1, 3),
         "both ends above zero: the line, its body and two handles"
+    );
+}
+
+/// The test frame on a session-time scale: open from 0 to 200 ns and from 600 to 1400 ns, so
+/// the 400 ns between them take no room and time 600 is at x 200.
+fn session_frame() -> Frame {
+    let sessions = Sessions::new(vec![
+        Session {
+            open: Timestamp(0),
+            close: Timestamp(200),
+        },
+        Session {
+            open: Timestamp(600),
+            close: Timestamp(1400),
+        },
+    ])
+    .unwrap();
+    Frame {
+        x: XScale::Session(
+            SessionScale::new(
+                sessions,
+                Timestamp(0),
+                Timestamp(1400),
+                Span::new(0.0, 1000.0),
+            )
+            .unwrap(),
+        ),
+        ..frame()
+    }
+}
+
+#[test]
+fn a_line_on_a_session_time_scale_leaves_out_closed_time() {
+    let frame = session_frame();
+    let drawn = Trendline
+        .draw(&rising().encode(), &frame, Look::Plain)
+        .unwrap();
+    assert_eq!(
+        drawn.parts.first().map(|part| part.shape),
+        Some(Shape::Segment([
+            Point::new(100.0, 800.0),
+            Point::new(200.0, 600.0)
+        ])),
+        "time 300 is in the gap, so it sits on the next open at x 200"
+    );
+    let dragged = Trendline
+        .drag(
+            &rising().encode(),
+            Drag {
+                part: Part::Handle(0),
+                from: Point::new(100.0, 800.0),
+                to: Point::new(250.0, 800.0),
+            },
+            &frame,
+        )
+        .unwrap();
+    assert_eq!(
+        TrendlineState::decode(&dragged).map(|line| line.start),
+        Ok(at(650, 200.0)),
+        "150 px of open time from time 100 skips the gap"
+    );
+    let created = Trendline.create(Point::new(200.0, 500.0), &frame).unwrap();
+    assert_eq!(
+        TrendlineState::decode(&created.state).map(|line| line.end),
+        Ok(at(600, 500.0)),
+        "a press on the gap's pixel lands on the next open"
     );
 }
 

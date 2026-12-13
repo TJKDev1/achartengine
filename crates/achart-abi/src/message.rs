@@ -2,7 +2,8 @@
 
 use achart_core::{Change, Context, Rng, Schema, Timestamp};
 use achart_draw::Point;
-use achart_tools::{Created, Drag, Drawn, Frame, Look};
+use achart_tools::{Created, Drag, Drawn, Look};
+use achart_view::Frame;
 use alloc::string::String;
 use alloc::vec::Vec;
 

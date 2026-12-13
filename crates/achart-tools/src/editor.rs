@@ -3,12 +3,12 @@
 use achart_core::{Drawing, DrawingId, Graph};
 use achart_draw::input::{Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction};
 use achart_draw::{Command, Point};
-use achart_view::{HitShape, Target, hit_test};
+use achart_view::{Frame, HitShape, Target, hit_test};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Drag, Frame, Look, Part, Tool, ToolError};
+use crate::{Drag, Look, Part, Tool, ToolError};
 
 /// Creates, selects, drags and deletes the drawings in a graph, from input events.
 ///

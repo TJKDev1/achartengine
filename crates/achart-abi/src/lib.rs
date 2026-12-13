@@ -83,7 +83,9 @@
 //! | Created response | `[4, state: bin, dragging: part]` |
 //! | Dragged response | `[5, state: bin]` |
 //! | Drawn response | `[6, commands: [command, ...], parts: [[part, shape], ...]]` |
-//! | Frame | `[[start, end, pixels: span], [scale, domain: span, pixels: span]]`; scale `0` linear, `1` log |
+//! | Frame | `[x scale, y scale]` |
+//! | X scale | `[0, start, end, pixels: span]` a time scale, or `[1, start, end, pixels: span, origin, sessions: [[open, close], ...]]` a session-time scale, whose origin is the session time of the first session's open, or 0 without sessions |
+//! | Y scale | `[scale, domain: span, pixels: span]`; scale `0` linear, `1` log |
 //! | Span | `[start: f64, end: f64]` |
 //! | Drag | `[part, from: point, to: point]` |
 //! | Part | `[0]` the body, or `[1, handle]` |

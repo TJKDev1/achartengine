@@ -16,6 +16,10 @@ use achart_core::Timestamp;
 /// Times in a closed period all map to the pixel of the next session's open, and pixels map
 /// back to open times only. Before the first session and after the last, time counts in full.
 ///
+/// The scale owns its sessions, so a [`Frame`](crate::Frame) can carry it across the plugin
+/// ABI. It needs only those around its domain and the times it maps:
+/// [`Sessions::between`] cuts them from a longer list and keeps their session times.
+///
 /// ```
 /// use achart_core::Timestamp;
 /// use achart_view::{Session, SessionScale, Sessions, Span};
@@ -26,22 +30,25 @@ use achart_core::Timestamp;
 ///     Session { open: Timestamp(10 * hour), close: Timestamp(11 * hour) },
 /// ])?;
 /// // Two hours of open time across 200 pixels.
-/// let x = SessionScale::new(&sessions, Timestamp(0), Timestamp(11 * hour), Span::new(0.0, 200.0))?;
+/// let x = SessionScale::new(sessions, Timestamp(0), Timestamp(11 * hour), Span::new(0.0, 200.0))?;
 /// assert_eq!(x.pixel_of(Timestamp(10 * hour)), 100.0, "the second open follows the first close");
 /// assert_eq!(x.pixel_of(Timestamp(5 * hour)), 100.0, "the gap takes no room");
 /// assert_eq!(x.time_at(100.0), Timestamp(10 * hour));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SessionScale<'a> {
-    sessions: &'a Sessions,
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionScale {
+    sessions: Sessions,
     // Invariant: `start` and `end` have different session times, and the pixel span is finite.
     start: Timestamp,
     end: Timestamp,
     pixels: Span,
+    // The session times of `start` and `end`, which every mapping reads.
+    session_start: i128,
+    session_end: i128,
 }
 
-impl<'a> SessionScale<'a> {
+impl SessionScale {
     /// Creates a scale that maps `start` to `pixels.start` and `end` to `pixels.end`, without
     /// the closed time between `sessions`.
     ///
@@ -51,12 +58,14 @@ impl<'a> SessionScale<'a> {
     /// both fall in one closed period, and [`ScaleError::NotFinite`] if an end of the pixel
     /// span is NaN or infinite.
     pub fn new(
-        sessions: &'a Sessions,
+        sessions: Sessions,
         start: Timestamp,
         end: Timestamp,
         pixels: Span,
     ) -> Result<Self, ScaleError> {
-        if sessions.session_nanos(start) == sessions.session_nanos(end) {
+        let session_start = sessions.session_nanos(start);
+        let session_end = sessions.session_nanos(end);
+        if session_start == session_end {
             return Err(ScaleError::EmptyDomain);
         }
         pixels.check_finite()?;
@@ -65,13 +74,15 @@ impl<'a> SessionScale<'a> {
             start,
             end,
             pixels,
+            session_start,
+            session_end,
         })
     }
 
     /// The sessions the scale leaves the closed time out between.
     #[must_use]
-    pub const fn sessions(&self) -> &'a Sessions {
-        self.sessions
+    pub const fn sessions(&self) -> &Sessions {
+        &self.sessions
     }
 
     /// The time the scale starts at.
@@ -96,9 +107,8 @@ impl<'a> SessionScale<'a> {
     /// open, and times outside the domain map outside the pixel span.
     #[must_use]
     pub fn pixel_of(&self, time: Timestamp) -> f64 {
-        let start = self.sessions.session_nanos(self.start);
-        let fraction = nanos_as_f64(self.sessions.session_nanos(time) - start)
-            / nanos_as_f64(self.sessions.session_nanos(self.end) - start);
+        let fraction = nanos_as_f64(self.sessions.session_nanos(time) - self.session_start)
+            / nanos_as_f64(self.session_end - self.session_start);
         self.pixels.at_fraction(fraction)
     }
 
@@ -108,14 +118,13 @@ impl<'a> SessionScale<'a> {
     /// start.
     #[must_use]
     pub fn time_at(&self, pixel: f64) -> Timestamp {
-        let start = self.sessions.session_nanos(self.start);
-        let span = nanos_as_f64(self.sessions.session_nanos(self.end) - start);
+        let span = nanos_as_f64(self.session_end - self.session_start);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "the cast saturates, and so does the sum below"
         )]
         let offset = libm::round(self.pixels.fraction_of(pixel) * span) as i128;
-        let session_time = start.saturating_add(offset);
+        let session_time = self.session_start.saturating_add(offset);
         to_timestamp(self.sessions.time_at_nanos(session_time))
     }
 
@@ -155,7 +164,7 @@ impl<'a> SessionScale<'a> {
         let min_step = (open_nanos + parts - 1) / parts;
         let limit = target.saturating_add(1);
         let plan = TickPlan {
-            sessions: self.sessions,
+            sessions: &self.sessions,
             min,
             max,
             zone,

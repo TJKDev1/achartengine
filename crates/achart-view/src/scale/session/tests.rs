@@ -56,7 +56,7 @@ fn weekdays(
     Sessions::new(sessions).unwrap()
 }
 
-fn labels(scale: &SessionScale<'_>, target: usize) -> String {
+fn labels(scale: &SessionScale, target: usize) -> String {
     let labels: Vec<String> = scale
         .ticks(target, &ZoneOffsets::UTC, &iso())
         .into_iter()
@@ -65,7 +65,7 @@ fn labels(scale: &SessionScale<'_>, target: usize) -> String {
     labels.join(" ")
 }
 
-fn times(scale: &SessionScale<'_>, target: usize) -> Vec<Timestamp> {
+fn times(scale: &SessionScale, target: usize) -> Vec<Timestamp> {
     scale
         .ticks(target, &ZoneOffsets::UTC, &iso())
         .into_iter()
@@ -78,7 +78,7 @@ fn a_domain_needs_open_time() {
     let sessions = hours();
     let scale = |start: i64, end: i64, pixels: Span| {
         SessionScale::new(
-            &sessions,
+            sessions.clone(),
             Timestamp(start * MINUTE),
             Timestamp(end * MINUTE),
             pixels,
@@ -113,7 +113,7 @@ fn closed_time_takes_no_pixels() {
     let sessions = hours();
     // Seven hours of open time over 700 pixels: 100 pixels an hour.
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(0),
         Timestamp(12 * HOUR),
         Span::new(0.0, 700.0),
@@ -141,7 +141,7 @@ fn a_domain_can_start_anywhere() {
     // From 30 minutes into the first session to the end of the last: 270 minutes of open time
     // over 270 pixels.
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(90 * MINUTE),
         Timestamp(11 * HOUR),
         Span::new(0.0, 270.0),
@@ -159,7 +159,7 @@ fn a_domain_can_start_anywhere() {
 fn pixels_map_back_to_open_times() {
     let sessions = hours();
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(0),
         Timestamp(12 * HOUR),
         Span::new(700.0, 0.0),
@@ -191,7 +191,7 @@ fn pixels_far_outside_saturate_before_1970() {
     };
     let sessions = Sessions::new(vec![session(-10, -9), session(-5, -4)]).unwrap();
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(0),
         Timestamp(HOUR),
         Span::new(0.0, 1.0),
@@ -208,7 +208,7 @@ fn pixels_far_outside_saturate_before_1970() {
 fn intraday_ticks_mark_each_open_with_its_date() {
     let sessions = weekdays((2026, 3, 16), (2026, 3, 20), (16, 0), &[]);
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         at(2026, 3, 16, 9, 30),
         at(2026, 3, 17, 16, 0),
         Span::new(0.0, 1000.0),
@@ -232,7 +232,7 @@ fn intraday_ticks_mark_each_open_with_its_date() {
 fn an_open_replaces_a_tick_just_before_it() {
     let sessions = weekdays((2026, 3, 16), (2026, 3, 20), (16, 15), &[]);
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         at(2026, 3, 16, 9, 30),
         at(2026, 3, 17, 16, 15),
         Span::new(0.0, 1000.0),
@@ -270,7 +270,7 @@ fn each_day_keeps_a_dated_open() {
     // A night session closes 30 minutes of open time before the next day's open. The two opens
     // crowd each other, and the next day's wins because it starts a new day.
     let night = daily(&[((9, 0), (15, 0)), ((21, 0), (21, 30))]);
-    let x = scale(&night, at(2026, 3, 18, 21, 30));
+    let x = scale(night.clone(), at(2026, 3, 18, 21, 30));
     for target in 13..=15 {
         assert!(
             times(&x, target).contains(&at(2026, 3, 17, 9, 0)),
@@ -280,7 +280,7 @@ fn each_day_keeps_a_dated_open() {
     }
     // Two sessions in one morning, 20 minutes of open time apart: the day's first open stays.
     let morning = daily(&[((9, 0), (9, 20)), ((9, 30), (15, 0))]);
-    let x = scale(&morning, at(2026, 3, 18, 15, 0));
+    let x = scale(morning.clone(), at(2026, 3, 18, 15, 0));
     assert_eq!(
         [times(&x, 10).first(), times(&x, 10).get(2)],
         [Some(&at(2026, 3, 16, 9, 0)), Some(&at(2026, 3, 17, 9, 0))],
@@ -289,7 +289,7 @@ fn each_day_keeps_a_dated_open() {
     // Two night sessions 10 minutes of open time apart: neither starts the day, so the later
     // one stays.
     let two_nights = daily(&[((9, 0), (15, 0)), ((21, 0), (21, 10)), ((21, 20), (21, 30))]);
-    let x = scale(&two_nights, at(2026, 3, 18, 21, 30));
+    let x = scale(two_nights.clone(), at(2026, 3, 18, 21, 30));
     assert_eq!(
         times(&x, 13).last(),
         Some(&at(2026, 3, 18, 21, 20)),
@@ -301,7 +301,7 @@ fn each_day_keeps_a_dated_open() {
 fn day_ticks_in_closed_time_move_to_the_next_open() {
     let sessions = weekdays((2026, 3, 13), (2026, 3, 31), (16, 0), &[]);
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         at(2026, 3, 16, 9, 30),
         at(2026, 3, 27, 16, 0),
         Span::new(0.0, 1000.0),
@@ -333,7 +333,7 @@ fn day_ticks_in_closed_time_move_to_the_next_open() {
 fn month_ticks_skip_holidays_and_weekends() {
     let sessions = weekdays((2025, 12, 29), (2026, 3, 6), (16, 0), &[(2026, 1, 1)]);
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         at(2025, 12, 29, 9, 30),
         at(2026, 3, 6, 16, 0),
         Span::new(0.0, 1000.0),
@@ -356,7 +356,7 @@ fn month_ticks_skip_holidays_and_weekends() {
 fn time_counts_outside_the_sessions() {
     let sessions = hours();
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(0),
         Timestamp(12 * HOUR),
         Span::new(0.0, 700.0),
@@ -377,7 +377,7 @@ fn time_counts_outside_the_sessions() {
 fn the_step_is_never_shorter_than_its_share_of_open_time() {
     let sessions = hours();
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         Timestamp(0),
         Timestamp(12 * HOUR + 1),
         Span::new(0.0, 700.0),
@@ -418,7 +418,7 @@ fn without_sessions_the_ticks_are_the_time_scales() {
     let sessions = Sessions::new(vec![]).unwrap();
     let (start, end) = (at(2026, 3, 16, 9, 30), at(2026, 3, 20, 16, 0));
     let pixels = Span::new(0.0, 1000.0);
-    let x = SessionScale::new(&sessions, start, end, pixels).unwrap();
+    let x = SessionScale::new(sessions.clone(), start, end, pixels).unwrap();
     let time = TimeScale::new(start, end, pixels).unwrap();
     for target in [1, 5, 10, 40] {
         assert_eq!(
@@ -433,7 +433,7 @@ fn without_sessions_the_ticks_are_the_time_scales() {
 fn ticks_stay_within_the_target_and_ascend() {
     let sessions = weekdays((2026, 1, 1), (2026, 6, 30), (16, 0), &[]);
     let x = SessionScale::new(
-        &sessions,
+        sessions.clone(),
         at(2026, 6, 30, 16, 0),
         at(2026, 1, 2, 12, 0),
         Span::new(1000.0, 0.0),

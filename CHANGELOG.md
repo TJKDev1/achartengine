@@ -31,6 +31,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
   weight, and a stroke without a dash, no longer decode. The clip and `StrokeRects` draw
   commands are part of 11, and it reserves the manifest, message and host-call tags of the
   series, panel and shell roles (#314).
+- **ABI and view:** tools take one `Frame` with series, defined in `achart-view` with
+  `ChartPoint`, `XScale` and `YScale`; `achart-tools` re-exports `Frame` and `ChartPoint` and no
+  longer has `YScale`. A frame's fields are `x` and `y`, and its x scale is a time scale or a
+  session-time scale. On the ABI an x scale is `[0, start, end, pixels]` or
+  `[1, start, end, pixels, origin, sessions]`, so tool plugins built before this change don't
+  decode the frame, and a session-time scale without sessions must write origin 0 (#287,
+  ADR 0065). `Frame` is `Clone` but no longer `Copy`. `SessionScale` owns its `Sessions`, has no
+  lifetime and is no longer `Copy`. `Viewport::session_scale` takes `Sessions` by value and uses
+  them as given, so the caller cuts them with `Sessions::between` to cover every time it will
+  map, not only the visible range. `Sessions` gains an origin (`with_origin`, `origin`) and
+  `between`, and `SessionError` gains `OriginAfterOpen`.
 - **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
   over and its generator (#191).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
