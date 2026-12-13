@@ -223,6 +223,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   and `Opened` has `unplaced`, the placements an open dropped. An app puts a version of its
   own in its app edits' bytes, since no format conversion can renumber ids inside them (#296,
   #315, #317, #327, ADR 0066).
+- **desktop:** `Host::new` and `Host::with_runtime` take a second `FileStorage` after the
+  workspace's, for the stores of the sources' catalogs, which no workspace holds (#321,
+  ADR 0067).
+- **core:** `HostEdit` has an `AbandonGroup` variant, so exhaustive matches on it need a new
+  arm (#321).
+- **host-wasmtime:** `TestHost` has a `catalog_storage` field, so a struct literal without
+  `..TestHost::default()` needs it (#321).
 
 ### Added
 
@@ -389,8 +396,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **Source catalogs:** the `source.catalog` service contract, in `achart_abi::catalog`, lets a
   source list and search what it can load, a page at a time, with the settings that load each
   entry. A source gives `compute_plugin!` a `catalog`, which the host builds with the new
-  `InitCatalog` request outside the graph. The host doesn't run catalogs yet, which #321 adds
-  (#273, ADR 0067).
+  `InitCatalog` request outside the graph (#273, ADR 0067).
 - **Theme layers and knobs:** a theme token's value may refer to other tokens, to the layers
   under the one that sets it with `below`, and combine them with `mix`, `alpha` and `*`. Nine
   knobs, such as `knob.roundness` and `knob.canvas`, move the tokens the base writes in terms of
@@ -454,6 +460,30 @@ These change a public API or the plugin ABI. Only code written against `main` is
   on such a runtime, `Host::module_compiler` gives a `ModuleCompiler` that compiles an
   installed plugin into the cache on another thread, and `compile_count` counts what was
   compiled (#415, ADR 0071).
+- **host, core: running source catalogs:** `Bus::providers` lists every plugin that provides a
+  service with its version, and `Bus::call_catalog` sends the app's request to one plugin's
+  catalog, whose answer waits in a `Reply` the app drops to stop waiting. A plugin's own
+  service call never reaches a catalog (#322). `PluginCatalog` opens a catalog from services
+  made with `HostServices::for_catalog`: it sends Init first and refuses a plugin whose node
+  has inputs, while the services refuse every call except a log or a forget, then sends
+  `InitCatalog`, and fails the requests a catalog holds when it traps, runs out of fuel or
+  fails. A catalog's services refuse a publish, a subscribe, a service call and a
+  handle-commands call whatever its grants. `check_entry` checks an entry's values against
+  the plugin's settings schema, input fields only. `Graph::connections` and `Graph::inputs`
+  list a node's wires and input schemas. `Graph::abandon_group` ends a group by taking back
+  only its edits, keeping nothing to redo, and journals an `AbandonGroup` mark that a replay
+  makes alike (ADR 0045). The `achart-host-wasmtime` harness opens a catalog with
+  `plugin_catalog_in` (#321, ADR 0067).
+- **desktop: catalogs and opening an entry:** `Host::open_catalog` runs a catalog with the
+  plugin's defaults, your defaults (`YourDefaults`, at the settings version the preferences
+  file wrote them for) and the workspace's values, the plugin's grants and a store of its own.
+  `Host::step_catalogs` runs those with work and closes one that fails. `Host::open_entry`
+  opens an entry as one undo group: the source's own layer, or a new source in its place with
+  its wires and series moved, the chart's and linked charts' symbol and timeframe, the
+  replaces they cause, your defaults' copy and the app's pane edit. It refuses a plugin with
+  no catalog and a source with inputs or of another chart, and abandons the group if an edit
+  fails partway, or returns `EntryError::NotTakenBack` if what it made can't be taken back
+  (#321, ADR 0067).
 
 ### Changed
 

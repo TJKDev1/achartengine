@@ -201,7 +201,12 @@ fn the_loop_ends_with_the_error_of_a_window_that_failed() {
 #[test]
 fn one_window_passes_everything_to_its_app_until_closed() {
     let folder = empty_folder("one-window");
-    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let mut one = OneWindow {
         title: "chart".into(),
         app: Recorder::default(),
@@ -354,7 +359,12 @@ fn the_next_step_waits_unless_feedback_is_waiting() {
 #[test]
 fn a_strategy_gets_its_fills_in_back_to_back_steps() {
     let folder = empty_folder("feedback-steps");
-    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let describe = |kind: &str| NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
@@ -465,7 +475,12 @@ impl App for Defaults {
 #[test]
 fn a_window_closes_by_default() {
     let folder = empty_folder("close-default");
-    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     assert!(Defaults.close_requested(&mut host).unwrap());
     assert!(
         !Defaults.system_mode_changed(Mode::Dark),
@@ -694,7 +709,12 @@ fn left(failure: Option<&DesktopError>) -> Left {
 #[test]
 fn an_app_with_open_windows_gets_a_last_call_as_the_loop_ends() {
     let folder = empty_folder("last-call");
-    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     // Whether the window is open, whether a failure stopped the loop, whether the save fails;
     // then the calls the app got, and the failure the loop returns.
     let cases = [
@@ -822,7 +842,12 @@ fn winit_file_events_become_one_drop_for_each_group() {
 #[test]
 fn one_window_passes_file_drops_to_its_app() {
     let folder = empty_folder("file-drop");
-    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let mut one = OneWindow {
         title: "chart".into(),
         app: Recorder::default(),

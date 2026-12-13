@@ -231,11 +231,23 @@ contract stays below 1.0 until a first-party source and the app's picker have us
   declaration at compile time. Their tests check each rule in both directions, the layout byte
   for byte, and that a page at every limit fits in a respond call. The `catalog_answer` fuzz
   target decodes answers from any bytes, as the app will.
-- Nothing runs a catalog yet. #321 adds the host's side: the app's call to one plugin's service,
-  the list of a service's providers, the check that the plugin is a source, the catalogs' own
-  store, failing pending requests after a trap, and no routing of plugins' calls to catalogs,
-  with a test plugin whose catalog pages through a few hundred symbols over wasmtime. The
-  10-second timeout and starting a catalog again are the app's.
+- #321 added the host's side: `Bus::providers`, the app's call to one plugin's catalog
+  (`Bus::call_catalog`), the check that the plugin is a source, the catalogs' own store, failing
+  pending requests after a trap, and no routing of plugins' calls to catalogs, with a test
+  plugin whose catalog pages through 300 symbols over wasmtime. The host checks the source by
+  sending Init to the catalog's instance before `InitCatalog`, while its services refuse every
+  call except a log or a forget, so the check sends nothing out of the app. A plugin can tell
+  that Init from a node's and answer it with other ports, so the check doesn't hold against a
+  plugin that means to get around it. What keeps rows out of a catalog's answers is that the
+  instance has no ports and that a catalog's services refuse a publish, a subscribe, a
+  service call and a handle-commands call whatever its grants, so no message, request or
+  answer from a plugin reaches it. An output port's kind, when an entry of another plugin
+  takes a source's place, is its key and its tags, whatever its columns: a wire moves to the
+  first such output, the same port first, that feeds its input. The entry's values replace
+  the source's own layer rather than merge with it, so values of the entry the source showed
+  before don't linger. If the graph refuses an edit partway, the host abandons the group
+  (`Graph::abandon_group`, ADR 0045). The 10-second timeout and starting a catalog again are
+  the app's.
 - A plugin can't search every source's catalog. The app's picker calls each catalog itself. A
   plugin that searches across sources, such as the app's `svc.symbol-search`, waits on #322.
 - A source that offers something new to load, such as a kind other than a symbol, file or

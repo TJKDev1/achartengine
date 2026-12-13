@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::bus::UNKNOWN_LICENCE;
+use crate::bus::{Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::link::{Caller, Inbox, StreamState};
 use crate::memory::check_inside_memory;
@@ -154,6 +154,13 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// waits for one, and as Too large if the bus is full, in which case the plugin may answer
 /// again. Forgetting a serve call stops the node getting requests, and fails each request
 /// that came through it that the node hasn't answered. So does removing the node.
+///
+/// The services of a source's catalog ([`for_catalog`](Self::for_catalog)) serve only the
+/// app's requests. They refuse a publish, a subscribe, a service call and a handle-commands
+/// call as Denied, whatever the plugin's grants, so no message, request or answer carries rows
+/// to the catalog, whose answers carry no licence, nothing the catalog does reaches a node,
+/// and no command the user runs reaches it (ADR 0067). A serve and an answer stay allowed. While the host checks that the plugin is a source, the services
+/// refuse every call except a log or a forget as Denied.
 ///
 /// A message carries the licence of what the node had read when it published, and the licence
 /// of each message the node receives joins its read record, so the checks above refuse the
@@ -359,6 +366,18 @@ impl HostServices {
         self
     }
 
+    /// The same services, for a source's catalog: an instance of the plugin outside the graph
+    /// that serves `source.catalog` to the app (ADR 0067). Its serve calls take only the
+    /// requests the app sends with [`Bus::call_catalog`], never a plugin's service call, and a
+    /// [`PluginCatalog`](crate::PluginCatalog) runs it. Give it the plugin's grants, a store
+    /// apart from the one its nodes share, and no commands. Call it before
+    /// [`link`](Self::link).
+    #[must_use]
+    pub fn for_catalog(mut self) -> Self {
+        self.link.make_catalog();
+        self
+    }
+
     /// The permissions these services allow.
     #[must_use]
     pub fn grants(&self) -> &Grants {
@@ -400,8 +419,22 @@ impl HostServices {
             Err(refusal) => return Ok(HostResponse::Error(refusal)),
         };
         Ok(match HostRequest::decode(&bytes) {
-            Ok(call) => self.answer_call(&call),
+            Ok(call) => self
+                .refuse_while_probing(&call)
+                .unwrap_or_else(|| self.answer_call(&call)),
             Err(error) => HostResponse::Error(error),
+        })
+    }
+
+    /// The refusal of `call` while the host checks that a catalog's plugin is a source, or
+    /// `None` for a call it answers: a log or a forget, or any call after the check.
+    fn refuse_while_probing(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
+        let answered = matches!(call, HostRequest::Log { .. } | HostRequest::Forget { .. });
+        (self.link.probing() && !answered).then(|| {
+            refuse(
+                ErrorKind::Denied,
+                "the host makes no calls while it checks that the plugin is a source".into(),
+            )
         })
     }
 
@@ -470,6 +503,19 @@ impl HostServices {
 
     /// The answer to `call`, which goes over the bus. `answer_call` sends only those here.
     fn answer_bus_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
+        let reaches_nodes = matches!(
+            call,
+            HostRequest::Publish { .. }
+                | HostRequest::Subscribe { .. }
+                | HostRequest::CallService { .. }
+                | HostRequest::HandleCommands
+        );
+        if self.link.is_catalog() && reaches_nodes {
+            return refuse(
+                ErrorKind::Denied,
+                "a catalog serves the app and takes no other part in the bus".into(),
+            );
+        }
         match *call {
             HostRequest::Publish { topic, message } => {
                 done_or_refused(self.publish(topic, message))
@@ -934,7 +980,7 @@ impl HostServices {
         };
         let id = self.next_id;
         let inbox = self.link.inbox();
-        let caller = Caller {
+        let caller = Caller::Node {
             inbox: inbox.downgrade(),
             id,
         };
@@ -965,7 +1011,12 @@ impl HostServices {
         self.next_id += 1;
         let inbox = self.link.inbox();
         inbox.open_stream(id);
-        bus.add_server(&self.plugin, service, inbox, id);
+        let served = Route {
+            provider: &self.plugin,
+            service,
+            catalog: self.link.is_catalog(),
+        };
+        bus.add_server(&served, inbox, id);
         self.serves.insert(id, service.into());
         Ok(id)
     }
@@ -1322,3 +1373,6 @@ mod service_tests;
 
 #[cfg(test)]
 mod command_tests;
+
+#[cfg(test)]
+mod catalog_tests;

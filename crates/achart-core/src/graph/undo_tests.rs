@@ -906,3 +906,164 @@ fn an_undo_refuses_a_node_rebuilt_with_another_live_window() {
         }),
     );
 }
+
+/// `kind`'s description with `settings`, so two replaces of a node differ.
+fn described(kind: &str, settings: u8) -> NodeDescription {
+    NodeDescription {
+        settings: vec![settings],
+        ..describe(kind)
+    }
+}
+
+#[test]
+fn an_abandoned_group_takes_back_its_edits_and_replays_alike() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.step(Timestamp(10)).unwrap();
+    let before = shape(&graph);
+    graph.begin_group();
+    let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.connect(walk.output(0), jitter.input(0)).unwrap();
+    graph.abandon_group(&mut nodes).unwrap();
+    graph.step(Timestamp(20)).unwrap();
+    let mut after = shape(&graph);
+    after.retain(|(node, ..)| *node != jitter);
+    assert_eq!(after, before, "the group's connect is gone");
+    assert!(graph.description(jitter).is_none(), "and so is its node");
+    assert!(!graph.can_redo(), "nothing to make again");
+    assert!(graph.can_undo(), "the walk's add stays to undo");
+    let (replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(replayed.can_redo(), graph.can_redo());
+    assert_eq!(replayed.save().history, graph.save().history);
+    assert_eq!(shape(&replayed), shape(&graph));
+}
+
+#[test]
+fn a_nested_abandon_leaves_the_outer_groups_edits() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.begin_group();
+    let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.begin_group();
+    graph.connect(walk.output(0), jitter.input(0)).unwrap();
+    graph.abandon_group(&mut nodes).unwrap();
+    graph.end_group();
+    assert!(
+        graph.description(jitter).is_some(),
+        "the outer group's add stays"
+    );
+    assert_eq!(
+        graph.connections(jitter),
+        [],
+        "the inner group's connect is gone"
+    );
+    let _walked = graph.undo(&mut nodes).unwrap();
+    assert!(
+        graph.description(jitter).is_none(),
+        "one undo takes the outer group back"
+    );
+    assert!(
+        graph.description(walk).is_some(),
+        "and leaves the step before it"
+    );
+}
+
+#[test]
+fn an_empty_abandon_leaves_the_step_before_it() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    let history = graph.save().history;
+    graph.begin_group();
+    graph.abandon_group(&mut nodes).unwrap();
+    assert!(graph.description(walk).is_some());
+    assert_eq!(graph.save().history, history, "the history is as it was");
+}
+
+#[test]
+fn an_abandon_takes_back_a_replace_like_one_before_the_group_in_the_outer_one() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.begin_group();
+    graph
+        .replace(walk, described("walk", 1), &mut nodes)
+        .unwrap();
+    graph.begin_group();
+    graph
+        .replace(walk, described("walk", 2), &mut nodes)
+        .unwrap();
+    graph.abandon_group(&mut nodes).unwrap();
+    graph.end_group();
+    assert_eq!(
+        graph.description(walk),
+        Some(&described("walk", 1)),
+        "the group's replace isn't folded into the one before it"
+    );
+}
+
+#[test]
+fn an_abandon_with_no_history_says_so() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    graph.set_undo_limit(0);
+    graph.begin_group();
+    graph.begin_group();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Ok(()),
+        "an empty one is fine"
+    );
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.begin_group();
+    graph
+        .replace(walk, described("walk", 1), &mut nodes)
+        .unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Err(super::AbandonError::Untracked)
+    );
+    graph.end_group();
+}
+
+#[test]
+fn an_abandon_that_cant_rebuild_a_node_leaves_the_group_made() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.begin_group();
+    assert!(graph.remove(walk));
+    let mut broken = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Err(NodeError {
+            message: "out of memory".to_owned(),
+        })
+    };
+    assert!(matches!(
+        graph.abandon_group(&mut broken),
+        Err(super::AbandonError::Undo(UndoError::Build { .. }))
+    ));
+    assert!(graph.description(walk).is_none(), "the remove stays");
+    let _walked = graph.undo(&mut nodes).unwrap();
+    assert!(graph.description(walk).is_some(), "and undoes as a step");
+}
+
+#[test]
+fn abandon_errors_read_as_sentences() {
+    let build = UndoError::Build {
+        edit: HostEdit::Remove { node: NodeId(0) },
+        error: NodeError {
+            message: "out of memory".to_owned(),
+        },
+    };
+    assert_eq!(
+        super::AbandonError::Undo(build.clone()).to_string(),
+        alloc::format!("couldn't take the group back: {build}")
+    );
+    assert_eq!(
+        super::AbandonError::Untracked.to_string(),
+        "the undo limit is 0, so the group's edits can't be taken back"
+    );
+}

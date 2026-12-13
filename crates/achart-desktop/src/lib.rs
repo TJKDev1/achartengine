@@ -49,7 +49,8 @@ pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, W
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, StackError, Subject, TargetScope, Variant,
+    CatalogFailed, EntryError, FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, OpenEntry,
+    OpenedEntry, StackError, Subject, TargetScope, Variant, YourDefaults,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

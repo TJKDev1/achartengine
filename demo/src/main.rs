@@ -53,6 +53,9 @@ use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
 const SEED: u64 = 7;
 /// How many bytes each plugin may keep in its store: 1 MiB.
 const STORE_QUOTA: usize = 1 << 20;
+/// The folder in the demo's data, beside the workspace's plugin stores, that keeps the stores
+/// of the sources' catalogs (ADR 0067).
+const CATALOGS_FOLDER: &str = "catalogs";
 /// How far the status line sits from the window's bottom left corner, in pixels.
 const STATUS_MARGIN: f32 = 8.0;
 /// The demo's own settings: the theme, its overlays and the mode.
@@ -132,10 +135,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A host keeping the plugins' stores in `data` and their compiled modules in `cache`. If the
-/// cache can't be set up, the demo says so and compiles its plugins on every start.
+/// A host keeping the plugins' stores in `data`, their catalogs' stores beside them, and their
+/// compiled modules in `cache`. If the cache can't be set up, the demo says so and compiles its
+/// plugins on every start.
 fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
     let storage = FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA);
+    let catalog_storage = FileStorage::new(data.join(CATALOGS_FOLDER), STORE_QUOTA);
     let runtime = cache_key(cache)
         .map_err(|error| format!("couldn't read or make the cache's key: {error}"))
         .and_then(|key| {
@@ -148,7 +153,7 @@ fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
             WasmtimeRuntime::new()?
         }
     };
-    Ok(Host::with_runtime(SEED, storage, runtime))
+    Ok(Host::with_runtime(SEED, storage, catalog_storage, runtime))
 }
 
 /// The key that signs the demo's compiled modules, from a `.key` file beside the cache folder,

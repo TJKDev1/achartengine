@@ -27,7 +27,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::mem;
+use core::{fmt, mem};
 
 use super::saved::{SavedEdit, SavedHistory, SavedNode};
 use super::wiring::{Built, Connection, Signature};
@@ -52,12 +52,137 @@ impl Graph {
     /// outermost group.
     pub fn begin_group(&mut self) {
         self.history.group_depth = self.history.group_depth.saturating_add(1);
+        let start = GroupStart {
+            inverses: self.history.group.len(),
+            recorded: self.history.recorded,
+        };
+        self.history.group_starts.push(start);
+        // So an edit in the group can't be folded into one made before it, which an abandon
+        // would then leave made.
+        self.history.group.replaced = None;
         self.edits.push(HostEdit::BeginGroup);
     }
 
     /// Ends the group the latest [`begin_group`](Self::begin_group) started. A group with no
     /// edits leaves no step.
     pub fn end_group(&mut self) {
+        self.history.group_starts.pop();
+        self.finish_group();
+        self.edits.push(HostEdit::EndGroup);
+    }
+
+    /// Ends the group the latest [`begin_group`](Self::begin_group) started, as
+    /// [`end_group`](Self::end_group) does, after taking back the edits made in it: for a group
+    /// a host abandons partway, such as when the graph refused one of its edits. Edits made
+    /// before the group, in the groups around it or in earlier steps, stay, and so does the
+    /// redo stack's state. A group with no edits takes back nothing.
+    ///
+    /// The journal records the edits that took the group back as one
+    /// [`HostEdit::AbandonGroup`], which a replay makes the same way, so the replayed graph
+    /// has the same history. Nodes the abandon puts back start over, as after an undo.
+    ///
+    /// # Errors
+    ///
+    /// [`AbandonError::Undo`] if `factory` fails to build a node the abandon puts back, or
+    /// builds one with other ports, which leaves the group's edits made, and
+    /// [`AbandonError::Untracked`] if the undo limit is 0, so the history kept no edit to take
+    /// back. The group ends either way.
+    pub fn abandon_group(&mut self, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
+        let Some(start) = self.history.group_starts.pop() else {
+            self.finish_group();
+            self.edits.push(HostEdit::EndGroup);
+            return Ok(());
+        };
+        let at = start.inverses.min(self.history.group.len());
+        let untracked = self.history.limit == 0 && self.history.recorded != start.recorded;
+        let built = if untracked {
+            Err(AbandonError::Untracked)
+        } else {
+            build_nodes(self.history.group.after(at), factory).map_err(AbandonError::Undo)
+        };
+        let built = match built {
+            Ok(built) => built,
+            Err(error) => {
+                self.finish_group();
+                self.edits.push(HostEdit::EndGroup);
+                return Err(error);
+            }
+        };
+        let taken = self.history.group.split_off(at);
+        let edits: Vec<HostEdit> = taken.iter().map(InverseEdit::to_edit).collect();
+        let mut built = built.into_iter();
+        let mut next_built = |_: NodeId, _: &NodeDescription| {
+            built.next().ok_or_else(|| NodeError {
+                message: String::from("the abandon built fewer nodes than it puts in place"),
+            })
+        };
+        let made = self.make_abandon(&edits, &mut next_built);
+        made.map_err(|(failed, edit, _)| {
+            AbandonError::Undo(UndoError::Diverged {
+                edit: edit.clone(),
+                app_edits: app_edits(taken.iter().take(failed)),
+            })
+        })
+    }
+
+    /// Makes `edits`, which take back the innermost group's edits, without recording them in
+    /// the history, ends the group, and journals them as one [`HostEdit::AbandonGroup`].
+    ///
+    /// If an edit fails, the edits before it stay made, the history is cleared, since it no
+    /// longer matches the graph, and the group ends.
+    fn make_abandon<'a>(
+        &mut self,
+        edits: &'a [HostEdit],
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
+    ) -> Result<(), (usize, &'a HostEdit, ReplayError)> {
+        let start = self.edits.len();
+        self.history.applying = Some(Inverse::default());
+        let made = edits
+            .iter()
+            .enumerate()
+            .try_for_each(|(at, edit)| self.apply(edit, build).map_err(|error| (at, edit, error)));
+        self.history.applying = None;
+        if made.is_err() {
+            self.set_history(SavedHistory::default());
+        }
+        self.finish_group();
+        let made_edits: Vec<HostEdit> = self.edits.drain(start.min(self.edits.len())..).collect();
+        self.edits
+            .push(HostEdit::AbandonGroup { edits: made_edits });
+        made
+    }
+
+    /// Replays an abandon the journal recorded as `edits`. If the innermost group's edits
+    /// aren't the ones `edits` take back, the history isn't the recorded graph's, so it is
+    /// cleared before the edits are made.
+    pub(super) fn replay_abandon(
+        &mut self,
+        edits: &[HostEdit],
+        build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
+    ) -> Result<(), ReplayError> {
+        if let Some(edit) = edits.iter().find(|edit| !edit.is_undoable()) {
+            return Err(ReplayError::Diverged { edit: edit.clone() });
+        }
+        let start = self.history.group_starts.pop();
+        let at = start.map_or(0, |start| start.inverses.min(self.history.group.len()));
+        let matches = self
+            .history
+            .group
+            .after(at)
+            .into_iter()
+            .map(InverseEdit::to_edit)
+            .eq(edits.iter().cloned());
+        if matches {
+            self.history.group.split_off(at);
+        } else {
+            self.history.clear();
+        }
+        self.make_abandon(edits, build)
+            .map_err(|(_, _, error)| error)
+    }
+
+    /// Ends the innermost group, without journaling it: the step ends with the outermost.
+    fn finish_group(&mut self) {
         self.history.group_depth = self.history.group_depth.saturating_sub(1);
         if self.history.group_depth == 0 {
             // Closing a group with edits can push the oldest step past the limit.
@@ -66,7 +191,6 @@ impl Graph {
             }
             self.history.close_group();
         }
-        self.edits.push(HostEdit::EndGroup);
     }
 
     /// Records an app edit in the history (ADR 0065). The app makes the edit itself, then
@@ -717,6 +841,38 @@ impl InverseEdit {
     }
 }
 
+/// Where the open group's edits stood when a group started.
+#[derive(Clone, Copy, Debug)]
+struct GroupStart {
+    /// How many edits `History::group` held.
+    inverses: usize,
+    /// `History::recorded` then.
+    recorded: u64,
+}
+
+/// Why [`Graph::abandon_group`] couldn't take the group's edits back. The group ended, and its
+/// edits stay made, apart from those an [`UndoError::Diverged`] says were taken back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AbandonError {
+    /// Taking an edit back failed, as an undo would.
+    Undo(UndoError),
+    /// The undo limit is 0, so the history kept none of the group's edits to take back.
+    Untracked,
+}
+
+impl fmt::Display for AbandonError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Undo(error) => write!(f, "couldn't take the group back: {error}"),
+            Self::Untracked => {
+                f.write_str("the undo limit is 0, so the group's edits can't be taken back")
+            }
+        }
+    }
+}
+
+impl core::error::Error for AbandonError {}
+
 /// What undoes and redoes the host's edits.
 #[derive(Debug)]
 pub(super) struct History {
@@ -728,6 +884,12 @@ pub(super) struct History {
     group: Inverse,
     /// How many groups are open, counting the ones inside others.
     group_depth: usize,
+    /// Where `group` stood when each open group started, the innermost last, so an abandon
+    /// takes back only the innermost group's edits.
+    group_starts: Vec<GroupStart>,
+    /// How many edits the host has made outside undos, redos and abandons, counting those
+    /// a limit of 0 kept out of the history.
+    recorded: u64,
     /// What takes back the undo or redo being applied.
     applying: Option<Inverse>,
     /// How many steps `undo` and `redo` each keep.
@@ -741,6 +903,8 @@ impl Default for History {
             redo: Vec::new(),
             group: Inverse::default(),
             group_depth: 0,
+            group_starts: Vec::new(),
+            recorded: 0,
             applying: None,
             limit: DEFAULT_UNDO_LIMIT,
         }
@@ -750,6 +914,9 @@ impl Default for History {
 impl History {
     /// Adds `inverse`, the edits that undo the edit just made.
     pub(super) fn record(&mut self, inverse: Vec<InverseEdit>) {
+        if self.applying.is_none() {
+            self.recorded = self.recorded.wrapping_add(1);
+        }
         if self.limit == 0 {
             return;
         }
@@ -884,6 +1051,31 @@ struct Inverse {
 impl Inverse {
     fn is_empty(&self) -> bool {
         self.reversed.is_empty()
+    }
+
+    /// How many edits it holds.
+    fn len(&self) -> usize {
+        self.reversed.len()
+    }
+
+    /// The edits added after the first `at`, in the order to make them, which takes back the
+    /// latest first.
+    fn after(&self, at: usize) -> Vec<&InverseEdit> {
+        self.reversed
+            .get(at..)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .collect()
+    }
+
+    /// Takes out the edits added after the first `at`, in the order to make them. The next
+    /// edit can't be folded into one before them.
+    fn split_off(&mut self, at: usize) -> Vec<InverseEdit> {
+        let mut edits = self.reversed.split_off(at.min(self.reversed.len()));
+        edits.reverse();
+        self.replaced = None;
+        edits
     }
 
     /// Adds `inverse`, the edits that take back the edit made after the others.

@@ -550,7 +550,7 @@ fn a_provider_holds_a_limited_number_of_unanswered_requests() {
     let caller = NodeLink::default();
     let inbox = provider.inbox();
     inbox.open_stream(0);
-    let from = |id| Caller {
+    let from = |id| Caller::Node {
         inbox: caller.inbox().downgrade(),
         id,
     };
@@ -592,7 +592,7 @@ fn a_provider_that_falls_behind_stops_serving() {
         HostResponse::Pending { id: 0 }
     );
     // One request the node hasn't read, as large as its unread messages may be.
-    let unread = Caller {
+    let unread = Caller::Node {
         inbox: caller_link.inbox().downgrade(),
         id: 100,
     };
@@ -642,7 +642,7 @@ fn a_serve_call_that_failed_gets_no_more_requests() {
     }
     // The first node falls behind: a request as large as its unread messages may be, and
     // then one more, which fails its serve call before the node reads the failure.
-    let unread = |id| Caller {
+    let unread = |id| Caller::Node {
         inbox: caller_link.inbox().downgrade(),
         id,
     };
