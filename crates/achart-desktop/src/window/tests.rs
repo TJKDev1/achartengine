@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use achart_core::{
@@ -10,14 +11,15 @@ use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Font, Length, Paint, Point, Weight};
 use winit::dpi::PhysicalSize;
+use winit::event::WindowEvent;
 use winit::window::Theme as SystemTheme;
 
 use super::{
-    MultiWindowApp, ONLY, OneWindow, attributes, last_call, monotonic_now, next_step_at,
-    system_mode_change, windows_to_change,
+    MultiWindowApp, ONLY, OneWindow, PendingDrops, attributes, last_call, monotonic_now,
+    next_step_at, system_mode_change, windows_to_change,
 };
 use crate::tests::empty_folder;
-use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
+use crate::{App, DesktopError, FileDrop, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
 
 /// An app that records what it was given, and answers with what the test set.
 #[derive(Default)]
@@ -33,6 +35,8 @@ struct Recorder {
     close_requests: usize,
     /// The modes the system showed.
     system_modes: Vec<Mode>,
+    /// The files dragged over the window or dropped on it.
+    drops: Vec<FileDrop>,
     /// For each last call, whether a failure stopped the app.
     exits: Vec<bool>,
     /// Whether the last call fails, as an app's does when its save fails.
@@ -85,6 +89,11 @@ impl App for Recorder {
     fn system_mode_changed(&mut self, mode: Mode) -> bool {
         self.system_modes.push(mode);
         self.changed
+    }
+
+    fn file_drop(&mut self, _: &mut Host, drop: &FileDrop) -> Result<bool, DesktopError> {
+        self.drops.push(drop.clone());
+        Ok(self.changed)
     }
 
     fn exiting(
@@ -316,8 +325,50 @@ fn a_strategy_gets_its_fills_in_back_to_back_steps() {
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
-/// An app that leaves the default close in place.
+/// An app that leaves the defaults of `App` in place.
 struct Defaults;
+
+/// An app of several windows that leaves the defaults of `MultiWindowApp` in place.
+struct MultiDefaults;
+
+impl MultiWindowApp for MultiDefaults {
+    fn before_step(&mut self, _: &mut Host, _: Timestamp) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
+    fn windows(&self) -> Vec<(WindowKey, String)> {
+        Vec::new()
+    }
+
+    fn input(
+        &mut self,
+        _: &mut Host,
+        _: WindowKey,
+        _: &Input,
+        _: PhysicalSize<u32>,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    fn delivered(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    fn draw(
+        &mut self,
+        _: &Host,
+        _: WindowKey,
+        _: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError> {
+        Ok(Vec::new())
+    }
+
+    fn close_requested(&mut self, _: &mut Host, _: WindowKey) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
+    fn focused(&mut self, _: WindowKey, _: bool) {}
+}
 
 impl App for Defaults {
     fn before_step(&mut self, _: &mut Host, _: Timestamp) -> Result<(), DesktopError> {
@@ -346,6 +397,17 @@ fn a_window_closes_by_default() {
     assert!(
         !Defaults.system_mode_changed(Mode::Dark),
         "the system's mode changes nothing by default"
+    );
+    let dropped = FileDrop::Dropped(vec![PathBuf::from("a.wasm")]);
+    assert!(
+        !Defaults.file_drop(&mut host, &dropped).unwrap(),
+        "a drop changes nothing by default"
+    );
+    assert!(
+        !MultiDefaults
+            .file_drop(&mut host, WindowKey(1), &dropped)
+            .unwrap(),
+        "nor in an app of several windows"
     );
     let _cleanup = fs::remove_dir_all(&folder);
 }
@@ -504,4 +566,85 @@ fn an_exit_error_names_the_failure_and_the_save() {
         "no plugin `a` is loaded, and the save before exiting failed: \
          `b` is neither a compute nor a sink plugin"
     );
+}
+
+#[test]
+fn winit_file_events_become_one_drop_for_each_group() {
+    let [a, b] = [WindowKey(1), WindowKey(2)];
+    let [x, y] = [PathBuf::from("x.wasm"), PathBuf::from("y.wasm")];
+    let hovered = |path: &PathBuf| WindowEvent::HoveredFile(path.clone());
+    let dropped = |path: &PathBuf| WindowEvent::DroppedFile(path.clone());
+    let cases = [
+        (
+            "a hover of two files",
+            vec![(a, hovered(&x)), (a, hovered(&y))],
+            vec![(a, FileDrop::Hovered(vec![x.clone(), y.clone()]))],
+        ),
+        (
+            "a drop of two files",
+            vec![(a, dropped(&x)), (a, dropped(&y))],
+            vec![(a, FileDrop::Dropped(vec![x.clone(), y.clone()]))],
+        ),
+        (
+            "a hover that left",
+            vec![(a, hovered(&x)), (a, WindowEvent::HoveredFileCancelled)],
+            vec![
+                (a, FileDrop::Hovered(vec![x.clone()])),
+                (a, FileDrop::Cancelled),
+            ],
+        ),
+        (
+            "a hover, then a drop",
+            vec![(a, hovered(&x)), (a, dropped(&x))],
+            vec![
+                (a, FileDrop::Hovered(vec![x.clone()])),
+                (a, FileDrop::Dropped(vec![x.clone()])),
+            ],
+        ),
+        (
+            "two windows",
+            vec![(a, dropped(&x)), (b, dropped(&y))],
+            vec![
+                (a, FileDrop::Dropped(vec![x.clone()])),
+                (b, FileDrop::Dropped(vec![y.clone()])),
+            ],
+        ),
+        (
+            "not about files",
+            vec![(a, WindowEvent::Focused(true))],
+            vec![],
+        ),
+    ];
+    for (case, events, expected) in cases {
+        let mut pending = PendingDrops::default();
+        for (window, event) in &events {
+            pending.add(*window, event);
+        }
+        assert_eq!(pending.take(), expected, "{case}");
+        assert_eq!(pending.take(), vec![], "{case}: taken once");
+    }
+}
+
+#[test]
+fn one_window_passes_file_drops_to_its_app() {
+    let folder = empty_folder("file-drop");
+    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: Recorder::default(),
+        open: true,
+    };
+    let hovered = FileDrop::Hovered(vec![PathBuf::from("a.wasm")]);
+    let dropped = FileDrop::Dropped(vec![PathBuf::from("a.wasm")]);
+    assert!(
+        !one.file_drop(&mut host, ONLY, &hovered).unwrap(),
+        "nothing to draw"
+    );
+    one.app.changed = true;
+    assert!(
+        one.file_drop(&mut host, ONLY, &dropped).unwrap(),
+        "the app asks to draw again"
+    );
+    assert_eq!(one.app.drops, vec![hovered, dropped]);
+    let _cleanup = fs::remove_dir_all(&folder);
 }

@@ -377,6 +377,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** when the loop ends with windows still open, after a quit from the macOS app menu
   or a failure, `App::exiting` and `MultiWindowApp::exiting` give the app the host to save. A
   failure and a failed save come back together as `DesktopError::Exit` (#281).
+- **desktop:** `App::file_drop`, and `MultiWindowApp::file_drop` with the window's key, get
+  the files dragged over a window and dropped on it as a `FileDrop`, each drag's files as one
+  group, so an app can highlight the window and install the plugins dropped on it (#363).
 
 ### Changed
 
