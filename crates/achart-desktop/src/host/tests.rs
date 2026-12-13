@@ -6,7 +6,7 @@ use achart_core::{ColumnValues, Dataset, NodeDescription, NodeId, Timestamp};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Invocation, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
-use achart_host_wasmtime::build_plugin;
+use achart_host_wasmtime::{WasmtimeRuntime, build_plugin};
 
 use super::Host;
 use crate::DesktopError;
@@ -416,4 +416,48 @@ fn a_plugin_at_settings_version_3_builds_only_descriptions_at_3() {
         "the settings are at settings version 1, and test.random-walk is at version 3",
         "a description at another version is refused"
     );
+}
+
+#[test]
+fn a_plugin_compiled_ahead_loads_from_the_module_cache() {
+    let folder = empty_folder("module-cache");
+    let cache = folder.join("modules");
+    let key = [3; 32];
+    let cached = || WasmtimeRuntime::with_cache(&cache, &key).unwrap();
+    let installing = Host::with_runtime(1, FileStorage::new(&folder, 1000), cached());
+    let compiler = installing.module_compiler();
+    let wasm = wasm("achart-test-plugin-random-walk");
+    std::thread::spawn(move || compiler.compile_ahead(&wasm))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        installing.compile_count(),
+        1,
+        "the install compiled the plugin"
+    );
+
+    let mut launched = Host::with_runtime(1, FileStorage::new(&folder, 1000), cached());
+    let node = add(&mut launched, "achart-test-plugin-random-walk");
+    assert_eq!(launched.compile_count(), 0, "the launch compiled nothing");
+    wake_and_step(&mut launched, node, 1);
+    assert_eq!(
+        output(&launched, node).row_count(),
+        1,
+        "the cached plugin ran a step"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_host_without_a_module_cache_compiles_each_plugin() {
+    let folder = empty_folder("no-module-cache");
+    let mut host = host(&folder);
+    let _node = add(&mut host, "achart-test-plugin-random-walk");
+    assert_eq!(host.compile_count(), 1, "loading compiled");
+    host.module_compiler()
+        .compile_ahead(&wasm("achart-test-plugin-random-walk"))
+        .unwrap();
+    assert_eq!(host.compile_count(), 2, "compiling ahead compiled again");
+    let _missing = fs::remove_dir_all(&folder);
 }

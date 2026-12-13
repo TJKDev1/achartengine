@@ -4,10 +4,15 @@
 //! meters fuel on every call and applies an epoch deadline in live use (ADR 0001). The epoch
 //! advances only when the app calls [`Ticker::tick`], so this crate never reads a clock.
 //!
+//! A runtime made [`with_cache`](WasmtimeRuntime::with_cache) keeps each module it compiles in
+//! a folder, and a later launch loads it from there instead of compiling it again. Its
+//! [`ModuleCompiler`] fills the cache from another thread (ADR 0071).
+//!
 //! With the `testing` feature, the `testing` module helps a plugin's tests run its wasm
 //! build beside its native one.
 
 use core::fmt;
+use std::path::PathBuf;
 
 use achart_host::{HostCall, Limits, Plugin, PluginError, Runtime};
 use wasmtime::{
@@ -15,6 +20,13 @@ use wasmtime::{
     Module, Store, StoreLimits, StoreLimitsBuilder, Trap, Val, ValType,
 };
 
+pub use cache::MODULE_CACHE_BYTES;
+use cache::ModuleCache;
+pub use compiler::{CacheError, ModuleCompiler};
+
+mod cache;
+mod compiler;
+mod digest;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -25,31 +37,87 @@ const TABLE_ELEMENTS: usize = 1 << 20;
 
 /// Runs plugins on wasmtime, compiling them with Cranelift.
 pub struct WasmtimeRuntime {
-    engine: Engine,
+    /// Compiles modules on this runtime's engine, through its cache if it has one.
+    compiler: ModuleCompiler,
 }
 
 impl WasmtimeRuntime {
     /// Creates a runtime with fuel metering and epoch interruption turned on, and relaxed SIMD
-    /// turned off because its results differ between machines (ADR 0005).
+    /// turned off because its results differ between machines (ADR 0005). It compiles every
+    /// module it loads.
     ///
     /// # Errors
     ///
     /// [`PluginError::InvalidModule`] if wasmtime can't set up a compiler for this machine.
     /// `PluginError` has no variant for engine setup, so this one is reused.
     pub fn new() -> Result<Self, PluginError> {
-        let mut config = Config::new();
-        config.consume_fuel(true);
-        config.epoch_interruption(true);
-        config.wasm_relaxed_simd(false);
-        let engine = Engine::new(&config).map_err(|error| invalid_module(&error))?;
-        Ok(Self { engine })
+        Ok(Self {
+            compiler: ModuleCompiler::new(engine(&config())?, None),
+        })
+    }
+
+    /// Creates a runtime as [`new`](Self::new) does that keeps the modules it compiles in
+    /// `folder` and loads them from there on a later launch (ADR 0071).
+    ///
+    /// `folder` should be in the user's local cache folder and used for nothing else. The cache
+    /// creates it private to the current user and keeps at most [`MODULE_CACHE_BYTES`] in it.
+    /// `key` signs each entry, and an entry signed with another key is compiled again: the app
+    /// makes 32 random bytes once per install and keeps them where other programs can't read
+    /// them without the user's consent, such as the macOS keychain. ADR 0071 explains why.
+    ///
+    /// # Errors
+    ///
+    /// [`CacheError::Folder`] if the folder can't be created or made private, after which the
+    /// app may run on a runtime from `new`, and [`CacheError::Runtime`] for the errors of
+    /// `new`.
+    pub fn with_cache(folder: impl Into<PathBuf>, key: &[u8; 32]) -> Result<Self, CacheError> {
+        Self::with_config(&config(), folder.into(), *key, MODULE_CACHE_BYTES)
+    }
+
+    /// A runtime on an engine made from `config`, with a cache in `folder` of `capacity`
+    /// bytes, so the tests can change both.
+    fn with_config(
+        config: &Config,
+        folder: PathBuf,
+        key: [u8; 32],
+        capacity: u64,
+    ) -> Result<Self, CacheError> {
+        let engine = engine(config).map_err(CacheError::Runtime)?;
+        let cache = ModuleCache::open(folder.clone(), &engine, key, capacity).map_err(|error| {
+            CacheError::Folder {
+                path: folder,
+                error,
+            }
+        })?;
+        Ok(Self {
+            compiler: ModuleCompiler::new(engine, Some(cache)),
+        })
+    }
+
+    /// How many modules this runtime and its [`ModuleCompiler`]s have compiled. A module loaded
+    /// from the cache isn't counted, so on a launch after the first this stays 0 unless a
+    /// plugin changed.
+    #[must_use]
+    pub fn compile_count(&self) -> u64 {
+        self.compiler.compile_count()
+    }
+
+    /// A handle that compiles modules into this runtime's cache from any thread, such as a
+    /// plugin the user just installed, so the next launch loads it from the cache.
+    #[must_use]
+    pub fn compiler(&self) -> ModuleCompiler {
+        self.compiler.clone()
+    }
+
+    fn engine(&self) -> &Engine {
+        &self.compiler.engine
     }
 
     /// A handle that advances this runtime's epoch, for the app's timer.
     #[must_use]
     pub fn ticker(&self) -> Ticker {
         Ticker {
-            engine: self.engine.clone(),
+            engine: self.engine().clone(),
         }
     }
 }
@@ -64,8 +132,10 @@ impl Runtime for WasmtimeRuntime {
     type Module = Module;
     type Plugin<H: HostCall + 'static> = WasmtimePlugin<H>;
 
+    /// Loads the module from the cache if it has one compiled for this engine, and otherwise
+    /// compiles it and keeps it there.
     fn load(&self, wasm: &[u8]) -> Result<Module, PluginError> {
-        Module::new(&self.engine, wasm).map_err(|error| invalid_module(&error))
+        self.compiler.load(wasm)
     }
 
     fn instantiate<H: HostCall + 'static>(
@@ -85,13 +155,13 @@ impl Runtime for WasmtimeRuntime {
                 .tables(1)
                 .build(),
         };
-        let mut store = Store::new(&self.engine, state);
+        let mut store = Store::new(self.engine(), state);
         store.limiter(|state| &mut state.limits);
         store.set_fuel(limits.fuel).map_err(from_wasmtime)?;
         // wasmtime saturates the deadline, so `u64::MAX` ticks never arrive.
         store.set_epoch_deadline(limits.deadline_ticks.unwrap_or(u64::MAX));
 
-        let mut linker = Linker::new(&self.engine);
+        let mut linker = Linker::new(self.engine());
         linker
             .func_wrap("achart", "host_call", host_call_import::<H>)
             .map_err(|error| invalid_module(&error))?;
@@ -108,6 +178,20 @@ impl Runtime for WasmtimeRuntime {
             deadline_ticks: limits.deadline_ticks,
         })
     }
+}
+
+/// An engine with `config`.
+fn engine(config: &Config) -> Result<Engine, PluginError> {
+    Engine::new(config).map_err(|error| invalid_module(&error))
+}
+
+/// The engine's settings: fuel and epochs on, relaxed SIMD off (ADR 0005).
+fn config() -> Config {
+    let mut config = Config::new();
+    config.consume_fuel(true);
+    config.epoch_interruption(true);
+    config.wasm_relaxed_simd(false);
+    config
 }
 
 /// Advances the epoch of the [`WasmtimeRuntime`] it came from. A call stops with

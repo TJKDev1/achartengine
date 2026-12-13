@@ -13,6 +13,9 @@ authors.workspace = true
 
 [dependencies]
 achart-host = { path = "../achart-host", version = "0.0.0" }
+# SHA-256 names the cache's entries and HMAC-SHA256 signs them (ADR 0071).
+hmac = { version = "0.13.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
 # Only what running compiled plugins needs; the defaults add WASI, the component model and more.
 wasmtime = { version = "51", default-features = false, features = [
   "cranelift",

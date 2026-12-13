@@ -65,6 +65,9 @@ exclude_re = [
   # Two plugin versions that compare equal are the same string, and `PluginFolder::replaces`
   # returns `SameVersion` for those before it compares, so `<` and `<=` give the same answer.
   'achart-desktop/src/install\.rs:.* replace < with <= in PluginFolder::replaces',
+  # A partial file exactly as old as the cutoff would tell `<` from `<=`, and the cutoff moves
+  # with the clock, so no test can make one. The tests check a fresh and an old partial file.
+  'achart-host-wasmtime/src/cache\.rs:.* replace < with <= in ModuleCache::remove_stale_partials',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
