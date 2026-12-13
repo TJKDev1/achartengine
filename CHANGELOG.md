@@ -239,9 +239,39 @@ These change a public API or the plugin ABI. Only code written against `main` is
   arm (#321).
 - **host-wasmtime:** `TestHost` has a `catalog_storage` field, so a struct literal without
   `..TestHost::default()` needs it (#321).
+- **chart and desktop:** `ChartView` draws the graph's series in its panes, and `Plot` is gone
+  (#292, ADR 0065). `ChartView::new` takes the graph's `ChartId`, and `draw` and `draw_in` take
+  `&mut self` and the host's `SeriesInstances`. `ChartError::Series` is gone: a series that
+  fails is a `SeriesProblem` instead. `Windows::draw` takes `&mut self`, the graph and the
+  `SeriesInstances`, and `App::draw` and `MultiWindowApp::draw` take `&mut Host`, so an app
+  calls `Host::before_frame` before it draws. `DesktopError` has `NotASeries` and `Series`.
+  The `testing` feature's `plot` is gone; `chart`, `line`, `rows` and `Kinds` build a chart of
+  line series instead.
 
 ### Added
 
+- **chart:** `ChartView` draws the series placed in a chart's panes, native or plugin, and
+  `SeriesInstances` runs them (#292, ADR 0065). `SeriesInstances::before_frame` starts and binds
+  each new series, binds again one whose settings changed, resets the inputs of a series whose
+  Bind reads other ones, checks bound outputs with `Bound::check` after each Bind and each edit
+  of them, feeds the series on screen, and takes and drops the changes of native series. A
+  chart draws a series only when its frame, rows or settings changed, and its last list, kept
+  per placement, otherwise, so a crosshair move, a `set_locale`, a `set_zone` or a theme change
+  calls no series, and `hit` and `hovered` hit-test the last shapes. Each axis fits the columns
+  its series declared and draws its labels, the crosshair snaps to the main input of the series
+  `snap_to` picks, and each pane's legend writes the declared values in the locale.
+  `set_sessions` puts the chart on a session-time scale with one origin for its life, which
+  older history moves back without moving the rows there were. `drag` draws with draft settings
+  until `release` makes one `set_series`. With `set_clock` each Draw is timed outside the
+  journal, and `end_frame` counts frames for the budget: a series whose slowest Draw goes over
+  it in 60 frames running is reported. A failed Draw is reported once until its message changes
+  or a Draw works.
+- **desktop:** `Host::add_native_series` and `Host::load_series_plugin` add the kinds of
+  series the host runs, `Host::before_frame` gets them ready for the charts a window shows
+  (`Windows::shown_charts`), `Host::draw_parts` lends the graph and the series to
+  `Windows::draw`, and `Host::release_series_drag` ends a settings drag. `decode_settings`
+  reads a series' settings, and `monotonic_clock` gives an app one clock for the series' budget
+  and the nodes' meters. The run loop ends each frame for the budget once every window drew.
 - **abi, host and sdk:** the series role (#288, ADR 0065). The ABI's Bind `[6, settings]`,
   Feed `[7, inputs]` and Draw series `[8, settings, frame]` requests are answered by Bound
   `[7, inputs, fit, include, legend]`, Fed `[8]` and Series drawn `[9, commands, shapes]`, with

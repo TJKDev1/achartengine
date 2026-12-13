@@ -23,5 +23,7 @@ achart-core = { path = "../crates/achart-core", version = "0.0.0" }
 achart-desktop = { path = "../crates/achart-desktop", version = "0.0.0" }
 achart-draw = { path = "../crates/achart-draw", version = "0.0.0" }
 achart-host = { path = "../crates/achart-host", version = "0.0.0" }
+# The line series its charts draw the walk and its average with (ADR 0065).
+achart-series = { path = "../crates/achart-series", version = "0.0.0" }
 # The chart layout each of the demo's windows lays its charts out in (ADR 0058).
 achart-view = { path = "../crates/achart-view", version = "0.0.0" }

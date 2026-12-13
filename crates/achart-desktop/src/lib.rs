@@ -14,8 +14,9 @@
 //! wakes its sources and the host steps, the window's input goes through the frontend's
 //! [`InputTranslator`](achart_frontend_wgpu::InputTranslator) to the app, and each frame the app
 //! builds a draw list that `achart-frontend-wgpu` renders. The charts such an app shows are
-//! `achart-chart`'s [`ChartView`](achart_chart::ChartView)s: lines of datasets in the graph,
-//! which the user pans, zooms and reads with a crosshair.
+//! `achart-chart`'s [`ChartView`](achart_chart::ChartView)s: the graph's series in each chart's
+//! panes, native or plugin, which the user pans, zooms and reads with a crosshair. The host
+//! runs those series and gets them ready before each frame ([`Host::before_frame`], ADR 0065).
 //!
 //! [`run_windows`] runs a [`MultiWindowApp`] in several windows on the one host, all drawn with
 //! one GPU device. [`Windows`] keeps such an app's windows: the charts each lays out, which
@@ -53,7 +54,7 @@ pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     CatalogFailed, EntryError, FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, OpenEntry,
-    OpenedEntry, StackError, Subject, TargetScope, Variant, YourDefaults,
+    OpenedEntry, StackError, Subject, TargetScope, Variant, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -76,7 +77,8 @@ pub use trust::{
     describe_host,
 };
 pub use window::{
-    App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, run, run_windows, step_time,
+    App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run, run_windows,
+    step_time,
 };
 pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] takes.
@@ -86,7 +88,7 @@ pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 use core::fmt;
 
 use achart_chart::ChartError;
-use achart_core::{NodeError, RunError};
+use achart_core::{NodeError, RunError, SeriesError};
 use achart_frontend_wgpu::RendererError;
 use achart_host::{InvokeError, PluginError};
 use winit::error::{EventLoopError, OsError};
@@ -102,6 +104,8 @@ pub enum DesktopError {
     Node(NodeError),
     /// The plugin has neither the compute nor the sink role, so it can't be a node.
     NotANode(String),
+    /// The plugin has no series role, so it can't draw a series.
+    NotASeries(String),
     /// A plugin with this id is loaded already.
     AlreadyLoaded(String),
     /// No plugin with this id is loaded.
@@ -132,6 +136,8 @@ pub enum DesktopError {
     },
     /// A settings stack couldn't resolve, or the host refused an edit of one (ADR 0062).
     Settings(StackError),
+    /// The graph refused an edit of a series.
+    Series(SeriesError),
 }
 
 impl fmt::Display for DesktopError {
@@ -142,6 +148,7 @@ impl fmt::Display for DesktopError {
             Self::NotANode(id) => {
                 write!(f, "`{id}` is neither a compute nor a sink plugin")
             }
+            Self::NotASeries(id) => write!(f, "`{id}` isn't a series plugin"),
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
             Self::Step(errors) => {
@@ -159,6 +166,7 @@ impl fmt::Display for DesktopError {
                 write!(f, "{failure}, and the save before exiting failed: {save}")
             }
             Self::Settings(error) => write!(f, "settings error: {error}"),
+            Self::Series(error) => write!(f, "series error: {error}"),
         }
     }
 }
@@ -180,9 +188,12 @@ impl std::error::Error for DesktopError {
             // `Display` prints both errors, and the chain goes on from the failure.
             Self::Exit { failure, .. } => failure.source(),
             Self::Settings(error) => Some(error),
-            Self::NotANode(_) | Self::AlreadyLoaded(_) | Self::UnknownPlugin(_) | Self::Step(_) => {
-                None
-            }
+            Self::Series(error) => Some(error),
+            Self::NotANode(_)
+            | Self::NotASeries(_)
+            | Self::AlreadyLoaded(_)
+            | Self::UnknownPlugin(_)
+            | Self::Step(_) => None,
         }
     }
 }

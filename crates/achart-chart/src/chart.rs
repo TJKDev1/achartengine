@@ -1,28 +1,35 @@
-//! A plain chart of lines from the graph's outputs, which the user pans, zooms and reads with a
-//! crosshair.
+//! A chart of the graph's series in its panes, which the user pans, zooms and reads with a
+//! crosshair (ADR 0065).
 
-use achart_core::{Dataset, Graph, OutputPort, Timestamp};
+use achart_core::{ChartId, Dataset, Graph, Series, SeriesId, Timestamp};
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
-use achart_series::line;
-use achart_series::rows::{f64_column, time_key};
-use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport, XScale};
-use alloc::format;
+use achart_series::rows::time_key;
+use achart_series::{Bound, Drawn};
+use achart_view::{
+    Area, AxisId, AxisScale, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, LinearScale, Locale,
+    NumberFormat, Pane, PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span,
+    Target, Viewport, XScale, YScale, ZoneOffsets, hit_test,
+};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem;
 
+use crate::series::SeriesInstances;
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
 
 mod fingers;
 
-/// Pixels left free around the plot, for the legend at the top.
+/// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
+/// Pixels beside the plot on a side with axis labels.
+const AXIS_WIDTH: f64 = 56.0;
 /// How much one notch of the wheel widens or narrows the visible range. Less one, it must stay
 /// a power of two; `wheel` relies on that.
 const ZOOM_STEP: f64 = 1.25;
@@ -32,44 +39,67 @@ const PIXELS_PER_NOTCH: f64 = 100.0;
 /// The least horizontal distance between two fingers that zooms. Fingers above one another
 /// have almost none, and a change of a pixel or two there would zoom by a large factor.
 const MIN_PINCH_SPREAD: f32 = 16.0;
-/// Where the legend's baseline starts, from the chart's top-left corner.
-const LEGEND_ORIGIN: Point = Point::new(24.0, 17.0);
-const LEGEND_SIZE: Length = Length::Token(LengthToken::TextXs);
-const LEGEND_COLOR: Paint = Paint::Token(ColorToken::Text);
+/// How far from a shape, in pixels, the pointer still hits it.
+const HIT_TOLERANCE: f64 = 4.0;
+/// Where a pane's first legend line starts, from the pane's top-left corner, and how far apart
+/// the lines are.
+const LEGEND_ORIGIN: Point = Point::new(4.0, 13.0);
+const LEGEND_LINE: f32 = 14.0;
+const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
+const LABEL_COLOR: Paint = Paint::Token(ColorToken::AxisText);
+/// How far a y-axis label sits from the plot's edge, and below its tick, in pixels.
+const LABEL_GAP: f32 = 6.0;
+const LABEL_DROP: f32 = 4.0;
+/// How far below the plot the time labels' baseline sits.
+const TIME_LABEL_DROP: f32 = 16.0;
+/// About how many pixels apart the ticks of the time axis and of a y-axis are.
+const TIME_TICK_SPACING: f64 = 100.0;
+const VALUE_TICK_SPACING: f64 = 40.0;
 const CROSSHAIR_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Crosshair),
     width: Length::Token(LengthToken::ThinLineWidth),
     dash: Dash::Token(DashToken::Crosshair),
 };
+const DIVIDER_STROKE: Stroke = Stroke {
+    color: Paint::Token(ColorToken::Grid),
+    width: Length::Token(LengthToken::ThinLineWidth),
+    dash: Dash::SOLID,
+};
 
-/// One line on a [`ChartView`]: the `f64` column `column` of the dataset on output `port`,
-/// which must be keyed by time.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Plot {
-    /// The output whose dataset the line draws.
-    pub port: OutputPort,
-    /// The column it draws.
-    pub column: String,
-    /// The line's colour and width.
-    pub stroke: Stroke,
-}
-
-/// A chart of [`Plot`]s that share a time axis and a y-axis fitted to the visible values.
+/// A chart of the series the graph places in its panes, native or plugin, which share a time
+/// axis, each pane's axes fitted to what their series declared (ADR 0065).
 ///
-/// It draws the range of a layout's [`Chart`], which the methods take: every row while the
-/// chart's viewport is `None`, as a new chart's is, and the viewport's range once the user
-/// moves it (ADR 0066). Dragging with the primary button or one finger pans, the wheel zooms
-/// around the pointer, two fingers zoom around their midpoint, and Home shows every row again,
-/// each by setting the chart's viewport. A crosshair follows the pointer, snapped to the
-/// nearest row of the first plot, and the legend shows each plot's value there, or its last
-/// value while the pointer is outside the chart. It plots every line in one pane and doesn't
-/// read the chart's panes yet (#292).
+/// It shows the graph's chart it was made for, in the range of a layout's [`Chart`], which the
+/// methods take: every row while the chart's viewport is `None`, as a new chart's is, and the
+/// viewport's range once the user moves it (ADR 0066). Dragging with the primary button or one
+/// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint, and
+/// Home shows every row again, each by setting the chart's viewport.
+///
+/// Each pane draws its series in the graph's order, each in a clip to the pane, then the axes'
+/// labels, the crosshair and each pane's legend. A series is drawn again only when its frame,
+/// rows or settings changed; otherwise the chart draws its last list, kept for each placement.
+/// So the crosshair, a locale or a zone change redraws the labels and calls no series, and the
+/// pointer hit-tests the shapes of the last lists.
+///
+/// The crosshair follows the pointer, snapped to the nearest row of the main input of the
+/// series the app [picks](Self::snap_to), the first series of the top pane unless it picks
+/// one. Each legend shows the values its series declared at that row, other inputs as of its
+/// time, or their last values while the pointer is outside the chart.
+///
+/// With [sessions](Self::set_sessions) the time axis leaves out the closed time between them.
 ///
 /// The view is app state the journal doesn't record (DESIGN §4.1): it reads the graph and
 /// never changes it.
 #[derive(Clone, Debug)]
 pub struct ChartView {
-    plots: Vec<Plot>,
+    /// The graph's chart whose series it shows.
+    chart: ChartId,
+    /// The series whose main input the crosshair snaps to, if the app picked one.
+    snap: Option<SeriesId>,
+    /// The chart's sessions, kept with one origin for the chart's life.
+    sessions: Option<Sessions>,
+    locale: Locale,
+    zone: ZoneOffsets,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -78,19 +108,219 @@ pub struct ChartView {
     /// The time of the crosshair of a chart this one is linked to, which it shows while the
     /// pointer isn't over it.
     followed: Option<Timestamp>,
+    /// The last draw of each placement, in draw order.
+    kept: Vec<Kept>,
+    /// What the pointer is over, from the shapes of the last draw.
+    hovered: Option<Hit>,
+}
+
+/// A placement of a series on a chart: which series, in which pane, on which axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Placed {
+    series: SeriesId,
+    pane: PaneId,
+    axis: AxisId,
+}
+
+/// What a placement drew last, and what it drew from.
+#[derive(Clone, Debug)]
+struct Kept {
+    placement: Placed,
+    /// The series' version at the draw: it changes with its settings, outputs and rows.
+    version: u64,
+    frame: Frame,
+    /// What it drew, or `None` if the Draw failed.
+    drawn: Option<Drawn>,
+}
+
+/// A pane being drawn: the pane, its pixels down the plot, the plot, and the y scale of each
+/// of its axes that fits something.
+struct PaneScales<'a> {
+    pane: &'a Pane,
+    span: Span,
+    plot: &'a Plot,
+    scales: Vec<(AxisId, LinearScale)>,
+}
+
+impl<'a> PaneScales<'a> {
+    /// `pane` of `view`'s chart, drawn in `span` of `plot`, with the y scale of each of its axes
+    /// that fits something.
+    fn new(
+        view: &ChartView,
+        reading: Reading<'_>,
+        pane: &'a Pane,
+        span: Span,
+        plot: &'a Plot,
+    ) -> Self {
+        let Reading { graph, series } = reading;
+        let scales = pane
+            .axes
+            .iter()
+            .filter_map(|axis| {
+                let placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = graph
+                    .series_in_pane(view.chart, pane.id)
+                    .filter(|&(_, on, _)| on == axis.id)
+                    .filter_map(|(id, _, placed)| Some((series.bound(id)?, inputs(graph, placed))))
+                    .collect();
+                let fits: Vec<SeriesFit<'_>> = placed
+                    .iter()
+                    .map(|(bound, inputs)| SeriesFit {
+                        fit: &bound.fit,
+                        inputs,
+                    })
+                    .collect();
+                let values = axis.y_span(&plot.viewport, &fits, AxisScale::Linear)?;
+                // Values so far apart that their distance overflows can't be scaled. Only a
+                // broken plugin makes them, and the axis draws nothing instead.
+                let scale = LinearScale::new(values, Span::new(span.end, span.start)).ok()?;
+                Some((axis.id, scale))
+            })
+            .collect();
+        Self {
+            pane,
+            span,
+            plot,
+            scales,
+        }
+    }
+}
+
+/// What a chart reads while it draws: the graph and what its series bound.
+#[derive(Clone, Copy)]
+struct Reading<'a> {
+    graph: &'a Graph,
+    series: &'a SeriesInstances,
+}
+
+/// The row the legends read, at the crosshair, or each dataset's last row without one.
+#[derive(Clone, Copy)]
+struct LegendRow {
+    crosshair: Option<Crosshair>,
+}
+
+/// The geometry of a chart in an area: its plot's pixels, and the time scale of the range it
+/// shows.
+struct Plot {
+    x: Span,
+    y: Span,
+    viewport: Viewport,
+    scale: XScale,
 }
 
 impl ChartView {
-    /// A chart showing `plots`, the first one on top of the others.
+    /// A view of the graph's chart `chart`, showing the series placed on it.
     #[must_use]
-    pub fn new(plots: Vec<Plot>) -> Self {
+    pub fn new(chart: ChartId) -> Self {
         Self {
-            plots,
+            chart,
+            snap: None,
+            sessions: None,
+            locale: Locale::default(),
+            zone: ZoneOffsets::UTC,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
             followed: None,
+            kept: Vec::new(),
+            hovered: None,
         }
+    }
+
+    /// The graph's chart the view shows.
+    #[must_use]
+    pub const fn chart(&self) -> ChartId {
+        self.chart
+    }
+
+    /// Snaps the crosshair to the main input of `series`, or with `None` to the first series
+    /// of the top pane, and says whether that changed anything. While `series` isn't placed on
+    /// the chart, the crosshair snaps to the first series of the top pane.
+    pub fn snap_to(&mut self, series: Option<SeriesId>) -> bool {
+        let changed = self.snap != series;
+        self.snap = series;
+        changed
+    }
+
+    /// Writes the labels in `locale` from now on, and says whether it changed. The next draw
+    /// writes the axes and legends again and calls no series.
+    pub fn set_locale(&mut self, locale: Locale) -> bool {
+        let changed = self.locale != locale;
+        self.locale = locale;
+        changed
+    }
+
+    /// Shows times in `zone` from now on, and says whether it changed. The next draw writes the
+    /// axes again and calls no series.
+    pub fn set_zone(&mut self, zone: ZoneOffsets) -> bool {
+        let changed = self.zone != zone;
+        self.zone = zone;
+        changed
+    }
+
+    /// Shows the chart on a session-time scale over `sessions`, in time order, which a calendar
+    /// gives for the rows the chart has, or on a time scale again with none.
+    ///
+    /// Session time keeps one origin for the chart's life, so the rows a series merges into a
+    /// pixel column stay together while the view pans (DESIGN §5). The first list starts at
+    /// session time 0, which leaves room for older sessions in front. A later list, such as
+    /// one with the older sessions of history that just loaded, keeps the session time of the
+    /// first session the chart had: its origin moves back by the open time of the sessions
+    /// added in front ([`Sessions::with_origin`]).
+    ///
+    /// # Errors
+    ///
+    /// A [`SessionError`] if the list isn't in time order or a session doesn't close after it
+    /// opens. The chart keeps its sessions.
+    pub fn set_sessions(&mut self, sessions: Vec<Session>) -> Result<(), SessionError> {
+        let origin = self
+            .sessions
+            .as_ref()
+            .and_then(|kept| origin_keeping(kept, &sessions))
+            .unwrap_or(0);
+        self.sessions = Some(Sessions::with_origin(sessions, origin)?);
+        Ok(())
+    }
+
+    /// The chart's sessions, if it has any.
+    #[must_use]
+    pub fn sessions(&self) -> Option<&Sessions> {
+        self.sessions
+            .as_ref()
+            .filter(|sessions| sessions.origin().is_some())
+    }
+
+    /// What the pointer is over, from the shapes of the last draw: a row of a series.
+    #[must_use]
+    pub const fn hovered(&self) -> Option<Hit> {
+        self.hovered
+    }
+
+    /// The row of a series under `point`, from the shapes of the last draw, which calls no
+    /// series.
+    #[must_use]
+    ///
+    /// The nearest shape wins, and of shapes as near, the one drawn last.
+    pub fn hit(&self, point: Point) -> Option<Hit> {
+        let mut nearest: Option<Hit> = None;
+        for kept in &self.kept {
+            let series = kept.placement.series;
+            for shape in kept.drawn.iter().flat_map(|drawn| &drawn.shapes) {
+                let one = HitShape {
+                    target: Target::Series {
+                        series,
+                        row: shape.row,
+                    },
+                    shape: shape.shape,
+                };
+                let Some(hit) = hit_test(&[one], point, HIT_TOLERANCE) else {
+                    continue;
+                };
+                if nearest.is_none_or(|nearest| hit.distance <= nearest.distance) {
+                    nearest = Some(hit);
+                }
+            }
+        }
+        nearest
     }
 
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
@@ -99,7 +329,6 @@ impl ChartView {
     ///
     /// # Errors
     ///
-    /// [`ChartError::Series`] if a plotted dataset isn't keyed by time, and
     /// [`ChartError::Scale`] if the visible range can't be mapped onto the window.
     pub fn input(
         &mut self,
@@ -124,63 +353,90 @@ impl ChartView {
         input: &Input,
         area: Area,
     ) -> Result<bool, ChartError> {
+        let plot = plot_pixels(area, chart.panes.panes());
         let viewport = &mut chart.viewport;
         match input {
-            Input::Pointer(event) => self.pointer_event(graph, viewport, event, area),
-            Input::Wheel(event) => self.wheel(graph, viewport, event, area),
+            Input::Pointer(event) => self.pointer_event(graph, viewport, event, plot),
+            Input::Wheel(event) => self.wheel(graph, viewport, event, plot),
             Input::Key(event) => Ok(key(viewport, event)),
-            Input::Touch(event) => self.touch(graph, viewport, event, area),
+            Input::Touch(event) => self.touch(graph, viewport, event, plot),
         }
     }
 
-    /// The draw list for `chart` in a window of `size` that it fills: the background, each plot's
-    /// line in a clip to the plot's pane, then the crosshair and the legend. The background lets
-    /// a host draw a chart in a theme of its own, whose background differs from the window's
-    /// (ADR 0060).
+    /// The draw list for `chart` in a window of `size` that it fills: the background, each
+    /// pane's series in a clip to the pane, the lines between panes, the axes' labels, the
+    /// crosshair and each pane's legend. The background lets a host draw a chart in a theme of
+    /// its own, whose background differs from the window's (ADR 0060).
     ///
-    /// A plot whose output has no dataset yet draws nothing. A window too small for the margins,
-    /// or with no visible values, gets the legend alone.
+    /// `series` runs the graph's series; the host calls its
+    /// [`before_frame`](SeriesInstances::before_frame) first. A series is drawn only when its
+    /// frame, rows or settings changed since this view last drew it, and its last list is
+    /// drawn otherwise. A series that isn't bound, whose outputs don't fit, or one of whose
+    /// inputs has no rows, draws nothing. A window too small for the margins, or with no
+    /// visible rows, gets the legends alone.
     ///
     /// # Errors
     ///
-    /// [`ChartError::Series`] if a plotted dataset isn't keyed by time or lacks its column,
-    /// and [`ChartError::Scale`] if the visible range can't be mapped onto the window.
+    /// [`ChartError::Scale`] if the visible range can't be mapped onto the window.
     pub fn draw(
-        &self,
+        &mut self,
         graph: &Graph,
+        series: &mut SeriesInstances,
         chart: &Chart,
         size: Size,
     ) -> Result<Vec<Command>, ChartError> {
-        self.draw_in(graph, chart, size.area())
+        self.draw_in(graph, series, chart, size.area())
     }
 
     /// The draw list for `chart` in `area` of a window, as [`draw`](Self::draw) gives it.
     ///
     /// While the pointer is elsewhere and the chart [follows](Self::follow) a time, it draws
-    /// a vertical line on its last row at or before that time, and its legend reads that row.
+    /// a vertical line on its last row at or before that time, and its legends read that row.
     ///
     /// # Errors
     ///
     /// As [`draw`](Self::draw).
     pub fn draw_in(
-        &self,
+        &mut self,
         graph: &Graph,
+        series: &mut SeriesInstances,
         chart: &Chart,
         area: Area,
     ) -> Result<Vec<Command>, ChartError> {
+        let panes = chart.panes.panes();
+        let pixels = plot_pixels(area, panes);
         let mut commands = vec![background(area)];
+        let mut kept = Vec::new();
+        // What each placement drew last moves into this draw's lists instead of being copied.
+        // The commands of each list are copied into the draw list all the same (#439).
+        let mut last = mem::take(&mut self.kept);
+        let plot = self.plot(graph, chart.viewport, pixels)?;
         let mut crosshair = None;
-        if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
-            for (plot, dataset) in self.datasets(graph) {
-                let line = line(dataset, &plot.column, &XScale::Time(x), &y, plot.stroke)?;
-                commands.push(pane_clip(area, line));
+        if let Some(plot) = &plot {
+            for (pane, span) in panes.iter().zip(chart.panes.pane_spans(plot.y)) {
+                let reading = Reading { graph, series };
+                let shown = PaneScales::new(self, reading, pane, span, plot);
+                let (drawn, drawn_kept) = self.draw_pane(graph, series, &mut last, &shown)?;
+                commands.extend(drawn);
+                kept.extend(drawn_kept);
+                let reading = Reading { graph, series };
+                commands.extend(self.value_labels(reading, &shown));
             }
-            crosshair = self.crosshair(graph, &x, area)?;
+            commands.extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
+            commands.extend(self.time_labels(plot));
+            crosshair = self.crosshair(graph, chart, plot);
             if let Some(crosshair) = crosshair {
-                commands.push(crosshair_lines(&x, crosshair.time, self.pointer, area));
+                commands.push(crosshair_lines(plot, crosshair.time, self.pointer));
             }
         }
-        commands.push(self.legend(graph, area, crosshair.map(|crosshair| crosshair.time))?);
+        self.kept = kept;
+        let row = LegendRow { crosshair };
+        let reading = Reading { graph, series };
+        let spans = chart.panes.pane_spans(pixels.1);
+        for (pane, span) in panes.iter().zip(spans) {
+            let corner = point(pixels.0.min(), span.min());
+            commands.extend(self.legend(reading, pane.id, corner, row));
+        }
         Ok(commands)
     }
 
@@ -199,11 +455,12 @@ impl ChartView {
         if self.pointer.is_none() {
             return Ok(None);
         }
-        let Some((x, _)) = self.scales(graph, chart.viewport, area)? else {
+        let pixels = plot_pixels(area, chart.panes.panes());
+        let Some(plot) = self.plot(graph, chart.viewport, pixels)? else {
             return Ok(None);
         };
         Ok(self
-            .crosshair(graph, &x, area)?
+            .crosshair(graph, chart, &plot)
             .map(|crosshair| crosshair.time))
     }
 
@@ -229,6 +486,201 @@ impl ChartView {
         self.dragged_to = None;
         self.fingers.clear();
         self.followed = None;
+        self.hovered = None;
+    }
+
+    /// The clipped draw lists of the series in `pane`, and what each placement drew, taking
+    /// from `last` what each drew last.
+    fn draw_pane(
+        &self,
+        graph: &Graph,
+        series: &mut SeriesInstances,
+        last: &mut Vec<Kept>,
+        pane: &PaneScales<'_>,
+    ) -> Result<(Vec<Command>, Vec<Kept>), ChartError> {
+        let mut commands = Vec::new();
+        let mut kept = Vec::new();
+        for (id, axis, placed) in graph.series_in_pane(self.chart, pane.pane.id) {
+            let Some(y) = scale_of(&pane.scales, axis) else {
+                continue;
+            };
+            let Some(frame) = self.frame(graph, placed, pane.plot, y)? else {
+                continue;
+            };
+            let placement = Placed {
+                series: id,
+                pane: pane.pane.id,
+                axis,
+            };
+            let Some(one) = draw_placement(graph, series, last, placement, frame) else {
+                continue;
+            };
+            if let Some(drawn) = &one.drawn {
+                commands.push(clip(pane.plot.x, pane.span, drawn.commands.clone()));
+            }
+            kept.push(one);
+        }
+        Ok((commands, kept))
+    }
+
+    /// The frame `placed` draws on with the y scale `y`: the chart's time scale, or a
+    /// session-time scale with the sessions from its main input's last row before the visible
+    /// range to its first row after it (ADR 0065). `None` if it shows no open time.
+    fn frame(
+        &self,
+        graph: &Graph,
+        placed: &Series,
+        plot: &Plot,
+        y: LinearScale,
+    ) -> Result<Option<Frame>, ChartError> {
+        let y = YScale::Linear(y);
+        let Some(sessions) = self.sessions() else {
+            return Ok(Some(Frame {
+                x: plot.scale.clone(),
+                y,
+            }));
+        };
+        let viewport = &plot.viewport;
+        let (mut from, mut to) = (viewport.start(), viewport.end());
+        if let Some(times) = main_times(graph, placed) {
+            let rows = viewport.visible_rows(times);
+            let before = rows.start.checked_sub(1).and_then(|row| times.get(row));
+            from = before.copied().unwrap_or(from).min(from);
+            to = times.get(rows.end).copied().unwrap_or(to).max(to);
+        }
+        let x = session_scale(viewport, sessions.between(from, to), plot.x)?;
+        Ok(x.map(|x| Frame { x, y }))
+    }
+
+    /// The labels of each y-axis of `pane` that shows them, beside the plot.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "pixel positions fit an f32 to well under a pixel"
+    )]
+    fn value_labels(&self, reading: Reading<'_>, shown: &PaneScales<'_>) -> Vec<Command> {
+        let PaneScales {
+            pane,
+            span,
+            plot,
+            scales,
+        } = shown;
+        let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
+        let mut labels = Vec::new();
+        for axis in &pane.axes {
+            let x = match axis.side {
+                AxisSide::Left => plot.x.min() as f32 - AXIS_WIDTH as f32 + LABEL_GAP,
+                AxisSide::Right => plot.x.max() as f32 + LABEL_GAP,
+                AxisSide::Hidden => continue,
+            };
+            let Some(scale) = scale_of(scales, axis.id) else {
+                continue;
+            };
+            let format = self.axis_format(reading, pane.id, axis.id);
+            for tick in scale.ticks(target, &self.locale, &format) {
+                let y = scale.pixel_of(tick.value) as f32 + LABEL_DROP;
+                labels.push(label(Point::new(x, y), tick.label));
+            }
+        }
+        labels
+    }
+
+    /// The format of the first column the first series on `axis` fits, so a price axis shows
+    /// the price's tick size.
+    fn axis_format(&self, reading: Reading<'_>, pane: PaneId, axis: AxisId) -> NumberFormat {
+        let Reading { graph, series } = reading;
+        graph
+            .series_in_pane(self.chart, pane)
+            .filter(|&(_, on, _)| on == axis)
+            .find_map(|(id, _, placed)| {
+                let column = series.bound(id)?.fit.columns.first()?;
+                let dataset = graph.output(*placed.inputs.get(column.input)?)?;
+                Some(NumberFormat::of(&dataset.column(&column.column)?.meta))
+            })
+            .unwrap_or_default()
+    }
+
+    /// The labels of the time axis, under the plot.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "pixel positions fit an f32 to well under a pixel"
+    )]
+    fn time_labels(&self, plot: &Plot) -> Vec<Command> {
+        let target = ticks_for(plot.x.max() - plot.x.min(), TIME_TICK_SPACING);
+        let ticks = match &plot.scale {
+            XScale::Time(scale) => scale.ticks(target, &self.zone, &self.locale),
+            XScale::Session(scale) => scale.ticks(target, &self.zone, &self.locale),
+        };
+        let y = plot.y.max() as f32 + TIME_LABEL_DROP;
+        ticks
+            .into_iter()
+            .map(|tick| {
+                let x = plot.scale.pixel_of(tick.value) as f32;
+                label(Point::new(x, y), tick.label)
+            })
+            .collect()
+    }
+
+    /// One line of legend for each series in the pane whose top-left corner is `corner`: the
+    /// values its Bind declared, at the crosshair, or their last values without one. Each line
+    /// is in the paint of its first value.
+    fn legend(
+        &self,
+        reading: Reading<'_>,
+        pane: PaneId,
+        corner: Point,
+        row: LegendRow,
+    ) -> Vec<Command> {
+        let Reading { graph, series } = reading;
+        let mut lines = Vec::new();
+        let mut shown: Vec<SeriesId> = Vec::new();
+        let mut origin = Point::new(corner.x + LEGEND_ORIGIN.x, corner.y + LEGEND_ORIGIN.y);
+        for (id, _, placed) in graph.series_in_pane(self.chart, pane) {
+            // A series placed on two axes of the pane gets one line.
+            let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {
+                continue;
+            };
+            shown.push(id);
+            let Some(paint) = bound.legend.first().map(|value| value.paint) else {
+                continue;
+            };
+            let parts: Vec<String> = bound
+                .legend
+                .iter()
+                .map(|value| {
+                    let text = placed
+                        .inputs
+                        .get(value.input)
+                        .and_then(|&port| graph.output(port))
+                        .map_or_else(
+                            || self.locale.number(None, &NumberFormat::default()),
+                            |dataset| self.value_text(dataset, &value.column, row.crosshair),
+                        );
+                    alloc::format!("{} {text}", value.label)
+                })
+                .collect();
+            lines.push(Command::Text {
+                origin,
+                content: parts.join(" "),
+                size: LABEL_SIZE,
+                color: paint,
+                font: FontToken::Ui.into(),
+                weight: WeightToken::Text.into(),
+            });
+            origin.y += LEGEND_LINE;
+        }
+        lines
+    }
+
+    /// `column` of `dataset` as of the crosshair's row, written in the locale: the input it
+    /// snapped to has that row, and every other dataset its last row at or before it. Without a
+    /// crosshair it is the last row's value.
+    fn value_text(&self, dataset: &Dataset, column: &str, crosshair: Option<Crosshair>) -> String {
+        let columns = [column];
+        let labels = match crosshair {
+            Some(crosshair) => crosshair.labels_as_of(dataset, &columns, &self.locale),
+            None => last_row(dataset).labels(dataset, &columns, &self.locale),
+        };
+        labels.into_iter().next().unwrap_or_default()
     }
 
     fn pointer_event(
@@ -236,7 +688,7 @@ impl ChartView {
         graph: &Graph,
         viewport: &mut Option<Viewport>,
         event: &PointerEvent,
-        area: Area,
+        plot: (Span, Span),
     ) -> Result<bool, ChartError> {
         match event.action {
             PointerAction::Pressed(Button::Primary) => {
@@ -249,15 +701,17 @@ impl ChartView {
             }
             PointerAction::Moved => {
                 self.pointer = Some(event.point);
+                self.hovered = self.hit(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph, viewport, [from, event.point], area)?;
+                    self.pan(graph, viewport, [from, event.point], plot)?;
                 }
                 Ok(true)
             }
             PointerAction::Left => {
                 self.pointer = None;
                 self.dragged_to = None;
+                self.hovered = None;
                 Ok(true)
             }
             PointerAction::Pressed(_) | PointerAction::Released(_) => Ok(false),
@@ -273,22 +727,31 @@ impl ChartView {
         graph: &Graph,
         viewport: &mut Option<Viewport>,
         [from, to]: [Point; 2],
-        area: Area,
+        plot: (Span, Span),
     ) -> Result<(), ChartError> {
         if !(from.x.is_finite() && to.x.is_finite()) {
             return Ok(());
         }
-        let Some(mut moved) = self.current_viewport(graph, *viewport)? else {
+        let Some(mut moved) = self.current_viewport(graph, *viewport) else {
             return Ok(());
         };
-        let Some(x) = x_scale(&moved, area)? else {
+        let Some(x) = self.x_scale(&moved, plot)? else {
             return Ok(());
         };
-        let by = x.time_at(f64::from(from.x)).0 - x.time_at(f64::from(to.x)).0;
-        if by == 0 {
-            return Ok(());
+        let (from, to) = (x.time_at(f64::from(from.x)), x.time_at(f64::from(to.x)));
+        if let Some(sessions) = self.sessions() {
+            let by = sessions.session_time(from) - sessions.session_time(to);
+            if by == 0 {
+                return Ok(());
+            }
+            moved.pan_sessions(by, sessions);
+        } else {
+            let by = from.0 - to.0;
+            if by == 0 {
+                return Ok(());
+            }
+            moved.pan(by);
         }
-        moved.pan(by);
         *viewport = Some(moved);
         Ok(())
     }
@@ -300,13 +763,13 @@ impl ChartView {
         graph: &Graph,
         viewport: &mut Option<Viewport>,
         event: &TouchEvent,
-        area: Area,
+        plot: (Span, Span),
     ) -> Result<bool, ChartError> {
         let before = *viewport;
         match self.fingers.touch(event) {
             None => return Ok(false),
-            Some(Gesture::Pan(points)) => self.pan(graph, viewport, points, area)?,
-            Some(Gesture::Pinch { from, to }) => self.pinch(graph, viewport, [from, to], area)?,
+            Some(Gesture::Pan(points)) => self.pan(graph, viewport, points, plot)?,
+            Some(Gesture::Pinch { from, to }) => self.pinch(graph, viewport, [from, to], plot)?,
         }
         Ok(*viewport != before)
     }
@@ -323,22 +786,22 @@ impl ChartView {
         graph: &Graph,
         viewport: &mut Option<Viewport>,
         [from, to]: [[Point; 2]; 2],
-        area: Area,
+        plot: (Span, Span),
     ) -> Result<(), ChartError> {
         let (spread_from, spread_to) = (spread(from), spread(to));
         let (middle_from, middle_to) = (midpoint(from), midpoint(to));
         if spread_from >= MIN_PINCH_SPREAD
             && spread_to >= MIN_PINCH_SPREAD
-            && let Some(current) = self.current_viewport(graph, *viewport)?
+            && let Some(current) = self.current_viewport(graph, *viewport)
         {
             let factor = f64::from(spread_from) / f64::from(spread_to);
-            if let Some(zoomed) = zoomed(current, factor, middle_from, area)?
+            if let Some(zoomed) = self.zoomed(current, factor, middle_from, plot)?
                 && zoomed != current
             {
                 *viewport = Some(zoomed);
             }
         }
-        self.pan(graph, viewport, [middle_from, middle_to], area)
+        self.pan(graph, viewport, [middle_from, middle_to], plot)
     }
 
     fn wheel(
@@ -346,7 +809,7 @@ impl ChartView {
         graph: &Graph,
         viewport: &mut Option<Viewport>,
         event: &WheelEvent,
-        area: Area,
+        plot: (Span, Span),
     ) -> Result<bool, ChartError> {
         // A touchpad reports many small scrolls in one gesture, so each zooms by its size.
         let notches = match event.delta {
@@ -362,151 +825,252 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(current) = self.current_viewport(graph, *viewport)? else {
+        let Some(current) = self.current_viewport(graph, *viewport) else {
             return Ok(false);
         };
-        let Some(zoomed) = zoomed(current, factor, event.point, area)? else {
+        let Some(zoomed) = self.zoomed(current, factor, event.point, plot)? else {
             return Ok(false);
         };
         *viewport = Some(zoomed);
         Ok(true)
     }
 
-    /// The scales for the chart in `area` showing `viewport`, or every row if it's `None`.
-    /// `None` if the area is too small for the margins or nothing is visible.
-    fn scales(
+    /// `viewport` with its range `factor` times as wide, in open time on a session-time scale,
+    /// keeping the time under `point` where it is, or `None` if the plot has no room or the
+    /// factor isn't finite.
+    fn zoomed(
         &self,
-        graph: &Graph,
-        viewport: Option<Viewport>,
-        area: Area,
-    ) -> Result<Option<(TimeScale, LinearScale)>, ChartError> {
-        let Some(viewport) = self.current_viewport(graph, viewport)? else {
+        mut viewport: Viewport,
+        factor: f64,
+        point: Point,
+        plot: (Span, Span),
+    ) -> Result<Option<Viewport>, ChartError> {
+        let Some(x) = self.x_scale(&viewport, plot)? else {
             return Ok(None);
         };
-        let Some(x) = x_scale(&viewport, area)? else {
-            return Ok(None);
+        let anchor = x.time_at(f64::from(point.x));
+        // A factor that isn't finite, as a huge scroll gives, leaves the range as it was.
+        let zoomed = match self.sessions() {
+            Some(sessions) => viewport.zoom_sessions(factor, anchor, sessions),
+            None => viewport.zoom(factor, anchor),
         };
-        let Some(values) = self.visible_values(graph, &viewport)? else {
-            return Ok(None);
-        };
-        let pixels = Span::new(area.y.max() - MARGIN, area.y.min() + MARGIN);
-        // Values so far apart that their distance overflows can't be scaled. Only a broken
-        // plugin makes them, and the window shows the legend alone instead of closing.
-        Ok(LinearScale::new(values, pixels).ok().map(|y| (x, y)))
+        Ok(zoomed.ok().map(|()| viewport))
     }
 
-    /// `viewport`, or if it's `None`, a range from the first row of any plot to the last.
-    fn current_viewport(
+    /// The plot's geometry in `pixels`, showing `viewport`, or every row if it's `None`. `None`
+    /// if the plot has no room or nothing is visible.
+    fn plot(
         &self,
         graph: &Graph,
         viewport: Option<Viewport>,
-    ) -> Result<Option<Viewport>, ChartError> {
-        if viewport.is_some() {
-            return Ok(viewport);
-        }
-        let mut range: Option<(Timestamp, Timestamp)> = None;
-        for (_, dataset) in self.datasets(graph) {
-            let times = time_key(dataset)?;
-            let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
-                continue;
-            };
-            range = Some(range.map_or((first, last), |(start, end)| {
-                (start.min(first), end.max(last))
-            }));
-        }
-        Ok(range.and_then(|(start, end)| {
-            // One row has no width to show, so it gets a nanosecond.
-            let end = if end > start {
-                end
-            } else {
-                Timestamp(start.0.saturating_add(1))
-            };
-            Viewport::new(start, end).ok()
+        pixels: (Span, Span),
+    ) -> Result<Option<Plot>, ChartError> {
+        let Some(viewport) = self.current_viewport(graph, viewport) else {
+            return Ok(None);
+        };
+        let Some(scale) = self.x_scale(&viewport, pixels)? else {
+            return Ok(None);
+        };
+        Ok(Some(Plot {
+            x: pixels.0,
+            y: pixels.1,
+            viewport,
+            scale,
         }))
     }
 
-    /// The lowest to the highest value of every plot in `viewport`'s rows, or `None` if no
-    /// plot has a finite value there.
-    fn visible_values(
+    /// The x scale of `viewport` across the plot, or `None` if the plot has no room or, on a
+    /// session-time scale, the range shows no open time.
+    fn x_scale(
         &self,
-        graph: &Graph,
         viewport: &Viewport,
-    ) -> Result<Option<Span>, ChartError> {
-        let mut values: Option<Span> = None;
-        for (plot, dataset) in self.datasets(graph) {
-            let times = time_key(dataset)?;
-            // NaN where a row has no value, which `y_span` skips.
-            let column: Vec<f64> = f64_column(dataset, &plot.column)?.iter().collect();
-            let Some(span) = viewport.y_span(times, &[&column]) else {
-                continue;
-            };
-            values = Some(values.map_or(span, |values| {
-                Span::new(values.min().min(span.min()), values.max().max(span.max()))
-            }));
+        (x, y): (Span, Span),
+    ) -> Result<Option<XScale>, ChartError> {
+        // The margins leave no room when the ends of a span cross.
+        if x.end <= x.start || y.end <= y.start {
+            return Ok(None);
         }
-        Ok(values)
+        match self.sessions() {
+            Some(sessions) => {
+                let shown = sessions.between(viewport.start(), viewport.end());
+                session_scale(viewport, shown, x)
+            }
+            None => Ok(Some(XScale::Time(viewport.x_scale(x)?))),
+        }
     }
 
-    /// The crosshair under the pointer, on the nearest row of the first plot with data, or
+    /// `viewport`, or if it's `None`, a range from the first row of any series' main input on
+    /// the chart to the last.
+    fn current_viewport(&self, graph: &Graph, viewport: Option<Viewport>) -> Option<Viewport> {
+        if viewport.is_some() {
+            return viewport;
+        }
+        let range = graph
+            .series_in_order()
+            .filter(|(_, series)| {
+                series
+                    .placements
+                    .iter()
+                    .any(|placement| placement.chart == self.chart)
+            })
+            .filter_map(|(_, series)| main_times(graph, series))
+            .filter_map(|times| Some((*times.first()?, *times.last()?)))
+            .reduce(|(start, end), (first, last)| (start.min(first), end.max(last)))?;
+        let (start, end) = range;
+        // One row has no width to show, so it gets a nanosecond.
+        let end = if end > start {
+            end
+        } else {
+            Timestamp(start.0.saturating_add(1))
+        };
+        Viewport::new(start, end).ok()
+    }
+
+    /// The series the crosshair snaps to and its main input's dataset: the one the app picked
+    /// if it is placed on the chart, or the first series of the top pane with one.
+    fn snapped<'g>(&self, graph: &'g Graph, chart: &Chart) -> Option<(SeriesId, &'g Series)> {
+        let mut placed = chart
+            .panes
+            .panes()
+            .iter()
+            .flat_map(|pane| graph.series_in_pane(self.chart, pane.id))
+            .map(|(id, _, series)| (id, series));
+        let first = placed.next();
+        let picked = self
+            .snap
+            .and_then(|snap| first.into_iter().chain(placed).find(|&(id, _)| id == snap));
+        picked.or(first)
+    }
+
+    /// The crosshair under the pointer, on the nearest row of the main input it snaps to, or
     /// `None` while the pointer is over a margin. Without a pointer it's the crosshair the
     /// chart [follows](Self::follow), if that time is in view.
-    fn crosshair(
-        &self,
-        graph: &Graph,
-        x: &TimeScale,
-        area: Area,
-    ) -> Result<Option<Crosshair>, ChartError> {
-        let Some((_, dataset)) = self.datasets(graph).next() else {
-            return Ok(None);
-        };
-        let times = time_key(dataset)?;
+    fn crosshair(&self, graph: &Graph, chart: &Chart, plot: &Plot) -> Option<Crosshair> {
+        let (_, series) = self.snapped(graph, chart)?;
+        let times = main_times(graph, series)?;
+        // The crosshair picks rows by time, which the time scale of the range holds.
+        let x = plot.viewport.x_scale(plot.x).ok()?;
         let Some(pointer) = self.pointer else {
-            return Ok(self
+            return self
                 .followed
-                .and_then(|time| Crosshair::linked(x, time, times, Snap::ToRow)));
+                .and_then(|time| Crosshair::linked(&x, time, times, Snap::ToRow));
         };
-        let y = f64::from(pointer.y);
-        if y < area.y.min() + MARGIN || y > area.y.max() - MARGIN {
-            return Ok(None);
+        let (px, py) = (f64::from(pointer.x), f64::from(pointer.y));
+        // `contains` is false for NaN.
+        let inside = (plot.x.min()..=plot.x.max()).contains(&px)
+            && (plot.y.min()..=plot.y.max()).contains(&py);
+        if !inside {
+            return None;
         }
-        Ok(Crosshair::at(x, f64::from(pointer.x), times, Snap::ToRow))
+        Crosshair::at_time(&x, plot.scale.time_at(px), times, Snap::ToRow)
     }
+}
 
-    /// Each plot's column name and its value at the crosshair's time, or its last value if
-    /// there is no crosshair, on one line of text.
-    fn legend(
-        &self,
-        graph: &Graph,
-        area: Area,
-        at: Option<Timestamp>,
-    ) -> Result<Command, ChartError> {
-        let mut parts = Vec::new();
-        for plot in &self.plots {
-            let value = match graph.output(plot.port) {
-                Some(dataset) => value_at(dataset, &plot.column, at)?,
-                None => None,
-            };
-            parts.push(match value {
-                Some(value) => format!("{} {value:.2}", plot.column),
-                None => format!("{} -", plot.column),
-            });
-        }
-        Ok(Command::Text {
-            origin: legend_origin(area),
-            content: parts.join("    "),
-            size: LEGEND_SIZE,
-            color: LEGEND_COLOR,
-            font: FontToken::Ui.into(),
-            weight: WeightToken::Text.into(),
+/// Draws `placement` on `frame`, or takes what it drew last out of `last` if its version and
+/// frame are the same. `None` if the series isn't drawn.
+fn draw_placement(
+    graph: &Graph,
+    series: &mut SeriesInstances,
+    last: &mut Vec<Kept>,
+    placement: Placed,
+    frame: Frame,
+) -> Option<Kept> {
+    let version = series.version(placement.series)?;
+    if let Some(at) = last.iter().position(|kept| {
+        kept.placement == placement && kept.version == version && kept.frame == frame
+    }) {
+        return Some(last.swap_remove(at));
+    }
+    let drawn = series.draw(graph, placement.series, &frame)?.ok();
+    Some(Kept {
+        placement,
+        version,
+        frame,
+        drawn,
+    })
+}
+
+/// The origin that keeps the session times of `kept` in `sessions`, a list that shares the
+/// sessions they both cover. A list that starts later takes the session time `kept` gives its
+/// first open. One that starts earlier takes the kept origin less the open time of its
+/// sessions before the kept first one. `None` if `kept` has no sessions, or the origin is out
+/// of range.
+fn origin_keeping(kept: &Sessions, sessions: &[Session]) -> Option<i64> {
+    let first = kept.iter().next()?;
+    let new_first = sessions.first()?;
+    if new_first.open >= first.open {
+        return Some(kept.session_time(new_first.open));
+    }
+    let origin = i128::from(kept.origin()?);
+    // A session that opens at or after the kept first one adds nothing.
+    let before: i128 = sessions
+        .iter()
+        .map(|session| {
+            let open = i128::from(session.close.min(first.open).0) - i128::from(session.open.0);
+            open.max(0)
         })
-    }
+        .sum();
+    i64::try_from(origin - before).ok()
+}
 
-    /// Each plot whose output has a dataset, with it.
-    fn datasets<'a>(&'a self, graph: &'a Graph) -> impl Iterator<Item = (&'a Plot, &'a Dataset)> {
-        self.plots
-            .iter()
-            .filter_map(|plot| Some((plot, graph.output(plot.port)?)))
+/// The session-time scale of `viewport` over `sessions` across `x`, or `None` if the range
+/// shows no open time.
+fn session_scale(
+    viewport: &Viewport,
+    sessions: Sessions,
+    x: Span,
+) -> Result<Option<XScale>, ChartError> {
+    match viewport.session_scale(sessions, x) {
+        Ok(scale) => Ok(Some(XScale::Session(scale))),
+        Err(ScaleError::EmptyDomain) => Ok(None),
+        Err(error) => Err(error.into()),
     }
+}
+
+/// The y scale of `axis` among `scales`.
+fn scale_of(scales: &[(AxisId, LinearScale)], axis: AxisId) -> Option<LinearScale> {
+    scales
+        .iter()
+        .find(|&&(id, _)| id == axis)
+        .map(|&(_, scale)| scale)
+}
+
+/// The datasets of `series`' inputs, `None` for an output with none.
+fn inputs<'g>(graph: &'g Graph, series: &Series) -> Vec<Option<&'g Dataset>> {
+    series
+        .inputs
+        .iter()
+        .map(|&port| graph.output(port))
+        .collect()
+}
+
+/// The time key of `series`' main input, if it has a dataset keyed by time.
+fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
+    let dataset = graph.output(*series.inputs.first()?)?;
+    time_key(dataset).ok()
+}
+
+/// A crosshair on the last row of `dataset`, for a legend without a pointer.
+fn last_row(dataset: &Dataset) -> Crosshair {
+    let times = time_key(dataset).unwrap_or_default();
+    let row = times.len().checked_sub(1);
+    let row_time = row.and_then(|row| times.get(row)).copied();
+    Crosshair {
+        time: row_time.unwrap_or(Timestamp(0)),
+        row,
+        row_time,
+    }
+}
+
+/// About how many ticks fit `pixels` with ticks `spacing` apart, at least 2.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a count of ticks across a window fits a usize"
+)]
+fn ticks_for(pixels: f64, spacing: f64) -> usize {
+    let count = (pixels / spacing) as usize;
+    count.max(2)
 }
 
 /// Home shows every row again: it sets `viewport` to `None`.
@@ -518,76 +1082,85 @@ fn key(viewport: &mut Option<Viewport>, event: &KeyEvent) -> bool {
     home
 }
 
-/// The finite value of `column` in `dataset`'s last row at or before `at`, the as-of rule the
-/// crosshair reads other datasets by, or in its last row if `at` is `None`.
-fn value_at(
-    dataset: &Dataset,
-    column: &str,
-    at: Option<Timestamp>,
-) -> Result<Option<f64>, ChartError> {
-    let times = time_key(dataset)?;
-    let column = f64_column(dataset, column)?;
-    let row = match at {
-        Some(time) => times
-            .partition_point(|&row_time| row_time <= time)
-            .checked_sub(1),
-        None => times.len().checked_sub(1),
+/// The plot's pixels across and down in `area`: inside the margins, and the room for the
+/// labels of the axes on each side.
+fn plot_pixels(area: Area, panes: &[Pane]) -> (Span, Span) {
+    let side = |wanted: AxisSide| {
+        let labelled = panes
+            .iter()
+            .flat_map(|pane| &pane.axes)
+            .any(|axis| axis.side == wanted);
+        if labelled { AXIS_WIDTH } else { MARGIN }
     };
-    Ok(row
-        .and_then(|row| column.get(row))
-        .filter(|value| value.is_finite()))
+    (
+        Span::new(
+            area.x.min() + side(AxisSide::Left),
+            area.x.max() - side(AxisSide::Right),
+        ),
+        Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN),
+    )
 }
 
-/// The time scale of `viewport` across the chart in `area`, or `None` if the area is too
-/// small for the margins.
-fn x_scale(viewport: &Viewport, area: Area) -> Result<Option<TimeScale>, ChartError> {
-    let (left, right) = (area.x.min(), area.x.max());
-    let (top, bottom) = (area.y.min(), area.y.max());
-    if right - left <= 2.0 * MARGIN || bottom - top <= 2.0 * MARGIN {
-        return Ok(None);
-    }
-    Ok(Some(
-        viewport.x_scale(Span::new(left + MARGIN, right - MARGIN))?,
-    ))
-}
-
-/// `commands` in a clip to the pane of the chart in `area`, the area inside the margins, so a
-/// series can't draw over the margins or another chart (ADR 0065). The series draws in the
-/// window's pixels, so the clip doesn't move it.
+/// `commands` in a clip to the pane across `x` and down `y`, so a series can't draw over the
+/// margins, another pane or another chart (ADR 0065). The series draws in the window's pixels,
+/// so the clip doesn't move it.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
-fn pane_clip(area: Area, commands: Vec<Command>) -> Command {
-    let (left, top) = (area.x.min() + MARGIN, area.y.min() + MARGIN);
-    let (right, bottom) = (area.x.max() - MARGIN, area.y.max() - MARGIN);
+fn clip(x: Span, y: Span, commands: Vec<Command>) -> Command {
     Command::Clip {
         offset: Point::new(0.0, 0.0),
         rect: Rect {
-            x: left as f32,
-            y: top as f32,
-            width: (right - left) as f32,
-            height: (bottom - top) as f32,
+            x: x.min() as f32,
+            y: y.min() as f32,
+            width: (x.max() - x.min()) as f32,
+            height: (y.max() - y.min()) as f32,
         },
         commands,
     }
 }
 
-/// `viewport` with its range `factor` times as wide, keeping the time under `point` of the
-/// chart in `area` where it is, or `None` if the area is too small for the margins or the
-/// factor isn't finite.
-fn zoomed(
-    mut viewport: Viewport,
-    factor: f64,
-    point: Point,
-    area: Area,
-) -> Result<Option<Viewport>, ChartError> {
-    let Some(x) = x_scale(&viewport, area)? else {
-        return Ok(None);
-    };
-    let anchor = x.time_at(f64::from(point.x));
-    // A factor that isn't finite, as a huge scroll gives, leaves the range as it was.
-    Ok(viewport.zoom(factor, anchor).ok().map(|()| viewport))
+/// A line along each edge two panes share.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn pane_dividers(plot: &Plot, spans: &[Span]) -> Option<Command> {
+    let (left, right) = (plot.x.min() as f32, plot.x.max() as f32);
+    let segments: Vec<[Point; 2]> = spans
+        .iter()
+        .skip(1)
+        .map(|span| {
+            let y = span.min() as f32;
+            [Point::new(left, y), Point::new(right, y)]
+        })
+        .collect();
+    (!segments.is_empty()).then_some(Command::Segments {
+        stroke: DIVIDER_STROKE,
+        segments,
+    })
+}
+
+/// The point at `x` and `y` in `f64` pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn point(x: f64, y: f64) -> Point {
+    Point::new(x as f32, y as f32)
+}
+
+/// An axis label at `origin`.
+fn label(origin: Point, content: String) -> Command {
+    Command::Text {
+        origin,
+        content,
+        size: LABEL_SIZE,
+        color: LABEL_COLOR,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Text.into(),
+    }
 }
 
 /// The horizontal distance between two fingers.
@@ -603,34 +1176,16 @@ fn midpoint([first, second]: [Point; 2]) -> Point {
     )
 }
 
-/// Where the legend of the chart in `area` starts.
+/// A vertical line at `time` across the plot, and a horizontal one through `pointer` if the
+/// pointer is over the chart.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
-fn legend_origin(area: Area) -> Point {
-    Point::new(
-        LEGEND_ORIGIN.x + area.x.min() as f32,
-        LEGEND_ORIGIN.y + area.y.min() as f32,
-    )
-}
-
-/// A vertical line at `time` across the plot in `area`, and a horizontal one through
-/// `pointer` if the pointer is over the chart.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "pixel positions fit an f32 to well under a pixel"
-)]
-fn crosshair_lines(x: &TimeScale, time: Timestamp, pointer: Option<Point>, area: Area) -> Command {
-    let (left, right) = (
-        (area.x.min() + MARGIN) as f32,
-        (area.x.max() - MARGIN) as f32,
-    );
-    let (top, bottom) = (
-        (area.y.min() + MARGIN) as f32,
-        (area.y.max() - MARGIN) as f32,
-    );
-    let at = x.pixel_of(time) as f32;
+fn crosshair_lines(plot: &Plot, time: Timestamp, pointer: Option<Point>) -> Command {
+    let (left, right) = (plot.x.min() as f32, plot.x.max() as f32);
+    let (top, bottom) = (plot.y.min() as f32, plot.y.max() as f32);
+    let at = plot.scale.pixel_of(time) as f32;
     let mut segments = vec![[Point::new(at, top), Point::new(at, bottom)]];
     if let Some(pointer) = pointer {
         segments.push([Point::new(left, pointer.y), Point::new(right, pointer.y)]);

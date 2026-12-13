@@ -25,6 +25,8 @@ achart-draw = { path = "../achart-draw", version = "0.0.0" }
 achart-frontend-wgpu = { path = "../achart-frontend-wgpu", version = "0.0.0" }
 achart-host = { path = "../achart-host", version = "0.0.0" }
 achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0" }
+# The native series an app adds to the host as series kinds, beside series plugins (ADR 0065).
+achart-series = { path = "../achart-series", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
 # Reads and writes a workspace's workspace.json (ADR 0035).
 achart-workspace = { path = "../achart-workspace", version = "0.0.0" }
@@ -61,8 +63,6 @@ ureq = { version = "3.6", default-features = false, features = [
 achart-chart = { path = "../achart-chart", version = "0.0.0", features = [
   "testing",
 ] }
-# The tests build the chart's errors from their causes.
-achart-series = { path = "../achart-series", version = "0.0.0" }
 # Builds the test plugins for wasm32, for the tests that run them in a host.
 achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0", features = [
   "testing",

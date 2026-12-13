@@ -73,7 +73,11 @@ impl App for Recorder {
         Ok(self.changed)
     }
 
-    fn draw(&mut self, _: &Host, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+    fn draw(
+        &mut self,
+        _: &mut Host,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError> {
         Ok(vec![DRAWN; size.width as usize])
     }
 
@@ -229,7 +233,7 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     }
     assert_eq!(one.app.inputs, vec![size, size], "the input and its size");
     assert_eq!(
-        one.draw(&host, ONLY, size).unwrap().len(),
+        one.draw(&mut host, ONLY, size).unwrap().len(),
         3,
         "the app's draw list"
     );
@@ -439,7 +443,7 @@ impl MultiWindowApp for MultiDefaults {
 
     fn draw(
         &mut self,
-        _: &Host,
+        _: &mut Host,
         _: WindowKey,
         _: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
@@ -467,7 +471,7 @@ impl App for Defaults {
         Ok(false)
     }
 
-    fn draw(&mut self, _: &Host, _: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+    fn draw(&mut self, _: &mut Host, _: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
         Ok(Vec::new())
     }
 }

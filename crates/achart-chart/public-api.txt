@@ -1,14 +1,11 @@
 pub mod achart_chart
 pub enum achart_chart::ChartError
 pub achart_chart::ChartError::Scale(achart_view::scale::ScaleError)
-pub achart_chart::ChartError::Series(achart_series::SeriesError)
 impl core::clone::Clone for achart_chart::ChartError
 pub fn achart_chart::ChartError::clone(&self) -> Self
 impl core::cmp::Eq for achart_chart::ChartError
 impl core::cmp::PartialEq for achart_chart::ChartError
 pub fn achart_chart::ChartError::eq(&self, &Self) -> bool
-impl core::convert::From<achart_series::SeriesError> for achart_chart::ChartError
-pub fn achart_chart::ChartError::from(achart_series::SeriesError) -> Self
 impl core::convert::From<achart_view::scale::ScaleError> for achart_chart::ChartError
 pub fn achart_chart::ChartError::from(achart_view::scale::ScaleError) -> Self
 impl core::error::Error for achart_chart::ChartError
@@ -27,16 +24,52 @@ impl core::marker::Unpin for achart_chart::ChartError
 impl core::marker::UnsafeUnpin for achart_chart::ChartError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartError
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
+pub enum achart_chart::Problem
+pub achart_chart::Problem::Bind(alloc::string::String)
+pub achart_chart::Problem::Draw(alloc::string::String)
+pub achart_chart::Problem::Feed(alloc::string::String)
+pub achart_chart::Problem::OverBudget
+pub achart_chart::Problem::OverBudget::ticks: u64
+pub achart_chart::Problem::Start(alloc::string::String)
+pub achart_chart::Problem::Unfit(achart_series::series::Unfit)
+pub achart_chart::Problem::UnknownKind(alloc::string::String)
+impl core::clone::Clone for achart_chart::Problem
+pub fn achart_chart::Problem::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::Problem
+impl core::cmp::PartialEq for achart_chart::Problem
+pub fn achart_chart::Problem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::Problem
+pub fn achart_chart::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_chart::Problem
+pub fn achart_chart::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::Problem
+impl core::marker::Forget for achart_chart::Problem
+impl core::marker::Freeze for achart_chart::Problem
+impl core::marker::Move for achart_chart::Problem
+impl core::marker::Send for achart_chart::Problem
+impl core::marker::Sync for achart_chart::Problem
+impl core::marker::Unpin for achart_chart::Problem
+impl core::marker::UnsafeUnpin for achart_chart::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Problem
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::Problem
 pub struct achart_chart::ChartView
 impl achart_chart::ChartView
+pub const fn achart_chart::ChartView::chart(&self) -> achart_core::chart::ChartId
 pub fn achart_chart::ChartView::crosshair_time(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_view::layout::Area) -> core::result::Result<core::option::Option<achart_core::column::Timestamp>, achart_chart::ChartError>
-pub fn achart_chart::ChartView::draw(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_chart::Size) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
-pub fn achart_chart::ChartView::draw_in(&self, &achart_core::graph::Graph, &achart_view::layout::Chart, achart_view::layout::Area) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::draw(&mut self, &achart_core::graph::Graph, &mut achart_chart::SeriesInstances, &achart_view::layout::Chart, achart_chart::Size) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::draw_in(&mut self, &achart_core::graph::Graph, &mut achart_chart::SeriesInstances, &achart_view::layout::Chart, achart_view::layout::Area) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::follow(&mut self, core::option::Option<achart_core::column::Timestamp>) -> bool
 pub fn achart_chart::ChartView::forget_pointer(&mut self)
+pub fn achart_chart::ChartView::hit(&self, achart_draw::Point) -> core::option::Option<achart_view::hit::Hit>
+pub const fn achart_chart::ChartView::hovered(&self) -> core::option::Option<achart_view::hit::Hit>
 pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, &mut achart_view::layout::Chart, &achart_draw::input::Input, achart_view::layout::Area) -> core::result::Result<bool, achart_chart::ChartError>
-pub fn achart_chart::ChartView::new(alloc::vec::Vec<achart_chart::Plot>) -> Self
+pub fn achart_chart::ChartView::new(achart_core::chart::ChartId) -> Self
+pub fn achart_chart::ChartView::sessions(&self) -> core::option::Option<&achart_view::session::Sessions>
+pub fn achart_chart::ChartView::set_locale(&mut self, achart_view::format::Locale) -> bool
+pub fn achart_chart::ChartView::set_sessions(&mut self, alloc::vec::Vec<achart_view::session::Session>) -> core::result::Result<(), achart_view::session::SessionError>
+pub fn achart_chart::ChartView::set_zone(&mut self, achart_view::zone::ZoneOffsets) -> bool
+pub fn achart_chart::ChartView::snap_to(&mut self, core::option::Option<achart_core::series::SeriesId>) -> bool
 pub fn achart_chart::ChartView::touched(&self) -> bool
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
@@ -51,26 +84,70 @@ impl core::marker::Unpin for achart_chart::ChartView
 impl core::marker::UnsafeUnpin for achart_chart::ChartView
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartView
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartView
-pub struct achart_chart::Plot
-pub achart_chart::Plot::column: alloc::string::String
-pub achart_chart::Plot::port: achart_core::graph::OutputPort
-pub achart_chart::Plot::stroke: achart_draw::Stroke
-impl core::clone::Clone for achart_chart::Plot
-pub fn achart_chart::Plot::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_chart::Plot
-pub fn achart_chart::Plot::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_chart::Plot
-pub fn achart_chart::Plot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_chart::Plot
-impl core::marker::Forget for achart_chart::Plot
-impl core::marker::Freeze for achart_chart::Plot
-impl core::marker::Move for achart_chart::Plot
-impl core::marker::Send for achart_chart::Plot
-impl core::marker::Sync for achart_chart::Plot
-impl core::marker::Unpin for achart_chart::Plot
-impl core::marker::UnsafeUnpin for achart_chart::Plot
-impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Plot
-impl core::panic::unwind_safe::UnwindSafe for achart_chart::Plot
+pub struct achart_chart::NativeSeries
+impl achart_chart::NativeSeries
+pub fn achart_chart::NativeSeries::new(alloc::boxed::Box<dyn achart_series::series::Series>, achart_chart::DecodeSettings) -> Self
+impl achart_chart::SeriesInstance for achart_chart::NativeSeries
+pub fn achart_chart::NativeSeries::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_series::series::Bound, alloc::string::String>
+pub fn achart_chart::NativeSeries::check(&mut self, &[achart_core::schema::Schema])
+pub fn achart_chart::NativeSeries::draw(&mut self, &[u8], &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, alloc::string::String>
+pub fn achart_chart::NativeSeries::feed(&mut self, &[alloc::vec::Vec<achart_core::change::Change>]) -> core::result::Result<(), alloc::string::String>
+pub fn achart_chart::NativeSeries::keeps_rows(&self) -> bool
+impl core::fmt::Debug for achart_chart::NativeSeries
+pub fn achart_chart::NativeSeries::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_chart::NativeSeries
+impl core::marker::Freeze for achart_chart::NativeSeries
+impl core::marker::Move for achart_chart::NativeSeries
+impl !core::marker::Send for achart_chart::NativeSeries
+impl !core::marker::Sync for achart_chart::NativeSeries
+impl core::marker::Unpin for achart_chart::NativeSeries
+impl core::marker::UnsafeUnpin for achart_chart::NativeSeries
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_chart::NativeSeries
+impl !core::panic::unwind_safe::UnwindSafe for achart_chart::NativeSeries
+pub struct achart_chart::SeriesInstances
+impl achart_chart::SeriesInstances
+pub fn achart_chart::SeriesInstances::before_frame(&mut self, &mut achart_core::graph::Graph, &mut dyn achart_chart::SeriesKinds, &[achart_core::chart::ChartId])
+pub fn achart_chart::SeriesInstances::bound(&self, achart_core::series::SeriesId) -> core::option::Option<&achart_series::series::Bound>
+pub fn achart_chart::SeriesInstances::cancel_drag(&mut self, achart_core::series::SeriesId)
+pub fn achart_chart::SeriesInstances::drag(&mut self, achart_core::series::SeriesId, alloc::vec::Vec<u8>)
+pub fn achart_chart::SeriesInstances::end_frame(&mut self)
+pub fn achart_chart::SeriesInstances::new() -> Self
+pub fn achart_chart::SeriesInstances::release(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<bool, achart_core::series::SeriesError>
+pub fn achart_chart::SeriesInstances::set_clock(&mut self, achart_chart::Clock, u64)
+pub fn achart_chart::SeriesInstances::take_problems(&mut self) -> alloc::vec::Vec<achart_chart::SeriesProblem>
+impl core::default::Default for achart_chart::SeriesInstances
+pub fn achart_chart::SeriesInstances::default() -> Self
+impl core::fmt::Debug for achart_chart::SeriesInstances
+pub fn achart_chart::SeriesInstances::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_chart::SeriesInstances
+impl core::marker::Freeze for achart_chart::SeriesInstances
+impl core::marker::Move for achart_chart::SeriesInstances
+impl !core::marker::Send for achart_chart::SeriesInstances
+impl !core::marker::Sync for achart_chart::SeriesInstances
+impl core::marker::Unpin for achart_chart::SeriesInstances
+impl core::marker::UnsafeUnpin for achart_chart::SeriesInstances
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_chart::SeriesInstances
+impl !core::panic::unwind_safe::UnwindSafe for achart_chart::SeriesInstances
+pub struct achart_chart::SeriesProblem
+pub achart_chart::SeriesProblem::kind: achart_chart::Problem
+pub achart_chart::SeriesProblem::series: achart_core::series::SeriesId
+impl core::clone::Clone for achart_chart::SeriesProblem
+pub fn achart_chart::SeriesProblem::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::SeriesProblem
+impl core::cmp::PartialEq for achart_chart::SeriesProblem
+pub fn achart_chart::SeriesProblem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::SeriesProblem
+pub fn achart_chart::SeriesProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::SeriesProblem
+impl core::marker::Forget for achart_chart::SeriesProblem
+impl core::marker::Freeze for achart_chart::SeriesProblem
+impl core::marker::Move for achart_chart::SeriesProblem
+impl core::marker::Send for achart_chart::SeriesProblem
+impl core::marker::Sync for achart_chart::SeriesProblem
+impl core::marker::Unpin for achart_chart::SeriesProblem
+impl core::marker::UnsafeUnpin for achart_chart::SeriesProblem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::SeriesProblem
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::SeriesProblem
 pub struct achart_chart::Size
 pub achart_chart::Size::height: u32
 pub achart_chart::Size::width: u32
@@ -99,3 +176,21 @@ impl core::marker::Unpin for achart_chart::Size
 impl core::marker::UnsafeUnpin for achart_chart::Size
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Size
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::Size
+pub const achart_chart::DRAW_BUDGET_NANOS: u64
+pub const achart_chart::FRAMES_OVER_BUDGET: u32
+pub trait achart_chart::SeriesInstance
+pub fn achart_chart::SeriesInstance::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_series::series::Bound, alloc::string::String>
+pub fn achart_chart::SeriesInstance::check(&mut self, &[achart_core::schema::Schema])
+pub fn achart_chart::SeriesInstance::draw(&mut self, &[u8], &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, alloc::string::String>
+pub fn achart_chart::SeriesInstance::feed(&mut self, &[alloc::vec::Vec<achart_core::change::Change>]) -> core::result::Result<(), alloc::string::String>
+pub fn achart_chart::SeriesInstance::keeps_rows(&self) -> bool
+impl achart_chart::SeriesInstance for achart_chart::NativeSeries
+pub fn achart_chart::NativeSeries::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_series::series::Bound, alloc::string::String>
+pub fn achart_chart::NativeSeries::check(&mut self, &[achart_core::schema::Schema])
+pub fn achart_chart::NativeSeries::draw(&mut self, &[u8], &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, alloc::string::String>
+pub fn achart_chart::NativeSeries::feed(&mut self, &[alloc::vec::Vec<achart_core::change::Change>]) -> core::result::Result<(), alloc::string::String>
+pub fn achart_chart::NativeSeries::keeps_rows(&self) -> bool
+pub trait achart_chart::SeriesKinds
+pub fn achart_chart::SeriesKinds::start(&mut self, &str) -> core::option::Option<core::result::Result<alloc::boxed::Box<dyn achart_chart::SeriesInstance>, alloc::string::String>>
+pub type achart_chart::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>
+pub type achart_chart::DecodeSettings = fn(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>

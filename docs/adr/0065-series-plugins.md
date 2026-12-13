@@ -311,8 +311,9 @@ outside the journal, and reports a series whose Draw goes over its budget in 60 
 Each Bind, Feed and Draw gets the same fuel the app sets, so a series that loops stops at the
 same point every time. As in ADR 0048, an error the plugin returns or an answer that doesn't
 decode fails only that call, while a trap or running out of fuel fails every later call, and the
-app loads the plugin again. A failed Draw leaves the series undrawn for that frame and the host
-reports it. A failed Feed of any kind leaves the copies in a state the host doesn't know, so the
+app loads the plugin again. A failed Draw leaves the series undrawn, and the host doesn't call it
+again until something it draws from changes: its frame, its rows or its settings. The host reports
+the failure once, and again only when the message changes or after a Draw that worked. A failed Feed of any kind leaves the copies in a state the host doesn't know, so the
 host calls `Graph::reset_series` and the next Feed is a reset of every input. A reload Binds the
 new instance and Feeds it a reset. After three reloads of one series in a session the host stops,
 reports the series as failed and draws nothing for it until the user reloads it.

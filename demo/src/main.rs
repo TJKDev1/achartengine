@@ -1,4 +1,5 @@
-//! A random walk and its moving average, both plugins, on a plain chart.
+//! A random walk and its moving average, both plugins, on a chart of line series with the walk's
+//! volume in a pane under them.
 //!
 //! Usage: `achart-demo [--install <plugin.wasm>] [plugin folder] [data folder] [cache folder]`.
 //! The plugin folder holds the wasm32 builds of `achart-test-plugin-random-walk` and
@@ -34,19 +35,21 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{env, fs};
 
-use achart_chart::{ChartView, Plot};
-use achart_core::{NodeId, Timestamp};
+use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
+use achart_core::{ChartState, NodeId, Placement, Series, Timestamp, WindowId};
 use achart_desktop::{
     APPEARANCE, Appearance, Beside, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
     ModeSetting, MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile,
     PluginFolder, Preferences, SavedWindow, ThemeFiles, ThemeOptions, ThemeStack, WORKSPACE_FILE,
-    WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text, run_windows,
+    WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text, monotonic_clock,
+    run_windows,
 };
 use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
+use achart_draw::{Command, Length, Paint, Point};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, SettingsCodec, read_manifest, read_settings_schema};
+use achart_series::{Histogram, Line};
 use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
 
 /// The random numbers the walk draws from. Any seed works.
@@ -86,20 +89,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (walk, sma, saved) = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
-    let plots = vec![
-        plot(walk, "close", ColorToken::Line),
-        plot(sma, "sma", ColorToken::Neutral),
-    ];
+    let (chart, panes) = chart_of(&mut host, walk, sma)?;
+    // The host reports a series whose Draw takes over 2 ms in 60 frames running.
+    host.series_mut()
+        .set_clock(monotonic_clock(), DRAW_BUDGET_NANOS);
     let linked = Chart {
         viewport: None,
-        panes: PaneLayout::default(),
+        panes,
         link: Some(LinkGroup(1)),
         symbol: None,
     };
-    // Every chart of the demo shows the walk and its average.
-    windows.restore(&saved, |_, _, _| ChartView::new(plots.clone()))?;
+    // Every chart of the demo shows the graph's one chart: the walk, its average and its volume.
+    windows.restore(&saved, |_, _, _| ChartView::new(chart))?;
     if saved.is_empty() {
-        windows.open(ChartView::new(plots.clone()), linked.clone());
+        windows.open(ChartView::new(chart), linked.clone());
     }
     let installs = PluginFolder::new(data.join("installed"));
     let install = install_path
@@ -117,7 +120,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let demo = Demo {
         walk,
         windows,
-        plots,
+        chart,
         linked,
         data,
         keymap,
@@ -386,16 +389,58 @@ fn app_commands() -> Result<Commands, String> {
     })
 }
 
-fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
-    Plot {
-        port: node.output(0),
-        column: column.into(),
-        stroke: Stroke {
-            color: Paint::Token(color),
-            width: Length::Token(LengthToken::LineWidth),
-            dash: Dash::SOLID,
-        },
+/// The series kind the demo draws its lines with, `achart-series`' [`Line`].
+const LINE: &str = "demo.line";
+/// The series kind the demo draws the volume with, `achart-series`' [`Histogram`].
+const HISTOGRAM: &str = "demo.histogram";
+
+/// The graph's chart the demo's windows show, and the panes they show it in: the walk's close
+/// and its average in the top pane, and the walk's volume under them. A workspace saved before
+/// the demo had a chart in its graph gets one, with the three series.
+fn chart_of(
+    host: &mut Host,
+    walk: NodeId,
+    sma: NodeId,
+) -> Result<(ChartId, PaneLayout), Box<dyn Error>> {
+    host.add_native_series(LINE, || Box::new(Line))?;
+    host.add_native_series(HISTOGRAM, || Box::new(Histogram))?;
+    let mut panes = PaneLayout::default();
+    let price = panes
+        .panes()
+        .first()
+        .and_then(|pane| Some((pane.id, pane.axes.first()?.id)))
+        .ok_or("the default layout has a pane with an axis")?;
+    let volume = panes.add_pane(1, 0.3)?;
+    if let Some((chart, _)) = host.graph().charts().next() {
+        return Ok((chart, panes));
     }
+    let graph = host.graph_mut();
+    let window = WindowId(1);
+    // A workspace may have the window without a chart, which is as good.
+    let _added = graph.add_window(window);
+    let chart = graph.add_chart(ChartState {
+        symbol: String::new(),
+        timeframe: String::new(),
+        window,
+    })?;
+    for (kind, node, column, (pane, axis)) in [
+        (LINE, walk, "close", price),
+        (LINE, sma, "sma", price),
+        (HISTOGRAM, walk, "volume", volume),
+    ] {
+        let settings = match kind {
+            HISTOGRAM => Histogram::SETTINGS.defaults(),
+            _ => Line::SETTINGS.defaults(),
+        };
+        graph.add_series(Series {
+            kind: kind.into(),
+            settings: settings.with("column", column).encode()?,
+            inputs: vec![node.output(0)],
+            owner: Some(achart_core::Owner::Chart(chart)),
+            placements: vec![Placement { chart, pane, axis }],
+        })?;
+    }
+    Ok((chart, panes))
 }
 
 /// The walk, which makes a bar each time it's woken, the windows of charts of it, the
@@ -404,8 +449,8 @@ fn plot(node: NodeId, column: &str, color: ColorToken) -> Plot {
 struct Demo {
     walk: NodeId,
     windows: Windows,
-    /// What each chart draws.
-    plots: Vec<Plot>,
+    /// The graph's chart every window shows.
+    chart: ChartId,
     /// Each chart's link group.
     linked: Chart,
     /// The workspace's folder.
@@ -481,7 +526,7 @@ impl Demo {
                 return false;
             }
             NEW_WINDOW => {
-                let view = ChartView::new(self.plots.clone());
+                let view = ChartView::new(self.chart);
                 self.windows.open(view, self.linked.clone());
             }
             MOVE_CHART => self.move_focused_chart(window),
@@ -620,11 +665,16 @@ impl MultiWindowApp for Demo {
 
     fn draw(
         &mut self,
-        host: &Host,
+        host: &mut Host,
         window: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        let mut commands = self.windows.draw(host.graph(), window, size)?;
+        host.before_frame(&self.windows.shown_charts(window));
+        let (graph, series) = host.draw_parts();
+        let mut commands = self.windows.draw(graph, series, window, size)?;
+        for problem in series.take_problems() {
+            report(&format!("{}: {}", problem.series, problem.kind));
+        }
         if let Some(install) = &self.install {
             commands.extend(install.prompt.draw(&self.theme, size).commands);
         }

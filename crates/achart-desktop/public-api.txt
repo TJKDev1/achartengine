@@ -83,9 +83,11 @@ pub achart_desktop::DesktopError::Icon(winit::icon::BadIcon)
 pub achart_desktop::DesktopError::Invoke(achart_host::bus::commands::InvokeError)
 pub achart_desktop::DesktopError::Node(achart_core::graph::NodeError)
 pub achart_desktop::DesktopError::NotANode(alloc::string::String)
+pub achart_desktop::DesktopError::NotASeries(alloc::string::String)
 pub achart_desktop::DesktopError::Plugin(achart_host::runtime::PluginError)
 pub achart_desktop::DesktopError::Preferences(achart_desktop::PreferencesError)
 pub achart_desktop::DesktopError::Renderer(achart_frontend_wgpu::RendererError)
+pub achart_desktop::DesktopError::Series(achart_core::series::SeriesError)
 pub achart_desktop::DesktopError::Settings(achart_desktop::StackError)
 pub achart_desktop::DesktopError::Step(alloc::vec::Vec<achart_core::graph::error::RunError>)
 pub achart_desktop::DesktopError::UnknownPlugin(alloc::string::String)
@@ -857,6 +859,14 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FileStorage
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FileStorage
 pub struct achart_desktop::Host
 impl achart_desktop::Host
+pub fn achart_desktop::Host::add_native_series(&mut self, &str, fn() -> alloc::boxed::Box<dyn achart_series::series::Series>) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::Host::before_frame(&mut self, &[achart_core::chart::ChartId])
+pub fn achart_desktop::Host::draw_parts(&mut self) -> (&achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances)
+pub fn achart_desktop::Host::load_series_plugin(&mut self, &[u8]) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::release_series_drag(&mut self, achart_core::series::SeriesId) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::series(&self) -> &achart_chart::series::SeriesInstances
+pub fn achart_desktop::Host::series_mut(&mut self) -> &mut achart_chart::series::SeriesInstances
+impl achart_desktop::Host
 pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
 pub fn achart_desktop::Host::compile_count(&self) -> u64
@@ -1567,7 +1577,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowOptions
 pub struct achart_desktop::Windows
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::close(&mut self, achart_desktop::WindowKey) -> bool
-pub fn achart_desktop::Windows::draw(&self, &achart_core::graph::Graph, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::draw(&mut self, &achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::focused(&self) -> core::option::Option<achart_desktop::WindowKey>
 pub fn achart_desktop::Windows::input(&mut self, &achart_core::graph::Graph, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::keys(&self) -> alloc::vec::Vec<achart_desktop::WindowKey>
@@ -1582,6 +1592,7 @@ pub fn achart_desktop::Windows::set_focused(&mut self, achart_desktop::WindowKey
 pub fn achart_desktop::Windows::set_symbol(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
 pub fn achart_desktop::Windows::set_window_theme(&mut self, achart_desktop::WindowKey, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::shown_charts(&self, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_desktop::Windows::theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_desktop::ChartWindow>
 impl core::fmt::Debug for achart_desktop::Windows
@@ -1631,7 +1642,7 @@ pub const achart_desktop::WORKSPACE_FILE: &str
 pub trait achart_desktop::App
 pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
-pub fn achart_desktop::App::draw(&mut self, &achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::App::draw(&mut self, &mut achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
@@ -1642,7 +1653,7 @@ pub trait achart_desktop::MultiWindowApp
 pub fn achart_desktop::MultiWindowApp::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
-pub fn achart_desktop::MultiWindowApp::draw(&mut self, &achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::file_drop(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, achart_desktop::WindowKey, bool)
@@ -1655,8 +1666,10 @@ pub fn achart_desktop::MultiWindowApp::window_theme(&self, achart_desktop::Windo
 pub fn achart_desktop::MultiWindowApp::windows(&self) -> alloc::vec::Vec<(achart_desktop::WindowKey, alloc::string::String)>
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
+pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
+pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::step_time(i64, core::option::Option<achart_core::column::Timestamp>) -> achart_core::column::Timestamp
