@@ -6,8 +6,9 @@ use alloc::string::String;
 use core::ops::RangeInclusive;
 
 use super::{
-    BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, INT, LINE_STYLE, LineStyle,
-    SettingsSchema, TEXT, colour_rgba, f64_fits, int_fits,
+    BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, INPUTS, INT, LINE_STYLE,
+    LineStyle, MAX_FIELDS, MAX_OPTIONS, SECONDARY, SettingsSchema, TEXT, colour_rgba, f64_fits,
+    int_fits,
 };
 use crate::const_write::{ConstWriter, same_str};
 use crate::data::type_tag;
@@ -15,6 +16,10 @@ use crate::manifest::valid_id;
 
 /// A [`SettingsSchema`] as a plugin declares it, which [`StaticSettingsSchema::encode`] turns
 /// into the bytes of the plugin's [`SECTION`](super::SECTION) at compile time.
+///
+/// It declares groups and fields. The encoding has the rest of ADR 0062's layout at its
+/// defaults: settings version 1, input groups, secondary fields with no help, `when`, slider or
+/// unit, none local, and no presets or steps. Their builders come with #323.
 ///
 /// ```
 /// use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
@@ -227,6 +232,13 @@ impl StaticSettingsSchema {
     pub const fn check(&self) -> Result<(), &'static str> {
         // A `const fn` can't use `?` or `for`, so this and the functions below return errors by
         // hand and walk slices with `while let` and slice patterns.
+        if field_count(self.groups) > MAX_FIELDS {
+            return Err(concat!(
+                "a settings schema may have at most ",
+                max_fields!(),
+                " fields"
+            ));
+        }
         let mut groups = self.groups;
         while let [group, later_groups @ ..] = groups {
             if group.label.is_empty() {
@@ -292,24 +304,27 @@ impl StaticSettingsSchema {
         }
     }
 
+    /// Writes `[1, groups, [], []]`: settings version 1, with no presets or steps.
     pub(super) const fn write<const N: usize>(&self) -> ConstWriter<N> {
         let mut writer = ConstWriter::new();
+        writer.array(4);
+        writer.uint(1);
         writer.array(self.groups.len());
         let mut groups = self.groups;
         while let [group, rest @ ..] = groups {
-            writer.array(2);
+            writer.array(3);
             writer.str(group.label);
+            writer.uint(INPUTS);
             writer.array(group.fields.len());
             let mut fields = group.fields;
             while let [field, tail @ ..] = fields {
-                writer.array(3);
-                writer.str(field.name);
-                writer.str(field.label);
-                write_kind(&mut writer, &field.kind);
+                write_field(&mut writer, field);
                 fields = tail;
             }
             groups = rest;
         }
+        writer.array(0);
+        writer.array(0);
         writer
     }
 }
@@ -317,13 +332,13 @@ impl StaticSettingsSchema {
 impl StaticGroup {
     fn to_group(self) -> Group {
         let fields = self.fields.iter().copied().map(StaticField::to_field);
-        Group::abi_10(self.label.into(), fields.collect())
+        Group::inputs(self.label.into(), fields.collect())
     }
 }
 
 impl StaticField {
     fn to_field(self) -> Field {
-        Field::abi_10(self.name.into(), self.label.into(), self.kind.to_kind())
+        Field::secondary(self.name.into(), self.label.into(), self.kind.to_kind())
     }
 }
 
@@ -414,6 +429,9 @@ const fn check_field(field: &StaticField) -> Result<(), &'static str> {
         StaticFieldKind::Column { default, .. } if default.is_empty() => {
             Err("a column's default must not be empty")
         }
+        StaticFieldKind::Column { types, .. } if !types_once(types) => {
+            Err("a column's types may list each type once")
+        }
         StaticFieldKind::Int { .. }
         | StaticFieldKind::F64 { .. }
         | StaticFieldKind::Bool { .. }
@@ -425,6 +443,13 @@ const fn check_field(field: &StaticField) -> Result<(), &'static str> {
 }
 
 const fn check_choice(default: &str, options: &[StaticChoice]) -> Result<(), &'static str> {
+    if options.len() > MAX_OPTIONS {
+        return Err(concat!(
+            "a choice may have at most ",
+            max_options!(),
+            " options"
+        ));
+    }
     let mut default_found = false;
     let mut rest = options;
     while let [option, later @ ..] = rest {
@@ -446,6 +471,33 @@ const fn check_choice(default: &str, options: &[StaticChoice]) -> Result<(), &'s
     } else {
         Err("a choice's default must be one of its options' values")
     }
+}
+
+/// How many fields `groups` have together.
+const fn field_count(groups: &[StaticGroup]) -> usize {
+    let mut count: usize = 0;
+    let mut rest = groups;
+    while let [group, tail @ ..] = rest {
+        count = count.saturating_add(group.fields.len());
+        rest = tail;
+    }
+    count
+}
+
+/// Whether `types` lists no type twice.
+const fn types_once(types: &[ColumnType]) -> bool {
+    let mut rest = types;
+    while let [column_type, tail @ ..] = rest {
+        let mut others = tail;
+        while let [other, later @ ..] = others {
+            if type_tag(*column_type) == type_tag(*other) {
+                return false;
+            }
+            others = later;
+        }
+        rest = tail;
+    }
+    true
 }
 
 /// Whether a field of `fields` is called `name`.
@@ -472,6 +524,20 @@ const fn name_in_groups(name: &str, groups: &[StaticGroup]) -> bool {
     false
 }
 
+/// Writes `[name, label, kind, 1, "", nil, false]`: a secondary field with no help or `when`,
+/// which isn't local.
+const fn write_field<const N: usize>(writer: &mut ConstWriter<N>, field: &StaticField) {
+    writer.array(7);
+    writer.str(field.name);
+    writer.str(field.label);
+    write_kind(writer, &field.kind);
+    writer.uint(SECONDARY);
+    writer.str("");
+    writer.nil();
+    writer.bool(false);
+}
+
+/// Writes a kind. A number has no slider and no unit.
 const fn write_kind<const N: usize>(writer: &mut ConstWriter<N>, kind: &StaticFieldKind) {
     match *kind {
         StaticFieldKind::Int {
@@ -480,12 +546,14 @@ const fn write_kind<const N: usize>(writer: &mut ConstWriter<N>, kind: &StaticFi
             max,
             step,
         } => {
-            writer.array(5);
+            writer.array(7);
             writer.uint(INT);
             writer.int(default);
             writer.int(min);
             writer.int(max);
             writer.uint(step);
+            writer.nil();
+            writer.str("");
         }
         StaticFieldKind::F64 {
             default,
@@ -493,12 +561,14 @@ const fn write_kind<const N: usize>(writer: &mut ConstWriter<N>, kind: &StaticFi
             max,
             step,
         } => {
-            writer.array(5);
+            writer.array(7);
             writer.uint(F64);
             writer.f64(default);
             writer.f64(min);
             writer.f64(max);
             writer.f64(step);
+            writer.nil();
+            writer.str("");
         }
         StaticFieldKind::Bool { default } => {
             writer.array(2);

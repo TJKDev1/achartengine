@@ -554,3 +554,73 @@ fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
         })
     );
 }
+
+#[test]
+fn abi_11_numbers_every_request_and_response_once() {
+    use super::{panel, series, shell};
+    let mut requests = vec![
+        super::INIT,
+        super::UPDATE,
+        super::OUTPUTS_FOR,
+        super::CREATE,
+        super::DRAG,
+        super::DRAW,
+        series::BIND,
+        series::FEED,
+        series::DRAW_SERIES,
+        panel::THEME,
+        panel::VIEW,
+        panel::INPUT,
+        shell::START,
+        shell::INSTALLED,
+        shell::VIEW,
+        shell::COMMAND,
+        shell::SAVE,
+        super::INIT_CATALOG,
+    ];
+    requests.sort_unstable();
+    assert_eq!(requests, (0..=17).collect::<Vec<u64>>(), "requests");
+    let mut responses = vec![
+        super::PORTS,
+        super::CHANGES,
+        super::ERROR,
+        super::OUTPUTS,
+        super::CREATED,
+        super::DRAGGED,
+        super::DRAWN,
+        series::BOUND,
+        series::FED,
+        series::SERIES_DRAWN,
+        panel::DONE,
+        panel::VIEWED,
+        panel::HANDLED,
+        shell::VIEWED,
+        shell::SAVED,
+    ];
+    responses.sort_unstable();
+    assert_eq!(responses, (0..=14).collect::<Vec<u64>>(), "responses");
+}
+
+#[test]
+fn a_reserved_tag_doesnt_decode_yet() {
+    for tag in 6..=16 {
+        assert_eq!(
+            Request::decode(&[0x91, tag]),
+            Err(DecodeError::Malformed {
+                expected: "a request: tag 0 to 5 or 17, with its fields",
+                at: 0
+            }),
+            "request {tag}, which a role issue decodes"
+        );
+    }
+    for tag in 7..=14 {
+        assert_eq!(
+            Response::decode(&[0x91, tag]),
+            Err(DecodeError::Malformed {
+                expected: "a response: tag 0 to 6, with its fields",
+                at: 0
+            }),
+            "response {tag}, which a role issue decodes"
+        );
+    }
+}

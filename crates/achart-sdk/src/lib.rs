@@ -91,6 +91,9 @@ pub use tool::answer_tool;
 /// The settings schema a plugin declares in [`compute_plugin!`], so the host can check a
 /// node's settings before Init and an app can show a form for them (ADR 0040).
 ///
+/// It declares groups and fields, and the macro writes them in ADR 0062's layout with the rest
+/// at the defaults [`settings_schema::SettingsSchema`] lists.
+///
 /// ```
 /// use achart_sdk::core::ColumnType;
 /// use achart_sdk::settings_schema::{Field, Group, SettingsSchema};

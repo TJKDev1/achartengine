@@ -6,8 +6,9 @@ use alloc::vec::Vec;
 use rmp::encode;
 
 use super::{
-    Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle, Problem,
-    SettingsSchema, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, colour_rgba,
+    Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
+    MAX_FIELDS, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField, StaticGroup,
+    StaticSettingsSchema, StyleGroups, colour_rgba,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -59,6 +60,10 @@ fn defaults() -> Settings {
         .with("title", "MA")
 }
 
+fn decode(bytes: &[u8]) -> Result<SettingsSchema, DecodeError> {
+    SettingsSchema::decode(bytes, StyleGroups::Allowed)
+}
+
 /// A schema of one group, `G`, holding `fields`.
 fn one_group(fields: &'static [StaticField]) -> StaticSettingsSchema {
     let groups = Box::leak(Box::new([StaticGroup { label: "G", fields }]));
@@ -72,7 +77,7 @@ fn a_schema_decodes_to_what_the_plugin_declared() {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
-    let schema = SettingsSchema::decode(&BYTES).unwrap();
+    let schema = decode(&BYTES).unwrap();
     assert_eq!(schema, EVERY_KIND.to_schema());
     let labels: Vec<(&str, &str)> = schema
         .fields()
@@ -100,13 +105,13 @@ fn a_schema_decodes_to_what_the_plugin_declared() {
 }
 
 #[test]
-fn abi_10s_layout_reads_with_adr_0062s_fields_at_their_defaults() {
+fn the_sdk_writes_adr_0062s_other_parts_at_their_defaults() {
     const LEN: usize = EVERY_KIND.encoded_len();
     const BYTES: [u8; LEN] = match EVERY_KIND.encode() {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
-    let schema = SettingsSchema::decode(&BYTES).unwrap();
+    let schema = decode(&BYTES).unwrap();
     assert_eq!(
         (schema.version, schema.presets.len(), schema.steps.len()),
         (1, 0, 0)
@@ -136,13 +141,11 @@ fn abi_10s_layout_reads_with_adr_0062s_fields_at_their_defaults() {
 }
 
 #[test]
-fn an_empty_schema_is_an_empty_array() {
+fn an_empty_schema_is_version_1_with_no_groups_presets_or_steps() {
     const EMPTY: StaticSettingsSchema = StaticSettingsSchema { groups: &[] };
-    assert_eq!(EMPTY.encode::<1>(), Ok([0x90]));
-    assert_eq!(
-        SettingsSchema::decode(&[0x90]),
-        Ok(SettingsSchema::default())
-    );
+    const BYTES: [u8; 5] = [0x94, 1, 0x90, 0x90, 0x90];
+    assert_eq!(EMPTY.encode::<5>(), Ok(BYTES));
+    assert_eq!(decode(&BYTES), Ok(SettingsSchema::default()));
 }
 
 #[test]
@@ -344,23 +347,106 @@ fn check_refuses_broken_groups_and_names_used_twice() {
     );
 }
 
-/// Writes a schema of one group, `G`, holding one field, `f` labelled `F`, whose kind
-/// `write_kind` writes.
+/// `n` bool fields named `f0`, `f1` and so on.
+fn bools(n: usize) -> &'static [StaticField] {
+    let fields = (0..n).map(|i| {
+        let name: &'static str = String::leak(alloc::format!("f{i}"));
+        StaticField::bool(name, "F", false)
+    });
+    Vec::leak(fields.collect())
+}
+
+/// A choice of `n` options with the values `o0`, `o1` and so on.
+fn choice_of(n: usize) -> StaticField {
+    let options = (0..n).map(|i| StaticChoice {
+        value: String::leak(alloc::format!("o{i}")),
+        label: "O",
+    });
+    StaticField::choice("c", "C", "o0", Vec::leak(options.collect()))
+}
+
+#[test]
+fn check_keeps_the_decoders_limits() {
+    let full = one_group(bools(MAX_FIELDS));
+    assert_eq!(full.check(), Ok(()), "MAX_FIELDS fields");
+    let bytes = full.write::<{ 64 * 1024 }>();
+    assert_eq!(
+        decode(bytes.bytes.get(..bytes.len).unwrap()),
+        Ok(full.to_schema()),
+        "and the host reads them"
+    );
+    let (first, second) = bools(MAX_FIELDS + 1).split_at(MAX_FIELDS / 2);
+    let groups = Box::leak(Box::new([
+        StaticGroup {
+            label: "G",
+            fields: first,
+        },
+        StaticGroup {
+            label: "H",
+            fields: second,
+        },
+    ]));
+    assert_eq!(
+        StaticSettingsSchema { groups }.check(),
+        Err("a settings schema may have at most 256 fields"),
+        "one more, across two groups"
+    );
+    let options = Box::leak(Box::new([choice_of(MAX_OPTIONS)]));
+    assert_eq!(one_group(options).check(), Ok(()), "MAX_OPTIONS options");
+    let options = Box::leak(Box::new([choice_of(MAX_OPTIONS + 1)]));
+    assert_eq!(
+        one_group(options).check(),
+        Err("a choice may have at most 256 options"),
+        "one more option"
+    );
+    let every_type = Box::leak(Box::new([StaticField::column(
+        "c", "C", "close", EVERY_TYPE,
+    )]));
+    assert_eq!(one_group(every_type).check(), Ok(()), "every column type");
+    let twice = &[ColumnType::F64, ColumnType::Str, ColumnType::F64];
+    let twice = Box::leak(Box::new([StaticField::column("c", "C", "close", twice)]));
+    assert_eq!(
+        one_group(twice).check(),
+        Err("a column's types may list each type once"),
+        "a column type twice"
+    );
+}
+
+/// Writes a schema at settings version 1, with no presets or steps, of one input group, `G`,
+/// holding one field, `f` labelled `F`, whose kind `write_kind` writes.
 fn one_field(write_kind: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut bytes = Vec::new();
-    encode::write_array_len(&mut bytes, 1).unwrap();
-    encode::write_array_len(&mut bytes, 2).unwrap();
-    encode::write_str(&mut bytes, "G").unwrap();
+    encode::write_array_len(&mut bytes, 4).unwrap();
+    encode::write_uint(&mut bytes, 1).unwrap();
     encode::write_array_len(&mut bytes, 1).unwrap();
     encode::write_array_len(&mut bytes, 3).unwrap();
+    encode::write_str(&mut bytes, "G").unwrap();
+    encode::write_uint(&mut bytes, 0).unwrap();
+    encode::write_array_len(&mut bytes, 1).unwrap();
+    encode::write_array_len(&mut bytes, 7).unwrap();
     encode::write_str(&mut bytes, "f").unwrap();
     encode::write_str(&mut bytes, "F").unwrap();
     write_kind(&mut bytes);
+    write_field_tail(&mut bytes);
+    write_no_presets_or_steps(&mut bytes);
     bytes
 }
 
+/// Writes what follows a field's kind: secondary, no help, no `when`, not local.
+fn write_field_tail(bytes: &mut Vec<u8>) {
+    encode::write_uint(bytes, 1).unwrap();
+    encode::write_str(bytes, "").unwrap();
+    encode::write_nil(bytes).unwrap();
+    encode::write_bool(bytes, false).unwrap();
+}
+
+fn write_no_presets_or_steps(bytes: &mut Vec<u8>) {
+    encode::write_array_len(bytes, 0).unwrap();
+    encode::write_array_len(bytes, 0).unwrap();
+}
+
 /// The offset of the field's kind in [`one_field`]'s bytes.
-const KIND_AT: usize = 10;
+const KIND_AT: usize = 13;
 /// The offset of the kind's first field, past its array and its tag.
 const IN_KIND: usize = KIND_AT + 2;
 
@@ -369,18 +455,27 @@ fn kind_tag(bytes: &mut Vec<u8>, len: u32, tag: u64) {
     encode::write_uint(bytes, tag).unwrap();
 }
 
+/// An integer with no slider or unit.
 fn ints(bytes: &mut Vec<u8>, values: [i64; 4]) {
-    kind_tag(bytes, 5, 0);
+    kind_tag(bytes, 7, 0);
     for value in values {
         encode::write_sint(bytes, value).unwrap();
     }
+    write_no_slider_or_unit(bytes);
 }
 
+/// An `f64` with no slider or unit.
 fn f64s(bytes: &mut Vec<u8>, values: [f64; 4]) {
-    kind_tag(bytes, 5, 1);
+    kind_tag(bytes, 7, 1);
     for value in values {
         encode::write_f64(bytes, value).unwrap();
     }
+    write_no_slider_or_unit(bytes);
+}
+
+fn write_no_slider_or_unit(bytes: &mut Vec<u8>) {
+    encode::write_nil(bytes).unwrap();
+    encode::write_str(bytes, "").unwrap();
 }
 
 fn str_kind(bytes: &mut Vec<u8>, tag: u64, default: &str) {
@@ -511,7 +606,7 @@ const BROKEN_KINDS: [(&str, WriteKind, &str, usize); 15] = [
 fn decode_refuses_a_field_that_breaks_its_kinds_rules() {
     for (case, write, expected, at) in BROKEN_KINDS {
         assert_eq!(
-            SettingsSchema::decode(&one_field(write)),
+            decode(&one_field(write)),
             Err(DecodeError::Malformed { expected, at }),
             "{case}"
         );
@@ -619,7 +714,7 @@ fn str_kinds() -> [KindCase; 5] {
 fn each_kind_reads_from_its_bytes_and_matches_its_declaration() {
     for (write, kind, declared) in kinds_besides_strs().into_iter().chain(str_kinds()) {
         let bytes = one_field(write);
-        let schema = SettingsSchema::decode(&bytes).unwrap();
+        let schema = decode(&bytes).unwrap();
         assert_eq!(schema.groups[0].fields[0].kind, kind, "decoded {kind:?}");
         let declared = one_group(Box::leak(Box::new([declared])));
         assert_eq!(declared.to_schema(), schema, "to_schema of {kind:?}");
@@ -629,7 +724,7 @@ fn each_kind_reads_from_its_bytes_and_matches_its_declaration() {
             declared.encoded_len(),
             "encoded_len of {kind:?}"
         );
-        let encoded = SettingsSchema::decode(&written.bytes[..written.len]);
+        let encoded = decode(&written.bytes[..written.len]);
         assert_eq!(encoded, Ok(schema), "the const encoding of {kind:?}");
     }
 }
@@ -637,23 +732,28 @@ fn each_kind_reads_from_its_bytes_and_matches_its_declaration() {
 /// Groups of fields, each a label and its fields' names and labels.
 type Groups<'a> = &'a [(&'a str, &'a [(&'a str, &'a str)])];
 
-/// Writes a schema with `groups`, each a label and its fields' names and labels, where every
-/// field is a `bool`.
+/// Writes a schema at settings version 1, with no presets or steps, with `groups`, each an
+/// input group of a label and its fields' names and labels, where every field is a `bool`.
 fn groups_of_bools(groups: Groups<'_>) -> Vec<u8> {
     let mut bytes = Vec::new();
+    encode::write_array_len(&mut bytes, 4).unwrap();
+    encode::write_uint(&mut bytes, 1).unwrap();
     encode::write_array_len(&mut bytes, u32::try_from(groups.len()).unwrap()).unwrap();
     for (label, fields) in groups {
-        encode::write_array_len(&mut bytes, 2).unwrap();
+        encode::write_array_len(&mut bytes, 3).unwrap();
         encode::write_str(&mut bytes, label).unwrap();
+        encode::write_uint(&mut bytes, 0).unwrap();
         encode::write_array_len(&mut bytes, u32::try_from(fields.len()).unwrap()).unwrap();
         for (name, label) in *fields {
-            encode::write_array_len(&mut bytes, 3).unwrap();
+            encode::write_array_len(&mut bytes, 7).unwrap();
             encode::write_str(&mut bytes, name).unwrap();
             encode::write_str(&mut bytes, label).unwrap();
             kind_tag(&mut bytes, 2, 2);
             encode::write_bool(&mut bytes, false).unwrap();
+            write_field_tail(&mut bytes);
         }
     }
+    write_no_presets_or_steps(&mut bytes);
     bytes
 }
 
@@ -665,42 +765,42 @@ fn decode_refuses_broken_groups_and_fields() {
             "an empty group label",
             &[("", &[("a", "A")])],
             "a group's label: a str that isn't empty",
-            2,
+            4,
         ),
         (
             "a group without fields",
             &[("G", &[])],
             "a group's fields: an array of at least one",
-            4,
+            7,
         ),
         (
             "a name outside the id rule",
             &[("G", &[("A", "A")])],
             "a setting's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
-            6,
+            9,
         ),
         (
             "an empty field label",
             &[("G", &[("a", "")])],
             "a field's label: a str that isn't empty",
-            8,
+            11,
         ),
         (
             "a name used twice in a group",
             &[("G", &[("a", "A"), ("a", "B")])],
             used_twice,
-            13,
+            20,
         ),
         (
             "a name used in two groups",
             &[("G", &[("a", "A")]), ("H", &[("a", "B")])],
             used_twice,
-            17,
+            25,
         ),
     ];
     for (case, groups, expected, at) in cases {
         assert_eq!(
-            SettingsSchema::decode(&groups_of_bools(groups)),
+            decode(&groups_of_bools(groups)),
             Err(DecodeError::Malformed { expected, at }),
             "{case}"
         );
@@ -708,15 +808,12 @@ fn decode_refuses_broken_groups_and_fields() {
     let mut trailing = groups_of_bools(&[]);
     trailing.push(0);
     assert_eq!(
-        SettingsSchema::decode(&trailing),
-        Err(DecodeError::TrailingBytes { at: 1 }),
+        decode(&trailing),
+        Err(DecodeError::TrailingBytes { at: 5 }),
         "one schema and nothing after it"
     );
     let apart = groups_of_bools(&[("G", &[("a", "A")]), ("H", &[("b", "B")])]);
-    assert!(
-        SettingsSchema::decode(&apart).is_ok(),
-        "two names in two groups"
-    );
+    assert!(decode(&apart).is_ok(), "two names in two groups");
 }
 
 #[test]

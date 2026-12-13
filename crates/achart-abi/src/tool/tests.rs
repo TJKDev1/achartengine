@@ -514,7 +514,7 @@ fn values_outside_the_layout_are_refused() {
         // A length with tag 2.
         (
             &[
-                0x93, 6, 0x91, 0x93, 3, 0x92, 0x92, 0, 0, 0x92, 2, 0, 0x90, 0x90,
+                0x93, 6, 0x91, 0x93, 3, 0x93, 0x92, 0, 0, 0x92, 2, 0, 0x92, 0, 0x90, 0x90, 0x90,
             ],
             "a length",
         ),
@@ -725,13 +725,6 @@ fn drawn_with(command: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn decoded_command(bytes: &[u8]) -> Command {
-    let Ok(Response::Drawn(drawn)) = Response::decode(bytes) else {
-        panic!("{bytes:x?}: {:?}", Response::decode(bytes));
-    };
-    drawn.commands.into_iter().next().unwrap()
-}
-
 #[test]
 fn fonts_weights_and_dashes_have_a_fixed_layout() {
     let text = Command::Text {
@@ -777,38 +770,24 @@ fn fonts_weights_and_dashes_have_a_fixed_layout() {
 }
 
 #[test]
-fn text_and_strokes_of_abi_version_10_still_read() {
-    // [4, [0.0, 0.0], "", [0, 0.0], [0, 0x000000ff]]
+fn text_and_strokes_of_abi_version_10_are_refused() {
+    // [4, [0.0, 0.0], "", [0, 0.0], [0, 0x000000ff]], without a font and a weight
     let mut text = vec![0x95, 4, 0x92, 0xca, 0, 0, 0, 0, 0xca, 0, 0, 0, 0, 0xa0];
     text.extend_from_slice(&[0x92, 0, 0xca, 0, 0, 0, 0, 0x92, 0, 0xce, 0, 0, 0, 0xff]);
-    assert_eq!(
-        decoded_command(&drawn_with(&text)),
-        Command::Text {
-            origin: Point::new(0.0, 0.0),
-            content: String::new(),
-            size: Length::Pixels(0.0),
-            color: Color::rgb(0, 0, 0).into(),
-            font: FontToken::Ui.into(),
-            weight: WeightToken::Text.into(),
-        },
-        "in the theme's text font and weight"
-    );
-    // [2, [[0, 0x000000ff], [0, 0.0]], []]
+    // [2, [[0, 0x000000ff], [0, 0.0]], []], a stroke without a dash
     let segments = [
         0x93, 2, 0x92, 0x92, 0, 0xce, 0, 0, 0, 0xff, 0x92, 0, 0xca, 0, 0, 0, 0, 0x90,
     ];
-    assert_eq!(
-        decoded_command(&drawn_with(&segments)),
-        Command::Segments {
-            stroke: Stroke {
-                color: Color::rgb(0, 0, 0).into(),
-                width: Length::Pixels(0.0),
-                dash: Dash::SOLID,
-            },
-            segments: Vec::new(),
-        },
-        "solid"
-    );
+    for (command, expected_start) in [(&text[..], "a draw command"), (&segments[..], "a stroke")] {
+        let decoded = Response::decode(&drawn_with(command));
+        assert!(
+            matches!(
+                &decoded,
+                Err(DecodeError::Malformed { expected, .. }) if expected.starts_with(expected_start)
+            ),
+            "{expected_start}: {decoded:?}"
+        );
+    }
 }
 
 /// Drawn responses each with a font, a weight, a dash or a stroke that breaks the layout, and the

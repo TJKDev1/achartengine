@@ -23,7 +23,7 @@ use crate::{DecodeError, TooLarge};
 /// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
 /// for [`Request::OutputsFor`] (ADR 0043), or when only a plugin of a new role gets it, as for
 /// the tool role's (ADR 0048). Changing a message a plugin already answers does.
-pub const ABI_VERSION: u32 = 10;
+pub const ABI_VERSION: u32 = 11;
 
 /// The tags of [`Request`]'s variants.
 const INIT: u64 = 0;
@@ -32,9 +32,60 @@ const OUTPUTS_FOR: u64 = 2;
 const CREATE: u64 = 3;
 const DRAG: u64 = 4;
 const DRAW: u64 = 5;
-/// After the tags ABI version 11 gives the series, panel and shell roles (#314), so it keeps
-/// its tag in version 11.
+/// After the series, panel and shell roles' tags (ADR 0067).
 const INIT_CATALOG: u64 = 17;
+
+// The tags ABI version 11 reserves for the series, panel and shell roles. Until the issue named
+// on each gives its messages variants, a request or response with one of them doesn't decode.
+
+/// The series role's requests and responses (ADR 0065, #288).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#288 gives the series role its messages")
+)]
+mod series {
+    pub(super) const BIND: u64 = 6;
+    pub(super) const FEED: u64 = 7;
+    pub(super) const DRAW_SERIES: u64 = 8;
+    pub(super) const BOUND: u64 = 7;
+    pub(super) const FED: u64 = 8;
+    pub(super) const SERIES_DRAWN: u64 = 9;
+}
+
+/// The panel role's requests and responses (ADR 0063, #300). A shell sends Theme and Input
+/// too, and answers them as a panel does.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#300 gives the panel role its messages")
+)]
+mod panel {
+    pub(super) const THEME: u64 = 9;
+    pub(super) const VIEW: u64 = 10;
+    /// `[11, window or nil, event]`, the window nil for a panel.
+    pub(super) const INPUT: u64 = 11;
+    /// The answer to Theme, and to the shell's Start, Installed and Command.
+    pub(super) const DONE: u64 = 10;
+    pub(super) const VIEWED: u64 = 11;
+    /// `[12, handled, redraw, wake, cursor]`, wake always false for a shell.
+    pub(super) const HANDLED: u64 = 12;
+}
+
+/// The shell role's own requests and responses (ADR 0064, #306), beside the panel's Theme and
+/// Input.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#306 gives the shell role its messages")
+)]
+mod shell {
+    pub(super) const START: u64 = 12;
+    /// The installed panel plugins and the commands, named apart from a source's catalog.
+    pub(super) const INSTALLED: u64 = 13;
+    pub(super) const VIEW: u64 = 14;
+    pub(super) const COMMAND: u64 = 15;
+    pub(super) const SAVE: u64 = 16;
+    pub(super) const VIEWED: u64 = 13;
+    pub(super) const SAVED: u64 = 14;
+}
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;

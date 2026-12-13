@@ -6,6 +6,9 @@ use std::path::Path;
 
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
+use achart_abi::settings_schema::{
+    LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
+};
 use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
@@ -322,8 +325,52 @@ fn catalog_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
     ])
 }
 
-/// Settings schemas in ABI version 11's layout (ADR 0062), written by hand until the SDK's
-/// encoder for it (#323).
+/// A schema with every kind of field, as the SDK writes it, with ADR 0062's other parts at
+/// their defaults.
+const SDK_SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[
+        StaticGroup {
+            label: "Inputs",
+            fields: &[
+                StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+                StaticField::int("period", "Period", 20, 1..=500, 1),
+                StaticField::choice(
+                    "average",
+                    "Average",
+                    "simple",
+                    &[
+                        StaticChoice {
+                            value: "simple",
+                            label: "Simple",
+                        },
+                        StaticChoice {
+                            value: "exponential",
+                            label: "Exponential",
+                        },
+                    ],
+                ),
+                StaticField::f64("offset", "Offset", -0.5, f64::NEG_INFINITY..=1.0, 0.25),
+                StaticField::bool("smooth", "Smooth", true),
+            ],
+        },
+        StaticGroup {
+            label: "Style",
+            fields: &[
+                StaticField::colour("colour", "Colour", "#ff8800"),
+                StaticField::line_style("line", "Line", LineStyle::Dashed),
+                StaticField::text("title", "Title", "MA"),
+            ],
+        },
+    ],
+};
+
+const SDK_SCHEMA_BYTES: [u8; SDK_SCHEMA.encoded_len()] = match SDK_SCHEMA.encode() {
+    Ok(bytes) => bytes,
+    Err(message) => panic!("{}", message),
+};
+
+/// Settings schemas in ADR 0062's layout, written by hand until the SDK's encoder writes presets,
+/// steps and the rest of a field (#323).
 fn settings_schemas() -> Seeds {
     let mut average = Pack::default();
     average.array(4).uint(2);
@@ -388,6 +435,7 @@ fn settings_schemas() -> Seeds {
     vec![
         ("average", average.0),
         ("empty", vec![0x94, 0x01, 0x90, 0x90, 0x90]),
+        ("sdk", SDK_SCHEMA_BYTES.to_vec()),
     ]
 }
 

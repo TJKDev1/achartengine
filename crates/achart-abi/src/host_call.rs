@@ -80,11 +80,24 @@ const CALL_SERVICE: u64 = 12;
 const SERVE: u64 = 13;
 const RESPOND: u64 = 14;
 const HANDLE_COMMANDS: u64 = 15;
+/// Measures text, for a panel or the shell (ADR 0063).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#300 adds the text-measure call")
+)]
+const MEASURE_TEXT: u64 = 16;
+/// The shell's calls, from opening a window to opening the install flow, in the order of
+/// ADR 0064's table.
+#[cfg_attr(not(test), expect(dead_code, reason = "#306 adds the shell's calls"))]
+const SHELL_CALLS: core::ops::RangeInclusive<u64> = 17..=32;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
 const PENDING: u64 = 1;
 const ERROR: u64 = 2;
+/// A value answered at once, `[3, value: bin]`, as for the text-measure call (ADR 0063).
+#[cfg_attr(not(test), expect(dead_code, reason = "#300 adds the value answer"))]
+const VALUE: u64 = 3;
 
 // The tags of a `CallResult`'s outcome.
 const OK: u64 = 0;

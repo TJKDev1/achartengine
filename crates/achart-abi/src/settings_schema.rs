@@ -11,31 +11,7 @@
 //!
 //! # Layout
 //!
-//! The section holds one MessagePack value, the array of groups:
-//!
-//! | Value | Encoding |
-//! |-------|----------|
-//! | Schema | `[group, ...]` |
-//! | Group | `[label: str, fields: [field, ...]]` |
-//! | Field | `[name: str, label: str, kind]` |
-//! | Integer | `[0, default: int, min: int, max: int, step: int]` |
-//! | `f64` | `[1, default: f64, min: f64, max: f64, step: f64]` |
-//! | Bool | `[2, default: bool]` |
-//! | Text | `[3, default: str]` |
-//! | Choice | `[4, default: str, options: [[value: str, label: str], ...]]` |
-//! | Colour | `[5, default: str]` |
-//! | Line style | `[6, default: str]` |
-//! | Column | `[7, default: str, types: [type, ...]]`, with the type tags of the ABI's layout |
-//!
-//! [`SettingsSchema::decode`] lists the rules a schema must follow.
-//!
-//! # ABI version 11's layout
-//!
-//! ADR 0062 gives the section a new layout, with a settings version, migration steps, built-in
-//! presets and what a generated form needs. It ships in ABI version 11 (#314). While
-//! `ABI_VERSION` is 10, the host reads the layout above with [`SettingsSchema::decode`], and
-//! this one only with [`SettingsSchema::decode_abi_11`]; #314 makes that the section's decoder
-//! and drops the layout above.
+//! The section holds one MessagePack value, the schema, in ADR 0062's layout:
 //!
 //! | Value | Encoding |
 //! |-------|----------|
@@ -46,6 +22,12 @@
 //! | Integer | `[0, default: int, min: int, max: int, step: int, slider, unit: str]` |
 //! | `f64` | `[1, default: f64, min: f64, max: f64, step: f64, slider, unit: str]` |
 //! | Slider | `nil`, or `[min, max]` of the number's type |
+//! | Bool | `[2, default: bool]` |
+//! | Text | `[3, default: str]` |
+//! | Choice | `[4, default: str, options: [[value: str, label: str], ...]]` |
+//! | Colour | `[5, default: str]` |
+//! | Line style | `[6, default: str]` |
+//! | Column | `[7, default: str, types: [type, ...]]`, with the type tags of the ABI's layout |
 //! | Preset | `[name: str, label: str, values: map]` |
 //! | Step | `[to: int, renames: [[old, new], ...], transforms: [transform, ...], resets: [name, ...]]` |
 //! | Value map | `[0, field: str, pairs: [[old, new], ...]]` |
@@ -53,21 +35,51 @@
 //! | Copy | `[2, field: str, from: str]` |
 //!
 //! Importance is 0 for primary, 1 for secondary and 2 for advanced. A value is a bool, an
-//! integer, an `f64` or a str, as in [`Settings`]. The other kinds of field keep the encoding
-//! of the layout above. Colour and line-style defaults that name a token come with #324; until
-//! then ADR 0040's rules apply.
+//! integer, an `f64` or a str, as in [`Settings`]. Colour and line-style defaults that name a
+//! token come with #324; until then ADR 0040's rules apply. [`SettingsSchema::decode`] lists the
+//! rules a schema must follow.
+//!
+//! The layout came with ABI version 11 (#314). ADR 0040's, the array of groups alone, is no
+//! longer read: a plugin built for version 10 is refused with its manifest.
 //!
 //! The host reads the section before the user approves the plugin, and checks fields, presets
 //! and values against each other, so each list has a limit that keeps those checks short:
 //! [`MAX_FIELDS`], [`MAX_OPTIONS`], [`MAX_PRESETS`] and [`MAX_STEPS`], and a column's types
 //! list each type at most once.
 //!
-//! A schema read from the layout above has ADR 0062's fields at their defaults: settings
-//! version 1, input groups, secondary fields with no help, `when`, unit or slider, and no
-//! presets or steps.
+//! A [`StaticSettingsSchema`] declares groups and fields only, and its encoding has the rest
+//! of the layout at the defaults it lists.
 
-mod abi_11;
+// Each limit of `decode` is a macro as well as a constant, so the error messages here and in
+// `declare` can name it with `concat!`, which takes literals only.
+macro_rules! max_fields {
+    () => {
+        256
+    };
+}
+macro_rules! max_options {
+    () => {
+        256
+    };
+}
+macro_rules! max_presets {
+    () => {
+        64
+    };
+}
+macro_rules! max_steps {
+    () => {
+        256
+    };
+}
+macro_rules! column_types {
+    () => {
+        5
+    };
+}
+
 mod declare;
+mod decode;
 mod migration;
 
 use achart_core::ColumnType;
@@ -75,13 +87,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::data::read_type;
-use crate::manifest::valid_id;
-use crate::read::Reader;
-use crate::{DecodeError, Setting, Settings};
+use crate::{Setting, Settings};
 
-pub use abi_11::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub use declare::{StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema};
+pub use decode::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
 
 /// The name of the custom section that holds the settings schema.
@@ -96,6 +105,15 @@ const CHOICE: u64 = 4;
 const COLOUR: u64 = 5;
 const LINE_STYLE: u64 = 6;
 const COLUMN: u64 = 7;
+
+// The tags of `GroupRole`'s variants.
+const INPUTS: u64 = 0;
+const STYLE: u64 = 1;
+
+// The tags of `Importance`'s variants.
+const PRIMARY: u64 = 0;
+const SECONDARY: u64 = 1;
+const ADVANCED: u64 = 2;
 
 /// The settings a plugin's node takes, as the host reads them from the module.
 ///
@@ -140,7 +158,7 @@ pub enum GroupRole {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
     /// The setting's name in [`Settings`], such as `period`. It follows
-    /// [`valid_id`]'s rule.
+    /// [`valid_id`](crate::manifest::valid_id)'s rule.
     pub name: String,
     /// What a form calls it, such as `Period`. Not empty.
     pub label: String,
@@ -193,7 +211,7 @@ pub struct Slider<T> {
 /// A built-in preset: a named set of values for the plugin's input fields (ADR 0062).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
-    /// Its name, which follows [`valid_id`]'s rule and no other preset of the plugin has.
+    /// Its name, which follows [`valid_id`](crate::manifest::valid_id)'s rule and no other preset of the plugin has.
     pub name: String,
     /// What an app shows, such as `Fast`. Not empty.
     pub label: String,
@@ -303,39 +321,6 @@ pub enum LineStyle {
 }
 
 impl SettingsSchema {
-    /// Decodes the contents of a plugin's [`SECTION`].
-    ///
-    /// A schema follows these rules, which [`StaticSettingsSchema::check`] applies at compile
-    /// time too:
-    ///
-    /// - Every group has a label and at least one field.
-    /// - Every field has a label and a name that follows [`valid_id`]'s rule and no other field
-    ///   uses.
-    /// - An integer's or `f64`'s default is from its min to its max, and none of them is NaN. An
-    ///   integer's step is at least 1, and an `f64`'s is finite and above 0.
-    /// - A choice's options have labels and values used once, and its default is one of the
-    ///   values.
-    /// - A colour's default is a colour, and a column's default isn't empty.
-    ///
-    /// # Errors
-    ///
-    /// A [`DecodeError`] if `bytes` isn't exactly one schema that follows the layout and the
-    /// rules.
-    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let mut reader = Reader::new(bytes);
-        let len = reader.array("a settings schema: an array of groups")?;
-        let mut schema = Self {
-            groups: reader.vec_for(len),
-            ..Self::default()
-        };
-        for _ in 0..len {
-            let group = read_group(&mut reader, &schema)?;
-            schema.groups.push(group);
-        }
-        reader.end()?;
-        Ok(schema)
-    }
-
     /// Every field, group by group.
     pub fn fields(&self) -> impl Iterator<Item = &Field> {
         self.groups.iter().flat_map(|group| &group.fields)
@@ -419,8 +404,8 @@ impl Default for SettingsSchema {
 }
 
 impl Group {
-    /// A group of ABI 10's layout, which has no roles, so it reads as inputs.
-    fn abi_10(label: String, fields: Vec<Field>) -> Self {
+    /// An input group, as a [`StaticGroup`] declares it.
+    fn inputs(label: String, fields: Vec<Field>) -> Self {
         Self {
             label,
             role: GroupRole::Inputs,
@@ -430,8 +415,9 @@ impl Group {
 }
 
 impl Field {
-    /// A field of ABI 10's layout, with the fields ADR 0062 adds at their defaults.
-    fn abi_10(name: String, label: String, kind: FieldKind) -> Self {
+    /// A secondary field with no help or `when`, which isn't local, as a [`StaticField`]
+    /// declares it.
+    fn secondary(name: String, label: String, kind: FieldKind) -> Self {
         Self {
             name,
             label,
@@ -731,243 +717,6 @@ const fn int_fits(default: i64, min: i64, max: i64, step: u64) -> bool {
 /// of them fails, and a step that is finite and above 0.
 const fn f64_fits(default: f64, min: f64, max: f64, step: f64) -> bool {
     min <= default && default <= max && step > 0.0 && step.is_finite()
-}
-
-/// Which layout of the section a reader follows. ABI version 11 (#314) drops `Abi10`.
-#[derive(Clone, Copy)]
-enum Layout {
-    /// ADR 0040's layout, which the module's table gives.
-    Abi10,
-    /// ADR 0062's layout, which the module's second table gives.
-    Abi11,
-}
-
-fn read_group(reader: &mut Reader<'_>, schema: &SettingsSchema) -> Result<Group, DecodeError> {
-    reader.fields(2, "a group: an array of 2")?;
-    let label = read_label(reader, "a group's label: a str that isn't empty")?;
-    let at = reader.at();
-    let len = reader.array(EXPECTED_FIELDS)?;
-    if len == 0 {
-        return Err(malformed(EXPECTED_FIELDS, at));
-    }
-    let mut group = Group::abi_10(label, reader.vec_for(len));
-    for _ in 0..len {
-        let at = reader.at();
-        let field = read_field(reader)?;
-        if name_taken(schema, &group.fields, &field.name) {
-            return Err(malformed(EXPECTED_UNIQUE_NAME, at));
-        }
-        group.fields.push(field);
-    }
-    Ok(group)
-}
-
-const EXPECTED_FIELDS: &str = "a group's fields: an array of at least one";
-const EXPECTED_UNIQUE_NAME: &str = "a field: one whose name no other field has";
-
-/// Whether a field of `schema`, or of `group`, the group being read, is called `name`.
-fn name_taken(schema: &SettingsSchema, group: &[Field], name: &str) -> bool {
-    schema.fields().chain(group).any(|field| field.name == name)
-}
-
-fn read_field(reader: &mut Reader<'_>) -> Result<Field, DecodeError> {
-    reader.fields(3, "a field: an array of 3")?;
-    let name = read_name(reader, EXPECTED_SETTING_NAME)?;
-    let label = read_label(reader, EXPECTED_FIELD_LABEL)?;
-    Ok(Field::abi_10(
-        name,
-        label,
-        read_kind(reader, Layout::Abi10)?,
-    ))
-}
-
-const EXPECTED_SETTING_NAME: &str = "a setting's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
-const EXPECTED_FIELD_LABEL: &str = "a field's label: a str that isn't empty";
-
-/// A str that follows [`valid_id`]'s rule, such as a setting's or a preset's name.
-fn read_name(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
-    let at = reader.at();
-    let name = reader.str(expected)?;
-    if !valid_id(name) {
-        return Err(malformed(expected, at));
-    }
-    Ok(name.into())
-}
-
-fn read_kind(reader: &mut Reader<'_>, layout: Layout) -> Result<FieldKind, DecodeError> {
-    let at = reader.at();
-    let fields = reader.array("a field's kind: an array")?;
-    let tag = reader.uint("a field's kind: tag 0 to 7")?;
-    // ABI 11 adds a slider and a unit to the numbers.
-    let number_fields = match layout {
-        Layout::Abi10 => 5,
-        Layout::Abi11 => 7,
-    };
-    match (tag, fields) {
-        (INT, len) if len == number_fields => read_int(reader, layout),
-        (F64, len) if len == number_fields => read_f64(reader, layout),
-        (BOOL, 2) => Ok(FieldKind::Bool {
-            default: reader.bool("a bool's default: a bool")?,
-        }),
-        (TEXT, 2) => Ok(FieldKind::Text {
-            default: reader.str("a text's default: a str")?.into(),
-        }),
-        (CHOICE, 3) => read_choice(reader, layout),
-        (COLOUR, 2) => read_colour(reader),
-        (LINE_STYLE, 2) => read_line_style(reader),
-        (COLUMN, 3) => read_column(reader, layout),
-        _ => Err(malformed("a field's kind: tag 0 to 7, with its fields", at)),
-    }
-}
-
-fn read_int(reader: &mut Reader<'_>, layout: Layout) -> Result<FieldKind, DecodeError> {
-    let at = reader.at();
-    let default = reader.int("an integer's default: an integer")?;
-    let min = reader.int("an integer's min: an integer")?;
-    let max = reader.int("an integer's max: an integer")?;
-    let step = reader.uint("an integer's step: an integer above 0")?;
-    if !int_fits(default, min, max, step) {
-        return Err(malformed(
-            "an integer field: min <= default <= max, and a step of at least 1",
-            at,
-        ));
-    }
-    let (slider, unit) = match layout {
-        Layout::Abi10 => (None, String::new()),
-        Layout::Abi11 => (
-            abi_11::read_int_slider(reader, min, max)?,
-            abi_11::read_unit(reader)?,
-        ),
-    };
-    Ok(FieldKind::Int {
-        default,
-        min,
-        max,
-        step,
-        slider,
-        unit,
-    })
-}
-
-fn read_f64(reader: &mut Reader<'_>, layout: Layout) -> Result<FieldKind, DecodeError> {
-    let at = reader.at();
-    let default = reader.f64("an f64's default: an f64")?;
-    let min = reader.f64("an f64's min: an f64")?;
-    let max = reader.f64("an f64's max: an f64")?;
-    let step = reader.f64("an f64's step: an f64")?;
-    if !f64_fits(default, min, max, step) {
-        return Err(malformed(
-            "an f64 field: min <= default <= max, none NaN, and a finite step above 0",
-            at,
-        ));
-    }
-    let (slider, unit) = match layout {
-        Layout::Abi10 => (None, String::new()),
-        Layout::Abi11 => (
-            abi_11::read_f64_slider(reader, min, max)?,
-            abi_11::read_unit(reader)?,
-        ),
-    };
-    Ok(FieldKind::F64 {
-        default,
-        min,
-        max,
-        step,
-        slider,
-        unit,
-    })
-}
-
-fn read_choice(reader: &mut Reader<'_>, layout: Layout) -> Result<FieldKind, DecodeError> {
-    const EXPECTED_OPTION: &str = "an option: [value: str, label: str], with a value used once";
-    let default_at = reader.at();
-    let default = reader.str("a choice's default: a str")?;
-    let len = match layout {
-        Layout::Abi10 => reader.array("a choice's options: an array")?,
-        Layout::Abi11 => abi_11::read_options_len(reader)?,
-    };
-    let mut options: Vec<Choice> = reader.vec_for(len);
-    for _ in 0..len {
-        let at = reader.at();
-        reader.fields(2, EXPECTED_OPTION)?;
-        let value = reader.str(EXPECTED_OPTION)?;
-        let label = read_label(reader, "an option's label: a str that isn't empty")?;
-        if options.iter().any(|option| option.value == value) {
-            return Err(malformed(EXPECTED_OPTION, at));
-        }
-        options.push(Choice {
-            value: value.into(),
-            label,
-        });
-    }
-    if !options.iter().any(|option| option.value == default) {
-        return Err(malformed(
-            "a choice's default: one of its options' values",
-            default_at,
-        ));
-    }
-    Ok(FieldKind::Choice {
-        default: default.into(),
-        options,
-    })
-}
-
-fn read_colour(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
-    const EXPECTED: &str = "a colour's default: `#rrggbb` or `#rrggbbaa`";
-    let at = reader.at();
-    let default = reader.str(EXPECTED)?;
-    if colour_rgba(default).is_none() {
-        return Err(malformed(EXPECTED, at));
-    }
-    Ok(FieldKind::Colour {
-        default: default.into(),
-    })
-}
-
-fn read_line_style(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
-    const EXPECTED: &str = "a line style's default: `solid`, `dashed` or `dotted`";
-    let at = reader.at();
-    let default = LineStyle::from_name(reader.str(EXPECTED)?);
-    default
-        .map(|default| FieldKind::LineStyle { default })
-        .ok_or_else(|| malformed(EXPECTED, at))
-}
-
-fn read_column(reader: &mut Reader<'_>, layout: Layout) -> Result<FieldKind, DecodeError> {
-    const EXPECTED: &str = "a column's default: a str that isn't empty";
-    let at = reader.at();
-    let default = reader.str(EXPECTED)?;
-    if default.is_empty() {
-        return Err(malformed(EXPECTED, at));
-    }
-    let types = match layout {
-        Layout::Abi10 => {
-            let len = reader.array("a column's types: an array")?;
-            let mut types = reader.vec_for(len);
-            for _ in 0..len {
-                types.push(read_type(reader)?);
-            }
-            types
-        }
-        Layout::Abi11 => abi_11::read_column_types(reader)?,
-    };
-    Ok(FieldKind::Column {
-        default: default.into(),
-        types,
-    })
-}
-
-fn read_label(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
-    let at = reader.at();
-    let label = reader.str(expected)?;
-    if label.is_empty() {
-        return Err(malformed(expected, at));
-    }
-    Ok(label.into())
-}
-
-fn malformed(expected: &'static str, at: usize) -> DecodeError {
-    DecodeError::Malformed { expected, at }
 }
 
 #[cfg(test)]

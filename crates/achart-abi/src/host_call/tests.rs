@@ -4,6 +4,7 @@ use super::{
 };
 use crate::DecodeError;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 fn requests() -> Vec<HostRequest<'static>> {
@@ -656,4 +657,32 @@ fn a_service_call_with_the_wrong_fields_is_malformed() {
         ),
         (&[0x93, 14, 0, 0xa0], "a response: a bin at byte 3"),
     ]);
+}
+
+#[test]
+fn abi_11_numbers_every_host_call_and_answer_once() {
+    let mut calls = vec![
+        super::LOG,
+        super::STORAGE_GET,
+        super::STORAGE_SET,
+        super::STORAGE_DELETE,
+        super::STORAGE_KEYS,
+        super::FORGET,
+        super::HTTP,
+        super::CONNECT,
+        super::SEND,
+        super::EVENT_STREAM,
+        super::PUBLISH,
+        super::SUBSCRIBE,
+        super::CALL_SERVICE,
+        super::SERVE,
+        super::RESPOND,
+        super::HANDLE_COMMANDS,
+        super::MEASURE_TEXT,
+    ];
+    calls.extend(super::SHELL_CALLS);
+    calls.sort_unstable();
+    assert_eq!(calls, (0..=32).collect::<Vec<u64>>(), "host calls");
+    let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
+    assert_eq!(answers, [0, 1, 2, 3], "answers");
 }

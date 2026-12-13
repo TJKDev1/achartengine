@@ -312,8 +312,7 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
     }
 }
 
-/// Reads a draw command. Text of ABI version 10, without a font and a weight, still reads, in the
-/// theme's `font.ui` and `weight.text`; ABI version 11 stops reading it (#314).
+/// Reads a draw command.
 fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
 }
@@ -341,21 +340,13 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
             stroke: read_stroke(reader)?,
             points: read_list(reader, "points: an array", read_point)?,
         }),
-        (TEXT, 5 | 7) => Ok(Command::Text {
+        (TEXT, 7) => Ok(Command::Text {
             origin: read_point(reader)?,
             content: reader.str("text: a str")?.into(),
             size: read_length(reader)?,
             color: read_paint(reader)?,
-            font: if fields == 7 {
-                read_font(reader)?
-            } else {
-                FontToken::Ui.into()
-            },
-            weight: if fields == 7 {
-                read_weight(reader)?
-            } else {
-                WeightToken::Text.into()
-            },
+            font: read_font(reader)?,
+            weight: read_weight(reader)?,
         }),
         (CLIP, 4) => read_clip(reader, depth + 1),
         (STROKE_RECTS, 3) => Ok(Command::StrokeRects {
@@ -531,23 +522,13 @@ fn write_stroke(writer: &mut Writer, stroke: Stroke) {
     write_dash(writer, stroke.dash);
 }
 
-/// Reads a stroke. A stroke of ABI version 10, without a dash, still reads as a solid line; ABI
-/// version 11 stops reading it (#314).
+/// Reads a stroke.
 fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
-    const EXPECTED: &str = "a stroke: [paint, length, dash]";
-    let at = reader.at();
-    let fields = reader.array(EXPECTED)?;
-    if !matches!(fields, 2 | 3) {
-        return Err(malformed(EXPECTED, at));
-    }
+    reader.fields(3, "a stroke: [paint, length, dash]")?;
     Ok(Stroke {
         color: read_paint(reader)?,
         width: read_length(reader)?,
-        dash: if fields == 3 {
-            read_dash(reader)?
-        } else {
-            Dash::SOLID
-        },
+        dash: read_dash(reader)?,
     })
 }
 
