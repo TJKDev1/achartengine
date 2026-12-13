@@ -1,5 +1,6 @@
 use achart_abi::catalog::{Entry, EntryKind, TimeUnit, Timeframe};
 use achart_abi::manifest::{Manifest, Role};
+use achart_abi::settings_schema::ToSchema as _;
 use achart_abi::settings_schema::{
     GroupRole, Problem, StaticField, StaticGroup, StaticSettingsSchema,
 };

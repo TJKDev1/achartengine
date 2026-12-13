@@ -1,3 +1,4 @@
+use achart_abi::SettingsCodec as _;
 use std::path::Path;
 
 use achart_abi::ErrorKind;

@@ -1,4 +1,5 @@
 use achart_abi::Settings;
+use achart_abi::SettingsCodec as _;
 use achart_abi::catalog::{Entry, EntryKind, TimeUnit, Timeframe};
 use achart_core::{
     AppEdit, ChartId, ChartState, Connection, NodeId, Owner, Series, SeriesId, Walked, WindowId,

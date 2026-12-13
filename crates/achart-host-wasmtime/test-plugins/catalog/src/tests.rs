@@ -5,6 +5,7 @@ use achart_host_wasmtime::testing::{
     Permission, Reply, TestCatalog, TestHost, plugin_catalog_in, plugin_node_in,
 };
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec as _;
 use achart_sdk::core::Timestamp;
 use achart_sdk::host::{ErrorKind, HostError};
 
