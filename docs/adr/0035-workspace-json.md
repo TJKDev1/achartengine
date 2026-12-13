@@ -72,7 +72,9 @@ format version 3, and a load puts it back.
 The format is versioned by a `version` member. Each version gets its own reader, and readers stay
 when a new version comes, so every older file opens. A test reads a frozen version 1 file in
 `crates/achart-workspace/fixtures/`, and each later version adds its own. A version this engine
-doesn't know is refused, since it may hold what this engine would drop.
+doesn't know is refused, since it may hold what this engine would drop. When an optional member
+may join the current version instead of a new one is in
+[ADR 0066](0066-windows-in-workspace-json.md).
 
 Node settings are written as a JSON object when they are `Settings` that encode back to the same
 bytes, so people can read and edit them. An integer has no decimal point and an `f64` always has

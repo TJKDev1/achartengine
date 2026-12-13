@@ -147,7 +147,9 @@
 //!   `values` as a node has its settings, or `values_msgpack`. The engine keeps a layer it can't
 //!   read. `achart-desktop` makes its keys as ADR 0062 sets out.
 //! - Timestamps are integers of nanoseconds, and a fixed y range is
-//!   `{"fixed": {"start": 0.0, "end": 1.0}}`.
+//!   `{"fixed": {"start": 0.0, "end": 1.0}}`. An axis on a log scale has `"scale": "log"`; a
+//!   linear axis leaves `scale` out, and a read takes a missing `scale` or `"linear"` as linear.
+//!   Only version 6 files have it, though every version's reader accepts it.
 //! - `layouts` are the app's windows (ADR 0066), each with its key in `window` and its
 //!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its

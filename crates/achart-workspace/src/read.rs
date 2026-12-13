@@ -16,8 +16,8 @@ use achart_core::{
     SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup, Pane, PaneId,
-    PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
+    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::json::Json;
@@ -672,7 +672,18 @@ fn axis(json: &Json, path: String) -> Result<YAxis, ReadError> {
         id: AxisId(axis.field("id", "an unsigned integer", as_u64)?),
         side: axis.field("side", "\"left\", \"right\" or \"hidden\"", side)?,
         y: axis.field("y", Y_RANGE, y_range)?,
+        scale: axis
+            .optional("scale", "\"linear\" or \"log\"", axis_scale)?
+            .unwrap_or(AxisScale::Linear),
     })
+}
+
+fn axis_scale(json: &Json) -> Option<AxisScale> {
+    match as_str(json)? {
+        "linear" => Some(AxisScale::Linear),
+        "log" => Some(AxisScale::Log),
+        _ => None,
+    }
 }
 
 fn side(json: &Json) -> Option<AxisSide> {

@@ -9,7 +9,8 @@ use core::fmt;
 use achart_core::{AxisId, PaneId};
 
 use crate::fit::{AxisScale, SeriesFit};
-use crate::scale::Span;
+use crate::frame::YScale;
+use crate::scale::{LinearScale, LogScale, Span};
 use crate::viewport::{Viewport, YRange, widened};
 
 /// A pane: one plot of the chart, with its share of the height and its y-axes.
@@ -35,6 +36,9 @@ pub struct YAxis {
     pub side: AxisSide,
     /// Whether the axis fits its series or shows a fixed range.
     pub y: YRange,
+    /// Whether the axis is linear or logarithmic. A log axis fits and draws only values above
+    /// zero.
+    pub scale: AxisScale,
 }
 
 /// Where a y-axis draws its labels.
@@ -88,6 +92,9 @@ pub enum LayoutError {
     NoSuchPane(PaneId),
     /// No axis has this id.
     NoSuchAxis(AxisId),
+    /// The axis would be on a log scale with a fixed range whose end is zero or below, or not
+    /// finite, which a log scale can't map.
+    NotPositive(AxisId),
     /// Every id has been handed out. An id is below `u64::MAX`, so the layout always has a next
     /// one to give.
     OutOfIds,
@@ -103,6 +110,10 @@ impl fmt::Display for LayoutError {
             Self::DuplicateAxis(AxisId(id)) => write!(f, "two axes have the id {id}"),
             Self::NoSuchPane(PaneId(id)) => write!(f, "no pane has the id {id}"),
             Self::NoSuchAxis(AxisId(id)) => write!(f, "no axis has the id {id}"),
+            Self::NotPositive(AxisId(id)) => write!(
+                f,
+                "axis {id} can't be on a log scale with a fixed range that isn't above zero"
+            ),
             Self::OutOfIds => write!(f, "every id has been handed out"),
         }
     }
@@ -113,32 +124,47 @@ impl core::error::Error for LayoutError {}
 impl YAxis {
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
     /// the highest value every series on the axis asks it to fit in `viewport`, as
-    /// [`SeriesFit::extent`] reads them for an axis on `scale`.
+    /// [`SeriesFit::extent`] reads them for the axis's [`scale`](Self::scale).
     ///
     /// Each series is fitted over its own rows in view, so series with different keys can share
     /// an axis. With no values to fit the answer is `None`, as it is on a log axis whose values
     /// are all at or below zero. Equal lowest and highest values are widened as
     /// [`Viewport::y_span`] widens them, which keeps a positive value above zero. A fixed span
     /// is the user's and comes back as it is on a log axis too, where an end at or below zero
-    /// makes [`LogScale::new`](crate::LogScale::new) fail.
+    /// makes [`LogScale::new`] fail.
     #[must_use]
-    pub fn y_span(
-        &self,
-        viewport: &Viewport,
-        series: &[SeriesFit<'_>],
-        scale: AxisScale,
-    ) -> Option<Span> {
+    pub fn y_span(&self, viewport: &Viewport, series: &[SeriesFit<'_>]) -> Option<Span> {
         match self.y {
             YRange::Fixed(span) => Some(span),
             YRange::Auto => {
                 let (low, high) = series
                     .iter()
-                    .filter_map(|one| one.extent(viewport, scale))
+                    .filter_map(|one| one.extent(viewport, self.scale))
                     .reduce(|(low, high), (other_low, other_high)| {
                         (low.min(other_low), high.max(other_high))
                     })?;
                 Some(widened(low, high))
             }
+        }
+    }
+
+    /// The y scale that places the series on the axis: its [`y_span`](Self::y_span) mapped
+    /// onto `pixels`, which [`PaneLayout::axis_pixels`] gives, on a [`LinearScale`] or a
+    /// [`LogScale`] as the axis's [`scale`](Self::scale) says.
+    ///
+    /// `None` if the axis has nothing to fit, or if [`LinearScale::new`] or [`LogScale::new`]
+    /// refuses its span. The axis then draws nothing.
+    #[must_use]
+    pub fn y_scale(
+        &self,
+        viewport: &Viewport,
+        series: &[SeriesFit<'_>],
+        pixels: Span,
+    ) -> Option<YScale> {
+        let values = self.y_span(viewport, series)?;
+        match self.scale {
+            AxisScale::Linear => LinearScale::new(values, pixels).ok().map(YScale::Linear),
+            AxisScale::Log => LogScale::new(values, pixels).ok().map(YScale::Log),
         }
     }
 }
@@ -154,6 +180,7 @@ impl Default for PaneLayout {
                     id: AxisId(1),
                     side: AxisSide::Right,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 }],
             }],
             next_id: 2,
@@ -226,6 +253,7 @@ impl PaneLayout {
             id: axis_id,
             side: AxisSide::Right,
             y: YRange::Auto,
+            scale: AxisScale::Linear,
         };
         let pane = Pane {
             id: pane_id,
@@ -382,6 +410,7 @@ impl PaneLayout {
             id: AxisId(self.next_id),
             side,
             y: YRange::Auto,
+            scale: AxisScale::Linear,
         };
         self.insert_axis(pane, usize::MAX, axis)?;
         Ok(axis.id)
@@ -435,14 +464,37 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::NoSuchAxis`] if no axis has the id.
+    /// [`LayoutError::NoSuchAxis`] if no axis has the id, and [`LayoutError::NotPositive`] if
+    /// `axis` is on a log scale with a fixed range that isn't finite and above zero.
     pub fn set_axis(&mut self, axis: YAxis) -> Result<YAxis, LayoutError> {
+        check_log_range(&axis)?;
         let (pane, index) = self.axis_place(axis.id)?;
         let slot = pane
             .axes
             .get_mut(index)
             .ok_or(LayoutError::NoSuchAxis(axis.id))?;
         Ok(core::mem::replace(slot, axis))
+    }
+
+    /// Puts the axis named `id` on `scale`, as when the user switches it to a log scale, and
+    /// returns the scale it had, to set back the same way.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::NoSuchAxis`] if no axis has the id, and [`LayoutError::NotPositive`] if
+    /// `scale` is log and the axis has a fixed range that isn't finite and above zero.
+    pub fn set_axis_scale(
+        &mut self,
+        id: AxisId,
+        scale: AxisScale,
+    ) -> Result<AxisScale, LayoutError> {
+        let (pane, index) = self.axis_place(id)?;
+        let axis = pane
+            .axes
+            .get_mut(index)
+            .ok_or(LayoutError::NoSuchAxis(id))?;
+        check_log_range(&YAxis { scale, ..*axis })?;
+        Ok(core::mem::replace(&mut axis.scale, scale))
     }
 
     /// The pixels of each pane, in the order of [`panes`](Self::panes), when the chart's plots
@@ -481,9 +533,9 @@ impl PaneLayout {
     }
 
     /// The pixels the axis named `axis` maps its values onto, from its pane's end to its start:
-    /// with panes stacked from top to bottom, the lowest value goes at the bottom. A y scale
-    /// built from this and the axis's [`y_span`](YAxis::y_span) places the series on the axis,
-    /// and its `value_at` gives the value under the crosshair.
+    /// with panes stacked from top to bottom, the lowest value goes at the bottom. The axis's
+    /// [`y_scale`](YAxis::y_scale) onto these pixels places the series on the axis, and its
+    /// `value_at` gives the value under the crosshair, on a linear or a log axis alike.
     #[must_use]
     pub fn axis_pixels(&self, axis: AxisId, pixels: Span) -> Option<Span> {
         let pane = self.pane_span(self.pane_of(axis)?, pixels)?;
@@ -559,6 +611,18 @@ fn check_height(height: f64) -> Result<(), LayoutError> {
     }
 }
 
+/// Refuses a log axis with a fixed range a log scale can't map. A layout built from a file keeps
+/// such an axis, which draws nothing, so only the edits check it.
+fn check_log_range(axis: &YAxis) -> Result<(), LayoutError> {
+    let mappable = |end: f64| end.is_finite() && end > 0.0;
+    match (axis.scale, axis.y) {
+        (AxisScale::Log, YRange::Fixed(span)) if !(mappable(span.start) && mappable(span.end)) => {
+            Err(LayoutError::NotPositive(axis.id))
+        }
+        (AxisScale::Linear | AxisScale::Log, YRange::Auto | YRange::Fixed(_)) => Ok(()),
+    }
+}
+
 /// `u64::MAX` is never an id, so that every id in a layout has a next one.
 fn check_id(id: u64) -> Result<(), LayoutError> {
     if id == u64::MAX {
@@ -585,6 +649,7 @@ mod tests {
             id: AxisId(id),
             side: AxisSide::Right,
             y: YRange::Auto,
+            scale: AxisScale::Linear,
         }
     }
 
@@ -1122,6 +1187,7 @@ mod tests {
             id: AxisId(32),
             side: AxisSide::Hidden,
             y: YRange::Auto,
+            scale: AxisScale::Linear,
         };
         assert_eq!(
             layout.pane(PaneId(10)).map(|pane| pane.axes.clone()),
@@ -1177,6 +1243,11 @@ mod tests {
             Err(LayoutError::NoSuchAxis(AxisId(99))),
             "no such axis to set"
         );
+        assert_eq!(
+            layout.set_axis_scale(AxisId(99), AxisScale::Log),
+            Err(LayoutError::NoSuchAxis(AxisId(99))),
+            "no such axis to put on a scale"
+        );
         assert_eq!(layout, three_panes(), "failures change nothing");
     }
 
@@ -1204,6 +1275,7 @@ mod tests {
             id: AxisId(22),
             side: AxisSide::Left,
             y: YRange::Fixed(Span::new(0.0, 100.0)),
+            scale: AxisScale::Linear,
         };
         assert_eq!(layout.set_axis(fixed), Ok(axis(22)), "the old axis");
         assert_eq!(layout.axis(AxisId(22)), Some(&fixed), "the new one");
@@ -1211,6 +1283,92 @@ mod tests {
             layout.axis(AxisId(21)),
             Some(&axis(21)),
             "its neighbour stays"
+        );
+    }
+
+    #[test]
+    fn set_axis_scale_returns_the_old_scale() {
+        let mut layout = three_panes();
+        let log = YAxis {
+            scale: AxisScale::Log,
+            ..axis(22)
+        };
+        assert_eq!(
+            layout.set_axis_scale(AxisId(22), AxisScale::Log),
+            Ok(AxisScale::Linear),
+            "the old scale"
+        );
+        assert_eq!(
+            layout.axis(AxisId(22)),
+            Some(&log),
+            "only the scale changed"
+        );
+        assert_eq!(
+            layout.axis(AxisId(21)),
+            Some(&axis(21)),
+            "its neighbour stays"
+        );
+        assert_eq!(
+            layout.set_axis_scale(AxisId(22), AxisScale::Linear),
+            Ok(AxisScale::Log),
+            "setting the old scale back takes the edit back"
+        );
+        assert_eq!(layout, three_panes(), "as it was");
+    }
+
+    #[test]
+    fn a_log_axis_refuses_a_fixed_range_it_cant_map() {
+        let mut layout = three_panes();
+        let fixed = |start: f64, end: f64, scale: AxisScale| YAxis {
+            y: YRange::Fixed(Span::new(start, end)),
+            scale,
+            ..axis(22)
+        };
+        let unmappable = [
+            (0.0, 100.0),
+            (10.0, -1.0),
+            (f64::NAN, 10.0),
+            (1.0, f64::NAN),
+            (1.0, f64::INFINITY),
+        ];
+        for (start, end) in unmappable {
+            assert_eq!(
+                layout.set_axis(fixed(start, end, AxisScale::Log)),
+                Err(LayoutError::NotPositive(AxisId(22))),
+                "a log axis from {start} to {end}"
+            );
+            layout
+                .set_axis(fixed(start, end, AxisScale::Linear))
+                .unwrap();
+            assert_eq!(
+                layout.set_axis_scale(AxisId(22), AxisScale::Log),
+                Err(LayoutError::NotPositive(AxisId(22))),
+                "a linear axis from {start} to {end} switched to log"
+            );
+            assert_eq!(
+                layout.axis(AxisId(22)).map(|axis| axis.scale),
+                Some(AxisScale::Linear),
+                "a refusal changes nothing"
+            );
+        }
+        let positive = fixed(0.5, 100.0, AxisScale::Log);
+        assert_eq!(
+            layout.set_axis(positive).map(|_| ()),
+            Ok(()),
+            "a fixed range above zero"
+        );
+        assert_eq!(
+            layout.set_axis_scale(AxisId(22), AxisScale::Linear),
+            Ok(AxisScale::Log),
+            "back to linear"
+        );
+        layout
+            .set_axis(fixed(0.0, 100.0, AxisScale::Linear))
+            .unwrap();
+        assert_eq!(
+            layout.set_axis_scale(AxisId(22), AxisScale::Linear),
+            Ok(AxisScale::Linear),
+            "a linear axis takes any range"
         );
     }
 
@@ -1227,6 +1385,7 @@ mod tests {
             id: rsi,
             side: AxisSide::Right,
             y: YRange::Fixed(Span::new(0.0, 100.0)),
+            scale: AxisScale::Linear,
         };
         layout.set_axis(rsi_axis).unwrap();
         assert_eq!(
@@ -1242,9 +1401,7 @@ mod tests {
         assert_eq!(layout.axis_pixels(AxisId(99), CHART), None, "no such axis");
 
         let rsi_scale = LinearScale::new(
-            rsi_axis
-                .y_span(&view(0, 10), &[], AxisScale::Linear)
-                .unwrap(),
+            rsi_axis.y_span(&view(0, 10), &[]).unwrap(),
             layout.axis_pixels(rsi, CHART).unwrap(),
         )
         .unwrap();
@@ -1282,6 +1439,10 @@ mod tests {
             ),
             (LayoutError::NoSuchPane(PaneId(5)), "no pane has the id 5"),
             (LayoutError::NoSuchAxis(AxisId(6)), "no axis has the id 6"),
+            (
+                LayoutError::NotPositive(AxisId(7)),
+                "axis 7 can't be on a log scale with a fixed range that isn't above zero",
+            ),
         ];
         for (error, message) in cases {
             assert_eq!(error.to_string(), message, "message for {error:?}");

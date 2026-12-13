@@ -6,7 +6,9 @@
 use achart_core::Timestamp;
 use achart_draw::Point;
 
-use crate::{LinearScale, LogScale, SessionScale, Span, TimeScale};
+use alloc::vec::Vec;
+
+use crate::{LinearScale, Locale, LogScale, NumberFormat, SessionScale, Span, Tick, TimeScale};
 
 /// The scales of the plot a tool or a series draws on, which map chart points to pixels and
 /// back.
@@ -184,6 +186,16 @@ impl YScale {
         match self {
             Self::Linear(scale) => scale.pixels(),
             Self::Log(scale) => scale.pixels(),
+        }
+    }
+
+    /// About `target` ticks inside the domain, in ascending order, labelled in `locale` as
+    /// `format` says: [`LinearScale::ticks`] or [`LogScale::ticks`], whichever the scale is.
+    #[must_use]
+    pub fn ticks(&self, target: usize, locale: &Locale, format: &NumberFormat) -> Vec<Tick<f64>> {
+        match self {
+            Self::Linear(scale) => scale.ticks(target, locale, format),
+            Self::Log(scale) => scale.ticks(target, locale, format),
         }
     }
 }

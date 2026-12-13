@@ -247,9 +247,20 @@ These change a public API or the plugin ABI. Only code written against `main` is
   calls `Host::before_frame` before it draws. `DesktopError` has `NotASeries` and `Series`.
   The `testing` feature's `plot` is gone; `chart`, `line`, `rows` and `Kinds` build a chart of
   line series instead.
+- **view:** `YAxis` has a `scale` field, `AxisScale::Linear` or `AxisScale::Log`, so code that
+  builds one as a literal has to set it, and `YAxis::y_span` reads it instead of taking a
+  scale. `LayoutError` has a `NotPositive` variant: `set_axis` and the new `set_axis_scale`
+  refuse a log axis with a fixed range that isn't finite and above zero (#440).
 
 ### Added
 
+- **view, chart, workspace:** y-axes on a log scale (#440). `YAxis::y_scale` builds an axis's
+  `LinearScale` or `LogScale` from its fitted span, `PaneLayout::set_axis_scale` switches an
+  axis and returns the old scale for the app's undo, and `YScale::ticks` gives either scale's
+  ticks. `ChartView` fits a log axis to the values above zero, draws its series and hit-tests
+  them on the log scale, and labels it 1, 2 and 5 in each decade, or powers of ten on a wide
+  range. `workspace.json` saves a log axis with `"scale": "log"`; the member is optional, so
+  the format stays version 6.
 - **chart:** `ChartView` draws the series placed in a chart's panes, native or plugin, and
   `SeriesInstances` runs them (#292, ADR 0065). `SeriesInstances::before_frame` starts and binds
   each new series, binds again one whose settings changed, resets the inputs of a series whose
