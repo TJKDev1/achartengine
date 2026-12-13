@@ -4,7 +4,7 @@
 
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
-use super::{Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries};
+use super::{Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, Unplaced};
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::journal::HostEdit;
 use crate::series::{AxisId, MAX_SERIES_ID, PaneId, Placement, Series, SeriesError, SeriesId};
@@ -535,7 +535,7 @@ fn a_load_refuses_series_that_do_not_fit() {
         saved
     };
     let gone = ChartId(8);
-    let cases: [(&str, SavedGraph, LoadError); 4] = [
+    let cases: [(&str, SavedGraph, LoadError); 3] = [
         (
             "an id at the bound",
             with(&|series| series[0].id = SeriesId(MAX_SERIES_ID)),
@@ -558,14 +558,6 @@ fn a_load_refuses_series_that_do_not_fit() {
                 owner: Owner::Chart(gone),
             },
         ),
-        (
-            "a placement on a chart not saved",
-            with(&|series| series[3].series.placements.push(on(gone, 0))),
-            LoadError::NoSuchPlacementChart {
-                series: SeriesId(3),
-                chart: gone,
-            },
-        ),
     ];
     for (case, saved, error) in cases {
         let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)));
@@ -581,6 +573,44 @@ fn a_load_refuses_series_that_do_not_fit() {
             owner: Owner::Window(WindowId(77)),
         }),
         "a window not saved"
+    );
+}
+
+#[test]
+fn a_load_drops_and_reports_placements_on_charts_not_saved() {
+    let mut saved = four_series().save();
+    let gone = ChartId(8);
+    let lost = [
+        Unplaced {
+            series: SeriesId(1),
+            placement: on(gone, 3),
+        },
+        Unplaced {
+            series: SeriesId(3),
+            placement: on(gone, 0),
+        },
+    ];
+    saved.series[1].series.placements.insert(1, on(gone, 3));
+    saved.series[3].series.placements.insert(0, on(gone, 0));
+    let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
+    assert_eq!(
+        loaded.unplaced, lost,
+        "each lost placement, in series order"
+    );
+    assert_eq!(
+        loaded.graph.save().series,
+        four_series().save().series,
+        "every series loads with the placements that fit, in their order"
+    );
+    assert_eq!(
+        lost[0].to_string(),
+        "series 1 was on pane 3 and axis 0 of chart 8, which is gone"
+    );
+    let whole = Graph::load(&four_series().save(), &mut factory(RandomWalk::new(100.0))).unwrap();
+    assert_eq!(
+        whole.unplaced,
+        [],
+        "nothing is reported when every chart is saved"
     );
 }
 

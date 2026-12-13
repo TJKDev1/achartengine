@@ -56,7 +56,7 @@ use run::{
 };
 pub use saved::{
     HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory,
-    SavedNode, SavedSeries, Unbuilt, Unconnected,
+    SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;
 use wiring::{Built, Ports, Signature};

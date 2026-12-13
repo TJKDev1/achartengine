@@ -177,6 +177,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a `Polyline` for each body (#389).
 - **desktop:** `DesktopError` has a `Settings` variant for a refused settings edit, so
   exhaustive matches on it need a new arm, and `Host::replace` returns a `StackError` (#297).
+- **core:** `Graph::load` drops a series' placement on a chart that wasn't saved and reports it
+  in the new `Loaded::unplaced`, in place of refusing the file with
+  `LoadError::NoSuchPlacementChart`, which is gone. `Loaded` gains the field (#315, ADR 0065).
 
 ### Added
 

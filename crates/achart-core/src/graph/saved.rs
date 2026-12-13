@@ -23,7 +23,7 @@ use crate::description::{NodeDescription, NodeFactory};
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
-use crate::series::{MAX_SERIES_ID, Series, SeriesId};
+use crate::series::{MAX_SERIES_ID, Placement, Series, SeriesId};
 
 /// A graph as a workspace stores it: what [`Graph::load`] needs to build it again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -241,6 +241,29 @@ pub struct Loaded {
     /// doesn't count as dropped. A kind the factory knows no settings version of
     /// ([`NodeFactory::settings_version`] gives `None`) skips the settings version check.
     pub history_dropped: Option<HistoryDropped>,
+    /// The placements the load dropped because their chart wasn't saved, in the order of the
+    /// saved series (ADR 0065). The series stays with its other placements, or none.
+    pub unplaced: Vec<Unplaced>,
+}
+
+/// A placement a load dropped because the chart or the pane it names is gone (ADR 0065).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unplaced {
+    /// The series it was a placement of.
+    pub series: SeriesId,
+    /// The placement.
+    pub placement: Placement,
+}
+
+impl fmt::Display for Unplaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Placement { chart, pane, axis } = self.placement;
+        write!(
+            f,
+            "{} was on pane {} and axis {} of {chart}, which is gone",
+            self.series, pane.0, axis.0
+        )
+    }
 }
 
 /// Why [`Graph::load`] or [`Graph::check_history`] dropped an undo history (ADR 0045,
@@ -383,13 +406,6 @@ pub enum LoadError {
         /// The owner it names.
         owner: Owner,
     },
-    /// A series is placed on a chart the saved graph doesn't have.
-    NoSuchPlacementChart {
-        /// The series.
-        series: SeriesId,
-        /// The chart it names.
-        chart: ChartId,
-    },
 }
 
 /// The highest node id [`Graph::load`] takes. A load fills the ids below a node's with empty
@@ -448,9 +464,6 @@ impl fmt::Display for LoadError {
             Self::SeriesIdTwice { series } => write!(f, "{series} is saved twice"),
             Self::NoSuchSeriesOwner { series, owner } => {
                 write!(f, "{series} is owned by {owner}, which wasn't saved")
-            }
-            Self::NoSuchPlacementChart { series, chart } => {
-                write!(f, "{series} is placed on {chart}, which wasn't saved")
             }
         }
     }
@@ -547,7 +560,8 @@ impl Graph {
     /// the settings layers. A node the factory couldn't build keeps its owner and its layers in
     /// [`Unbuilt`]. A series keeps its kind without the graph reading it, so one whose kind the
     /// app doesn't have is loaded too, and a series bound to an output of an unbuilt node has
-    /// no rows on that input.
+    /// no rows on that input. A placement on a chart that wasn't saved is dropped and reported
+    /// in [`Loaded::unplaced`], and the series loads with the rest of its placements.
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
@@ -567,8 +581,7 @@ impl Graph {
     /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved,
     /// [`LoadError::SeriesIdTooHigh`] if a series' id isn't below [`MAX_SERIES_ID`],
     /// [`LoadError::SeriesIdTwice`] if two series share an id, and
-    /// [`LoadError::NoSuchSeriesOwner`] and [`LoadError::NoSuchPlacementChart`] if a series'
-    /// owner or a placement's chart wasn't saved.
+    /// [`LoadError::NoSuchSeriesOwner`] if a series' owner wasn't saved.
     pub fn load(saved: &SavedGraph, factory: &mut dyn NodeFactory) -> Result<Loaded, LoadError> {
         check_ids(&saved.nodes)?;
         check_windows(saved)?;
@@ -600,8 +613,11 @@ impl Graph {
             // An unbuilt node keeps its owner in `unbuilt` instead.
             graph.put_owner(node, Some(owner));
         }
-        for saved in &saved.series {
-            graph.put_series(saved.id, graph.series.len(), saved.series.clone());
+        let mut unplaced = Vec::new();
+        for saved_series in &saved.series {
+            let (series, dropped) = saved.placed(saved_series);
+            unplaced.extend(dropped);
+            graph.put_series(saved_series.id, graph.series.len(), series);
         }
         for (key, layer) in &saved.layers {
             // An unbuilt node keeps its layers in `unbuilt` too.
@@ -614,6 +630,7 @@ impl Graph {
             unbuilt,
             unconnected,
             history_dropped,
+            unplaced,
         })
     }
 
@@ -866,6 +883,24 @@ impl SavedGraph {
             .filter(|(_, layer)| layer.scope == LayerScope::Node(node))
             .map(|(key, layer)| (key.clone(), layer.clone()))
             .collect()
+    }
+
+    /// `saved`'s series without its placements on charts that aren't saved, and those
+    /// placements.
+    fn placed(&self, saved: &SavedSeries) -> (Series, Vec<Unplaced>) {
+        let mut series = saved.series.clone();
+        let mut unplaced = Vec::new();
+        series.placements.retain(|&placement| {
+            let kept = self.charts.contains_key(&placement.chart);
+            if !kept {
+                unplaced.push(Unplaced {
+                    series: saved.id,
+                    placement,
+                });
+            }
+            kept
+        });
+        (series, unplaced)
     }
 
     /// Whether the chart or window `owner` is saved.
@@ -1377,13 +1412,12 @@ fn check_owners(saved: &SavedGraph) -> Result<(), LoadError> {
 }
 
 /// Checks that each series of `saved` has an id below [`MAX_SERIES_ID`] that no other series
-/// has, and that its owner and its placements' charts are saved.
+/// has, and that its owner is saved.
 ///
 /// # Errors
 ///
-/// [`LoadError::SeriesIdTooHigh`], [`LoadError::SeriesIdTwice`],
-/// [`LoadError::NoSuchSeriesOwner`] and [`LoadError::NoSuchPlacementChart`], for the first series
-/// that breaks a rule.
+/// [`LoadError::SeriesIdTooHigh`], [`LoadError::SeriesIdTwice`] and
+/// [`LoadError::NoSuchSeriesOwner`], for the first series that breaks a rule.
 fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
     let mut ids = BTreeSet::new();
     for SavedSeries { id, series } in &saved.series {
@@ -1397,16 +1431,6 @@ fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
             && !saved.has_owner(owner)
         {
             return Err(LoadError::NoSuchSeriesOwner { series: *id, owner });
-        }
-        if let Some(placement) = series
-            .placements
-            .iter()
-            .find(|placement| !saved.charts.contains_key(&placement.chart))
-        {
-            return Err(LoadError::NoSuchPlacementChart {
-                series: *id,
-                chart: placement.chart,
-            });
         }
     }
     Ok(())
