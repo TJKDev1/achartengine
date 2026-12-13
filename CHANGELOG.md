@@ -292,9 +292,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   of the tokens in draw commands, so a host can draw part of a window in a theme of its own. A
   font stays a token until #383 (#257, ADR 0060).
 - **host, desktop:** `Bus::deliver` returns the invocations of plugins' commands that reached
-  no node, as `Unreached`, and `Host::unreached` keeps those of the latest delivery, so the app
-  can tell the user a command did nothing. `Host::deliver` delivers the bus outside a step
-  (#282).
+  no node, as `Unreached`, and the desktop host keeps them until the app takes them with
+  `Host::take_unreached`, so the app can tell the user a command did nothing. `Host::deliver`
+  delivers the bus outside a step (#282).
 
 ### Changed
 

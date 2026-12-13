@@ -29,7 +29,7 @@ fn step(host: &TestHost, graph: &mut Graph, nodes: &[(NodeId, &NodeLink)], now: 
         }
     }
     graph.step(Timestamp(now)).unwrap();
-    host.bus.deliver();
+    let _unreached = host.bus.deliver();
 }
 
 fn infos(host: &TestHost) -> Vec<String> {

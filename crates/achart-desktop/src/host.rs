@@ -43,7 +43,7 @@ pub struct Host {
     links: BTreeMap<NodeId, Linked>,
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
-    /// The invocations the latest delivery of the bus took to no node.
+    /// The invocations the deliveries took to no node since the app last took them.
     unreached: Vec<Unreached>,
 }
 
@@ -171,18 +171,22 @@ impl Host {
         stepped.map_err(DesktopError::Step)
     }
 
-    /// Delivers what is queued on the bus now, as [`step`](Self::step) does after the step,
-    /// such as what an input published, and keeps the invocations that reached no node.
+    /// Delivers what is queued on the bus, such as what an input published, as
+    /// [`step`](Self::step) does after stepping. Keeps the invocations that reached no node.
     pub fn deliver(&mut self) {
-        self.unreached = self.bus.deliver();
+        self.unreached.extend(self.bus.deliver());
     }
 
-    /// The invocations of plugins' commands the latest delivery took to no node, because no
-    /// node of the plugin handled commands, in the order the app ran them. The app tells the
-    /// user the command did nothing, in [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered).
-    #[must_use]
-    pub fn unreached(&self) -> &[Unreached] {
-        &self.unreached
+    /// Takes the invocations of plugins' commands that reached no node since the last take, in
+    /// the order the app ran them, so the app tells the user each command did nothing, once.
+    /// An invocation reaches no node when none of its plugin's nodes handled commands at the
+    /// delivery, or each one it was for was gone, had failed, or was over
+    /// [`MAX_UNREAD_INVOCATIONS`](achart_host::MAX_UNREAD_INVOCATIONS). The app reads them
+    /// after a delivery, in [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered),
+    /// or in [`App::before_step`](crate::App::before_step). Every one is an invocation the
+    /// app made, so the list grows only with what the app runs.
+    pub fn take_unreached(&mut self) -> Vec<Unreached> {
+        std::mem::take(&mut self.unreached)
     }
 
     /// The graph, to read outputs from.
@@ -206,7 +210,8 @@ impl Host {
         self.graph.take_journal()
     }
 
-    /// The bus every plugin's node publishes, subscribes and calls services on.
+    /// The bus every plugin's node publishes, subscribes and calls services on. The app
+    /// delivers it through [`deliver`](Self::deliver), which keeps what reached no node.
     #[must_use]
     pub fn bus(&self) -> &Bus {
         &self.bus

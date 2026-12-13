@@ -140,8 +140,9 @@ enum Queued {
     },
 }
 
-/// An invocation that reached no node at a delivery: no node it was for handled commands then,
-/// so the app tells the user the command did nothing.
+/// An invocation that reached no node at a delivery, so the app tells the user the command did
+/// nothing: no node it was for handled commands then, or each one it was for was gone, had
+/// failed, or was over [`MAX_UNREAD_INVOCATIONS`], which fails its call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unreached {
     /// The plugin whose command it was.
@@ -250,8 +251,9 @@ impl Bus {
     /// It also hands each queued request to the first node that serves it, and each answer to
     /// its caller. A request whose provider has no such node fails. Each invocation goes to
     /// the nodes it's for that handle commands, and it returns the invocations that reached
-    /// none, in the order the app ran them. They are at most as many as the bus holds
-    /// ([`MAX_QUEUED_BUS_MESSAGES`]).
+    /// none ([`Unreached`]), in the order the app ran them. They are at most as many as the
+    /// bus holds ([`MAX_QUEUED_BUS_MESSAGES`]).
+    #[must_use = "an invocation that reached no node did nothing, which the app tells the user"]
     pub fn deliver(&self) -> Vec<Unreached> {
         let mut topics = self.0.borrow_mut();
         let Topics {
@@ -659,6 +661,12 @@ fn deliver_invocation(
         received
     });
     reached
+}
+
+/// Delivers what `bus` holds, for a test that only moves messages.
+#[cfg(test)]
+pub(crate) fn deliver_all(bus: &Bus) {
+    let _unreached = bus.deliver();
 }
 
 #[cfg(test)]

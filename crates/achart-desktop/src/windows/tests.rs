@@ -13,6 +13,7 @@ use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLa
 use winit::dpi::PhysicalSize;
 
 use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
+use crate::tests::deliver_all;
 use crate::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
@@ -522,7 +523,7 @@ fn a_press_that_stops_a_followed_crosshair_redraws() {
     windows
         .input(&graph, c, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(windows.receive().0, "both charts of a follow c");
     // The press over a's left chart, where the pointer hadn't moved, gives it no crosshair,
     // and its linked chart stops following c's.
@@ -574,7 +575,7 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
         (false, Vec::new()),
         "nothing delivered yet"
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(windows.receive(), (true, Vec::new()), "b follows");
     let lines = |windows: &Windows, key| crosshair_lines(&windows.draw(&graph, key, ONE).unwrap());
     assert_eq!(lines(&windows, b), 1, "b in a's group");
@@ -583,7 +584,7 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
     windows
         .input(&graph, a, &pointer(PointerAction::Left, 0.0, 0.0), ONE)
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(windows.receive().0, "b stops following");
     assert_eq!(lines(&windows, b), 0, "the pointer left a");
 }
@@ -611,7 +612,7 @@ fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
     let b = windows.open(view(rows), chart(Some(1)));
     let send = |windows: &mut Windows, input| {
         windows.input(&graph, a, &input, ONE).unwrap();
-        bus.deliver();
+        deliver_all(&bus);
         windows.receive()
     };
     // Zoom in on the last rows, then rest the pointer near the left edge.
@@ -638,7 +639,7 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
     let ids = charts(&windows, left);
     let over = pointer(PointerAction::Moved, 320.0, 60.0);
     windows.input(&graph, left, &over, TWO).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     windows.receive();
     assert!(
         crosshair_x(&windows, &graph, watching).is_some(),
@@ -654,7 +655,7 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
         0,
         "the chart left behind stops following: {commands:?}"
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert!(windows.receive().0, "the other windows stop following");
     assert_eq!(
         crosshair_x(&windows, &graph, watching),
@@ -679,7 +680,7 @@ fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away()
     for closes in [true, false] {
         let a = windows.open(view(rows), chart(Some(1)));
         windows.input(&graph, a, &over, ONE).unwrap();
-        bus.deliver();
+        deliver_all(&bus);
         windows.receive();
         assert!(
             crosshair_x(&windows, &graph, watching).is_some(),
@@ -693,7 +694,7 @@ fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away()
                 .move_chart(a, first(&windows, a), watching, to)
                 .unwrap();
         }
-        bus.deliver();
+        deliver_all(&bus);
         windows.receive();
         // The moved chart sits beside `watching`'s own, which would still follow it.
         let size = if closes { ONE } else { TWO };
@@ -711,7 +712,7 @@ fn a_window_skips_the_crosshairs_it_published() {
     windows
         .input(&graph, a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(windows.receive(), (false, Vec::new()), "a's own");
 }
 
@@ -733,7 +734,7 @@ fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
     bus.publish(Crosshair::TOPIC, vec![0xc1]).unwrap();
     bus.publish(Crosshair::TOPIC, message(None).encode().unwrap())
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         windows.receive(),
         (false, Vec::new()),
@@ -741,7 +742,7 @@ fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
     );
     bus.publish(Crosshair::TOPIC, message(Some(1)).encode().unwrap())
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(windows.receive().0, "group 1");
     let lines = |key| crosshair_lines(&windows.draw(&graph, key, ONE).unwrap());
     assert_eq!(lines(a), 1, "a's chart is in group 1");
@@ -766,7 +767,7 @@ fn a_symbol_follows_its_group_across_windows() {
             old: None
         }]
     );
-    bus.deliver();
+    deliver_all(&bus);
     let (redraw, changed) = windows.receive();
     assert!(redraw, "b changed");
     let in_b = first(&windows, b);
@@ -794,7 +795,7 @@ fn a_symbol_follows_its_group_across_windows() {
         1,
         "c's own chart"
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         windows.receive(),
         (false, Vec::new()),
@@ -830,7 +831,7 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
         .unwrap();
     bus.publish(SymbolChange::TOPIC, change(Some(5)).encode().unwrap())
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         windows.receive(),
         (false, Vec::new()),
@@ -838,7 +839,7 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
     );
     bus.publish(SymbolChange::TOPIC, change(Some(4)).encode().unwrap())
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let in_a = first(&windows, a);
     assert_eq!(
         windows.receive(),

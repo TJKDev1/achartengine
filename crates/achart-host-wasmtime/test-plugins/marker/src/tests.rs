@@ -47,13 +47,13 @@ impl Run {
     /// Delivers the bus, wakes the node if anything reached it, and runs a step, as an app
     /// does after the user moves the pointer or runs a command.
     fn step(&mut self) {
-        self.host.bus.deliver();
+        let _unreached = self.host.bus.deliver();
         if self.link.has_results() {
             self.graph.wake(self.node);
         }
         self.graph.step(Timestamp(self.now)).unwrap();
         self.now += 1;
-        self.host.bus.deliver();
+        let _unreached = self.host.bus.deliver();
     }
 
     fn move_crosshair(&self, at: CrosshairAt) {

@@ -11,6 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{HostServices, Logs};
+use crate::bus::deliver_all;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_INVOCATIONS,
@@ -166,7 +167,7 @@ fn an_invocation_reaches_every_handling_node_of_its_plugin_at_the_delivery() {
     bus.invoke(MARKER, &mark).unwrap();
     bus.invoke(MARKER, &clear).unwrap();
     assert!(!first.has_results(), "nothing before the delivery");
-    bus.deliver();
+    deliver_all(&bus);
     for link in [&first, &second] {
         assert_eq!(
             link.take_results(),
@@ -185,7 +186,7 @@ fn invoke_node_reaches_only_that_node() {
     let (_second, second) = handling_marker(&bus);
     let clear = invocation("clear", None);
     bus.invoke_node(MARKER, &second, &clear).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!first.has_results());
     assert_eq!(second.take_results(), [invoked(0, &clear)]);
 }
@@ -208,7 +209,7 @@ fn the_bus_refuses_a_command_the_plugin_doesnt_offer() {
         bus.invoke_node(MARKER, &link, &invocation("delete", None)),
         Err(InvokeError::UnknownCommand)
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!link.has_results());
 }
 
@@ -223,7 +224,7 @@ fn an_invocation_waits_in_the_bus_queue() {
         bus.invoke(MARKER, &invocation("mark", None)),
         Err(InvokeError::Full)
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(bus.invoke(MARKER, &invocation("mark", None)), Ok(()));
 }
 
@@ -253,7 +254,7 @@ fn invocations_and_messages_arrive_in_the_order_they_were_sent() {
     bus.publish("crosshair.1", vec![1]).unwrap();
     bus.invoke(MARKER, &mark).unwrap();
     bus.publish("crosshair.1", vec![2]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let message = |bytes: Vec<u8>| CallResult {
         id: 0,
         outcome: Ok(bytes.encode().unwrap()),
@@ -284,11 +285,11 @@ fn a_node_full_of_messages_still_takes_an_invocation() {
     for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
         bus.publish("crosshair.1", vec![1]).unwrap();
     }
-    bus.deliver();
+    deliver_all(&bus);
     let mark = invocation("mark", None);
     bus.invoke(MARKER, &mark).unwrap();
     bus.publish("crosshair.1", vec![2]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let results = link.take_results();
     let [.., invocation, message] = results.as_slice() else {
         panic!("too few results: {}", results.len());
@@ -328,11 +329,11 @@ fn invocations_leave_the_messages_their_limit() {
     );
     // The bus's queue holds as many messages as the node may, so the invocation goes first.
     bus.invoke(MARKER, &invocation("mark", None)).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
         bus.publish("crosshair.1", vec![1]).unwrap();
     }
-    bus.deliver();
+    deliver_all(&bus);
     let results = link.take_results();
     assert_eq!(results.len(), MAX_UNREAD_SOCKET_EVENTS + 1);
     assert!(
@@ -376,14 +377,14 @@ fn forgetting_the_call_stops_the_invocations() {
         call(&mut node, &HostRequest::Forget { id: 0 }),
         HostResponse::Done
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         bus.handler_count(),
         0,
         "a delivery drops the handler, even with nothing to deliver"
     );
     bus.invoke(MARKER, &invocation("mark", None)).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!link.has_results(), "the forgotten call gets nothing");
     assert_eq!(bus.handler_count(), 0, "and the bus dropped it");
     assert_eq!(
@@ -392,7 +393,7 @@ fn forgetting_the_call_stops_the_invocations() {
         "the node may handle them again"
     );
     bus.invoke(MARKER, &invocation("clear", None)).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         link.take_results(),
         [invoked(1, &invocation("clear", None))]
@@ -407,7 +408,7 @@ fn a_removed_node_gets_no_invocations() {
     drop(node);
     drop(link);
     bus.invoke(MARKER, &invocation("mark", None)).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(bus.handler_count(), 0);
 }
 
@@ -420,7 +421,11 @@ fn a_node_that_falls_behind_loses_its_handling() {
     for _ in 0..=MAX_UNREAD_INVOCATIONS {
         bus.invoke(MARKER, &mark).unwrap();
     }
-    bus.deliver();
+    assert_eq!(
+        bus.deliver(),
+        [unreached(MARKER, &mark)],
+        "the one past the limit reached no node"
+    );
     let results = link.take_results();
     assert_eq!(results.len(), MAX_UNREAD_INVOCATIONS + 1);
     assert!(

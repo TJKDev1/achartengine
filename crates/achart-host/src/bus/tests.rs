@@ -1,6 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::deliver_all;
 use super::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES};
 
 /// The messages a listener holds, without their licences.
@@ -21,7 +22,7 @@ fn the_app_gets_the_messages_of_its_topic_in_order() {
     bus.publish("news", vec![2]).unwrap();
     bus.publish("alert", vec![3]).unwrap();
     assert!(messages(&alerts).is_empty(), "nothing before the delivery");
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(messages(&alerts), [vec![1], vec![3]]);
     assert_eq!(messages(&news), [vec![2]]);
     assert!(messages(&alerts).is_empty(), "take empties the listener");
@@ -33,7 +34,7 @@ fn every_listener_of_a_topic_gets_each_message() {
     let first = bus.listen("alert");
     let second = bus.listen("alert");
     bus.publish("alert", vec![7]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(messages(&first), [vec![7]]);
     assert_eq!(messages(&second), [vec![7]]);
 }
@@ -43,7 +44,7 @@ fn a_message_published_before_a_listener_reaches_it_at_the_delivery() {
     let bus = Bus::new();
     bus.publish("alert", vec![1]).unwrap();
     let late = bus.listen("alert");
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         messages(&late),
         [vec![1]],
@@ -57,7 +58,7 @@ fn dropping_a_listener_unsubscribes_it() {
     let kept = bus.listen("alert");
     drop(bus.listen("alert"));
     bus.publish("alert", vec![1]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(messages(&kept), [vec![1]]);
     assert_eq!(
         bus.0.borrow().subscribers.len(),
@@ -77,19 +78,19 @@ fn the_queue_is_bounded_by_messages_and_bytes_until_a_delivery() {
         Err(BusFull),
         "by messages"
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         bus.publish("alert", Vec::new()),
         Ok(()),
         "a delivery empties it"
     );
-    bus.deliver();
+    deliver_all(&bus);
 
     bus.publish("alert", vec![0; MAX_QUEUED_BUS_BYTES - 1])
         .unwrap();
     assert_eq!(bus.publish("alert", vec![0; 2]), Err(BusFull), "by bytes");
     assert_eq!(bus.publish("alert", vec![0; 1]), Ok(()), "up to the limit");
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(bus.publish("alert", vec![0; MAX_QUEUED_BUS_BYTES]), Ok(()));
 }
 
@@ -101,10 +102,10 @@ fn a_listener_keeps_its_newest_messages_and_counts_the_rest() {
         for _ in 0..MAX_QUEUED_BUS_MESSAGES / 2 {
             bus.publish("alert", vec![round]).unwrap();
         }
-        bus.deliver();
+        deliver_all(&bus);
     }
     bus.publish("alert", vec![2]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let kept = messages(&alerts);
     assert_eq!(kept.len(), MAX_QUEUED_BUS_MESSAGES);
     assert_eq!(
@@ -117,9 +118,9 @@ fn a_listener_keeps_its_newest_messages_and_counts_the_rest() {
 
     bus.publish("alert", vec![0; MAX_QUEUED_BUS_BYTES - 1])
         .unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     bus.publish("alert", vec![0; 2]).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         messages(&alerts).iter().map(Vec::len).collect::<Vec<_>>(),
         [2],
@@ -201,6 +202,6 @@ fn a_new_server_clears_out_those_that_stopped_serving() {
     inbox.open_stream(3);
     bus.add_server("p", "s", inbox, 3);
     assert_eq!(servers(), 1, "the one serving now");
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(servers(), 1, "a delivery keeps it");
 }
