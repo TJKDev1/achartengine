@@ -372,6 +372,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   no node, as `Unreached`, and the desktop host keeps them until the app takes them with
   `Host::take_unreached`, so the app can tell the user a command did nothing. `Host::deliver`
   delivers the bus outside a step (#282).
+- **desktop:** `App::exiting` and `MultiWindowApp::exiting` give the app a last call with the
+  host when the loop ends while its windows are still open, as a quit from the macOS app menu
+  or a failure that stops the app does, so it can save (#281).
 
 ### Changed
 

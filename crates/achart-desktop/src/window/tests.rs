@@ -13,8 +13,8 @@ use winit::dpi::PhysicalSize;
 use winit::window::Theme as SystemTheme;
 
 use super::{
-    MultiWindowApp, ONLY, OneWindow, attributes, monotonic_now, next_step_at, system_mode_change,
-    windows_to_change,
+    MultiWindowApp, ONLY, OneWindow, attributes, last_call, monotonic_now, next_step_at,
+    system_mode_change, windows_to_change,
 };
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
@@ -33,6 +33,10 @@ struct Recorder {
     close_requests: usize,
     /// The modes the system showed.
     system_modes: Vec<Mode>,
+    /// For each last call, whether a failure stopped the app.
+    exits: Vec<bool>,
+    /// Whether the last call fails, as an app's does when its save fails.
+    exit_fails: bool,
 }
 
 const DRAWN: Command = Command::Text {
@@ -81,6 +85,19 @@ impl App for Recorder {
     fn system_mode_changed(&mut self, mode: Mode) -> bool {
         self.system_modes.push(mode);
         self.changed
+    }
+
+    fn exiting(
+        &mut self,
+        _: &mut Host,
+        failure: Option<&DesktopError>,
+    ) -> Result<(), DesktopError> {
+        self.exits.push(failure.is_some());
+        if self.exit_fails {
+            Err(DesktopError::NotANode("the save".into()))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -390,4 +407,46 @@ fn every_window_gets_the_title_and_the_icon() {
         attributes("chart".into(), &options).window_icon.is_some(),
         "the app's icon"
     );
+}
+
+#[test]
+fn an_app_with_open_windows_gets_a_last_call_as_the_loop_ends() {
+    let folder = empty_folder("last-call");
+    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: Recorder::default(),
+        open: true,
+    };
+    let mut failure = None;
+    last_call(&mut one, &mut host, &mut failure);
+    assert_eq!(one.app.exits, [false], "a quit from the app menu");
+    assert!(failure.is_none());
+
+    let mut failure = Some(DesktopError::Step(Vec::new()));
+    one.app.exit_fails = true;
+    last_call(&mut one, &mut host, &mut failure);
+    assert_eq!(one.app.exits, [false, true], "the app sees the failure");
+    assert!(
+        matches!(failure, Some(DesktopError::Step(ref failed)) if failed.is_empty()),
+        "the first failure stays"
+    );
+
+    let mut failure = None;
+    last_call(&mut one, &mut host, &mut failure);
+    assert!(
+        failure.is_some(),
+        "a failed last call is what the loop returns"
+    );
+
+    one.open = false;
+    let mut failure = None;
+    last_call(&mut one, &mut host, &mut failure);
+    assert_eq!(
+        one.app.exits.len(),
+        3,
+        "closed windows saved on the close request"
+    );
+    assert!(failure.is_none());
+    let _cleanup = fs::remove_dir_all(&folder);
 }

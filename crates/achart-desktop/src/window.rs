@@ -84,6 +84,22 @@ pub trait App {
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         Err(error)
     }
+
+    /// The loop is ending while the window is still open: the user quit from the macOS app
+    /// menu, or `failure` stopped the app. This is the app's last call with `host`, so it saves
+    /// what it can. The default does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Whatever went wrong; [`run`] returns it, unless `failure` stopped the app, which it
+    /// returns instead.
+    fn exiting(
+        &mut self,
+        _host: &mut Host,
+        _failure: Option<&DesktopError>,
+    ) -> Result<(), DesktopError> {
+        Ok(())
+    }
 }
 
 /// What an app with several windows on one host does: which windows are open, what each does
@@ -180,6 +196,22 @@ pub trait MultiWindowApp {
     /// Whatever stops the app; [`run_windows`] returns it.
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         Err(error)
+    }
+
+    /// The loop is ending while [`windows`](Self::windows) still lists windows, as
+    /// [`App::exiting`] says: the user quit from the macOS app menu, or `failure` stopped the
+    /// app. A loop that ends because the list is empty doesn't call it, since the app saved in
+    /// [`close_requested`](Self::close_requested). The default does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Whatever went wrong; [`run_windows`] returns it, unless `failure` stopped the app.
+    fn exiting(
+        &mut self,
+        _host: &mut Host,
+        _failure: Option<&DesktopError>,
+    ) -> Result<(), DesktopError> {
+        Ok(())
     }
 }
 
@@ -404,6 +436,14 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
 
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
+    }
+
+    fn exiting(
+        &mut self,
+        host: &mut Host,
+        failure: Option<&DesktopError>,
+    ) -> Result<(), DesktopError> {
+        self.app.exiting(host, failure)
     }
 }
 
@@ -646,6 +686,24 @@ impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
         if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        last_call(&mut self.app, &mut self.host, &mut self.failure);
+    }
+}
+
+/// Gives `app` its last call with `host` if it still lists windows as the loop ends, which it
+/// does when the user quits from the macOS app menu or `failure` stopped the app. An error of
+/// the last call becomes the failure, unless there already is one.
+fn last_call<A: MultiWindowApp>(app: &mut A, host: &mut Host, failure: &mut Option<DesktopError>) {
+    if app.windows().is_empty() {
+        return;
+    }
+    if let Err(error) = app.exiting(host, failure.as_ref())
+        && failure.is_none()
+    {
+        *failure = Some(error);
     }
 }
 
