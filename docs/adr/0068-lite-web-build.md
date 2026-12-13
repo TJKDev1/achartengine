@@ -1,6 +1,7 @@
 # 0068: A lite web build of the engine, drawn with Canvas2D, that grows into the full engine
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0070](0070-performance-budgets.md) (the crosshair is drawn on a
+  canvas of its own)
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
