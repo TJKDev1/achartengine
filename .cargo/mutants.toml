@@ -66,6 +66,10 @@ exclude_re = [
   # the network's tests run against local servers. They need `achart-host`'s `Completion`,
   # `SocketEvents` and `ServerEvents`, which only `HostServices` makes.
   '<impl NetBackend for Network>::',
+  # A wss connection needs a TLS server whose certificate the platform verifier trusts, which a
+  # test can't make, so no test opens one and reaches the arm that finds TCP under TLS. The ws
+  # tests run the plain arm, and the timeouts it sets are the same.
+  'achart-desktop/src/net/socket\.rs:.* delete match arm MaybeTlsStream::Rustls\(tls\) in tcp_of',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-chart/src/chart\.rs:.* replace > with >= in ChartView::wheel',

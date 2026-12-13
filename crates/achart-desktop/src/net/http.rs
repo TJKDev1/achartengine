@@ -12,8 +12,8 @@ use ureq::http::{self, Method};
 use super::tls::Tls;
 use super::{Outbox, Report, Tuning, failed};
 
-/// How many bytes a read of a body asks for at once.
-pub(super) const READ_CHUNK: usize = 16 * 1024;
+/// How many bytes a read of a body asks for at once: 16 KiB.
+pub(super) const READ_CHUNK: usize = 16_384;
 
 /// A request as the network sends it: the host's checked request, with the URL as text.
 #[derive(Clone, Debug, PartialEq, Eq)]

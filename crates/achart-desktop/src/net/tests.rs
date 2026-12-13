@@ -19,6 +19,8 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
 
 use super::flow::Flow;
+
+mod through_host;
 use super::{CallSink, EventSink, HttpJob, Network, SocketSink, Tuning, Wake, socket::SocketJob};
 
 /// Waits long enough that a loaded test runner doesn't trip them. The tests of a timeout
@@ -47,7 +49,7 @@ const SHORT: Duration = Duration::from_millis(200);
 const PLUGIN: &str = "test.plugin";
 
 /// How long a test waits for something the network does before it fails.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(5);
 
 type TestNetwork = Network<TestCall, TestSocket, TestEvents>;
 
@@ -69,7 +71,8 @@ fn network_through(tuning: Tuning, proxy: Option<ureq::Proxy>) -> (TestNetwork, 
 
 /// Delivers the network's reports as they ring until `done` holds.
 fn deliver_until(net: &mut TestNetwork, rings: &Receiver<()>, done: impl Fn() -> bool) {
-    for _ in 0..400 {
+    // 100 waits of at most 50 ms: PATIENCE.
+    for _ in 0..100 {
         net.deliver();
         if done() {
             return;
@@ -296,8 +299,18 @@ fn wait_for_hang_up(mut stream: TcpStream) {
     let mut buffer = [0; 1024];
     loop {
         match stream.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
+            Ok(0) => return,
             Ok(_) => {}
+            Err(error) => {
+                assert!(
+                    !matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ),
+                    "the client didn't hang up within {PATIENCE:?}"
+                );
+                return;
+            }
         }
     }
 }
@@ -668,7 +681,7 @@ fn a_plugins_waiting_request_goes_once_its_first_finishes() {
 }
 
 #[test]
-fn a_plugin_keeps_its_share_while_its_queue_drains() {
+fn a_plugin_keeps_its_share_once_its_queue_is_empty() {
     let (port, accepted) = silent_server();
     let (mut net, rings) = network(Tuning {
         plugin_in_flight: 1,
@@ -687,7 +700,35 @@ fn a_plugin_keeps_its_share_while_its_queue_drains() {
     net.start_request(PLUGIN, http_job(HttpMethod::Get, &url), TestCall::default());
     assert!(
         accepted.recv_timeout(SHORT).is_err(),
+        "a third waits for the second, though none waited when the first finished"
+    );
+}
+
+#[test]
+fn a_plugin_keeps_its_share_while_its_queue_drains() {
+    let (port, accepted) = silent_server();
+    let (mut net, rings) = network(Tuning {
+        plugin_in_flight: 1,
+        ..TUNING
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let first = TestCall::default();
+    for call in [first.clone(), TestCall::default(), TestCall::default()] {
+        net.start_request(PLUGIN, http_job(HttpMethod::Get, &url), call);
+    }
+    let mut stream = accepted.recv_timeout(PATIENCE).unwrap();
+    read_request(&mut stream);
+    stream.write_all(&reply("200 OK", &[], b"")).unwrap();
+    deliver_until(&mut net, &rings, || first.outcome().is_some());
+    let _second = accepted.recv_timeout(PATIENCE).unwrap();
+    assert!(
+        accepted.recv_timeout(SHORT).is_err(),
         "the third waits for the second, which took the first's place"
+    );
+    net.start_request(PLUGIN, http_job(HttpMethod::Get, &url), TestCall::default());
+    assert!(
+        accepted.recv_timeout(SHORT).is_err(),
+        "and so does a fourth"
     );
 }
 
@@ -773,6 +814,7 @@ fn dropping_the_network_breaks_off_requests_in_flight() {
     let (port, accepted) = silent_server();
     let (mut net, _rings) = network(Tuning {
         idle: PATIENCE * 2,
+        request: PATIENCE * 2,
         ..TUNING
     });
     net.start_request(
@@ -1386,22 +1428,45 @@ fn a_wake_rings_once_until_it_is_cleared() {
     assert_eq!(rung.load(Ordering::SeqCst), 2, "a cleared one does");
 }
 
+/// Reserves `bytes` of `flow` on a thread of its own, so a flow that never lets it through
+/// fails the test instead of hanging it. Returns `None` while it waits past `wait`, and the
+/// receiver to wait on further.
+fn reserve_within(
+    flow: &Arc<Flow>,
+    bytes: usize,
+    wait: Duration,
+) -> (Option<bool>, Receiver<bool>) {
+    let waiting = Arc::clone(flow);
+    let (done, reserved) = mpsc::channel();
+    thread::spawn(move || {
+        let _gone = done.send(waiting.reserve(bytes));
+    });
+    (reserved.recv_timeout(wait).ok(), reserved)
+}
+
+fn flow(unread_events: usize, unread_bytes: usize) -> Arc<Flow> {
+    Arc::new(Flow::new(Tuning {
+        unread_bytes,
+        unread_events,
+        ..TUNING
+    }))
+}
+
 #[test]
 fn a_flow_holds_a_thread_back_until_the_loop_takes_its_messages() {
-    let flow = Arc::new(Flow::new(Tuning {
-        unread_events: 2,
-        unread_bytes: 10,
-        ..TUNING
-    }));
-    assert!(flow.reserve(4), "the first message");
-    assert!(flow.reserve(4), "the second");
-    let waiting = Arc::clone(&flow);
-    let (done, reserved) = mpsc::channel();
-    thread::spawn(move || done.send(waiting.reserve(1)).unwrap());
-    assert!(
-        reserved.recv_timeout(Duration::from_millis(100)).is_err(),
-        "a third message waits"
+    let flow = flow(2, 10);
+    assert_eq!(
+        reserve_within(&flow, 4, PATIENCE).0,
+        Some(true),
+        "the first message"
     );
+    assert_eq!(
+        reserve_within(&flow, 4, PATIENCE).0,
+        Some(true),
+        "the second"
+    );
+    let (third, reserved) = reserve_within(&flow, 1, SHORT);
+    assert_eq!(third, None, "a third message waits");
     flow.release(4);
     assert_eq!(
         reserved.recv_timeout(PATIENCE),
@@ -1412,24 +1477,20 @@ fn a_flow_holds_a_thread_back_until_the_loop_takes_its_messages() {
 
 #[test]
 fn a_flow_bounds_bytes_but_lets_one_large_message_through() {
-    let flow = Flow::new(Tuning {
-        unread_bytes: 10,
-        ..TUNING
-    });
-    assert!(
-        flow.reserve(25),
+    let flow = flow(100, 10);
+    assert_eq!(
+        reserve_within(&flow, 25, PATIENCE).0,
+        Some(true),
         "a message past the limit when nothing waits"
     );
     flow.release(25);
-    assert!(flow.reserve(6), "six bytes");
-    let flow = Arc::new(flow);
-    let waiting = Arc::clone(&flow);
-    let (done, reserved) = mpsc::channel();
-    thread::spawn(move || done.send(waiting.reserve(5)).unwrap());
-    assert!(
-        reserved.recv_timeout(Duration::from_millis(100)).is_err(),
-        "eleven bytes wait"
+    assert_eq!(
+        reserve_within(&flow, 6, PATIENCE).0,
+        Some(true),
+        "six bytes"
     );
+    let (more, reserved) = reserve_within(&flow, 5, SHORT);
+    assert_eq!(more, None, "eleven bytes wait");
     flow.close();
     assert_eq!(
         reserved.recv_timeout(PATIENCE),
@@ -1437,23 +1498,135 @@ fn a_flow_bounds_bytes_but_lets_one_large_message_through() {
         "closing stops the wait"
     );
     assert!(flow.is_closing(), "and it stays closed");
-    assert!(!flow.reserve(0), "a closed flow takes nothing");
+    assert_eq!(
+        reserve_within(&flow, 0, PATIENCE).0,
+        Some(false),
+        "a closed flow takes nothing"
+    );
 }
 
 #[test]
 fn a_flow_lets_a_message_through_up_to_the_byte_limit() {
-    let flow = Flow::new(Tuning {
-        unread_bytes: 10,
-        ..TUNING
-    });
-    assert!(flow.reserve(4), "four bytes");
-    let flow = Arc::new(flow);
-    let waiting = Arc::clone(&flow);
-    let (done, reserved) = mpsc::channel();
-    thread::spawn(move || done.send(waiting.reserve(6)).unwrap());
+    let flow = flow(100, 10);
+    assert_eq!(
+        reserve_within(&flow, 4, PATIENCE).0,
+        Some(true),
+        "four bytes"
+    );
+    assert_eq!(
+        reserve_within(&flow, 6, PATIENCE).0,
+        Some(true),
+        "ten bytes in all fit"
+    );
+    let (more, reserved) = reserve_within(&flow, 1, SHORT);
+    assert_eq!(more, None, "eleven don't");
+    flow.release(6);
     assert_eq!(
         reserved.recv_timeout(PATIENCE),
         Ok(true),
-        "ten bytes in all fit"
+        "releasing six bytes makes room for one"
+    );
+}
+
+#[test]
+fn a_websocket_that_outpaces_the_loop_by_bytes_delivers_everything() {
+    let (port, _offered) = ws_server(None, |socket| {
+        for n in 0..5 {
+            socket.send(Message::text(format!("message {n}"))).unwrap();
+        }
+        socket.close(None).unwrap();
+        let _closed = read_close_code(socket);
+    });
+    // Each message is 9 bytes, so the thread holds one at a time until the loop takes it.
+    let (mut net, rings) = network(Tuning {
+        unread_bytes: 10,
+        ..TUNING
+    });
+    let log = Log::default();
+    net.start_socket(socket_job(port, &[]), TestSocket(log.clone()));
+    deliver_until(&mut net, &rings, || log.ended());
+    let texts: Vec<Seen> = (0..5).map(|n| Seen::Text(format!("message {n}"))).collect();
+    assert_eq!(
+        log.seen().get(1..6),
+        Some(texts.as_slice()),
+        "{:?}",
+        log.seen()
+    );
+}
+
+#[test]
+fn a_read_is_retried_only_after_a_timeout() {
+    use super::socket::{ReadFailure, classify};
+    let io = |kind| tungstenite::Error::Io(std::io::Error::from(kind));
+    for (error, expected) in [
+        (io(std::io::ErrorKind::WouldBlock), ReadFailure::Timeout),
+        (io(std::io::ErrorKind::TimedOut), ReadFailure::Timeout),
+        (io(std::io::ErrorKind::ConnectionReset), ReadFailure::Broken),
+        (tungstenite::Error::ConnectionClosed, ReadFailure::Closed),
+        (tungstenite::Error::AlreadyClosed, ReadFailure::Broken),
+    ] {
+        assert_eq!(classify(&error), expected, "{error}");
+    }
+}
+
+#[test]
+fn after_its_close_frame_a_socket_reads_until_the_connection_ends() {
+    use super::socket::{CLOSE_POLLS, drain_after_close};
+    let timeout = || Err(tungstenite::Error::Io(std::io::ErrorKind::TimedOut.into()));
+    let mut reads = vec![
+        timeout(),
+        Ok(Message::text("late")),
+        timeout(),
+        Err(tungstenite::Error::ConnectionClosed),
+    ]
+    .into_iter();
+    assert_eq!(
+        drain_after_close(|| reads.next().unwrap()),
+        4,
+        "timeouts and late messages read on, and the close ends it"
+    );
+    let mut reads = vec![
+        timeout(),
+        Err(tungstenite::Error::Io(
+            std::io::ErrorKind::ConnectionReset.into(),
+        )),
+    ]
+    .into_iter();
+    assert_eq!(
+        drain_after_close(|| reads.next().unwrap()),
+        2,
+        "a broken connection ends it"
+    );
+    assert_eq!(
+        drain_after_close(timeout),
+        CLOSE_POLLS,
+        "a server that never answers gets the polls and no more"
+    );
+}
+
+#[test]
+fn the_network_and_its_wake_say_what_they_hold() {
+    let (port, _accepted) = silent_server();
+    let (mut net, _rings) = network(Tuning {
+        shutdown: SHORT,
+        ..TUNING
+    });
+    let id = net.start_socket(socket_job(port, &[]), TestSocket(Log::default()));
+    assert_eq!(
+        format!("{net:?}"),
+        format!("Network {{ sockets: [{id}], event_streams: [], .. }}"),
+        "the open streams"
+    );
+    let wake = Wake::default();
+    assert_eq!(
+        format!("{wake:?}"),
+        "Wake { pending: false, .. }",
+        "a quiet wake"
+    );
+    wake.ring();
+    assert_eq!(
+        format!("{wake:?}"),
+        "Wake { pending: true, .. }",
+        "a rung one"
     );
 }

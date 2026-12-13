@@ -1,7 +1,7 @@
 //! A WebSocket's thread: it opens the connection, reads what the server sends, and writes what
 //! the plugin queues (ADR 0024).
 
-use std::io::{self, ErrorKind as IoKind};
+use std::io::ErrorKind as IoKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +25,7 @@ use super::{LiveThread, Outbox, Report, SocketReport, Tuning, failed};
 const PROTOCOL_HEADER: &str = "sec-websocket-protocol";
 
 /// How many polls the thread waits for the server's close frame after sending its own.
-const CLOSE_POLLS: u32 = 10;
+pub(super) const CLOSE_POLLS: u32 = 10;
 
 /// A connection as the network opens it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,11 +157,7 @@ impl Thread {
     /// Connects, shakes hands, and reports Opened.
     fn open(&self) -> Result<Socket, HostError> {
         let stream = self.connect_tcp()?;
-        // A clone shares the socket, so the timeouts can change once TLS wraps the stream.
-        let tcp = stream
-            .try_clone()
-            .map_err(|error| failed(format!("the socket couldn't be shared: {error}")))?;
-        set_timeouts(&tcp, self.tuning.idle, self.tuning.idle)?;
+        set_timeouts(&stream, self.tuning.idle, self.tuning.idle)?;
         let mut request = self
             .job
             .url
@@ -195,8 +191,14 @@ impl Thread {
             .get(PROTOCOL_HEADER)
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
             .unwrap_or_default();
-        // Reads wait a poll at most, so queued sends go out while the server is quiet.
-        set_timeouts(&tcp, self.tuning.poll, self.tuning.idle)?;
+        // Reads wait a poll at most, so queued sends go out while the server is quiet. The
+        // timeouts go on the stream the socket reads: on Windows a timeout set on a clone of a
+        // socket doesn't reach the original, whose reads would then never time out.
+        set_timeouts(
+            tcp_of(socket.get_ref())?,
+            self.tuning.poll,
+            self.tuning.idle,
+        )?;
         self.report(SocketReport::Opened(protocol));
         Ok(socket)
     }
@@ -240,14 +242,16 @@ impl Thread {
                         Next::ServerClosed => return Ending::Quiet,
                     }
                 }
-                Err(tungstenite::Error::Io(error)) if is_timeout(&error) => {
-                    quiet_polls += 1;
-                    if let Err(error) = self.keep_alive(&mut socket, quiet_polls, ping_polls) {
-                        return Ending::Failed(error);
+                Err(error) => match classify(&error) {
+                    ReadFailure::Timeout => {
+                        quiet_polls += 1;
+                        if let Err(error) = self.keep_alive(&mut socket, quiet_polls, ping_polls) {
+                            return Ending::Failed(error);
+                        }
                     }
-                }
-                Err(tungstenite::Error::ConnectionClosed) => return Ending::Quiet,
-                Err(error) => return Ending::Failed(self.failure(&error)),
+                    ReadFailure::Closed => return Ending::Quiet,
+                    ReadFailure::Broken => return Ending::Failed(self.failure(&error)),
+                },
             }
         }
     }
@@ -346,15 +350,49 @@ fn close(socket: &mut Socket) -> Ending {
         reason: Utf8Bytes::from_static(""),
     };
     if socket.close(Some(frame)).is_ok() {
-        for _ in 0..CLOSE_POLLS {
-            match socket.read() {
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(error)) if is_timeout(&error) => {}
-                Err(_closed) => break,
+        drain_after_close(|| socket.read());
+    }
+    Ending::Quiet
+}
+
+/// Reads with `read` after the close frame went out, until the server's close ends the
+/// connection or [`CLOSE_POLLS`] polls pass, and returns how many reads it made. A read that
+/// timed out polls again; one that found the connection closed or broken ends it.
+pub(super) fn drain_after_close(mut read: impl FnMut() -> tungstenite::Result<Message>) -> u32 {
+    for reads in 1..=CLOSE_POLLS {
+        if let Err(error) = read() {
+            match classify(&error) {
+                ReadFailure::Timeout => {}
+                ReadFailure::Closed | ReadFailure::Broken => return reads,
             }
         }
     }
-    Ending::Quiet
+    CLOSE_POLLS
+}
+
+/// Why a read on a connection returned no message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadFailure {
+    /// The poll's timeout ran out: read again.
+    Timeout,
+    /// The close handshake finished.
+    Closed,
+    /// Anything else: the connection is lost.
+    Broken,
+}
+
+/// Why `error` stopped a read. A timeout reads as `WouldBlock` on Unix and as `TimedOut` on
+/// Windows.
+pub(super) fn classify(error: &tungstenite::Error) -> ReadFailure {
+    if let tungstenite::Error::Io(io) = error
+        && matches!(io.kind(), IoKind::WouldBlock | IoKind::TimedOut)
+    {
+        ReadFailure::Timeout
+    } else if matches!(error, tungstenite::Error::ConnectionClosed) {
+        ReadFailure::Closed
+    } else {
+        ReadFailure::Broken
+    }
 }
 
 /// How many polls of `poll` make `wait`, at least one.
@@ -363,10 +401,17 @@ pub(super) fn polls_in(wait: Duration, poll: Duration) -> u32 {
     u32::try_from(polls).unwrap_or(u32::MAX).max(1)
 }
 
-/// Whether a read gave up because its timeout ran out. Unix reports that as `WouldBlock`,
-/// Windows as `TimedOut`.
-fn is_timeout(error: &io::Error) -> bool {
-    matches!(error.kind(), IoKind::WouldBlock | IoKind::TimedOut)
+/// The TCP stream under `stream`, with or without TLS.
+fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> Result<&TcpStream, HostError> {
+    // tungstenite's enum is non-exhaustive; the network turns on only its plain and rustls
+    // kinds.
+    match stream {
+        MaybeTlsStream::Plain(tcp) => Ok(tcp),
+        MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),
+        _ => Err(failed(
+            "the connection uses a TLS stack the network doesn't know".into(),
+        )),
+    }
 }
 
 fn set_timeouts(stream: &TcpStream, read: Duration, write: Duration) -> Result<(), HostError> {
