@@ -23,10 +23,16 @@ pub struct Session {
 /// Open periods in time order, and the session time they give each `Timestamp`.
 ///
 /// Session time is a time with the closed periods between sessions taken out. Before the first
-/// session's close it equals the time. Between two sessions it stands still, so every time in
+/// session's close it is the time less the first open's lead on the origin, which
+/// [`Sessions::new`] doesn't give it. Between two sessions it stands still, so every time in
 /// the gap, and the next session's open, share one session time. After the last session time
 /// counts again, so a chart scrolled past its last session shows ordinary empty time. The
 /// caller supplies sessions that cover the range it shows.
+///
+/// A frame carries only the sessions it needs, and starts their session time where the full list
+/// has it, its *origin*, so every time maps as it does in the full list
+/// ([`Sessions::between`], [`Sessions::with_origin`]). Before the first open, session time runs
+/// up to the origin.
 ///
 /// ```
 /// use achart_core::Timestamp;
@@ -53,9 +59,10 @@ pub struct Sessions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
     session: Session,
-    /// The session time of `session.open`: the first open, plus the open time of every session
-    /// before this one. It never goes below the first open, so it fits an `i64`, but sums are
-    /// easier to reason about in `i128`.
+    /// The session time of `session.open`: the origin, plus the open time of every session
+    /// before this one. The origin is an `i64` at or before the first open, so this stays
+    /// between the origin and the open and fits an `i64`, but sums are easier to reason about
+    /// in `i128`.
     session_open: i128,
 }
 
@@ -66,6 +73,8 @@ pub enum SessionError {
     EmptySession,
     /// A session opens before the one before it closes.
     SessionsOutOfOrder,
+    /// The origin is after the first session's open: session time can't run ahead of time.
+    OriginAfterOpen,
 }
 
 impl fmt::Display for SessionError {
@@ -77,6 +86,9 @@ impl fmt::Display for SessionError {
                     f,
                     "each session must open at or after the one before closes"
                 )
+            }
+            Self::OriginAfterOpen => {
+                write!(f, "the origin must not be after the first session's open")
             }
         }
     }
@@ -92,6 +104,23 @@ impl Sessions {
     /// [`SessionError::EmptySession`] if a session doesn't close after it opens, and
     /// [`SessionError::SessionsOutOfOrder`] if one opens before the one before it closes.
     pub fn new(sessions: Vec<Session>) -> Result<Self, SessionError> {
+        let origin = sessions.first().map_or(0, |first| first.open.0);
+        Self::with_origin(sessions, origin)
+    }
+
+    /// Sessions from a list in time order, the first of which opens at session time `origin`.
+    ///
+    /// They are a part of a longer list cut out by [`Sessions::between`], and `origin` is the
+    /// session time the longer list gives the first one's open, its
+    /// [`origin`](Sessions::origin). A list that starts at the first session has its first open
+    /// as its origin, as [`Sessions::new`] gives it. An empty list hides nothing and ignores
+    /// `origin`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::new`], and [`SessionError::OriginAfterOpen`] if `origin` is after the first
+    /// session's open.
+    pub fn with_origin(sessions: Vec<Session>, origin: i64) -> Result<Self, SessionError> {
         if sessions.iter().any(|session| session.close <= session.open) {
             return Err(SessionError::EmptySession);
         }
@@ -101,8 +130,11 @@ impl Sessions {
         {
             return Err(SessionError::SessionsOutOfOrder);
         }
+        if sessions.first().is_some_and(|first| origin > first.open.0) {
+            return Err(SessionError::OriginAfterOpen);
+        }
         let mut entries = Vec::with_capacity(sessions.len());
-        let mut session_open = sessions.first().map_or(0, |first| i128::from(first.open.0));
+        let mut session_open = i128::from(origin);
         for session in sessions {
             entries.push(Entry {
                 session,
@@ -118,11 +150,45 @@ impl Sessions {
         self.entries.iter().map(|entry| entry.session)
     }
 
+    /// The session time of the first session's open, or `None` if there are no sessions.
+    #[must_use]
+    pub fn origin(&self) -> Option<i64> {
+        // The first entry's session time is the origin it was built with, an `i64`.
+        self.entries
+            .first()
+            .map(|first| to_timestamp(first.session_open).0)
+    }
+
+    /// The sessions needed to map every time from `from` to `to` as these do: the last session
+    /// that opens at or before `from`, those that open after it up to `to`, and the first that
+    /// opens after `to`, with the session time these give the first one's open as the origin.
+    /// `from` and `to` may come in either order.
+    ///
+    /// Session times, and so a [`SessionScale`](crate::SessionScale)'s pixels, are the same in
+    /// both for every time in the range. A frame carries these instead of every session the host
+    /// has (ADR 0065).
+    #[must_use]
+    pub fn between(&self, from: Timestamp, to: Timestamp) -> Self {
+        let (from, to) = (from.min(to), from.max(to));
+        let first = self
+            .entries
+            .partition_point(|entry| entry.session.open <= from)
+            .saturating_sub(1);
+        let after = self
+            .entries
+            .partition_point(|entry| entry.session.open <= to);
+        let end = after.saturating_add(1).min(self.entries.len());
+        Self {
+            entries: self.entries.get(first..end).unwrap_or_default().to_vec(),
+        }
+    }
+
     /// The session time of `time`, in nanoseconds: `time` less the closed time between
-    /// sessions before it. A time in a closed period gets the session time of the next open.
+    /// sessions before it, and less the first open's lead on the origin. A time in a closed
+    /// period gets the session time of the next open. Session times before the earliest
+    /// `Timestamp` give the earliest one.
     #[must_use]
     pub fn session_time(&self, time: Timestamp) -> i64 {
-        // The session time is between the first open and `time`, so it fits; see `Entry`.
         to_timestamp(self.session_nanos(time)).0
     }
 
@@ -143,7 +209,10 @@ impl Sessions {
             .checked_sub(1)
             .and_then(|last| self.entries.get(last))
         else {
-            return i128::from(time.0);
+            // Before the first open, time counts up to the origin.
+            return self.entries.first().map_or(i128::from(time.0), |first| {
+                first.session_open - nanos_between(time, first.session.open)
+            });
         };
         // Time after the last session counts, so only an earlier session stops at its close.
         let counted = if opened < self.entries.len() {
@@ -175,10 +244,11 @@ impl Sessions {
     }
 
     /// The time with session time `session_time`, counted from the open of the session at
-    /// `index`, or `session_time` itself before the first session.
+    /// `index`, or back from the first open before the first session.
     fn time_in(&self, index: Option<usize>, session_time: i128) -> i128 {
         index
             .and_then(|index| self.entries.get(index))
+            .or_else(|| self.entries.first())
             .map_or(session_time, |entry| {
                 // `session_time` can be near the `i128` limits, and `session_open` below zero.
                 let since_open = session_time.saturating_sub(entry.session_open);

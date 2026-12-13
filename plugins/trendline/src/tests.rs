@@ -2,32 +2,58 @@ use achart_host_wasmtime::testing::{plugin_node, plugin_tool};
 use achart_sdk::core::Timestamp;
 use achart_sdk::draw::{Color, Point};
 use achart_sdk::tools::{
-    ChartPoint, Drag, Drawn, Frame, Look, Part, Tool, ToolError, Trendline, TrendlineState, YScale,
+    ChartPoint, Drag, Drawn, Frame, Look, Part, Tool, ToolError, Trendline, TrendlineState,
 };
-use achart_sdk::view::{LinearScale, LogScale, Span, TimeScale};
+use achart_sdk::view::{
+    LinearScale, LogScale, Session, SessionScale, Sessions, Span, TimeScale, XScale, YScale,
+};
 
 /// Fuel for each call: the trendline's calls take well under a tenth of it.
 const FUEL: u64 = 10_000_000;
 
-/// Frames on a linear and a log y scale, one with the time running right to left.
-fn frames() -> [Frame; 3] {
+/// Frames on a linear and a log y scale, one with the time running right to left, and one on
+/// a session-time scale.
+fn frames() -> [Frame; 4] {
     let day = 86_400_000_000_000;
     let time = TimeScale::new(Timestamp(0), Timestamp(30 * day), Span::new(0.0, 800.0)).unwrap();
     let reversed = TimeScale::new(Timestamp(-day), Timestamp(day), Span::new(640.0, 10.0)).unwrap();
     let linear = LinearScale::new(Span::new(90.0, 110.5), Span::new(400.0, 0.0)).unwrap();
     let log = LogScale::new(Span::new(1.0, 50_000.0), Span::new(600.0, 20.0)).unwrap();
+    // Sessions from 09:30 to 16:00 every day from ten days before the epoch, cut to the 30 days
+    // the frame shows, as a host cuts them, so their origin isn't their first open.
+    let hour = day / 24;
+    let every_day = (-10..40)
+        .map(|n| Session {
+            open: Timestamp(n * day + 19 * hour / 2),
+            close: Timestamp(n * day + 16 * hour),
+        })
+        .collect();
+    let sessions = Sessions::new(every_day)
+        .unwrap()
+        .between(Timestamp(0), Timestamp(30 * day));
+    let session_time = SessionScale::new(
+        sessions,
+        Timestamp(0),
+        Timestamp(30 * day),
+        Span::new(0.0, 800.0),
+    )
+    .unwrap();
     [
         Frame {
-            time,
-            value: YScale::Linear(linear),
+            x: XScale::Time(time),
+            y: YScale::Linear(linear),
         },
         Frame {
-            time,
-            value: YScale::Log(log),
+            x: XScale::Time(time),
+            y: YScale::Log(log),
         },
         Frame {
-            time: reversed,
-            value: YScale::Linear(linear),
+            x: XScale::Time(reversed),
+            y: YScale::Linear(linear),
+        },
+        Frame {
+            x: XScale::Session(session_time),
+            y: YScale::Log(log),
         },
     ]
 }

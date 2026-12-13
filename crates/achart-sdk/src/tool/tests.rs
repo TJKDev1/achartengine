@@ -3,17 +3,17 @@ use achart_abi::{
 };
 use achart_core::Timestamp;
 use achart_draw::Point;
-use achart_tools::{Drag, Frame, Look, Part, Tool, ToolError, Trendline, YScale};
-use achart_view::{LinearScale, Span, TimeScale};
+use achart_tools::{Drag, Look, Part, Tool, ToolError, Trendline};
+use achart_view::{Frame, LinearScale, Span, TimeScale, XScale, YScale};
 
 use super::answer_tool;
 
 fn frame() -> Frame {
     Frame {
-        time: TimeScale::new(Timestamp(0), Timestamp(1_000), Span::new(0.0, 100.0)).unwrap(),
-        value: YScale::Linear(
-            LinearScale::new(Span::new(0.0, 10.0), Span::new(50.0, 0.0)).unwrap(),
+        x: XScale::Time(
+            TimeScale::new(Timestamp(0), Timestamp(1_000), Span::new(0.0, 100.0)).unwrap(),
         ),
+        y: YScale::Linear(LinearScale::new(Span::new(0.0, 10.0), Span::new(50.0, 0.0)).unwrap()),
     }
 }
 

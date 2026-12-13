@@ -250,14 +250,16 @@ fn a_compute_plugin_refuses_the_tool_messages() {
     let mut plugin = initialized();
     let request = Request::Draw {
         state: Vec::new(),
-        frame: achart_tools::Frame {
-            time: achart_view::TimeScale::new(
-                Timestamp(0),
-                Timestamp(1),
-                achart_view::Span::new(0.0, 1.0),
-            )
-            .unwrap(),
-            value: achart_tools::YScale::Linear(
+        frame: achart_view::Frame {
+            x: achart_view::XScale::Time(
+                achart_view::TimeScale::new(
+                    Timestamp(0),
+                    Timestamp(1),
+                    achart_view::Span::new(0.0, 1.0),
+                )
+                .unwrap(),
+            ),
+            y: achart_view::YScale::Linear(
                 achart_view::LinearScale::new(
                     achart_view::Span::new(0.0, 1.0),
                     achart_view::Span::new(0.0, 1.0),

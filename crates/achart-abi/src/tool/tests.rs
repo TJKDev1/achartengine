@@ -1,8 +1,11 @@
 use achart_core::Timestamp;
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke, Weight};
-use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, PartShape, YScale};
-use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+use achart_tools::{Created, Drag, Drawn, Look, Part, PartShape};
+use achart_view::{
+    Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
+    YScale,
+};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -11,10 +14,43 @@ use crate::{
     DecodeError, MAX_CLIP_DEPTH, Request, Response, encode_create, encode_drag, encode_draw,
 };
 
-fn frame(value: YScale) -> Frame {
+fn frame(y: YScale) -> Frame {
     Frame {
-        time: TimeScale::new(Timestamp(-1_000), Timestamp(9_000), Span::new(0.0, 400.0)).unwrap(),
-        value,
+        x: XScale::Time(
+            TimeScale::new(Timestamp(-1_000), Timestamp(9_000), Span::new(0.0, 400.0)).unwrap(),
+        ),
+        y,
+    }
+}
+
+/// A frame on a session-time scale from -1000 to 9000 ns, over sessions cut from a longer list:
+/// their origin, 100, is less than the first one's open, 500.
+fn session_frame(y: YScale) -> Frame {
+    let sessions = Sessions::with_origin(
+        vec![
+            Session {
+                open: Timestamp(500),
+                close: Timestamp(2_000),
+            },
+            Session {
+                open: Timestamp(5_000),
+                close: Timestamp(8_000),
+            },
+        ],
+        100,
+    )
+    .unwrap();
+    Frame {
+        x: XScale::Session(
+            SessionScale::new(
+                sessions,
+                Timestamp(-1_000),
+                Timestamp(9_000),
+                Span::new(0.0, 400.0),
+            )
+            .unwrap(),
+        ),
+        y,
     }
 }
 
@@ -203,7 +239,7 @@ fn every_shape() -> Vec<PartShape> {
     ]
 }
 
-fn requests() -> [Request; 4] {
+fn requests() -> [Request; 6] {
     let drag = Drag {
         part: Part::Handle(1),
         from: Point::new(10.0, 20.0),
@@ -228,6 +264,16 @@ fn requests() -> [Request; 4] {
             state: vec![0xc0],
             frame: frame(log()),
             look: Look::Selected,
+        },
+        Request::Draw {
+            state: Vec::new(),
+            frame: session_frame(log()),
+            look: Look::Plain,
+        },
+        Request::Drag {
+            state: Vec::new(),
+            drag,
+            frame: session_frame(linear()),
         },
     ]
 }
@@ -261,7 +307,7 @@ fn tool_requests_and_responses_round_trip() {
 
 #[test]
 fn the_borrowing_encoders_match_the_requests() {
-    let [create, dragging, drawing, _] = requests();
+    let [create, dragging, drawing, ..] = requests();
     let Request::Create { at, frame } = &create else {
         panic!("the first request is a create");
     };
@@ -288,8 +334,8 @@ fn the_create_layout_is_fixed() {
     let mut expected = vec![0x93, 3];
     // The point: [1.0f32, 2.0f32].
     expected.extend_from_slice(&[0x92, 0xca, 0x3f, 0x80, 0, 0, 0xca, 0x40, 0, 0, 0]);
-    // The frame: [[-1000, 9000, [0.0, 400.0]], [0, [10.0, 20.0], [300.0, 0.0]]].
-    expected.extend_from_slice(&[0x92, 0x93, 0xd1, 0xfc, 0x18, 0xcd, 0x23, 0x28]);
+    // The frame: [[0, -1000, 9000, [0.0, 400.0]], [0, [10.0, 20.0], [300.0, 0.0]]].
+    expected.extend_from_slice(&[0x92, 0x94, 0, 0xd1, 0xfc, 0x18, 0xcd, 0x23, 0x28]);
     for value in [0.0, 400.0] {
         span_value(&mut expected, value, value == 0.0);
     }
@@ -298,6 +344,72 @@ fn the_create_layout_is_fixed() {
         span_value(&mut expected, value, first);
     }
     assert_eq!(bytes, expected);
+}
+
+#[test]
+fn the_session_time_layout_is_fixed() {
+    let bytes = encode_create(Point::new(1.0, 2.0), &session_frame(linear())).unwrap();
+    let mut expected = vec![0x93, 3];
+    expected.extend_from_slice(&[0x92, 0xca, 0x3f, 0x80, 0, 0, 0xca, 0x40, 0, 0, 0]);
+    // The x scale: [1, -1000, 9000, [0.0, 400.0], 100, [[500, 2000], [5000, 8000]]].
+    expected.extend_from_slice(&[0x92, 0x96, 1, 0xd1, 0xfc, 0x18, 0xcd, 0x23, 0x28]);
+    for value in [0.0, 400.0] {
+        span_value(&mut expected, value, value == 0.0);
+    }
+    expected.extend_from_slice(&[100, 0x92]);
+    expected.extend_from_slice(&[0x92, 0xcd, 0x01, 0xf4, 0xcd, 0x07, 0xd0]);
+    expected.extend_from_slice(&[0x92, 0xcd, 0x13, 0x88, 0xcd, 0x1f, 0x40]);
+    expected.extend_from_slice(&[0x93, 0]);
+    for (value, first) in [(10.0, true), (20.0, false), (300.0, true), (0.0, false)] {
+        span_value(&mut expected, value, first);
+    }
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn a_session_time_scale_without_sessions_writes_origin_0() {
+    let scale = SessionScale::new(
+        Sessions::new(Vec::new()).unwrap(),
+        Timestamp(-1_000),
+        Timestamp(9_000),
+        Span::new(0.0, 400.0),
+    )
+    .unwrap();
+    let frame = Frame {
+        x: XScale::Session(scale),
+        y: linear(),
+    };
+    let bytes = encode_create(Point::new(0.0, 0.0), &frame).unwrap();
+    let mut tail = Vec::new();
+    span_value(&mut tail, 400.0, false);
+    tail.extend_from_slice(&[0, 0x90]);
+    assert!(
+        bytes.windows(tail.len()).any(|window| window == tail),
+        "the pixels, origin 0 and no sessions: {bytes:x?}"
+    );
+    let request = Request::decode(&bytes).unwrap();
+    assert_eq!(
+        request,
+        Request::Create {
+            at: Point::new(0.0, 0.0),
+            frame
+        },
+        "it round-trips"
+    );
+    let origin_1 = replace(&bytes, &tail, &{
+        let mut other = tail.clone();
+        let at = other.len() - 2;
+        other[at] = 1;
+        other
+    });
+    assert!(
+        matches!(
+            Request::decode(&origin_1),
+            Err(DecodeError::Malformed { expected, .. }) if expected.starts_with("sessions")
+        ),
+        "origin 1 without sessions: {:?}",
+        Request::decode(&origin_1)
+    );
 }
 
 /// Appends one `f64` of a span, after the span's array marker if it is the first.
@@ -637,8 +749,47 @@ fn a_frame_whose_scale_wouldnt_build_is_refused() {
     );
     let not_a_scale = replace(&good, &[0x93, 1, 0x92], &[0x93, 2, 0x92]);
     let non_positive_log = replace(&good, &1.0_f64.to_be_bytes(), &(-1.0_f64).to_be_bytes());
+    let not_an_x_scale = replace(&good, &[0x94, 0, 0xd1], &[0x94, 2, 0xd1]);
+    let time_with_sessions = replace(&good, &[0x94, 0, 0xd1], &[0x94, 1, 0xd1]);
+    let session_good = encode_create(Point::new(0.0, 0.0), &session_frame(log())).unwrap();
+    let session_fields = replace(&session_good, &[0x96, 1, 0xd1], &[0x94, 1, 0xd1]);
+    // Both ends in the gap from 2000 to 5000: no open time between them.
+    let no_open_time = replace(
+        &session_good,
+        &[0xd1, 0xfc, 0x18, 0xcd, 0x23, 0x28],
+        &[0xcd, 0x0b, 0xb8, 0xcd, 0x0f, 0xa0],
+    );
+    // The first open moves to 50, before the origin of 100.
+    let origin_after_open = replace(
+        &session_good,
+        &[0xcd, 0x01, 0xf4, 0xcd, 0x07, 0xd0],
+        &[0xcd, 0x00, 0x32, 0xcd, 0x07, 0xd0],
+    );
+    let out_of_order = replace(
+        &session_good,
+        &[0xcd, 0x13, 0x88, 0xcd, 0x1f, 0x40],
+        &[0xcd, 0x01, 0xf4, 0xcd, 0x1f, 0x40],
+    );
+    let empty_session = replace(
+        &session_good,
+        &[0xcd, 0x01, 0xf4, 0xcd, 0x07, 0xd0],
+        &[0xcd, 0x07, 0xd0, 0xcd, 0x07, 0xd0],
+    );
+    let session_pair = replace(
+        &session_good,
+        &[0x92, 0xcd, 0x01, 0xf4],
+        &[0x93, 0xcd, 0x01, 0xf4],
+    );
     let cases = [
-        (empty_time, "a time scale"),
+        (empty_time, "an x scale"),
+        (not_an_x_scale, "an x scale"),
+        (time_with_sessions, "an x scale"),
+        (session_fields, "an x scale"),
+        (no_open_time, "an x scale"),
+        (origin_after_open, "sessions"),
+        (out_of_order, "sessions"),
+        (empty_session, "sessions"),
+        (session_pair, "sessions"),
         (not_a_scale, "a y scale"),
         (non_positive_log, "a y scale"),
     ];

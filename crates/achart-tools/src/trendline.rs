@@ -3,14 +3,14 @@
 use achart_core::Timestamp;
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
-use achart_view::Shape;
+use achart_view::{ChartPoint, Frame, Shape};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::convert::Infallible;
 use rmp::decode::{self, Bytes};
 use rmp::encode::{self, ByteBuf, ValueWriteError};
 
-use crate::{ChartPoint, Created, Drag, Drawn, Frame, Look, Part, PartShape, Tool, ToolError};
+use crate::{Created, Drag, Drawn, Look, Part, PartShape, Tool, ToolError};
 
 /// The trendline tool. Its drawings are [`TrendlineState`]s.
 ///

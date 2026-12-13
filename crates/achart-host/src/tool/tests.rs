@@ -2,8 +2,8 @@ use achart_abi::manifest::Role;
 use achart_abi::{Response, encode_create, encode_drag, encode_draw};
 use achart_core::Timestamp;
 use achart_draw::{Command, Dash, Point};
-use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError, YScale};
-use achart_view::{LinearScale, Span, TimeScale};
+use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError};
+use achart_view::{LinearScale, Span, TimeScale, XScale, YScale};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -19,8 +19,10 @@ type TestTool = PluginTool<TestPlugin<RefuseHostCalls>>;
 
 fn frame() -> Frame {
     Frame {
-        time: TimeScale::new(Timestamp(0), Timestamp(10), Span::new(0.0, 100.0)).unwrap(),
-        value: YScale::Linear(LinearScale::new(Span::new(0.0, 1.0), Span::new(10.0, 0.0)).unwrap()),
+        x: XScale::Time(
+            TimeScale::new(Timestamp(0), Timestamp(10), Span::new(0.0, 100.0)).unwrap(),
+        ),
+        y: YScale::Linear(LinearScale::new(Span::new(0.0, 1.0), Span::new(10.0, 0.0)).unwrap()),
     }
 }
 

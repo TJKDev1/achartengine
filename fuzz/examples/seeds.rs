@@ -17,8 +17,11 @@ use achart_core::{
 
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
-use achart_tools::{Drag, Drawn, Frame, Look, Part, PartShape, Tool, Trendline, YScale};
-use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
+use achart_view::{
+    Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
+    YScale,
+};
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
 
@@ -94,6 +97,10 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("revise", revise.encode()?),
         ("outputs_for", outputs_for.encode()?),
         (
+            "draw_session_time",
+            achart_abi::encode_draw(&trendline()?, &session_frame()?, Look::Plain)?,
+        ),
+        (
             "init_catalog",
             achart_abi::encode_init_catalog(&sma_settings().encode()?)?,
         ),
@@ -115,8 +122,12 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
 /// A frame on a linear y scale.
 fn linear_frame() -> Result<Frame, Box<dyn std::error::Error>> {
     Ok(Frame {
-        time: TimeScale::new(Timestamp(0), Timestamp(60_000), Span::new(0.0, 640.0))?,
-        value: YScale::Linear(LinearScale::new(
+        x: XScale::Time(TimeScale::new(
+            Timestamp(0),
+            Timestamp(60_000),
+            Span::new(0.0, 640.0),
+        )?),
+        y: YScale::Linear(LinearScale::new(
             Span::new(90.0, 110.0),
             Span::new(480.0, 0.0),
         )?),
@@ -126,9 +137,37 @@ fn linear_frame() -> Result<Frame, Box<dyn std::error::Error>> {
 /// A frame on a log y scale.
 fn log_frame() -> Result<Frame, Box<dyn std::error::Error>> {
     Ok(Frame {
-        time: TimeScale::new(Timestamp(-60_000), Timestamp(0), Span::new(0.0, 640.0))?,
-        value: YScale::Log(LogScale::new(
+        x: XScale::Time(TimeScale::new(
+            Timestamp(-60_000),
+            Timestamp(0),
+            Span::new(0.0, 640.0),
+        )?),
+        y: YScale::Log(LogScale::new(
             Span::new(1.0, 1000.0),
+            Span::new(480.0, 0.0),
+        )?),
+    })
+}
+
+/// A frame on a session-time scale: sessions every 10,000 ns, cut to the range as a host cuts
+/// them, so their origin isn't their first open.
+fn session_frame() -> Result<Frame, Box<dyn std::error::Error>> {
+    let every = (-3..10)
+        .map(|n| Session {
+            open: Timestamp(n * 10_000),
+            close: Timestamp(n * 10_000 + 6_000),
+        })
+        .collect();
+    let sessions = Sessions::new(every)?.between(Timestamp(0), Timestamp(60_000));
+    Ok(Frame {
+        x: XScale::Session(SessionScale::new(
+            sessions,
+            Timestamp(0),
+            Timestamp(60_000),
+            Span::new(0.0, 640.0),
+        )?),
+        y: YScale::Linear(LinearScale::new(
+            Span::new(90.0, 110.0),
             Span::new(480.0, 0.0),
         )?),
     })

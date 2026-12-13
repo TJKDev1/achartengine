@@ -230,8 +230,151 @@ fn errors_explain_themselves() {
             SessionError::SessionsOutOfOrder,
             "each session must open at or after the one before closes",
         ),
+        (
+            SessionError::OriginAfterOpen,
+            "the origin must not be after the first session's open",
+        ),
     ];
     for (error, message) in cases {
         assert_eq!(error.to_string(), message, "message for {error:?}");
+    }
+}
+
+#[test]
+fn the_origin_starts_the_session_time() {
+    assert_eq!(hours().origin(), Some(HOUR), "the first open by default");
+    assert_eq!(Sessions::new(vec![]).unwrap().origin(), None, "no sessions");
+    let later = Sessions::with_origin(vec![session(5, 6), session(10, 11)], 2 * HOUR).unwrap();
+    assert_eq!(later.origin(), Some(2 * HOUR), "as given");
+    // (time, session time, case), in minutes.
+    let cases = [
+        (300, 120, "the first open is at the origin"),
+        (330, 150, "inside the first session"),
+        (600, 180, "the next open"),
+        (
+            240,
+            60,
+            "before the first open time counts back from the origin",
+        ),
+        (720, 300, "after the last session"),
+    ];
+    for (time, expected, case) in cases {
+        assert_eq!(
+            later.session_time(Timestamp(time * MINUTE)),
+            expected * MINUTE,
+            "{case}"
+        );
+        assert_eq!(
+            later.time_at(expected * MINUTE),
+            Timestamp(time * MINUTE),
+            "back: {case}"
+        );
+    }
+    assert_eq!(
+        later.end_at_nanos(i128::from(60 * MINUTE)),
+        i128::from(240 * MINUTE),
+        "an end before the first open"
+    );
+}
+
+#[test]
+fn an_origin_after_the_first_open_is_refused() {
+    let cases = [
+        (5 * HOUR, Ok(())),
+        (5 * HOUR + 1, Err(SessionError::OriginAfterOpen)),
+        (i64::MIN, Ok(())),
+    ];
+    for (origin, expected) in cases {
+        assert_eq!(
+            Sessions::with_origin(vec![session(5, 6)], origin).map(|_| ()),
+            expected,
+            "origin {origin}"
+        );
+    }
+    assert!(
+        Sessions::with_origin(vec![], i64::MAX).is_ok(),
+        "no sessions have no open to be after"
+    );
+    assert_eq!(
+        Sessions::with_origin(vec![session(2, 1)], 0),
+        Err(SessionError::EmptySession),
+        "the sessions are checked too"
+    );
+}
+
+#[test]
+fn sessions_between_two_times_map_them_as_the_whole_list() {
+    let all = hours();
+    // (from, to, sessions kept, case), in hours.
+    let cases: [(i64, i64, &[Session], &str); 7] = [
+        (
+            0,
+            12,
+            &[session(1, 2), session(5, 6), session(6, 8), session(10, 11)],
+            "all",
+        ),
+        (
+            3,
+            4,
+            &[session(1, 2), session(5, 6)],
+            "a gap: the session before and after",
+        ),
+        (
+            5,
+            5,
+            &[session(5, 6), session(6, 8)],
+            "an open: from it to the next",
+        ),
+        (7, 9, &[session(6, 8), session(10, 11)], "into a gap"),
+        (11, 12, &[session(10, 11)], "after the last"),
+        (-2, 0, &[session(1, 2)], "before the first"),
+        (
+            9,
+            3,
+            &[session(1, 2), session(5, 6), session(6, 8), session(10, 11)],
+            "reversed",
+        ),
+    ];
+    for (from, to, kept, case) in cases {
+        let between = all.between(Timestamp(from * HOUR), Timestamp(to * HOUR));
+        let listed: Vec<Session> = between.iter().collect();
+        assert_eq!(listed, kept, "{case}");
+        let first = kept.first().map(|session| session.open);
+        assert_eq!(
+            between.origin(),
+            first.map(|open| all.session_time(open)),
+            "origin: {case}"
+        );
+        assert_maps_as(&between, &all, from.min(to) * 60..=from.max(to) * 60, case);
+    }
+}
+
+#[test]
+fn no_sessions_cut_to_no_sessions() {
+    let none = Sessions::new(vec![]).unwrap();
+    assert_eq!(none.between(Timestamp(0), Timestamp(9)), none);
+}
+
+/// Asserts that `part` maps every tenth minute of `minutes` to and from session time as `all`
+/// does.
+fn assert_maps_as(
+    part: &Sessions,
+    all: &Sessions,
+    minutes: core::ops::RangeInclusive<i64>,
+    case: &str,
+) {
+    for minute in minutes.step_by(10) {
+        let time = Timestamp(minute * MINUTE);
+        let session_time = all.session_time(time);
+        assert_eq!(
+            part.session_time(time),
+            session_time,
+            "minute {minute}: {case}"
+        );
+        assert_eq!(
+            part.time_at(session_time),
+            all.time_at(session_time),
+            "back from minute {minute}: {case}"
+        );
     }
 }

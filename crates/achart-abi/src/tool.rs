@@ -10,8 +10,11 @@ use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightTo
 use achart_draw::{
     Color, Command, Dash, DashPattern, Font, Length, Paint, Point, Rect, Stroke, Weight,
 };
-use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, PartShape, YScale};
-use achart_view::{LinearScale, LogScale, Shape, Span, TimeScale};
+use achart_tools::{Created, Drag, Drawn, Look, Part, PartShape};
+use achart_view::{
+    Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
+    YScale,
+};
 use alloc::vec::Vec;
 
 use crate::DecodeError;
@@ -51,6 +54,10 @@ const SURFACE: u64 = 3;
 const BODY: u64 = 0;
 const HANDLE: u64 = 1;
 
+/// The tags of [`XScale`]'s variants.
+const TIME: u64 = 0;
+const SESSION_TIME: u64 = 1;
+
 /// The tags of [`YScale`]'s variants.
 const LINEAR: u64 = 0;
 const LOG: u64 = 1;
@@ -59,14 +66,11 @@ const LOG: u64 = 1;
 const PLAIN: u64 = 0;
 const SELECTED: u64 = 1;
 
-/// Writes a frame as `[time scale, y scale]`.
+/// Writes a frame as `[x scale, y scale]`.
 pub(crate) fn write_frame(writer: &mut Writer, frame: &Frame) {
     writer.array(2);
-    writer.array(3);
-    writer.int(frame.time.start().0);
-    writer.int(frame.time.end().0);
-    write_span(writer, frame.time.pixels());
-    let (tag, domain, pixels) = match frame.value {
+    write_x_scale(writer, &frame.x);
+    let (tag, domain, pixels) = match frame.y {
         YScale::Linear(scale) => (LINEAR, scale.domain(), scale.pixels()),
         YScale::Log(scale) => (LOG, scale.domain(), scale.pixels()),
     };
@@ -79,17 +83,84 @@ pub(crate) fn write_frame(writer: &mut Writer, frame: &Frame) {
 /// Reads a frame, building each scale with its constructor so its invariants hold.
 pub(crate) fn read_frame(reader: &mut Reader<'_>) -> Result<Frame, DecodeError> {
     reader.fields(2, "a frame: an array of 2")?;
-    let at = reader.at();
-    reader.fields(3, "a time scale: an array of 3")?;
-    let start = Timestamp(reader.int("a time scale's start: an integer")?);
-    let end = Timestamp(reader.int("a time scale's end: an integer")?);
-    let pixels = read_span(reader)?;
-    let time = TimeScale::new(start, end, pixels)
-        .map_err(|_invalid| malformed("a time scale: distinct times and finite pixels", at))?;
     Ok(Frame {
-        time,
-        value: read_y_scale(reader)?,
+        x: read_x_scale(reader)?,
+        y: read_y_scale(reader)?,
     })
+}
+
+/// Writes an x scale as `[0, start, end, pixels]` for a time scale, or
+/// `[1, start, end, pixels, origin, sessions]` for a session-time scale, whose sessions are
+/// `[open, close]` pairs and whose origin is the session time of the first one's open, 0 if
+/// there are none.
+fn write_x_scale(writer: &mut Writer, x: &XScale) {
+    match x {
+        XScale::Time(scale) => {
+            writer.array(4);
+            writer.uint(TIME);
+            writer.int(scale.start().0);
+            writer.int(scale.end().0);
+            write_span(writer, scale.pixels());
+        }
+        XScale::Session(scale) => {
+            let sessions = scale.sessions();
+            writer.array(6);
+            writer.uint(SESSION_TIME);
+            writer.int(scale.start().0);
+            writer.int(scale.end().0);
+            write_span(writer, scale.pixels());
+            writer.int(sessions.origin().unwrap_or(0));
+            writer.array(sessions.iter().count());
+            for session in sessions.iter() {
+                writer.array(2);
+                writer.int(session.open.0);
+                writer.int(session.close.0);
+            }
+        }
+    }
+}
+
+fn read_x_scale(reader: &mut Reader<'_>) -> Result<XScale, DecodeError> {
+    const EXPECTED: &str = "an x scale: [0, start, end, pixels] or \
+                            [1, start, end, pixels, origin, sessions], with a valid domain";
+    let at = reader.at();
+    let fields = reader.array(EXPECTED)?;
+    let tag = reader.uint(EXPECTED)?;
+    let start = Timestamp(reader.int(EXPECTED)?);
+    let end = Timestamp(reader.int(EXPECTED)?);
+    let pixels = read_span(reader)?;
+    let scale = match (tag, fields) {
+        (TIME, 4) => TimeScale::new(start, end, pixels).map(XScale::Time),
+        (SESSION_TIME, 6) => {
+            let sessions = read_sessions(reader)?;
+            SessionScale::new(sessions, start, end, pixels).map(XScale::Session)
+        }
+        _ => return Err(malformed(EXPECTED, at)),
+    };
+    scale.map_err(|_invalid| malformed(EXPECTED, at))
+}
+
+/// Reads a session-time scale's `origin, sessions`.
+fn read_sessions(reader: &mut Reader<'_>) -> Result<Sessions, DecodeError> {
+    const EXPECTED: &str = "sessions: an origin at or before the first open, or 0 without \
+                            sessions, then [open, close] pairs in order, each closing after it \
+                            opens";
+    let at = reader.at();
+    let origin = reader.int(EXPECTED)?;
+    let len = reader.array(EXPECTED)?;
+    let mut sessions = reader.vec_for(len);
+    for _ in 0..len {
+        reader.fields(2, EXPECTED)?;
+        sessions.push(Session {
+            open: Timestamp(reader.int(EXPECTED)?),
+            close: Timestamp(reader.int(EXPECTED)?),
+        });
+    }
+    // A list without sessions has no origin, and writes 0: one form for each scale.
+    if sessions.is_empty() && origin != 0 {
+        return Err(malformed(EXPECTED, at));
+    }
+    Sessions::with_origin(sessions, origin).map_err(|_invalid| malformed(EXPECTED, at))
 }
 
 fn read_y_scale(reader: &mut Reader<'_>) -> Result<YScale, DecodeError> {

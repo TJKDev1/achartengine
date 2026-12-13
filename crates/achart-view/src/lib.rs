@@ -7,9 +7,10 @@
 //! the [`ChartLayout`], which splits a window into charts and links their crosshairs and
 //! symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
-//! few marks per column. An [`AxisFit`] is what a series asks its axis to fit. A [`Locale`]
-//! writes the numbers and times that tick labels and tooltips show, and [`hit_test`] finds the
-//! series row, drawing or handle under a point.
+//! few marks per column. A [`Frame`] holds the scales a drawing tool or a series draws with. An
+//! [`AxisFit`] is what a series asks its axis to fit. A [`Locale`] writes the numbers and times
+//! that tick labels and tooltips show, and [`hit_test`] finds the series row, drawing or handle
+//! under a point.
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -21,6 +22,7 @@ mod crosshair;
 mod detail;
 mod fit;
 mod format;
+mod frame;
 mod hit;
 mod layout;
 mod panes;
@@ -36,6 +38,7 @@ pub use fit::{AxisFit, AxisScale, FitColumn, SeriesFit};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
+pub use frame::{ChartPoint, Frame, XScale, YScale};
 pub use hit::{ControlId, Hit, HitShape, Shape, Target, hit_test};
 pub use layout::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,

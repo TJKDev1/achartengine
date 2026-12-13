@@ -21,7 +21,7 @@ use achart_indicators::Sma;
 use achart_market_series::{CandleStyle, candles};
 use achart_series::line;
 use achart_sources::RandomWalk;
-use achart_tools::{ChartPoint, Editor, Frame, Response, Tool, Trendline, TrendlineState, YScale};
+use achart_tools::{ChartPoint, Editor, Frame, Response, Tool, Trendline, TrendlineState};
 use achart_view::{
     HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, hit_test,
 };
@@ -259,8 +259,8 @@ fn column<'a>(bars: &'a Dataset, name: &str) -> Result<&'a [f64], Failure> {
 /// The frame drawings are placed in, from the chart's scales.
 fn frame(x: TimeScale, y: LinearScale) -> Frame {
     Frame {
-        time: x,
-        value: YScale::Linear(y),
+        x: x.into(),
+        y: y.into(),
     }
 }
 

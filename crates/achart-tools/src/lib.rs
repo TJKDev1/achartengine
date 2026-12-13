@@ -10,6 +10,9 @@
 //! calls, so the same calls cross the plugin ABI: `achart-host`'s `PluginTool` runs a tool
 //! plugin as a `Tool` (ADR 0048).
 //!
+//! Tools take the view's [`Frame`], and series will too (#286), so a tool draws on a time or a
+//! session-time x scale and a linear or log y scale (ADR 0065).
+//!
 //! The [`Editor`] turns input events into those calls. It hit-tests a press against the
 //! drawings, selects the one hit, keeps a draft of the drawing being created or dragged, and
 //! makes one graph edit when the gesture ends: an add, a new state or a remove. An undo takes
@@ -23,9 +26,8 @@
 
 extern crate alloc;
 
-use achart_core::Timestamp;
 use achart_draw::{Command, Point};
-use achart_view::{LinearScale, LogScale, Shape, TimeScale};
+use achart_view::Shape;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -35,6 +37,10 @@ mod trendline;
 
 pub use editor::{Editor, Layer, Response};
 pub use trendline::{Trendline, TrendlineState};
+
+/// The view's frame, which a tool's calls take, and the chart points it maps, which a
+/// trendline's state holds. They are `achart-view`'s, shared with series (ADR 0065).
+pub use achart_view::{ChartPoint, Frame};
 
 /// A kind of drawing: what its state means, how it is made and dragged, and how it looks.
 ///
@@ -124,95 +130,6 @@ pub enum Look {
     Selected,
 }
 
-/// A point on a chart in the data's terms: a time on the x-axis and a value on the y-axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ChartPoint {
-    /// The time.
-    pub time: Timestamp,
-    /// The value, such as a price.
-    pub value: f64,
-}
-
-/// The scales of the plot a drawing is on, which map chart points to pixels and back.
-///
-/// Drawings are placed by time and value, so they stay on their bars when the view pans or
-/// zooms. They are keyed by time because the view's [`Viewport`](achart_view::Viewport) is;
-/// charts keyed by something else need a viewport first.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frame {
-    /// The x scale.
-    pub time: TimeScale,
-    /// The y scale of the axis the drawing is on.
-    pub value: YScale,
-}
-
-/// A y scale a drawing can be on.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum YScale {
-    /// A linear scale.
-    Linear(LinearScale),
-    /// A log scale.
-    Log(LogScale),
-}
-
-impl Frame {
-    /// Where `point` is on screen.
-    #[must_use]
-    pub fn pixel_of(&self, point: ChartPoint) -> Point {
-        let (x, y) = self.pixels_of(point);
-        pixel(x, y)
-    }
-
-    /// The chart point at pixel `at`.
-    #[must_use]
-    pub fn point_at(&self, at: Point) -> ChartPoint {
-        ChartPoint {
-            time: self.time.time_at(f64::from(at.x)),
-            value: self.value.value_at(f64::from(at.y)),
-        }
-    }
-
-    /// `point` shifted on screen by the pixels from `from` to `to`.
-    ///
-    /// Shifting in pixels keeps a drawing's shape on a log scale.
-    #[must_use]
-    pub fn moved(&self, point: ChartPoint, from: Point, to: Point) -> ChartPoint {
-        let (x, y) = self.pixels_of(point);
-        ChartPoint {
-            time: self.time.time_at(x + f64::from(to.x) - f64::from(from.x)),
-            value: self.value.value_at(y + f64::from(to.y) - f64::from(from.y)),
-        }
-    }
-
-    /// Where `point` is on screen, in `f64` pixels.
-    fn pixels_of(&self, point: ChartPoint) -> (f64, f64) {
-        (
-            self.time.pixel_of(point.time),
-            self.value.pixel_of(point.value),
-        )
-    }
-}
-
-impl YScale {
-    /// The pixel position of `value`.
-    #[must_use]
-    pub fn pixel_of(&self, value: f64) -> f64 {
-        match self {
-            Self::Linear(scale) => scale.pixel_of(value),
-            Self::Log(scale) => scale.pixel_of(value),
-        }
-    }
-
-    /// The value at pixel position `pixel`.
-    #[must_use]
-    pub fn value_at(&self, pixel: f64) -> f64 {
-        match self {
-            Self::Linear(scale) => scale.value_at(pixel),
-            Self::Log(scale) => scale.value_at(pixel),
-        }
-    }
-}
-
 /// Why a tool or the editor couldn't do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolError {
@@ -249,15 +166,6 @@ impl fmt::Display for ToolError {
 }
 
 impl core::error::Error for ToolError {}
-
-/// A point from `f64` pixels, which draw commands hold as `f32`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "pixel positions fit an f32 to well under a pixel"
-)]
-fn pixel(x: f64, y: f64) -> Point {
-    Point::new(x as f32, y as f32)
-}
 
 #[cfg(test)]
 mod tests;
