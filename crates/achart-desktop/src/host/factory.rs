@@ -213,7 +213,8 @@ impl NodeFactory for Factory<'_> {
             | DesktopError::Window(_)
             | DesktopError::Icon(_)
             | DesktopError::Preferences(_)
-            | DesktopError::Invoke(_) => NodeError {
+            | DesktopError::Invoke(_)
+            | DesktopError::Exit { .. } => NodeError {
                 message: error.to_string(),
             },
         })?;

@@ -13,8 +13,8 @@ use winit::dpi::PhysicalSize;
 use winit::window::Theme as SystemTheme;
 
 use super::{
-    MultiWindowApp, ONLY, OneWindow, attributes, monotonic_now, next_step_at, system_mode_change,
-    windows_to_change,
+    MultiWindowApp, ONLY, OneWindow, attributes, last_call, monotonic_now, next_step_at,
+    system_mode_change, windows_to_change,
 };
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
@@ -33,6 +33,10 @@ struct Recorder {
     close_requests: usize,
     /// The modes the system showed.
     system_modes: Vec<Mode>,
+    /// For each last call, whether a failure stopped the app.
+    exits: Vec<bool>,
+    /// Whether the last call fails, as an app's does when its save fails.
+    exit_fails: bool,
 }
 
 const DRAWN: Command = Command::Text {
@@ -81,6 +85,19 @@ impl App for Recorder {
     fn system_mode_changed(&mut self, mode: Mode) -> bool {
         self.system_modes.push(mode);
         self.changed
+    }
+
+    fn exiting(
+        &mut self,
+        _: &mut Host,
+        failure: Option<&DesktopError>,
+    ) -> Result<(), DesktopError> {
+        self.exits.push(failure.is_some());
+        if self.exit_fails {
+            Err(DesktopError::NotANode("the save".into()))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -389,5 +406,102 @@ fn every_window_gets_the_title_and_the_icon() {
     assert!(
         attributes("chart".into(), &options).window_icon.is_some(),
         "the app's icon"
+    );
+}
+
+/// What [`last_call`] left as the loop's failure.
+#[derive(Debug, PartialEq)]
+enum Left {
+    Nothing,
+    /// The step failure that stopped the loop.
+    Failure,
+    /// The failed save.
+    Save,
+    /// Both, as [`DesktopError::Exit`].
+    Both,
+}
+
+fn left(failure: Option<&DesktopError>) -> Left {
+    match failure {
+        None => Left::Nothing,
+        Some(DesktopError::Step(_)) => Left::Failure,
+        Some(DesktopError::NotANode(save)) if save == "the save" => Left::Save,
+        Some(DesktopError::Exit { failure, save }) => {
+            assert!(matches!(**failure, DesktopError::Step(_)), "{failure:?}");
+            assert!(matches!(**save, DesktopError::NotANode(_)), "{save:?}");
+            Left::Both
+        }
+        Some(other) => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn an_app_with_open_windows_gets_a_last_call_as_the_loop_ends() {
+    let folder = empty_folder("last-call");
+    let mut host = Host::new(1, FileStorage::new(&folder, 1000)).unwrap();
+    // Whether the window is open, whether a failure stopped the loop, whether the save fails;
+    // then the calls the app got, and the failure the loop returns.
+    let cases = [
+        (
+            "a quit from the app menu",
+            true,
+            false,
+            false,
+            vec![false],
+            Left::Nothing,
+        ),
+        ("a failure", true, true, false, vec![true], Left::Failure),
+        (
+            "a failed save after a quit",
+            true,
+            false,
+            true,
+            vec![false],
+            Left::Save,
+        ),
+        (
+            "a failure and a failed save",
+            true,
+            true,
+            true,
+            vec![true],
+            Left::Both,
+        ),
+        (
+            "closed, so saved already",
+            false,
+            true,
+            true,
+            vec![],
+            Left::Failure,
+        ),
+    ];
+    for (case, open, failed, save_fails, exits, expected) in cases {
+        let mut one = OneWindow {
+            title: "chart".into(),
+            app: Recorder {
+                exit_fails: save_fails,
+                ..Recorder::default()
+            },
+            open,
+        };
+        let mut failure = failed.then(|| DesktopError::Step(Vec::new()));
+        last_call(&mut one, &mut host, &mut failure);
+        assert_eq!(one.app.exits, exits, "{case}");
+        assert_eq!(left(failure.as_ref()), expected, "{case}");
+    }
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_exit_error_names_the_failure_and_the_save() {
+    let error = DesktopError::Exit {
+        failure: Box::new(DesktopError::UnknownPlugin("a".into())),
+        save: Box::new(DesktopError::NotANode("b".into())),
+    };
+    assert_eq!(
+        error.to_string(),
+        "no plugin `a` is loaded, and the save before exiting failed: \
+         `b` is neither a compute nor a sink plugin"
     );
 }

@@ -112,6 +112,13 @@ pub enum DesktopError {
     Preferences(PreferencesError),
     /// The bus refused a command the user ran.
     Invoke(InvokeError),
+    /// A failure stopped the app, and the app's save in its last call failed too.
+    Exit {
+        /// What stopped the app.
+        failure: Box<DesktopError>,
+        /// Why the save failed.
+        save: Box<DesktopError>,
+    },
 }
 
 impl fmt::Display for DesktopError {
@@ -135,6 +142,9 @@ impl fmt::Display for DesktopError {
             Self::Icon(error) => write!(f, "bad window icon: {error}"),
             Self::Preferences(error) => write!(f, "preferences error: {error}"),
             Self::Invoke(error) => write!(f, "couldn't run the command: {error}"),
+            Self::Exit { failure, save } => {
+                write!(f, "{failure}, and the save before exiting failed: {save}")
+            }
         }
     }
 }
@@ -153,6 +163,8 @@ impl std::error::Error for DesktopError {
             Self::Icon(error) => Some(error),
             Self::Preferences(error) => Some(error),
             Self::Invoke(error) => Some(error),
+            // `Display` prints both errors, and the chain goes on from the failure.
+            Self::Exit { failure, .. } => failure.source(),
             Self::NotANode(_) | Self::AlreadyLoaded(_) | Self::UnknownPlugin(_) | Self::Step(_) => {
                 None
             }
