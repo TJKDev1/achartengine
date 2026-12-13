@@ -43,7 +43,10 @@ winit = { version = "0.30.13", default-features = false, features = [
 # toolchain, and certificates are checked against the operating system's store.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
+tungstenite = { version = "0.30", default-features = false, features = [
+  "handshake",
+  "__rustls-tls",
+] }
 ureq = { version = "3.6", default-features = false, features = [
   "rustls-no-provider",
   "platform-verifier",
