@@ -139,6 +139,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **view:** `YAxis::y_span` fits the `SeriesFit` of each series on the axis, the columns and
   values its `AxisFit` declares read from its input datasets, in place of `SeriesValues`, which
   is gone (#316, ADR 0065).
+- **draw:** `color.surface` is `color.surface-1`, the first of four surfaces above the
+  background, and `ColorToken::Surface` is `Surface1`. Theme files still read the old name for
+  two releases, with a `Warning::Renamed`, and so does a layer saved in `workspace.json`.
+  `Theme::paint` and `Theme::resolve_tokens` take the step of the ladder they draw on, `Paint`
+  has `Raised` and `Surface` variants, and `Reason` and `Warning` have new variants, so
+  exhaustive matches on them need new arms. `ThemeFile::MAX_SKIPPED` is `MAX_NOTED`, as it caps
+  `Layer::renamed` too (#266, ADR 0061).
 
 ### Added
 
@@ -217,6 +224,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Theme::weight` and `Theme::dash`. The wgpu frontend draws dashes and dots. The area series'
   default line, the chart's crosshair and trendlines name their dash tokens, and the
   `color-blind` layer dashes the fifth to eighth series lines (#266, ADR 0061).
+- **draw, abi:** the ladder of surfaces, `color.background` and `color.surface-1` to
+  `color.surface-4`. A theme value may read `{surface}`, the step it's drawn on, or
+  `{surface+1}` to `{surface+4}` above it, and a token whose value uses them is resolved again
+  on steps 1 to 3. `Paint::Raised` names a colour token raised some steps, and `Paint::Surface`
+  a step of the ladder, which a tool plugin sends as `[2, name, steps]` and `[3, steps]`.
+  `Theme::warnings` reports steps too close to tell apart (#266, ADR 0061).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a

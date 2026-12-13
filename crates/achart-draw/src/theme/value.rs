@@ -21,9 +21,10 @@ use crate::{Color, DashPattern, Oklab, Oklch};
 /// A number is written as Rust and TOML write one, such as `2`, `-0.5` or `1e3`. A colour is hex,
 /// `#rrggbb` or `#rrggbbaa`, or OKLCH as CSS writes it, such as `oklch(0.62 0.15 160 / 0.5)`.
 /// `{color.up}` is the value of another token, and `below({color.up})` its value from the layers
-/// under the one that wrote it. The functions are `mix(a, b, t)`, which blends colour `a` toward
-/// `b` by `t` in OKLab, and `alpha(c, t)`, which multiplies a colour's opacity by `t`. Spaces may
-/// go between the parts.
+/// under the one that wrote it. `{surface}` is the step of the ladder of surfaces the value is
+/// drawn on, and `{surface+1}` to `{surface+4}` the steps above it (ADR 0061). The functions are
+/// `mix(a, b, t)`, which blends colour `a` toward `b` by `t` in OKLab, and `alpha(c, t)`, which
+/// multiplies a colour's opacity by `t`. Spaces may go between the parts.
 ///
 /// A value is at most [`Value::MAX_LENGTH`] bytes long, and its calls nest at most
 /// [`Value::MAX_DEPTH`] deep.
@@ -218,6 +219,39 @@ impl Value {
         Self {
             text: "0".to_owned(),
             form: Form::Product(vec![Term::Number(0.0)]),
+        }
+    }
+
+    /// The names of the tokens the value refers to, with or without `below`, in the order they're
+    /// written.
+    pub(super) fn names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        match &self.form {
+            Form::Product(terms) => names_in(terms, &mut names),
+            Form::Font(parts) => {
+                for part in parts {
+                    if let FontPart::Font(term) = part {
+                        names_in(core::slice::from_ref(term), &mut names);
+                    }
+                }
+            }
+            Form::Dash(_) => {}
+        }
+        names
+    }
+}
+
+/// Adds the names of the tokens `terms` refer to onto `names`.
+fn names_in<'a>(terms: &'a [Term], names: &mut Vec<&'a str>) {
+    for term in terms {
+        match term {
+            Term::Reference(name) | Term::Below(name) => names.push(name),
+            Term::Call { arguments, .. } => {
+                for argument in arguments {
+                    names_in(argument, names);
+                }
+            }
+            Term::Number(_) | Term::Color(_) => {}
         }
     }
 }

@@ -12,7 +12,7 @@ const STONE: &str = "
 # Stone: warm greys, rounder panels.
 base = \"default\"
 knob.roundness = 1.25
-color.handle-fill = \"{color.surface}\"
+color.handle-fill = \"{color.surface-1}\"
   width.line = \"2 * {knob.weight}\"
 
 [light]
@@ -49,7 +49,7 @@ fn a_theme_file_sets_values_for_both_modes_and_for_each() {
     );
     assert_eq!(
         file.layer.values.get(&handle),
-        Some(&value("{color.surface}")),
+        Some(&value("{color.surface-1}")),
         "a reference"
     );
     assert_eq!(file.layer.values.len(), 3, "the values for both");
@@ -82,7 +82,7 @@ fn a_theme_file_sets_values_for_both_modes_and_for_each() {
     assert_eq!(dark.color(ColorToken::Text), hex(0xed_e7_dc), "ink");
     assert_eq!(
         dark.color(ColorToken::HandleFill),
-        dark.color(ColorToken::Surface),
+        dark.color(ColorToken::Surface1),
         "dark handle"
     );
 }
@@ -186,7 +186,7 @@ fn a_name_is_skipped_once_and_at_most_100_are_kept() {
             text
         })
     };
-    let hundred = parse(&names(ThemeFile::MAX_SKIPPED)).unwrap();
+    let hundred = parse(&names(ThemeFile::MAX_NOTED)).unwrap();
     assert_eq!(hundred.layer.skipped.len(), 100, "all 100");
     assert_eq!(
         hundred
@@ -197,7 +197,7 @@ fn a_name_is_skipped_once_and_at_most_100_are_kept() {
         Some("unknown.n99"),
         "the last"
     );
-    let more = parse(&names(ThemeFile::MAX_SKIPPED + 1)).unwrap();
+    let more = parse(&names(ThemeFile::MAX_NOTED + 1)).unwrap();
     assert_eq!(more.layer.skipped, hundred.layer.skipped, "the first 100");
 }
 

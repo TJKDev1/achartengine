@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 mod commands;
 mod file;
+mod surface;
 mod typed;
 
 /// A layer called `name` with each token set to its value in both modes.
@@ -132,7 +133,7 @@ fn low_contrast_is_a_warning() {
         warnings,
         [
             (ColorToken::Text, ColorToken::Background, 2.3, 4.5),
-            (ColorToken::Text, ColorToken::Surface, 2.09, 4.5),
+            (ColorToken::Text, ColorToken::Surface1, 2.09, 4.5),
         ],
         "grey text on white"
     );
@@ -164,11 +165,15 @@ fn see_through_colours_are_laid_over_what_is_behind_them() {
         (ratio - contrast(grey, Color::rgb(255, 255, 255))).abs() < 1e-9,
         "{ratio}"
     );
-    // A see-through surface is laid over the background.
-    let glass = layer("glass", &[(Token::Color(ColorToken::Surface), "#00000000")]);
+    // A see-through surface is laid over the background, so text on it passes, and it can't be
+    // told apart from the background.
+    let glass = layer(
+        "glass",
+        &[(Token::Color(ColorToken::Surface1), "#00000000")],
+    );
     assert_eq!(
         Theme::from_layers(Mode::Light, vec![glass]).warnings(),
-        [],
+        [Warning::FlatLadder { step: 1 }],
         "a clear surface shows the background"
     );
 }
@@ -203,7 +208,7 @@ fn the_greys_land_near_the_old_palettes() {
         (Mode::Dark, [0x1e_22_2d, 0x2a_2e_39, 0x78_7b_86, 0x95_98_a1]),
     ];
     let greys = [
-        ColorToken::Surface,
+        ColorToken::Surface1,
         ColorToken::Grid,
         ColorToken::Border,
         ColorToken::TextMuted,
@@ -365,8 +370,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 62,
-        "21 colours, 12 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 65,
+        "24 colours, 12 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();
@@ -468,7 +473,7 @@ fn colours_follow_their_knobs() {
         hex(0xf5_f2_ec),
         "handle"
     );
-    let surface = theme.color(ColorToken::Surface).to_oklch();
+    let surface = theme.color(ColorToken::Surface1).to_oklch();
     assert!(
         surface.hue > 60.0 && surface.hue < 90.0 && surface.chroma > 0.005,
         "a warm canvas gives warm greys: {surface:?}"
@@ -478,7 +483,7 @@ fn colours_follow_their_knobs() {
 
     let flat = layer("flat", &[(Token::Knob(Knob::Contrast), "0")]);
     let flat = Theme::new(Mode::Dark).with(flat);
-    for token in [ColorToken::Surface, ColorToken::Border, ColorToken::Grid] {
+    for token in [ColorToken::Surface1, ColorToken::Border, ColorToken::Grid] {
         assert_eq!(
             flat.color(token),
             flat.color(ColorToken::Background),
@@ -1076,9 +1081,9 @@ fn layers_go_on_top() {
 fn paints_and_lengths_resolve_through_the_theme() {
     let pink = Color::rgb(255, 0, 255);
     let theme = Theme::new(Mode::Light);
-    assert_eq!(theme.paint(Paint::Color(pink)), pink, "a colour stays");
+    assert_eq!(theme.paint(Paint::Color(pink), 0), pink, "a colour stays");
     assert_eq!(
-        theme.paint(ColorToken::Text.into()),
+        theme.paint(ColorToken::Text.into(), 0),
         hex(0x13_17_22),
         "a token resolves"
     );

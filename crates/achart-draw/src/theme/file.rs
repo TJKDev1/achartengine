@@ -19,7 +19,7 @@ use super::{BuiltIn, Layer, Mode, Theme, Token, Value, ValueError};
 /// # Stone: warm greys, rounder panels.
 /// base = "default"
 /// knob.roundness = 1.25
-/// color.handle-fill = "{color.surface}"
+/// color.handle-fill = "{color.surface-1}"
 ///
 /// [light]
 /// knob.canvas = "#f5f2ec"
@@ -34,7 +34,8 @@ use super::{BuiltIn, Layer, Mode, Theme, Token, Value, ValueError};
 /// Blank lines and lines starting with `#` are skipped, and as in TOML a `#` after a closing quote,
 /// a number or a section's `]` starts a comment. A name that isn't a token, such as a typo or a
 /// token from a newer engine, is skipped and kept in [`Layer::skipped`], so a theme written for a
-/// newer app still loads.
+/// newer app still loads. A token's old name reads as its new one, and is kept in
+/// [`Layer::renamed`], whether it names the token set or one a value refers to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThemeFile {
     /// `base`: the name of the theme this one builds on, which lies under it. A [`BuiltIn`]
@@ -51,9 +52,9 @@ impl ThemeFile {
     /// size of a theme that sets every token in both modes.
     pub const MAX_SIZE: usize = 64 * 1024;
 
-    /// The most names [`Layer::skipped`] keeps from one file. A file can repeat a name or list
-    /// many, and a list of warnings that long helps nobody.
-    pub const MAX_SKIPPED: usize = 100;
+    /// The most names [`Layer::skipped`] or [`Layer::renamed`] keeps from one file. A file can
+    /// repeat a name or list many, and a list of warnings that long helps nobody.
+    pub const MAX_NOTED: usize = 100;
 
     /// Reads a theme file into a layer called `name`.
     ///
@@ -140,19 +141,18 @@ impl ThemeFile {
         name: &str,
         value: &str,
     ) -> Result<(), Problem> {
-        let Some(token) = Token::from_name(name) else {
-            let skipped = &mut self.layer.skipped;
-            if skipped.len() < Self::MAX_SKIPPED && !skipped.iter().any(|seen| seen == name) {
-                skipped.push(name.to_owned());
-            }
+        let Some(token) = self.layer.read_name(name) else {
+            self.layer.skip(name);
             return Ok(());
         };
+        let value = read_value(token, value)?;
+        self.layer.note_old_references(&value);
         let values = match section {
             None => &mut self.layer.values,
             Some(Mode::Light) => &mut self.layer.light,
             Some(Mode::Dark) => &mut self.layer.dark,
         };
-        insert_new(values, token, read_value(token, value)?, name)
+        insert_new(values, token, value, name)
     }
 }
 

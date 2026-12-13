@@ -274,7 +274,7 @@ impl<'t> Panel<'t> {
             self.commands.push(note);
         }
         let mut commands = vec![
-            fill(self.frame, ColorToken::Surface),
+            fill(self.frame, ColorToken::Surface1),
             outline(self.frame, ColorToken::Border),
         ];
         commands.append(&mut self.commands);
@@ -318,7 +318,7 @@ impl<'t> Panel<'t> {
         );
         Screen {
             commands: vec![
-                fill(self.frame, ColorToken::Surface),
+                fill(self.frame, ColorToken::Surface1),
                 outline(self.frame, ColorToken::Border),
                 note,
             ],
@@ -330,7 +330,7 @@ impl<'t> Panel<'t> {
     fn button(&mut self, id: ControlId, label: &str, kind: ButtonKind, rect: Rect) {
         let (background, text) = match kind {
             ButtonKind::Primary => (ColorToken::Accent, ColorToken::OnAccent),
-            ButtonKind::Secondary => (ColorToken::Surface, ColorToken::Text),
+            ButtonKind::Secondary => (ColorToken::Surface1, ColorToken::Text),
         };
         self.commands.push(fill(rect, background));
         self.commands.push(outline(rect, ColorToken::Border));

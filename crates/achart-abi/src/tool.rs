@@ -41,6 +41,11 @@ const RECT: u64 = 2;
 const VALUE: u64 = 0;
 const TOKEN: u64 = 1;
 
+/// The tags of the forms only a [`Paint`] has: a colour token raised some steps up the ladder of
+/// surfaces, and a surface itself.
+const RAISED: u64 = 2;
+const SURFACE: u64 = 3;
+
 /// The tags of [`Part`]'s variants.
 const BODY: u64 = 0;
 const HANDLE: u64 = 1;
@@ -424,36 +429,57 @@ fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
     }
 }
 
-/// Writes a paint as `[0, 0xRRGGBBAA]` for a colour or `[1, name: str]` for a token.
+/// Writes a paint as `[0, 0xRRGGBBAA]` for a colour, `[1, name: str]` for a token,
+/// `[2, name: str, steps: uint]` for a raised token, or `[3, steps: uint]` for a surface.
 fn write_paint(writer: &mut Writer, paint: Paint) {
-    writer.array(2);
     match paint {
         Paint::Color(color) => {
+            writer.array(2);
             writer.uint(VALUE);
             writer.uint(u32::from_be_bytes([color.r, color.g, color.b, color.a]).into());
         }
         Paint::Token(token) => {
+            writer.array(2);
             writer.uint(TOKEN);
             writer.str(token.name());
+        }
+        Paint::Raised(token, steps) => {
+            writer.array(3);
+            writer.uint(RAISED);
+            writer.str(token.name());
+            writer.uint(steps.into());
+        }
+        Paint::Surface(steps) => {
+            writer.array(2);
+            writer.uint(SURFACE);
+            writer.uint(steps.into());
         }
     }
 }
 
-/// Reads a paint. A token name this build doesn't know is an error (ADR 0048).
+/// Reads a paint. A token name this build doesn't know is an error (ADR 0048), and so is a step
+/// count above 255.
 fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
-    const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA] or [1, a colour token's name]";
+    const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA], [1, a colour token's name], \
+                            [2, a colour token's name, steps] or [3, steps]";
     let at = reader.at();
-    reader.fields(2, EXPECTED)?;
-    match reader.uint(EXPECTED)? {
-        VALUE => {
+    let fields = reader.array(EXPECTED)?;
+    let token = |reader: &mut Reader<'_>| {
+        ColorToken::from_name(reader.str(EXPECTED)?).ok_or(malformed(EXPECTED, at))
+    };
+    let steps = |reader: &mut Reader<'_>| {
+        u8::try_from(reader.uint(EXPECTED)?).map_err(|_overflow| malformed(EXPECTED, at))
+    };
+    match (reader.uint(EXPECTED)?, fields) {
+        (VALUE, 2) => {
             let rgba = u32::try_from(reader.uint(EXPECTED)?)
                 .map_err(|_overflow| malformed(EXPECTED, at))?;
             let [r, g, b, a] = rgba.to_be_bytes();
             Ok(Paint::Color(Color { r, g, b, a }))
         }
-        TOKEN => ColorToken::from_name(reader.str(EXPECTED)?)
-            .map(Paint::Token)
-            .ok_or(malformed(EXPECTED, at)),
+        (TOKEN, 2) => token(reader).map(Paint::Token),
+        (RAISED, 3) => Ok(Paint::Raised(token(reader)?, steps(reader)?)),
+        (SURFACE, 2) => steps(reader).map(Paint::Surface),
         _ => Err(malformed(EXPECTED, at)),
     }
 }

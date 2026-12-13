@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use achart_draw::theme::{Layer, Mode, ThemeFile, Token, Value};
+use achart_draw::theme::{Layer, Mode, Token, Value};
 use achart_workspace::SavedTheme;
 
 /// A window's or a chart's theme layer, with what its saved form held that the layer couldn't
@@ -26,9 +26,12 @@ impl ThemeLayer {
     }
 
     /// The layer `saved` holds, called `name`. A name that isn't a token is kept in
-    /// [`Layer::skipped`], once and the first [`ThemeFile::MAX_SKIPPED`] at most, as a theme
+    /// [`Layer::skipped`], once and the first
+    /// [`ThemeFile::MAX_NOTED`](achart_draw::theme::ThemeFile::MAX_NOTED) at most, as a theme
     /// file's reader skips a name it doesn't know, and a token whose value doesn't read in
-    /// [`Layer::bad_values`], once. Both are kept as they were for the next save.
+    /// [`Layer::bad_values`], once. Both are kept as they were for the next save. A token's old
+    /// name, as a name or in a value, reads as the token, and is kept in [`Layer::renamed`] for
+    /// its warning.
     pub(crate) fn read(name: &str, saved: &SavedTheme) -> Self {
         let mut read = Self::new(name);
         let parts = [
@@ -38,17 +41,21 @@ impl ThemeLayer {
         ];
         for (mode, values) in parts {
             for (name, text) in values {
-                match Token::from_name(name).map(|token| (token, Value::parse(text))) {
-                    Some((token, Ok(value))) => match mode {
-                        None => read.layer.set(token, value),
-                        Some(mode) => read.layer.set_for(mode, token, value),
-                    },
+                let token = read.layer.read_name(name);
+                match token.map(|token| (token, Value::parse_for(token.kind(), text))) {
+                    Some((token, Ok(value))) => {
+                        read.layer.note_old_references(&value);
+                        match mode {
+                            None => read.layer.set(token, value),
+                            Some(mode) => read.layer.set_for(mode, token, value),
+                        }
+                    }
                     Some((token, Err(_))) => {
                         bad_value(&mut read.layer, token, text);
                         read.keep(mode, name, text);
                     }
                     None => {
-                        skip(&mut read.layer, name);
+                        read.layer.skip(name);
                         read.keep(mode, name, text);
                     }
                 }
@@ -112,10 +119,11 @@ impl ThemeLayer {
             dark,
             skipped: old.skipped,
             bad_values: old.bad_values,
+            renamed: old.renamed,
         };
         new.bad_values.retain(|(token, _)| !sets.contains(token));
         for name in &skipped {
-            skip(&mut new, name);
+            new.skip(name);
         }
         for (token, text) in &bad_values {
             bad_value(&mut new, *token, text);
@@ -147,14 +155,6 @@ fn with_unread(
         strings.entry(name.clone()).or_insert_with(|| text.clone());
     }
     strings
-}
-
-/// Keeps `name` in `layer`'s skipped names, unless it's there already or the list is full.
-fn skip(layer: &mut Layer, name: &str) {
-    let skipped = &mut layer.skipped;
-    if skipped.len() < ThemeFile::MAX_SKIPPED && !skipped.iter().any(|seen| seen == name) {
-        skipped.push(name.to_owned());
-    }
 }
 
 /// Keeps `token`'s `text` in `layer`'s bad values, unless the token is there already, so the list

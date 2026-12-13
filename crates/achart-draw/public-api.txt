@@ -553,15 +553,20 @@ pub achart_draw::theme::ColorToken::Line
 pub achart_draw::theme::ColorToken::Neutral
 pub achart_draw::theme::ColorToken::NeutralFill
 pub achart_draw::theme::ColorToken::OnAccent
-pub achart_draw::theme::ColorToken::Surface
+pub achart_draw::theme::ColorToken::Surface1
+pub achart_draw::theme::ColorToken::Surface2
+pub achart_draw::theme::ColorToken::Surface3
+pub achart_draw::theme::ColorToken::Surface4
 pub achart_draw::theme::ColorToken::Text
 pub achart_draw::theme::ColorToken::TextMuted
 pub achart_draw::theme::ColorToken::Up
 pub achart_draw::theme::ColorToken::UpFill
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 21]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 24]
 pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
 pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
+pub const fn achart_draw::theme::ColorToken::surface(u8) -> Self
 impl core::clone::Clone for achart_draw::theme::ColorToken
 pub fn achart_draw::theme::ColorToken::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::theme::ColorToken
@@ -978,6 +983,7 @@ pub enum achart_draw::theme::Reason
 pub achart_draw::theme::Reason::BadCall(alloc::string::String)
 pub achart_draw::theme::Reason::Cycle
 pub achart_draw::theme::Reason::NotFinite
+pub achart_draw::theme::Reason::SurfaceInLadder
 pub achart_draw::theme::Reason::UnknownToken(alloc::string::String)
 pub achart_draw::theme::Reason::WrongKind
 impl core::clone::Clone for achart_draw::theme::Reason
@@ -1034,6 +1040,7 @@ pub achart_draw::theme::Token::Weight(achart_draw::theme::WeightToken)
 impl achart_draw::theme::Token
 pub fn achart_draw::theme::Token::all() -> impl core::iter::traits::iterator::Iterator<Item = Self>
 pub fn achart_draw::theme::Token::from_name(&str) -> core::option::Option<Self>
+pub fn achart_draw::theme::Token::from_old_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::Token::kind(self) -> achart_draw::theme::Kind
 pub const fn achart_draw::theme::Token::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::Token
@@ -1120,11 +1127,17 @@ pub achart_draw::theme::Warning::Dropped::layer: usize
 pub achart_draw::theme::Warning::Dropped::mode: core::option::Option<achart_draw::theme::Mode>
 pub achart_draw::theme::Warning::Dropped::reason: achart_draw::theme::Reason
 pub achart_draw::theme::Warning::Dropped::token: achart_draw::theme::Token
+pub achart_draw::theme::Warning::FlatLadder
+pub achart_draw::theme::Warning::FlatLadder::step: u8
 pub achart_draw::theme::Warning::LowContrast
 pub achart_draw::theme::Warning::LowContrast::back: achart_draw::theme::ColorToken
 pub achart_draw::theme::Warning::LowContrast::front: achart_draw::theme::ColorToken
 pub achart_draw::theme::Warning::LowContrast::minimum: f64
 pub achart_draw::theme::Warning::LowContrast::ratio: f64
+pub achart_draw::theme::Warning::Renamed
+pub achart_draw::theme::Warning::Renamed::layer: usize
+pub achart_draw::theme::Warning::Renamed::new: achart_draw::theme::Token
+pub achart_draw::theme::Warning::Renamed::old: alloc::string::String
 pub achart_draw::theme::Warning::Skipped
 pub achart_draw::theme::Warning::Skipped::layer: usize
 pub achart_draw::theme::Warning::Skipped::name: alloc::string::String
@@ -1208,6 +1221,7 @@ pub achart_draw::theme::Layer::bad_values: alloc::vec::Vec<(achart_draw::theme::
 pub achart_draw::theme::Layer::dark: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::light: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::name: alloc::string::String
+pub achart_draw::theme::Layer::renamed: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::skipped: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::values: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 impl achart_draw::theme::Layer
@@ -1215,8 +1229,11 @@ pub fn achart_draw::theme::Layer::color_blind() -> Self
 pub const fn achart_draw::theme::Layer::for_mode(&self, achart_draw::theme::Mode) -> &alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub fn achart_draw::theme::Layer::is_empty(&self) -> bool
 pub fn achart_draw::theme::Layer::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn achart_draw::theme::Layer::note_old_references(&mut self, &achart_draw::theme::Value)
+pub fn achart_draw::theme::Layer::read_name(&mut self, &str) -> core::option::Option<achart_draw::theme::Token>
 pub fn achart_draw::theme::Layer::set(&mut self, impl core::convert::Into<achart_draw::theme::Token>, impl core::convert::Into<achart_draw::theme::Value>)
 pub fn achart_draw::theme::Layer::set_for(&mut self, achart_draw::theme::Mode, impl core::convert::Into<achart_draw::theme::Token>, impl core::convert::Into<achart_draw::theme::Value>)
+pub fn achart_draw::theme::Layer::skip(&mut self, &str)
 impl core::clone::Clone for achart_draw::theme::Layer
 pub fn achart_draw::theme::Layer::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::theme::Layer
@@ -1286,6 +1303,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Source
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Source
 pub struct achart_draw::theme::Theme
 impl achart_draw::theme::Theme
+pub const achart_draw::theme::Theme::BACKGROUND_STEP: u8
+pub const achart_draw::theme::Theme::TOP_STEP: u8
 pub fn achart_draw::theme::Theme::color(&self, achart_draw::theme::ColorToken) -> achart_draw::Color
 pub fn achart_draw::theme::Theme::dash(&self, achart_draw::Dash) -> achart_draw::DashPattern
 pub fn achart_draw::theme::Theme::families(&self, achart_draw::Font) -> &[alloc::string::String]
@@ -1295,7 +1314,7 @@ pub fn achart_draw::theme::Theme::length(&self, achart_draw::theme::LengthToken)
 pub const fn achart_draw::theme::Theme::mode(&self) -> achart_draw::theme::Mode
 pub fn achart_draw::theme::Theme::motion(&self, achart_draw::theme::MotionToken) -> u32
 pub fn achart_draw::theme::Theme::new(achart_draw::theme::Mode) -> Self
-pub fn achart_draw::theme::Theme::paint(&self, achart_draw::Paint) -> achart_draw::Color
+pub fn achart_draw::theme::Theme::paint(&self, achart_draw::Paint, u8) -> achart_draw::Color
 pub fn achart_draw::theme::Theme::pixels(&self, achart_draw::Length) -> f32
 pub fn achart_draw::theme::Theme::push(&mut self, achart_draw::theme::Layer)
 pub fn achart_draw::theme::Theme::resolved(&self, achart_draw::theme::Token) -> achart_draw::theme::Resolved
@@ -1305,7 +1324,7 @@ pub fn achart_draw::theme::Theme::warnings(&self) -> &[achart_draw::theme::Warni
 pub fn achart_draw::theme::Theme::weight(&self, achart_draw::Weight) -> u16
 pub fn achart_draw::theme::Theme::with(&self, achart_draw::theme::Layer) -> Self
 impl achart_draw::theme::Theme
-pub fn achart_draw::theme::Theme::resolve_tokens(&self, &mut [achart_draw::Command])
+pub fn achart_draw::theme::Theme::resolve_tokens(&self, &mut [achart_draw::Command], u8)
 impl core::clone::Clone for achart_draw::theme::Theme
 pub fn achart_draw::theme::Theme::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::theme::Theme
@@ -1329,8 +1348,8 @@ pub achart_draw::theme::ThemeFile::base: core::option::Option<alloc::string::Str
 pub achart_draw::theme::ThemeFile::layer: achart_draw::theme::Layer
 pub achart_draw::theme::ThemeFile::modes: core::option::Option<achart_draw::theme::Modes>
 impl achart_draw::theme::ThemeFile
+pub const achart_draw::theme::ThemeFile::MAX_NOTED: usize
 pub const achart_draw::theme::ThemeFile::MAX_SIZE: usize
-pub const achart_draw::theme::ThemeFile::MAX_SKIPPED: usize
 pub fn achart_draw::theme::ThemeFile::parse(&str, &str) -> core::result::Result<Self, achart_draw::theme::FileError>
 pub fn achart_draw::theme::ThemeFile::theme(&self, achart_draw::theme::Mode) -> core::option::Option<achart_draw::theme::Theme>
 impl core::clone::Clone for achart_draw::theme::ThemeFile
@@ -1498,6 +1517,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Length
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Length
 pub enum achart_draw::Paint
 pub achart_draw::Paint::Color(achart_draw::Color)
+pub achart_draw::Paint::Raised(achart_draw::theme::ColorToken, u8)
+pub achart_draw::Paint::Surface(u8)
 pub achart_draw::Paint::Token(achart_draw::theme::ColorToken)
 impl core::clone::Clone for achart_draw::Paint
 pub fn achart_draw::Paint::clone(&self) -> Self

@@ -231,13 +231,13 @@ impl Mesh<'_> {
     fn push_command(&mut self, command: &Command) {
         match command {
             Command::FillRects { color, rects } => {
-                let fill = self.theme.paint(*color);
+                let fill = self.theme.paint(*color, Theme::BACKGROUND_STEP);
                 for rect in rects {
                     self.push_quad(corners(*rect), fill);
                 }
             }
             Command::FillTriangles { color, triangles } => {
-                let fill = self.theme.paint(*color);
+                let fill = self.theme.paint(*color, Theme::BACKGROUND_STEP);
                 for &[a, b, c] in triangles {
                     self.push_solid(&[a, b, c], fill);
                 }
@@ -266,7 +266,10 @@ impl Mesh<'_> {
                 color,
                 ..
             } => {
-                let (pixels, fill) = (self.theme.pixels(*size), self.theme.paint(*color));
+                let (pixels, fill) = (
+                    self.theme.pixels(*size),
+                    self.theme.paint(*color, Theme::BACKGROUND_STEP),
+                );
                 // Laid out where it lands, so its glyphs snap to the surface's pixels.
                 let origin = self.moved(*origin);
                 for glyph in self.text.layout(origin, content, pixels) {
@@ -353,7 +356,7 @@ impl Mesh<'_> {
     /// The colour, width and dash of `stroke` in the theme.
     fn line(&self, stroke: Stroke) -> Line {
         let mut line = Line {
-            color: self.theme.paint(stroke.color),
+            color: self.theme.paint(stroke.color, Theme::BACKGROUND_STEP),
             width: self.theme.pixels(stroke.width),
             dash: self.theme.dash(stroke.dash),
         };

@@ -46,10 +46,27 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
     match token {
         ColorToken::Background => "{knob.canvas}",
         ColorToken::Text => "{knob.ink}",
-        ColorToken::Surface => by_mode(
+        // The ladder: step n is n * 0.04 of the way to the ink in light mode and n * 0.07 in
+        // dark, so step 1 is the surface of ADR 0039's palettes.
+        ColorToken::Surface1 => by_mode(
             mode,
             "mix({knob.canvas}, {knob.ink}, 0.04 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.07 * {knob.contrast})",
+        ),
+        ColorToken::Surface2 => by_mode(
+            mode,
+            "mix({knob.canvas}, {knob.ink}, 0.08 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
+        ),
+        ColorToken::Surface3 => by_mode(
+            mode,
+            "mix({knob.canvas}, {knob.ink}, 0.12 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.21 * {knob.contrast})",
+        ),
+        ColorToken::Surface4 => by_mode(
+            mode,
+            "mix({knob.canvas}, {knob.ink}, 0.16 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.28 * {knob.contrast})",
         ),
         ColorToken::Grid => by_mode(
             mode,

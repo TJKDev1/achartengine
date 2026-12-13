@@ -282,7 +282,8 @@ impl Fnv {
 
     /// A colour hashes as its four bytes, as before tokens. A token hashes as 255 and then its
     /// name, which matches a colour whose red is 255 and whose other bytes spell the name's
-    /// start; no test draws such a colour.
+    /// start; no test draws such a colour. A raised token hashes as 254, its name and its steps,
+    /// and a surface as 253 and its steps, likewise.
     fn paint(&mut self, paint: Paint) {
         match paint {
             Paint::Color(color) => self.color(color),
@@ -290,6 +291,12 @@ impl Fnv {
                 self.bytes(&[u8::MAX]);
                 self.bytes(token.name().as_bytes());
             }
+            Paint::Raised(token, steps) => {
+                self.bytes(&[u8::MAX - 1]);
+                self.bytes(token.name().as_bytes());
+                self.bytes(&[steps]);
+            }
+            Paint::Surface(steps) => self.bytes(&[u8::MAX - 2, steps]),
         }
     }
 

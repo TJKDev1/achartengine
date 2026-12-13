@@ -453,7 +453,7 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
         format!("line Token(Border) {x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1} {x0},{y0}")
     };
     let expected = [
-        "fill Token(Surface) 16.0 16.0 368.0 268.0".to_owned(),
+        "fill Token(Surface1) 16.0 16.0 368.0 268.0".to_owned(),
         outline("16.0", "16.0", "384.0", "284.0"),
         // The toggle: a filled box, its label on two lines, and its state at the right.
         "fill Token(Accent) 32.0 35.0 12.0 12.0".to_owned(),
@@ -469,15 +469,15 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
         // The detail, indented under it.
         text("TextMuted", "52.0", "80.0", "Under it"),
         // A gap, then a row of buttons in the column, and a line under it.
-        "fill Token(Surface) 32.0 102.0 30.4 26.0".to_owned(),
+        "fill Token(Surface1) 32.0 102.0 30.4 26.0".to_owned(),
         outline("32.0", "102.0", "62.4", "128.0"),
         text("Text", "40.0", "118.0", "Go"),
-        "fill Token(Surface) 70.4 102.0 30.4 26.0".to_owned(),
+        "fill Token(Surface1) 70.4 102.0 30.4 26.0".to_owned(),
         outline("70.4", "102.0", "100.8", "128.0"),
         text("Text", "78.4", "118.0", "Re"),
         text("Text", "32.0", "140.0", "After"),
         // The footer's buttons, right-aligned.
-        "fill Token(Surface) 292.0 242.0 30.4 26.0".to_owned(),
+        "fill Token(Surface1) 292.0 242.0 30.4 26.0".to_owned(),
         outline("292.0", "242.0", "322.4", "268.0"),
         text("Text", "300.0", "258.0", "No"),
         "fill Token(Accent) 330.4 242.0 37.6 26.0".to_owned(),

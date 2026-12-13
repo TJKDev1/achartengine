@@ -11,6 +11,7 @@
 //! to [`Value`]s, which may refer to other tokens and to knobs such as `knob.roundness`, so a
 //! knob moves every token the base writes in terms of it.
 
+use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -50,11 +51,21 @@ pub struct Theme {
     table: BTreeMap<Token, Resolved>,
     /// Where each value in `table` came from.
     origins: BTreeMap<Token, Origin>,
+    /// Each surface-relative token's values on steps 1 to [`Theme::TOP_STEP`] of the ladder.
+    /// `table` holds its value on step 0.
+    raised: BTreeMap<Token, Vec<Resolved>>,
     /// What resolving `layers` found wrong.
     warnings: Vec<Warning>,
 }
 
 impl Theme {
+    /// The step of the ladder of surfaces a chart on the background is drawn on.
+    pub const BACKGROUND_STEP: u8 = 0;
+
+    /// The highest step of the ladder of surfaces a draw list can be drawn on: a panel on a panel
+    /// on a panel. `color.surface-4` lies one step above it, for what `{surface+1}` raises there.
+    pub const TOP_STEP: u8 = 3;
+
     /// The base alone, in `mode`.
     #[must_use]
     pub fn new(mode: Mode) -> Self {
@@ -69,6 +80,7 @@ impl Theme {
             mode,
             table: BTreeMap::new(),
             origins: BTreeMap::new(),
+            raised: BTreeMap::new(),
             warnings: Vec::new(),
         };
         theme.resolve();
@@ -188,12 +200,39 @@ impl Theme {
         }
     }
 
-    /// The colour to draw `paint` in.
+    /// The colour to draw `paint` in, on step `step` of the ladder of surfaces: 0 for a chart on
+    /// the background, 1 for one on a panel, and so on up to [`Theme::TOP_STEP`]; a higher step
+    /// draws as [`Theme::TOP_STEP`]. A colour written in terms of `{surface}` follows the step;
+    /// any other is the same on every step.
     #[must_use]
-    pub fn paint(&self, paint: Paint) -> Color {
+    pub fn paint(&self, paint: Paint, step: u8) -> Color {
         match paint {
             Paint::Color(color) => color,
-            Paint::Token(token) => self.color(token),
+            Paint::Token(token) => self.color_on(token, step),
+            Paint::Raised(token, raise) => self.color_on(token, step.saturating_add(raise)),
+            Paint::Surface(raise) => {
+                let step = step.saturating_add(raise).min(Self::TOP_STEP);
+                self.color(ColorToken::surface(step))
+            }
+        }
+    }
+
+    /// The colour of `token` on step `step` of the ladder, at most [`Theme::TOP_STEP`].
+    fn color_on(&self, token: ColorToken, step: u8) -> Color {
+        let raised = usize::from(step.min(Self::TOP_STEP))
+            .checked_sub(1)
+            .and_then(|index| self.raised.get(&token.into())?.get(index));
+        match raised {
+            Some(Resolved::Color(color)) => *color,
+            Some(
+                Resolved::Length(_)
+                | Resolved::Duration(_)
+                | Resolved::Number(_)
+                | Resolved::Font(_)
+                | Resolved::Weight(_)
+                | Resolved::Dash(_),
+            ) => TRANSPARENT,
+            None => self.color(token),
         }
     }
 
@@ -227,9 +266,10 @@ impl Theme {
     }
 
     /// What the theme drops or warns about: every value the resolver dropped, every name a
-    /// layer's file set that isn't a token, every value a layer skipped, and every text or mark
-    /// colour below the WCAG AA contrast that the base meets. The engine never refuses a theme for
-    /// these; the host decides whether to show them.
+    /// layer's file set that isn't a token or is a token's old name, every value a layer
+    /// skipped, every text or mark colour below the WCAG AA contrast that the base meets, and
+    /// every step of the ladder of surfaces too close to the one under it. The engine never
+    /// refuses a theme for these; the host decides whether to show them.
     #[must_use]
     pub fn warnings(&self) -> &[Warning] {
         &self.warnings
@@ -253,11 +293,22 @@ impl Theme {
                     value: value.clone(),
                 })
         });
-        let mut warnings: Vec<Warning> = skipped.chain(bad_values).collect();
+        let renamed = self.layers.iter().enumerate().flat_map(|(index, layer)| {
+            layer.renamed.iter().filter_map(move |old| {
+                Some(Warning::Renamed {
+                    layer: index,
+                    old: old.clone(),
+                    new: Token::from_old_name(old)?,
+                })
+            })
+        });
+        let mut warnings: Vec<Warning> = skipped.chain(renamed).chain(bad_values).collect();
         warnings.extend(resolution.warnings);
         warnings.extend(contrast::check(&resolution.table));
+        warnings.extend(contrast::ladder(&resolution.table));
         self.table = resolution.table;
         self.origins = resolution.origins;
+        self.raised = resolution.raised;
         self.warnings = warnings;
     }
 }
@@ -330,6 +381,9 @@ pub struct Layer {
     /// file refuses such a value; a host reading a layer kept as strings, such as a chart's in
     /// `workspace.json`, skips it and lists it here, and [`Theme::warnings`] lists them.
     pub bad_values: Vec<(Token, String)>,
+    /// The old names of tokens the layer's file used, in its keys or its values, which it read
+    /// as the tokens' new names. [`Theme::warnings`] lists them.
+    pub renamed: Vec<String>,
 }
 
 impl Layer {
@@ -363,6 +417,30 @@ impl Layer {
         values.insert(token.into(), value.into());
     }
 
+    /// The token called `name`, or the one whose old name it is, which the layer then notes in
+    /// [`Layer::renamed`] for its warning. `None` if no token has the name.
+    pub fn read_name(&mut self, name: &str) -> Option<Token> {
+        Token::from_name(name).or_else(|| {
+            let token = Token::from_old_name(name)?;
+            note_once(&mut self.renamed, name);
+            Some(token)
+        })
+    }
+
+    /// Notes in [`Layer::renamed`] each old name of a token that `value` refers to.
+    pub fn note_old_references(&mut self, value: &Value) {
+        for name in value.names() {
+            if Token::from_old_name(name).is_some() {
+                note_once(&mut self.renamed, name);
+            }
+        }
+    }
+
+    /// Notes in [`Layer::skipped`] that the layer's file set `name`, which isn't a token.
+    pub fn skip(&mut self, name: &str) {
+        note_once(&mut self.skipped, name);
+    }
+
     /// Whether the layer sets no token.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -376,6 +454,14 @@ impl Layer {
             Mode::Light => &self.light,
             Mode::Dark => &self.dark,
         }
+    }
+}
+
+/// Adds `name` to `names`, unless it's there already or `names` holds [`ThemeFile::MAX_NOTED`]
+/// names.
+fn note_once(names: &mut Vec<String>, name: &str) {
+    if names.len() < ThemeFile::MAX_NOTED && !names.iter().any(|seen| seen == name) {
+        names.push(name.to_owned());
     }
 }
 
@@ -534,6 +620,21 @@ pub enum Warning {
         /// The text.
         value: String,
     },
+    /// A layer's file named a token by its old name, which it still reads for two releases.
+    Renamed {
+        /// The layer's place in [`Theme::layers`].
+        layer: usize,
+        /// The old name.
+        old: String,
+        /// The token it names now.
+        new: Token,
+    },
+    /// A step of the ladder of surfaces lies less than 0.01 from the step below it in OKLab, so a
+    /// panel on it barely shows.
+    FlatLadder {
+        /// The step, from 1 to 4.
+        step: u8,
+    },
     /// A colour has less contrast with the one behind it than WCAG AA asks for.
     LowContrast {
         /// The colour in front, such as text.
@@ -561,6 +662,9 @@ pub enum Reason {
     BadCall(String),
     /// It lies on a cycle of references, and was the one taken out to break it.
     Cycle,
+    /// It lies on a chain by which a step of the ladder of surfaces reads `{surface}`, and was
+    /// the one taken out to break it.
+    SurfaceInLadder,
 }
 
 impl fmt::Display for Reason {
@@ -576,6 +680,9 @@ impl fmt::Display for Reason {
                 )
             }
             Self::Cycle => f.write_str("it refers back to itself"),
+            Self::SurfaceInLadder => {
+                f.write_str("a surface would depend on `{surface}`, which it is part of")
+            }
         }
     }
 }
