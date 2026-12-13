@@ -3,17 +3,18 @@
 //! A node's settings resolve from a stack of layers, and its description holds the result. The
 //! graph keeps the layers beside the descriptions, so an undo puts a layer back with the
 //! replaces its edit made. It reads neither a layer's key nor its values: the host resolves.
-//! It does read a layer's scope, so removing a chart, a window or a node takes the layers
-//! scoped to it.
+//! It does read a layer's scope, so removing a chart, a window, a node or a series takes the
+//! layers scoped to it.
 
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::NodeId;
 use crate::chart::{ChartId, WindowId};
+use crate::series::SeriesId;
 
-/// What a settings layer applies to: the whole workspace, or one chart, window or node of the
-/// graph, by its id.
+/// What a settings layer applies to: the whole workspace, or one chart, window, node or series
+/// of the graph, by its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayerScope {
     /// The workspace, which lasts as long as the graph.
@@ -24,6 +25,9 @@ pub enum LayerScope {
     Window(WindowId),
     /// A node.
     Node(NodeId),
+    /// A series (ADR 0065). Its layers come before its owner's, as
+    /// [`Graph::series_layer_scopes`](crate::Graph::series_layer_scopes) lists them.
+    Series(SeriesId),
 }
 
 impl fmt::Display for LayerScope {
@@ -33,6 +37,7 @@ impl fmt::Display for LayerScope {
             Self::Chart(chart) => chart.fmt(f),
             Self::Window(window) => window.fmt(f),
             Self::Node(node) => node.fmt(f),
+            Self::Series(series) => series.fmt(f),
         }
     }
 }
@@ -41,7 +46,7 @@ impl fmt::Display for LayerScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsLayer {
     /// What the layer applies to. The key may name it too, but the graph reads only this:
-    /// removing the chart, window or node takes the layer.
+    /// removing the chart, window, node or series takes the layer.
     pub scope: LayerScope,
     /// The settings version the values were written for.
     pub version: u32,
@@ -64,7 +69,7 @@ impl fmt::Display for SettingsLayer {
 pub enum LayerError {
     /// The key is empty.
     EmptyKey,
-    /// The graph has no such chart, window or node for the layer to apply to.
+    /// The graph has no such chart, window, node or series for the layer to apply to.
     NoSuchScope(LayerScope),
 }
 

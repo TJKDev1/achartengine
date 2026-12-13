@@ -315,6 +315,10 @@ pub achart_core::HostEdit::AddChart::id: achart_core::ChartId
 pub achart_core::HostEdit::AddDrawing
 pub achart_core::HostEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::HostEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::HostEdit::AddSeries
+pub achart_core::HostEdit::AddSeries::at: usize
+pub achart_core::HostEdit::AddSeries::id: achart_core::SeriesId
+pub achart_core::HostEdit::AddSeries::series: alloc::boxed::Box<achart_core::Series>
 pub achart_core::HostEdit::AddWindow
 pub achart_core::HostEdit::AddWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::App(achart_core::AppEdit)
@@ -331,6 +335,9 @@ pub achart_core::HostEdit::EndGroup
 pub achart_core::HostEdit::LoadOlder
 pub achart_core::HostEdit::LoadOlder::from: achart_core::Timestamp
 pub achart_core::HostEdit::LoadOlder::node: achart_core::NodeId
+pub achart_core::HostEdit::MoveSeries
+pub achart_core::HostEdit::MoveSeries::id: achart_core::SeriesId
+pub achart_core::HostEdit::MoveSeries::to: usize
 pub achart_core::HostEdit::Redo
 pub achart_core::HostEdit::Redo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Remove
@@ -341,6 +348,8 @@ pub achart_core::HostEdit::RemoveDrawing
 pub achart_core::HostEdit::RemoveDrawing::id: achart_core::DrawingId
 pub achart_core::HostEdit::RemoveLayer
 pub achart_core::HostEdit::RemoveLayer::key: alloc::vec::Vec<u8>
+pub achart_core::HostEdit::RemoveSeries
+pub achart_core::HostEdit::RemoveSeries::id: achart_core::SeriesId
 pub achart_core::HostEdit::RemoveWindow
 pub achart_core::HostEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::Replace
@@ -367,6 +376,9 @@ pub achart_core::HostEdit::SetLayer::layer: achart_core::SettingsLayer
 pub achart_core::HostEdit::SetOwner
 pub achart_core::HostEdit::SetOwner::node: achart_core::NodeId
 pub achart_core::HostEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
+pub achart_core::HostEdit::SetSeries
+pub achart_core::HostEdit::SetSeries::id: achart_core::SeriesId
+pub achart_core::HostEdit::SetSeries::series: alloc::boxed::Box<achart_core::Series>
 pub achart_core::HostEdit::Undo
 pub achart_core::HostEdit::Undo::edits: alloc::vec::Vec<achart_core::HostEdit>
 pub achart_core::HostEdit::Wake
@@ -417,6 +429,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::LayerError
 pub enum achart_core::LayerScope
 pub achart_core::LayerScope::Chart(achart_core::ChartId)
 pub achart_core::LayerScope::Node(achart_core::NodeId)
+pub achart_core::LayerScope::Series(achart_core::SeriesId)
 pub achart_core::LayerScope::Window(achart_core::WindowId)
 pub achart_core::LayerScope::Workspace
 impl core::clone::Clone for achart_core::LayerScope
@@ -481,13 +494,23 @@ pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner
 pub achart_core::LoadError::NoSuchOwner::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner::owner: achart_core::Owner
+pub achart_core::LoadError::NoSuchPlacementChart
+pub achart_core::LoadError::NoSuchPlacementChart::chart: achart_core::ChartId
+pub achart_core::LoadError::NoSuchPlacementChart::series: achart_core::SeriesId
 pub achart_core::LoadError::NoSuchScope
 pub achart_core::LoadError::NoSuchScope::scope: achart_core::LayerScope
+pub achart_core::LoadError::NoSuchSeriesOwner
+pub achart_core::LoadError::NoSuchSeriesOwner::owner: achart_core::Owner
+pub achart_core::LoadError::NoSuchSeriesOwner::series: achart_core::SeriesId
 pub achart_core::LoadError::NoSuchWindow
 pub achart_core::LoadError::NoSuchWindow::chart: achart_core::ChartId
 pub achart_core::LoadError::NoSuchWindow::window: achart_core::WindowId
 pub achart_core::LoadError::OwnerOfNoNode
 pub achart_core::LoadError::OwnerOfNoNode::node: achart_core::NodeId
+pub achart_core::LoadError::SeriesIdTooHigh
+pub achart_core::LoadError::SeriesIdTooHigh::series: achart_core::SeriesId
+pub achart_core::LoadError::SeriesIdTwice
+pub achart_core::LoadError::SeriesIdTwice::series: achart_core::SeriesId
 pub achart_core::LoadError::WindowIdTooHigh
 pub achart_core::LoadError::WindowIdTooHigh::window: achart_core::WindowId
 impl core::clone::Clone for achart_core::LoadError
@@ -712,12 +735,19 @@ pub achart_core::SavedEdit::AddChart::id: achart_core::ChartId
 pub achart_core::SavedEdit::AddDrawing
 pub achart_core::SavedEdit::AddDrawing::drawing: achart_core::Drawing
 pub achart_core::SavedEdit::AddDrawing::id: achart_core::DrawingId
+pub achart_core::SavedEdit::AddSeries
+pub achart_core::SavedEdit::AddSeries::at: usize
+pub achart_core::SavedEdit::AddSeries::id: achart_core::SeriesId
+pub achart_core::SavedEdit::AddSeries::series: achart_core::Series
 pub achart_core::SavedEdit::AddWindow
 pub achart_core::SavedEdit::AddWindow::id: achart_core::WindowId
 pub achart_core::SavedEdit::App(achart_core::AppEdit)
 pub achart_core::SavedEdit::Connect(achart_core::Connection)
 pub achart_core::SavedEdit::Disconnect
 pub achart_core::SavedEdit::Disconnect::input: achart_core::InputPort
+pub achart_core::SavedEdit::MoveSeries
+pub achart_core::SavedEdit::MoveSeries::id: achart_core::SeriesId
+pub achart_core::SavedEdit::MoveSeries::to: usize
 pub achart_core::SavedEdit::Remove
 pub achart_core::SavedEdit::Remove::node: achart_core::NodeId
 pub achart_core::SavedEdit::RemoveChart
@@ -726,6 +756,8 @@ pub achart_core::SavedEdit::RemoveDrawing
 pub achart_core::SavedEdit::RemoveDrawing::id: achart_core::DrawingId
 pub achart_core::SavedEdit::RemoveLayer
 pub achart_core::SavedEdit::RemoveLayer::key: alloc::vec::Vec<u8>
+pub achart_core::SavedEdit::RemoveSeries
+pub achart_core::SavedEdit::RemoveSeries::id: achart_core::SeriesId
 pub achart_core::SavedEdit::RemoveWindow
 pub achart_core::SavedEdit::RemoveWindow::id: achart_core::WindowId
 pub achart_core::SavedEdit::Replace
@@ -747,6 +779,9 @@ pub achart_core::SavedEdit::SetLayer::layer: achart_core::SettingsLayer
 pub achart_core::SavedEdit::SetOwner
 pub achart_core::SavedEdit::SetOwner::node: achart_core::NodeId
 pub achart_core::SavedEdit::SetOwner::owner: core::option::Option<achart_core::Owner>
+pub achart_core::SavedEdit::SetSeries
+pub achart_core::SavedEdit::SetSeries::id: achart_core::SeriesId
+pub achart_core::SavedEdit::SetSeries::series: achart_core::Series
 impl core::clone::Clone for achart_core::SavedEdit
 pub fn achart_core::SavedEdit::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SavedEdit
@@ -798,6 +833,33 @@ impl core::marker::Unpin for achart_core::SchemaMismatch
 impl core::marker::UnsafeUnpin for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SchemaMismatch
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SchemaMismatch
+pub enum achart_core::SeriesError
+pub achart_core::SeriesError::IdsExhausted
+pub achart_core::SeriesError::NoSuchChart(achart_core::ChartId)
+pub achart_core::SeriesError::NoSuchOwner(achart_core::Owner)
+pub achart_core::SeriesError::NoSuchPosition(usize)
+pub achart_core::SeriesError::NoSuchSeries(achart_core::SeriesId)
+impl core::clone::Clone for achart_core::SeriesError
+pub fn achart_core::SeriesError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SeriesError
+impl core::cmp::PartialEq for achart_core::SeriesError
+pub fn achart_core::SeriesError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::SeriesError
+impl core::fmt::Debug for achart_core::SeriesError
+pub fn achart_core::SeriesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::SeriesError
+pub fn achart_core::SeriesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::SeriesError
+impl core::marker::StructuralPartialEq for achart_core::SeriesError
+impl core::marker::Forget for achart_core::SeriesError
+impl core::marker::Freeze for achart_core::SeriesError
+impl core::marker::Move for achart_core::SeriesError
+impl core::marker::Send for achart_core::SeriesError
+impl core::marker::Sync for achart_core::SeriesError
+impl core::marker::Unpin for achart_core::SeriesError
+impl core::marker::UnsafeUnpin for achart_core::SeriesError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SeriesError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SeriesError
 pub enum achart_core::UndoError
 pub achart_core::UndoError::Build
 pub achart_core::UndoError::Build::edit: achart_core::HostEdit
@@ -895,6 +957,31 @@ impl core::marker::Unpin for achart_core::AppEdit
 impl core::marker::UnsafeUnpin for achart_core::AppEdit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::AppEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_core::AppEdit
+pub struct achart_core::AxisId(pub u64)
+impl core::clone::Clone for achart_core::AxisId
+pub fn achart_core::AxisId::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::AxisId
+impl core::cmp::Ord for achart_core::AxisId
+pub fn achart_core::AxisId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::AxisId
+pub fn achart_core::AxisId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::AxisId
+pub fn achart_core::AxisId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::AxisId
+pub fn achart_core::AxisId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::AxisId
+pub fn achart_core::AxisId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::AxisId
+impl core::marker::StructuralPartialEq for achart_core::AxisId
+impl core::marker::Forget for achart_core::AxisId
+impl core::marker::Freeze for achart_core::AxisId
+impl core::marker::Move for achart_core::AxisId
+impl core::marker::Send for achart_core::AxisId
+impl core::marker::Sync for achart_core::AxisId
+impl core::marker::Unpin for achart_core::AxisId
+impl core::marker::UnsafeUnpin for achart_core::AxisId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::AxisId
+impl core::panic::unwind_safe::UnwindSafe for achart_core::AxisId
 pub struct achart_core::ChartId(pub u64)
 impl core::clone::Clone for achart_core::ChartId
 pub fn achart_core::ChartId::clone(&self) -> Self
@@ -1197,6 +1284,16 @@ pub fn achart_core::Graph::drawings(&self) -> impl core::iter::traits::iterator:
 pub fn achart_core::Graph::remove_drawing(&mut self, achart_core::DrawingId) -> core::option::Option<achart_core::Drawing>
 pub fn achart_core::Graph::set_drawing_state(&mut self, achart_core::DrawingId, alloc::vec::Vec<u8>) -> bool
 impl achart_core::Graph
+pub fn achart_core::Graph::add_series(&mut self, achart_core::Series) -> core::result::Result<achart_core::SeriesId, achart_core::SeriesError>
+pub fn achart_core::Graph::move_series(&mut self, achart_core::SeriesId, usize) -> core::result::Result<(), achart_core::SeriesError>
+pub fn achart_core::Graph::remove_series(&mut self, achart_core::SeriesId) -> core::option::Option<achart_core::Series>
+pub fn achart_core::Graph::reset_series(&mut self, achart_core::SeriesId) -> bool
+pub fn achart_core::Graph::series(&self, achart_core::SeriesId) -> core::option::Option<&achart_core::Series>
+pub fn achart_core::Graph::series_in_order(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::SeriesId, &achart_core::Series)>
+pub fn achart_core::Graph::series_layer_scopes(&self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<achart_core::LayerScope>>
+pub fn achart_core::Graph::set_series(&mut self, achart_core::SeriesId, achart_core::Series) -> core::result::Result<(), achart_core::SeriesError>
+pub fn achart_core::Graph::take_series_changes(&mut self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>>
+impl achart_core::Graph
 pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
 pub fn achart_core::Graph::begin_group(&mut self)
 pub fn achart_core::Graph::can_redo(&self) -> bool
@@ -1483,6 +1580,59 @@ impl core::marker::Unpin for achart_core::OutputPort
 impl core::marker::UnsafeUnpin for achart_core::OutputPort
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::OutputPort
 impl core::panic::unwind_safe::UnwindSafe for achart_core::OutputPort
+pub struct achart_core::PaneId(pub u64)
+impl core::clone::Clone for achart_core::PaneId
+pub fn achart_core::PaneId::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::PaneId
+impl core::cmp::Ord for achart_core::PaneId
+pub fn achart_core::PaneId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::PaneId
+pub fn achart_core::PaneId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::PaneId
+pub fn achart_core::PaneId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::PaneId
+pub fn achart_core::PaneId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::PaneId
+pub fn achart_core::PaneId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::PaneId
+impl core::marker::StructuralPartialEq for achart_core::PaneId
+impl core::marker::Forget for achart_core::PaneId
+impl core::marker::Freeze for achart_core::PaneId
+impl core::marker::Move for achart_core::PaneId
+impl core::marker::Send for achart_core::PaneId
+impl core::marker::Sync for achart_core::PaneId
+impl core::marker::Unpin for achart_core::PaneId
+impl core::marker::UnsafeUnpin for achart_core::PaneId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::PaneId
+impl core::panic::unwind_safe::UnwindSafe for achart_core::PaneId
+pub struct achart_core::Placement
+pub achart_core::Placement::axis: achart_core::AxisId
+pub achart_core::Placement::chart: achart_core::ChartId
+pub achart_core::Placement::pane: achart_core::PaneId
+impl core::clone::Clone for achart_core::Placement
+pub fn achart_core::Placement::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Placement
+impl core::cmp::Ord for achart_core::Placement
+pub fn achart_core::Placement::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::Placement
+pub fn achart_core::Placement::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::Placement
+pub fn achart_core::Placement::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::Placement
+pub fn achart_core::Placement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::Placement
+pub fn achart_core::Placement::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::Placement
+impl core::marker::StructuralPartialEq for achart_core::Placement
+impl core::marker::Forget for achart_core::Placement
+impl core::marker::Freeze for achart_core::Placement
+impl core::marker::Move for achart_core::Placement
+impl core::marker::Send for achart_core::Placement
+impl core::marker::Sync for achart_core::Placement
+impl core::marker::Unpin for achart_core::Placement
+impl core::marker::UnsafeUnpin for achart_core::Placement
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Placement
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Placement
 pub struct achart_core::Recomputed<R>
 impl<R: achart_core::Recompute> achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::new(R) -> Self
@@ -1539,6 +1689,7 @@ pub achart_core::SavedGraph::layers: alloc::collections::btree::map::BTreeMap<al
 pub achart_core::SavedGraph::nodes: alloc::vec::Vec<achart_core::SavedNode>
 pub achart_core::SavedGraph::owners: alloc::collections::btree::map::BTreeMap<achart_core::NodeId, achart_core::Owner>
 pub achart_core::SavedGraph::seed: u64
+pub achart_core::SavedGraph::series: alloc::vec::Vec<achart_core::SavedSeries>
 pub achart_core::SavedGraph::windows: alloc::collections::btree::set::BTreeSet<achart_core::WindowId>
 impl achart_core::SavedGraph
 pub fn achart_core::SavedGraph::keep_unbuilt(&mut self, &[achart_core::Unbuilt], &[achart_core::Unconnected])
@@ -1603,6 +1754,26 @@ impl core::marker::Unpin for achart_core::SavedNode
 impl core::marker::UnsafeUnpin for achart_core::SavedNode
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedNode
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedNode
+pub struct achart_core::SavedSeries
+pub achart_core::SavedSeries::id: achart_core::SeriesId
+pub achart_core::SavedSeries::series: achart_core::Series
+impl core::clone::Clone for achart_core::SavedSeries
+pub fn achart_core::SavedSeries::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedSeries
+impl core::cmp::PartialEq for achart_core::SavedSeries
+pub fn achart_core::SavedSeries::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::SavedSeries
+pub fn achart_core::SavedSeries::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedSeries
+impl core::marker::Forget for achart_core::SavedSeries
+impl core::marker::Freeze for achart_core::SavedSeries
+impl core::marker::Move for achart_core::SavedSeries
+impl core::marker::Send for achart_core::SavedSeries
+impl core::marker::Sync for achart_core::SavedSeries
+impl core::marker::Unpin for achart_core::SavedSeries
+impl core::marker::UnsafeUnpin for achart_core::SavedSeries
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedSeries
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedSeries
 pub struct achart_core::Schema
 pub achart_core::Schema::columns: alloc::vec::Vec<achart_core::ColumnSpec>
 pub achart_core::Schema::key: core::option::Option<achart_core::ColumnType>
@@ -1628,6 +1799,56 @@ impl core::marker::Unpin for achart_core::Schema
 impl core::marker::UnsafeUnpin for achart_core::Schema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Schema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Schema
+pub struct achart_core::Series
+pub achart_core::Series::inputs: alloc::vec::Vec<achart_core::OutputPort>
+pub achart_core::Series::kind: alloc::string::String
+pub achart_core::Series::owner: core::option::Option<achart_core::Owner>
+pub achart_core::Series::placements: alloc::vec::Vec<achart_core::Placement>
+pub achart_core::Series::settings: alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_core::Series
+pub fn achart_core::Series::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Series
+impl core::cmp::PartialEq for achart_core::Series
+pub fn achart_core::Series::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Series
+pub fn achart_core::Series::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::Series
+impl core::marker::Forget for achart_core::Series
+impl core::marker::Freeze for achart_core::Series
+impl core::marker::Move for achart_core::Series
+impl core::marker::Send for achart_core::Series
+impl core::marker::Sync for achart_core::Series
+impl core::marker::Unpin for achart_core::Series
+impl core::marker::UnsafeUnpin for achart_core::Series
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Series
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Series
+pub struct achart_core::SeriesId(pub u64)
+impl core::clone::Clone for achart_core::SeriesId
+pub fn achart_core::SeriesId::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SeriesId
+impl core::cmp::Ord for achart_core::SeriesId
+pub fn achart_core::SeriesId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::SeriesId
+pub fn achart_core::SeriesId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::SeriesId
+pub fn achart_core::SeriesId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::SeriesId
+pub fn achart_core::SeriesId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::SeriesId
+pub fn achart_core::SeriesId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::SeriesId
+pub fn achart_core::SeriesId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::SeriesId
+impl core::marker::StructuralPartialEq for achart_core::SeriesId
+impl core::marker::Forget for achart_core::SeriesId
+impl core::marker::Freeze for achart_core::SeriesId
+impl core::marker::Move for achart_core::SeriesId
+impl core::marker::Send for achart_core::SeriesId
+impl core::marker::Sync for achart_core::SeriesId
+impl core::marker::Unpin for achart_core::SeriesId
+impl core::marker::UnsafeUnpin for achart_core::SeriesId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SeriesId
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SeriesId
 pub struct achart_core::SettingsLayer
 pub achart_core::SettingsLayer::scope: achart_core::LayerScope
 pub achart_core::SettingsLayer::values: alloc::vec::Vec<u8>
@@ -1804,6 +2025,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::WindowId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::WindowId
 pub const achart_core::MAX_CHART_ID: u64
 pub const achart_core::MAX_LOADED_ID: usize
+pub const achart_core::MAX_SERIES_ID: u64
 pub const achart_core::MAX_WINDOW_ID: u64
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug

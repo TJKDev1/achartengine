@@ -506,8 +506,8 @@ fn a_save_refuses_a_graph_with_windows_layers_or_app_edits() {
     assert!(matches!(error, WorkspaceError::NeedsVersion6), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "can't save the graph's windows, charts, owners, settings layers or app edits in \
-         workspace.json format version 5"
+        "can't save the graph's windows, charts, owners, series, settings layers or app edits \
+         in workspace.json format version 5"
     );
     assert!(error.source().is_none());
     assert!(!folder.exists(), "nothing was written");

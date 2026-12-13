@@ -27,18 +27,18 @@ mod session;
 mod viewport;
 mod zone;
 
-pub use achart_core::DrawingId;
+pub use achart_core::{AxisId, DrawingId, PaneId, SeriesId};
 pub use crosshair::{Crosshair, Snap};
 pub use detail::{Extremes, PixelColumns, pixel_columns};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
-pub use hit::{ControlId, Hit, HitShape, SeriesId, Shape, Target, hit_test};
+pub use hit::{ControlId, Hit, HitShape, Shape, Target, hit_test};
 pub use layout::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
     Place, Split, SplitChild, SplitId,
 };
-pub use panes::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
+pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, SeriesValues, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,
 };

@@ -160,7 +160,11 @@ fn saved_edit(edit: &SavedEdit) -> Json {
         | SavedEdit::SetOwner { .. }
         | SavedEdit::SetLayer { .. }
         | SavedEdit::RemoveLayer { .. }
-        | SavedEdit::App(_) => Json::Null,
+        | SavedEdit::App(_)
+        | SavedEdit::AddSeries { .. }
+        | SavedEdit::SetSeries { .. }
+        | SavedEdit::RemoveSeries { .. }
+        | SavedEdit::MoveSeries { .. } => Json::Null,
     }
 }
 

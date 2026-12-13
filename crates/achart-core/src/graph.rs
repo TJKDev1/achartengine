@@ -34,6 +34,7 @@ use crate::layer::{LayerScope, SettingsLayer};
 use crate::meta::Licence;
 use crate::rng::{Rng, stream_seed};
 use crate::schema::Schema;
+use crate::series::Series;
 
 mod charts;
 mod derive;
@@ -43,6 +44,7 @@ mod history;
 mod layers;
 mod run;
 mod saved;
+mod series;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
@@ -53,9 +55,10 @@ use run::{
     input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
-    LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt,
-    Unconnected,
+    LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries,
+    Unbuilt, Unconnected,
 };
+use series::KeptSeries;
 use wiring::{Built, Ports, Signature};
 pub use wiring::{Connection, Edge};
 
@@ -398,6 +401,12 @@ pub struct Graph {
     owners: BTreeMap<NodeId, Owner>,
     /// The settings layers, by the key the host gave each (ADR 0062).
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    /// The series, in the order the panes draw them (ADR 0065), each with what is queued for
+    /// it. Each owner is in `charts` or `windows`, and so is each placement's chart.
+    series: Vec<KeptSeries>,
+    /// The id the next series gets: one above every id handed out so far or named by the
+    /// history.
+    next_series: u64,
 }
 
 impl Graph {
@@ -1104,6 +1113,14 @@ impl Graph {
                 self.put_app_edit(edit.clone());
                 true
             }
+            HostEdit::AddSeries { id, at, series } => {
+                self.put_series(*id, *at, Series::clone(series))
+            }
+            HostEdit::SetSeries { id, series } => {
+                self.set_series(*id, Series::clone(series)).is_ok()
+            }
+            HostEdit::RemoveSeries { id } => self.remove_unlayered_series(*id).is_some(),
+            HostEdit::MoveSeries { id, to } => self.move_series(*id, *to).is_ok(),
             HostEdit::LoadOlder { node, from } => self.load_older(*node, *from),
             HostEdit::Reserve { node } => self.reserve_at(*node),
             HostEdit::BeginGroup => {
@@ -1136,6 +1153,7 @@ impl Graph {
     /// Makes `edit` again, for [`replay`](Self::replay) and [`undo`](Self::undo). `build`
     /// builds each node the edit adds or puts in place. An undo makes no edit that marks the
     /// history.
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
     fn apply(
         &mut self,
         edit: &HostEdit,
@@ -1190,6 +1208,10 @@ impl Graph {
             | HostEdit::SetLayer { .. }
             | HostEdit::RemoveLayer { .. }
             | HostEdit::App(_)
+            | HostEdit::AddSeries { .. }
+            | HostEdit::SetSeries { .. }
+            | HostEdit::RemoveSeries { .. }
+            | HostEdit::MoveSeries { .. }
             | HostEdit::LoadOlder { .. }
             | HostEdit::Reserve { .. }
             | HostEdit::BeginGroup
@@ -1582,6 +1604,7 @@ impl Graph {
             self.drop_live_rows(output);
         }
         self.queue_for_consumers(output, change, history);
+        self.queue_for_series(output, change);
         Ok(own)
     }
 
@@ -1937,3 +1960,9 @@ mod chart_tests;
 mod layer_tests;
 #[cfg(test)]
 mod owner_tests;
+#[cfg(test)]
+mod series_layer_tests;
+#[cfg(test)]
+mod series_queue_tests;
+#[cfg(test)]
+mod series_tests;

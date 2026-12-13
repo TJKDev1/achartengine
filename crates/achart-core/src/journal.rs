@@ -1,6 +1,7 @@
 //! The journal: what the host did to the graph and what the nodes that bring in outside data
 //! returned, step by step, so a session can be replayed exactly (DESIGN §7).
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -11,6 +12,7 @@ use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
 use crate::graph::{AppEdit, InputPort, NodeError, NodeId, OutputPort, SavedHistory};
 use crate::layer::{Hex, SettingsLayer};
+use crate::series::{Series, SeriesId};
 
 /// Everything a [`Graph`](crate::Graph) needs to repeat a run: its seed, and for each step the
 /// host's edits, the time and the results of its [journaled](crate::Node::journaled) nodes.
@@ -136,8 +138,8 @@ pub enum HostEdit {
         id: WindowId,
     },
     /// [`Graph::remove_window`](crate::Graph::remove_window) removed a window with no charts
-    /// and no nodes or layers it owns left. The removes of its charts, nodes and layers come
-    /// before it.
+    /// and no nodes, series or layers it owns left. The removes of its charts, nodes, series
+    /// and layers come before it.
     RemoveWindow {
         /// The window.
         id: WindowId,
@@ -160,7 +162,8 @@ pub enum HostEdit {
         chart: ChartState,
     },
     /// [`Graph::remove_chart`](crate::Graph::remove_chart) removed chart `id`. The removes of
-    /// the nodes it owned and of its layers come before it.
+    /// the series and nodes it owned and of its layers, and the edits that took it out of other
+    /// series' placements, come before it.
     RemoveChart {
         /// The chart removed.
         id: ChartId,
@@ -190,6 +193,38 @@ pub enum HostEdit {
     /// [`Graph::app_edit`](crate::Graph::app_edit) recorded an app edit, or an undo or a redo
     /// handed one to the app. The graph keeps it only in its history.
     App(AppEdit),
+    /// [`Graph::add_series`](crate::Graph::add_series) added a series, or an undo or a redo put
+    /// a removed one back.
+    AddSeries {
+        /// The series' id.
+        id: SeriesId,
+        /// Its position in the order the panes draw the series: the number of series for an
+        /// add, and where it was for an undo of a remove.
+        at: usize,
+        /// The series, boxed so that every edit stays small: a replay's error holds one.
+        series: Box<Series>,
+    },
+    /// [`Graph::set_series`](crate::Graph::set_series) changed series `id`, or a removal of a
+    /// chart took the chart out of its placements.
+    SetSeries {
+        /// The series.
+        id: SeriesId,
+        /// The series after the edit, boxed as in `AddSeries`.
+        series: Box<Series>,
+    },
+    /// [`Graph::remove_series`](crate::Graph::remove_series) took series `id` out of the graph.
+    /// The removes of its settings layers come before it.
+    RemoveSeries {
+        /// The series removed.
+        id: SeriesId,
+    },
+    /// [`Graph::move_series`](crate::Graph::move_series) moved series `id` to position `to`.
+    MoveSeries {
+        /// The series.
+        id: SeriesId,
+        /// Its position after the edit.
+        to: usize,
+    },
     /// [`Graph::load_older`](crate::Graph::load_older) asked source `node` for its rows from
     /// `from` up to its first row.
     LoadOlder {
@@ -254,7 +289,11 @@ impl HostEdit {
             | Self::SetOwner { .. }
             | Self::SetLayer { .. }
             | Self::RemoveLayer { .. }
-            | Self::App(_) => true,
+            | Self::App(_)
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. } => true,
             Self::Add { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
@@ -308,6 +347,12 @@ impl fmt::Display for HostEdit {
             }
             Self::RemoveLayer { key } => write!(f, "remove the settings layer {}", Hex(key)),
             Self::App(edit) => write!(f, "record an app edit of {} bytes", edit.apply.len()),
+            Self::AddSeries { id, at, series } => {
+                write!(f, "add {id} of kind {} at position {at}", series.kind)
+            }
+            Self::SetSeries { id, .. } => write!(f, "change {id}"),
+            Self::RemoveSeries { id } => write!(f, "remove {id}"),
+            Self::MoveSeries { id, to } => write!(f, "move {id} to position {to}"),
             Self::LoadOlder { node, from } => {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }

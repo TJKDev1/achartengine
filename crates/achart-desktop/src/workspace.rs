@@ -54,9 +54,9 @@ pub enum WorkspaceError {
     /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
-    /// The graph has windows, charts, node owners or settings layers, or its undo history
-    /// names some or holds app edits, which this format version can't hold ([`fits_format`]).
-    /// Version 6 (#296) holds them.
+    /// The graph has windows, charts, node owners, series or settings layers, or its undo
+    /// history names some or holds app edits, which this format version can't hold
+    /// ([`fits_format`]). Version 6 (#296, #315) holds them.
     NeedsVersion6,
 }
 
@@ -69,8 +69,8 @@ impl fmt::Display for WorkspaceError {
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
             Self::NeedsVersion6 => write!(
                 f,
-                "can't save the graph's windows, charts, owners, settings layers or app edits \
-                 in workspace.json format version {FORMAT_VERSION}"
+                "can't save the graph's windows, charts, owners, series, settings layers or app \
+                 edits in workspace.json format version {FORMAT_VERSION}"
             ),
         }
     }
@@ -162,10 +162,10 @@ impl Host {
     /// # Errors
     ///
     /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
-    /// [`WorkspaceError::NeedsVersion6`] if the graph has windows, charts, owners, settings
-    /// layers or app edits, both before anything is written, and [`WorkspaceError::Io`] if a
-    /// file or folder can't be read, written, renamed or deleted. The host keeps its stores
-    /// where they were unless every file was renamed into place.
+    /// [`WorkspaceError::NeedsVersion6`] if the graph has windows, charts, owners, series,
+    /// settings layers or app edits, both before anything is written, and
+    /// [`WorkspaceError::Io`] if a file or folder can't be read, written, renamed or deleted.
+    /// The host keeps its stores where they were unless every file was renamed into place.
     pub fn save_workspace(
         &mut self,
         folder: &Path,

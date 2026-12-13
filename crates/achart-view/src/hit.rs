@@ -1,11 +1,7 @@
 //! Hit-testing: the series row, drawing or handle under a point (DESIGN §4.1).
 
-use achart_core::DrawingId;
+use achart_core::{DrawingId, SeriesId};
 use achart_draw::{Point, Rect};
-
-/// A series on a chart, by an id the app gives it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SeriesId(pub u64);
 
 /// The id of a control on screen, such as a button, which the screen that draws it chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

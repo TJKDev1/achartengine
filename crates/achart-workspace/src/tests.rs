@@ -12,7 +12,8 @@ use achart_abi::Settings;
 use achart_core::{
     AppEdit, Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset,
     Drawing, DrawingId, Graph, Input, LayerScope, Node, NodeDescription, NodeError, NodeId, Owner,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, Schema, SettingsLayer, Timestamp, WindowId,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Schema, Series, SeriesId,
+    SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
@@ -424,6 +425,7 @@ fn version_3_still_opens() {
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
             layers: BTreeMap::new(),
+            series: Vec::new(),
             history: fixture_history(),
         },
         windows: Vec::new(),
@@ -676,6 +678,7 @@ fn version_1_still_opens() {
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
             layers: BTreeMap::new(),
+            series: Vec::new(),
             history: SavedHistory::default(),
         },
         windows: vec![SavedWindow::new(
@@ -1057,6 +1060,7 @@ fn writes_the_current_format() {
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
             layers: BTreeMap::new(),
+            series: Vec::new(),
             history: written_history(),
         },
         windows: vec![SavedWindow {
@@ -1105,6 +1109,7 @@ fn settings_keep_their_types_and_bits() {
             charts: BTreeMap::new(),
             owners: BTreeMap::new(),
             layers: BTreeMap::new(),
+            series: Vec::new(),
             history: SavedHistory::default(),
         },
         windows: Vec::new(),
@@ -1146,6 +1151,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                 charts: BTreeMap::new(),
                 owners: BTreeMap::new(),
                 layers: BTreeMap::new(),
+                series: Vec::new(),
                 history: SavedHistory::default(),
             },
             windows: Vec::new(),
@@ -2273,6 +2279,17 @@ fn workspace_layer() -> SettingsLayer {
 }
 
 /// BTC hourly in window 4.
+/// A line series reading node 0, with no owner and no placements.
+fn line_series() -> Series {
+    Series {
+        kind: "chart.line".to_owned(),
+        settings: Vec::new(),
+        inputs: vec![NodeId::from_index(0).output(0)],
+        owner: None,
+        placements: Vec::new(),
+    }
+}
+
 fn btc() -> ChartState {
     ChartState {
         symbol: "BTC".to_owned(),
@@ -2281,9 +2298,9 @@ fn btc() -> ChartState {
     }
 }
 
-#[test]
-fn the_format_holds_no_graph_windows_or_charts() {
-    let chart_edits = [
+/// One edit of each kind that needs format version 6.
+fn version_6_edits() -> Vec<SavedEdit> {
+    vec![
         SavedEdit::AddWindow { id: WindowId(4) },
         SavedEdit::RemoveWindow { id: WindowId(4) },
         SavedEdit::AddChart {
@@ -2310,7 +2327,25 @@ fn the_format_holds_no_graph_windows_or_charts() {
             apply: vec![1],
             take_back: vec![2],
         }),
-    ];
+        SavedEdit::AddSeries {
+            id: SeriesId(0),
+            at: 0,
+            series: line_series(),
+        },
+        SavedEdit::SetSeries {
+            id: SeriesId(0),
+            series: line_series(),
+        },
+        SavedEdit::RemoveSeries { id: SeriesId(0) },
+        SavedEdit::MoveSeries {
+            id: SeriesId(0),
+            to: 0,
+        },
+    ]
+}
+
+#[test]
+fn the_format_holds_no_graph_windows_or_charts() {
     let (_, plain) = saved_chart();
     assert!(fits_format(&plain.graph), "a graph of nodes and drawings");
     let mut windowed = plain.graph.clone();
@@ -2327,7 +2362,13 @@ fn the_format_holds_no_graph_windows_or_charts() {
     let mut layered = plain.graph.clone();
     layered.layers.insert(b"sma".to_vec(), workspace_layer());
     assert!(!fits_format(&layered), "a settings layer");
-    for edit in chart_edits {
+    let mut with_series = plain.graph.clone();
+    with_series.series.push(SavedSeries {
+        id: SeriesId(0),
+        series: line_series(),
+    });
+    assert!(!fits_format(&with_series), "a series");
+    for edit in version_6_edits() {
         let mut undone = plain.graph.clone();
         undone.history.undo.push(vec![edit.clone()]);
         assert!(!fits_format(&undone), "{edit:?} to undo");

@@ -1,8 +1,8 @@
 //! The graph's edits of settings layers (ADR 0062).
 //!
 //! Like drawings, they change no output, but setting and removing them are host edits the
-//! journal records and the history takes back. Removing a chart, a window or a node takes the
-//! layers scoped to it in the same group.
+//! journal records and the history takes back. Removing a chart, a window, a node or a series
+//! takes the layers scoped to it in the same group.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ impl Graph {
     /// # Errors
     ///
     /// [`LayerError::EmptyKey`] if `key` is empty, and [`LayerError::NoSuchScope`] if the graph
-    /// doesn't have the chart, window or node the layer is scoped to.
+    /// doesn't have the chart, window, node or series the layer is scoped to.
     pub fn set_layer(&mut self, key: Vec<u8>, layer: SettingsLayer) -> Result<(), LayerError> {
         if key.is_empty() {
             return Err(LayerError::EmptyKey);
@@ -93,7 +93,7 @@ impl Graph {
     }
 
     /// Removes every layer scoped to `scope`, in order of key, for the remove of its chart,
-    /// window or node.
+    /// window, node or series.
     pub(super) fn remove_layers_scoped(&mut self, scope: LayerScope) {
         for key in self.layers_scoped(scope) {
             self.remove_layer(&key);
@@ -105,7 +105,7 @@ impl Graph {
         self.layers.values().any(|layer| layer.scope == scope)
     }
 
-    /// Whether the graph has the chart, window or node `scope` names. It always has the
+    /// Whether the graph has the chart, window, node or series `scope` names. It always has the
     /// workspace.
     fn has_scope(&self, scope: LayerScope) -> bool {
         match scope {
@@ -113,6 +113,7 @@ impl Graph {
             LayerScope::Chart(chart) => self.charts.contains_key(&chart),
             LayerScope::Window(window) => self.windows.contains(&window),
             LayerScope::Node(node) => self.exists(node),
+            LayerScope::Series(series) => self.series(series).is_some(),
         }
     }
 }

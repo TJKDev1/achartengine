@@ -122,6 +122,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `UndoError::Diverged` has the app edits walked before the edit that failed. `HostEdit` and
   `SavedEdit` have an `App` variant, and `Host::save_workspace` returns `NeedsVersion6` for a
   history with app edits (#317, ADR 0065).
+- **core, view, workspace:** `SeriesId`, `PaneId` and `AxisId` moved to `achart-core`, and
+  `achart-view` re-exports them. `HostEdit` and `SavedEdit` have `AddSeries`, `SetSeries`,
+  `RemoveSeries` and `MoveSeries` variants, `LoadError` has `SeriesIdTooHigh`, `SeriesIdTwice`,
+  `NoSuchSeriesOwner` and `NoSuchPlacementChart`, and `SavedGraph` has a `series` field.
+  `Graph::remove_chart` and `Graph::remove_window` also remove the series the chart or window
+  owns, and a chart removal takes the chart out of other series' placements, in one group.
+  `Host::save_workspace` refuses a graph with series until format version 6 (#285, ADR 0065).
+- **core:** `LayerScope` has a `Series` variant, so exhaustive matches on it need a new arm.
+  `Graph::remove_series` removes the series' layers first, in one group with the remove (#285).
 
 ### Added
 
@@ -156,6 +165,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   graph doesn't read, where `apply` makes the edit and `take_back` takes it back, such as a
   pane split. The graph records it in the open group and hands the bytes back in a `Walked`.
   The journal records app edits as marks only, and a replay applies none (#317, ADR 0065).
+- **core:** series in the graph (`Series`, `Placement`): a kind, settings, bound outputs, an
+  owner and placements, as host edits the journal records and undo takes back.
+  `Graph::add_series`, `set_series`, `remove_series` and `move_series` change them, `series` and
+  `series_in_order` read them, `take_series_changes` hands over the changes queued for each
+  input, and `reset_series` makes the next take a reset (#285, ADR 0065).
+- **core:** settings layers scoped to a series. `Graph::series_layer_scopes` lists the scopes a
+  series resolves from: its own, then its owner's chain, then the workspace (#285, ADR 0065).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur
