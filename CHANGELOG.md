@@ -179,6 +179,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   exhaustive matches on it need a new arm, and `Host::replace` returns a `StackError` (#297).
 - **core:** `Graph::load` drops a series' placement on a chart that wasn't saved and reports it
   in the new `Loaded::unplaced`, as an `Unplaced` (#315, ADR 0065).
+- **frontend-wgpu:** `RendererError` has a `DeviceLost` variant, so exhaustive matches on it
+  need a new arm. `WindowRenderer::new` takes the display the windows are on first, such as
+  winit's `ActiveEventLoop::owned_display_handle`, since the GPU holds it as long as it lives
+  and a window held there stayed on screen after it closed (#249).
 
 ### Added
 
@@ -400,6 +404,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   title bar gets the smallest size that fills its icon at the window's scale and the taskbar
   the smallest that fills the large one, so a 16-pixel drawing stays sharp. winit gives X11 one
   image for every place, which it scales, so it gets the largest (#368).
+- **desktop:** `MultiWindowApp::window_failed` tells the app that a window couldn't open, or
+  that its renderer failed and the loop closed it. The other windows stay open (#249).
 
 ### Changed
 
@@ -436,6 +442,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   negative column no longer stretches it, and an axis with nothing above zero has no span, as
   an empty one has none. `LogScale::pixel_of` maps zero and below to NaN on every pixel span,
   so series skip those values, and a trendline with an end there isn't drawn (#395).
+- **frontend-wgpu, desktop:** a window whose surface wgpu loses gets a new surface and draws on,
+  and a lost GPU device opens a new one and makes every window's renderer again on it. A
+  window that can't open, or whose renderer fails, closes alone, where it used to end every
+  window of the app (#249).
 - **deps:** wasmtime 51.0.1 for its security advisories, and serde 1.0.230 because 1.0.229 was
   yanked.
 

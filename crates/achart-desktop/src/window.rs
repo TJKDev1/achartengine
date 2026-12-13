@@ -9,7 +9,7 @@ use achart_core::Timestamp;
 use achart_draw::Command;
 use achart_draw::input::Input;
 use achart_draw::theme::{Mode, Theme};
-use achart_frontend_wgpu::{Gpu, InputTranslator, WindowRenderer};
+use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{StartCause, WindowEvent};
@@ -233,6 +233,27 @@ pub trait MultiWindowApp {
         Err(error)
     }
 
+    /// The window `window` couldn't open, or its renderer failed and the loop closed it, with
+    /// `error`. The other windows stay open. The loop doesn't open the window again while
+    /// [`windows`](Self::windows) lists it. To give up on the window, drop it from the list,
+    /// for example after moving its charts to another window. Listing it again later tries
+    /// again.
+    ///
+    /// When no window is left open, the loop ends and [`run_windows`] returns the error of a
+    /// window that failed, after [`exiting`](Self::exiting). The default does nothing more.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn window_failed(
+        &mut self,
+        _host: &mut Host,
+        _window: WindowKey,
+        _error: &DesktopError,
+    ) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
     /// The loop is ending while [`windows`](Self::windows) still lists windows, after a quit
     /// from the macOS app menu or a `failure` that stopped the app, as [`App::exiting`] says. A
     /// loop that ends because the list is empty doesn't call it, since the app saved in
@@ -429,6 +450,8 @@ pub fn run_windows(
         options,
         shown: BTreeMap::new(),
         gpu: None,
+        since_rebuild: SinceRebuild::Drawn,
+        failed: BTreeMap::new(),
         started: false,
         next_step: None,
         last_step: None,
@@ -535,13 +558,15 @@ fn attributes(title: String, options: &WindowOptions) -> WindowAttributes {
 }
 
 /// The windows to open and those to close, so that the ones `shown` become the ones `wanted`.
+/// A window that `failed` stays closed: opening it again would most likely fail again.
 pub(crate) fn windows_to_change(
     shown: &[WindowKey],
     wanted: &[WindowKey],
+    failed: &[WindowKey],
 ) -> (Vec<WindowKey>, Vec<WindowKey>) {
     let open = wanted
         .iter()
-        .filter(|key| !shown.contains(key))
+        .filter(|key| !shown.contains(key) && !failed.contains(key))
         .copied()
         .collect();
     let close = shown
@@ -550,6 +575,57 @@ pub(crate) fn windows_to_change(
         .copied()
         .collect();
     (open, close)
+}
+
+/// What the loop does when a window's renderer fails to draw.
+#[derive(Debug, PartialEq, Eq)]
+enum DrawFailure {
+    /// Opens a new GPU device and makes every window's renderer again on it.
+    Rebuild,
+    /// Closes the window and tells the app, keeping the others open.
+    CloseWindow,
+    /// Stops the app.
+    Stop,
+}
+
+/// Whether a draw returned without error since the renderers were last made again on a new
+/// GPU device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SinceRebuild {
+    /// A draw returned without error, or the renderers were never made again.
+    Drawn,
+    /// No draw has returned without error yet.
+    NothingDrawn,
+}
+
+/// What to do when a window's renderer fails with `error`, `since_rebuild` the renderers
+/// were last made again.
+///
+/// A lost device takes every window with it, and wgpu's advice is to open a new device and
+/// make everything again. If the new one is lost too before a draw returned without error,
+/// the GPU isn't coming back and the app stops, instead of opening devices without end. Any
+/// other error is the window's own.
+fn draw_failure(error: &RendererError, since_rebuild: SinceRebuild) -> DrawFailure {
+    match error {
+        RendererError::DeviceLost => match since_rebuild {
+            SinceRebuild::Drawn => DrawFailure::Rebuild,
+            SinceRebuild::NothingDrawn => DrawFailure::Stop,
+        },
+        RendererError::CreateSurface(_)
+        | RendererError::NoAdapter(_)
+        | RendererError::NoDevice(_)
+        | RendererError::UnsupportedSurface
+        | RendererError::SurfaceLost
+        | RendererError::SurfaceInvalid
+        | RendererError::DrawListTooLarge
+        | RendererError::FontUnreadable => DrawFailure::CloseWindow,
+    }
+}
+
+/// The error the loop ends with once no window is open: that of the failed window with the
+/// lowest key the app still lists, taken out of `failed`. `None` when the app closed them all.
+fn ending_failure(failed: &mut BTreeMap<WindowKey, DesktopError>) -> Option<DesktopError> {
+    failed.pop_first().map(|(_, error)| error)
 }
 
 /// An [`App`] of one window, for [`run`].
@@ -653,6 +729,12 @@ struct Runner<A> {
     shown: BTreeMap<WindowKey, Shown>,
     /// The GPU the first window opened, which every later window draws with.
     gpu: Option<Gpu>,
+    /// Whether a draw returned without error since the renderers were made again on a new
+    /// GPU device.
+    since_rebuild: SinceRebuild,
+    /// The windows the app lists that failed, with their errors. They stay closed until the
+    /// app stops listing them.
+    failed: BTreeMap<WindowKey, DesktopError>,
     /// Whether the loop may open windows, which it can once winit has resumed it.
     started: bool,
     /// When the next step is due, once the loop has started.
@@ -676,19 +758,26 @@ impl<A: MultiWindowApp> Runner<A> {
         }
         let wanted = self.app.windows();
         let wanted_keys: Vec<WindowKey> = wanted.iter().map(|&(key, _)| key).collect();
+        self.failed.retain(|key, _| wanted_keys.contains(key));
         let shown_keys: Vec<WindowKey> = self.shown.keys().copied().collect();
-        let (open, close) = windows_to_change(&shown_keys, &wanted_keys);
+        let failed_keys: Vec<WindowKey> = self.failed.keys().copied().collect();
+        let (open, close) = windows_to_change(&shown_keys, &wanted_keys, &failed_keys);
         for key in close {
             self.shown.remove(&key);
         }
         for (key, title) in wanted {
             if open.contains(&key) {
-                let shown = self.open_window(event_loop, title)?;
-                self.shown.insert(key, shown);
+                match self.open_window(event_loop, title) {
+                    Ok(shown) => {
+                        self.shown.insert(key, shown);
+                    }
+                    Err(error) => self.window_failed(key, error)?,
+                }
             }
         }
         if self.shown.is_empty() {
             event_loop.exit();
+            return ending_failure(&mut self.failed).map_or(Ok(()), Err);
         }
         Ok(())
     }
@@ -701,22 +790,85 @@ impl<A: MultiWindowApp> Runner<A> {
         let window = Arc::new(event_loop.create_window(attributes(title, &self.options))?);
         #[cfg(windows)]
         self.fit_icon(&window);
-        let size = window.inner_size();
-        let renderer = match &self.gpu {
-            Some(gpu) => {
-                WindowRenderer::with_gpu(gpu, Arc::clone(&window), size.width, size.height)?
-            }
-            None => WindowRenderer::new(Arc::clone(&window), size.width, size.height)?,
-        };
-        if self.gpu.is_none() {
-            self.gpu = Some(renderer.gpu());
-        }
+        let renderer = Self::open_renderer(event_loop, &mut self.gpu, &window)?;
         self.system_theme(window.theme());
         Ok(Shown {
             window,
             renderer,
             input: InputTranslator::new(),
         })
+    }
+
+    /// A renderer for `window` on `gpu`, or on a new GPU, which `gpu` then keeps, if it has
+    /// none. A new GPU's instance holds the event loop's display, not a window: wgpu keeps it
+    /// as long as the GPU lives, and a window it held would stay on screen after it closed.
+    fn open_renderer(
+        event_loop: &ActiveEventLoop,
+        gpu: &mut Option<Gpu>,
+        window: &Arc<Window>,
+    ) -> Result<WindowRenderer, RendererError> {
+        let size = window.inner_size();
+        let renderer = match gpu {
+            Some(gpu) => {
+                WindowRenderer::with_gpu(gpu, Arc::clone(window), size.width, size.height)?
+            }
+            None => WindowRenderer::new(
+                event_loop.owned_display_handle(),
+                Arc::clone(window),
+                size.width,
+                size.height,
+            )?,
+        };
+        if gpu.is_none() {
+            *gpu = Some(renderer.gpu());
+        }
+        Ok(renderer)
+    }
+
+    /// Closes the window `key`, which failed with `error`, and tells the app. The window stays
+    /// closed while the app lists it.
+    fn window_failed(&mut self, key: WindowKey, error: DesktopError) -> Result<(), DesktopError> {
+        self.shown.remove(&key);
+        self.app.window_failed(&mut self.host, key, &error)?;
+        self.failed.insert(key, error);
+        Ok(())
+    }
+
+    /// Opens a new GPU device after the old one was lost, and makes every window's renderer
+    /// again on it. A window whose renderer can't be made fails alone.
+    fn rebuild_renderers(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
+        self.gpu = None;
+        self.since_rebuild = SinceRebuild::NothingDrawn;
+        let keys: Vec<WindowKey> = self.shown.keys().copied().collect();
+        for key in keys {
+            let Some(Shown {
+                window,
+                renderer,
+                input,
+            }) = self.shown.remove(&key)
+            else {
+                continue;
+            };
+            // Vulkan and DX12 give a window one swap chain at a time, and configuring a second
+            // surface while the old one lives fails, which wgpu turns into a panic. The old
+            // renderer's surface goes first.
+            drop(renderer);
+            match Self::open_renderer(event_loop, &mut self.gpu, &window) {
+                Ok(renderer) => {
+                    window.request_redraw();
+                    self.shown.insert(
+                        key,
+                        Shown {
+                            window,
+                            renderer,
+                            input,
+                        },
+                    );
+                }
+                Err(error) => self.window_failed(key, error.into())?,
+            }
+        }
+        Ok(())
     }
 
     /// Gives Windows the icon sizes for `window`'s scale. At 150% the title bar shows the
@@ -815,14 +967,21 @@ impl<A: MultiWindowApp> Runner<A> {
         }
     }
 
-    fn redraw(&mut self, key: WindowKey) -> Result<(), DesktopError> {
+    fn redraw(&mut self, event_loop: &ActiveEventLoop, key: WindowKey) -> Result<(), DesktopError> {
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
         let commands = self.app.draw(&self.host, key, shown.window.inner_size())?;
         let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
-        shown.renderer.draw(theme, &commands)?;
-        Ok(())
+        let Err(error) = shown.renderer.draw(theme, &commands) else {
+            self.since_rebuild = SinceRebuild::Drawn;
+            return Ok(());
+        };
+        match draw_failure(&error, self.since_rebuild) {
+            DrawFailure::Rebuild => self.rebuild_renderers(event_loop),
+            DrawFailure::CloseWindow => self.window_failed(key, error.into()),
+            DrawFailure::Stop => Err(error.into()),
+        }
     }
 
     fn key_of(&self, id: WindowId) -> Option<WindowKey> {
@@ -836,7 +995,12 @@ impl<A: MultiWindowApp> Runner<A> {
         clippy::wildcard_enum_match_arm,
         reason = "the host acts on a few of winit's window events; input goes through the translator"
     )]
-    fn on_window_event(&mut self, key: WindowKey, event: &WindowEvent) -> Result<(), DesktopError> {
+    fn on_window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        key: WindowKey,
+        event: &WindowEvent,
+    ) -> Result<(), DesktopError> {
         let input = self
             .shown
             .get_mut(&key)
@@ -865,7 +1029,7 @@ impl<A: MultiWindowApp> Runner<A> {
                     shown.window.request_redraw();
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw(key)?,
+            WindowEvent::RedrawRequested => self.redraw(event_loop, key)?,
             WindowEvent::ThemeChanged(theme) => self.system_theme(Some(theme)),
             _ => {}
         }
@@ -909,7 +1073,7 @@ impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
         let Some(key) = self.key_of(window_id) else {
             return;
         };
-        let handled = self.on_window_event(key, &event);
+        let handled = self.on_window_event(event_loop, key, &event);
         if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }

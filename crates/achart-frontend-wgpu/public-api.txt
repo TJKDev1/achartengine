@@ -1,6 +1,7 @@
 pub mod achart_frontend_wgpu
 pub enum achart_frontend_wgpu::RendererError
 pub achart_frontend_wgpu::RendererError::CreateSurface(wgpu::api::surface::CreateSurfaceError)
+pub achart_frontend_wgpu::RendererError::DeviceLost
 pub achart_frontend_wgpu::RendererError::DrawListTooLarge
 pub achart_frontend_wgpu::RendererError::FontUnreadable
 pub achart_frontend_wgpu::RendererError::NoAdapter(wgpu_types::adapter::RequestAdapterError)
@@ -76,7 +77,7 @@ pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::WindowRenderer::gpu(&self) -> achart_frontend_wgpu::Gpu
-pub fn achart_frontend_wgpu::WindowRenderer::new<W>(alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn achart_frontend_wgpu::WindowRenderer::new<D, W>(D, alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where D: raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static, W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 pub fn achart_frontend_wgpu::WindowRenderer::resize(&mut self, u32, u32)
 pub fn achart_frontend_wgpu::WindowRenderer::with_gpu<W>(&achart_frontend_wgpu::Gpu, alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 impl core::fmt::Debug for achart_frontend_wgpu::WindowRenderer

@@ -1524,6 +1524,7 @@ pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Hos
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
 pub fn achart_desktop::MultiWindowApp::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>
+pub fn achart_desktop::MultiWindowApp::window_failed(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::window_theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::MultiWindowApp::windows(&self) -> alloc::vec::Vec<(achart_desktop::WindowKey, alloc::string::String)>
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>

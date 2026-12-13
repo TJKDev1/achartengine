@@ -68,7 +68,8 @@ exclude_re = [
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
-# without them, turning draw lists into triangles, lives in `mesh.rs` and is tested there.
+# without them lives beside it and is tested there: turning draw lists into triangles in
+# `mesh.rs`, and what to do when the surface gives no frame in `frame.rs`.
 # The `candles` example is the check for the rest.
 # The demo is a binary with no tests: running it is the check for it.
 exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs", "demo/**"]
