@@ -1426,7 +1426,7 @@ pub const achart_host::MAX_UNANSWERED_REQUESTS: usize
 pub const achart_host::MAX_UNREAD_INVOCATIONS: usize
 pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize
-pub const achart_host::RESERVED_HEADERS: [&str; 11]
+pub const achart_host::RESERVED_HEADERS: [&str; 12]
 pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl achart_host::HostCall for achart_host::HostServices

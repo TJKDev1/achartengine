@@ -16,6 +16,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 pub use catalog::CatalogFailed;
 
 use crate::DesktopError;
+use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
 use factory::Linked;
@@ -33,7 +34,7 @@ pub const FUEL_PER_REQUEST: u64 = 100_000_000;
 pub const MEMORY_BYTES: usize = 256 << 20;
 
 /// The graph an app runs, the plugins it loaded, and what their host calls reach: the bus they
-/// share, their log, and each plugin's store in a [`FileStorage`].
+/// share, their log, each plugin's store in a [`FileStorage`], and the network.
 ///
 /// An app [loads](Self::load_plugin) each plugin's module once, with the permissions the user
 /// approved, then [adds nodes](Self::add_node) that run it, and [steps](Self::step) the graph
@@ -50,6 +51,8 @@ pub struct Host {
     pub(crate) storage: Rc<RefCell<FileStorage>>,
     /// Each plugin's catalog's store, apart from its nodes' and outside every workspace.
     catalog_storage: Rc<RefCell<FileStorage>>,
+    /// Sends plugins' requests and holds their connections and event streams (ADR 0072).
+    network: Rc<RefCell<Network>>,
     plugins: BTreeMap<String, Loaded>,
     /// The catalogs the app opened, by plugin id.
     catalogs: BTreeMap<String, catalog::Catalog>,
@@ -116,6 +119,13 @@ impl Host {
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(storage)),
             catalog_storage: Rc::new(RefCell::new(catalog_storage)),
+            // ureq reads the proxy from the environment, as `ALL_PROXY`, `HTTPS_PROXY` or
+            // `HTTP_PROXY` and `NO_PROXY` (ADR 0072).
+            network: Rc::new(RefCell::new(Network::new(
+                Tuning::DESKTOP,
+                ureq::Proxy::try_from_env(),
+                Wake::default(),
+            ))),
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             catalog_seeds: Rng::new(seed),
@@ -219,7 +229,8 @@ impl Host {
         self.add_started(description, None)
     }
 
-    /// Wakes every node whose host calls have results, steps the graph at `now`, then delivers
+    /// Passes on the responses and stream events the network received since the last step,
+    /// wakes every node whose host calls have results, steps the graph at `now`, then delivers
     /// what the plugins published on the bus during the step (DESIGN §6.4).
     ///
     /// `now` must not go back; [`step_time`](crate::step_time) makes one from the wall clock
@@ -230,6 +241,7 @@ impl Host {
     /// [`DesktopError::Step`] with every node that failed. The bus is delivered either way,
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
+        self.network.borrow_mut().deliver();
         let graph = &mut self.graph;
         // A node the app removed through `graph_mut` is gone, and its link goes.
         self.links.retain(|&node, linked| {
@@ -256,6 +268,12 @@ impl Host {
     /// app made, so the list grows only with what the app runs.
     pub fn take_unreached(&mut self) -> Vec<Unreached> {
         std::mem::take(&mut self.unreached)
+    }
+
+    /// What the network rings when a response or a stream's event waits for the next step.
+    /// The event loop sets it to wake itself.
+    pub(crate) fn network_wake(&self) -> Wake {
+        self.network.borrow().wake().clone()
     }
 
     /// The graph, to read outputs from.

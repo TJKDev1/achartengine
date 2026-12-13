@@ -38,6 +38,16 @@ winit = { version = "0.30.13", default-features = false, features = [
   "wayland-dlopen",
   "wayland-csd-adwaita-notitle",
 ] }
+# Plugins' network calls (ADRs 0022, 0024, 0025): blocking clients on worker threads that wake
+# the event loop, so the host runs no async runtime. TLS is rustls with ring, which needs no C
+# toolchain, and certificates are checked against the operating system's store.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
+ureq = { version = "3.6", default-features = false, features = [
+  "rustls-no-provider",
+  "platform-verifier",
+] }
 
 [dev-dependencies]
 # The window tests build their graph and input with the chart's fixtures.

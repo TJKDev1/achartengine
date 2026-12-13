@@ -482,3 +482,18 @@ fn a_host_without_a_module_cache_compiles_each_plugin() {
     assert_eq!(host.compile_count(), 2, "compiling ahead compiled again");
     let _missing = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn the_event_loop_hears_the_networks_wake() {
+    let folder = empty_folder("network-wake");
+    let host = host(&folder);
+    let (rang, rings) = std::sync::mpsc::channel();
+    host.network_wake().set(move || {
+        let _gone = rang.send(());
+    });
+    host.network.borrow().wake().ring();
+    assert!(
+        rings.try_recv().is_ok(),
+        "the wake the host hands out is the network's"
+    );
+}

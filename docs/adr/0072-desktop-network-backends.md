@@ -1,0 +1,177 @@
+# 0072: The desktop host's network: blocking clients on worker threads
+
+- Status: accepted
+- Date: 2026-12-13
+- Issue: #231, #232, #233
+- Settles: the client crates [ADR 0053](0053-desktop-host-layering.md) left to these issues, and
+  the private addresses [ADR 0022](0022-http-host-calls.md) left open
+
+## Context
+
+`achart-desktop` answered plugins' storage calls but had no `NetBackend`, so every HTTP request,
+WebSocket connection and event stream failed (ADR 0022, ADR 0024, ADR 0025). The backend needs
+an HTTP client and a WebSocket client, which are new dependencies (ADR 0053), and a TLS stack
+under both.
+
+`HostServices` checks a request against the plugin's `net` grant and puts the user's secrets
+into it (ADR 0026) before the backend sees it; the backend sends it as it is. Its results go
+back through a `Completion`, a `SocketEvents` or a `ServerEvents`, which hold `Rc`s into the
+node's inbox, so only the event loop's thread may touch them. The loop stepped the graph only
+on its timer, every `step_every`, so a response would wait up to one interval for its node.
+
+`NetBackend`'s docs set the rules: no redirects, no cookies or credentials shared between
+plugins, timeouts of the backend's own choosing, a body cap of `MAX_HTTP_RESPONSE_BYTES`, the
+host's limits on what a node hasn't read, and closing a stream the host ended.
+
+## Options
+
+**The clients.**
+
+1. **Blocking clients on worker threads: ureq 3 for HTTP and event streams, tungstenite for
+   WebSockets.** Each is a small crate that does its I/O on the calling thread, so the host runs
+   no async runtime. A thread holds each open connection.
+2. **reqwest and tokio-tungstenite on a tokio runtime.** One runtime serves every connection
+   from a few threads, but tokio, hyper and their dependencies more than double the host's
+   dependency tree, and ADR 0053 keeps tokio out of it.
+3. **hyper with a runtime of our own.** The least code from others and the most of ours.
+
+**TLS.** rustls with ring, or with aws-lc-rs; and certificates from the operating system's
+store through rustls-platform-verifier, or from a list built into the binary (webpki-roots).
+
+**Redirects.**
+
+1. **Follow none**, as `NetBackend` says: the plugin gets the 3xx and sends a new request,
+   which the host checks against the grant again.
+2. **Follow those to hosts the grant allows**, checked in the backend at each hop. The backend
+   would need the grant, which `HostServices` keeps to itself, and the check would exist twice.
+
+## Decision
+
+Option 1 for the clients, with rustls on ring and the platform verifier, and no redirects.
+
+**Threads.** HTTP requests run on a pool of 6 worker threads that take requests from one queue
+in order. 6 is what browsers open to one host: a source pages through history one request at a
+time, an app runs a few sources, and a seventh request waits for a worker rather than starting
+a thread that would sit blocked on the network. The workers share one ureq agent for `https`
+and another for `http`, which keep idle connections for the next request to the same server;
+that holds nothing a plugin can read, since the agents keep no cookies or credentials.
+
+Each plugin gets its share of the pool: at most 6 of its requests are in the pool's queue or
+on its workers, and 128 more wait in the network for one of those to finish. Past that a
+request fails with Too large: a source pages through history a request at a time, and one that
+sends more than 128 at once has a bug. The pool takes requests in order, so a plugin that sends
+hundreds of slow requests holds back another plugin's by at most 6, where one shared queue
+would have held it back by all of them for minutes.
+
+Each WebSocket and event stream gets a thread of its own for as long as it's open, because a
+blocking client holds its thread for the whole connection. The app allows 64 such threads at
+once, over all plugins: 8 nodes at their `MAX_SOCKETS_PER_NODE`. Past that a connect fails with
+Too large. A stream the host closed counts until its thread ends, since the thread may still be
+resolving a name, connecting or shaking hands, where a close can't reach it; otherwise a plugin
+that connects and closes in a loop would start threads without bound.
+
+**Waking the loop.** A worker sends its report down a channel and rings a wake, which sends an
+event through winit's `EventLoopProxy`. The loop then steps at once: `Host::step` first passes
+the reports on, finishing completions and reporting each stream's events, then wakes the nodes
+whose links have results. A wake that is already pending doesn't send another event, so a feed
+of 1,000 messages a second costs a step per pass of the loop, not 1,000 events. Such a step
+doesn't run the app's `before_step`, so a source the app wakes on a timer keeps its own pace
+however fast a feed sends. If a feedback edge holds changes after it, such as a broker's fills
+that came over the network, the next step runs at once, as after a step on the timer
+(ADR 0042). The timer's steps go on as before.
+
+**Limits.** A request's body is read in 16 KiB pieces and fails with Too large once it passes
+`MAX_HTTP_RESPONSE_BYTES`, so the network never holds more than the cap and one piece. A
+stream's thread hands the loop at most `MAX_UNREAD_SOCKET_EVENTS` messages or
+`MAX_UNREAD_SOCKET_BYTES` bytes it hasn't taken, then waits, so a server that outpaces a busy
+loop backs up in its socket instead of in memory. Once the loop has taken them, the host's own
+limits apply, and a stream past them ends, which closes it. tungstenite refuses a message
+longer than `MAX_UNREAD_SOCKET_BYTES`, which couldn't reach a node anyway, with Too large. A
+WebSocket's sends that the server hasn't taken may hold 16 MiB; past it the connection fails
+with Too large, as ADR 0024 asks.
+
+**Timeouts.** The host has no clock, so these are the network's (DESIGN §7):
+
+| Wait | Limit | Why |
+|------|-------|-----|
+| Resolving a name and opening a TCP connection | 10 s | A server that takes longer is down or unreachable. |
+| The next bytes of a request or a WebSocket handshake | 30 s | A busy API answers within seconds. |
+| A whole request | 2 min | 16 MiB arrives in about 70 s at 2 Mbit/s. |
+| The next byte of an event stream | 5 min | Servers send a keep-alive comment every 15 to 60 s. |
+| A quiet WebSocket before a ping | 30 s | A dead connection is found within a minute. |
+| A pinged WebSocket before it fails | another 30 s | |
+| Dropping the network | 1 s | Each stream's thread sends its close frame. |
+
+A WebSocket's thread can't wait on the socket and on the plugin's sends at once, so it reads
+with a 50 ms timeout and writes what was queued between reads. A send then waits up to 50 ms
+while the server is quiet, and each open WebSocket costs 20 wake-ups of its thread a second.
+Name resolution for a WebSocket uses the system's resolver, whose own timeout applies.
+
+**Redirects.** None are followed, for requests, event streams or WebSocket handshakes. A 3xx
+reaches the plugin as a response with its `location`, and the plugin's next request passes the
+host's checks like any other, so the grant check sees each hop. An event stream's 3xx fails
+in the host, as ADR 0025 says, and a handshake's fails with its status.
+
+**TLS.** One rustls `CryptoProvider` for ring serves every connection. WebSockets share one
+`ClientConfig` built on it with the platform verifier; ureq takes the same provider and the
+platform verifier and builds its own `ClientConfig` from them, once per agent, since it takes
+no config from outside. ring builds without a C toolchain. rustls 0.23.48 marked ring's provider
+deprecated because it has no post-quantum key exchange; aws-lc-rs has one but needs CMake and
+a C compiler on every platform, so ring stays until a server needs the exchange or ring gains
+it. TLS 1.2 stays on, since exchanges' APIs still serve it.
+
+rustls-platform-verifier checks certificates with the system: Security.framework on macOS, the
+Windows certificate store, and the system's roots on Linux. On `wasm32` it carries Mozilla's
+roots in webpki-root-certs, whose CDLA-Permissive-2.0 licence covers the certificate data;
+`deny.toml` allows that licence for that crate alone. The desktop build never links it.
+
+**Proxies.** Requests and event streams use ureq's default: the `ALL_PROXY`, `HTTPS_PROXY` and
+`HTTP_PROXY` environment variables, and `NO_PROXY`. An HTTPS request through a proxy is a
+`CONNECT` tunnel, so the proxy sees the host name and TLS still ends at the server. Only
+`https` goes through a proxy: plain `http` reaches only localhost, and a proxy on another
+machine would carry such a request, secrets and all, to its own localhost. WebSockets connect
+directly, since tungstenite has no proxy support.
+
+**Private addresses.** A granted name may resolve to a private or loopback address. The
+network doesn't refuse one. Every scheme but plain HTTP and WS uses TLS, and a rebinding
+attacker's private server would need a certificate for the granted name; plain HTTP and WS
+already reach only localhost, which the user named.
+
+**Shutdown.** Closing a stream, when a plugin forgets it or its node goes, sends a WebSocket's
+close frame with code 1000, or shuts its event stream's agent down, which breaks off the read
+wherever it waits. Dropping the network, when the host goes, closes every stream, breaks off
+the requests in flight, and waits up to a second for the streams' threads to end.
+
+**Response headers.** ureq gives the headers grouped by name, so a name the server sent twice
+with another between them reaches the plugin with its two values side by side. Every value
+and name is kept, and `NetBackend`'s docs now ask for this order. A plugin may not set
+`accept-encoding`, which joins `RESERVED_HEADERS`: the network asks for no encoding, so a
+server never sends a body the plugin would get compressed, and a browser sets the header
+itself.
+
+## Consequences
+
+The host depends on ureq, tungstenite, rustls with ring and rustls-platform-verifier, which
+bring 32 crates into the lock file, some only for other platforms, and runs no async runtime.
+Each open stream costs a thread with its stack; 64 streams cost 64 threads.
+
+A WebSocket's send waits up to 50 ms for its thread's next poll while the server is quiet,
+which a broker pays on each order, and each open WebSocket wakes its thread 20 times a second.
+#428 wakes the thread when a send is queued instead.
+
+A response reaches its node within a pass of the event loop instead of at the next tick, and
+the graph steps once more for each batch of reports.
+
+The network's own logic is tested against servers on `127.0.0.1` in the test's threads,
+reporting to sinks of the test's, because only `HostServices` can make a `Completion` or a
+`SocketEvents`. The TLS paths are tested at the level of their settings and against a server
+that doesn't speak TLS; no test reaches the internet. The event-stream format is parsed in
+`achart-host` and tested there (ADR 0025).
+
+## Open questions
+
+- **Proxies for WebSockets.** Options: connect directly; or open a CONNECT tunnel through the
+  environment's proxy before the handshake. Proposed: directly, until a user behind a proxy
+  needs a feed.
+- **The system's proxy settings.** ureq reads the environment, not macOS's or Windows' own
+  settings. Options: leave it; or read them through a crate per platform. Proposed: leave it.

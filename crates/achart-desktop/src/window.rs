@@ -23,8 +23,9 @@ use crate::windows::WindowKey;
 /// What an app on the desktop host does in its window: which sources to wake before each step,
 /// what to do with input, and what to draw.
 pub trait App {
-    /// Runs before each step at `now`. A source that makes data on a timer is woken here, with
-    /// [`Graph::wake`](achart_core::Graph::wake) on [`Host::graph_mut`].
+    /// Runs before each step on the loop's timer, at `now`. A source that makes data on a timer
+    /// is woken here, with [`Graph::wake`](achart_core::Graph::wake) on [`Host::graph_mut`]. A
+    /// step that a plugin's network result wakes doesn't run it.
     ///
     /// # Errors
     ///
@@ -415,6 +416,9 @@ impl WindowIcon {
 /// ([`Graph::feedback_waiting`](achart_core::Graph::feedback_waiting)), the next step runs at
 /// once instead, so a strategy gets its broker's fills without waiting. Input goes through an [`InputTranslator`] to the
 /// app's [`input`](App::input). Between steps the loop sleeps until the next one or an event.
+/// A plugin's response or stream event wakes it and steps the graph at once, without the
+/// app's [`before_step`](App::before_step), so the node reads it without waiting for the next
+/// step.
 ///
 /// # Errors
 ///
@@ -459,8 +463,26 @@ pub fn run_windows(
         system_mode: None,
         drops: PendingDrops::default(),
     };
-    EventLoop::new()?.run_app(&mut runner)?;
+    let event_loop = EventLoop::<NetworkWoke>::with_user_event().build()?;
+    let proxy = event_loop.create_proxy();
+    runner.host.network_wake().set(move || {
+        // Once the loop has ended there's nothing to wake.
+        let _ended = proxy.send_event(NetworkWoke);
+    });
+    event_loop.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
+}
+
+/// The event the network sends the loop when a response or a stream's event waits for its
+/// node, so the graph steps at once instead of at the next tick (ADR 0072).
+#[derive(Clone, Copy, Debug)]
+struct NetworkWoke;
+
+/// Whether a step runs the app's `before_step`, which wakes its sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WakeSources {
+    Yes,
+    No,
 }
 
 /// The time of a step taken when the wall clock reads `wall`, nanoseconds since the Unix epoch,
@@ -888,7 +910,7 @@ impl<A: MultiWindowApp> Runner<A> {
         let now = monotonic_now();
         let due = self.next_step.is_none_or(|next| next <= now);
         if due {
-            self.step()?;
+            self.step(WakeSources::Yes)?;
             self.delivered()?;
             self.redraw_all();
             self.next_step = Some(next_step_at(
@@ -905,10 +927,15 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
-    fn step(&mut self) -> Result<(), DesktopError> {
+    /// Steps the graph at the wall clock's time. A step on the timer runs the app's
+    /// `before_step` first, so its sources wake at their own pace; a step the network woke
+    /// doesn't, or a timed source would wake as often as a feed sends.
+    fn step(&mut self, sources: WakeSources) -> Result<(), DesktopError> {
         let now = step_time(wall_clock_nanos(), self.last_step);
         self.last_step = Some(now);
-        self.app.before_step(&mut self.host, now)?;
+        if sources == WakeSources::Yes {
+            self.app.before_step(&mut self.host, now)?;
+        }
         match self.host.step(now) {
             Ok(()) => Ok(()),
             Err(error) => self.app.step_failed(error),
@@ -1044,7 +1071,7 @@ impl<A: MultiWindowApp> Runner<A> {
     }
 }
 
-impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
+impl<A: MultiWindowApp> ApplicationHandler<NetworkWoke> for Runner<A> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
         // and doesn't step it.
@@ -1053,6 +1080,22 @@ impl<A: MultiWindowApp> ApplicationHandler for Runner<A> {
             StartCause::Init | StartCause::ResumeTimeReached { .. }
         );
         if timer && let Err(failure) = self.step_if_due(event_loop) {
+            self.fail(event_loop, failure);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _woke: NetworkWoke) {
+        // The step passes the network's reports on and wakes their nodes. The next tick stays
+        // where it was, unless a feedback edge now holds changes, such as a broker's fills
+        // from the network, which a strategy reads at once (ADR 0042).
+        let stepped = self.step(WakeSources::No).and_then(|()| self.delivered());
+        self.redraw_all();
+        if self.host.graph().feedback_waiting() {
+            let now = monotonic_now();
+            self.next_step = Some(now);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(now));
+        }
+        if let Err(failure) = stepped.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
     }

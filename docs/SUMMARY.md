@@ -78,5 +78,6 @@
   - [0069: Required CI on main](adr/0069-required-ci-on-main.md)
   - [0070: Performance budgets, timed on a reference machine and guarded in CI by instruction counts](adr/0070-performance-budgets.md)
   - [0071: Keeping compiled plugin modules between launches](adr/0071-compiled-module-cache.md)
+  - [0072: The desktop host's network: blocking clients on worker threads](adr/0072-desktop-network-backends.md)
   - [0073: Settings and declared settings schemas live in achart-core, their encoding in achart-abi](adr/0073-settings-types-in-core.md)
   - [Template](adr/0000-template.md)
