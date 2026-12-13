@@ -16,14 +16,14 @@ use alloc::vec::Vec;
 use core::mem;
 
 use super::Graph;
-use super::history::InverseEdit;
+use super::history::{AppEdit, InverseEdit};
 use crate::change::Change;
 use crate::chart::{ChartId, Owner};
 use crate::dataset::Dataset;
 use crate::graph::OutputPort;
 use crate::journal::HostEdit;
 use crate::layer::LayerScope;
-use crate::series::{MAX_SERIES_ID, Series, SeriesError, SeriesId};
+use crate::series::{AxisId, MAX_SERIES_ID, PaneId, Placement, Series, SeriesError, SeriesId};
 
 impl Graph {
     /// Adds `series` after the others, so the panes draw it on top, and returns its id, one
@@ -141,6 +141,51 @@ impl Graph {
         Ok(())
     }
 
+    /// Takes pane `pane` of `chart` out of every series' placements, and records `edit`, the
+    /// app's removal of the pane, in one group, so one undo puts the pane back with the series
+    /// placed in it (ADR 0065).
+    ///
+    /// Panes are app state, so the app removes the pane from its layout and hands the graph the
+    /// edit that takes it back. The graph makes a [`set_series`](Self::set_series) for each
+    /// series placed in the pane, in the graph's order, then records `edit`. A series keeps its
+    /// other placements, and one with none left stays in the graph without being drawn.
+    ///
+    /// # Errors
+    ///
+    /// [`SeriesError::NoSuchChart`] if the graph doesn't have `chart`. Nothing is recorded then.
+    pub fn remove_pane(
+        &mut self,
+        chart: ChartId,
+        pane: PaneId,
+        edit: AppEdit,
+    ) -> Result<(), SeriesError> {
+        if !self.charts.contains_key(&chart) {
+            return Err(SeriesError::NoSuchChart(chart));
+        }
+        self.begin_group();
+        self.clear_placements(|placement| placement.chart == chart && placement.pane == pane);
+        self.app_edit(edit);
+        self.end_group();
+        Ok(())
+    }
+
+    /// The series placed in pane `pane` of `chart`, each with the axis that places it, in the
+    /// order the pane draws them: the first at the bottom. A series placed in the pane twice,
+    /// on two axes, comes once for each placement.
+    pub fn series_in_pane(
+        &self,
+        chart: ChartId,
+        pane: PaneId,
+    ) -> impl Iterator<Item = (SeriesId, AxisId, &Series)> {
+        self.series.iter().flat_map(move |kept| {
+            kept.series
+                .placements
+                .iter()
+                .filter(move |placement| placement.chart == chart && placement.pane == pane)
+                .map(move |placement| (kept.id, placement.axis, &kept.series))
+        })
+    }
+
     /// The scopes of the settings layers series `id` resolves from, the one that wins first:
     /// its own, then its owner's chain, a chart and the chart's window, or a window, then the
     /// workspace (ADR 0065). `None` if there is no such series.
@@ -248,22 +293,26 @@ impl Graph {
         true
     }
 
-    /// Removes the series `chart` owns, and takes `chart` out of the placements of the others
-    /// with [`set_series`](Self::set_series), in order, for a removal of the chart.
+    /// Removes the series `chart` owns, and takes `chart` out of the placements of the others,
+    /// for a removal of the chart.
     pub(super) fn clear_chart_from_series(&mut self, chart: ChartId) {
         for id in self.series_owned_by(Owner::Chart(chart)) {
             self.remove_series(id);
         }
+        self.clear_placements(|placement| placement.chart == chart);
+    }
+
+    /// Drops the placements `cleared` picks from every series with
+    /// [`set_series`](Self::set_series), in the graph's order.
+    fn clear_placements(&mut self, cleared: impl Fn(&Placement) -> bool) {
         let placed: Vec<(SeriesId, Series)> = self
             .series
             .iter()
-            .filter(|kept| kept.series.is_placed_on(chart))
+            .filter(|kept| kept.series.placements.iter().any(&cleared))
             .map(|kept| (kept.id, kept.series.clone()))
             .collect();
         for (id, mut series) in placed {
-            series
-                .placements
-                .retain(|placement| placement.chart != chart);
+            series.placements.retain(|placement| !cleared(placement));
             // Can't fail: the series is there, and so are its owner and its other charts.
             let _kept = self.set_series(id, series);
         }

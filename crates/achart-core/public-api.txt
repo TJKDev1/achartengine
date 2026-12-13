@@ -1286,10 +1286,12 @@ pub fn achart_core::Graph::set_drawing_state(&mut self, achart_core::DrawingId, 
 impl achart_core::Graph
 pub fn achart_core::Graph::add_series(&mut self, achart_core::Series) -> core::result::Result<achart_core::SeriesId, achart_core::SeriesError>
 pub fn achart_core::Graph::move_series(&mut self, achart_core::SeriesId, usize) -> core::result::Result<(), achart_core::SeriesError>
+pub fn achart_core::Graph::remove_pane(&mut self, achart_core::ChartId, achart_core::PaneId, achart_core::AppEdit) -> core::result::Result<(), achart_core::SeriesError>
 pub fn achart_core::Graph::remove_series(&mut self, achart_core::SeriesId) -> core::option::Option<achart_core::Series>
 pub fn achart_core::Graph::reset_series(&mut self, achart_core::SeriesId) -> bool
 pub fn achart_core::Graph::series(&self, achart_core::SeriesId) -> core::option::Option<&achart_core::Series>
 pub fn achart_core::Graph::series_in_order(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::SeriesId, &achart_core::Series)>
+pub fn achart_core::Graph::series_in_pane(&self, achart_core::ChartId, achart_core::PaneId) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::SeriesId, achart_core::AxisId, &achart_core::Series)>
 pub fn achart_core::Graph::series_layer_scopes(&self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<achart_core::LayerScope>>
 pub fn achart_core::Graph::set_series(&mut self, achart_core::SeriesId, achart_core::Series) -> core::result::Result<(), achart_core::SeriesError>
 pub fn achart_core::Graph::take_series_changes(&mut self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>>

@@ -7,8 +7,9 @@
 //! the [`ChartLayout`], which splits a window into charts and links their crosshairs and
 //! symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
-//! few marks per column. A [`Locale`] writes the numbers and times that tick labels and
-//! tooltips show, and [`hit_test`] finds the series row, drawing or handle under a point.
+//! few marks per column. An [`AxisFit`] is what a series asks its axis to fit. A [`Locale`]
+//! writes the numbers and times that tick labels and tooltips show, and [`hit_test`] finds the
+//! series row, drawing or handle under a point.
 //!
 //! It is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).
 
@@ -18,6 +19,7 @@ extern crate alloc;
 
 mod crosshair;
 mod detail;
+mod fit;
 mod format;
 mod hit;
 mod layout;
@@ -30,6 +32,7 @@ mod zone;
 pub use achart_core::{AxisId, DrawingId, PaneId, SeriesId};
 pub use crosshair::{Crosshair, Snap};
 pub use detail::{Extremes, PixelColumns, pixel_columns};
+pub use fit::{AxisFit, FitColumn, SeriesFit};
 pub use format::{
     Clock, ClockPrecision, DateOrder, Grouping, Locale, Notation, NumberFormat, TimeParts,
 };
@@ -38,7 +41,7 @@ pub use layout::{
     Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
     Place, Split, SplitChild, SplitId,
 };
-pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, SeriesValues, YAxis};
+pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,
 };

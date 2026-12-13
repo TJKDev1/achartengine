@@ -499,6 +499,27 @@ impl core::marker::Unpin for achart_view::Area
 impl core::marker::UnsafeUnpin for achart_view::Area
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Area
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Area
+pub struct achart_view::AxisFit
+pub achart_view::AxisFit::columns: alloc::vec::Vec<achart_view::FitColumn>
+pub achart_view::AxisFit::include: alloc::vec::Vec<f64>
+impl core::clone::Clone for achart_view::AxisFit
+pub fn achart_view::AxisFit::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::AxisFit
+pub fn achart_view::AxisFit::eq(&self, &Self) -> bool
+impl core::default::Default for achart_view::AxisFit
+pub fn achart_view::AxisFit::default() -> Self
+impl core::fmt::Debug for achart_view::AxisFit
+pub fn achart_view::AxisFit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::AxisFit
+impl core::marker::Forget for achart_view::AxisFit
+impl core::marker::Freeze for achart_view::AxisFit
+impl core::marker::Move for achart_view::AxisFit
+impl core::marker::Send for achart_view::AxisFit
+impl core::marker::Sync for achart_view::AxisFit
+impl core::marker::Unpin for achart_view::AxisFit
+impl core::marker::UnsafeUnpin for achart_view::AxisFit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisFit
+impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisFit
 pub struct achart_view::BandScale
 impl achart_view::BandScale
 pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
@@ -680,6 +701,26 @@ impl core::marker::Unpin for achart_view::Extremes
 impl core::marker::UnsafeUnpin for achart_view::Extremes
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Extremes
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Extremes
+pub struct achart_view::FitColumn
+pub achart_view::FitColumn::column: alloc::string::String
+pub achart_view::FitColumn::input: usize
+impl core::clone::Clone for achart_view::FitColumn
+pub fn achart_view::FitColumn::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::FitColumn
+impl core::cmp::PartialEq for achart_view::FitColumn
+pub fn achart_view::FitColumn::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::FitColumn
+pub fn achart_view::FitColumn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_view::FitColumn
+impl core::marker::Forget for achart_view::FitColumn
+impl core::marker::Freeze for achart_view::FitColumn
+impl core::marker::Move for achart_view::FitColumn
+impl core::marker::Send for achart_view::FitColumn
+impl core::marker::Sync for achart_view::FitColumn
+impl core::marker::Unpin for achart_view::FitColumn
+impl core::marker::UnsafeUnpin for achart_view::FitColumn
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::FitColumn
+impl core::panic::unwind_safe::UnwindSafe for achart_view::FitColumn
 pub struct achart_view::Hit
 pub achart_view::Hit::distance: f64
 pub achart_view::Hit::target: achart_view::Target
@@ -955,23 +996,25 @@ impl<'a> core::marker::Unpin for achart_view::PixelColumns<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::PixelColumns<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::PixelColumns<'a>
-pub struct achart_view::SeriesValues<'a>
-pub achart_view::SeriesValues::columns: &'a [&'a [f64]]
-pub achart_view::SeriesValues::times: &'a [achart_core::column::Timestamp]
-impl<'a> core::clone::Clone for achart_view::SeriesValues<'a>
-pub fn achart_view::SeriesValues<'a>::clone(&self) -> Self
-impl<'a> core::fmt::Debug for achart_view::SeriesValues<'a>
-pub fn achart_view::SeriesValues<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Forget for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Freeze for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Move for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Send for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Sync for achart_view::SeriesValues<'a>
-impl<'a> core::marker::Unpin for achart_view::SeriesValues<'a>
-impl<'a> core::marker::UnsafeUnpin for achart_view::SeriesValues<'a>
-impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::SeriesValues<'a>
-impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::SeriesValues<'a>
+pub struct achart_view::SeriesFit<'a>
+pub achart_view::SeriesFit::fit: &'a achart_view::AxisFit
+pub achart_view::SeriesFit::inputs: &'a [core::option::Option<&'a achart_core::dataset::Dataset>]
+impl achart_view::SeriesFit<'_>
+pub fn achart_view::SeriesFit<'_>::extent(&self, &achart_view::Viewport) -> core::option::Option<(f64, f64)>
+impl<'a> core::clone::Clone for achart_view::SeriesFit<'a>
+pub fn achart_view::SeriesFit<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_view::SeriesFit<'a>
+pub fn achart_view::SeriesFit<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Forget for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Freeze for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Move for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Send for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Sync for achart_view::SeriesFit<'a>
+impl<'a> core::marker::Unpin for achart_view::SeriesFit<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_view::SeriesFit<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_view::SeriesFit<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_view::SeriesFit<'a>
 pub struct achart_view::Session
 pub achart_view::Session::close: achart_core::column::Timestamp
 pub achart_view::Session::open: achart_core::column::Timestamp
@@ -1213,7 +1256,7 @@ pub achart_view::YAxis::id: achart_core::series::AxisId
 pub achart_view::YAxis::side: achart_view::AxisSide
 pub achart_view::YAxis::y: achart_view::YRange
 impl achart_view::YAxis
-pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesValues<'_>]) -> core::option::Option<achart_view::Span>
+pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
 impl core::clone::Clone for achart_view::YAxis
 pub fn achart_view::YAxis::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::YAxis
