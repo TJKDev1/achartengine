@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::change::Change;
+use crate::change::{Change, SentEnd, changes_from_row};
 use crate::dataset::Dataset;
 use crate::graph::{Context, Input, Node, NodeError};
 use crate::schema::Schema;
@@ -105,7 +105,8 @@ impl<R: Recompute> Node for Recomputed<R> {
 }
 
 /// The changes that turn `old` into `new`: a reset if there is no `old`, or its columns
-/// differ, and otherwise one change that resends every row from the first that differs.
+/// differ, and otherwise the changes [`changes_from_row`] picks to resend every row from the
+/// first that differs.
 fn changes_between(old: Option<&Dataset>, new: &Dataset) -> Vec<Change> {
     let Some(old) = old.filter(|old| old.has_same_columns(new)) else {
         return vec![Change::Reset(new.clone())];
@@ -120,18 +121,7 @@ fn changes_between(old: Option<&Dataset>, new: &Dataset) -> Vec<Change> {
     let Some(tail) = new.copy_rows(shared..new_len) else {
         return vec![Change::Reset(new.clone())];
     };
-    // `Ema::update` in achart-indicators picks its change the same way.
-    let change = if shared == old_len {
-        Change::Append(tail)
-    } else if shared + 1 == old_len && new_len == old_len {
-        Change::UpdateLast(tail)
-    } else {
-        Change::Revise {
-            rows: shared..old_len,
-            with: tail,
-        }
-    };
-    vec![change]
+    changes_from_row(shared, old_len, tail, SentEnd::of(old))
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Recomputed, Timestamp};
+use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Timestamp};
 use achart_core::{NodeDescription, NodeFactory, NodeId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
@@ -96,7 +96,7 @@ impl Chart {
         let walk = RandomWalk::new(100.0, 0.01).ok_or("invalid walk")?;
         let walk = graph.add_node(Box::new(walk), describe("walk"));
         let sma = Sma::new("close", AVERAGE_BARS).ok_or("invalid average")?;
-        let sma = graph.add_node(Box::new(Recomputed::new(sma)), describe("sma"));
+        let sma = graph.add_node(Box::new(sma), describe("sma"));
         graph.connect(walk.output(0), sma.input(0))?;
         // Each wake has the walk make one bar, at the time of the step that follows.
         for minute in 1..=BARS {

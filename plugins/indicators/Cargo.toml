@@ -1,6 +1,6 @@
 [package]
 name = "achart-indicators"
-description = "First-party indicators of AChartEngine: a recomputed SMA and an incremental EMA."
+description = "First-party indicators of AChartEngine: an SMA and an EMA that update incrementally."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -2138,6 +2138,27 @@ impl core::marker::Unpin for achart_core::Schema
 impl core::marker::UnsafeUnpin for achart_core::Schema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Schema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Schema
+pub struct achart_core::SentEnd
+impl achart_core::SentEnd
+pub fn achart_core::SentEnd::of(&achart_core::Dataset) -> core::option::Option<Self>
+pub fn achart_core::SentEnd::of_times(&[achart_core::Timestamp]) -> core::option::Option<Self>
+impl core::clone::Clone for achart_core::SentEnd
+pub fn achart_core::SentEnd::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::SentEnd
+pub fn achart_core::SentEnd::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::SentEnd
+pub fn achart_core::SentEnd::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::SentEnd
+impl core::marker::StructuralPartialEq for achart_core::SentEnd
+impl core::marker::Forget for achart_core::SentEnd
+impl core::marker::Freeze for achart_core::SentEnd
+impl core::marker::Move for achart_core::SentEnd
+impl core::marker::Send for achart_core::SentEnd
+impl core::marker::Sync for achart_core::SentEnd
+impl core::marker::Unpin for achart_core::SentEnd
+impl core::marker::UnsafeUnpin for achart_core::SentEnd
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SentEnd
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SentEnd
 pub struct achart_core::Series
 pub achart_core::Series::inputs: alloc::vec::Vec<achart_core::OutputPort>
 pub achart_core::Series::kind: alloc::string::String
@@ -2468,4 +2489,5 @@ pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Sch
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::recompute(&mut self, &mut achart_core::Context<'_>, &[&achart_core::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::Dataset>, achart_core::NodeError>
+pub fn achart_core::changes_from_row(usize, usize, achart_core::Dataset, core::option::Option<achart_core::SentEnd>) -> alloc::vec::Vec<achart_core::Change>
 pub fn achart_core::first_changed_row(usize, &[achart_core::Change]) -> core::option::Option<usize>

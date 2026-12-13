@@ -148,13 +148,86 @@ fn changes_between_revises_from_the_first_row_that_differs() {
             }],
         ),
         (
+            "a row put in before the last",
+            Some(bars(&[(1, 1.0), (3, 3.0)])),
+            bars(&[(1, 1.0), (2, 2.0), (3, 3.0)]),
+            vec![Change::Revise {
+                rows: 1..2,
+                with: bars(&[(2, 2.0), (3, 3.0)]),
+            }],
+        ),
+    ];
+    check_changes_between(cases);
+}
+
+#[test]
+fn changes_between_appends_the_rows_after_the_last_row_sent() {
+    let one_two = bars(&[(1, 1.0), (2, 2.0)]);
+    let cases = [
+        (
             "a changed last row and a new one",
             Some(one_two.clone()),
             bars(&[(1, 1.0), (2, 5.0), (3, 3.0)]),
-            vec![Change::Revise {
-                rows: 1..2,
-                with: bars(&[(2, 5.0), (3, 3.0)]),
-            }],
+            vec![
+                Change::UpdateLast(bars(&[(2, 5.0)])),
+                Change::Append(bars(&[(3, 3.0)])),
+            ],
+        ),
+        (
+            "a changed middle row and a new one",
+            Some(bars(&[(1, 1.0), (2, 2.0), (3, 3.0)])),
+            bars(&[(1, 1.0), (2, 9.0), (3, 3.0), (4, 4.0)]),
+            vec![
+                Change::Revise {
+                    rows: 1..3,
+                    with: bars(&[(2, 9.0), (3, 3.0)]),
+                },
+                Change::Append(bars(&[(4, 4.0)])),
+            ],
+        ),
+        (
+            "a last row moved to a later time",
+            Some(one_two.clone()),
+            bars(&[(1, 1.0), (3, 2.0)]),
+            vec![Change::UpdateLast(bars(&[(3, 2.0)]))],
+        ),
+    ];
+    check_changes_between(cases);
+}
+
+#[test]
+fn changes_between_tells_new_rows_by_their_key() {
+    let one_two = bars(&[(1, 1.0), (2, 2.0)]);
+    let cases = [
+        (
+            "another row at the last time",
+            Some(one_two.clone()),
+            bars(&[(1, 1.0), (2, 2.0), (2, 3.0)]),
+            vec![Change::Append(bars(&[(2, 3.0)]))],
+        ),
+        (
+            "a removed middle row and new rows",
+            Some(bars(&[(1, 1.0), (2, 2.0), (3, 3.0)])),
+            bars(&[(1, 1.0), (3, 3.0), (4, 4.0), (5, 5.0)]),
+            vec![
+                Change::Revise {
+                    rows: 1..3,
+                    with: bars(&[(3, 3.0)]),
+                },
+                Change::Append(bars(&[(4, 4.0), (5, 5.0)])),
+            ],
+        ),
+        (
+            "an older row in front and a new row",
+            Some(bars(&[(1, 1.0), (2, 2.0), (3, 3.0)])),
+            bars(&[(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0)]),
+            vec![
+                Change::Revise {
+                    rows: 0..3,
+                    with: bars(&[(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)]),
+                },
+                Change::Append(bars(&[(4, 4.0)])),
+            ],
         ),
     ];
     check_changes_between(cases);

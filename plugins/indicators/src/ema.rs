@@ -1,8 +1,8 @@
 //! The exponential moving average, written as a [`Node`] that updates incrementally.
 
 use achart_core::{
-    Change, ColumnMeta, Context, Dataset, Input, Node, NodeError, Schema, Timestamp,
-    first_changed_row,
+    Change, ColumnMeta, Context, Dataset, Input, Node, NodeError, Schema, SentEnd, Timestamp,
+    changes_from_row, first_changed_row,
 };
 use alloc::format;
 use alloc::string::String;
@@ -35,6 +35,8 @@ pub struct Ema {
     alpha: f64,
     /// The values sent so far, one per input row, `None` where the output row is missing.
     values: Vec<Option<f64>>,
+    /// Where the output rows sent end, `None` while none were.
+    sent_end: Option<SentEnd>,
 }
 
 impl Ema {
@@ -47,6 +49,7 @@ impl Ema {
             column: column.into(),
             alpha: 2.0 / (f64::from(period) + 1.0),
             values: Vec::new(),
+            sent_end: None,
         })
     }
 
@@ -109,6 +112,7 @@ impl Node for Ema {
         };
         let Some(first) = changed else {
             self.recompute_from(0, column);
+            self.sent_end = SentEnd::of_times(times);
             return Ok(vec![vec![Change::Reset(self.output_from(
                 0,
                 times,
@@ -118,18 +122,9 @@ impl Node for Ema {
         let first = first.min(column.len());
         self.recompute_from(first, column);
         let rows = self.output_from(first, times, column.meta())?;
-        // `Recomputed` in achart-core picks its change the same way.
-        let change = if first == sent {
-            Change::Append(rows)
-        } else if first + 1 == sent && self.values.len() == sent {
-            Change::UpdateLast(rows)
-        } else {
-            Change::Revise {
-                rows: first..sent,
-                with: rows,
-            }
-        };
-        Ok(vec![vec![change]])
+        let sent_end = self.sent_end;
+        self.sent_end = SentEnd::of_times(times);
+        Ok(vec![changes_from_row(first, sent, rows, sent_end)])
     }
 }
 

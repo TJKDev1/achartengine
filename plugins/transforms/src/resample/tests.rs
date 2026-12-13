@@ -120,7 +120,7 @@ fn buckets_start_at_multiples_of_the_period() {
 }
 
 #[test]
-fn new_and_forming_bars_send_the_fewest_bars() {
+fn new_and_forming_bars_send_the_fewest_bars_and_new_ones_as_appends() {
     let cases = [
         (
             "a bar in the last bucket",
@@ -149,13 +149,10 @@ fn new_and_forming_bars_send_the_fewest_bars() {
                 (6, 14.0, 16.0, 13.0, 15.0, 4.0),
                 (10, 15.0, 15.0, 15.0, 15.0, 1.0),
             ]))],
-            vec![Change::Revise {
-                rows: 1..2,
-                with: bars(&[
-                    (5, 13.0, 16.0, 12.0, 15.0, 7.0),
-                    (10, 15.0, 15.0, 15.0, 15.0, 1.0),
-                ]),
-            }],
+            vec![
+                Change::UpdateLast(bars(&[(5, 13.0, 16.0, 12.0, 15.0, 7.0)])),
+                Change::Append(bars(&[(10, 15.0, 15.0, 15.0, 15.0, 1.0)])),
+            ],
         ),
     ];
     for (case, batch, expected) in cases {
@@ -528,5 +525,41 @@ fn each_column_keeps_its_metadata() {
         meta_of(rows, "time"),
         ColumnMeta::default(),
         "the bucket times"
+    );
+}
+
+#[test]
+fn a_bar_in_a_later_bucket_goes_out_after_the_bars_it_follows() {
+    let mut graph = ResampleGraph::new([
+        vec![Change::Reset(bars(&FIRST_BARS))],
+        // Another bar in the bucket at 5, so the bars sent end where this update left them.
+        vec![Change::Append(bars(&[(6, 14.0, 16.0, 13.0, 15.0, 4.0)]))],
+        vec![Change::Revise {
+            rows: 0..4,
+            with: bars(&[
+                (0, 10.0, 12.0, 9.0, 11.0, 1.0),
+                (10, 15.0, 15.0, 15.0, 15.0, 1.0),
+            ]),
+        }],
+    ]);
+    graph.step();
+    graph.step();
+    graph.step();
+    let sent = graph.last_sent();
+    // The input's change rewrites history, so the graph sends the new bar on as a revise of no
+    // rows at the end. It still goes out apart from the bars before it.
+    assert_eq!(
+        sent,
+        vec![
+            Change::Revise {
+                rows: 0..2,
+                with: bars(&[(0, 10.0, 12.0, 9.0, 11.0, 1.0)]),
+            },
+            Change::Revise {
+                rows: 1..1,
+                with: bars(&[(10, 15.0, 15.0, 15.0, 15.0, 1.0)]),
+            },
+        ],
+        "the bucket at 10 comes after the last bucket sent, at 5"
     );
 }

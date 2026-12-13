@@ -115,10 +115,10 @@ fn new_and_forming_bars_cost_one_value() {
                 Change::UpdateLast(bars(&[(3, 4.0)])),
                 Change::Append(bars(&[(4, 1.5)])),
             ],
-            vec![Change::Revise {
-                rows: 2..3,
-                with: line("ema", &[(3, 3.5), (4, 2.5)]),
-            }],
+            vec![
+                Change::UpdateLast(line("ema", &[(3, 3.5)])),
+                Change::Append(line("ema", &[(4, 2.5)])),
+            ],
         ),
     ];
     for (case, batch, expected) in cases {
@@ -291,4 +291,57 @@ fn the_values_keep_the_close_metadata_but_its_step() {
         panic!("expected an append, got {sent:?}");
     };
     assert_eq!(meta_of(rows, "ema"), close.derived(), "the appended rows");
+}
+
+#[test]
+fn rows_are_new_by_their_time() {
+    let cases = [
+        (
+            "a removed last bar and a new one",
+            vec![
+                Change::Revise {
+                    rows: 2..3,
+                    with: bars(&[]),
+                },
+                Change::Append(bars(&[(4, 1.5)])),
+            ],
+            vec![Change::UpdateLast(line("ema", &[(4, 2.25)]))],
+        ),
+        (
+            "a bar put in before the last",
+            vec![Change::Revise {
+                rows: 2..2,
+                with: bars(&[(2, 6.0)]),
+            }],
+            vec![Change::Revise {
+                rows: 2..3,
+                with: line("ema", &[(2, 4.5), (3, 6.25)]),
+            }],
+        ),
+        (
+            "a last bar moved later",
+            vec![Change::UpdateLast(bars(&[(4, 8.0)]))],
+            vec![Change::UpdateLast(line("ema", &[(4, 5.5)]))],
+        ),
+    ];
+    for (case, batch, expected) in cases {
+        assert_eq!(sent_after_first_bars(batch), expected, "{case}");
+    }
+}
+
+#[test]
+fn another_live_bar_at_the_last_time_is_appended() {
+    let mut graph = EmaGraph::new([
+        vec![Change::Reset(closes(&[2.0, 4.0, 8.0]))],
+        vec![Change::Append(bars(&[(4, 2.0)]))],
+        vec![Change::Append(bars(&[(4, 6.0)]))],
+    ]);
+    graph.step();
+    graph.step();
+    graph.step();
+    assert_eq!(
+        graph.last_sent(),
+        vec![Change::Append(line("ema", &[(4, 4.875)]))],
+        "the second bar at time 4 is new, so it reaches an alert"
+    );
 }

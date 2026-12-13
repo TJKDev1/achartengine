@@ -5,7 +5,7 @@ use achart_abi::{Response, SettingsCodec, encode_init, encode_update};
 use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Sma;
 use achart_sdk::core::{
-    Change, Column, ColumnValues, Context, Dataset, Recomputed, Rng, Timestamp,
+    Change, Column, ColumnValues, Context, Dataset, Input, Node, Rng, Timestamp, Validity,
 };
 use achart_sdk::{ComputePlugin, Settings};
 
@@ -173,7 +173,7 @@ fn the_wasm_build_matches_the_native_one_to_the_bit() {
     .map(|change| vec![vec![change]]);
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
     let plugin = plugin_node(&wasm, &settings(PERIOD.into(), "close"), 10_000_000).unwrap();
-    let native = Recomputed::new(Sma::new("close", PERIOD).unwrap());
+    let native = Sma::new("close", PERIOD).unwrap();
     let outputs = compare(Box::new(native), plugin, &steps).unwrap();
     let [Some(averages)] = &outputs[..] else {
         panic!("the SMA reset its output: {outputs:?}");
@@ -206,4 +206,90 @@ fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
         refusal.message,
         "the setting `period` must be from 1 to 4294967295"
     );
+}
+
+/// Bars at `times` with `closes`, missing where a close is `None`.
+fn bars_with_gaps(times: &[i64], closes: &[Option<f64>]) -> Dataset {
+    let validity = Validity::from_bools(closes.iter().map(Option::is_some));
+    Dataset::new(
+        vec![
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(times.iter().copied().map(Timestamp).collect()),
+            ),
+            Column::with_validity(
+                "close",
+                ColumnValues::F64(closes.iter().map(|close| close.unwrap_or(0.0)).collect()),
+                validity,
+            ),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_wasm_build_sends_the_same_changes_as_the_native_one() {
+    let steps = [
+        vec![Change::Reset(uneven_bars(0..10))],
+        // Another bar at the last time.
+        vec![Change::Append(bars(9, &[101.0]))],
+        // A finished bar and the next.
+        vec![
+            Change::UpdateLast(bars(9, &[102.0])),
+            Change::Append(bars(10, &[103.0, 104.0])),
+        ],
+        // A removed last bar and a new one.
+        vec![
+            Change::Revise {
+                rows: 12..13,
+                with: bars(11, &[]),
+            },
+            Change::Append(bars(12, &[105.0])),
+        ],
+        // A bar put in before the last.
+        vec![Change::Revise {
+            rows: 12..12,
+            with: bars(11, &[106.0]),
+        }],
+        // A last bar moved later.
+        vec![Change::UpdateLast(bars(14, &[107.0]))],
+        // A missing close and a NaN.
+        vec![Change::Append(bars_with_gaps(
+            &[15, 16],
+            &[None, Some(f64::NAN)],
+        ))],
+        vec![Change::Append(uneven_bars(17..25))],
+    ];
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let mut plugin = plugin_node(&wasm, &settings(3, "close"), 10_000_000).unwrap();
+    let mut native: Box<dyn Node> = Box::new(Sma::new("close", 3).unwrap());
+    let mut input = bars(0, &[]);
+    for (step, changes) in steps.iter().enumerate() {
+        for change in changes {
+            change.apply(&mut input).unwrap();
+        }
+        let sent = [&mut native, &mut plugin].map(|node| {
+            let mut rng = Rng::new(0);
+            let mut context = Context::new(Timestamp(0), &mut rng, step == 0);
+            let inputs = [Input {
+                dataset: &input,
+                changes,
+            }];
+            node.update(&mut context, &inputs).unwrap()
+        });
+        let [native_sent, plugin_sent] = &sent;
+        // `Change` compares floats with `==`, so compare the debug text to let NaN match.
+        assert_eq!(
+            format!("{plugin_sent:?}"),
+            format!("{native_sent:?}"),
+            "step {step}"
+        );
+        if step == 2 {
+            assert!(
+                matches!(native_sent[0].last(), Some(Change::Append(_))),
+                "the next bar is appended: {native_sent:?}"
+            );
+        }
+    }
 }

@@ -1,10 +1,10 @@
 //! Aligning one dataset onto another's times (an as-of join), written as a [`Node`] that updates
 //! incrementally.
 
-use crate::rows::{change_for, time_key};
+use crate::rows::time_key;
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
-    Schema, StrValues, Timestamp, Validity, first_changed_row,
+    Schema, SentEnd, StrValues, Timestamp, Validity, changes_from_row, first_changed_row,
 };
 use alloc::format;
 use alloc::string::String;
@@ -51,6 +51,8 @@ pub struct Align {
     matches: Vec<Option<usize>>,
     /// How many rows input 1 had after the last update.
     other_rows: usize,
+    /// Where the output rows sent end, `None` while none were.
+    sent_end: Option<SentEnd>,
 }
 
 impl Align {
@@ -99,6 +101,7 @@ impl Align {
             lag,
             matches: Vec::new(),
             other_rows: 0,
+            sent_end: None,
         })
     }
 
@@ -206,11 +209,11 @@ impl Node for Align {
         let sent = self.matches.len();
         self.other_rows = times.other.len();
         let rows = self.rebuild_from(changed.unwrap_or(0), &times, other.dataset)?;
-        let change = match changed {
-            None => Some(Change::Reset(rows)),
-            Some(first) => change_for(first, sent, self.matches.len(), rows),
-        };
-        Ok(vec![change.into_iter().collect()])
+        let end = core::mem::replace(&mut self.sent_end, SentEnd::of_times(times.primary));
+        Ok(vec![match changed {
+            None => vec![Change::Reset(rows)],
+            Some(first) => changes_from_row(first, sent, rows, end),
+        }])
     }
 }
 

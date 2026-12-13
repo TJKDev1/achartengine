@@ -251,9 +251,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   builds one as a literal has to set it, and `YAxis::y_span` reads it instead of taking a
   scale. `LayoutError` has a `NotPositive` variant: `set_axis` and the new `set_axis_scale`
   refuse a log axis with a fixed range that isn't finite and above zero (#440).
+- **indicators:** `Sma` is a `Node` and no longer implements `Recompute`, so add it to a graph
+  as it is, without `Recomputed::new` (#431).
 
 ### Added
 
+- **core:** `changes_from_row` and `SentEnd` pick the changes a node sends when it recomputed
+  its output from one row on, telling new rows from replaced ones by key. `Recomputed`, `Sma`,
+  `Ema`, `Resample` and `Align` use it (#431).
 - **view, chart, workspace:** y-axes on a log scale (#440). `YAxis::y_scale` builds an axis's
   `LinearScale` or `LogScale` from its fitted span, `PaneLayout::set_axis_scale` switches an
   axis and returns the old scale for the app's undo, and `YScale::ticks` gives either scale's
@@ -583,6 +588,16 @@ These change a public API or the plugin ABI. Only code written against `main` is
   drawn in a theme of its own shows its background (#257, ADR 0060).
 - **abi:** `MAX_HOST_CALL_BYTES` lives in `achart-abi`, so a plugin can check a page against
   it; `achart-host` still exports it (#273, ADR 0067).
+- **indicators:** the SMA, native and plugin, updates incrementally: a new or forming bar
+  sums one window instead of every window, so its cost no longer grows with the series. The
+  averages are the same to the bit (#431).
+- **core, indicators and transforms:** `Recomputed`, the SMA, the EMA, `Resample` and `Align`
+  send the rows that are new as an append of their own, after an update of the last row or a
+  revise of the rows before them. A finished bar and the next one in one step, or a revise in
+  the middle with new rows at the end, went out as one revise, which hid the new bars from an
+  alert or a live broker's order gate, since those act only on appends. A row is new if its
+  key comes after the last key sent, or equals it beyond the rows already sent with that key.
+  A last row whose key moved later goes out as an update of the last row (#431).
 
 ### Fixed
 

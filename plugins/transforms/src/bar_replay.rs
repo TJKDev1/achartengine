@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::rows::{change_for, time_key};
+use crate::rows::time_key;
 
 /// Passes on the input's rows whose time is at or before [`Context::now`], so the nodes
 /// downstream see bars as they would arrive live (DESIGN §7, ADR 0028).
@@ -94,37 +94,26 @@ impl Node for BarReplay {
         };
         let change = match changed {
             // The node is starting over or the input was reset: send every visible row.
-            None => Some(Change::Reset(rows_of(input.dataset, 0..visible)?)),
+            None => Change::Reset(rows_of(input.dataset, 0..visible)?),
             Some(changed) => {
                 // Downstream has the rows before `sent`. Those from `changed` on are out of date
                 // and those from `visible` on must go, so resend from the first of the three.
                 let first = changed.min(self.sent).min(visible);
                 let rows = rows_of(input.dataset, first..visible)?;
-                change_for(first, self.sent, visible, rows).map(|change| as_history(change, first))
+                // The rows the clock reaches are history, so they go out as one revise, never
+                // as an append, and no alert fires for them and no live broker gets the orders
+                // a strategy makes on them (ADR 0037). The output never gets an append, so it
+                // has no live rows, and the graph treats every revise of it as history
+                // (ADR 0044). The graph drops a revise that changes nothing.
+                Change::Revise {
+                    rows: first..self.sent,
+                    with: rows,
+                }
             }
         };
         self.input_rows = times.len();
         self.sent = visible;
-        Ok(vec![change.into_iter().collect()])
-    }
-}
-
-/// `change` with an append or an update of the last row made a revise from `first`, the
-/// first output row it changes, which applies the same. The rows the clock reaches are history,
-/// so no alert fires for them and no live broker gets the orders a strategy makes on them
-/// (ADR 0037). An update counts too: the output never gets an append, so it has no live rows,
-/// and the graph treats every revise of it as history (ADR 0044).
-fn as_history(change: Change, first: usize) -> Change {
-    match change {
-        Change::Append(rows) => Change::Revise {
-            rows: first..first,
-            with: rows,
-        },
-        Change::UpdateLast(row) => Change::Revise {
-            rows: first..first + 1,
-            with: row,
-        },
-        Change::Reset(_) | Change::Revise { .. } => change,
+        Ok(vec![vec![change]])
     }
 }
 

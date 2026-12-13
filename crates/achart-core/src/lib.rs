@@ -101,7 +101,7 @@ mod series;
 pub mod settings;
 mod validity;
 
-pub use change::{Change, first_changed_row};
+pub use change::{Change, SentEnd, changes_from_row, first_changed_row};
 pub use chart::{
     AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,
     WindowId,

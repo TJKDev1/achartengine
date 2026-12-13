@@ -115,14 +115,8 @@ impl Run {
             Box::new(RandomWalk::new(100.0, 0.02).unwrap()),
             describe("random_walk"),
         );
-        let fast = graph.add_node(
-            Box::new(Recomputed::new(Sma::new("close", 5).unwrap())),
-            describe("fast"),
-        );
-        let slow = graph.add_node(
-            Box::new(Recomputed::new(Sma::new("close", 20).unwrap())),
-            describe("slow"),
-        );
+        let fast = graph.add_node(Box::new(Sma::new("close", 5).unwrap()), describe("fast"));
+        let slow = graph.add_node(Box::new(Sma::new("close", 20).unwrap()), describe("slow"));
         let strategy = graph.add_node(
             Box::new(Recomputed::new(MaCross::new("sma", "sma", 1.0).unwrap())),
             describe("ma_cross"),
@@ -444,6 +438,46 @@ fn older_rows_reaching_an_empty_input_fire_nothing() {
             text: "order 3".into()
         }],
         "only the live row after the history fires"
+    );
+}
+
+#[test]
+fn a_bar_that_starts_as_the_last_one_ends_fires_after_an_sma() {
+    let host = host(approved_with_host());
+    let alerts = host.bus.listen(ALERT);
+    let batches = vec![
+        vec![Change::Reset(rows(&[1, 2, 3], &[2.0, 4.0, 8.0]))],
+        // The forming bar ends unchanged and the next one starts, in one step. The SMA resends
+        // its last average and appends the new one, which must still fire.
+        vec![
+            Change::UpdateLast(rows(&[3], &[8.0])),
+            Change::Append(rows(&[4], &[2.0])),
+        ],
+        // The same with a last bar that changed.
+        vec![
+            Change::UpdateLast(rows(&[4], &[4.0])),
+            Change::Append(rows(&[5], &[6.0])),
+        ],
+    ];
+    let settings = Settings::new()
+        .with("text", "average {sma}")
+        .with("webhook", "");
+    let sma = Sma::new("quantity", 2).unwrap();
+    let errors = run_script_through(&host, &settings, batches, Some(Box::new(sma)));
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        decode_all(&alerts.take()),
+        [
+            Alert {
+                time: Timestamp(4),
+                text: "average 5".into()
+            },
+            Alert {
+                time: Timestamp(5),
+                text: "average 5".into()
+            },
+        ],
+        "each new bar's average, and not the updated ones"
     );
 }
 
