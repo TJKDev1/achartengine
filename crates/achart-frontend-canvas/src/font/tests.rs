@@ -36,6 +36,21 @@ fn generic_families_become_css_ones_and_names_are_quoted() {
             "quotes and backslashes escaped",
         ),
         (
+            families(&["A, B; 1px x", "ui"]),
+            "400 12px \"A, B; 1px x\", system-ui, sans-serif",
+            "commas and semicolons stay inside the string",
+        ),
+        (
+            families(&["A\nB\u{7f}"]),
+            "400 12px \"A\\a B\\7f \"",
+            "control characters as hex escapes",
+        ),
+        (
+            families(&["Ui", "MONO", " serif"]),
+            "400 12px \"Ui\", \"MONO\", \" serif\"",
+            "only the exact generic names are generic",
+        ),
+        (
             Vec::new(),
             "400 12px system-ui, sans-serif",
             "no families draws in ui",
