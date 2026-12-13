@@ -107,7 +107,8 @@ mod tests {
                 | RendererError::NoDevice(_)
                 | RendererError::UnsupportedSurface
                 | RendererError::DrawListTooLarge
-                | RendererError::FontUnreadable,
+                | RendererError::FontUnreadable
+                | RendererError::TextureSize { .. },
             ) => "another error",
         }
     }

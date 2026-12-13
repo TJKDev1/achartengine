@@ -647,7 +647,8 @@ fn draw_failure(error: &RendererError, since_rebuild: SinceRebuild) -> DrawFailu
         | RendererError::SurfaceLost
         | RendererError::SurfaceInvalid
         | RendererError::DrawListTooLarge
-        | RendererError::FontUnreadable => DrawFailure::CloseWindow,
+        | RendererError::FontUnreadable
+        | RendererError::TextureSize { .. } => DrawFailure::CloseWindow,
     }
 }
 

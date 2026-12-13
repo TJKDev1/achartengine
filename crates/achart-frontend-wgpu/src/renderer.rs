@@ -10,9 +10,13 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::util::DeviceExt as _;
 
 use crate::RendererError;
+use crate::Tessellator;
 use crate::frame::{self, Attempt, Device, NoFrame, Recovery};
 use crate::mesh;
-use crate::text::{Text, largest_size};
+
+mod texture;
+
+pub use texture::TextureRenderer;
 
 /// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
 const LABEL: &str = "achart-frontend-wgpu";
@@ -87,14 +91,21 @@ pub struct WindowRenderer {
     /// The window the surface draws into, kept to make the surface again when it's lost.
     window: Arc<dyn SurfaceWindow>,
     surface: wgpu::Surface<'static>,
-    gpu: Gpu,
     config: wgpu::SurfaceConfiguration,
-    /// The format the pipeline writes: the surface's format without sRGB encoding.
-    view_format: wgpu::TextureFormat,
+    painter: Painter,
+}
+
+/// What draws a draw list on the GPU into a target: the pipeline, the tessellator with its
+/// glyph atlas, and the GPU's copy of the atlas. Each window, or texture, has its own, since
+/// each lays out its own frames.
+#[derive(Debug)]
+pub(crate) struct Painter {
+    pub(crate) gpu: Gpu,
+    /// The format the pipeline writes, which stores sRGB bytes unchanged.
+    pub(crate) view_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    /// Lays out text, and holds the glyph atlas the GPU's copy is made from. Each window has
-    /// its own, since each lays out its own frames.
-    text: Text,
+    /// Turns the draw list into triangles, and holds the glyph atlas.
+    tessellator: Tessellator,
     /// The GPU's copy of the glyph atlas, made again when the atlas grows.
     atlas_texture: wgpu::Texture,
     /// The layout of `bind_group`, for binding a new atlas texture.
@@ -155,7 +166,7 @@ impl WindowRenderer {
     /// The GPU this renderer draws with, for [`with_gpu`](Self::with_gpu).
     #[must_use]
     pub fn gpu(&self) -> Gpu {
-        self.gpu.clone()
+        self.painter.gpu.clone()
     }
 
     async fn new_async<D, W>(
@@ -174,29 +185,7 @@ impl WindowRenderer {
         let surface = instance
             .create_surface(Arc::clone(&window))
             .map_err(RendererError::CreateSurface)?;
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            })
-            .await
-            .map_err(RendererError::NoAdapter)?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .map_err(RendererError::NoDevice)?;
-        let lost = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&lost);
-        device.set_device_lost_callback(move |_reason, _message| {
-            flag.store(true, Ordering::Relaxed);
-        });
-        let gpu = Gpu {
-            instance,
-            adapter,
-            device,
-            queue,
-            lost,
-        };
+        let gpu = Gpu::open(instance, Some(&surface)).await?;
         Self::on_surface(gpu, window, surface, width, height)
     }
 
@@ -208,25 +197,12 @@ impl WindowRenderer {
         width: u32,
         height: u32,
     ) -> Result<Self, RendererError> {
-        let device = &gpu.device;
         let (config, view_format) = surface_config(&gpu, &surface, width, height)?;
-        let max_atlas_size = largest_size(device.limits().max_texture_dimension_2d);
-        let text = Text::new(max_atlas_size).ok_or(RendererError::FontUnreadable)?;
-        let atlas_texture = create_atlas(device, text.atlas().size());
-        let bind_group_layout = create_bind_group_layout(device);
-        let bind_group = create_bind_group(device, &bind_group_layout, &atlas_texture);
-        let pipeline = create_pipeline(device, &bind_group_layout, view_format);
         let renderer = Self {
             window,
             surface,
-            gpu,
             config,
-            view_format,
-            pipeline,
-            text,
-            atlas_texture,
-            bind_group_layout,
-            bind_group,
+            painter: Painter::new(gpu, view_format)?,
         };
         renderer.configure();
         Ok(renderer)
@@ -252,40 +228,174 @@ impl WindowRenderer {
     /// on its [`Gpu`] has to be made again. Otherwise, if the surface can't be made again or
     /// is lost once more, or is invalid, or the draw list doesn't fit on the GPU.
     pub fn draw(&mut self, theme: &Theme, commands: &[Command]) -> Result<(), RendererError> {
-        if self.gpu.device_state() == Device::Lost {
+        if self.painter.gpu.device_state() == Device::Lost {
             return Err(RendererError::DeviceLost);
         }
         if !self.has_area() {
             return Ok(());
         }
-        let triangles = self.triangles(commands, theme);
-        self.check_fits(triangles.vertices.len())?;
-        self.copy_atlas();
+        let (width, height) = (self.config.width, self.config.height);
+        let triangles = self.painter.prepare(theme, commands, width, height)?;
         let Some((frame, suboptimal)) = self.next_frame()? else {
             return Ok(());
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(self.view_format),
+            format: Some(self.painter.view_format),
             ..Default::default()
         });
-        let background = theme.color(ColorToken::Background);
-        self.submit(&view, background, &triangles);
-        self.gpu.queue.present(frame);
+        self.painter.submit(&view, theme, &triangles);
+        self.painter.gpu.queue.present(frame);
         if suboptimal {
             self.configure();
         }
         Ok(())
     }
 
-    /// The triangles for `commands` on the window, in `theme`.
+    /// The texture to draw the next frame into, and whether the surface should be configured
+    /// again after it. `None` when there's no frame to draw right now.
     ///
-    /// When the atlas fills up during the frame, it grows and the frame is laid out again. Once
-    /// the atlas can't grow, it's emptied first ([`Text::lay_out_frame`]). A frame whose own glyphs don't fit
-    /// still draws, without the glyphs left over.
-    fn triangles(&mut self, commands: &[Command], theme: &Theme) -> mesh::Triangles {
-        let (width, height) = (pixels(self.config.width), pixels(self.config.height));
-        self.text
-            .lay_out_frame(|text| mesh::triangles(commands, theme, width, height, text))
+    /// An outdated surface, which happens when the window changes without a resize, is
+    /// configured again, and a lost one made again, and each asked once more, so the frame
+    /// isn't lost ([`frame::recovery`]).
+    fn next_frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RendererError> {
+        for attempt in 1..=frame::TRIES {
+            let no_frame = match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame) => return Ok(Some((frame, false))),
+                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => return Ok(Some((frame, true))),
+                wgpu::CurrentSurfaceTexture::Timeout => NoFrame::Timeout,
+                wgpu::CurrentSurfaceTexture::Occluded => NoFrame::Occluded,
+                wgpu::CurrentSurfaceTexture::Outdated => NoFrame::Outdated,
+                wgpu::CurrentSurfaceTexture::Lost => NoFrame::Lost,
+                wgpu::CurrentSurfaceTexture::Validation => NoFrame::Validation,
+            };
+            match frame::recovery(
+                no_frame,
+                self.painter.gpu.device_state(),
+                Attempt::of(attempt),
+            ) {
+                Recovery::Skip => return Ok(None),
+                Recovery::Configure => self.configure(),
+                Recovery::Remake => self.remake_surface()?,
+                Recovery::Fail(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Makes a new surface for the window after wgpu lost the old one, and configures it.
+    ///
+    /// The new surface may offer other formats, so the pipeline is made again for its format
+    /// if that changed.
+    fn remake_surface(&mut self) -> Result<(), RendererError> {
+        let gpu = &self.painter.gpu;
+        let surface = create_surface(gpu, &self.window)?;
+        let (config, view_format) =
+            surface_config(gpu, &surface, self.config.width, self.config.height)?;
+        // Assigning drops the old surface before the new one is configured: Vulkan and DX12
+        // give a window one swap chain at a time.
+        self.surface = surface;
+        self.config = config;
+        self.painter.set_view_format(view_format);
+        self.configure();
+        Ok(())
+    }
+
+    /// A surface with no area can't be configured, so a minimised window waits until it has one.
+    const fn has_area(&self) -> bool {
+        self.config.width > 0 && self.config.height > 0
+    }
+
+    /// Applies the configuration to the surface, unless the window has no area.
+    fn configure(&self) {
+        if self.has_area() {
+            self.surface
+                .configure(&self.painter.gpu.device, &self.config);
+        }
+    }
+}
+
+impl Gpu {
+    /// Opens a device on `instance` whose adapter can draw to `surface`, or any adapter if
+    /// there is none, as for drawing into a texture.
+    pub(crate) async fn open(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+    ) -> Result<Self, RendererError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: surface,
+                ..Default::default()
+            })
+            .await
+            .map_err(RendererError::NoAdapter)?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .map_err(RendererError::NoDevice)?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        device.set_device_lost_callback(move |_reason, _message| {
+            flag.store(true, Ordering::Relaxed);
+        });
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            lost,
+        })
+    }
+}
+
+impl Painter {
+    /// A painter on `gpu` whose pipeline writes `view_format`.
+    ///
+    /// # Errors
+    ///
+    /// [`RendererError::FontUnreadable`] if the built-in font doesn't load.
+    pub(crate) fn new(gpu: Gpu, view_format: wgpu::TextureFormat) -> Result<Self, RendererError> {
+        let device = &gpu.device;
+        let tessellator = Tessellator::for_device(device.limits().max_texture_dimension_2d)?;
+        let atlas_texture = create_atlas(device, tessellator.atlas().size());
+        let bind_group_layout = create_bind_group_layout(device);
+        let bind_group = create_bind_group(device, &bind_group_layout, &atlas_texture);
+        let pipeline = create_pipeline(device, &bind_group_layout, view_format);
+        Ok(Self {
+            gpu,
+            view_format,
+            pipeline,
+            tessellator,
+            atlas_texture,
+            bind_group_layout,
+            bind_group,
+        })
+    }
+
+    /// Makes the pipeline again for `view_format`, if it writes another.
+    fn set_view_format(&mut self, view_format: wgpu::TextureFormat) {
+        if view_format != self.view_format {
+            self.view_format = view_format;
+            self.pipeline = create_pipeline(&self.gpu.device, &self.bind_group_layout, view_format);
+        }
+    }
+
+    /// The triangles of `commands` on a target `width` by `height` pixels, with the glyphs
+    /// they added copied to the GPU's atlas.
+    ///
+    /// # Errors
+    ///
+    /// [`RendererError::DrawListTooLarge`] if the triangles don't fit in one vertex buffer.
+    pub(crate) fn prepare(
+        &mut self,
+        theme: &Theme,
+        commands: &[Command],
+        width: u32,
+        height: u32,
+    ) -> Result<mesh::Triangles, RendererError> {
+        let triangles = self.tessellator.triangles(theme, commands, width, height);
+        self.check_fits(triangles.vertices.len())?;
+        self.copy_atlas();
+        Ok(triangles)
     }
 
     /// Makes a new atlas texture and bind group when the atlas has grown to `size`. The grown
@@ -304,9 +414,9 @@ impl WindowRenderer {
 
     /// Copies the rows of the atlas that changed since the last frame to the GPU.
     fn copy_atlas(&mut self) {
-        let size = self.text.atlas().size();
+        let size = self.tessellator.atlas().size();
         self.resize_atlas_texture(size);
-        let atlas = self.text.atlas_mut();
+        let atlas = self.tessellator.atlas_mut();
         let Some(rows) = atlas.take_changed_rows() else {
             return;
         };
@@ -354,56 +464,16 @@ impl WindowRenderer {
         }
     }
 
-    /// The texture to draw the next frame into, and whether the surface should be configured
-    /// again after it. `None` when there's no frame to draw right now.
-    ///
-    /// An outdated surface, which happens when the window changes without a resize, is
-    /// configured again, and a lost one made again, and each asked once more, so the frame
-    /// isn't lost ([`frame::recovery`]).
-    fn next_frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, bool)>, RendererError> {
-        for attempt in 1..=frame::TRIES {
-            let no_frame = match self.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame) => return Ok(Some((frame, false))),
-                wgpu::CurrentSurfaceTexture::Suboptimal(frame) => return Ok(Some((frame, true))),
-                wgpu::CurrentSurfaceTexture::Timeout => NoFrame::Timeout,
-                wgpu::CurrentSurfaceTexture::Occluded => NoFrame::Occluded,
-                wgpu::CurrentSurfaceTexture::Outdated => NoFrame::Outdated,
-                wgpu::CurrentSurfaceTexture::Lost => NoFrame::Lost,
-                wgpu::CurrentSurfaceTexture::Validation => NoFrame::Validation,
-            };
-            match frame::recovery(no_frame, self.gpu.device_state(), Attempt::of(attempt)) {
-                Recovery::Skip => return Ok(None),
-                Recovery::Configure => self.configure(),
-                Recovery::Remake => self.remake_surface()?,
-                Recovery::Fail(error) => return Err(error),
-            }
-        }
-        Ok(None)
-    }
-
-    /// Makes a new surface for the window after wgpu lost the old one, and configures it.
-    ///
-    /// The new surface may offer other formats, so the pipeline is made again for its format
-    /// if that changed.
-    fn remake_surface(&mut self) -> Result<(), RendererError> {
-        let surface = create_surface(&self.gpu, &self.window)?;
-        let (config, view_format) =
-            surface_config(&self.gpu, &surface, self.config.width, self.config.height)?;
-        // Assigning drops the old surface before the new one is configured: Vulkan and DX12
-        // give a window one swap chain at a time.
-        self.surface = surface;
-        self.config = config;
-        if view_format != self.view_format {
-            self.view_format = view_format;
-            self.pipeline = create_pipeline(&self.gpu.device, &self.bind_group_layout, view_format);
-        }
-        self.configure();
-        Ok(())
-    }
-
-    /// Records the render pass that clears `view` to `background` and draws `triangles`, a draw
-    /// call for each batch with its scissor rectangle, and sends it to the GPU.
-    fn submit(&self, view: &wgpu::TextureView, background: Color, triangles: &mesh::Triangles) {
+    /// Records the render pass that clears `view` to `theme`'s [`ColorToken::Background`] and
+    /// draws `triangles`, a draw call for each batch with its scissor rectangle, and sends it to
+    /// the GPU.
+    pub(crate) fn submit(
+        &self,
+        view: &wgpu::TextureView,
+        theme: &Theme,
+        triangles: &mesh::Triangles,
+    ) {
+        let background = theme.color(ColorToken::Background);
         let mut encoder = self
             .gpu
             .device
@@ -440,18 +510,6 @@ impl WindowRenderer {
             }
         }
         self.gpu.queue.submit([encoder.finish()]);
-    }
-
-    /// A surface with no area can't be configured, so a minimised window waits until it has one.
-    const fn has_area(&self) -> bool {
-        self.config.width > 0 && self.config.height > 0
-    }
-
-    /// Applies the configuration to the surface, unless the window has no area.
-    fn configure(&self) {
-        if self.has_area() {
-            self.surface.configure(&self.gpu.device, &self.config);
-        }
     }
 }
 
@@ -653,13 +711,4 @@ fn clear_color(color: Color) -> wgpu::Color {
         b: channel(color.b),
         a: channel(color.a),
     }
-}
-
-/// A surface size in pixels as the `f32` the mesh works in.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "surfaces are far smaller than 2^24 pixels, where f32 starts to round"
-)]
-const fn pixels(size: u32) -> f32 {
-    size as f32
 }
