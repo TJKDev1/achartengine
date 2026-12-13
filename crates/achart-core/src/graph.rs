@@ -55,8 +55,8 @@ use run::{
     input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
-    LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries,
-    Unbuilt, Unconnected,
+    HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory,
+    SavedNode, SavedSeries, Unbuilt, Unconnected,
 };
 use series::KeptSeries;
 use wiring::{Built, Ports, Signature};
@@ -1968,3 +1968,5 @@ mod series_pane_tests;
 mod series_queue_tests;
 #[cfg(test)]
 mod series_tests;
+#[cfg(test)]
+mod settings_version_tests;

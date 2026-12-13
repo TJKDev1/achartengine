@@ -11,6 +11,7 @@
 //! fits it.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
@@ -234,12 +235,62 @@ pub struct Loaded {
     /// nodes, such as one whose types no longer fit after a plugin changed, including the types
     /// its source derives from what feeds it.
     pub unconnected: Vec<Unconnected>,
-    /// Whether the load dropped the saved undo history, leaving the graph's empty. It does
-    /// when a node wasn't built or a connection wasn't made, since the history may undo an
-    /// edit of them, and when the history names a node the graph doesn't have, or one it has
-    /// where the history puts back a removed node. A history longer than the graph's
-    /// [undo limit](Graph::set_undo_limit) loses its oldest steps without counting as dropped.
-    pub history_dropped: bool,
+    /// Why the load dropped the saved undo history, leaving the graph's empty, or `None` if it
+    /// kept it or there was none. The load checks the whole saved history, then trims a history
+    /// longer than the graph's [undo limit](Graph::set_undo_limit) to its latest steps, which
+    /// doesn't count as dropped. A kind the factory knows no settings version of
+    /// ([`NodeFactory::settings_version`] gives `None`) skips the settings version check.
+    pub history_dropped: Option<HistoryDropped>,
+}
+
+/// Why [`Graph::load`] or [`Graph::check_history`] dropped an undo history (ADR 0045,
+/// ADR 0062).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HistoryDropped {
+    /// A node wasn't built or a connection wasn't made, and the history may undo an edit of
+    /// them.
+    Incomplete,
+    /// An edit names a node, drawing, chart, window, series or settings layer the graph doesn't
+    /// have, or puts back one it has, or it names an id above its bound, such as a node id
+    /// above [`MAX_LOADED_ID`].
+    Mismatched,
+    /// A description in the history was resolved for another settings version than the one
+    /// the factory builds its kind at now, so an undo would build a node from settings the
+    /// plugin no longer reads that way. It names the first such description only, though
+    /// others may name other plugins.
+    SettingsVersion {
+        /// The description's kind.
+        kind: String,
+        /// The settings version the history's description names.
+        saved: u32,
+        /// The settings version the factory builds `kind` at.
+        installed: u32,
+    },
+}
+
+impl fmt::Display for HistoryDropped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Incomplete => write!(
+                f,
+                "the undo history was dropped, because a node wasn't built or a connection \
+                 wasn't made"
+            ),
+            Self::Mismatched => write!(
+                f,
+                "the undo history was dropped, because it doesn't match the graph"
+            ),
+            Self::SettingsVersion {
+                kind,
+                saved,
+                installed,
+            } => write!(
+                f,
+                "the undo history was dropped, because it names settings version {saved} of \
+                 {kind}, which is at version {installed} now"
+            ),
+        }
+    }
 }
 
 /// A node [`Graph::load`] couldn't build.
@@ -557,7 +608,7 @@ impl Graph {
             graph.put_layer(key.clone(), layer.clone());
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
-        let history_dropped = graph.load_history(&saved.history, loaded_whole);
+        let history_dropped = graph.load_history(&saved.history, loaded_whole, factory);
         Ok(Loaded {
             graph,
             unbuilt,
@@ -618,17 +669,30 @@ impl Graph {
         unconnected
     }
 
-    /// Puts `history` in place if the graph loaded whole and the history fits it, and
-    /// otherwise an empty one. Returns whether it dropped a history that wasn't empty.
+    /// Puts `history` in place if the graph loaded whole, the history fits it and every
+    /// description in it is at the settings version `factory` builds its kind at, and otherwise
+    /// an empty one. Returns why it dropped a history that wasn't empty.
     ///
     /// Either way, setting the history also drops what the load's own edits put in it, since
     /// loading isn't an edit the user made. The ids the history puts nodes back in that are
     /// above the highest saved node are reserved first, as the ids of removed nodes are. The
     /// journal records the history, so a replay of the load gets it too.
-    fn load_history(&mut self, history: &SavedHistory, loaded_whole: bool) -> bool {
-        if !loaded_whole || !self.history_fits(history) {
+    fn load_history(
+        &mut self,
+        history: &SavedHistory,
+        loaded_whole: bool,
+        factory: &dyn NodeFactory,
+    ) -> Option<HistoryDropped> {
+        let dropped = if !loaded_whole {
+            Some(HistoryDropped::Incomplete)
+        } else if !self.history_fits(history) {
+            Some(HistoryDropped::Mismatched)
+        } else {
+            other_settings_version(history, factory)
+        };
+        if let Some(why) = dropped {
             self.set_history(SavedHistory::default());
-            return *history != SavedHistory::default();
+            return (*history != SavedHistory::default()).then_some(why);
         }
         // Counted before reserving rather than looped on the slot count, so the loop has a
         // bound: `history_fits` caps the ids at `MAX_LOADED_ID`.
@@ -640,7 +704,20 @@ impl Graph {
             self.reserve();
         }
         self.set_history(history.clone());
-        false
+        None
+    }
+
+    /// Drops the undo history if a description in it was resolved for another settings
+    /// version than the one `factory` builds its kind at now, as a [load](Self::load) does,
+    /// and says why. A kind the factory knows no version of is skipped.
+    ///
+    /// The host calls it after any install or hot reload, and after rebuilding a plugin's
+    /// nodes at a new settings version outside the history (ADR 0062). The journal records the
+    /// dropped history, so a replay drops it too.
+    pub fn check_history(&mut self, factory: &dyn NodeFactory) -> Option<HistoryDropped> {
+        let why = other_settings_version(&self.saved_history(), factory)?;
+        self.set_history(SavedHistory::default());
+        Some(why)
     }
 
     /// Whether each edit in `history` finds the nodes, drawings, charts, windows, series and
@@ -883,6 +960,27 @@ impl SavedHistory {
     fn edits(&self) -> impl Iterator<Item = &SavedEdit> {
         self.undo.iter().chain(&self.redo).flatten()
     }
+
+    /// Every node description an edit builds a node from, with repeats.
+    pub fn descriptions(&self) -> impl Iterator<Item = &NodeDescription> {
+        self.edits().flat_map(SavedEdit::descriptions)
+    }
+}
+
+/// Why `history` doesn't fit the settings versions `factory` builds at, if it doesn't: the
+/// first description whose kind the factory builds at another settings version.
+fn other_settings_version(
+    history: &SavedHistory,
+    factory: &dyn NodeFactory,
+) -> Option<HistoryDropped> {
+    history.descriptions().find_map(|description| {
+        let installed = factory.settings_version(&description.kind)?;
+        (installed != description.settings_version).then(|| HistoryDropped::SettingsVersion {
+            kind: description.kind.clone(),
+            saved: description.settings_version,
+            installed,
+        })
+    })
 }
 
 impl SavedEdit {
@@ -1099,6 +1197,33 @@ impl SavedEdit {
             | Self::SetSeries { .. }
             | Self::RemoveSeries { .. }
             | Self::MoveSeries { .. } => None,
+        }
+    }
+
+    /// The descriptions the edit builds nodes from.
+    fn descriptions(&self) -> Vec<&NodeDescription> {
+        match self {
+            Self::Restore { node } | Self::Replace { node } => vec![&node.description],
+            Self::Restart { nodes, .. } => nodes.iter().map(|saved| &saved.description).collect(),
+            Self::Remove { .. }
+            | Self::Connect(_)
+            | Self::Disconnect { .. }
+            | Self::AddDrawing { .. }
+            | Self::SetDrawing { .. }
+            | Self::RemoveDrawing { .. }
+            | Self::AddWindow { .. }
+            | Self::RemoveWindow { .. }
+            | Self::AddChart { .. }
+            | Self::SetChart { .. }
+            | Self::RemoveChart { .. }
+            | Self::SetOwner { .. }
+            | Self::SetLayer { .. }
+            | Self::RemoveLayer { .. }
+            | Self::AddSeries { .. }
+            | Self::SetSeries { .. }
+            | Self::RemoveSeries { .. }
+            | Self::MoveSeries { .. }
+            | Self::App(_) => Vec::new(),
         }
     }
 

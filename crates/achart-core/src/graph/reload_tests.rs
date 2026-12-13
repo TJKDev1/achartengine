@@ -3,8 +3,8 @@
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::undo_tests::{NodeShape, broken, chain, shape};
 use super::{
-    Connection, Graph, MAX_LOADED_ID, Node, NodeError, NodeId, ReplayError, SavedEdit, SavedGraph,
-    SavedHistory, SavedNode, UndoError,
+    Connection, Graph, HistoryDropped, MAX_LOADED_ID, Node, NodeError, NodeId, ReplayError,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, UndoError,
 };
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -45,7 +45,7 @@ fn edited_within(limit: usize) -> Graph {
 /// Saves `graph` and loads it back, checking that the load kept the history.
 fn reload(graph: &Graph) -> Graph {
     let loaded = Graph::load(&graph.save(), &mut nodes()).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     loaded.graph
 }
 
@@ -478,7 +478,11 @@ fn a_history_that_doesnt_fit_is_dropped() {
             },
         ] {
             let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
-            assert!(loaded.history_dropped, "{case}: dropped");
+            assert_eq!(
+                loaded.history_dropped,
+                Some(HistoryDropped::Mismatched),
+                "{case}: dropped"
+            );
             let graph = loaded.graph;
             assert!(!graph.can_undo() && !graph.can_redo(), "{case}: empty");
             assert_eq!(graph.nodes.len(), 4, "{case}: no id is reserved");
@@ -531,7 +535,7 @@ fn a_history_that_fits_is_kept() {
             redo: Vec::new(),
         };
         let loaded = Graph::load(&chain_with(history.clone()), &mut nodes()).unwrap();
-        assert!(!loaded.history_dropped, "{case}: kept");
+        assert!(loaded.history_dropped.is_none(), "{case}: kept");
         assert_eq!(loaded.graph.save().history, history, "{case}: as saved");
     }
 }
@@ -550,14 +554,21 @@ fn a_load_that_isnt_whole_drops_the_history() {
         .push(Connection::forward(NodeId(0).output(0), NodeId(9).input(0)));
     for (case, saved) in [("unbuilt", unbuilt), ("unconnected", unconnected)] {
         let loaded = Graph::load(&saved, &mut nodes()).unwrap();
-        assert!(loaded.history_dropped, "{case}: dropped");
+        assert_eq!(
+            loaded.history_dropped,
+            Some(HistoryDropped::Incomplete),
+            "{case}: dropped"
+        );
         assert!(!loaded.graph.can_undo(), "{case}: nothing to undo");
     }
 
     let mut unbuilt = chain_with(SavedHistory::default());
     unbuilt.nodes[3].description = describe("plugin");
     let loaded = Graph::load(&unbuilt, &mut nodes()).unwrap();
-    assert!(!loaded.history_dropped, "an empty history isn't dropped");
+    assert!(
+        loaded.history_dropped.is_none(),
+        "an empty history isn't dropped"
+    );
 }
 
 #[test]
@@ -770,7 +781,11 @@ fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
             ..drawn_once.clone()
         };
         let loaded = Graph::load(&saved, &mut nodes()).unwrap();
-        assert!(loaded.history_dropped, "{case}: dropped");
+        assert_eq!(
+            loaded.history_dropped,
+            Some(HistoryDropped::Mismatched),
+            "{case}: dropped"
+        );
     }
     let fits = one(SavedEdit::SetDrawing {
         id: DrawingId(0),
@@ -781,7 +796,10 @@ fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
         ..drawn_once
     };
     assert!(
-        !Graph::load(&saved, &mut nodes()).unwrap().history_dropped,
+        Graph::load(&saved, &mut nodes())
+            .unwrap()
+            .history_dropped
+            .is_none(),
         "a set of a drawing the graph has fits"
     );
 }

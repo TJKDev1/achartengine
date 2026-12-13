@@ -870,7 +870,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::Moved
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Moved
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Moved
 pub struct achart_desktop::Opened
-pub achart_desktop::Opened::history_dropped: bool
+pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>
 pub achart_desktop::Opened::windows: alloc::vec::Vec<achart_workspace::SavedWindow>

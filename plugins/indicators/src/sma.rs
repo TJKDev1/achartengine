@@ -35,6 +35,7 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 /// let description = NodeDescription {
 ///     kind: "sma".to_owned(),
 ///     settings: Vec::new(),
+///     settings_version: 1,
 /// };
 /// graph.add_node(Box::new(sma), description);
 /// ```

@@ -15,6 +15,7 @@ fn describe(kind: &str) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 
@@ -251,6 +252,7 @@ fn a_replay_uses_the_journaled_bars_not_the_file() {
     let csv = NodeDescription {
         kind: "csv".to_owned(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let mut graph = Graph::new();
     let recorded = graph.add_described(csv, &mut reading(TWO_BARS)).unwrap();

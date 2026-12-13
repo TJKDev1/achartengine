@@ -550,6 +550,7 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
     let description = NodeDescription {
         kind: "extremes".into(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let node = graph.add_node(Box::new(Extremes), description);
     graph.step(Timestamp(0)).unwrap();

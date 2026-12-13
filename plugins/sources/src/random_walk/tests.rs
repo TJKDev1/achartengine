@@ -17,6 +17,7 @@ fn describe(kind: &str) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 
@@ -31,6 +32,7 @@ fn describe_walk() -> NodeDescription {
     NodeDescription {
         kind: "walk".to_owned(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 

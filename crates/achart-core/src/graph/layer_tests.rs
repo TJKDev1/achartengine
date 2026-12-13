@@ -421,7 +421,7 @@ fn a_save_keeps_the_layers() {
     assert_eq!(saved.layers.get(b"btc".as_slice()), graph.layer(b"btc"));
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&saved, &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     assert_eq!(layers(&loaded.graph), layers(&graph), "the same layers");
     assert_eq!(loaded.graph.save(), saved, "and the same save");
     assert!(loaded.graph.remove_window(RIGHT));
@@ -658,7 +658,7 @@ fn left_and_walk(undo: Vec<SavedEdit>) -> SavedGraph {
 fn keeps(undo: Vec<SavedEdit>) -> bool {
     let mut nodes = factory(RandomWalk::new(100.0));
     let loaded = Graph::load(&left_and_walk(undo), &mut nodes).unwrap();
-    !loaded.history_dropped
+    loaded.history_dropped.is_none()
 }
 
 #[test]
@@ -716,7 +716,10 @@ fn a_saved_cascade_undoes_and_redoes_after_a_load() {
     let after = layers(&graph);
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&graph.save(), &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the cascade's history fits");
+    assert!(
+        loaded.history_dropped.is_none(),
+        "the cascade's history fits"
+    );
     assert!(loaded.graph.undo(&mut nodes).unwrap().is_step());
     assert_eq!(
         layers(&loaded.graph),
@@ -726,7 +729,10 @@ fn a_saved_cascade_undoes_and_redoes_after_a_load() {
 
     undo(&mut graph);
     let mut loaded = Graph::load(&graph.save(), &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the undone cascade's history fits");
+    assert!(
+        loaded.history_dropped.is_none(),
+        "the undone cascade's history fits"
+    );
     assert!(loaded.graph.redo(&mut nodes).unwrap().is_step());
     assert_eq!(layers(&loaded.graph), after, "the redo takes it again");
 }

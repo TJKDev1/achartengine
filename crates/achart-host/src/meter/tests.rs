@@ -76,6 +76,7 @@ fn describe() -> NodeDescription {
     NodeDescription {
         kind: "clockwork".into(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 

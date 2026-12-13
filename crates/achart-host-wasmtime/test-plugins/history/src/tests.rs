@@ -76,6 +76,7 @@ impl Run {
         let description = NodeDescription {
             kind: "test.history".into(),
             settings,
+            settings_version: 1,
         };
         let node = graph.add_node(node, description);
         Self {

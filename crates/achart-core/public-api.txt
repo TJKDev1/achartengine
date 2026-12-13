@@ -305,6 +305,32 @@ impl core::marker::Unpin for achart_core::EditError
 impl core::marker::UnsafeUnpin for achart_core::EditError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::EditError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
+pub enum achart_core::HistoryDropped
+pub achart_core::HistoryDropped::Incomplete
+pub achart_core::HistoryDropped::Mismatched
+pub achart_core::HistoryDropped::SettingsVersion
+pub achart_core::HistoryDropped::SettingsVersion::installed: u32
+pub achart_core::HistoryDropped::SettingsVersion::kind: alloc::string::String
+pub achart_core::HistoryDropped::SettingsVersion::saved: u32
+impl core::clone::Clone for achart_core::HistoryDropped
+pub fn achart_core::HistoryDropped::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::HistoryDropped
+impl core::cmp::PartialEq for achart_core::HistoryDropped
+pub fn achart_core::HistoryDropped::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::HistoryDropped
+pub fn achart_core::HistoryDropped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::HistoryDropped
+pub fn achart_core::HistoryDropped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::HistoryDropped
+impl core::marker::Forget for achart_core::HistoryDropped
+impl core::marker::Freeze for achart_core::HistoryDropped
+impl core::marker::Move for achart_core::HistoryDropped
+impl core::marker::Send for achart_core::HistoryDropped
+impl core::marker::Sync for achart_core::HistoryDropped
+impl core::marker::Unpin for achart_core::HistoryDropped
+impl core::marker::UnsafeUnpin for achart_core::HistoryDropped
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::HistoryDropped
+impl core::panic::unwind_safe::UnwindSafe for achart_core::HistoryDropped
 pub enum achart_core::HostEdit
 pub achart_core::HostEdit::Add
 pub achart_core::HostEdit::Add::description: achart_core::NodeDescription
@@ -1305,14 +1331,15 @@ pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) ->
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 impl achart_core::Graph
+pub fn achart_core::Graph::check_history(&mut self, &dyn achart_core::NodeFactory) -> core::option::Option<achart_core::HistoryDropped>
+pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
+pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
+impl achart_core::Graph
 pub fn achart_core::Graph::layer(&self, &[u8]) -> core::option::Option<&achart_core::SettingsLayer>
 pub fn achart_core::Graph::layers(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&[u8], &achart_core::SettingsLayer)>
 pub fn achart_core::Graph::layers_scoped(&self, achart_core::LayerScope) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
 pub fn achart_core::Graph::remove_layer(&mut self, &[u8]) -> core::option::Option<achart_core::SettingsLayer>
 pub fn achart_core::Graph::set_layer(&mut self, alloc::vec::Vec<u8>, achart_core::SettingsLayer) -> core::result::Result<(), achart_core::LayerError>
-impl achart_core::Graph
-pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
-pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
 impl achart_core::Graph
 pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
 pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<achart_core::Connection>
@@ -1464,7 +1491,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Licence
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Licence
 pub struct achart_core::Loaded
 pub achart_core::Loaded::graph: achart_core::Graph
-pub achart_core::Loaded::history_dropped: bool
+pub achart_core::Loaded::history_dropped: core::option::Option<achart_core::HistoryDropped>
 pub achart_core::Loaded::unbuilt: alloc::vec::Vec<achart_core::Unbuilt>
 pub achart_core::Loaded::unconnected: alloc::vec::Vec<achart_core::Unconnected>
 impl core::fmt::Debug for achart_core::Loaded
@@ -1481,6 +1508,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_core::Loaded
 pub struct achart_core::NodeDescription
 pub achart_core::NodeDescription::kind: alloc::string::String
 pub achart_core::NodeDescription::settings: alloc::vec::Vec<u8>
+pub achart_core::NodeDescription::settings_version: u32
 impl core::clone::Clone for achart_core::NodeDescription
 pub fn achart_core::NodeDescription::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::NodeDescription
@@ -1717,6 +1745,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedGraph
 pub struct achart_core::SavedHistory
 pub achart_core::SavedHistory::redo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
 pub achart_core::SavedHistory::undo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
+impl achart_core::SavedHistory
+pub fn achart_core::SavedHistory::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_core::NodeDescription>
 impl core::clone::Clone for achart_core::SavedHistory
 pub fn achart_core::SavedHistory::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SavedHistory
@@ -2046,8 +2076,10 @@ pub fn achart_core::Recomputed<R>::outputs_for(&self, &[achart_core::Schema]) ->
 pub fn achart_core::Recomputed<R>::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 pub trait achart_core::NodeFactory
 pub fn achart_core::NodeFactory::build(&mut self, achart_core::NodeId, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
+pub fn achart_core::NodeFactory::settings_version(&self, &str) -> core::option::Option<u32>
 impl<F> achart_core::NodeFactory for F where F: core::ops::function::FnMut(&achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
 pub fn F::build(&mut self, achart_core::NodeId, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
+pub fn F::settings_version(&self, &str) -> core::option::Option<u32>
 pub trait achart_core::Recompute: core::fmt::Debug
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>

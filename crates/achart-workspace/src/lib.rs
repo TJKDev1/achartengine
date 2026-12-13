@@ -392,8 +392,9 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
 }
 
 /// Whether format version [`FORMAT_VERSION`] holds `graph`: it has no windows, charts, node
-/// owners, series or settings layers, and its undo history names none and holds no app edits.
-/// Version 6, the bump of #296 and #315, holds them.
+/// owners, series or settings layers, its undo history names none and holds no app edits, and
+/// every description in it and its history is at settings version 1, which a read of version 5
+/// gives each. Version 6, the bump of #296 and #315, holds them.
 #[must_use]
 pub fn fits_format(graph: &SavedGraph) -> bool {
     graph.windows.is_empty()
@@ -401,6 +402,12 @@ pub fn fits_format(graph: &SavedGraph) -> bool {
         && graph.owners.is_empty()
         && graph.layers.is_empty()
         && graph.series.is_empty()
+        && graph
+            .nodes
+            .iter()
+            .map(|node| &node.description)
+            .chain(graph.history.descriptions())
+            .all(|description| description.settings_version == 1)
         && graph
             .history
             .undo

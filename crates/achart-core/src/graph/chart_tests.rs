@@ -547,7 +547,7 @@ fn a_save_keeps_the_windows_and_the_charts_with_their_ids() {
 
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&graph.save(), &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     assert_eq!(charts(&loaded.graph), charts(&graph), "the same charts");
     assert_eq!(windows(&loaded.graph), windows(&graph), "the same windows");
     assert_eq!(loaded.graph.save(), graph.save(), "and the same save");
@@ -576,7 +576,7 @@ fn a_load_reserves_the_chart_ids_the_history_names() {
     assert!(saved.charts.is_empty(), "no chart left to save");
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&saved, &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     assert_eq!(
         loaded.graph.add_chart(hourly("SOL", LEFT)),
         Ok(ChartId(2)),
@@ -607,7 +607,7 @@ fn a_load_refuses_a_chart_in_a_window_that_was_not_saved() {
 fn keeps_history(undo: Vec<Vec<SavedEdit>>) -> bool {
     let mut nodes = factory(RandomWalk::new(100.0));
     let loaded = Graph::load(&left_with_btc(undo), &mut nodes).unwrap();
-    !loaded.history_dropped
+    loaded.history_dropped.is_none()
 }
 
 #[test]

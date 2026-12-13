@@ -23,6 +23,7 @@ fn visitor() -> NodeDescription {
     NodeDescription {
         kind: "test.visitor".into(),
         settings: no_settings(),
+        settings_version: 1,
     }
 }
 
@@ -91,6 +92,7 @@ fn a_replaced_or_restarted_node_gets_a_new_link() {
             NodeDescription {
                 kind: "test.none".into(),
                 settings: no_settings(),
+                settings_version: 1,
             },
         )
         .unwrap_err();

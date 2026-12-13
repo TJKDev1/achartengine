@@ -167,7 +167,10 @@ fn a_save_keeps_app_edits_in_the_history() {
     );
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut loaded = Graph::load(&saved, &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "an app edit fits any graph");
+    assert!(
+        loaded.history_dropped.is_none(),
+        "an app edit fits any graph"
+    );
     assert_eq!(
         undo(&mut loaded.graph),
         vec![bytes("unplace series"), bytes("remove pane")],

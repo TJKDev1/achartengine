@@ -162,6 +162,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   plugin's paint that names `color.live` or `color.paper` is refused (#266, ADR 0061).
 - **view:** `YAxis::y_span` and `SeriesFit::extent` take the axis's `AxisScale`, linear or log
   (#395).
+- **core, workspace, desktop:** `NodeDescription` has a `settings_version` field, the settings
+  version the settings were resolved for, so code that builds one has to set it; 1 suits a
+  plugin without a settings schema. `Loaded::history_dropped` and the desktop's
+  `Opened::history_dropped` say why the history was dropped (`HistoryDropped`) instead of
+  whether. `workspace.json` version 5 reads every description at settings version 1, and
+  `Host::save_workspace` returns `NeedsVersion6` for a description at another.
+  `achart_host::ReloadError` is an enum, and `reload` refuses a new kind the factory builds at
+  another settings version than a node's (#327, #328, ADR 0062).
 
 ### Added
 
@@ -208,6 +216,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   series' placements, in one undo step with the app's edit (#316, ADR 0065).
 - **view:** `AxisFit` and `FitColumn`, the columns and values a series asks its axis to fit, and
   `SeriesFit`, which reads them from the series' inputs over the rows in view (#316, ADR 0065).
+- **core:** a load drops an undo history that names another settings version than the one the
+  factory builds its kind at now (`NodeFactory::settings_version`), and `Graph::check_history`
+  does the same after an install or a hot reload. The desktop host's factory gives each loaded
+  plugin's version and refuses a description at another (#328, ADR 0062).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

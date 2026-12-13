@@ -402,6 +402,7 @@ fn replacing_or_removing_a_node_clears_its_record() {
     let description = NodeDescription {
         kind: String::from("scale"),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let mut factory =
         |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> { Ok(Box::new(Scale(2.0))) };

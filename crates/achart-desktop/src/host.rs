@@ -132,7 +132,7 @@ impl Host {
 
     /// Starts a node of the loaded plugin `plugin` with `settings`, adds it to the graph
     /// unconnected, and returns its id. Its description names the plugin and holds the
-    /// settings, so a workspace can save it.
+    /// settings at the plugin's settings version, so a workspace can save it.
     ///
     /// # Errors
     ///
@@ -143,6 +143,11 @@ impl Host {
         let description = NodeDescription {
             kind: plugin.to_owned(),
             settings,
+            settings_version: settings_version(
+                self.plugins
+                    .get(plugin)
+                    .and_then(|loaded| loaded.schema.as_ref()),
+            ),
         };
         let (node, linked) = self.start(&description)?;
         let id = self.graph.add_node(node, description);
@@ -238,6 +243,12 @@ impl Host {
     }
 }
 
+/// The settings version the nodes of a plugin with `schema` resolve their settings for: the
+/// schema's, or 1 for a plugin that declares none (ADR 0062).
+fn settings_version(schema: Option<&SettingsSchema>) -> u32 {
+    schema.map_or(1, |schema| schema.version)
+}
+
 impl std::fmt::Debug for Host {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Host")
@@ -247,7 +258,7 @@ impl std::fmt::Debug for Host {
     }
 }
 
-mod factory;
+pub(crate) mod factory;
 
 #[cfg(test)]
 pub(crate) mod tests;

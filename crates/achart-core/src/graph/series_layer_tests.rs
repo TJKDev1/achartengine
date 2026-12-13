@@ -193,7 +193,7 @@ fn a_save_keeps_the_series_layers() {
     let graph = layered();
     let saved = graph.save();
     let mut loaded = Graph::load(&saved, &mut factory(RandomWalk::new(1.0))).unwrap();
-    assert!(!loaded.history_dropped);
+    assert!(loaded.history_dropped.is_none());
     assert_eq!(layers(&loaded.graph), layers(&graph));
     assert_eq!(loaded.graph.save(), saved, "the same save");
     loaded.graph.remove_series(SeriesId(0));
@@ -227,9 +227,10 @@ fn a_load_keeps_a_history_only_if_its_series_layers_fit() {
             },
             ..layered().save()
         };
-        !Graph::load(&saved, &mut factory(RandomWalk::new(1.0)))
+        Graph::load(&saved, &mut factory(RandomWalk::new(1.0)))
             .unwrap()
             .history_dropped
+            .is_none()
     };
     let set = |id: u64| SavedEdit::SetLayer {
         key: b"x".to_vec(),

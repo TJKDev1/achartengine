@@ -259,6 +259,7 @@ fn a_strategy_gets_its_fills_in_back_to_back_steps() {
     let describe = |kind: &str| NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let graph = host.graph_mut();
     let strategy = graph.add_node(

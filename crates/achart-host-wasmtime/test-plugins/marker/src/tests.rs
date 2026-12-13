@@ -96,6 +96,7 @@ fn description() -> NodeDescription {
     NodeDescription {
         kind: ID.into(),
         settings: Settings::new().encode().unwrap(),
+        settings_version: 1,
     }
 }
 

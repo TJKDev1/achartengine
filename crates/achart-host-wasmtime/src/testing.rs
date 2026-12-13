@@ -61,6 +61,7 @@ fn described(kind: &str) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 
