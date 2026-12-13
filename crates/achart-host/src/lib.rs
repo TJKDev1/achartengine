@@ -89,7 +89,7 @@ pub use achart_abi::{
 pub use achart_abi::{SocketEvent, SocketMessage};
 pub use bus::{
     Bus, BusFull, Delivered, InvokeError, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
-    MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands,
+    MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands, Unreached,
 };
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;

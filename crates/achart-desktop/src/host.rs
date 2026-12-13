@@ -8,7 +8,7 @@ use achart_core::{Graph, Journal, NodeDescription, NodeId, Timestamp};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Commands, Logs, Runtime, Services, read_commands, read_manifest, read_services,
+    Bus, Commands, Logs, Runtime, Services, Unreached, read_commands, read_manifest, read_services,
     read_settings_schema,
 };
 use achart_host_wasmtime::WasmtimeRuntime;
@@ -43,6 +43,8 @@ pub struct Host {
     links: BTreeMap<NodeId, Linked>,
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
+    /// The invocations the latest delivery of the bus took to no node.
+    unreached: Vec<Unreached>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -74,6 +76,7 @@ impl Host {
             plugins: BTreeMap::new(),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
+            unreached: Vec::new(),
         })
     }
 
@@ -164,8 +167,22 @@ impl Host {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
-        self.bus.deliver();
+        self.deliver();
         stepped.map_err(DesktopError::Step)
+    }
+
+    /// Delivers what is queued on the bus now, as [`step`](Self::step) does after the step,
+    /// such as what an input published, and keeps the invocations that reached no node.
+    pub fn deliver(&mut self) {
+        self.unreached = self.bus.deliver();
+    }
+
+    /// The invocations of plugins' commands the latest delivery took to no node, because no
+    /// node of the plugin handled commands, in the order the app ran them. The app tells the
+    /// user the command did nothing, in [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered).
+    #[must_use]
+    pub fn unreached(&self) -> &[Unreached] {
+        &self.unreached
     }
 
     /// The graph, to read outputs from.

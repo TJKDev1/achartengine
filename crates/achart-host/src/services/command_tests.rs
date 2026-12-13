@@ -14,7 +14,8 @@ use super::{HostServices, Logs};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_INVOCATIONS,
-    MAX_UNREAD_SOCKET_EVENTS, NodeLink, Plugin, PluginCommands, Region, Runtime, copy_in, copy_out,
+    MAX_UNREAD_SOCKET_EVENTS, NodeLink, Plugin, PluginCommands, Region, Runtime, Unreached,
+    copy_in, copy_out,
 };
 
 const MARKER: &str = "test.marker";
@@ -469,4 +470,54 @@ fn invoke_errors_say_why() {
         InvokeError::Full.to_string(),
         "the bus holds as many messages as it may until the next delivery"
     );
+}
+
+fn unreached(plugin: &str, invocation: &Invocation) -> Unreached {
+    Unreached {
+        plugin: plugin.into(),
+        invocation: invocation.clone(),
+    }
+}
+
+#[test]
+fn the_delivery_returns_the_invocations_that_reached_no_node() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    bus.install_commands(OTHER, marker_commands());
+    let (_node, link) = handling_marker(&bus);
+    let mark = invocation("mark", None);
+    let clear = invocation("clear", None);
+    bus.invoke(OTHER, &mark).unwrap();
+    bus.invoke(MARKER, &mark).unwrap();
+    bus.invoke(OTHER, &clear).unwrap();
+    assert_eq!(
+        bus.deliver(),
+        [unreached(OTHER, &mark), unreached(OTHER, &clear)],
+        "the other plugin has no node, in the order the app ran them"
+    );
+    assert_eq!(link.take_results(), [invoked(0, &mark)]);
+    assert_eq!(bus.deliver(), [], "each delivery returns its own");
+}
+
+#[test]
+fn an_invocation_for_one_node_reaches_no_node_if_that_one_doesnt_handle_commands() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_handling, handling) = handling_marker(&bus);
+    let (_idle, idle) = node_on(Some(&bus), MARKER, marker_commands(), &[]);
+    let clear = invocation("clear", None);
+    bus.invoke_node(MARKER, &idle, &clear).unwrap();
+    assert_eq!(bus.deliver(), [unreached(MARKER, &clear)]);
+    assert!(!handling.has_results());
+}
+
+#[test]
+fn an_invocation_reaches_no_node_once_its_node_is_gone() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (node, link) = handling_marker(&bus);
+    drop((node, link));
+    let mark = invocation("mark", None);
+    bus.invoke(MARKER, &mark).unwrap();
+    assert_eq!(bus.deliver(), [unreached(MARKER, &mark)]);
 }
