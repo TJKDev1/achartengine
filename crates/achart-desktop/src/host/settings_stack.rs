@@ -1,0 +1,1267 @@
+//! Each node's and series' settings stack, resolved from the graph's settings layers, and the
+//! edits that change what a stack resolves to (ADR 0062, ADR 0065).
+//!
+//! For a node of plugin P owned by chart C in window W, the stack is, from the bottom: P's
+//! defaults, the workspace's copy of your defaults for P, the workspace's values for P, W's, C's
+//! and the node's own. Each layer above the base has variants for C's timeframe, its symbol
+//! and both, just above it in that order. A node owned by a window skips C and every variant,
+//! and one with no owner skips W too. A series resolves the same way by its owner:
+//! [`LayerScope::owner_chain`] gives the chain for both.
+//!
+//! A node's own layer holds the values the rest of its stack doesn't give it, so an edit of
+//! another layer keeps them. A node the graph holds no own layer for, as one just added or one
+//! from a workspace saved before version 6, reads one made from its description: the values
+//! that differ from what the rest of its stack, its own symbol and timeframe layers included,
+//! resolves to. The first edit that reaches the node writes that layer, in the edit's group, so
+//! a workspace whose layers no one edits has none. A replace that those own variants would
+//! override is refused, so a description always holds what its stack resolves to.
+//!
+//! An edit that changes what a stack resolves to builds the nodes whose bytes change first,
+//! and then makes the edit, the replaces and the series edits in one undo group. From the build
+//! to its replace, each such node has two plugin instances, each with its own memory: the
+//! old one, still in the graph, and the new one. The replace drops the old one.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
+
+use achart_abi::{Setting, Settings};
+use achart_core::{
+    ChartError, ChartId, ChartState, Graph, LayerError, LayerScope, Node, NodeDescription,
+    NodeError, NodeFactory, NodeId, Owner, OwnerError, ReplaceError, Schema, Series, SeriesError,
+    SeriesId, SettingsLayer, WindowId,
+};
+use achart_host::settings_schema::{SettingsSchema, same_setting};
+use achart_host::{
+    Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve,
+};
+
+use super::Host;
+use super::factory::{Linked, keep_links, node_error};
+use crate::DesktopError;
+
+/// A layer of a settings stack that a form can edit: whose values it holds, for which plugin,
+/// and for which of a chart's symbols and timeframes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerTarget {
+    /// The plugin, or the kind of the series, whose settings the layer holds.
+    pub plugin: String,
+    /// Whose values they are.
+    pub scope: TargetScope,
+    /// For which symbols and timeframes.
+    pub variant: Variant,
+}
+
+/// Whose values a [`LayerTarget`] holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetScope {
+    /// The workspace's copy of your defaults for the plugin.
+    Defaults,
+    /// The workspace's values for every node of the plugin.
+    Workspace,
+    /// A window's values for every node of the plugin it or its charts own.
+    Window(WindowId),
+    /// A chart's values for every node of the plugin it owns.
+    Chart(ChartId),
+    /// A node's own values.
+    Node(NodeId),
+    /// A series' own values.
+    Series(SeriesId),
+}
+
+/// For which of a chart's symbols and timeframes a [`LayerTarget`] holds values. The host
+/// compares the strings exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Variant {
+    /// Every symbol and timeframe.
+    All,
+    /// One timeframe, such as `1h`.
+    Timeframe(String),
+    /// One symbol, such as `BTCUSDT`.
+    Symbol(String),
+    /// One symbol at one timeframe.
+    Both {
+        /// The symbol.
+        symbol: String,
+        /// The timeframe.
+        timeframe: String,
+    },
+}
+
+/// A node or a series, whose settings resolve from a stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Subject {
+    /// A node.
+    Node(NodeId),
+    /// A series (ADR 0065).
+    Series(SeriesId),
+}
+
+/// Why the host couldn't resolve a stack or make an edit of one.
+#[derive(Debug)]
+pub enum StackError {
+    /// The graph has no such node or series.
+    NoSuchSubject(Subject),
+    /// No plugin with this id is loaded, or it has no settings schema, so its nodes have no
+    /// stack.
+    NoSchema(String),
+    /// The layer is scoped to a node or series of another plugin.
+    WrongPlugin(LayerTarget),
+    /// The form's target isn't in the subject's stack.
+    NotInStack(LayerTarget),
+    /// The values take more than [`MAX_LAYER_BYTES`], which the resolver wouldn't read.
+    TooLarge {
+        /// How many bytes they take.
+        len: usize,
+    },
+    /// The values hold more than MessagePack can encode, such as a string of 4 GiB.
+    Unencodable,
+    /// The layer was written for a newer settings version, or its bytes don't read, so an edit
+    /// of its values would lose what it holds. Removing it still works.
+    Unwritable(LayerTarget),
+    /// A replace sets `field` to a value that the subject's own layer for a symbol or
+    /// timeframe overrides, so the node would run with settings its stack doesn't resolve to.
+    /// Edit or remove that layer first.
+    Overridden {
+        /// The field.
+        field: String,
+        /// The own layer that sets it.
+        target: LayerTarget,
+    },
+    /// The graph refused the layer edit.
+    Layer(LayerError),
+    /// The graph refused the chart edit.
+    Chart(ChartError),
+    /// The graph refused the owner edit.
+    Owner(OwnerError),
+    /// A node whose settings the edit changes didn't build, so the host made no edit.
+    Build {
+        /// The node.
+        node: NodeId,
+        /// What its plugin reported.
+        error: NodeError,
+    },
+    /// The graph refused a replace inside the edit's group. The host builds every node before
+    /// it edits, so this is a bug; the group keeps what was made, and one undo takes it back.
+    Replace(ReplaceError),
+    /// The graph refused a series edit inside the edit's group, as for
+    /// [`Replace`](Self::Replace).
+    Series(SeriesError),
+}
+
+impl fmt::Display for StackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchSubject(Subject::Node(node)) => write!(f, "the graph has no {node}"),
+            Self::NoSuchSubject(Subject::Series(series)) => write!(f, "the graph has no {series}"),
+            Self::NoSchema(plugin) => write!(f, "`{plugin}` has no settings schema loaded"),
+            Self::WrongPlugin(target) => write!(f, "{target} is of another plugin"),
+            Self::NotInStack(target) => write!(f, "{target} doesn't reach it"),
+            Self::TooLarge { len } => write!(
+                f,
+                "the values take {len} bytes, more than {MAX_LAYER_BYTES}"
+            ),
+            Self::Unencodable => write!(f, "the values are too large to encode"),
+            Self::Unwritable(target) => write!(
+                f,
+                "{target} is from a newer version or doesn't read, so an edit would lose it"
+            ),
+            Self::Overridden { field, target } => {
+                write!(f, "{target} overrides `{field}`, which the replace sets")
+            }
+            Self::Layer(error) => write!(f, "{error}"),
+            Self::Chart(error) => write!(f, "{error}"),
+            Self::Owner(error) => write!(f, "{error}"),
+            Self::Build { node, error } => write!(f, "{node} didn't build: {error}"),
+            Self::Replace(error) => write!(f, "{error}"),
+            Self::Series(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for StackError {}
+
+impl From<StackError> for DesktopError {
+    fn from(error: StackError) -> Self {
+        Self::Settings(error)
+    }
+}
+
+impl LayerTarget {
+    /// The key the graph keeps the layer under, which a workspace saves. Each part is a
+    /// netstring (`<length>:<bytes>,`), so no symbol or timeframe can make two targets share a
+    /// key: the plugin, the scope's kind (`defaults`, `workspace`, `window`, `chart`, `node`
+    /// or `series`), the id of a window, chart, node or series in decimal, then the variant's
+    /// kind (`all`, `timeframe`, `symbol` or `both`) and its symbol and timeframe.
+    pub(crate) fn key(&self) -> Vec<u8> {
+        let (scope, id) = match self.scope {
+            TargetScope::Defaults => ("defaults", None),
+            TargetScope::Workspace => ("workspace", None),
+            TargetScope::Window(window) => ("window", Some(window.0.to_string())),
+            TargetScope::Chart(chart) => ("chart", Some(chart.0.to_string())),
+            TargetScope::Node(node) => ("node", Some(node.index().to_string())),
+            TargetScope::Series(series) => ("series", Some(series.0.to_string())),
+        };
+        let mut key = Vec::new();
+        push_part(&mut key, &self.plugin);
+        push_part(&mut key, scope);
+        if let Some(id) = id {
+            push_part(&mut key, &id);
+        }
+        match &self.variant {
+            Variant::All => push_part(&mut key, "all"),
+            Variant::Timeframe(timeframe) => {
+                push_part(&mut key, "timeframe");
+                push_part(&mut key, timeframe);
+            }
+            Variant::Symbol(symbol) => {
+                push_part(&mut key, "symbol");
+                push_part(&mut key, symbol);
+            }
+            Variant::Both { symbol, timeframe } => {
+                push_part(&mut key, "both");
+                push_part(&mut key, symbol);
+                push_part(&mut key, timeframe);
+            }
+        }
+        key
+    }
+
+    /// The scope the graph keeps the layer under, which removing a chart, a window, a node or
+    /// a series takes. Your defaults' copy is the workspace's.
+    pub(crate) fn graph_scope(&self) -> LayerScope {
+        match self.scope {
+            TargetScope::Defaults | TargetScope::Workspace => LayerScope::Workspace,
+            TargetScope::Window(window) => LayerScope::Window(window),
+            TargetScope::Chart(chart) => LayerScope::Chart(chart),
+            TargetScope::Node(node) => LayerScope::Node(node),
+            TargetScope::Series(series) => LayerScope::Series(series),
+        }
+    }
+}
+
+impl fmt::Display for LayerTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.scope {
+            TargetScope::Defaults => write!(f, "your defaults")?,
+            TargetScope::Workspace => write!(f, "the workspace")?,
+            TargetScope::Window(window) => write!(f, "{window}")?,
+            TargetScope::Chart(chart) => write!(f, "{chart}")?,
+            TargetScope::Node(node) => write!(f, "{node}")?,
+            TargetScope::Series(series) => write!(f, "{series}")?,
+        }
+        match &self.variant {
+            Variant::All => Ok(()),
+            Variant::Timeframe(timeframe) => write!(f, " at {timeframe}"),
+            Variant::Symbol(symbol) => write!(f, " for {symbol}"),
+            Variant::Both { symbol, timeframe } => write!(f, " for {symbol} at {timeframe}"),
+        }
+    }
+}
+
+/// What an edit changes in what the stacks read, so the host can resolve them as if it were
+/// made before making it.
+#[derive(Default)]
+struct Pending {
+    /// Each layer the edit sets, or removes with `None`.
+    layers: BTreeMap<Vec<u8>, Option<SettingsLayer>>,
+    /// Each chart's symbol, timeframe and window after the edit.
+    charts: BTreeMap<ChartId, ChartState>,
+    /// Each node's or series' owner after the edit.
+    owners: BTreeMap<Subject, Option<Owner>>,
+}
+
+/// A node an edit replaces, built from its new description.
+struct Rebuilt {
+    node: NodeId,
+    description: NodeDescription,
+    built: Box<dyn Node>,
+    linked: Linked,
+}
+
+/// What an edit makes besides itself: the own layers it writes from descriptions, and the
+/// nodes and series whose settings it changes.
+#[derive(Default)]
+struct Plan {
+    seeds: Vec<(Vec<u8>, SettingsLayer)>,
+    nodes: Vec<Rebuilt>,
+    series: Vec<(SeriesId, Series)>,
+}
+
+/// The own layer that gives a subject the settings it has.
+enum Own {
+    /// None: the plugin has no settings schema, or the settings don't decode.
+    Nothing,
+    /// The rest of the stack resolves to the settings, so the own layer is empty.
+    Empty,
+    /// The values the rest of the stack doesn't give, encoded for this settings version.
+    Values { version: u32, values: Vec<u8> },
+}
+
+impl Host {
+    /// The layers `subject`'s settings resolve from, from the bottom, above the plugin's
+    /// defaults. A form offers each as a target. The ones the graph doesn't hold resolve as
+    /// empty.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSuchSubject`] if the graph has no such node or series.
+    pub fn settings_stack(&self, subject: Subject) -> Result<Vec<LayerTarget>, StackError> {
+        let (kind, owner) = self.subject_of(subject, &Pending::default())?;
+        Ok(self.stack_of(&kind, owner, Some(subject), &Pending::default()))
+    }
+
+    /// `subject`'s settings resolved from its stack, with where each value came from.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSuchSubject`] if the graph has no such node or series, and
+    /// [`StackError::NoSchema`] if its plugin has no settings schema.
+    pub fn resolve_settings(&self, subject: Subject) -> Result<Resolved, StackError> {
+        let (kind, owner) = self.subject_of(subject, &Pending::default())?;
+        let schema = self.schema_of(&kind)?;
+        let stack = self.stack_of(&kind, owner, Some(subject), &Pending::default());
+        self.resolve_stack(schema, &stack, &Pending::default(), true)
+    }
+
+    /// The form for `target`, one layer of `subject`'s stack, in `view`, for the shell's call
+    /// that opens a settings form (ADR 0064). `input` is as for [`SettingsForm::new`].
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve_settings`](Self::resolve_settings), and [`StackError::NotInStack`] if
+    /// `target` isn't in the stack.
+    pub fn settings_form<'a>(
+        &'a self,
+        subject: Subject,
+        target: &LayerTarget,
+        view: View,
+        input: Option<&'a Schema>,
+    ) -> Result<SettingsForm<'a>, StackError> {
+        let (kind, owner) = self.subject_of(subject, &Pending::default())?;
+        let schema = self.schema_of(&kind)?;
+        let stack = self.stack_of(&kind, owner, Some(subject), &Pending::default());
+        let index = stack
+            .iter()
+            .position(|layer| layer == target)
+            .ok_or_else(|| StackError::NotInStack(target.clone()))?;
+        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), true)?;
+        Ok(SettingsForm::for_layer(
+            schema, &resolved, index, view, input,
+        ))
+    }
+
+    /// `target`'s values as the resolver reads them, or `None` if the layer is empty. A
+    /// node's or series' own layer that the graph doesn't hold yet reads as the one its
+    /// description gives.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Layer`] if
+    /// the graph has no such chart, window, node or series, and [`StackError::WrongPlugin`] if
+    /// the target is a node or series of another plugin.
+    pub fn settings_layer(&self, target: &LayerTarget) -> Result<Option<LayerValues>, StackError> {
+        let schema = self.schema_of(&target.plugin)?;
+        self.check_target(target)?;
+        Ok(self.layer_values(schema, target))
+    }
+
+    /// Adds a node of `plugin` owned by `owner`, built from what its stack resolves to, and
+    /// returns its id. The add and the owner are one undo step.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Owner`] if
+    /// the graph has no such chart or window, and [`DesktopError::Node`] or
+    /// [`DesktopError::Plugin`] if the node doesn't start.
+    pub fn add_resolved(
+        &mut self,
+        plugin: &str,
+        owner: Option<Owner>,
+    ) -> Result<NodeId, DesktopError> {
+        let schema = self.schema_of(plugin)?;
+        let stack = self.stack_of(plugin, owner, None, &Pending::default());
+        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
+        let description = NodeDescription {
+            kind: plugin.to_owned(),
+            settings: encoded(&resolved.settings)?,
+            settings_version: schema.version,
+        };
+        self.add_started(description, owner)
+    }
+
+    /// Adds `series` with the settings its stack resolves to in place of its own, and returns
+    /// its id.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSchema`] if no loaded plugin of the series' kind has a settings schema,
+    /// and [`StackError::Series`] if the graph refuses the series.
+    pub fn add_resolved_series(&mut self, series: Series) -> Result<SeriesId, StackError> {
+        let schema = self.schema_of(&series.kind)?;
+        let stack = self.stack_of(&series.kind, series.owner, None, &Pending::default());
+        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
+        let series = Series {
+            settings: encoded(&resolved.settings)?,
+            ..series
+        };
+        self.graph.add_series(series).map_err(StackError::Series)
+    }
+
+    /// Sets `target`'s values, or removes the layer if `values` is empty, and replaces every
+    /// node and sets every series whose settings that changes, in one undo group. A value
+    /// that doesn't fit its field stays in the layer and is skipped.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Layer`] if
+    /// the graph has no such chart, window, node or series, [`StackError::WrongPlugin`] if the
+    /// target is a node or series of another plugin, [`StackError::Unwritable`] if the layer
+    /// holds values the host can't read, [`StackError::TooLarge`] if the values take more than
+    /// [`MAX_LAYER_BYTES`], and [`StackError::Build`] if a node doesn't build with its new
+    /// settings. The host then makes no edit.
+    pub fn set_settings_layer(
+        &mut self,
+        target: &LayerTarget,
+        values: &Settings,
+    ) -> Result<(), StackError> {
+        let schema = self.schema_of(&target.plugin)?;
+        self.check_target(target)?;
+        let layer = match layer_bytes(values)? {
+            None => None,
+            Some(bytes) => {
+                if let Some(LayerValues::Newer(_) | LayerValues::Unreadable) =
+                    self.layer_values(schema, target)
+                {
+                    return Err(StackError::Unwritable(target.clone()));
+                }
+                Some(SettingsLayer {
+                    scope: target.graph_scope(),
+                    version: schema.version,
+                    values: bytes,
+                })
+            }
+        };
+        let key = target.key();
+        let mut pending = Pending::default();
+        pending.layers.insert(key.clone(), layer.clone());
+        let plan = self.plan(pending, self.reached(target))?;
+        self.apply(plan, |graph| {
+            if let Some(layer) = layer {
+                graph.set_layer(key, layer).map_err(StackError::Layer)
+            } else {
+                let _removed = graph.remove_layer(&key);
+                Ok(())
+            }
+        })
+    }
+
+    /// Sets `field` in `target` to `value`, or takes it out with `None` so the layers below
+    /// give it, as [`set_settings_layer`](Self::set_settings_layer) sets the whole layer.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_settings_layer`](Self::set_settings_layer).
+    pub fn set_layer_value(
+        &mut self,
+        target: &LayerTarget,
+        field: &str,
+        value: Option<Setting>,
+    ) -> Result<(), StackError> {
+        let schema = self.schema_of(&target.plugin)?;
+        self.check_target(target)?;
+        let current = match self.layer_values(schema, target) {
+            None => Settings::new(),
+            Some(LayerValues::Applied(values)) => values,
+            Some(LayerValues::Newer(_) | LayerValues::Unreadable) => {
+                return Err(StackError::Unwritable(target.clone()));
+            }
+        };
+        let values = match value {
+            Some(value) => current.with(field, value),
+            None => current
+                .iter()
+                .filter(|(name, _)| *name != field)
+                .fold(Settings::new(), |values, (name, value)| {
+                    values.with(name, value.clone())
+                }),
+        };
+        self.set_settings_layer(target, &values)
+    }
+
+    /// Shows `symbol` on `chart`, and replaces every node and sets every series the chart owns
+    /// whose settings that changes, in one undo group.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Chart`] if there is no such chart, and [`StackError::Build`] as for
+    /// [`set_settings_layer`](Self::set_settings_layer).
+    pub fn set_chart_symbol(&mut self, chart: ChartId, symbol: String) -> Result<(), StackError> {
+        let state = self.chart_state(chart)?;
+        let changed = ChartState {
+            symbol: symbol.clone(),
+            ..state
+        };
+        self.edit_chart(chart, changed, |graph| {
+            graph
+                .set_chart_symbol(chart, symbol)
+                .map_err(StackError::Chart)
+        })
+    }
+
+    /// Shows `timeframe` on `chart`, as [`set_chart_symbol`](Self::set_chart_symbol) shows a
+    /// symbol.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_chart_symbol`](Self::set_chart_symbol).
+    pub fn set_chart_timeframe(
+        &mut self,
+        chart: ChartId,
+        timeframe: String,
+    ) -> Result<(), StackError> {
+        let state = self.chart_state(chart)?;
+        let changed = ChartState {
+            timeframe: timeframe.clone(),
+            ..state
+        };
+        self.edit_chart(chart, changed, |graph| {
+            graph
+                .set_chart_timeframe(chart, timeframe)
+                .map_err(StackError::Chart)
+        })
+    }
+
+    /// Moves `chart` to `window`, and replaces every node and sets every series the chart owns
+    /// whose settings the other window's layers change, in one undo group. The window the
+    /// chart leaves closes in the same group if it holds no other chart, node or series
+    /// (ADR 0062).
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Chart`] if there is no such chart or window, and [`StackError::Build`] as
+    /// for [`set_settings_layer`](Self::set_settings_layer).
+    pub fn move_chart(&mut self, chart: ChartId, window: WindowId) -> Result<(), StackError> {
+        let state = self.chart_state(chart)?;
+        if !self.graph.has_window(window) {
+            return Err(StackError::Chart(ChartError::NoSuchWindow(window)));
+        }
+        let left = state.window;
+        let closes = left != window && self.is_empty_without(left, chart);
+        let changed = ChartState { window, ..state };
+        self.edit_chart(chart, changed, |graph| {
+            graph.move_chart(chart, window).map_err(StackError::Chart)?;
+            if closes {
+                let _closed = graph.remove_window(left);
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives `subject` the owner `owner`, as when a panel moves to another window, and
+    /// replaces the node or sets the series if that changes its settings, in one undo group.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSuchSubject`] if there is no such node or series,
+    /// [`StackError::Owner`] if there is no such chart or window, and [`StackError::Build`] as
+    /// for [`set_settings_layer`](Self::set_settings_layer).
+    pub fn set_owner(&mut self, subject: Subject, owner: Option<Owner>) -> Result<(), StackError> {
+        if self.settings_of(subject).is_none() {
+            return Err(StackError::NoSuchSubject(subject));
+        }
+        if let Some(owner) = owner
+            && !self.has_owner(owner)
+        {
+            return Err(StackError::Owner(OwnerError::NoSuchOwner(owner)));
+        }
+        let mut pending = Pending::default();
+        pending.owners.insert(subject, owner);
+        let plan = self.plan(pending, vec![subject])?;
+        match subject {
+            Subject::Node(node) => self.apply(plan, |graph| {
+                graph.set_owner(node, owner).map_err(StackError::Owner)
+            }),
+            Subject::Series(id) => self.apply(plan, |graph| {
+                let series = graph
+                    .series(id)
+                    .cloned()
+                    .ok_or(StackError::NoSuchSubject(subject))?;
+                graph
+                    .set_series(id, Series { owner, ..series })
+                    .map_err(StackError::Series)
+            }),
+        }
+    }
+
+    /// Starts a node from `description` and adds it, owned by `owner`. It gets no own layer:
+    /// it reads the one its description gives until an edit reaches it and writes that layer,
+    /// so a workspace that never edits a layer has none to save.
+    pub(super) fn add_started(
+        &mut self,
+        description: NodeDescription,
+        owner: Option<Owner>,
+    ) -> Result<NodeId, DesktopError> {
+        if let Some(owner) = owner
+            && !self.has_owner(owner)
+        {
+            return Err(StackError::Owner(OwnerError::NoSuchOwner(owner)).into());
+        }
+        let (node, linked) = self.start(&description)?;
+        let id = match owner {
+            Some(owner) => self
+                .graph
+                .add_owned(node, description, owner)
+                .map_err(StackError::Owner)?,
+            None => self.graph.add_node(node, description),
+        };
+        keep_links(&mut self.links, vec![(id, linked)]);
+        Ok(id)
+    }
+
+    /// Puts a node built from `description` in `node`'s place. If the graph holds the node's
+    /// own layer, it then holds the values the rest of the stack doesn't give, in one undo
+    /// group with the replace; otherwise the node reads the one its new description gives.
+    /// A replace that the node's own symbol or timeframe layers would override is refused, so
+    /// the description stays what the stack resolves to (ADR 0062).
+    pub(super) fn replace_own(
+        &mut self,
+        node: NodeId,
+        description: NodeDescription,
+    ) -> Result<(), StackError> {
+        if self.graph.description(node).is_none() {
+            return Err(StackError::Replace(ReplaceError::NoSuchNode { node }));
+        }
+        let subject = Subject::Node(node);
+        let target = own_target(description.kind.clone(), subject);
+        let key = target.key();
+        let held = self.graph.layer(&key).is_some();
+        let owner = self.graph.owner(node);
+        let own = self.own_layer(
+            &description.kind,
+            owner,
+            Some(subject),
+            &description.settings,
+        )?;
+        if held
+            && let Ok(schema) = self.schema_of(&description.kind)
+            && let Some(LayerValues::Newer(_) | LayerValues::Unreadable) =
+                self.layer_values(schema, &target)
+        {
+            return Err(StackError::Unwritable(target));
+        }
+        self.check_not_overridden(node, &own, &description)?;
+        self.graph.begin_group();
+        let made = self
+            .with_factory(|graph, factory| graph.replace(node, description, factory))
+            .map_err(StackError::Replace)
+            .and_then(|()| match own {
+                Own::Values { version, values } if held => {
+                    let layer = SettingsLayer {
+                        scope: LayerScope::Node(node),
+                        version,
+                        values,
+                    };
+                    self.graph.set_layer(key, layer).map_err(StackError::Layer)
+                }
+                Own::Empty if held => {
+                    let _removed = self.graph.remove_layer(&key);
+                    Ok(())
+                }
+                Own::Values { .. } | Own::Empty | Own::Nothing => Ok(()),
+            });
+        self.graph.end_group();
+        made
+    }
+
+    /// Refuses a replace of `node` with `description` if, with `own` as its own layer, a field
+    /// would resolve to another value than the description's: one of the subject's own
+    /// variants, the only layers above it, sets the field.
+    fn check_not_overridden(
+        &self,
+        node: NodeId,
+        own: &Own,
+        description: &NodeDescription,
+    ) -> Result<(), StackError> {
+        let Ok(schema) = self.schema_of(&description.kind) else {
+            return Ok(());
+        };
+        let subject = Subject::Node(node);
+        let target = own_target(description.kind.clone(), subject);
+        let Ok(settings) = Settings::decode(&description.settings) else {
+            return Ok(());
+        };
+        let layer = match own {
+            Own::Values { version, values } => Some(SettingsLayer {
+                scope: target.graph_scope(),
+                version: *version,
+                values: values.clone(),
+            }),
+            Own::Empty | Own::Nothing => None,
+        };
+        let mut pending = Pending::default();
+        pending.layers.insert(target.key(), layer);
+        let owner = self.graph.owner(node);
+        let stack = self.stack_of(&description.kind, owner, Some(subject), &pending);
+        let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
+        for (field, value) in settings.iter() {
+            let held = resolved
+                .settings
+                .get(field)
+                .is_none_or(|resolved| same_setting(resolved, value));
+            if held {
+                continue;
+            }
+            if let Source::Layer(index) = resolved.source(field)
+                && let Some(over) = stack.get(index)
+            {
+                return Err(StackError::Overridden {
+                    field: field.to_owned(),
+                    target: over.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn edit_chart(
+        &mut self,
+        chart: ChartId,
+        changed: ChartState,
+        edit: impl FnOnce(&mut Graph) -> Result<(), StackError>,
+    ) -> Result<(), StackError> {
+        let mut pending = Pending::default();
+        pending.charts.insert(chart, changed);
+        let plan = self.plan(pending, self.owned_by_chart(chart))?;
+        self.apply(plan, edit)
+    }
+
+    fn chart_state(&self, chart: ChartId) -> Result<ChartState, StackError> {
+        self.graph
+            .chart(chart)
+            .cloned()
+            .ok_or(StackError::Chart(ChartError::NoSuchChart(chart)))
+    }
+
+    fn has_owner(&self, owner: Owner) -> bool {
+        match owner {
+            Owner::Chart(chart) => self.graph.chart(chart).is_some(),
+            Owner::Window(window) => self.graph.has_window(window),
+        }
+    }
+
+    /// Whether `window` holds no chart but `chart`, and no node or series.
+    fn is_empty_without(&self, window: WindowId, chart: ChartId) -> bool {
+        let owner = Some(Owner::Window(window));
+        !self
+            .graph
+            .charts()
+            .any(|(id, state)| id != chart && state.window == window)
+            && self.graph.owned_by(Owner::Window(window)).is_empty()
+            && !self
+                .graph
+                .series_in_order()
+                .any(|(_, series)| series.owner == owner)
+    }
+
+    /// Refuses a target whose chart, window, node or series the graph doesn't have, or whose
+    /// node or series is of another plugin.
+    fn check_target(&self, target: &LayerTarget) -> Result<(), StackError> {
+        let missing = StackError::Layer(LayerError::NoSuchScope(target.graph_scope()));
+        let kind = match target.scope {
+            TargetScope::Defaults | TargetScope::Workspace => return Ok(()),
+            TargetScope::Window(window) => {
+                return if self.graph.has_window(window) {
+                    Ok(())
+                } else {
+                    Err(missing)
+                };
+            }
+            TargetScope::Chart(chart) => {
+                return if self.graph.chart(chart).is_some() {
+                    Ok(())
+                } else {
+                    Err(missing)
+                };
+            }
+            TargetScope::Node(node) => self.graph.description(node).map(|node| &node.kind),
+            TargetScope::Series(series) => self.graph.series(series).map(|series| &series.kind),
+        };
+        match kind {
+            None => Err(missing),
+            Some(kind) if *kind == target.plugin => Ok(()),
+            Some(_) => Err(StackError::WrongPlugin(target.clone())),
+        }
+    }
+
+    /// The loaded plugin `plugin`'s settings schema.
+    fn schema_of(&self, plugin: &str) -> Result<&SettingsSchema, StackError> {
+        self.plugins
+            .get(plugin)
+            .and_then(|loaded| loaded.schema.as_ref())
+            .ok_or_else(|| StackError::NoSchema(plugin.to_owned()))
+    }
+
+    /// `subject`'s kind and owner, after `pending`.
+    fn subject_of(
+        &self,
+        subject: Subject,
+        pending: &Pending,
+    ) -> Result<(String, Option<Owner>), StackError> {
+        let missing = StackError::NoSuchSubject(subject);
+        let (kind, owner) = match subject {
+            Subject::Node(node) => {
+                let description = self.graph.description(node).ok_or(missing)?;
+                (&description.kind, self.graph.owner(node))
+            }
+            Subject::Series(series) => {
+                let series = self.graph.series(series).ok_or(missing)?;
+                (&series.kind, series.owner)
+            }
+        };
+        let owner = pending.owners.get(&subject).copied().unwrap_or(owner);
+        Ok((kind.clone(), owner))
+    }
+
+    /// The settings `subject` runs with, if the graph has it.
+    fn settings_of(&self, subject: Subject) -> Option<&[u8]> {
+        match subject {
+            Subject::Node(node) => self
+                .graph
+                .description(node)
+                .map(|description| description.settings.as_slice()),
+            Subject::Series(series) => self
+                .graph
+                .series(series)
+                .map(|series| series.settings.as_slice()),
+        }
+    }
+
+    /// The stack of a subject of `kind` owned by `owner`, after `pending`, from the bottom.
+    /// `own` is the subject, whose own layers go on top, or `None` for what lies below them.
+    fn stack_of(
+        &self,
+        kind: &str,
+        owner: Option<Owner>,
+        own: Option<Subject>,
+        pending: &Pending,
+    ) -> Vec<LayerTarget> {
+        let chart_of = |chart: ChartId| {
+            pending
+                .charts
+                .get(&chart)
+                .or_else(|| self.graph.chart(chart))
+        };
+        let chain =
+            LayerScope::owner_chain(owner, |chart| chart_of(chart).map(|state| state.window));
+        let chart = match owner {
+            Some(Owner::Chart(chart)) => chart_of(chart),
+            Some(Owner::Window(_)) | None => None,
+        };
+        let variants = chart.map_or_else(
+            || vec![Variant::All],
+            |state| {
+                vec![
+                    Variant::All,
+                    Variant::Timeframe(state.timeframe.clone()),
+                    Variant::Symbol(state.symbol.clone()),
+                    Variant::Both {
+                        symbol: state.symbol.clone(),
+                        timeframe: state.timeframe.clone(),
+                    },
+                ]
+            },
+        );
+        let scopes = std::iter::once(TargetScope::Defaults)
+            .chain(chain.into_iter().rev().map(target_scope))
+            .chain(own.map(own_scope));
+        scopes
+            .flat_map(|scope| {
+                variants.iter().map(move |variant| LayerTarget {
+                    plugin: kind.to_owned(),
+                    scope,
+                    variant: variant.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The layer `target` reads after `pending`: the pending one, the graph's, or for a
+    /// node's or series' own layer the graph doesn't hold, the one its description gives.
+    fn read_layer<'a>(
+        &'a self,
+        target: &LayerTarget,
+        pending: &'a Pending,
+    ) -> Option<Cow<'a, SettingsLayer>> {
+        let key = target.key();
+        if let Some(layer) = pending.layers.get(&key) {
+            return layer.as_ref().map(Cow::Borrowed);
+        }
+        if let Some(layer) = self.graph.layer(&key) {
+            return Some(Cow::Borrowed(layer));
+        }
+        self.seed(target).map(Cow::Owned)
+    }
+
+    /// The own layer that a node's or series' description gives `target`, if `target` is
+    /// that layer and the graph doesn't hold it. A workspace saved before version 6 has no
+    /// own layers until #331 migrates them on open.
+    fn seed(&self, target: &LayerTarget) -> Option<SettingsLayer> {
+        let subject = match target.scope {
+            TargetScope::Node(node) => Subject::Node(node),
+            TargetScope::Series(series) => Subject::Series(series),
+            TargetScope::Defaults
+            | TargetScope::Workspace
+            | TargetScope::Window(_)
+            | TargetScope::Chart(_) => return None,
+        };
+        if target.variant != Variant::All {
+            return None;
+        }
+        let (kind, owner) = self.subject_of(subject, &Pending::default()).ok()?;
+        if kind != target.plugin {
+            return None;
+        }
+        let settings = self.settings_of(subject)?;
+        match self.own_layer(&kind, owner, Some(subject), settings).ok()? {
+            Own::Values { version, values } => Some(SettingsLayer {
+                scope: target.graph_scope(),
+                version,
+                values,
+            }),
+            Own::Nothing | Own::Empty => None,
+        }
+    }
+
+    /// The own layer for every symbol and timeframe that a subject of `kind` owned by `owner`
+    /// needs to resolve to `settings`: the values of `settings` that differ from what the rest
+    /// of its stack resolves to. That includes `subject`'s own layers for the chart's symbol
+    /// and timeframe, which sit above it; `None` is a subject not added yet, which has none.
+    fn own_layer(
+        &self,
+        kind: &str,
+        owner: Option<Owner>,
+        subject: Option<Subject>,
+        settings: &[u8],
+    ) -> Result<Own, StackError> {
+        let Ok(schema) = self.schema_of(kind) else {
+            return Ok(Own::Nothing);
+        };
+        let Ok(settings) = Settings::decode(settings) else {
+            return Ok(Own::Nothing);
+        };
+        let mut pending = Pending::default();
+        if let Some(subject) = subject {
+            pending
+                .layers
+                .insert(own_target(kind.to_owned(), subject).key(), None);
+        }
+        let stack = self.stack_of(kind, owner, subject, &pending);
+        let below = self
+            .resolve_stack(schema, &stack, &pending, false)?
+            .settings;
+        let own = settings
+            .iter()
+            .filter(|(name, value)| {
+                below
+                    .get(name)
+                    .is_none_or(|below| !same_setting(below, value))
+            })
+            .fold(Settings::new(), |own, (name, value)| {
+                own.with(name, value.clone())
+            });
+        Ok(match layer_bytes(&own)? {
+            None => Own::Empty,
+            Some(values) => Own::Values {
+                version: schema.version,
+                values,
+            },
+        })
+    }
+
+    /// `target`'s values as the resolver reads them, or `None` if the layer is empty.
+    fn layer_values(&self, schema: &SettingsSchema, target: &LayerTarget) -> Option<LayerValues> {
+        let pending = Pending::default();
+        let layer = self.read_layer(target, &pending)?;
+        let resolved = resolve(
+            schema,
+            &[Layer {
+                name: "",
+                version: layer.version,
+                values: &layer.values,
+            }],
+        );
+        resolved.layer(0).map(|read| read.values.clone())
+    }
+
+    /// Resolves `stack` with `schema`, reading each layer as `pending` leaves it. Each layer
+    /// is named for its target if `named`, for warnings and forms.
+    fn resolve_stack(
+        &self,
+        schema: &SettingsSchema,
+        stack: &[LayerTarget],
+        pending: &Pending,
+        named: bool,
+    ) -> Result<Resolved, StackError> {
+        let empty = encoded(&Settings::new())?;
+        let read: Vec<(String, Option<Cow<'_, SettingsLayer>>)> = stack
+            .iter()
+            .map(|target| {
+                let name = if named {
+                    target.to_string()
+                } else {
+                    String::new()
+                };
+                (name, self.read_layer(target, pending))
+            })
+            .collect();
+        let layers: Vec<Layer<'_>> = read
+            .iter()
+            .map(|(name, layer)| match layer {
+                Some(layer) => Layer {
+                    name,
+                    version: layer.version,
+                    values: &layer.values,
+                },
+                None => Layer {
+                    name,
+                    version: schema.version,
+                    values: &empty,
+                },
+            })
+            .collect();
+        Ok(resolve(schema, &layers))
+    }
+
+    /// The nodes and series of `target`'s plugin that its scope reaches.
+    fn reached(&self, target: &LayerTarget) -> Vec<Subject> {
+        let reaches = |owner: Option<Owner>| match target.scope {
+            TargetScope::Defaults | TargetScope::Workspace => true,
+            TargetScope::Window(window) => match owner {
+                Some(Owner::Window(owner)) => owner == window,
+                Some(Owner::Chart(chart)) => self
+                    .graph
+                    .chart(chart)
+                    .is_some_and(|state| state.window == window),
+                None => false,
+            },
+            TargetScope::Chart(chart) => owner == Some(Owner::Chart(chart)),
+            TargetScope::Node(_) | TargetScope::Series(_) => false,
+        };
+        match target.scope {
+            TargetScope::Node(node) => return vec![Subject::Node(node)],
+            TargetScope::Series(series) => return vec![Subject::Series(series)],
+            TargetScope::Defaults
+            | TargetScope::Workspace
+            | TargetScope::Window(_)
+            | TargetScope::Chart(_) => {}
+        }
+        let nodes = self
+            .graph
+            .descriptions()
+            .filter(|(node, description)| {
+                description.kind == target.plugin && reaches(self.graph.owner(*node))
+            })
+            .map(|(node, _)| Subject::Node(node));
+        let series = self
+            .graph
+            .series_in_order()
+            .filter(|(_, series)| series.kind == target.plugin && reaches(series.owner))
+            .map(|(id, _)| Subject::Series(id));
+        nodes.chain(series).collect()
+    }
+
+    /// The nodes and series `chart` owns.
+    fn owned_by_chart(&self, chart: ChartId) -> Vec<Subject> {
+        let owner = Owner::Chart(chart);
+        let series = self
+            .graph
+            .series_in_order()
+            .filter(|(_, series)| series.owner == Some(owner))
+            .map(|(id, _)| Subject::Series(id));
+        self.graph
+            .owned_by(owner)
+            .into_iter()
+            .map(Subject::Node)
+            .chain(series)
+            .collect()
+    }
+
+    /// Resolves each of `subjects` as if `pending` were made, and builds each node whose bytes
+    /// change. A subject with no own layer gets the one its description gives, so the edit
+    /// keeps its values. A subject whose plugin has no settings schema has no stack and is
+    /// left as it is.
+    fn plan(&self, mut pending: Pending, subjects: Vec<Subject>) -> Result<Plan, StackError> {
+        let mut plan = Plan::default();
+        for subject in subjects {
+            let (kind, owner) = self.subject_of(subject, &pending)?;
+            let Ok(schema) = self.schema_of(&kind) else {
+                continue;
+            };
+            let own = own_target(kind.clone(), subject);
+            let key = own.key();
+            if !pending.layers.contains_key(&key)
+                && self.graph.layer(&key).is_none()
+                && let Some(seed) = self.seed(&own)
+            {
+                pending.layers.insert(key.clone(), Some(seed.clone()));
+                plan.seeds.push((key, seed));
+            }
+            let stack = self.stack_of(&kind, owner, Some(subject), &pending);
+            let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
+            let settings = encoded(&resolved.settings)?;
+            match subject {
+                Subject::Node(node) => {
+                    let Some(old) = self.graph.description(node) else {
+                        continue;
+                    };
+                    if old.settings == settings {
+                        continue;
+                    }
+                    let description = NodeDescription {
+                        kind,
+                        settings,
+                        settings_version: schema.version,
+                    };
+                    let (built, linked) =
+                        self.start(&description)
+                            .map_err(|error| StackError::Build {
+                                node,
+                                error: node_error(error),
+                            })?;
+                    plan.nodes.push(Rebuilt {
+                        node,
+                        description,
+                        built,
+                        linked,
+                    });
+                }
+                Subject::Series(id) => {
+                    let Some(old) = self.graph.series(id) else {
+                        continue;
+                    };
+                    if old.settings != settings {
+                        let series = Series {
+                            settings,
+                            owner,
+                            ..old.clone()
+                        };
+                        plan.series.push((id, series));
+                    }
+                }
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Makes `edit`, then writes the seeds of `plan` and makes its replaces and series edits,
+    /// in one undo group. The seeds were made from the stacks before the edit, so writing them
+    /// after it doesn't change them, and an edit the graph refuses leaves none to undo.
+    fn apply(
+        &mut self,
+        plan: Plan,
+        edit: impl FnOnce(&mut Graph) -> Result<(), StackError>,
+    ) -> Result<(), StackError> {
+        self.graph.begin_group();
+        let made = self.apply_grouped(plan, edit);
+        self.graph.end_group();
+        made
+    }
+
+    fn apply_grouped(
+        &mut self,
+        plan: Plan,
+        edit: impl FnOnce(&mut Graph) -> Result<(), StackError>,
+    ) -> Result<(), StackError> {
+        edit(&mut self.graph)?;
+        for (key, seed) in plan.seeds {
+            self.graph.set_layer(key, seed).map_err(StackError::Layer)?;
+        }
+        for rebuilt in plan.nodes {
+            let mut factory = Prebuilt(Some(rebuilt.built));
+            self.graph
+                .replace(rebuilt.node, rebuilt.description, &mut factory)
+                .map_err(StackError::Replace)?;
+            keep_links(&mut self.links, vec![(rebuilt.node, rebuilt.linked)]);
+        }
+        for (id, series) in plan.series {
+            self.graph
+                .set_series(id, series)
+                .map_err(StackError::Series)?;
+        }
+        Ok(())
+    }
+}
+
+/// A factory that hands over a node built before the edit, once.
+struct Prebuilt(Option<Box<dyn Node>>);
+
+impl NodeFactory for Prebuilt {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        _description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
+        self.0.take().ok_or_else(|| NodeError {
+            message: "the node was built once already".into(),
+        })
+    }
+}
+
+/// Adds `part` to `key` as a netstring.
+fn push_part(key: &mut Vec<u8>, part: &str) {
+    key.extend_from_slice(part.len().to_string().as_bytes());
+    key.push(b':');
+    key.extend_from_slice(part.as_bytes());
+    key.push(b',');
+}
+
+/// The target scope of a graph's layer scope.
+fn target_scope(scope: LayerScope) -> TargetScope {
+    match scope {
+        LayerScope::Workspace => TargetScope::Workspace,
+        LayerScope::Chart(chart) => TargetScope::Chart(chart),
+        LayerScope::Window(window) => TargetScope::Window(window),
+        LayerScope::Node(node) => TargetScope::Node(node),
+        LayerScope::Series(series) => TargetScope::Series(series),
+    }
+}
+
+/// The scope of `subject`'s own layers.
+fn own_scope(subject: Subject) -> TargetScope {
+    match subject {
+        Subject::Node(node) => TargetScope::Node(node),
+        Subject::Series(series) => TargetScope::Series(series),
+    }
+}
+
+/// `subject`'s own layer for every symbol and timeframe.
+fn own_target(plugin: String, subject: Subject) -> LayerTarget {
+    LayerTarget {
+        plugin,
+        scope: own_scope(subject),
+        variant: Variant::All,
+    }
+}
+
+/// The settings' bytes.
+fn encoded(settings: &Settings) -> Result<Vec<u8>, StackError> {
+    settings
+        .encode()
+        .map_err(|_too_large| StackError::Unencodable)
+}
+
+/// The bytes of a layer holding `values`, or `None` if it holds none.
+fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
+    if values.iter().next().is_none() {
+        return Ok(None);
+    }
+    let bytes = encoded(values)?;
+    if bytes.len() > MAX_LAYER_BYTES {
+        return Err(StackError::TooLarge { len: bytes.len() });
+    }
+    Ok(Some(bytes))
+}
+
+#[cfg(test)]
+mod tests;

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::NodeId;
-use crate::chart::{ChartId, WindowId};
+use crate::chart::{ChartId, Owner, WindowId};
 use crate::series::SeriesId;
 
 /// What a settings layer applies to: the whole workspace, or one chart, window, node or series
@@ -28,6 +28,30 @@ pub enum LayerScope {
     /// A series (ADR 0065). Its layers come before its owner's, as
     /// [`Graph::series_layer_scopes`](crate::Graph::series_layer_scopes) lists them.
     Series(SeriesId),
+}
+
+impl LayerScope {
+    /// The scopes a node or series owned by `owner` resolves from below its own, the one that
+    /// wins first: a chart and the window `window_of` gives for it, or a window, then the
+    /// workspace (ADR 0062, ADR 0065). A host that resolves as if a chart had moved passes a
+    /// `window_of` that says where it moves.
+    #[must_use]
+    pub fn owner_chain(
+        owner: Option<Owner>,
+        window_of: impl FnOnce(ChartId) -> Option<WindowId>,
+    ) -> Vec<Self> {
+        let mut scopes = Vec::new();
+        match owner {
+            Some(Owner::Chart(chart)) => {
+                scopes.push(Self::Chart(chart));
+                scopes.extend(window_of(chart).map(Self::Window));
+            }
+            Some(Owner::Window(window)) => scopes.push(Self::Window(window)),
+            None => {}
+        }
+        scopes.push(Self::Workspace);
+        scopes
+    }
 }
 
 impl fmt::Display for LayerScope {

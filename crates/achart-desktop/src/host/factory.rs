@@ -8,8 +8,8 @@ use std::rc::{Rc, Weak};
 use achart_core::Change;
 use achart_core::{
     Context, Graph, HistoryDropped, Input, JournalStep, LoadError, Node, NodeDescription,
-    NodeError, NodeFactory, NodeId, ReplaceError, ReplayError, RestartError, SavedGraph, Schema,
-    Unbuilt, Unconnected, UndoError, Walked,
+    NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema, Unbuilt,
+    Unconnected, UndoError, Walked,
 };
 use achart_host::{
     Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
@@ -17,7 +17,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, settings_version};
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
 use crate::storage::FileStorage;
 
@@ -45,19 +45,25 @@ impl Host {
     }
 
     /// Builds a node from `description`, whose kind names a loaded plugin, and puts it in
-    /// `node`'s place, which is how a node's settings change ([`Graph::replace`]).
+    /// `node`'s place ([`Graph::replace`]). If the graph holds the node's own settings layer,
+    /// it then holds the values the rest of the stack doesn't give, in one undo step with the
+    /// replace, so an edit of another layer keeps them (ADR 0062).
     ///
     /// # Errors
     ///
-    /// What [`Graph::replace`] reports: no such node, or the plugin isn't loaded, refuses the
-    /// settings or fails to start. The factory refuses settings at another settings version
-    /// than the plugin's. The graph is then unchanged.
+    /// [`StackError::Replace`] with what [`Graph::replace`] reports: no such node, or the
+    /// plugin isn't loaded, refuses the settings or fails to start. The factory refuses
+    /// settings at another settings version than the plugin's. [`StackError::TooLarge`] if the
+    /// own layer would take more than [`MAX_LAYER_BYTES`](achart_host::MAX_LAYER_BYTES),
+    /// [`StackError::Unwritable`] if the graph holds an own layer the host can't read, and
+    /// [`StackError::Overridden`] if one of the node's own symbol or timeframe layers sets a
+    /// field to another value than `description`. The graph is then unchanged.
     pub fn replace(
         &mut self,
         node: NodeId,
         description: NodeDescription,
-    ) -> Result<(), ReplaceError> {
-        self.with_factory(|graph, factory| graph.replace(node, description, factory))
+    ) -> Result<(), StackError> {
+        self.replace_own(node, description)
     }
 
     /// Builds `node` and every node downstream of it again from their descriptions, as
@@ -173,6 +179,29 @@ pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeI
     links.retain(|_, linked| linked.is_alive());
 }
 
+/// The node error inside `error`, or one with its message, for an edit that builds a node.
+pub(super) fn node_error(error: DesktopError) -> NodeError {
+    match error {
+        DesktopError::Node(error) => error,
+        DesktopError::Plugin(_)
+        | DesktopError::NotANode(_)
+        | DesktopError::AlreadyLoaded(_)
+        | DesktopError::UnknownPlugin(_)
+        | DesktopError::Step(_)
+        | DesktopError::Chart(_)
+        | DesktopError::Renderer(_)
+        | DesktopError::EventLoop(_)
+        | DesktopError::Window(_)
+        | DesktopError::Icon(_)
+        | DesktopError::Preferences(_)
+        | DesktopError::Invoke(_)
+        | DesktopError::Settings(_)
+        | DesktopError::Exit { .. } => NodeError {
+            message: error.to_string(),
+        },
+    }
+}
+
 /// The host's [`NodeFactory`]: it builds a node of a loaded plugin from a description whose
 /// kind is the plugin's id, and records the link of each node it builds under the node's id.
 struct Factory<'a> {
@@ -200,24 +229,7 @@ impl NodeFactory for Factory<'_> {
         node: NodeId,
         description: &NodeDescription,
     ) -> Result<Box<dyn Node>, NodeError> {
-        let (built, linked) = self.start(description).map_err(|error| match error {
-            DesktopError::Node(error) => error,
-            DesktopError::Plugin(_)
-            | DesktopError::NotANode(_)
-            | DesktopError::AlreadyLoaded(_)
-            | DesktopError::UnknownPlugin(_)
-            | DesktopError::Step(_)
-            | DesktopError::Chart(_)
-            | DesktopError::Renderer(_)
-            | DesktopError::EventLoop(_)
-            | DesktopError::Window(_)
-            | DesktopError::Icon(_)
-            | DesktopError::Preferences(_)
-            | DesktopError::Invoke(_)
-            | DesktopError::Exit { .. } => NodeError {
-                message: error.to_string(),
-            },
-        })?;
+        let (built, linked) = self.start(description).map_err(node_error)?;
         self.built.push((node, linked));
         Ok(built)
     }

@@ -269,7 +269,12 @@ placements of every other series, in the same group as the edit that removes it;
 window, and a node that is removed takes its own layers. `workspace.json` version 6 saves the
 windows, the charts, the owners and the settings layers, in one bump with the series (#315) and
 the app edits (#317), each layer as its key, settings version and values, the values
-written as JSON as node settings are (ADR 0035). Each node's description is saved with the
+written as JSON as node settings are (ADR 0035). A layer's key is a run of netstrings
+(`<length>:<bytes>,`, the length in decimal bytes), so no symbol or timeframe can make two
+layers share one: the plugin id; the scope's kind, `defaults`, `workspace`, `window`, `chart`,
+`node` or `series`; for the last four the scope's number in decimal; the variant's kind, `all`,
+`timeframe`, `symbol` or `both`; then its symbol, its timeframe, or the symbol and then the
+timeframe. A chart's 1h layer for `achart.sma` is `10:achart.sma,5:chart,1:3,9:timeframe,2:1h,`. Each node's description is saved with the
 settings version it was resolved for, and so is each description in the undo history. Version 5
 (#243) saves each window's panels as an optional list, which reading converts to owners.
 

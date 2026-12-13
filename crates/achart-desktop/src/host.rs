@@ -16,7 +16,8 @@ use achart_host_wasmtime::WasmtimeRuntime;
 use crate::DesktopError;
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
-use factory::{Linked, keep_links};
+use factory::Linked;
+pub use settings_stack::{LayerTarget, StackError, Subject, TargetScope, Variant};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -132,7 +133,9 @@ impl Host {
 
     /// Starts a node of the loaded plugin `plugin` with `settings`, adds it to the graph
     /// unconnected, and returns its id. Its description names the plugin and holds the
-    /// settings at the plugin's settings version, so a workspace can save it.
+    /// settings at the plugin's settings version, so a workspace can save it. An edit of
+    /// another layer keeps the values the node's stack doesn't give it: the edit writes them as
+    /// the node's own layer first (ADR 0062).
     ///
     /// # Errors
     ///
@@ -149,10 +152,7 @@ impl Host {
                     .and_then(|loaded| loaded.schema.as_ref()),
             ),
         };
-        let (node, linked) = self.start(&description)?;
-        let id = self.graph.add_node(node, description);
-        keep_links(&mut self.links, vec![(id, linked)]);
-        Ok(id)
+        self.add_started(description, None)
     }
 
     /// Wakes every node whose host calls have results, steps the graph at `now`, then delivers
@@ -259,6 +259,7 @@ impl std::fmt::Debug for Host {
 }
 
 pub(crate) mod factory;
+mod settings_stack;
 
 #[cfg(test)]
 pub(crate) mod tests;

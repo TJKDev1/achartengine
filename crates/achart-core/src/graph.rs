@@ -1326,6 +1326,12 @@ impl Graph {
             .filter_map(|(id, ports)| Some((NodeId(id), ports.description.as_ref()?)))
     }
 
+    /// The description `node` was built from, or `None` if the graph doesn't have the node.
+    #[must_use]
+    pub fn description(&self, node: NodeId) -> Option<&NodeDescription> {
+        self.ports.get(node.0)?.description.as_ref()
+    }
+
     /// One step at time `now`: live when `recorded` is `None`, otherwise a replay of it.
     fn run_step(
         &mut self,

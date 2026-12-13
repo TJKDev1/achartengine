@@ -45,7 +45,9 @@ mod workspace;
 
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
-pub use host::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+pub use host::{
+    FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, StackError, Subject, TargetScope, Variant,
+};
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
     PluginFolder, Replaces, valid_version,
@@ -121,6 +123,8 @@ pub enum DesktopError {
         /// Why the save failed.
         save: Box<DesktopError>,
     },
+    /// A settings stack couldn't resolve, or the host refused an edit of one (ADR 0062).
+    Settings(StackError),
 }
 
 impl fmt::Display for DesktopError {
@@ -147,6 +151,7 @@ impl fmt::Display for DesktopError {
             Self::Exit { failure, save } => {
                 write!(f, "{failure}, and the save before exiting failed: {save}")
             }
+            Self::Settings(error) => write!(f, "settings error: {error}"),
         }
     }
 }
@@ -167,6 +172,7 @@ impl std::error::Error for DesktopError {
             Self::Invoke(error) => Some(error),
             // `Display` prints both errors, and the chain goes on from the failure.
             Self::Exit { failure, .. } => failure.source(),
+            Self::Settings(error) => Some(error),
             Self::NotANode(_) | Self::AlreadyLoaded(_) | Self::UnknownPlugin(_) | Self::Step(_) => {
                 None
             }
