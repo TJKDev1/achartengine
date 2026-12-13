@@ -506,6 +506,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   no catalog and a source with inputs or of another chart, and abandons the group if an edit
   fails partway, or returns `EntryError::NotTakenBack` if what it made can't be taken back
   (#321, ADR 0067).
+- **desktop: catalogs reach the network:** a catalog opened with `Host::open_catalog` sends
+  HTTP requests and opens connections and event streams as the plugin's nodes do, under the
+  plugin's id, so they share its 6 requests in flight. `Host::step_catalogs` passes the
+  network's responses on before it runs the catalogs, and closing a catalog closes its
+  connections. The catalog test plugin asks for `user-hosts` and fetches the URL in its `url`
+  setting (#430, ADR 0067, ADR 0072).
 
 ### Changed
 

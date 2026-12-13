@@ -73,7 +73,9 @@ that connects and closes in a loop would start threads without bound.
 **Waking the loop.** A worker sends its report down a channel and rings a wake, which sends an
 event through winit's `EventLoopProxy`. The loop then steps at once: `Host::step` first passes
 the reports on, finishing completions and reporting each stream's events, then wakes the nodes
-whose links have results. A wake that is already pending doesn't send another event, so a feed
+whose links have results. A source's catalog (ADR 0067) reaches the same network under its
+plugin's id, so its requests count against the plugin's share of the pool, and the app runs it
+with `Host::step_catalogs` after the step, which passes on the reports too (#430). A wake that is already pending doesn't send another event, so a feed
 of 1,000 messages a second costs a step per pass of the loop, not 1,000 events. Such a step
 doesn't run the app's `before_step`, so a source the app wakes on a timer keeps its own pace
 however fast a feed sends. If a feedback edge holds changes after it, such as a broker's fills

@@ -614,4 +614,4 @@ fn failed(message: String) -> HostError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

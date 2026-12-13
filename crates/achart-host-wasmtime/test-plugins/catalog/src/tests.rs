@@ -16,6 +16,7 @@ fn settings(mode: &str) -> Vec<u8> {
     Settings::new()
         .with("mode", mode)
         .with("symbol", "SYM000")
+        .with("url", "https://symbols.example.com/list")
         .with("minutes", 1_i64)
         .encode()
         .unwrap()
