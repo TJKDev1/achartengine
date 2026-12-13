@@ -113,16 +113,20 @@ impl Lengths {
 /// copy. A test checks them against the resolved base in both modes, so the two can't drift.
 const fn base_pixels(token: LengthToken) -> f32 {
     match token {
+        LengthToken::SelectedOptionUnderlineWidth | LengthToken::HeadingRuleWidth => 0.0,
         LengthToken::ThinLineWidth => 1.0,
         LengthToken::LineWidth
         | LengthToken::FocusWidth
         | LengthToken::DrawingWidth
+        | LengthToken::SelectedRowMarkWidth
         | LengthToken::SmallRadius => 2.0,
         LengthToken::SmallSpace | LengthToken::MediumRadius => 4.0,
-        LengthToken::MediumSpace => 8.0,
-        LengthToken::SmallTextSize => 10.0,
-        LengthToken::TextSize => 12.0,
-        LengthToken::LargeTextSize | LengthToken::LargeSpace => 16.0,
+        LengthToken::MediumSpace | LengthToken::LargeRadius => 8.0,
+        LengthToken::TextXs => 10.0,
+        LengthToken::TextSm => 11.0,
+        LengthToken::TextMd => 12.0,
+        LengthToken::TextLg => 14.0,
+        LengthToken::TextXl | LengthToken::LargeSpace => 16.0,
     }
 }
 

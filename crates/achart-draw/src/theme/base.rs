@@ -42,6 +42,10 @@ pub(super) fn values(mode: Mode) -> BTreeMap<Token, Value> {
 
 /// The base's colour for `token`, which is the same in both modes where it is written in terms of
 /// the knobs and other tokens.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each colour, so a new colour doesn't compile without a base value"
+)]
 const fn color(token: ColorToken, mode: Mode) -> &'static str {
     match token {
         ColorToken::Background => "{knob.canvas}",
@@ -68,28 +72,96 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
             "mix({knob.canvas}, {knob.ink}, 0.16 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.28 * {knob.contrast})",
         ),
+        ColorToken::Chrome => "{color.surface-1}",
+        ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
         ColorToken::Grid => by_mode(
             mode,
             "mix({knob.canvas}, {knob.ink}, 0.06 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
         ),
+        // 3 to 1 on every step of the ladder; step 4 gives the least contrast.
         ColorToken::Border => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.49 * {knob.contrast})",
-            "mix({knob.canvas}, {knob.ink}, 0.57 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.54 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.68 * {knob.contrast})",
         ),
+        // Between the muted text and the canvas, at 3 to 1 on every step.
+        ColorToken::TextFaint => by_mode(
+            mode,
+            "mix({color.text-muted}, {knob.canvas}, 0.18)",
+            "mix({color.text-muted}, {knob.canvas}, 0.19)",
+        ),
+        // 4.5 to 1 on every step.
         ColorToken::TextMuted => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.65 * {knob.contrast})",
-            "mix({knob.canvas}, {knob.ink}, 0.71 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.66 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.84 * {knob.contrast})",
         ),
-        ColorToken::Crosshair => "{color.text-muted}",
-        ColorToken::Accent | ColorToken::Line => by_mode(mode, "#2962ff", "#5b8cff"),
+        ColorToken::AxisText | ColorToken::Crosshair => "{color.text-muted}",
+        // 1.2 to 1 on the surface it's drawn on, on each step of the ladder.
+        ColorToken::Divider => by_mode(
+            mode,
+            "mix({surface}, {color.text}, 0.09)",
+            "mix({surface}, {color.text}, 0.11)",
+        ),
+        ColorToken::HeadingRule => "{color.divider}",
+        ColorToken::ListRule => "#00000000",
+        ColorToken::Hover | ColorToken::Watermark => "alpha({color.text}, 0.06)",
+        ColorToken::Track | ColorToken::SelectedRow => "{surface+1}",
+        ColorToken::SelectedOption => "{surface}",
+        ColorToken::SelectedOptionEdge => "{color.border}",
+        ColorToken::SelectedRowText
+        | ColorToken::SelectedOptionText
+        | ColorToken::SelectedOptionUnderline
+        | ColorToken::LastPrice => "{color.text}",
+        ColorToken::LastPriceUp | ColorToken::LastPriceDown => "{color.last-price}",
+        ColorToken::Accent | ColorToken::Series1 => by_mode(mode, "#2962ff", "#5b8cff"),
+        ColorToken::Focus
+        | ColorToken::SelectedRowMark
+        | ColorToken::DrawingSelected
+        | ColorToken::HandleOutline => "{color.accent}",
+        // Away from the text on the accent, so that text keeps its contrast.
+        ColorToken::AccentHover => "mix({color.accent}, {color.text}, 0.15)",
         ColorToken::OnAccent | ColorToken::HandleFill => "{color.background}",
-        ColorToken::DrawingSelected | ColorToken::HandleOutline => "{color.accent}",
         ColorToken::Up => by_mode(mode, "#08806f", "#26a69a"),
         ColorToken::Down => by_mode(mode, "#d32f2f", "#ef5350"),
+        // Moved toward the text until they reach 4.5 to 1 on steps 0 to 3. A selected row's fill
+        // is a step higher, so its versions move further.
+        ColorToken::UpText => by_mode(
+            mode,
+            "mix({color.up}, {color.text}, 0.15)",
+            "mix({color.up}, {color.text}, 0.24)",
+        ),
+        ColorToken::DownText => by_mode(
+            mode,
+            "mix({color.down}, {color.text}, 0.27)",
+            "mix({color.down}, {color.text}, 0.4)",
+        ),
+        ColorToken::SelectedRowUp => by_mode(
+            mode,
+            "mix({color.up-text}, {color.selected-row-text}, 0.07)",
+            "mix({color.up-text}, {color.selected-row-text}, 0.32)",
+        ),
+        ColorToken::SelectedRowDown => by_mode(
+            mode,
+            "mix({color.down-text}, {color.selected-row-text}, 0.07)",
+            "mix({color.down-text}, {color.selected-row-text}, 0.32)",
+        ),
+        ColorToken::Line => "{color.series-1}",
+        // Hues at least 30 degrees apart, each at the lightness that reaches 3 to 1 on steps 0
+        // to 3.
+        ColorToken::Series2 => by_mode(mode, "oklch(0.58 0.16 55)", "oklch(0.67 0.16 55)"),
+        ColorToken::Series3 => by_mode(mode, "oklch(0.56 0.12 175)", "oklch(0.64 0.12 175)"),
+        ColorToken::Series4 => by_mode(mode, "oklch(0.59 0.16 305)", "oklch(0.68 0.16 305)"),
+        ColorToken::Series5 => by_mode(mode, "oklch(0.57 0.14 95)", "oklch(0.66 0.14 95)"),
+        ColorToken::Series6 => by_mode(mode, "oklch(0.59 0.16 350)", "oklch(0.68 0.16 350)"),
+        ColorToken::Series7 => by_mode(mode, "oklch(0.55 0.15 140)", "oklch(0.65 0.15 140)"),
+        ColorToken::Series8 => by_mode(mode, "oklch(0.56 0.12 215)", "oklch(0.65 0.12 215)"),
+        ColorToken::Warning => by_mode(mode, "oklch(0.57 0.15 75)", "oklch(0.66 0.15 75)"),
+        ColorToken::Danger => by_mode(mode, "oklch(0.59 0.19 25)", "oklch(0.68 0.19 25)"),
+        ColorToken::Info => by_mode(mode, "oklch(0.56 0.12 220)", "oklch(0.65 0.12 220)"),
         ColorToken::Neutral => by_mode(mode, "#667780", "#8a9ba5"),
+        ColorToken::VolumeUp | ColorToken::VolumeDown => "{color.neutral}",
         // In light mode a dark amber, as the dark mode's orange has a contrast of 2.2 on white,
         // and redder oranges look like the down colour.
         ColorToken::Drawing => by_mode(mode, "#b26a00", "#ff9800"),
@@ -115,16 +187,21 @@ const fn length(token: LengthToken) -> &'static str {
     match token {
         LengthToken::LineWidth | LengthToken::DrawingWidth => "2 * {knob.weight}",
         LengthToken::ThinLineWidth => "1 * {knob.weight}",
-        // A theme with hairlines shouldn't thin the focus ring, so it doesn't follow the knob.
-        LengthToken::FocusWidth => "2",
-        LengthToken::TextSize => "12 * {knob.text-scale}",
-        LengthToken::SmallTextSize => "10 * {knob.text-scale}",
-        LengthToken::LargeTextSize => "16 * {knob.text-scale}",
+        // A theme with hairlines shouldn't thin the focus ring or a selected row's mark, so
+        // they don't follow the knob.
+        LengthToken::FocusWidth | LengthToken::SelectedRowMarkWidth => "2",
+        LengthToken::SelectedOptionUnderlineWidth | LengthToken::HeadingRuleWidth => "0",
+        LengthToken::TextXs => "10 * {knob.text-scale}",
+        LengthToken::TextSm => "11 * {knob.text-scale}",
+        LengthToken::TextMd => "12 * {knob.text-scale}",
+        LengthToken::TextLg => "14 * {knob.text-scale}",
+        LengthToken::TextXl => "16 * {knob.text-scale}",
         LengthToken::SmallSpace => "4 * {knob.density}",
         LengthToken::MediumSpace => "8 * {knob.density}",
         LengthToken::LargeSpace => "16 * {knob.density}",
         LengthToken::SmallRadius => "2 * {knob.roundness}",
         LengthToken::MediumRadius => "4 * {knob.roundness}",
+        LengthToken::LargeRadius => "8 * {knob.roundness}",
     }
 }
 
@@ -193,9 +270,12 @@ const fn knob(knob: Knob, mode: Mode) -> &'static str {
 /// green, which the base uses, look alike to the 1 in 12 men with red-green colour blindness.
 ///
 /// It sets the colours of data, drawings and the accent, and the fills and the selected drawing
-/// follow them. In dark mode the blue is lighter, at the same hue, to reach a contrast of 3 on
-/// the dark greys and 4.5 under the text on the accent. It dashes the fifth to eighth series
-/// lines, each differently, so lines stay apart where the hues run out (ADR 0061).
+/// follow them. The eight series colours are the palette's blue, orange, bluish green,
+/// vermilion, sky blue, reddish purple and yellow, then the ink in place of its black. Each keeps
+/// its hue but is darkened in light mode, and lightened in dark mode where needed, to reach 3 to 1
+/// on steps 0 to 3. The lighter dark-mode blue also keeps the text on the accent at 4.5 to 1. The
+/// fifth to eighth series lines are dashed, each differently, because the sky blue lies close to
+/// the blue (ADR 0061).
 pub(super) fn color_blind() -> Layer {
     let mut layer = Layer::new("color-blind");
     let dashes = [
@@ -210,21 +290,34 @@ pub(super) fn color_blind() -> Layer {
         }
     }
     let both = [
-        (ColorToken::Down, "#d55e00"),
-        // Okabe and Ito's bluish green, so drawings don't look like the blue and vermilion data.
-        (ColorToken::Drawing, "#009e73"),
+        (ColorToken::Down, "{color.series-4}"),
+        // The bluish green, so drawings don't look like the blue and vermilion data.
+        (ColorToken::Drawing, "{color.series-3}"),
+        (ColorToken::Series8, "{knob.ink}"),
     ];
     let light = [
         (ColorToken::Up, "#0072b2"),
         (ColorToken::Accent, "#0072b2"),
-        (ColorToken::Line, "#000000"),
         (ColorToken::Neutral, "#6f6f6f"),
+        (ColorToken::Series1, "#0072b2"),
+        (ColorToken::Series2, "#9e6c00"),
+        (ColorToken::Series3, "#008661"),
+        (ColorToken::Series4, "#c25500"),
+        (ColorToken::Series5, "#0e7eb0"),
+        (ColorToken::Series6, "#ab5b89"),
+        (ColorToken::Series7, "#827a00"),
     ];
     let dark = [
         (ColorToken::Up, "#3e99dc"),
         (ColorToken::Accent, "#3e99dc"),
-        (ColorToken::Line, "{knob.ink}"),
         (ColorToken::Neutral, "#8c8c8c"),
+        (ColorToken::Series1, "#3e99dc"),
+        (ColorToken::Series2, "#e69f00"),
+        (ColorToken::Series3, "#16a479"),
+        (ColorToken::Series4, "#ea7126"),
+        (ColorToken::Series5, "#56b4e9"),
+        (ColorToken::Series6, "#cc79a7"),
+        (ColorToken::Series7, "#f0e442"),
     ];
     for (token, text) in both {
         if let Ok(value) = Value::parse(text) {

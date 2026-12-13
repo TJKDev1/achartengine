@@ -304,11 +304,11 @@ impl Theme {
         });
         let mut warnings: Vec<Warning> = skipped.chain(renamed).chain(bad_values).collect();
         warnings.extend(resolution.warnings);
-        warnings.extend(contrast::check(&resolution.table));
         warnings.extend(contrast::ladder(&resolution.table));
         self.table = resolution.table;
         self.origins = resolution.origins;
         self.raised = resolution.raised;
+        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
         self.warnings = warnings;
     }
 }
@@ -641,6 +641,8 @@ pub enum Warning {
         front: ColorToken,
         /// The colour behind it.
         back: ColorToken,
+        /// The step of the ladder both are drawn on, which a surface-relative colour depends on.
+        step: u8,
         /// The contrast ratio, from 1 to 21.
         ratio: f64,
         /// The least ratio WCAG AA asks for: 4.5 for text and 3 for marks.

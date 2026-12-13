@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::super::contrast::{distance, too_close};
 use super::super::{
-    ColorToken, Kind, Layer, Mode, Reason, Theme, ThemeFile, Token, Value, Warning,
+    ColorToken, Kind, Layer, LengthToken, Mode, Reason, Theme, ThemeFile, Token, Value, Warning,
 };
 use super::{dropped, dropped_warning, layer};
 use crate::{Color, Oklab, Paint};
@@ -383,5 +383,89 @@ fn values_list_the_names_they_refer_to() {
             names,
             "{text}"
         );
+    }
+}
+
+#[test]
+fn the_base_has_five_surface_relative_colours() {
+    let relative = [
+        ColorToken::Divider,
+        ColorToken::Track,
+        ColorToken::SelectedRow,
+        ColorToken::SelectedOption,
+        ColorToken::HeadingRule,
+    ];
+    for mode in Mode::ALL {
+        let theme = Theme::new(mode);
+        for token in ColorToken::ALL {
+            let steps: Vec<Color> = (0..=Theme::TOP_STEP)
+                .map(|step| theme.paint(Paint::Token(token), step))
+                .collect();
+            let moves = steps.windows(2).all(|pair| pair.first() != pair.last());
+            let still = steps.windows(2).all(|pair| pair.first() == pair.last());
+            if relative.contains(&token) {
+                assert!(moves, "{mode} {token:?}: {steps:?}");
+            } else {
+                assert!(still, "{mode} {token:?}: {steps:?}");
+            }
+        }
+        assert_eq!(
+            theme.paint(Paint::Token(ColorToken::SelectedRow), 2),
+            surface(&theme, 3),
+            "{mode}: a selected row is a step up"
+        );
+        assert_eq!(
+            theme.paint(Paint::Token(ColorToken::SelectedOption), 2),
+            surface(&theme, 2),
+            "{mode}: a selected option is cut out of the track"
+        );
+    }
+}
+
+#[test]
+fn contrast_is_measured_on_each_step() {
+    let flat = layer(
+        "flat",
+        &[(Token::Color(ColorToken::SelectedRowText), "{surface+1}")],
+    );
+    let theme = Theme::from_layers(Mode::Dark, vec![flat]);
+    let ratios: Vec<(u8, f64)> = theme
+        .warnings()
+        .iter()
+        .filter_map(|warning| {
+            let Warning::LowContrast {
+                front: ColorToken::SelectedRowText,
+                back,
+                step,
+                ratio,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            assert_eq!(*back, ColorToken::SelectedRow);
+            Some((*step, *ratio))
+        })
+        .collect();
+    assert_eq!(
+        ratios,
+        [(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)],
+        "the text is the fill on every step"
+    );
+}
+
+#[test]
+fn old_length_names_still_read() {
+    let cases = [
+        ("size.text", LengthToken::TextMd),
+        ("size.text-small", LengthToken::TextXs),
+        ("size.text-large", LengthToken::TextXl),
+    ];
+    for (old, token) in cases {
+        let file = ThemeFile::parse("old", &[old, " = 20\n"].concat()).unwrap();
+        assert_eq!(file.layer.renamed, [old], "{old}");
+        let theme = Theme::from_layers(Mode::Dark, vec![file.layer]);
+        assert_eq!(theme.length(token), 20.0, "{old}");
+        assert_eq!(Token::from_old_name(old), Some(Token::Length(token)));
     }
 }

@@ -5,9 +5,9 @@ use super::{DashToken, FontToken, WeightToken};
 /// A named colour of the theme.
 ///
 /// Names start with `color.`. Both modes of the base, with or without the `color-blind` layer,
-/// give each text token a contrast ratio of at least 4.5 with [`Background`](Self::Background)
-/// and [`Surface1`](Self::Surface1), and each token that marks data or a control at least 3, as
-/// WCAG AA asks of text and of graphics (DESIGN §9).
+/// meet WCAG AA (DESIGN §9): text has a contrast ratio of at least 4.5 on the surfaces it's
+/// drawn on, and the colours of data and controls at least 3. Each surface-relative colour
+/// ([`Theme::paint`](super::Theme::paint)) is measured on every step of the ladder it's drawn on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ColorToken {
     /// Behind a chart, step 0 of the ladder of surfaces (ADR 0061).
@@ -21,37 +21,116 @@ pub enum ColorToken {
     /// Step 4. No draw list is drawn on it: it is what `{surface+1}` gives on step 3, such as a
     /// control's fill in a dialog.
     Surface4,
+    /// The window's title bar, whose content is drawn on step 1.
+    Chrome,
+    /// Over everything behind a dialog, see-through.
+    Scrim,
     /// Text and labels.
     Text,
-    /// Secondary text, such as axis labels and hints.
+    /// Secondary text, such as hints.
     TextMuted,
+    /// The text of disabled controls. WCAG exempts it from text contrast, so it reaches only 3
+    /// to 1.
+    TextFaint,
+    /// The labels of a chart's axes.
+    AxisText,
     /// Outlines of controls and dividers between panes.
     Border,
+    /// Lines between the parts of a panel, faint against the surface they're drawn on.
+    Divider,
     /// Grid lines. They only guide the eye, so they may have less contrast than data.
     Grid,
     /// The crosshair's lines.
     Crosshair,
-    /// Selection, focus and the active control.
+    /// The ring around the control that has keyboard focus.
+    Focus,
+    /// The main action of a view, and the active control.
     Accent,
-    /// Text drawn on [`Accent`](Self::Accent).
+    /// [`Accent`](Self::Accent) under the pointer.
+    AccentHover,
+    /// Text drawn on [`Accent`](Self::Accent) and [`AccentHover`](Self::AccentHover).
     OnAccent,
+    /// The fill under the pointer, see-through so it shows on any surface.
+    Hover,
+    /// Behind a segmented control's options.
+    Track,
+    /// A selected row's fill, in a list or a table.
+    SelectedRow,
+    /// A selected row's text.
+    SelectedRowText,
+    /// Rising prices on a selected row.
+    SelectedRowUp,
+    /// Falling prices on a selected row.
+    SelectedRowDown,
+    /// The bar at the start of a selected row.
+    SelectedRowMark,
+    /// A selected option's fill, in a segmented control or a group of toggles.
+    SelectedOption,
+    /// A selected option's outline.
+    SelectedOptionEdge,
+    /// A selected option's text.
+    SelectedOptionText,
+    /// The line under a selected option's label, if
+    /// [`LengthToken::SelectedOptionUnderlineWidth`] is above 0.
+    SelectedOptionUnderline,
+    /// Lines between the rows of a list. The base draws none.
+    ListRule,
+    /// The line under a heading, if [`LengthToken::HeadingRuleWidth`] is above 0.
+    HeadingRule,
+    /// The symbol written large behind a chart, see-through.
+    Watermark,
     /// Rising values: up candles and bars, and values above a baseline.
     Up,
     /// Falling values: down candles and bars, and values below a baseline.
     Down,
+    /// Rising prices and changes written as text.
+    UpText,
+    /// Falling prices and changes written as text.
+    DownText,
     /// Areas filled above a baseline, a see-through [`Up`](Self::Up).
     UpFill,
     /// Areas filled below a baseline, a see-through [`Down`](Self::Down).
     DownFill,
-    /// A series line, and the line of an area series.
+    /// A series line, and the line of an area series: [`Series1`](Self::Series1) in the base.
     Line,
     /// The fill of an area series, a see-through [`Line`](Self::Line).
     AreaFill,
-    /// Data that is neither up nor down, such as volume bars.
+    /// The first line of a chart or an indicator, blue in the base.
+    Series1,
+    /// The second line, orange in the base.
+    Series2,
+    /// The third line, teal in the base.
+    Series3,
+    /// The fourth line, violet in the base.
+    Series4,
+    /// The fifth line, olive in the base.
+    Series5,
+    /// The sixth line, pink in the base.
+    Series6,
+    /// The seventh line, green in the base.
+    Series7,
+    /// The eighth line, cyan in the base.
+    Series8,
+    /// Data that is neither up nor down.
     Neutral,
-    /// Areas of neutral data, such as a volume profile, a see-through
-    /// [`Neutral`](Self::Neutral).
+    /// Areas of neutral data, such as a volume profile, a see-through [`Neutral`](Self::Neutral).
     NeutralFill,
+    /// Volume bars of rising bars: [`Neutral`](Self::Neutral) in the base.
+    VolumeUp,
+    /// Volume bars of falling bars: [`Neutral`](Self::Neutral) in the base.
+    VolumeDown,
+    /// The tag with the last price on the price axis.
+    LastPrice,
+    /// The last-price tag when the last bar rose: [`LastPrice`](Self::LastPrice) in the base.
+    LastPriceUp,
+    /// The last-price tag when the last bar fell: [`LastPrice`](Self::LastPrice) in the base.
+    LastPriceDown,
+    /// Warnings, amber.
+    Warning,
+    /// Errors and destructive actions, red.
+    Danger,
+    /// Notes and tips, cyan.
+    Info,
     /// Drawings such as trendlines, unless the user gave one a colour of its own.
     Drawing,
     /// The selected drawing, whatever its colour.
@@ -66,27 +145,66 @@ pub enum ColorToken {
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 63] = [
         Self::Background,
         Self::Surface1,
         Self::Surface2,
         Self::Surface3,
         Self::Surface4,
+        Self::Chrome,
+        Self::Scrim,
         Self::Text,
         Self::TextMuted,
+        Self::TextFaint,
+        Self::AxisText,
         Self::Border,
+        Self::Divider,
         Self::Grid,
         Self::Crosshair,
+        Self::Focus,
         Self::Accent,
+        Self::AccentHover,
         Self::OnAccent,
+        Self::Hover,
+        Self::Track,
+        Self::SelectedRow,
+        Self::SelectedRowText,
+        Self::SelectedRowUp,
+        Self::SelectedRowDown,
+        Self::SelectedRowMark,
+        Self::SelectedOption,
+        Self::SelectedOptionEdge,
+        Self::SelectedOptionText,
+        Self::SelectedOptionUnderline,
+        Self::ListRule,
+        Self::HeadingRule,
+        Self::Watermark,
         Self::Up,
         Self::Down,
+        Self::UpText,
+        Self::DownText,
         Self::UpFill,
         Self::DownFill,
         Self::Line,
         Self::AreaFill,
+        Self::Series1,
+        Self::Series2,
+        Self::Series3,
+        Self::Series4,
+        Self::Series5,
+        Self::Series6,
+        Self::Series7,
+        Self::Series8,
         Self::Neutral,
         Self::NeutralFill,
+        Self::VolumeUp,
+        Self::VolumeDown,
+        Self::LastPrice,
+        Self::LastPriceUp,
+        Self::LastPriceDown,
+        Self::Warning,
+        Self::Danger,
+        Self::Info,
         Self::Drawing,
         Self::DrawingSelected,
         Self::HandleFill,
@@ -95,6 +213,7 @@ impl ColorToken {
 
     /// The token's name in theme files, such as `color.up`.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "one arm for each colour")]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Background => "color.background",
@@ -102,21 +221,60 @@ impl ColorToken {
             Self::Surface2 => "color.surface-2",
             Self::Surface3 => "color.surface-3",
             Self::Surface4 => "color.surface-4",
+            Self::Chrome => "color.chrome",
+            Self::Scrim => "color.scrim",
             Self::Text => "color.text",
             Self::TextMuted => "color.text-muted",
+            Self::TextFaint => "color.text-faint",
+            Self::AxisText => "color.axis-text",
             Self::Border => "color.border",
+            Self::Divider => "color.divider",
             Self::Grid => "color.grid",
             Self::Crosshair => "color.crosshair",
+            Self::Focus => "color.focus",
             Self::Accent => "color.accent",
+            Self::AccentHover => "color.accent-hover",
             Self::OnAccent => "color.on-accent",
+            Self::Hover => "color.hover",
+            Self::Track => "color.track",
+            Self::SelectedRow => "color.selected-row",
+            Self::SelectedRowText => "color.selected-row-text",
+            Self::SelectedRowUp => "color.selected-row-up",
+            Self::SelectedRowDown => "color.selected-row-down",
+            Self::SelectedRowMark => "color.selected-row-mark",
+            Self::SelectedOption => "color.selected-option",
+            Self::SelectedOptionEdge => "color.selected-option-edge",
+            Self::SelectedOptionText => "color.selected-option-text",
+            Self::SelectedOptionUnderline => "color.selected-option-underline",
+            Self::ListRule => "color.list-rule",
+            Self::HeadingRule => "color.heading-rule",
+            Self::Watermark => "color.watermark",
             Self::Up => "color.up",
             Self::Down => "color.down",
+            Self::UpText => "color.up-text",
+            Self::DownText => "color.down-text",
             Self::UpFill => "color.up-fill",
             Self::DownFill => "color.down-fill",
             Self::Line => "color.line",
             Self::AreaFill => "color.area-fill",
+            Self::Series1 => "color.series-1",
+            Self::Series2 => "color.series-2",
+            Self::Series3 => "color.series-3",
+            Self::Series4 => "color.series-4",
+            Self::Series5 => "color.series-5",
+            Self::Series6 => "color.series-6",
+            Self::Series7 => "color.series-7",
+            Self::Series8 => "color.series-8",
             Self::Neutral => "color.neutral",
             Self::NeutralFill => "color.neutral-fill",
+            Self::VolumeUp => "color.volume-up",
+            Self::VolumeDown => "color.volume-down",
+            Self::LastPrice => "color.last-price",
+            Self::LastPriceUp => "color.last-price-up",
+            Self::LastPriceDown => "color.last-price-down",
+            Self::Warning => "color.warning",
+            Self::Danger => "color.danger",
+            Self::Info => "color.info",
             Self::Drawing => "color.drawing",
             Self::DrawingSelected => "color.drawing-selected",
             Self::HandleFill => "color.handle-fill",
@@ -166,12 +324,22 @@ pub enum LengthToken {
     FocusWidth,
     /// Lines of drawings such as trendlines, 2 pixels.
     DrawingWidth,
+    /// The bar at the start of a selected row, 2 pixels; 0 hides it.
+    SelectedRowMarkWidth,
+    /// The line under a selected option's label, 0 pixels in the base, so none is drawn.
+    SelectedOptionUnderlineWidth,
+    /// The line under a heading, 0 pixels in the base, so none is drawn.
+    HeadingRuleWidth,
+    /// The smallest text, such as axis labels, 10 pixels.
+    TextXs,
+    /// Small text, 11 pixels.
+    TextSm,
     /// Body text and chart labels, 12 pixels.
-    TextSize,
-    /// Small print, such as axis labels, 10 pixels.
-    SmallTextSize,
+    TextMd,
+    /// Subheadings, 14 pixels.
+    TextLg,
     /// Headings, 16 pixels.
-    LargeTextSize,
+    TextXl,
     /// The gap between parts of one control, 4 pixels.
     SmallSpace,
     /// The gap between controls, 8 pixels.
@@ -180,25 +348,33 @@ pub enum LengthToken {
     LargeSpace,
     /// The corners of small controls such as buttons, 2 pixels.
     SmallRadius,
-    /// The corners of panels and popups, 4 pixels.
+    /// The corners of panels, 4 pixels.
     MediumRadius,
+    /// The corners of popovers and dialogs, 8 pixels.
+    LargeRadius,
 }
 
 impl LengthToken {
     /// Every length token, in the order theme files list them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 18] = [
         Self::LineWidth,
         Self::ThinLineWidth,
         Self::FocusWidth,
         Self::DrawingWidth,
-        Self::TextSize,
-        Self::SmallTextSize,
-        Self::LargeTextSize,
+        Self::SelectedRowMarkWidth,
+        Self::SelectedOptionUnderlineWidth,
+        Self::HeadingRuleWidth,
+        Self::TextXs,
+        Self::TextSm,
+        Self::TextMd,
+        Self::TextLg,
+        Self::TextXl,
         Self::SmallSpace,
         Self::MediumSpace,
         Self::LargeSpace,
         Self::SmallRadius,
         Self::MediumRadius,
+        Self::LargeRadius,
     ];
 
     /// The token's name in theme files, such as `width.line`.
@@ -209,14 +385,20 @@ impl LengthToken {
             Self::ThinLineWidth => "width.thin",
             Self::FocusWidth => "width.focus",
             Self::DrawingWidth => "width.drawing",
-            Self::TextSize => "size.text",
-            Self::SmallTextSize => "size.text-small",
-            Self::LargeTextSize => "size.text-large",
+            Self::SelectedRowMarkWidth => "width.selected-row-mark",
+            Self::SelectedOptionUnderlineWidth => "width.selected-option-underline",
+            Self::HeadingRuleWidth => "width.heading-rule",
+            Self::TextXs => "size.text-xs",
+            Self::TextSm => "size.text-sm",
+            Self::TextMd => "size.text-md",
+            Self::TextLg => "size.text-lg",
+            Self::TextXl => "size.text-xl",
             Self::SmallSpace => "space.small",
             Self::MediumSpace => "space.medium",
             Self::LargeSpace => "space.large",
             Self::SmallRadius => "radius.small",
             Self::MediumRadius => "radius.medium",
+            Self::LargeRadius => "radius.large",
         }
     }
 
@@ -494,4 +676,9 @@ impl From<DashToken> for Token {
 }
 
 /// Each renamed token's old name, and the token it names now.
-const OLD_NAMES: [(&str, Token); 1] = [("color.surface", Token::Color(ColorToken::Surface1))];
+const OLD_NAMES: [(&str, Token); 4] = [
+    ("color.surface", Token::Color(ColorToken::Surface1)),
+    ("size.text", Token::Length(LengthToken::TextMd)),
+    ("size.text-small", Token::Length(LengthToken::TextXs)),
+    ("size.text-large", Token::Length(LengthToken::TextXl)),
+];

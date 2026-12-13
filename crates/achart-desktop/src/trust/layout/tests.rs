@@ -447,7 +447,7 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
         (ControlId(2), "Yes", ButtonKind::Primary),
     ]);
     let text = |color: &str, x: &str, y: &str, content: &str| {
-        format!("text Token({color}) Token(TextSize) {x},{y} {content}")
+        format!("text Token({color}) Token(TextMd) {x},{y} {content}")
     };
     let outline = |x0: &str, y0: &str, x1: &str, y1: &str| {
         format!("line Token(Border) {x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1} {x0},{y0}")

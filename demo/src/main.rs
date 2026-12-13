@@ -545,7 +545,7 @@ impl MultiWindowApp for Demo {
             commands.push(Command::Text {
                 origin: Point::new(STATUS_MARGIN, bottom - STATUS_MARGIN),
                 content: status.clone(),
-                size: Length::Token(LengthToken::TextSize),
+                size: Length::Token(LengthToken::TextMd),
                 color: Paint::Token(ColorToken::Text),
                 font: FontToken::Ui.into(),
                 weight: WeightToken::Text.into(),
