@@ -63,10 +63,7 @@ fn run() -> Slice {
         Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
         describe("walk"),
     );
-    let sma = graph.add_node(
-        Box::new(Recomputed::new(Sma::new("close", 10).unwrap())),
-        describe("sma"),
-    );
+    let sma = graph.add_node(Box::new(Sma::new("close", 10).unwrap()), describe("sma"));
     let ema_of_sma = graph.add_node(
         Box::new(Ema::new("sma", 8).unwrap()),
         describe("ema_of_sma"),

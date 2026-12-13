@@ -1,12 +1,16 @@
-//! The simple moving average, written in the [`Recompute`] style.
+//! The simple moving average, written as a [`Node`] that updates incrementally.
 
-use achart_core::{Context, Dataset, NodeError, Recompute, Schema};
+use achart_core::{
+    Change, Context, Dataset, Input, Node, NodeError, Schema, SentEnd, Timestamp, changes_from_row,
+    first_changed_row,
+};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use crate::line::{input_schema, output, output_schema, time_and_values};
+use crate::line::{F64Column, input_schema, output, output_schema, time_and_values};
 
 /// Simple moving average of one column: the mean of its last `period` values.
 ///
@@ -21,16 +25,16 @@ use crate::line::{input_schema, output, output_schema, time_and_values};
 /// Averaging the rows that have values instead would give a mean of fewer than `period` rows
 /// under the same name.
 ///
-/// It works out every average again on each update. Wrap it in a
-/// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the
-/// averages that changed.
+/// Each update works out only the windows that hold a changed input row and sends those, so a
+/// new bar or a forming bar costs one window, `period` additions. A revise recomputes the
+/// windows from the first row it changed, and a reset all of them.
 ///
 /// ```
-/// use achart_core::{Graph, NodeDescription, Recomputed};
+/// use achart_core::{Graph, NodeDescription};
 /// use achart_indicators::Sma;
 ///
 /// let mut graph = Graph::new();
-/// let sma = Recomputed::new(Sma::new("close", 20).unwrap());
+/// let sma = Sma::new("close", 20).unwrap();
 /// // A host describes its nodes, so a replay or an undo can build them again.
 /// let description = NodeDescription {
 ///     kind: "sma".to_owned(),
@@ -45,6 +49,10 @@ pub struct Sma {
     period: usize,
     /// `period` as a float, to divide each window's sum by.
     divisor: f64,
+    /// How many rows the input had after the last update, 0 before the first.
+    input_rows: usize,
+    /// Where the output rows sent end, `None` while none were.
+    sent_end: Option<SentEnd>,
 }
 
 impl Sma {
@@ -60,11 +68,60 @@ impl Sma {
             column: column.into(),
             period: usize::try_from(period).ok()?,
             divisor: f64::from(period),
+            input_rows: 0,
+            sent_end: None,
         })
+    }
+
+    /// How many windows an input of `rows` rows holds, which is how many output rows it gives.
+    ///
+    /// It is also the first output row whose window holds input row `rows`, since that window
+    /// is the one that ends there, or the first window if that one would start before row 0.
+    fn window_count(&self, rows: usize) -> usize {
+        rows.saturating_sub(self.period.saturating_sub(1))
+    }
+
+    /// The average of the window whose output row is `row`, which covers input rows
+    /// `row..row + period`. `None` if one of them is missing.
+    ///
+    /// Each window is summed afresh, from its first row to its last. A running sum would cost
+    /// one addition and one subtraction per row, but its rounding errors would build up over a
+    /// long series, so it would give other values than a reset of the same input does. A
+    /// compensated sum, such as Kahan's, drifts less but still differs in the last bits. The
+    /// node must give the same averages whatever changes brought the input to where it is, so a
+    /// replay or the plugin build matches it to the bit.
+    fn average(&self, column: F64Column<'_>, row: usize) -> Option<f64> {
+        // Summing `Option`s gives `None` if any of them is `None`.
+        let sum: Option<f64> = (row..row.saturating_add(self.period))
+            .map(|input_row| column.get(input_row))
+            .sum();
+        Some(sum? / self.divisor)
+    }
+
+    /// The times of output `rows`: each the time of its window's last input row.
+    fn window_ends<'a>(&self, rows: Range<usize>, times: &'a [Timestamp]) -> &'a [Timestamp] {
+        let lag = self.period.saturating_sub(1);
+        times
+            .get(rows.start.saturating_add(lag)..rows.end.saturating_add(lag))
+            .unwrap_or_default()
+    }
+
+    /// The output rows from output row `first` to the end, for the input `times` and `column`.
+    fn output_from(
+        &self,
+        first: usize,
+        times: &[Timestamp],
+        column: F64Column<'_>,
+    ) -> Result<Dataset, NodeError> {
+        let rows = first..self.window_count(column.len());
+        let averages: Vec<Option<f64>> =
+            rows.clone().map(|row| self.average(column, row)).collect();
+        let times = self.window_ends(rows, times);
+        output("sma", times, &averages, column.meta().derived())
     }
 }
 
-impl Recompute for Sma {
+impl Node for Sma {
     fn inputs(&self) -> Vec<Schema> {
         vec![input_schema(&self.column)]
     }
@@ -73,28 +130,36 @@ impl Recompute for Sma {
         vec![output_schema("sma")]
     }
 
-    fn recompute(
+    fn update(
         &mut self,
-        _: &mut Context<'_>,
-        inputs: &[&Dataset],
-    ) -> Result<Vec<Dataset>, NodeError> {
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         let [input] = inputs else {
             return Err(NodeError {
                 message: format!("an SMA has one input, got {}", inputs.len()),
             });
         };
-        let (times, values) = time_and_values(input, &self.column)?;
-        let meta = values.meta().derived();
-        // Summing each window afresh costs `period` additions per row. A running sum would cost
-        // two, but its rounding errors would build up over a long series.
-        let values: Vec<Option<f64>> = (0..values.len()).map(|row| values.get(row)).collect();
-        // Summing `Option`s gives `None` if any of them is `None`.
-        let averages: Vec<Option<f64>> = values
-            .windows(self.period)
-            .map(|window| Some(window.iter().copied().sum::<Option<f64>>()? / self.divisor))
-            .collect();
-        let window_ends = times.get(self.period - 1..).unwrap_or_default();
-        Ok(vec![output("sma", window_ends, &averages, meta)?])
+        let (times, column) = time_and_values(input.dataset, &self.column)?;
+        let changed = if context.starting_over() {
+            None
+        } else {
+            first_changed_row(self.input_rows, input.changes)
+        };
+        let sent_end = self.sent_end;
+        let sent_rows = self.window_count(self.input_rows);
+        let output_rows = self.window_count(column.len());
+        self.input_rows = column.len();
+        self.sent_end = SentEnd::of_times(self.window_ends(0..output_rows, times));
+        let Some(first_input_row) = changed else {
+            let rows = self.output_from(0, times, column)?;
+            return Ok(vec![vec![Change::Reset(rows)]]);
+        };
+        // The first window that holds the changed row. The changes leave the input at least
+        // `first_input_row` rows long, so it is at most `output_rows`.
+        let first = self.window_count(first_input_row);
+        let rows = self.output_from(first, times, column)?;
+        Ok(vec![changes_from_row(first, sent_rows, rows, sent_end)])
     }
 }
 

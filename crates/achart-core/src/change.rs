@@ -2,8 +2,11 @@
 //! the graph.
 
 use alloc::borrow::ToOwned;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::ops::Range;
 
+use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::{Dataset, EditError};
 
 /// A change to the dataset on a port.
@@ -92,12 +95,157 @@ pub fn first_changed_row(len_before: usize, changes: &[Change]) -> Option<usize>
     Some(first)
 }
 
+/// Where the rows an output sent end: the key of its last row, and how many rows at the end
+/// have that key. Keys may repeat, so [`changes_from_row`] needs both to tell the rows that are
+/// new from the rows that take the place of rows sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SentEnd {
+    key: EndKey,
+    rows: usize,
+}
+
+/// A key value, of the key column's type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EndKey {
+    F64(f64),
+    I64(i64),
+    Timestamp(Timestamp),
+}
+
+impl SentEnd {
+    /// Where `dataset` ends. `None` if it has no key or no rows.
+    #[must_use]
+    pub fn of(dataset: &Dataset) -> Option<Self> {
+        match &dataset.key()?.values {
+            ColumnValues::F64(keys) => end_of(keys, EndKey::F64),
+            ColumnValues::I64(keys) => end_of(keys, EndKey::I64),
+            ColumnValues::Timestamp(keys) => Self::of_times(keys),
+            // Keys are never of these types.
+            ColumnValues::Str(_) | ColumnValues::Bool(_) => None,
+        }
+    }
+
+    /// Where an output keyed by `times` ends. `None` if `times` is empty.
+    #[must_use]
+    pub fn of_times(times: &[Timestamp]) -> Option<Self> {
+        end_of(times, EndKey::Timestamp)
+    }
+
+    /// How many of `rows`, which take the place of the last `replaced` rows sent, are new: the
+    /// rows keyed after the last key sent, and the rows keyed at it beyond those sent with it.
+    /// `None` if `rows` has no key of the same type.
+    fn new_rows(self, rows: &Dataset, replaced: usize) -> Option<usize> {
+        let sent_at_last = self.rows.min(replaced);
+        Some(match (&rows.key()?.values, self.key) {
+            (ColumnValues::F64(keys), EndKey::F64(last)) => new_rows(keys, last, sent_at_last),
+            (ColumnValues::I64(keys), EndKey::I64(last)) => new_rows(keys, last, sent_at_last),
+            (ColumnValues::Timestamp(keys), EndKey::Timestamp(last)) => {
+                new_rows(keys, last, sent_at_last)
+            }
+            (
+                ColumnValues::F64(_)
+                | ColumnValues::I64(_)
+                | ColumnValues::Timestamp(_)
+                | ColumnValues::Str(_)
+                | ColumnValues::Bool(_),
+                _,
+            ) => return None,
+        })
+    }
+}
+
+/// The end of a key column of `keys`, each made a key value with `key`.
+fn end_of<T: Copy + PartialEq>(keys: &[T], key: fn(T) -> EndKey) -> Option<SentEnd> {
+    let last = *keys.last()?;
+    let rows = keys
+        .iter()
+        .rev()
+        .take_while(|&&other| other == last)
+        .count();
+    Some(SentEnd {
+        key: key(last),
+        rows,
+    })
+}
+
+/// How many of the sorted `keys` are after `last`, or at it beyond the first `sent_at_last`.
+fn new_rows<T: Copy + PartialOrd>(keys: &[T], last: T, sent_at_last: usize) -> usize {
+    let before = keys.partition_point(|&key| key < last);
+    let through = keys.partition_point(|&key| key <= last);
+    let after = keys.len().saturating_sub(through);
+    after.saturating_add(through.saturating_sub(before).saturating_sub(sent_at_last))
+}
+
+/// The changes that bring an output of `sent` rows up to date, for a node that worked out its
+/// rows again from row `first` on. `rows` are the output's rows from `first` to its end, and
+/// `end` is where the rows sent ended, `None` if none were sent or the output has no key.
+///
+/// The rows that are new go out as an [`Append`](Change::Append) of their own, after the
+/// change that replaces the others, because an alert and a live broker's order gate act only
+/// on appends (DESIGN §6.3). One revise of the last row and a new one would hide the new bar
+/// from them, as when a forming bar is finished and the next one starts in the same step.
+///
+/// A row is new if it comes after every row sent: by key, the rows keyed after `end`'s key,
+/// and the rows keyed at it beyond as many as were sent at it from `first` on. Without a key,
+/// the rows past the old end are new. All rows from `first == sent` on are new.
+///
+/// The rest replace rows `first..sent`: one row in the place of the last goes out as an
+/// [`UpdateLast`](Change::UpdateLast), and anything else as a [`Revise`](Change::Revise). When
+/// only the last row is replaced and no row takes its place, as when its key moves later, the
+/// first new row takes its place as an update of the last row. A revise that removed it would
+/// count as history and turn the rows after it into history too (ADR 0044).
+#[must_use]
+pub fn changes_from_row(
+    first: usize,
+    sent: usize,
+    rows: Dataset,
+    end: Option<SentEnd>,
+) -> Vec<Change> {
+    let count = rows.row_count();
+    if first == sent {
+        return if count == 0 {
+            Vec::new()
+        } else {
+            vec![Change::Append(rows)]
+        };
+    }
+    let replaced = sent.saturating_sub(first);
+    let new = end
+        .and_then(|end| end.new_rows(&rows, replaced))
+        .unwrap_or_else(|| count.saturating_sub(replaced));
+    let mut kept = count.saturating_sub(new);
+    if kept == 0 && replaced == 1 {
+        kept = count.min(1);
+    }
+    if kept == count {
+        return vec![replacing(first, sent, rows)];
+    }
+    let (Some(head), Some(tail)) = (rows.copy_rows(0..kept), rows.copy_rows(kept..count)) else {
+        // Both ranges are in bounds, so this doesn't happen, and one revise is right too.
+        return vec![replacing(first, sent, rows)];
+    };
+    vec![replacing(first, sent, head), Change::Append(tail)]
+}
+
+/// The change that puts `with` in the place of rows `first..sent`.
+fn replacing(first: usize, sent: usize, with: Dataset) -> Change {
+    if first + 1 == sent && with.row_count() == 1 {
+        Change::UpdateLast(with)
+    } else {
+        Change::Revise {
+            rows: first..sent,
+            with,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Change, first_changed_row};
+    use super::{Change, SentEnd, changes_from_row, first_changed_row};
     use crate::column::{Column, ColumnValues, Timestamp};
     use crate::dataset::{Dataset, EditError};
     use alloc::vec;
+    use alloc::vec::Vec;
 
     /// Bars keyed by `t`, one per `(t, close)` pair.
     fn bars(pairs: &[(i64, f64)]) -> Dataset {
@@ -278,5 +426,274 @@ mod tests {
         for (case, changes, expected) in cases {
             assert_eq!(first_changed_row(5, &changes), expected, "{case}");
         }
+    }
+
+    /// Where bars at `times` end.
+    fn end(times: &[i64]) -> Option<SentEnd> {
+        let pairs: Vec<(i64, f64)> = times.iter().map(|&t| (t, 0.0)).collect();
+        SentEnd::of(&bars(&pairs))
+    }
+
+    fn check(
+        cases: impl IntoIterator<
+            Item = (
+                &'static str,
+                usize,
+                usize,
+                Dataset,
+                Option<SentEnd>,
+                Vec<Change>,
+            ),
+        >,
+    ) {
+        for (case, first, sent, rows, end, expected) in cases {
+            assert_eq!(changes_from_row(first, sent, rows, end), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn changes_from_row_appends_the_new_rows_on_their_own() {
+        let cases = [
+            ("nothing", 2, 2, bars(&[]), end(&[1, 2]), vec![]),
+            (
+                "new rows",
+                2,
+                2,
+                bars(&[(3, 3.0), (4, 4.0)]),
+                end(&[1, 2]),
+                vec![Change::Append(bars(&[(3, 3.0), (4, 4.0)]))],
+            ),
+            (
+                "another row at the last key",
+                2,
+                2,
+                bars(&[(2, 3.0)]),
+                end(&[1, 2]),
+                vec![Change::Append(bars(&[(2, 3.0)]))],
+            ),
+            (
+                "a new last row and a new row",
+                1,
+                2,
+                bars(&[(2, 5.0), (3, 3.0)]),
+                end(&[1, 2]),
+                vec![
+                    Change::UpdateLast(bars(&[(2, 5.0)])),
+                    Change::Append(bars(&[(3, 3.0)])),
+                ],
+            ),
+        ];
+        check(cases);
+    }
+
+    #[test]
+    fn changes_from_row_tells_new_rows_by_their_key() {
+        let cases = [
+            (
+                "a new last row and another at its key",
+                1,
+                2,
+                bars(&[(2, 5.0), (2, 6.0)]),
+                end(&[1, 2]),
+                vec![
+                    Change::UpdateLast(bars(&[(2, 5.0)])),
+                    Change::Append(bars(&[(2, 6.0)])),
+                ],
+            ),
+            (
+                "rows at a repeated last key and one more",
+                1,
+                3,
+                bars(&[(2, 4.0), (2, 5.0), (2, 6.0)]),
+                end(&[1, 2, 2]),
+                vec![
+                    Change::Revise {
+                        rows: 1..3,
+                        with: bars(&[(2, 4.0), (2, 5.0)]),
+                    },
+                    Change::Append(bars(&[(2, 6.0)])),
+                ],
+            ),
+            (
+                "a removed middle row and new rows",
+                1,
+                3,
+                bars(&[(3, 3.0), (4, 4.0), (5, 5.0)]),
+                end(&[1, 2, 3]),
+                vec![
+                    Change::Revise {
+                        rows: 1..3,
+                        with: bars(&[(3, 3.0)]),
+                    },
+                    Change::Append(bars(&[(4, 4.0), (5, 5.0)])),
+                ],
+            ),
+            (
+                "an older row in front and a new row",
+                0,
+                3,
+                bars(&[(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0)]),
+                end(&[1, 2, 3]),
+                vec![
+                    Change::Revise {
+                        rows: 0..3,
+                        with: bars(&[(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)]),
+                    },
+                    Change::Append(bars(&[(4, 4.0)])),
+                ],
+            ),
+        ];
+        check(cases);
+    }
+
+    #[test]
+    fn changes_from_row_replaces_the_rows_that_are_not_new() {
+        let cases = [
+            (
+                "a new last row",
+                1,
+                2,
+                bars(&[(2, 5.0)]),
+                end(&[1, 2]),
+                vec![Change::UpdateLast(bars(&[(2, 5.0)]))],
+            ),
+            (
+                "a removed last row",
+                1,
+                2,
+                bars(&[]),
+                end(&[1, 2]),
+                vec![Change::Revise {
+                    rows: 1..2,
+                    with: bars(&[]),
+                }],
+            ),
+            (
+                "removed rows",
+                1,
+                3,
+                bars(&[]),
+                end(&[1, 2, 3]),
+                vec![Change::Revise {
+                    rows: 1..3,
+                    with: bars(&[]),
+                }],
+            ),
+            (
+                "a row put in before the last",
+                1,
+                2,
+                bars(&[(2, 2.0), (3, 3.0)]),
+                end(&[1, 3]),
+                vec![Change::Revise {
+                    rows: 1..2,
+                    with: bars(&[(2, 2.0), (3, 3.0)]),
+                }],
+            ),
+        ];
+        check(cases);
+    }
+
+    #[test]
+    fn changes_from_row_updates_a_last_row_that_moved_later() {
+        let cases = [
+            (
+                "a last row moved later",
+                1,
+                2,
+                bars(&[(3, 2.0)]),
+                end(&[1, 2]),
+                vec![Change::UpdateLast(bars(&[(3, 2.0)]))],
+            ),
+            (
+                "a last row moved later and a new row",
+                1,
+                2,
+                bars(&[(3, 2.0), (4, 4.0)]),
+                end(&[1, 2]),
+                vec![
+                    Change::UpdateLast(bars(&[(3, 2.0)])),
+                    Change::Append(bars(&[(4, 4.0)])),
+                ],
+            ),
+            (
+                "two rows moved later",
+                0,
+                2,
+                bars(&[(3, 1.0), (4, 2.0)]),
+                end(&[1, 2]),
+                vec![
+                    Change::Revise {
+                        rows: 0..2,
+                        with: bars(&[]),
+                    },
+                    Change::Append(bars(&[(3, 1.0), (4, 2.0)])),
+                ],
+            ),
+        ];
+        check(cases);
+    }
+
+    #[test]
+    fn without_a_key_of_its_type_the_rows_past_the_old_end_are_new() {
+        let keyless = |values: &[f64]| {
+            Dataset::new(
+                vec![Column::new("close", ColumnValues::F64(values.to_vec()))],
+                None,
+            )
+            .unwrap()
+        };
+        let by_count = vec![
+            Change::UpdateLast(keyless(&[5.0])),
+            Change::Append(keyless(&[6.0])),
+        ];
+        assert_eq!(
+            changes_from_row(1, 2, keyless(&[5.0, 6.0]), None),
+            by_count,
+            "no key"
+        );
+        let integer_end = SentEnd::of(
+            &Dataset::new(
+                vec![Column::new("n", ColumnValues::I64(vec![1, 2]))],
+                Some("n"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            changes_from_row(0, 2, bars(&[(5, 1.0), (6, 2.0), (7, 3.0)]), integer_end),
+            vec![
+                Change::Revise {
+                    rows: 0..2,
+                    with: bars(&[(5, 1.0), (6, 2.0)]),
+                },
+                Change::Append(bars(&[(7, 3.0)])),
+            ],
+            "a key of another type"
+        );
+    }
+
+    #[test]
+    fn sent_end_counts_the_rows_at_the_last_key() {
+        assert_eq!(end(&[]), None, "no rows");
+        assert_eq!(end(&[1, 2, 2]), end(&[2, 2]), "two rows at 2");
+        assert_ne!(end(&[1, 2, 2]), end(&[1, 2]), "two rows at 2, not one");
+        assert_ne!(end(&[1, 2]), end(&[1, 3]), "other keys");
+        let keyless = Dataset::new(
+            vec![Column::new("close", ColumnValues::F64(vec![1.0]))],
+            None,
+        )
+        .unwrap();
+        assert_eq!(SentEnd::of(&keyless), None, "no key");
+        let integers = |values: &[i32], floats: bool| {
+            let values = if floats {
+                ColumnValues::F64(values.iter().map(|&v| f64::from(v)).collect())
+            } else {
+                ColumnValues::I64(values.iter().map(|&v| i64::from(v)).collect())
+            };
+            SentEnd::of(&Dataset::new(vec![Column::new("k", values)], Some("k")).unwrap())
+        };
+        assert_ne!(integers(&[1, 1], false), integers(&[1], false), "i64 keys");
+        assert_ne!(integers(&[1, 1], true), integers(&[1], true), "f64 keys");
+        assert_ne!(integers(&[1], true), integers(&[1], false), "key types");
     }
 }

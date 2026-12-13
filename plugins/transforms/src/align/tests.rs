@@ -613,10 +613,10 @@ fn changes_to_both_inputs_resend_from_the_first_row_either_reaches() {
             "input 1 reaches further back",
             vec![Change::Append(times(&[12]))],
             vec![Change::Append(closes(&[(9, 90.0)]))],
-            vec![Change::Revise {
-                rows: 4..5,
-                with: aligned(&[(10, Some(90.0)), (12, Some(90.0))]),
-            }],
+            vec![
+                Change::UpdateLast(aligned(&[(10, Some(90.0))])),
+                Change::Append(aligned(&[(12, Some(90.0))])),
+            ],
         ),
         (
             "a new input 0",

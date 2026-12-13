@@ -4,7 +4,7 @@
 use achart_core::NodeDescription;
 use achart_core::{
     Change, Column, ColumnMeta, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
-    Schema, Timestamp, Validity,
+    Rng, Schema, Timestamp, Validity,
 };
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -76,22 +76,31 @@ pub(crate) fn line_with_gaps(name: &str, pairs: &[(i64, Option<f64>)]) -> Datase
     .unwrap()
 }
 
+/// Like [`bars`], but with the close missing where it is `None`, with the placeholder 1000.
+pub(crate) fn bars_with_gaps(pairs: &[(i64, Option<f64>)]) -> Dataset {
+    let times = pairs.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let closes = pairs
+        .iter()
+        .map(|&(_, close)| close.unwrap_or(1000.0))
+        .collect();
+    let validity = Validity::from_bools(pairs.iter().map(|(_, close)| close.is_some()));
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::with_validity("close", ColumnValues::F64(closes), validity),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
 /// Bars at times 1, 2, 3 and so on, with the close missing where it is `None`.
 ///
 /// A missing close holds the placeholder 1000, far from the other closes, so an indicator
 /// that reads it gives a value the tests notice.
 pub(crate) fn closes_with_gaps(closes: &[Option<f64>]) -> Dataset {
-    let times = (1..).take(closes.len()).map(Timestamp).collect();
-    let values = closes.iter().map(|close| close.unwrap_or(1000.0)).collect();
-    let validity = Validity::from_bools(closes.iter().map(Option::is_some));
-    Dataset::new(
-        vec![
-            Column::new("time", ColumnValues::Timestamp(times)),
-            Column::with_validity("close", ColumnValues::F64(values), validity),
-        ],
-        Some("time"),
-    )
-    .unwrap()
+    let pairs: Vec<(i64, Option<f64>)> = (1..).zip(closes.iter().copied()).collect();
+    bars_with_gaps(&pairs)
 }
 
 /// `dataset` with each column named in `metas` given that metadata.
@@ -189,5 +198,113 @@ impl Node for Probe {
         };
         self.seen.borrow_mut().push(input.changes.to_vec());
         Ok(Vec::new())
+    }
+}
+
+/// `steps` batches of one to three random changes to a series of bars, starting with a reset,
+/// and the series after each batch. `close` draws each bar's close, `None` for a missing one.
+pub(crate) fn random_batches(
+    seed: u64,
+    steps: usize,
+    close: fn(&mut Rng) -> Option<f64>,
+) -> (Vec<Vec<Change>>, Vec<Dataset>) {
+    let mut rng = Rng::new(seed);
+    let mut input = bars(&[]);
+    let mut batches = Vec::new();
+    let mut inputs = Vec::new();
+    for step in 0..steps {
+        let mut batch = Vec::new();
+        for _ in 0..=below(&mut rng, 3) {
+            let change = if step == 0 && batch.is_empty() {
+                random_reset(&mut rng, close)
+            } else {
+                random_change(&mut rng, &input, close)
+            };
+            change.apply(&mut input).unwrap();
+            batch.push(change);
+        }
+        batches.push(batch);
+        inputs.push(input.clone());
+    }
+    (batches, inputs)
+}
+
+/// A random change that fits `input`: mostly appends and updates of the last bar, as a live
+/// feed sends, with some revises and the odd reset.
+fn random_change(rng: &mut Rng, input: &Dataset, close: fn(&mut Rng) -> Option<f64>) -> Change {
+    let times = time_values(input);
+    let len = times.len();
+    let next_time = times.last().map_or(1, |last| last + 1);
+    match below(rng, 10) {
+        0 => random_reset(rng, close),
+        1..=4 => {
+            let count = 1 + below(rng, 3);
+            Change::Append(random_bars(rng, next_time, count, close))
+        }
+        5..=7 if len > 0 => {
+            let last = times.last().copied().unwrap_or_default();
+            Change::UpdateLast(random_bars(rng, last, 1, close))
+        }
+        _ => {
+            let start = below(rng, len + 1);
+            let end = start + below(rng, len - start + 1);
+            let before = start.checked_sub(1).and_then(|row| times.get(row));
+            let low = before.copied().unwrap_or(0);
+            let high = times.get(end).copied().unwrap_or(low + 20);
+            let count = below(rng, 4);
+            Change::Revise {
+                rows: start..end,
+                with: random_bars_between(rng, low, high, count, close),
+            }
+        }
+    }
+}
+
+/// A reset to up to seven bars from time 1.
+fn random_reset(rng: &mut Rng, close: fn(&mut Rng) -> Option<f64>) -> Change {
+    let count = below(rng, 8);
+    Change::Reset(random_bars(rng, 1, count, close))
+}
+
+/// `count` bars one time unit apart from `first`, with random closes.
+fn random_bars(
+    rng: &mut Rng,
+    first: i64,
+    count: usize,
+    close: fn(&mut Rng) -> Option<f64>,
+) -> Dataset {
+    let pairs: Vec<(i64, Option<f64>)> = (first..)
+        .take(count)
+        .map(|time| (time, close(rng)))
+        .collect();
+    bars_with_gaps(&pairs)
+}
+
+/// `count` bars at sorted random times from `low` to `high`, with random closes.
+fn random_bars_between(
+    rng: &mut Rng,
+    low: i64,
+    high: i64,
+    count: usize,
+    close: fn(&mut Rng) -> Option<f64>,
+) -> Dataset {
+    let span = u64::try_from(high - low + 1).unwrap();
+    let mut times: Vec<i64> = (0..count)
+        .map(|_| low + i64::try_from(rng.next_u64() % span).unwrap())
+        .collect();
+    times.sort_unstable();
+    let pairs: Vec<(i64, Option<f64>)> = times.into_iter().map(|time| (time, close(rng))).collect();
+    bars_with_gaps(&pairs)
+}
+
+/// A random number from 0 to `n - 1`.
+pub(crate) fn below(rng: &mut Rng, n: usize) -> usize {
+    usize::try_from(rng.next_u64() % u64::try_from(n).unwrap()).unwrap()
+}
+
+fn time_values(input: &Dataset) -> Vec<i64> {
+    match input.key().map(|key| &key.values) {
+        Some(ColumnValues::Timestamp(times)) => times.iter().map(|t| t.0).collect(),
+        other => panic!("expected a time key, got {other:?}"),
     }
 }

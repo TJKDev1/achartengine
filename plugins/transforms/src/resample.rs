@@ -2,7 +2,7 @@
 
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
-    Schema, Timestamp, first_changed_row,
+    Schema, SentEnd, Timestamp, changes_from_row, first_changed_row,
 };
 use alloc::format;
 use alloc::string::String;
@@ -43,6 +43,8 @@ pub struct Resample {
     starts: Vec<usize>,
     /// How many rows the input had after the last update.
     input_rows: usize,
+    /// Where the output bars sent end, `None` while none were.
+    sent_end: Option<SentEnd>,
 }
 
 impl Resample {
@@ -55,6 +57,7 @@ impl Resample {
             period,
             starts: Vec::new(),
             input_rows: 0,
+            sent_end: None,
         })
     }
 
@@ -108,6 +111,15 @@ impl Resample {
             }
         }
         output.into_dataset(bars)
+    }
+
+    /// Where the output bars end: the bucket of the last one. Buckets don't repeat, so it is
+    /// the only bar at its time.
+    fn end(&self, bars: &InputBars<'_>) -> Result<Option<SentEnd>, NodeError> {
+        let Some(time) = self.starts.last().and_then(|&row| bars.time.get(row)) else {
+            return Ok(None);
+        };
+        Ok(SentEnd::of_times(&[self.bucket(*time)?]))
     }
 
     /// When the bucket holding `time` starts.
@@ -166,37 +178,18 @@ impl Node for Resample {
         };
         let Some(first_row) = changed else {
             self.input_rows = bars.time.len();
-            return Ok(vec![vec![Change::Reset(self.rebuild_from(0, 0, &bars)?)]]);
+            let rows = self.rebuild_from(0, 0, &bars)?;
+            self.sent_end = SentEnd::of(&rows);
+            return Ok(vec![vec![Change::Reset(rows)]]);
         };
         let sent = self.starts.len();
+        let sent_end = self.sent_end;
         let first_bar = self.first_changed_bar(first_row, &bars)?;
         let rebuild_row = self.starts.get(first_bar).copied().unwrap_or(first_row);
         self.input_rows = bars.time.len();
         let rows = self.rebuild_from(first_bar, rebuild_row, &bars)?;
-        Ok(vec![vec![change_for(
-            first_bar,
-            sent,
-            self.starts.len(),
-            rows,
-        )]])
-    }
-}
-
-/// The change that replaces the output bars from `first_bar` on with `rows`, when `sent` bars
-/// were sent before and there are `now` bars after.
-///
-/// An append if the rebuild starts after the last bar sent, an update of the last row if it
-/// replaces only that bar with one bar, and otherwise a revise of the bars from `first_bar` on.
-fn change_for(first_bar: usize, sent: usize, now: usize, rows: Dataset) -> Change {
-    if first_bar == sent {
-        Change::Append(rows)
-    } else if first_bar + 1 == sent && now == sent {
-        Change::UpdateLast(rows)
-    } else {
-        Change::Revise {
-            rows: first_bar..sent,
-            with: rows,
-        }
+        self.sent_end = self.end(&bars)?;
+        Ok(vec![changes_from_row(first_bar, sent, rows, sent_end)])
     }
 }
 

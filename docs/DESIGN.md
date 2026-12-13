@@ -236,7 +236,7 @@ update_last(row)         // last row changed (forming bar)
 revise(rows, with)       // rows start..end replaced; `with` may be longer or shorter
 ```
 
-The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `achart-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row.
+The `Recompute` adapter turns all four messages into "here is the full input, give me the full output", so a beginner's indicator is one function. It lives in `achart-core`, as `Recompute` and the `Recomputed` node, so native nodes can use it before the SDK exists. It compares each new output with the last one it sent and sends only the rows from the first that differs, so the nodes after it still get appends and updates of the last row. The rows that are new go out as an append of their own, after the change that replaces the rows before them, since an alert and a live broker's order gate act only on appends. A row is new if it comes after every row sent: keyed after the last key sent, or at that key beyond the rows already sent with it. `changes_from_row` in `achart-core` applies this rule for `Recomputed` and for the incremental nodes, such as the SMA, the EMA, `Resample` and `Align`. When only the last row is replaced and none takes its place, the first new row goes out as an update of the last row, because a revise that removed a live row would make the rows after it history.
 
 An append means new rows at the live end: the alert sink fires for an append's rows, and a live broker's order gate passes only those. A node whose output is empty when older rows arrive would send them on as an append, since an empty output is a prefix of anything, so the graph guards against it. When a change on any input of a node carries history, each append the node returns goes on as a revise of no rows at the end of the output, which applies the same ([ADR 0037](adr/0037-history-never-arrives-as-an-append.md)). Bar replay sends the bars the clock reaches as a revise at the end too, since they are history.
 
@@ -378,7 +378,7 @@ Each one is the **smallest version** that proves its extension point works end t
 |---|------------|--------|
 | T1 | CSV bar `source` + a seeded random-walk `source` | Sources, datasets, the journal |
 | T2 | `resample` transform (1m → 5m) | Transforms, the update protocol |
-| T3 | SMA (with `Recompute`) and incremental EMA | Both plugin styles; compute chaining (EMA of SMA) |
+| T3 | SMA and EMA | Incremental indicators; compute chaining (EMA of SMA) |
 | T4 | Candle + line `series` | Draw lists, scales, the wgpu frontend |
 | T5 | Non-time chart: volume profile | The generic data model (D4) |
 | T6 | Trendline `tool` | Hit-testing, handles, saved state, undo |

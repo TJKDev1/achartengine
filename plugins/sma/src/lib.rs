@@ -8,16 +8,14 @@
 use achart_indicators::Sma;
 use achart_sdk::Settings;
 use achart_sdk::core::ColumnType;
-use achart_sdk::core::Recomputed;
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 /// The SMA the settings describe.
-fn sma(settings: &Settings) -> Result<Recomputed<Sma>, String> {
+fn sma(settings: &Settings) -> Result<Sma, String> {
     let column = settings.str("column")?;
     // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error.
     let period = u32::try_from(settings.int("period")?).unwrap_or(0);
-    let sma = Sma::new(column, period).ok_or("the period must be from 1 to u32::MAX")?;
-    Ok(Recomputed::new(sma))
+    Sma::new(column, period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
 }
 
 /// The SMA's settings, which the host checks and an app shows as a form (ADR 0040).

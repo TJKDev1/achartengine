@@ -64,8 +64,8 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "csv" => Box::new(CsvBars::parse(&csv()).unwrap()),
         "replay" => Box::new(BarReplay::new(columns)),
         "five_minutes" => Box::new(Resample::new(5 * MINUTE).unwrap()),
-        "fast" => Box::new(Recomputed::new(Sma::new("close", 5).unwrap())),
-        "slow" => Box::new(Recomputed::new(Sma::new("close", 20).unwrap())),
+        "fast" => Box::new(Sma::new("close", 5).unwrap()),
+        "slow" => Box::new(Sma::new("close", 20).unwrap()),
         // An SMA's output column is `sma`.
         "ema_of_slow" => Box::new(Ema::new("sma", 10).unwrap()),
         "profile" => Box::new(Recomputed::new(VolumeProfile::new(5.0).unwrap())),

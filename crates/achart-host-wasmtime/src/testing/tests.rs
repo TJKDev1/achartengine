@@ -4,7 +4,7 @@
 use achart_abi::SettingsCodec;
 use std::ops::Range;
 
-use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Timestamp};
+use achart_core::{Change, Column, ColumnValues, Dataset, Node, Timestamp};
 use achart_indicators::Sma;
 
 use achart_host::manifest::{self, Manifest, Role, StaticManifest};
@@ -98,7 +98,7 @@ fn settings(period: u32, column: &str) -> Vec<u8> {
 }
 
 fn native_sma(period: u32, column: &str) -> Box<dyn Node> {
-    Box::new(Recomputed::new(Sma::new(column, period).unwrap()))
+    Box::new(Sma::new(column, period).unwrap())
 }
 
 fn wasm_sma(period: u32, column: &str) -> Box<dyn Node> {

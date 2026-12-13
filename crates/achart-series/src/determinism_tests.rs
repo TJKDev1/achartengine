@@ -12,7 +12,7 @@ use crate::{
     histogram, line,
 };
 use achart_core::NodeDescription;
-use achart_core::{Graph, NodeId, Recomputed, Timestamp};
+use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_indicators::{Ema, Sma};
@@ -53,10 +53,7 @@ fn run() -> Slice {
         Box::new(RandomWalk::new(100.0, 0.05).unwrap()),
         describe("walk"),
     );
-    let sma = graph.add_node(
-        Box::new(Recomputed::new(Sma::new("close", 10).unwrap())),
-        describe("sma"),
-    );
+    let sma = graph.add_node(Box::new(Sma::new("close", 10).unwrap()), describe("sma"));
     let ema_of_sma = graph.add_node(
         Box::new(Ema::new("sma", 8).unwrap()),
         describe("ema_of_sma"),
