@@ -25,6 +25,11 @@ pub enum ColorToken {
     Chrome,
     /// Over everything behind a dialog, see-through.
     Scrim,
+    /// The mark of real-money trading. Host-only: only the host draws it, outside every plugin's
+    /// area, and only trusted layers set it (ADR 0061).
+    Live,
+    /// The mark of paper trading. Host-only, as [`Live`](Self::Live) is.
+    Paper,
     /// Text and labels.
     Text,
     /// Secondary text, such as hints.
@@ -87,6 +92,18 @@ pub enum ColorToken {
     UpText,
     /// Falling prices and changes written as text.
     DownText,
+    /// The body of a rising candle. A see-through body draws a hollow candle.
+    CandleUpBody,
+    /// The outline of a rising candle's body.
+    CandleUpBorder,
+    /// The wick of a rising candle, above and below its body.
+    CandleUpWick,
+    /// The body of a falling candle.
+    CandleDownBody,
+    /// The outline of a falling candle's body.
+    CandleDownBorder,
+    /// The wick of a falling candle.
+    CandleDownWick,
     /// Areas filled above a baseline, a see-through [`Up`](Self::Up).
     UpFill,
     /// Areas filled below a baseline, a see-through [`Down`](Self::Down).
@@ -145,7 +162,7 @@ pub enum ColorToken {
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 63] = [
+    pub const ALL: [Self; 71] = [
         Self::Background,
         Self::Surface1,
         Self::Surface2,
@@ -153,6 +170,8 @@ impl ColorToken {
         Self::Surface4,
         Self::Chrome,
         Self::Scrim,
+        Self::Live,
+        Self::Paper,
         Self::Text,
         Self::TextMuted,
         Self::TextFaint,
@@ -183,6 +202,12 @@ impl ColorToken {
         Self::Down,
         Self::UpText,
         Self::DownText,
+        Self::CandleUpBody,
+        Self::CandleUpBorder,
+        Self::CandleUpWick,
+        Self::CandleDownBody,
+        Self::CandleDownBorder,
+        Self::CandleDownWick,
         Self::UpFill,
         Self::DownFill,
         Self::Line,
@@ -223,6 +248,8 @@ impl ColorToken {
             Self::Surface4 => "color.surface-4",
             Self::Chrome => "color.chrome",
             Self::Scrim => "color.scrim",
+            Self::Live => "color.live",
+            Self::Paper => "color.paper",
             Self::Text => "color.text",
             Self::TextMuted => "color.text-muted",
             Self::TextFaint => "color.text-faint",
@@ -253,6 +280,12 @@ impl ColorToken {
             Self::Down => "color.down",
             Self::UpText => "color.up-text",
             Self::DownText => "color.down-text",
+            Self::CandleUpBody => "color.candle-up-body",
+            Self::CandleUpBorder => "color.candle-up-border",
+            Self::CandleUpWick => "color.candle-up-wick",
+            Self::CandleDownBody => "color.candle-down-body",
+            Self::CandleDownBorder => "color.candle-down-border",
+            Self::CandleDownWick => "color.candle-down-wick",
             Self::UpFill => "color.up-fill",
             Self::DownFill => "color.down-fill",
             Self::Line => "color.line",
@@ -299,6 +332,14 @@ impl ColorToken {
             3 => Self::Surface3,
             _ => Self::Surface4,
         }
+    }
+
+    /// Whether only the host may draw the token and only trusted layers set it:
+    /// [`Live`](Self::Live) and [`Paper`](Self::Paper). A plugin's draw command that names one
+    /// is refused, and a value of another token that refers to one is dropped (ADR 0061).
+    #[must_use]
+    pub const fn is_host_only(self) -> bool {
+        matches!(self, Self::Live | Self::Paper)
     }
 
     /// Whether the token is one of the five steps of the ladder.

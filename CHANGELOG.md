@@ -156,6 +156,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   the crosshair follows the muted text. `color.line` follows `color.series-1`, so the
   `color-blind` layer draws lines blue instead of black, and that layer's down and drawing
   colours are darkened to reach 3 to 1 on every panel (#266, ADR 0061).
+- **draw, market-series:** `Layer` has `trusted` and `about` fields, so code that builds one
+  as a literal has to set them, and `Reason` and `Warning` have new variants. `CandleStyle`
+  takes `CandleColors` for each direction and a `line_width` in place of `wick_width`. A tool
+  plugin's paint that names `color.live` or `color.paper` is refused (#266, ADR 0061).
 
 ### Added
 
@@ -246,6 +250,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
   danger and info, with `size.text-sm`, `size.text-lg`, `radius.large` and the widths of the
   selected-row mark, the selected-option underline and the heading rule. The `color-blind` layer
   sets the eight series colours from Okabe and Ito's palette (#266, ADR 0061).
+- **draw, desktop:** the host-only marks of live and paper trading, `color.live` and
+  `color.paper`. Only trusted layers set them: the built-in layers, and in the desktop host the
+  user's changes. No other value may refer to them. While they lie too close to each other or to
+  another colour, the topmost layer that sets them loses its values for both, with
+  `Warning::MarksTooClose`. The series hues 3, 5, 7 and 8 and `color.info` moved to leave room
+  for the live mark's blue (#266, ADR 0061).
+- **draw, market-series:** six candle tokens, `color.candle-up-body` to
+  `color.candle-down-wick`. Candles draw each wick in two parts, above and below the body, and
+  an outline around each body, so a see-through body draws a hollow candle (#266, ADR 0061).
+- **draw:** a theme file's `about.name`, `about.author`, `about.version`, `about.description`
+  and `about.license`, which `ThemeFile` writes back and `Theme::about` gives (#266, ADR 0061).
 - **Plugins:** the plugin ABI in `achart-abi` (#103, ADR 0001), and plugins that run as graph
   nodes on wasmtime (#104).
 - **Plugins:** `achart-sdk` for writing plugins in Rust (#106), with a test harness for a

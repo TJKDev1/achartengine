@@ -120,6 +120,8 @@ impl ThemeLayer {
             skipped: old.skipped,
             bad_values: old.bad_values,
             renamed: old.renamed,
+            trusted: old.trusted,
+            about: old.about,
         };
         new.bad_values.retain(|(token, _)| !sets.contains(token));
         for name in &skipped {

@@ -222,9 +222,14 @@ impl ThemeStack {
     }
 
     /// Puts the layer in the file at `path` on top, named `name`, unless there's no such file.
+    /// The user's changes may set the host-only tokens, and a workspace's, which may come from
+    /// someone else, may not (ADR 0061).
     fn read_changes(&mut self, source: ThemeSource, path: &Path, name: &str) {
         match read(path, name) {
-            Ok(file) => self.layers.push(file.layer),
+            Ok(mut file) => {
+                file.layer.trusted = matches!(source, ThemeSource::User);
+                self.layers.push(file.layer);
+            }
             Err(FileProblem::Missing) => {}
             Err(problem) => self.report(source, problem),
         }

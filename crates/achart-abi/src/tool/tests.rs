@@ -398,6 +398,49 @@ fn a_token_this_build_doesnt_know_is_refused() {
     );
 }
 
+#[test]
+fn a_host_only_token_is_refused() {
+    let scrim = ColorToken::Scrim;
+    for paint in [Paint::Token(scrim), Paint::Raised(scrim, 1)] {
+        let drawn = Response::Drawn(Drawn {
+            commands: vec![Command::FillRects {
+                color: paint,
+                rects: Vec::new(),
+            }],
+            parts: Vec::new(),
+        });
+        let bytes = drawn.encode().unwrap();
+        for host_only in ["color.live", "color.paper"] {
+            let named = replace_name(&bytes, scrim.name(), host_only);
+            assert!(
+                matches!(
+                    Response::decode(&named),
+                    Err(DecodeError::Malformed { expected, .. }) if expected.starts_with("a paint")
+                ),
+                "{host_only} in {paint:?}"
+            );
+        }
+    }
+}
+
+/// `bytes` with the first string `from` replaced by `to`. MessagePack writes a string under 32
+/// bytes as `0xa0` plus its length, then the bytes, so the length byte changes too.
+fn replace_name(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let length = |name: &str| u8::try_from(0xa0 + name.len()).unwrap();
+    let mut written = vec![length(from)];
+    written.extend_from_slice(from.as_bytes());
+    let at = bytes
+        .windows(written.len())
+        .position(|window| window == written)
+        .unwrap();
+    let mut replaced = bytes.to_vec();
+    replaced.splice(
+        at..at + written.len(),
+        [length(to)].into_iter().chain(to.bytes()),
+    );
+    replaced
+}
+
 /// `bytes` with the first `from` replaced by `to`, of the same length.
 fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let at = bytes

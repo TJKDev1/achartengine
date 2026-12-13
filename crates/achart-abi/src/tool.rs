@@ -457,15 +457,17 @@ fn write_paint(writer: &mut Writer, paint: Paint) {
     }
 }
 
-/// Reads a paint. A token name this build doesn't know is an error (ADR 0048), and so is a step
-/// count above 255.
+/// Reads a paint. A token name this build doesn't know is an error (ADR 0048), and so are a
+/// host-only token, which only the host draws (ADR 0061), and a step count above 255.
 fn read_paint(reader: &mut Reader<'_>) -> Result<Paint, DecodeError> {
     const EXPECTED: &str = "a paint: [0, 0xRRGGBBAA], [1, a colour token's name], \
                             [2, a colour token's name, steps] or [3, steps]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let token = |reader: &mut Reader<'_>| {
-        ColorToken::from_name(reader.str(EXPECTED)?).ok_or(malformed(EXPECTED, at))
+        ColorToken::from_name(reader.str(EXPECTED)?)
+            .filter(|token| !token.is_host_only())
+            .ok_or(malformed(EXPECTED, at))
     };
     let steps = |reader: &mut Reader<'_>| {
         u8::try_from(reader.uint(EXPECTED)?).map_err(|_overflow| malformed(EXPECTED, at))

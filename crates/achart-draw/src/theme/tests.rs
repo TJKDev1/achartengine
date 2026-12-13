@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 mod commands;
 mod file;
+mod marks;
 mod surface;
 mod typed;
 
@@ -119,8 +120,8 @@ fn every_built_in_theme_meets_wcag_aa() {
     }
     assert_eq!(
         pairs().len(),
-        144,
-        "6 colours on steps 0 to 4, 25 on steps 0 to 3, 6 on steps 0 and 1, and 2 on the chrome"
+        164,
+        "6 colours on steps 0 to 4, 30 on steps 0 to 3, 6 on steps 0 and 1, and 2 on the chrome"
     );
 }
 
@@ -157,7 +158,7 @@ fn low_contrast_is_a_warning() {
     let warnings: Vec<_> = theme
         .warnings()
         .iter()
-        .map(|warning| {
+        .filter_map(|warning| {
             let Warning::LowContrast {
                 front,
                 back,
@@ -166,15 +167,15 @@ fn low_contrast_is_a_warning() {
                 minimum,
             } = warning
             else {
-                panic!("{warning:?}");
+                return None;
             };
-            (
+            Some((
                 *front,
                 *back,
                 *step,
                 (ratio * 100.0).round() / 100.0,
                 *minimum,
-            )
+            ))
         })
         .filter(|(front, ..)| *front == ColorToken::Text)
         .take(3)
@@ -439,8 +440,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 110,
-        "63 colours, 18 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 118,
+        "71 colours, 18 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();

@@ -15,6 +15,7 @@
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -37,10 +38,14 @@ pub(super) struct Resolution {
     pub(super) raised: BTreeMap<Token, Vec<Resolved>>,
 }
 
-/// Resolves `layers` on the base for `mode`.
-pub(super) fn resolve(layers: &[Layer], mode: Mode) -> Resolution {
+/// Resolves `layers` on the base for `mode`, skipping the values in `dropped` without a warning.
+pub(super) fn resolve(
+    layers: &[Layer],
+    mode: Mode,
+    dropped: BTreeSet<(Origin, Token)>,
+) -> Resolution {
     let base = base::values(mode);
-    let ground = resolve_on(layers, mode, &base, 0, BTreeSet::new());
+    let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
     // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
     let steps: Vec<BTreeMap<Token, Operand>> = (1..=Theme::TOP_STEP)
@@ -157,6 +162,13 @@ struct Pending {
 /// without this value on it.
 struct Restart(Origin, Token, Reason);
 
+/// Why a lookup stops a value's evaluation: the round has to start again, or the value refers to
+/// `color.live` or `color.paper`, which only the other mark may.
+enum Stop {
+    Restart(Restart),
+    HostOnly(String),
+}
+
 impl<'a> Resolver<'a> {
     fn new(layers: &'a [Layer], mode: Mode, base: &'a BTreeMap<Token, Value>, step: u8) -> Self {
         Self {
@@ -230,6 +242,11 @@ impl<'a> Resolver<'a> {
             if self.dropped.contains(&(origin, token)) {
                 continue;
             }
+            if is_host_only(token) && !self.trusted(origin) {
+                self.dropped.insert((origin, token));
+                self.warn(origin, token, None, Reason::Untrusted);
+                continue;
+            }
             self.path.push(Pending {
                 height,
                 token,
@@ -260,7 +277,8 @@ impl<'a> Resolver<'a> {
                     return Ok((origin, found));
                 }
                 Ok(Err(reason)) => reason,
-                Err(Failure::Lookup(restart)) => return Err(restart),
+                Err(Failure::Lookup(Stop::Restart(restart))) => return Err(restart),
+                Err(Failure::Lookup(Stop::HostOnly(name))) => Reason::HostOnly(name),
                 Err(Failure::UnknownToken(name)) => Reason::UnknownToken(name),
                 Err(Failure::WrongKind) => Reason::WrongKind,
                 Err(Failure::BadCall(function)) => Reason::BadCall(function),
@@ -297,6 +315,17 @@ impl<'a> Resolver<'a> {
             candidates.push((Origin::Base, value));
         }
         candidates
+    }
+
+    /// Whether the value from `origin` may set a host-only token: the base's, or a trusted
+    /// layer's.
+    fn trusted(&self, origin: Origin) -> bool {
+        match origin {
+            Origin::Base => true,
+            Origin::Layer { index, .. } => {
+                self.layers.get(index).is_some_and(|layer| layer.trusted)
+            }
+        }
     }
 
     /// The value the base alone gives `token`. The base's values are tested to resolve, so the
@@ -388,18 +417,18 @@ struct Scope<'r, 'a> {
 
 impl Scope<'_, '_> {
     /// The surface `raise` steps above the one the stack is resolved on, at most step 4.
-    fn surface(&mut self, raise: u8) -> Result<Operand, Failure<Restart>> {
+    fn surface(&mut self, raise: u8) -> Result<Operand, Failure<Stop>> {
         self.depend((self.origin, self.token))?;
         let step = self.resolver.step.saturating_add(raise);
         self.read(self.height, ColorToken::surface(step).into())
     }
 
     /// The value of `token` on the bottom `height` layers, noting what it depends on.
-    fn read(&mut self, height: usize, token: Token) -> Result<Operand, Failure<Restart>> {
+    fn read(&mut self, height: usize, token: Token) -> Result<Operand, Failure<Stop>> {
         let found = self
             .resolver
             .token(height, token)
-            .map_err(Failure::Lookup)?;
+            .map_err(|restart| Failure::Lookup(Stop::Restart(restart)))?;
         self.blame = self.blame.max(found.blame);
         if let Some(chain) = found.surface_chain {
             self.depend(topmost(chain, (self.origin, self.token)))?;
@@ -409,9 +438,9 @@ impl Scope<'_, '_> {
 
     /// Notes that the value depends on `{surface}` by a chain whose topmost value is `chain`,
     /// or restarts the round if a ladder token is being evaluated.
-    fn depend(&mut self, chain: Blame) -> Result<(), Failure<Restart>> {
+    fn depend(&mut self, chain: Blame) -> Result<(), Failure<Stop>> {
         if let Some(restart) = self.resolver.ladder_chain(chain) {
-            return Err(Failure::Lookup(restart));
+            return Err(Failure::Lookup(Stop::Restart(restart)));
         }
         self.surface_chain = Some(
             self.surface_chain
@@ -428,9 +457,9 @@ fn topmost(a: Blame, b: Blame) -> Blame {
 }
 
 impl Lookup for Scope<'_, '_> {
-    type Error = Restart;
+    type Error = Stop;
 
-    fn token(&mut self, name: &str, below: bool) -> Result<Operand, Failure<Restart>> {
+    fn token(&mut self, name: &str, below: bool) -> Result<Operand, Failure<Stop>> {
         if let (false, Some(raise)) = (below, surface_reference(name)) {
             return self.surface(raise);
         }
@@ -438,6 +467,9 @@ impl Lookup for Scope<'_, '_> {
         let token = Token::from_name(name)
             .or_else(|| Token::from_old_name(name))
             .ok_or_else(unknown)?;
+        if is_host_only(token) && !is_host_only(self.token) {
+            return Err(Failure::Lookup(Stop::HostOnly(name.to_owned())));
+        }
         let height = match (below, self.origin) {
             (false, Origin::Base | Origin::Layer { .. }) => self.height,
             (true, Origin::Layer { index, .. }) => index,
@@ -458,6 +490,19 @@ fn surface_reference(name: &str) -> Option<u8> {
         "+3" => Some(3),
         "+4" => Some(4),
         _ => None,
+    }
+}
+
+/// Whether `token` is a host-only colour, `color.live` or `color.paper`.
+const fn is_host_only(token: Token) -> bool {
+    match token {
+        Token::Color(color) => color.is_host_only(),
+        Token::Length(_)
+        | Token::Motion(_)
+        | Token::Knob(_)
+        | Token::Font(_)
+        | Token::Weight(_)
+        | Token::Dash(_) => false,
     }
 }
 
