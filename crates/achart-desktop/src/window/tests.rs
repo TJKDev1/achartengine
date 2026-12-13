@@ -15,7 +15,7 @@ use winit::event::WindowEvent;
 use winit::window::Theme as SystemTheme;
 
 use super::{
-    MultiWindowApp, ONLY, OneWindow, PendingDrops, attributes, last_call, monotonic_now,
+    IconSize, MultiWindowApp, ONLY, OneWindow, PendingDrops, attributes, last_call, monotonic_now,
     next_step_at, system_mode_change, windows_to_change,
 };
 use crate::tests::empty_folder;
@@ -451,6 +451,120 @@ fn an_icon_needs_four_bytes_for_each_pixel() {
             "{case}: the cause"
         );
     }
+}
+
+/// An icon of square sizes with these sides, each image filled with its side so a test can
+/// tell them apart.
+fn icon_of(sides: &[u32]) -> WindowIcon {
+    let image = |side: u32| {
+        let len = usize::try_from(side * side * 4).unwrap();
+        (vec![u8::try_from(side).unwrap(); len], side, side)
+    };
+    let (&first, rest) = sides.split_first().unwrap();
+    let (rgba, width, height) = image(first);
+    let mut icon = WindowIcon::from_rgba(rgba, width, height).unwrap();
+    for &side in rest {
+        let (rgba, width, height) = image(side);
+        icon = icon.with_rgba(rgba, width, height).unwrap();
+    }
+    icon
+}
+
+fn sides(icon: &WindowIcon) -> Vec<u32> {
+    icon.sizes.iter().map(|size| size.side).collect()
+}
+
+#[test]
+fn an_icon_keeps_its_sizes_smallest_first() {
+    assert_eq!(sides(&icon_of(&[64, 16, 32])), [16, 32, 64]);
+    assert_eq!(
+        sides(&icon_of(&[32, 16, 32])),
+        [16, 32],
+        "a size again replaces the first"
+    );
+    let wide = WindowIcon::from_rgba(vec![0; 4 * 2 * 4], 4, 2).unwrap();
+    assert_eq!(sides(&wide), [4], "the longer side");
+    let tall = wide.with_rgba(vec![0; 3 * 6 * 4], 3, 6).unwrap();
+    assert_eq!(sides(&tall), [4, 6]);
+}
+
+#[test]
+fn a_bad_size_is_an_error() {
+    let Err(error) = icon_of(&[16]).with_rgba(vec![0; 3], 1, 1) else {
+        panic!("3 bytes make a pixel");
+    };
+    assert!(
+        error.to_string().starts_with("bad window icon: "),
+        "{error}"
+    );
+}
+
+/// The sides of Windows' small and large icon at `scale`.
+fn windows_sides(icon: &WindowIcon, scale: f64) -> (Option<u32>, Option<u32>) {
+    let side = |size: Option<&IconSize>| size.map(|size| size.side);
+    let (small, large) = icon.windows_sizes(scale);
+    (side(small), side(large))
+}
+
+#[test]
+fn windows_gets_the_smallest_size_big_enough() {
+    let icon = icon_of(&[16, 24, 32, 48, 64]);
+    for (scale, small, large) in [
+        (1.0, 16, 32),
+        (1.25, 24, 48),
+        (1.5, 24, 48),
+        (2.0, 32, 64),
+        (3.0, 48, 64),
+    ] {
+        assert_eq!(
+            windows_sides(&icon, scale),
+            (Some(small), Some(large)),
+            "at {scale}"
+        );
+    }
+    assert_eq!(
+        windows_sides(&icon_of(&[8, 12]), 1.0),
+        (Some(12), Some(12)),
+        "none big enough"
+    );
+    assert_eq!(
+        windows_sides(&icon_of(&[16]), 1.0),
+        (Some(16), Some(16)),
+        "one size"
+    );
+}
+
+#[test]
+fn x11_gets_the_largest_size() {
+    let largest = icon_of(&[32, 16, 48]).largest().map(|size| size.side);
+    assert_eq!(largest, Some(48));
+}
+
+/// Only Linux's icons can be told apart: Windows' show a handle in `Debug`, and macOS keeps
+/// none. CI's mutation tests run on Linux.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_size_again_replaces_the_old_image() {
+    let icon = icon_of(&[2]).with_rgba(vec![9; 2 * 2 * 4], 2, 2).unwrap();
+    let kept = icon.largest().map(|size| format!("{:?}", size.icon));
+    let new = WindowIcon::from_rgba(vec![9; 2 * 2 * 4], 2, 2).unwrap();
+    let new = new.largest().map(|size| format!("{:?}", size.icon));
+    assert_eq!(kept, new);
+}
+
+/// Linux only, as above.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_x11_window_gets_the_largest_size() {
+    let options = WindowOptions {
+        title: String::new(),
+        step_every: Duration::from_millis(250),
+        theme: Theme::new(Mode::Dark),
+        icon: Some(icon_of(&[16, 32, 64])),
+    };
+    let icon = attributes("chart".into(), &options).window_icon;
+    let largest = icon_of(&[64]).largest().map(|size| size.icon.clone());
+    assert_eq!(format!("{icon:?}"), format!("{largest:?}"));
 }
 
 #[test]

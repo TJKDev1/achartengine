@@ -289,10 +289,32 @@ pub struct WindowOptions {
     pub icon: Option<WindowIcon>,
 }
 
-/// A window's icon: RGBA pixels, 8 bits a channel, row by row from the top left. The app
-/// rasterises its icon; the host only passes the pixels on.
+/// A window's icon in one or more sizes, each as RGBA pixels, 8 bits a channel, row by row from
+/// the top left. The app rasterises each size; the host gives the system the size that fits
+/// each place the icon shows.
+///
+/// Windows shows a small icon in the title bar and a large one in Alt+Tab and the taskbar, 16
+/// and 32 pixels across at 100% scale. It gets the smallest size at least that big, or the
+/// largest if none is, because scaling down blurs less than scaling up. winit gives X11 one image
+/// for every place, which it scales, so it gets the largest.
 #[derive(Clone, Debug)]
-pub struct WindowIcon(Icon);
+pub struct WindowIcon {
+    /// Smallest first, one for each side.
+    sizes: Vec<IconSize>,
+}
+
+/// One size of a [`WindowIcon`].
+#[derive(Clone, Debug)]
+struct IconSize {
+    /// The longer of the image's width and height, in pixels.
+    side: u32,
+    icon: Icon,
+}
+
+/// The sides of Windows' small and large icons at 100% scale, in pixels (`SM_CXSMICON` and
+/// `SM_CXICON`).
+const WINDOWS_SMALL_ICON: f64 = 16.0;
+const WINDOWS_LARGE_ICON: f64 = 32.0;
 
 impl WindowIcon {
     /// The icon of `width` by `height` pixels in `rgba`.
@@ -302,9 +324,65 @@ impl WindowIcon {
     /// [`DesktopError::Icon`] if `rgba` isn't `width * height * 4` bytes, or the system can't
     /// make an icon of it.
     pub fn from_rgba(rgba: Vec<u8>, width: u32, height: u32) -> Result<Self, DesktopError> {
-        Icon::from_rgba(rgba, width, height)
-            .map(Self)
-            .map_err(DesktopError::Icon)
+        Self { sizes: Vec::new() }.with_rgba(rgba, width, height)
+    }
+
+    /// The icon with another size, of `width` by `height` pixels in `rgba`. A drawing made for
+    /// 16 pixels keeps thin lines that a large one scaled down would blur. A size of the same
+    /// side as one the icon has replaces it.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_rgba`](Self::from_rgba).
+    pub fn with_rgba(
+        mut self,
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, DesktopError> {
+        let icon = Icon::from_rgba(rgba, width, height).map_err(DesktopError::Icon)?;
+        let size = IconSize {
+            side: width.max(height),
+            icon,
+        };
+        match self.sizes.binary_search_by_key(&size.side, |old| old.side) {
+            Ok(at) => {
+                if let Some(old) = self.sizes.get_mut(at) {
+                    *old = size;
+                }
+            }
+            Err(at) => self.sizes.insert(at, size),
+        }
+        Ok(self)
+    }
+
+    /// The size to show `at_least` pixels across: the smallest that big, or the largest.
+    fn fitting(&self, at_least: f64) -> Option<&IconSize> {
+        self.sizes
+            .iter()
+            .find(|size| f64::from(size.side) >= at_least)
+            .or_else(|| self.sizes.last())
+    }
+
+    /// The sizes for Windows' small and large icon in a window at `scale`.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "only Windows has a small and a large icon")
+    )]
+    fn windows_sizes(&self, scale: f64) -> (Option<&IconSize>, Option<&IconSize>) {
+        (
+            self.fitting(WINDOWS_SMALL_ICON * scale),
+            self.fitting(WINDOWS_LARGE_ICON * scale),
+        )
+    }
+
+    /// The size for X11, which takes one image.
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "Windows takes two sizes")
+    )]
+    fn largest(&self) -> Option<&IconSize> {
+        self.sizes.last()
     }
 }
 
@@ -436,17 +514,24 @@ impl PendingDrops {
     }
 }
 
-/// The attributes of a window titled `title`, with the icon in `options`.
+/// The attributes of a window titled `title`, with the icon in `options`. On Windows the sizes
+/// are those for 100% scale; `Runner::fit_icon` picks again once the window has its own.
 fn attributes(title: String, options: &WindowOptions) -> WindowAttributes {
-    let icon = options.icon.as_ref().map(|icon| icon.0.clone());
     let attributes = Window::default_attributes().with_title(title);
+    let Some(icon) = &options.icon else {
+        return attributes;
+    };
     // winit sets a window's icon as Windows' small icon only. The taskbar shows the large one.
     #[cfg(windows)]
-    let attributes = {
+    {
         use winit::platform::windows::WindowAttributesExtWindows as _;
-        attributes.with_taskbar_icon(icon.clone())
-    };
-    attributes.with_window_icon(icon)
+        let (small, large) = icon.windows_sizes(1.0);
+        attributes
+            .with_window_icon(small.map(|size| size.icon.clone()))
+            .with_taskbar_icon(large.map(|size| size.icon.clone()))
+    }
+    #[cfg(not(windows))]
+    attributes.with_window_icon(icon.largest().map(|size| size.icon.clone()))
 }
 
 /// The windows to open and those to close, so that the ones `shown` become the ones `wanted`.
@@ -614,6 +699,8 @@ impl<A: MultiWindowApp> Runner<A> {
         title: String,
     ) -> Result<Shown, DesktopError> {
         let window = Arc::new(event_loop.create_window(attributes(title, &self.options))?);
+        #[cfg(windows)]
+        self.fit_icon(&window);
         let size = window.inner_size();
         let renderer = match &self.gpu {
             Some(gpu) => {
@@ -630,6 +717,18 @@ impl<A: MultiWindowApp> Runner<A> {
             renderer,
             input: InputTranslator::new(),
         })
+    }
+
+    /// Gives Windows the icon sizes for `window`'s scale. At 150% the title bar shows the
+    /// small icon 24 pixels across, so the 16-pixel drawing would be scaled up.
+    #[cfg(windows)]
+    fn fit_icon(&self, window: &Window) {
+        use winit::platform::windows::WindowExtWindows as _;
+        if let Some(icon) = &self.options.icon {
+            let (small, large) = icon.windows_sizes(window.scale_factor());
+            window.set_window_icon(small.map(|size| size.icon.clone()));
+            window.set_taskbar_icon(large.map(|size| size.icon.clone()));
+        }
     }
 
     /// Runs one step if it's due, and sets when the loop wakes for the next.
@@ -746,6 +845,13 @@ impl<A: MultiWindowApp> Runner<A> {
             self.input(key, &input)?;
         }
         self.drops.add(key, event);
+        // Outside the match: clippy doesn't check the wildcard of a match with a `cfg` arm.
+        #[cfg(windows)]
+        if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+            && let Some(shown) = self.shown.get(&key)
+        {
+            self.fit_icon(&shown.window);
+        }
         match *event {
             WindowEvent::CloseRequested => {
                 self.app.close_requested(&mut self.host, key)?;
