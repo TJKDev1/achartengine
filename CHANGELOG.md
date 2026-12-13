@@ -380,6 +380,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **desktop:** `App::file_drop`, and `MultiWindowApp::file_drop` with the window's key, get
   the files dragged over a window and dropped on it as a `FileDrop`, each drag's files as one
   group, so an app can highlight the window and install the plugins dropped on it (#363).
+- **host, host-wasmtime:** `with_section` returns a module with its custom sections called
+  `name` replaced by one with the given payload, added last, so a test can run a plugin's code
+  under another manifest. The `testing` module of `achart-host-wasmtime` re-exports it (#370).
 
 ### Changed
 

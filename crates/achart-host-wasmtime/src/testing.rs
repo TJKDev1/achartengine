@@ -32,6 +32,9 @@ use achart_host::manifest::Role;
 /// Reads the settings schema in a plugin's module, so a test can check what the plugin declares
 /// (ADR 0040).
 pub use achart_host::read_settings_schema;
+/// Puts a custom section in a plugin's module in place of any of that name, so a test can run
+/// the plugin's code under another manifest (#370).
+pub use achart_host::with_section;
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,

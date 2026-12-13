@@ -7,6 +7,7 @@ use achart_abi::{
 };
 use alloc::format;
 use alloc::string::ToString;
+use alloc::vec::Vec;
 
 use crate::PluginError;
 
@@ -94,6 +95,36 @@ pub fn read_commands(wasm: &[u8]) -> Result<Commands, PluginError> {
         .map_err(|error| PluginError::InvalidModule(format!("invalid commands: {error}")))
 }
 
+/// The module `wasm` with its custom sections called `name` replaced by one holding `payload`,
+/// added after the other sections, which keep their order. A test runs a plugin's code under
+/// another manifest this way, as in `with_section(&wasm, manifest::SECTION, &bytes)`, for
+/// example the next version of a plugin that asks for more on upgrade. The module gets the
+/// section even if it had none called `name`.
+///
+/// # Errors
+///
+/// [`PluginError::InvalidModule`] if `wasm` isn't a WebAssembly module, a section's size is cut
+/// off, or a section or a custom section's name runs past its end.
+pub fn with_section(wasm: &[u8], name: &str, payload: &[u8]) -> Result<Vec<u8>, PluginError> {
+    let mut rest = strip_header(wasm)?;
+    let mut module = HEADER.to_vec();
+    while let Some((section, after)) = split_section(rest)? {
+        rest = after;
+        if section.id == CUSTOM && custom_name(section.contents)?.0 == name.as_bytes() {
+            continue;
+        }
+        module.extend_from_slice(section.bytes);
+    }
+    let mut contents = Vec::new();
+    write_leb128(&mut contents, name.len());
+    contents.extend_from_slice(name.as_bytes());
+    contents.extend_from_slice(payload);
+    module.push(CUSTOM);
+    write_leb128(&mut module, contents.len());
+    module.extend(contents);
+    Ok(module)
+}
+
 /// The payloads of the custom sections the host reads.
 struct Sections<'a> {
     manifest: &'a [u8],
@@ -133,27 +164,17 @@ impl<'a> Optional<'a> {
 /// Finds the manifest, the settings schema, the services and the commands among the module's
 /// sections.
 fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
-    let invalid = |message: &str| PluginError::InvalidModule(message.into());
-    let mut rest = wasm
-        .strip_prefix(&HEADER)
-        .ok_or_else(|| invalid("not a WebAssembly module"))?;
+    let mut rest = strip_header(wasm)?;
     let mut manifest = None;
     let mut settings = Optional::default();
     let mut services = Optional::default();
     let mut commands = Optional::default();
-    while let Some((&id, after_id)) = rest.split_first() {
-        let (size, after_size) = read_u32(after_id)
-            .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
-        let (contents, after) = usize::try_from(size)
-            .ok()
-            .and_then(|size| after_size.split_at_checked(size))
-            .ok_or_else(|| invalid("a section runs past the end of the module"))?;
+    while let Some((section, after)) = split_section(rest)? {
         rest = after;
-        if id != CUSTOM {
+        if section.id != CUSTOM {
             continue;
         }
-        let (name, payload) = read_name(contents)
-            .ok_or_else(|| invalid("a custom section's name runs past the section"))?;
+        let (name, payload) = custom_name(section.contents)?;
         if name == SECTION.as_bytes() && manifest.replace(payload).is_some() {
             return Err(invalid("the module has two achart.manifest sections"));
         }
@@ -174,6 +195,53 @@ fn read_sections(wasm: &[u8]) -> Result<Sections<'_>, PluginError> {
         services,
         commands,
     })
+}
+
+/// A section of a module.
+struct Section<'a> {
+    id: u8,
+    /// The whole section: its id, its size and its contents.
+    bytes: &'a [u8],
+    contents: &'a [u8],
+}
+
+/// The module's sections, after the header.
+fn strip_header(wasm: &[u8]) -> Result<&[u8], PluginError> {
+    wasm.strip_prefix(&HEADER)
+        .ok_or_else(|| invalid("not a WebAssembly module"))
+}
+
+/// Splits the section at the start of `sections` off the ones after it, or `None` if no
+/// section is left.
+fn split_section(sections: &[u8]) -> Result<Option<(Section<'_>, &[u8])>, PluginError> {
+    let Some((&id, after_id)) = sections.split_first() else {
+        return Ok(None);
+    };
+    let (size, after_size) = read_u32(after_id)
+        .ok_or_else(|| invalid("a section's size is cut off or doesn't fit in 32 bits"))?;
+    let past_end = || invalid("a section runs past the end of the module");
+    let size = usize::try_from(size).map_err(|_too_large| past_end())?;
+    let (contents, after) = after_size.split_at_checked(size).ok_or_else(past_end)?;
+    let (bytes, _after) = sections
+        .split_at_checked(sections.len() - after.len())
+        .ok_or_else(past_end)?;
+    Ok(Some((
+        Section {
+            id,
+            bytes,
+            contents,
+        },
+        after,
+    )))
+}
+
+/// Splits a custom section's contents into its name and its payload.
+fn custom_name(contents: &[u8]) -> Result<(&[u8], &[u8]), PluginError> {
+    read_name(contents).ok_or_else(|| invalid("a custom section's name runs past the section"))
+}
+
+fn invalid(message: &str) -> PluginError {
+    PluginError::InvalidModule(message.into())
 }
 
 fn decode_manifest(payload: &[u8]) -> Result<Manifest, PluginError> {
@@ -202,6 +270,22 @@ fn read_u32(bytes: &[u8]) -> Option<(u32, &[u8])> {
         }
     }
     None
+}
+
+/// Appends `value` to `bytes` in unsigned LEB128.
+///
+/// A `usize` takes at most ten groups of seven bits. The loop is bounded by that so a broken
+/// condition can't spin forever.
+fn write_leb128(bytes: &mut Vec<u8>, mut value: usize) {
+    for _ in 0..10 {
+        let [low, ..] = (value & 0x7f).to_le_bytes();
+        value >>= 7;
+        if value == 0 {
+            bytes.push(low);
+            return;
+        }
+        bytes.push(low + 0x80);
+    }
 }
 
 #[cfg(test)]

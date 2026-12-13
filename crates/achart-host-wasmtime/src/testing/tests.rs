@@ -6,12 +6,12 @@ use std::ops::Range;
 use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Timestamp};
 use achart_indicators::Sma;
 
-use achart_host::manifest::{Manifest, Role};
+use achart_host::manifest::{self, Manifest, Role, StaticManifest};
 use achart_host::{Grants, HostServices, Limits, read_manifest};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, plugin_tool, start_limits, workspace_dir,
+    plugin_node_in, plugin_tool, start_limits, with_section, workspace_dir,
 };
 
 #[test]
@@ -55,6 +55,21 @@ fn a_node_in_a_test_host_is_the_plugin() {
     assert_eq!(node.inputs(), native_sma(3, "close").inputs());
     assert_eq!(node.outputs(), native_sma(3, "close").outputs());
     assert!(!link.has_results());
+}
+
+#[test]
+fn a_plugin_runs_under_the_manifest_with_section_gives_it() {
+    const NEXT: StaticManifest = StaticManifest {
+        id: "test.next",
+        version: "2.0.0",
+        roles: &[Role::Compute],
+        permissions: &[],
+    };
+    let bytes = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
+    let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
+    assert_eq!(read_manifest(&wasm).unwrap().id, "test.next", "the new id");
+    let node = plugin_node(&wasm, &settings(3, "close"), FUEL).unwrap();
+    assert_eq!(node.outputs(), native_sma(3, "close").outputs(), "the code");
 }
 
 /// Fuel for each request, far more than an SMA over a few bars needs.
