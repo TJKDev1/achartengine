@@ -60,8 +60,8 @@ impl LogScale {
     /// nothing.
     #[must_use]
     pub fn pixel_of(&self, value: f64) -> f64 {
-        // Checked here because log10(0) is -inf, which maps to an infinite pixel, and on an
-        // empty pixel span every logarithm maps to its one pixel.
+        // Without this check, log10(0) is -inf and maps to an infinite pixel, and an empty pixel
+        // span maps even a negative value to its one pixel.
         if value > 0.0 {
             self.pixels
                 .at_fraction(self.log_domain.fraction_of(libm::log10(value)))

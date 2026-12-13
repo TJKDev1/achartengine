@@ -75,16 +75,13 @@ impl Tool for Trendline {
         Ok(line.encode())
     }
 
-    /// Draws nothing, and offers nothing to press, while an end has no pixel, as an end at or
+    /// Draws nothing, and offers nothing to press, if an end has no pixel, as an end at or
     /// below zero has none on a log scale.
     fn draw(&self, state: &[u8], frame: &Frame, look: Look) -> Result<Drawn, ToolError> {
         let line = TrendlineState::decode(state)?;
         let ends = [frame.pixel_of(line.start), frame.pixel_of(line.end)];
         if !ends.iter().all(|end| end.y.is_finite()) {
-            return Ok(Drawn {
-                commands: Vec::new(),
-                parts: Vec::new(),
-            });
+            return Ok(Drawn::default());
         }
         let color = match look {
             Look::Plain => line.plain_paint(),

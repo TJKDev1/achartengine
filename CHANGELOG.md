@@ -386,8 +386,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   on every tick used to fill the dictionary until edits failed (#90).
 - **view, tools:** a log axis fits only values above zero, so a histogram's base of 0 or a
   negative column no longer stretches it, and an axis with nothing above zero has no span, as
-  an empty one has none. `LogScale::pixel_of` maps zero and below to NaN on every pixel span, so
-  they draw nothing, and a trendline with an end there draws nothing (#395).
+  an empty one has none. `LogScale::pixel_of` maps zero and below to NaN on every pixel span,
+  so series skip those values, and a trendline with an end there isn't drawn (#395).
 - **deps:** wasmtime 51.0.1 for its security advisories, and serde 1.0.230 because 1.0.229 was
   yanked.
 

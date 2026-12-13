@@ -66,9 +66,9 @@ impl SeriesFit<'_> {
     /// otherwise it draws nothing. Each column is read over the rows in view of its own input,
     /// so inputs with different keys can be fitted together; an input not keyed by time, such
     /// as a volume profile keyed by price, is read whole. Missing values, columns that aren't
-    /// numbers, and columns or inputs the series doesn't have are skipped. On a log axis, so
-    /// are values at or below zero, included values too: a histogram's base of 0 doesn't count
-    /// there.
+    /// numbers, and columns or inputs the series doesn't have are skipped. A log axis also skips
+    /// values at or below zero, in columns and in [`include`](AxisFit::include) alike, so a
+    /// histogram's base of 0 doesn't count there.
     #[must_use]
     pub fn extent(&self, viewport: &Viewport, scale: AxisScale) -> Option<(f64, f64)> {
         let inputs: Vec<&Dataset> = self.inputs.iter().copied().collect::<Option<_>>()?;

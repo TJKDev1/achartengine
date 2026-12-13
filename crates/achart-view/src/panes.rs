@@ -118,7 +118,9 @@ impl YAxis {
     /// Each series is fitted over its own rows in view, so series with different keys can share
     /// an axis. With no values to fit the answer is `None`, as it is on a log axis whose values
     /// are all at or below zero. Equal lowest and highest values are widened as
-    /// [`Viewport::y_span`] widens them, which keeps a positive value above zero.
+    /// [`Viewport::y_span`] widens them, which keeps a positive value above zero. A fixed span
+    /// is the user's and comes back as it is on a log axis too, where an end at or below zero
+    /// makes [`LogScale::new`](crate::LogScale::new) fail.
     #[must_use]
     pub fn y_span(
         &self,

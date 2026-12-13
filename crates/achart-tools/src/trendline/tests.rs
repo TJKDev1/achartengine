@@ -382,10 +382,7 @@ fn a_line_with_an_end_a_log_scale_cant_place_draws_nothing() {
         for look in [Look::Plain, Look::Selected] {
             assert_eq!(
                 Trendline.draw(&state, &log, look),
-                Ok(Drawn {
-                    commands: Vec::new(),
-                    parts: Vec::new(),
-                }),
+                Ok(Drawn::default()),
                 "{case}, {look:?}"
             );
         }
