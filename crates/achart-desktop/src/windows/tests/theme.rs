@@ -55,8 +55,10 @@ const LIGHT_TEXT: Color = Color::rgb(2, 2, 2);
 
 #[test]
 fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
-    let (mut windows, mut graph, _, left) = two_charts(None);
-    let [one, two] = charts(&windows, left)[..] else {
+    let mut app = App::new("theme-a-window-and-its-charts-draw-with-their-", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
+    let [one, two] = charts(windows, left)[..] else {
         panic!("two charts");
     };
     windows
@@ -64,7 +66,7 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
         .unwrap();
     assert_eq!(windows.theme(left), None, "no stack yet");
     let text = Paint::Token(ColorToken::Line);
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(text_colors(&commands), [text, text], "tokens");
 
     windows.set_theme(stack("windows-theme", ModeSetting::Dark));
@@ -75,7 +77,7 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
     windows
         .set_chart_theme(left, two, text_in("c", LIGHT_TEXT))
         .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(
         text_colors(&commands),
         [text, Paint::Color(LIGHT_TEXT)],
@@ -90,7 +92,7 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
 
     windows.set_window_theme(left, Layer::new("w")).unwrap();
     assert_eq!(windows.theme(left), None, "an empty layer is none");
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(
         text_colors(&commands),
         [text, Paint::Color(LIGHT_TEXT)],
@@ -98,14 +100,16 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
     );
     windows.set_chart_theme(left, two, Layer::new("c")).unwrap();
     assert_eq!(windows.window(left).unwrap().chart_theme(two), None);
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(text_colors(&commands), [text, text], "both gone");
 }
 
 #[test]
 fn a_chart_takes_the_window_layer_under_its_own() {
-    let (mut windows, mut graph, _, left) = two_charts(None);
-    let two = charts(&windows, left)[1];
+    let mut app = App::new("theme-a-chart-takes-the-window-layer-under-its", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
+    let two = charts(windows, left)[1];
     let mut window = text_in("w", DARK_TEXT);
     window.set(LengthToken::TextXs, Value::try_from(30.0).unwrap());
     windows.set_window_theme(left, window).unwrap();
@@ -113,7 +117,7 @@ fn a_chart_takes_the_window_layer_under_its_own() {
     chart.set(ColorToken::Up, Color::rgb(3, 3, 3));
     windows.set_chart_theme(left, two, chart).unwrap();
     windows.set_theme(stack("windows-under", ModeSetting::Light));
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     let sizes: Vec<Length> = legend_lines(&commands).map(|(_, size)| *size).collect();
     assert_eq!(
         sizes,
@@ -152,16 +156,18 @@ fn fills(commands: &[Command]) -> Vec<Paint> {
 
 #[test]
 fn a_chart_with_a_layer_fills_its_area_with_its_background() {
-    let (mut windows, mut graph, _, left) = two_charts(None);
-    let two = charts(&windows, left)[1];
+    let mut app = App::new("theme-a-chart-with-a-layer-fills-its-area-with", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
+    let two = charts(windows, left)[1];
     windows.set_theme(stack("windows-background", ModeSetting::Dark));
     let token = Paint::Token(ColorToken::Background);
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(fills(&commands), [token, token], "each chart's background");
     let mut layer = Layer::new("c");
     layer.set(ColorToken::Background, Color::rgb(5, 5, 5));
     windows.set_chart_theme(left, two, layer).unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let commands = draw(windows, &mut app.host, left, TWO);
     assert_eq!(
         fills(&commands),
         [token, Paint::Color(Color::rgb(5, 5, 5))],
@@ -171,9 +177,11 @@ fn a_chart_with_a_layer_fills_its_area_with_its_background() {
 
 #[test]
 fn what_a_saved_layer_couldnt_read_is_saved_again() {
-    let (mut windows, mut graph, rows, left) = two_charts(None);
+    let mut app = App::new("theme-unread", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
     windows.set_theme(stack("windows-unread", ModeSetting::Dark));
-    let two = charts(&windows, left)[1];
+    let two = charts(windows, left)[1];
     let mut saved = windows.saved();
     let future = SavedTheme {
         values: BTreeMap::from([
@@ -185,11 +193,13 @@ fn what_a_saved_layer_couldnt_read_is_saved_again() {
     let first_saved = saved.first_mut().unwrap();
     first_saved.theme = future.clone();
     first_saved.chart_themes.insert(two, future.clone());
-    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
+    windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
     assert_eq!(windows.saved(), saved, "kept as it was");
     let text = Paint::Token(ColorToken::Line);
     assert_eq!(
-        text_colors(&draw(&mut windows, &mut graph, left, TWO)),
+        text_colors(&draw(windows, &mut app.host, left, TWO)),
         [text, text],
         "layers that set nothing draw with the stack's theme"
     );
@@ -223,7 +233,9 @@ fn what_a_saved_layer_couldnt_read_is_saved_again() {
 
 #[test]
 fn layers_are_refused_for_a_window_or_chart_that_isnt_there() {
-    let (mut windows, _, _, left) = two_charts(None);
+    let mut app = App::new("theme-refused", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
     assert_eq!(
         windows.set_window_theme(WindowKey(9), Layer::new("w")),
         Err(WindowError::NoSuchWindow(WindowKey(9)))
@@ -244,33 +256,37 @@ fn layers_are_refused_for_a_window_or_chart_that_isnt_there() {
 
 #[test]
 fn a_moved_chart_takes_its_layer_along() {
-    let (mut windows, mut graph, rows, left) = two_charts(None);
-    let two = charts(&windows, left)[1];
-    windows.set_theme(stack("windows-move", ModeSetting::Dark));
-    windows
+    let mut app = App::new("theme-moved", true);
+    let left = app.two_charts(None);
+    let two = app.charts(left)[1];
+    app.windows
+        .set_theme(stack("windows-move", ModeSetting::Dark));
+    app.windows
         .set_chart_theme(left, two, text_in("c", LIGHT_TEXT))
         .unwrap();
-    let other = windows.open(view(rows), chart(None));
-    let moved = windows
-        .move_chart(left, two, other, right_of(first(&windows, other)))
-        .unwrap();
+    let other = app.open(None);
+    let to = right_of(app.first(other));
+    app.move_chart(two, other, to).unwrap();
+    let windows = &mut app.windows;
     assert_eq!(windows.window(left).unwrap().chart_theme(two), None, "gone");
     assert_eq!(
-        windows.window(other).unwrap().chart_theme(moved.chart),
+        windows.window(other).unwrap().chart_theme(two),
         Some(&text_in("This chart", LIGHT_TEXT)),
         "here"
     );
     let text = Paint::Token(ColorToken::Line);
-    let commands = draw(&mut windows, &mut graph, other, TWO);
+    let commands = draw(windows, &mut app.host, other, TWO);
     assert_eq!(text_colors(&commands), [text, Paint::Color(LIGHT_TEXT)]);
-    let commands = draw(&mut windows, &mut graph, left, ONE);
+    let commands = draw(windows, &mut app.host, left, ONE);
     assert_eq!(text_colors(&commands), [text], "the one left behind");
 }
 
 #[test]
 fn layers_save_and_open_again() {
-    let (mut windows, _, rows, left) = two_charts(None);
-    let two = charts(&windows, left)[1];
+    let mut app = App::new("theme-save", true);
+    let left = app.two_charts(None);
+    let windows = &mut app.windows;
+    let two = charts(windows, left)[1];
     let mut window = Layer::new("w");
     window.set_for(Mode::Dark, ColorToken::Down, Color::rgb(4, 4, 4));
     windows.set_window_theme(left, window).unwrap();
@@ -299,7 +315,9 @@ fn layers_save_and_open_again() {
 
     let mut restored = Windows::new(&Bus::new());
     restored.set_theme(stack("windows-restore", ModeSetting::Dark));
-    restored.restore(&saved, |_, _, _| view(rows)).unwrap();
+    restored
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
     let window = restored.window(left).unwrap();
     assert_eq!(window.theme().name, "This window");
     assert_eq!(

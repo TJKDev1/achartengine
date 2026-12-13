@@ -1,6 +1,6 @@
 # 0051: Several charts in a window, linked by group
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a chart's symbol, timeframe and window are graph state, saved in format version 6), [ADR 0065](0065-series-plugins.md) (chart-layout and link-group edits join the history as app edits) and [ADR 0066](0066-windows-in-workspace-json.md) (a chart may show every row, and a window's layout saves in format version 5)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a chart's symbol, timeframe and window are graph state, saved in format version 6), [ADR 0065](0065-series-plugins.md) (chart-layout and link-group edits join the history as app edits), [ADR 0066](0066-windows-in-workspace-json.md) (a chart may show every row, and a window's layout saves in format version 5) and #357 (a layout names the graph's charts by their ids, and a chart's symbol is the graph's)
 - Date: 2026-12-10
 - Issue: #60
 - Amends: [ADR 0035](0035-workspace-json.md)

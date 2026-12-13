@@ -415,7 +415,7 @@ fn theme(layer: &SavedTheme) -> Option<(String, Json)> {
 
 /// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`, with
 /// the theme layer in `themes` of each chart that has one.
-fn layout_node(node: &LayoutNode, themes: &BTreeMap<ChartId, SavedTheme>) -> Json {
+pub(crate) fn layout_node(node: &LayoutNode, themes: &BTreeMap<ChartId, SavedTheme>) -> Json {
     match node {
         LayoutNode::Chart { id, chart: state } => chart(*id, state, themes.get(id)),
         LayoutNode::Split(one) => split(one, themes),
@@ -433,13 +433,6 @@ fn chart(id: ChartId, chart: &Chart, layer: Option<&SavedTheme>) -> Json {
         (
             "link",
             chart.link.map_or(Json::Null, |group| number(group.0)),
-        ),
-        (
-            "symbol",
-            chart
-                .symbol
-                .as_ref()
-                .map_or(Json::Null, |symbol| text(symbol)),
         ),
     ]);
     written.extend(layer.and_then(theme));

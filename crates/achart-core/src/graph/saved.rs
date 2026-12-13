@@ -247,25 +247,41 @@ pub struct Loaded {
     pub unplaced: Vec<Unplaced>,
 }
 
-/// A placement [`Graph::load`] dropped because its chart wasn't saved (ADR 0065).
+/// A placement a load dropped because its chart or its pane is gone (ADR 0065, ADR 0066).
 ///
-/// The graph keeps pane ids without reading them, so it can't tell a pane that is gone. Dropping
-/// a placement whose pane is gone needs the charts' layouts to name the graph's charts, which
-/// comes with #357.
+/// [`Graph::load`] drops a placement whose chart wasn't saved. The graph keeps pane ids without
+/// reading them, so it can't tell a pane that is gone: the host drops those against the panes
+/// of the charts' layouts before it loads, which name the graph's charts from `workspace.json`
+/// version 7 on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unplaced {
     /// The series it was a placement of.
     pub series: SeriesId,
     /// The placement it dropped.
     pub placement: Placement,
+    /// Whether its chart or its pane is gone.
+    pub missing: Missing,
+}
+
+/// What an [`Unplaced`] placement was on that is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The chart.
+    Chart,
+    /// The pane, of a chart that is there.
+    Pane,
 }
 
 impl fmt::Display for Unplaced {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Placement { chart, pane, .. } = self.placement;
+        let gone = match self.missing {
+            Missing::Chart => "which is gone",
+            Missing::Pane => "which has no such pane",
+        };
         write!(
             f,
-            "{} was on pane {} of {chart}, which is gone",
+            "{} was on pane {} of {chart}, {gone}",
             self.series, pane.0
         )
     }
@@ -820,6 +836,21 @@ impl Graph {
 }
 
 impl SavedGraph {
+    /// The id a [load](Graph::load) of this graph hands the next chart it adds: one above every
+    /// chart the graph has or its history names. A reader that adds charts to a saved graph,
+    /// as `workspace.json` does when it converts an older file's layouts, numbers them from
+    /// here.
+    #[must_use]
+    pub fn next_chart_id(&self) -> ChartId {
+        let top = self
+            .charts
+            .keys()
+            .copied()
+            .chain(self.history.chart_ids())
+            .max();
+        ChartId(top.map_or(0, |top| top.0.saturating_add(1)))
+    }
+
     /// Adds back what a [`Graph::load`] couldn't build: the `unbuilt` nodes, and the
     /// connections in `unconnected` to or from one of them. Call it on a loaded graph's
     /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
@@ -902,6 +933,7 @@ impl SavedGraph {
                 unplaced.push(Unplaced {
                     series: id,
                     placement,
+                    missing: Missing::Chart,
                 });
             }
             kept

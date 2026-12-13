@@ -1,9 +1,9 @@
 //! Chart layouts: several charts in one window, as a tree of splits whose leaves are charts.
 //! Each chart has its own viewport and panes, and charts in one link group follow each other's
-//! crosshair and symbol (ADR 0051). Like the viewport, the layout is app state the journal doesn't
-//! record (DESIGN §4.1).
+//! crosshair and symbol (ADR 0051). A chart is named by the graph's id for it, and its symbol is
+//! the graph's (ADR 0062). The layout is app state the journal records only as an app edit, and
+//! its viewports stay out of the history (ADR 0065, ADR 0066).
 
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
@@ -12,9 +12,8 @@ use crate::panes::PaneLayout;
 use crate::scale::Span;
 use crate::viewport::Viewport;
 
-// A chart's id is graph state, so it lives in the core (ADR 0062). It stays the same when
-// other charts are split off or removed. Until #357 a layout numbers its own charts, so its ids
-// and the graph's aren't interchangeable yet.
+// A chart's id is graph state, so it lives in the core (ADR 0062). A layout names each chart by
+// the graph's id for it, which stays the same when the chart moves to another window.
 pub use achart_core::ChartId;
 
 /// Names a split of a [`ChartLayout`], so a [`Divider`] can say which split it divides.
@@ -22,7 +21,7 @@ pub use achart_core::ChartId;
 pub struct SplitId(pub u64);
 
 /// Names a link group. Charts with the same group follow each other's crosshair time and
-/// symbol. The number means nothing to the engine; an app may show it as a colour.
+/// symbol, which the graph keeps (ADR 0062). The number means nothing to the engine; an app may show it as a colour.
 ///
 /// Groups are workspace-wide, so charts in two windows can share one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,10 +37,6 @@ pub struct Chart {
     pub panes: PaneLayout,
     /// The link group the chart is in, or `None` if it follows no other chart.
     pub link: Option<LinkGroup>,
-    /// What the chart shows, such as a ticker or a sensor's name. The engine doesn't read it:
-    /// the app turns it into the sources of the chart's graph nodes, and charts in a link group
-    /// keep the same one ([`ChartLayout::set_symbol`]).
-    pub symbol: Option<String>,
 }
 
 /// A node of a [`ChartLayout`]'s tree: a chart, or a split into two or more nodes.
@@ -98,6 +93,18 @@ pub enum Place {
     After,
 }
 
+/// Where [`ChartLayout::split`] puts a new chart: beside the chart `next_to`, side by side or
+/// one above the other, before it or after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// The chart the new one goes beside.
+    pub next_to: ChartId,
+    /// Side by side or one above the other.
+    pub direction: Direction,
+    /// Before `next_to` or after it.
+    pub place: Place,
+}
+
 /// The divider between two neighbouring children of a split: children `after` and `after + 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Divider {
@@ -142,10 +149,10 @@ impl Area {
 pub struct ChartLayout {
     // Invariant: every split has at least two children, every share is finite and above zero
     // and the shares of a split add up to a finite total; chart ids are unique, split ids are
-    // unique, and every id is below `u64::MAX`.
+    // unique, and every split id is below `u64::MAX`.
     root: LayoutNode,
-    /// The next id to hand out to a new chart or split: above every id in use or used before.
-    next_id: u64,
+    /// The next id to hand out to a new split: above every split id in use or used before.
+    next_split: u64,
 }
 
 /// Why a chart layout couldn't be built or changed. The layout is left as it was.
@@ -167,8 +174,8 @@ pub enum ChartLayoutError {
     NoSuchDivider(Divider),
     /// The chart is the only one, and a window needs one to show anything.
     LastChart,
-    /// Every id has been handed out. An id is below `u64::MAX`, so the layout always has a next
-    /// one to give.
+    /// Every split id has been handed out. A split id is below `u64::MAX`, so the layout always
+    /// has a next one to give.
     OutOfIds,
     /// A chart would be inside more than [`ChartLayout::MAX_DEPTH`] splits.
     TooDeep,
@@ -194,7 +201,7 @@ impl fmt::Display for ChartLayoutError {
                 after,
             }) => write!(f, "split {id} has no divider after child {after}"),
             Self::LastChart => write!(f, "a window needs at least one chart"),
-            Self::OutOfIds => write!(f, "every id has been handed out"),
+            Self::OutOfIds => write!(f, "every split id has been handed out"),
             Self::TooDeep => write!(
                 f,
                 "a chart can be inside at most {} splits",
@@ -212,15 +219,12 @@ impl ChartLayout {
     /// would save but not open again.
     pub const MAX_DEPTH: usize = 16;
 
-    /// A layout of one chart, which gets id 0.
+    /// A layout of one chart, the graph's chart `id`.
     #[must_use]
-    pub fn single(chart: Chart) -> Self {
+    pub fn single(id: ChartId, chart: Chart) -> Self {
         Self {
-            root: LayoutNode::Chart {
-                id: ChartId(0),
-                chart,
-            },
-            next_id: 1,
+            root: LayoutNode::Chart { id, chart },
+            next_split: 0,
         }
     }
 
@@ -232,14 +236,14 @@ impl ChartLayout {
     /// [`ChartLayoutError::InvalidShare`] if a share isn't finite and above zero or a split's
     /// shares add up to infinity, [`ChartLayoutError::DuplicateChart`] or
     /// [`ChartLayoutError::DuplicateSplit`] if an id is used twice,
-    /// [`ChartLayoutError::OutOfIds`] if an id is `u64::MAX`, and
+    /// [`ChartLayoutError::OutOfIds`] if a split id is `u64::MAX`, and
     /// [`ChartLayoutError::TooDeep`] if a chart is inside more than
     /// [`MAX_DEPTH`](Self::MAX_DEPTH) splits.
     pub fn new(root: LayoutNode) -> Result<Self, ChartLayoutError> {
         let mut ids = Ids::default();
         ids.check(&root, 0)?;
-        let next_id = ids.finish()?;
-        Ok(Self { root, next_id })
+        let next_split = ids.finish()?;
+        Ok(Self { root, next_split })
     }
 
     /// The tree of splits and charts.
@@ -267,48 +271,52 @@ impl ChartLayout {
             .map(|(_, chart)| chart)
     }
 
-    /// The chart named `id`, to change its viewport, panes, link group or symbol.
+    /// The chart named `id`, to change its viewport, panes or link group.
     pub fn chart_mut(&mut self, id: ChartId) -> Option<&mut Chart> {
         self.root.chart_mut(id)
     }
 
-    /// Puts `chart` beside the chart named `next_to`, on the side `place` says, and returns its
-    /// id. The two then share the area `next_to` had, half each.
+    /// Puts `chart`, the graph's chart `id`, beside a chart as `beside` says. The two then share
+    /// the area the chart beside had, half each.
     ///
-    /// If `next_to` is already in a split of `direction`, the new chart joins that split, so
-    /// three charts side by side are one split of three and each divider moves on its own.
-    /// Otherwise `next_to` becomes a new split of the two.
+    /// If the chart beside is already in a split of `beside`'s direction, the new chart joins
+    /// that split, so three charts side by side are one split of three and each divider moves on
+    /// its own. Otherwise the chart beside becomes a new split of the two.
     ///
     /// # Errors
     ///
-    /// [`ChartLayoutError::NoSuchChart`] if no chart has the id,
-    /// [`ChartLayoutError::OutOfIds`] if every id has been handed out,
+    /// [`ChartLayoutError::NoSuchChart`] if no chart is named `beside.next_to`,
+    /// [`ChartLayoutError::DuplicateChart`] if a chart is named `id` already,
+    /// [`ChartLayoutError::OutOfIds`] if every split id has been handed out,
     /// [`ChartLayoutError::TooDeep`] if the new split would put the charts inside more than
-    /// [`MAX_DEPTH`](Self::MAX_DEPTH) splits, and [`ChartLayoutError::InvalidShare`] if
-    /// `next_to`'s share is too small to halve.
+    /// [`MAX_DEPTH`](Self::MAX_DEPTH) splits, and [`ChartLayoutError::InvalidShare`] if the
+    /// share of the chart beside is too small to halve.
     pub fn split(
         &mut self,
-        next_to: ChartId,
-        direction: Direction,
-        place: Place,
+        beside: Beside,
+        id: ChartId,
         chart: Chart,
-    ) -> Result<ChartId, ChartLayoutError> {
-        // The split may not be needed, but checking for both ids up front keeps the layout as
-        // it was on an error.
-        if self.next_id >= u64::MAX - 1 {
+    ) -> Result<(), ChartLayoutError> {
+        let Beside {
+            next_to,
+            direction,
+            place,
+        } = beside;
+        // The split may not be needed, but checking for its id up front keeps the layout as it
+        // was on an error.
+        if self.next_split == u64::MAX {
             return Err(ChartLayoutError::OutOfIds);
         }
-        let chart_id = ChartId(self.next_id);
-        let split_id = SplitId(self.next_id + 1);
+        if self.chart(id).is_some() {
+            return Err(ChartLayoutError::DuplicateChart(id));
+        }
+        let split_id = SplitId(self.next_split);
         let insert = Insert {
             next_to,
             split_id,
             direction,
             place,
-            new: LayoutNode::Chart {
-                id: chart_id,
-                chart,
-            },
+            new: LayoutNode::Chart { id, chart },
         };
         let added = match &mut self.root {
             LayoutNode::Chart { id, .. } if *id == next_to => {
@@ -319,11 +327,13 @@ impl ChartLayout {
             LayoutNode::Split(split) => split.add(insert, 1)?,
         };
         match added {
-            Added::Nothing => return Err(ChartLayoutError::NoSuchChart(next_to)),
-            Added::Chart => self.next_id = chart_id.0.saturating_add(1),
-            Added::Split => self.next_id = split_id.0.saturating_add(1),
+            Added::Nothing => Err(ChartLayoutError::NoSuchChart(next_to)),
+            Added::Chart => Ok(()),
+            Added::Split => {
+                self.next_split = split_id.0.saturating_add(1);
+                Ok(())
+            }
         }
-        Ok(chart_id)
     }
 
     /// Removes the chart named `id` and returns it. Its neighbour before it, or after it if it
@@ -458,7 +468,7 @@ impl ChartLayout {
     }
 
     /// The other charts in the link group of the chart named `id`: those whose crosshair
-    /// follows its crosshair and whose symbol follows its symbol. Empty if the chart is in no
+    /// follows its crosshair and whose symbol follows its symbol in the graph. Empty if the chart is in no
     /// group or doesn't exist.
     #[must_use]
     pub fn linked(&self, id: ChartId) -> Vec<ChartId> {
@@ -468,34 +478,6 @@ impl ChartLayout {
         let mut charts = self.charts_in(group);
         charts.retain(|&one| one != id);
         charts
-    }
-
-    /// Sets the symbol of the chart named `id` and of every chart [`linked`](Self::linked) to
-    /// it. Returns each chart whose symbol changed with the symbol it had, in the order of
-    /// [`charts`](Self::charts): the app builds those charts' sources again, and can set the old
-    /// symbols back to take the change back.
-    ///
-    /// # Errors
-    ///
-    /// [`ChartLayoutError::NoSuchChart`] if no chart has the id.
-    pub fn set_symbol(
-        &mut self,
-        id: ChartId,
-        symbol: Option<&str>,
-    ) -> Result<Vec<(ChartId, Option<String>)>, ChartLayoutError> {
-        let link = self
-            .chart(id)
-            .ok_or(ChartLayoutError::NoSuchChart(id))?
-            .link;
-        let mut changed = Vec::new();
-        self.root.visit_charts_mut(&mut |one, chart| {
-            let follows = one == id || (link.is_some() && chart.link == link);
-            if follows && chart.symbol.as_deref() != symbol {
-                let old = core::mem::replace(&mut chart.symbol, symbol.map(String::from));
-                changed.push((one, old));
-            }
-        });
-        Ok(changed)
     }
 }
 
@@ -764,18 +746,6 @@ impl LayoutNode {
         }
     }
 
-    /// Calls `visit` with each chart in reading order, to change it.
-    fn visit_charts_mut(&mut self, visit: &mut impl FnMut(ChartId, &mut Chart)) {
-        match self {
-            Self::Chart { id, chart } => visit(*id, chart),
-            Self::Split(split) => {
-                for child in &mut split.children {
-                    child.node.visit_charts_mut(visit);
-                }
-            }
-        }
-    }
-
     /// Calls `visit` with each node and its area when this node takes up `area`, a split before
     /// its children.
     fn visit_areas(&self, area: Area, visit: &mut impl FnMut(&Self, Area)) {
@@ -840,7 +810,7 @@ fn distance_to_line(line: Area, direction: Direction, x: f64, y: f64) -> Option<
 struct Ids {
     charts: Vec<ChartId>,
     splits: Vec<SplitId>,
-    /// Above every id seen.
+    /// Above every split id seen.
     next: u64,
 }
 
@@ -850,7 +820,7 @@ impl Ids {
         match node {
             LayoutNode::Chart { id, .. } => {
                 self.charts.push(*id);
-                self.use_id(id.0)
+                Ok(())
             }
             LayoutNode::Split(split) => {
                 if split.children.len() < 2 {
@@ -860,7 +830,7 @@ impl Ids {
                     return Err(ChartLayoutError::TooDeep);
                 }
                 self.splits.push(split.id);
-                self.use_id(split.id.0)?;
+                self.use_split_id(split.id.0)?;
                 check_shares(&split.children)?;
                 split
                     .children
@@ -885,7 +855,7 @@ impl Ids {
         Ok(self.next)
     }
 
-    fn use_id(&mut self, id: u64) -> Result<(), ChartLayoutError> {
+    fn use_split_id(&mut self, id: u64) -> Result<(), ChartLayoutError> {
         if id == u64::MAX {
             return Err(ChartLayoutError::OutOfIds);
         }

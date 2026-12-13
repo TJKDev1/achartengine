@@ -5,9 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    AppEdit, AxisId, ChartState, Drawing, HistoryDropped, LayerScope, NodeDescription, NodeId,
-    Owner, PaneId, Placement, SavedGraph, SavedHistory, SavedNode, Series, SeriesId, SettingsLayer,
-    Timestamp, Unplaced, Walked, WindowId,
+    AppEdit, AxisId, ChartState, Drawing, HistoryDropped, LayerScope, Missing, NodeDescription,
+    NodeId, Owner, PaneId, Placement, SavedGraph, SavedHistory, SavedNode, Series, SeriesId,
+    SettingsLayer, Timestamp, Unplaced, Walked, WindowId,
 };
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
@@ -53,8 +53,8 @@ impl Session {
             tool: "trendline".into(),
             state: vec![0x92, 1, 2],
         });
-        // The counter is a panel of window 3 of `windows`.
-        assert!(host.graph_mut().add_window(WindowId(3)));
+        // The counter is a panel of window 3 of `windows`, and each window has its chart.
+        add_window_charts(&mut host);
         host.graph_mut()
             .set_owner(counter, Some(Owner::Window(WindowId(3))))
             .unwrap();
@@ -117,32 +117,47 @@ fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
     host
 }
 
+/// Adds the graph's windows 1 and 3 of [`windows`], with chart 0 in window 1 and chart 1 in
+/// window 3.
+fn add_window_charts(host: &mut Host) {
+    let graph = host.graph_mut();
+    for (window, chart) in [(1, 0), (3, 1)] {
+        assert!(graph.add_window(WindowId(window)));
+        let state = ChartState {
+            symbol: "walk".into(),
+            timeframe: "1m".into(),
+            window: WindowId(window),
+        };
+        assert_eq!(graph.add_chart(state), Ok(ChartId(chart)));
+    }
+}
+
+/// Windows 1 and 3, with the graph's charts 0 and 1, which [`add_window_charts`] adds.
 fn windows() -> Vec<SavedWindow> {
     let chart = |viewport| Chart {
         viewport,
         panes: PaneLayout::default(),
         link: Some(LinkGroup(4)),
-        symbol: Some("walk".into()),
     };
     let range = Viewport::new(Timestamp(2), Timestamp(5)).unwrap();
     vec![
         SavedWindow {
             key: 1,
-            layout: Some(ChartLayout::single(chart(Some(range)))),
+            layout: Some(ChartLayout::single(ChartId(0), chart(Some(range)))),
             panels: Vec::new(),
             theme: SavedTheme::new(),
             chart_themes: BTreeMap::new(),
         },
         SavedWindow {
             key: 3,
-            layout: Some(ChartLayout::single(chart(None))),
+            layout: Some(ChartLayout::single(ChartId(1), chart(None))),
             panels: vec![NodeId::from_index(3)],
             theme: SavedTheme {
                 values: BTreeMap::from([("knob.density".into(), "2".into())]),
                 ..SavedTheme::new()
             },
             chart_themes: BTreeMap::from([(
-                ChartId(0),
+                ChartId(1),
                 SavedTheme {
                     dark: BTreeMap::from([("color.up".into(), "#000000".into())]),
                     ..SavedTheme::new()
@@ -491,6 +506,16 @@ fn the_shells_states_save_again_as_they_were_read() {
 fn a_save_refuses_windows_the_reader_would_refuse() {
     let folder = empty_folder("workspace-bad-windows");
     let mut host = reopening_host(&empty_folder("workspace-bad-windows-stores"), &[]);
+    let graph = host.graph_mut();
+    for (window, chart) in [(1, 0), (MAX_WINDOW_KEY - 1, 1)] {
+        assert!(graph.add_window(WindowId(window)));
+        let state = ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(window),
+        };
+        assert_eq!(graph.add_chart(state), Ok(ChartId(chart)));
+    }
     let mut windows = windows();
     // This host has no nodes, so no panels.
     windows[1].panels.clear();
@@ -508,6 +533,16 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
         "can't save the windows: window key 9007199254740992 isn't below 2^53"
     );
     assert!(error.source().is_some());
+    assert!(!folder.exists(), "nothing was written");
+    windows[1].key = 7;
+    let error = host.save_workspace(&folder, &windows).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WorkspaceError::Windows(WindowsError::NoGraphWindow(7))
+        ),
+        "a key the graph has no window for: {error:?}"
+    );
     assert!(!folder.exists(), "nothing was written");
     windows[1].key = MAX_WINDOW_KEY - 1;
     host.save_workspace(&folder, &windows).unwrap();
@@ -617,6 +652,7 @@ fn an_open_reports_placements_on_charts_not_saved() {
         [Unplaced {
             series,
             placement: gone,
+            missing: Missing::Chart,
         }]
     );
     assert_eq!(
@@ -688,5 +724,78 @@ fn a_save_takes_each_windows_panels_from_the_owners() {
         [(1, vec![]), (3, vec![])],
         "the undone owner put no panel in window 3"
     );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn windows_opened_through_the_graph_reopen_and_undo_after_a_save() {
+    use crate::{NewChart, Windows};
+    use achart_chart::ChartView;
+    use achart_view::{Beside, Direction, Place};
+
+    let folder = empty_folder("workspace-windows-undo");
+    let mut host = reopening_host(&empty_folder("workspace-windows-undo-stores"), &[]);
+    let mut windows = Windows::new(host.bus());
+    let new = || NewChart {
+        view: ChartView::new(),
+        chart: Chart {
+            viewport: None,
+            panes: PaneLayout::default(),
+            link: Some(LinkGroup(1)),
+        },
+        symbol: "walk".into(),
+        timeframe: "1m".into(),
+    };
+    let (a, in_a) = windows.open(&mut host, new()).unwrap();
+    let (b, in_b) = windows.open(&mut host, new()).unwrap();
+    let beside = Beside {
+        next_to: in_a,
+        direction: Direction::LeftToRight,
+        place: Place::After,
+    };
+    assert_eq!(
+        windows.move_chart(&mut host, in_b, a, beside),
+        Ok(Some(b)),
+        "b closes"
+    );
+    host.save_workspace(&folder, &windows.saved()).unwrap();
+
+    let mut reopened = reopening_host(&empty_folder("workspace-windows-undo-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(opened.history_dropped, None, "the history came back");
+    let mut restored = Windows::new(reopened.bus());
+    restored
+        .restore(reopened.graph(), &opened.windows, |_, _, _| {
+            ChartView::new()
+        })
+        .unwrap();
+    assert_eq!(restored.saved(), windows.saved(), "the same windows");
+    let Walked::Step { app_edits } = reopened.undo().unwrap() else {
+        panic!("the move to undo");
+    };
+    let others = restored.walked(reopened.graph(), &app_edits, |_, _, _| ChartView::new());
+    assert!(others.is_empty(), "every app edit was the windows'");
+    assert_eq!(restored.keys(), [a, b], "the undo opened b again");
+    assert_eq!(restored.shown_charts(b), [in_b], "with its chart");
+    assert_eq!(restored.shown_charts(a), [in_a]);
+    assert_eq!(
+        reopened.graph().chart(in_b).map(|chart| chart.window),
+        Some(WindowId(b.0)),
+        "the graph's chart is back in b"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn an_open_reports_the_charts_no_window_shows() {
+    let folder = empty_folder("workspace-unshown");
+    let (mut host, _) = charted_host(&empty_folder("workspace-unshown-stores"));
+    host.save_workspace(&folder, &[]).unwrap();
+    let mut reopened = reopening_host(&empty_folder("workspace-unshown-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(opened.unshown, [ChartId(0)], "no layout has chart 0");
+    host.save_workspace(&folder, &[first_window()]).unwrap();
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(opened.unshown, [], "window 1's layout has it");
     fs::remove_dir_all(&folder).unwrap();
 }

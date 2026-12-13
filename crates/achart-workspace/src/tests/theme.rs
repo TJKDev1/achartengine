@@ -49,13 +49,13 @@ fn a_workspace_reads_the_themes_of_windows_and_charts() {
     assert_eq!(
         first.chart_themes,
         BTreeMap::from([(
-            ChartId(2),
+            ChartId(1),
             SavedTheme {
                 dark: strings(&[("color.up", "#000000"), ("color.down", "{color.up}")]),
                 ..SavedTheme::new()
             }
         )]),
-        "a chart's, inside a split"
+        "a chart's, inside a split, under the chart's new id"
     );
     assert_eq!(second.theme, SavedTheme::new(), "none");
     assert_eq!(second.chart_themes, BTreeMap::new());

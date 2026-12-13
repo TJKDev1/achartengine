@@ -4,17 +4,21 @@ use std::error::Error as _;
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::testing::{self, Kinds, key, pointer, range, touch, wheel};
 use achart_chart::{ChartView, SeriesInstances};
-use achart_core::{Graph, NodeId, Timestamp};
-use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction, TouchPhase};
+use achart_core::{AppEdit, ChartError, NodeId, Owner, Timestamp, Walked, WindowId};
+use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
 use achart_host::Bus;
 use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
-use super::{Beside, SymbolChanged, WindowError, WindowKey, Windows};
-use crate::tests::deliver_all;
-use crate::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
+use super::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
+use crate::storage::FileStorage;
+use crate::tests::{deliver_all, empty_folder};
+use crate::{
+    Host, MAX_WINDOW_KEY, SavedTheme, SavedWindow, StackError, WindowsError, check_windows,
+};
+use achart_view::Beside;
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);
@@ -27,34 +31,156 @@ fn chart(link: Option<u64>) -> Chart {
         viewport: None,
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
-        symbol: None,
     }
 }
 
-/// A view of the graph's chart `chart`.
-fn view(chart: ChartId) -> ChartView {
-    ChartView::new(chart)
+/// A new chart in `link`, with no symbol or timeframe.
+fn new_chart(link: Option<u64>) -> NewChart {
+    NewChart {
+        view: ChartView::new(),
+        chart: chart(link),
+        symbol: String::new(),
+        timeframe: String::new(),
+    }
 }
 
-/// A graph of `count` rows and a chart in it with a line of their `close`, which [`view`]
-/// shows, stepped once if `stepped`.
-fn graph(count: i32, stepped: bool) -> Result<(Graph, ChartId), String> {
-    let (mut graph, rows) = testing::graph(count, stepped)?;
-    let (chart, _) = testing::chart(&mut graph, rows, &["close"])?;
-    Ok((graph, chart))
+/// A host with a source of ten rows, and the windows of an app on it.
+struct App {
+    host: Host,
+    windows: Windows,
+    rows: NodeId,
+    bus: Bus,
 }
 
-/// The draw list for the window `key` of `size`, with the series of the charts it shows
-/// ready, as an app draws it.
+impl App {
+    /// The rows stepped once if `stepped`, so the charts have rows to draw, and no window.
+    fn new(test: &str, stepped: bool) -> Self {
+        let folder = empty_folder(test);
+        let mut host = Host::new(
+            1,
+            FileStorage::new(&folder, 1000),
+            FileStorage::new(folder.with_extension("catalogs"), 1000),
+        )
+        .unwrap();
+        let times = (0..10).map(|row| row * 10).collect();
+        let rows = testing::rows(host.graph_mut(), times).unwrap();
+        if stepped {
+            host.graph_mut().step(Timestamp(0)).unwrap();
+        }
+        let windows = Windows::new(host.bus());
+        let bus = host.bus().clone();
+        Self {
+            host,
+            windows,
+            rows,
+            bus,
+        }
+    }
+
+    /// Opens a window of a chart in `link`, with a line of the rows' `close` on it.
+    fn open(&mut self, link: Option<u64>) -> WindowKey {
+        let (key, chart) = self.windows.open(&mut self.host, new_chart(link)).unwrap();
+        self.line_on(chart);
+        key
+    }
+
+    /// Puts a line of the rows' `close` on the graph's chart `chart`.
+    fn line_on(&mut self, chart: ChartId) {
+        let line = testing::line(self.rows, "close", chart);
+        self.host.graph_mut().add_series(line).unwrap();
+    }
+
+    /// Opens two windows of a chart in `link` each, and moves the second's chart to the right
+    /// of the first's, which closes the second window. Returns the first.
+    fn two_charts(&mut self, link: Option<u64>) -> WindowKey {
+        let left = self.open(link);
+        let right = self.open(link);
+        let to = right_of(self.first(left));
+        let chart = self.first(right);
+        self.move_chart(chart, left, to).unwrap();
+        left
+    }
+
+    fn move_chart(
+        &mut self,
+        chart: ChartId,
+        to: WindowKey,
+        beside: Beside,
+    ) -> Result<Option<WindowKey>, WindowError> {
+        self.windows.move_chart(&mut self.host, chart, to, beside)
+    }
+
+    fn input(&mut self, key: WindowKey, input: &Input, size: PhysicalSize<u32>) -> bool {
+        self.windows
+            .input(self.host.graph(), key, input, size)
+            .unwrap()
+    }
+
+    /// Delivers the bus and applies what it held to the windows.
+    fn receive(&mut self) -> (bool, Vec<SymbolChanged>) {
+        deliver_all(&self.bus);
+        self.windows.receive(&mut self.host)
+    }
+
+    /// The draw list for the window `key` of `size`, with the series of the charts it shows
+    /// ready, as an app draws it.
+    fn draw(&mut self, key: WindowKey, size: PhysicalSize<u32>) -> Vec<Command> {
+        draw(&mut self.windows, &mut self.host, key, size)
+    }
+
+    /// The first chart of the window `key`.
+    fn first(&self, key: WindowKey) -> ChartId {
+        first(&self.windows, key)
+    }
+
+    /// The charts of the window `key`, in reading order.
+    fn charts(&self, key: WindowKey) -> Vec<ChartId> {
+        charts(&self.windows, key)
+    }
+
+    /// The viewport of the chart `chart` of the window `key`, as a range.
+    fn viewport(&self, key: WindowKey, chart: ChartId) -> Option<(i64, i64)> {
+        let window = self.windows.window(key).unwrap();
+        range(window.layout().unwrap().chart(chart).unwrap().viewport)
+    }
+
+    /// Undoes the latest step, and lays the windows out again.
+    fn undo(&mut self) -> Vec<Vec<u8>> {
+        let walked = self.host.undo().unwrap();
+        self.walked(walked)
+    }
+
+    /// Redoes the latest undone step, and lays the windows out again.
+    fn redo(&mut self) -> Vec<Vec<u8>> {
+        let walked = self.host.redo().unwrap();
+        self.walked(walked)
+    }
+
+    fn walked(&mut self, walked: Walked) -> Vec<Vec<u8>> {
+        let Walked::Step { app_edits } = walked else {
+            panic!("nothing to walk");
+        };
+        self.windows
+            .walked(self.host.graph(), &app_edits, |_, _, _| ChartView::new())
+    }
+
+    /// The symbol the graph keeps for the chart `chart`.
+    fn symbol(&self, chart: ChartId) -> String {
+        self.host.graph().chart(chart).unwrap().symbol.clone()
+    }
+}
+
+/// The draw list for the window `key` of `size`, with the series of the charts it shows ready,
+/// as an app draws it.
 pub(super) fn draw(
     windows: &mut Windows,
-    graph: &mut Graph,
+    host: &mut Host,
     key: WindowKey,
     size: PhysicalSize<u32>,
 ) -> Vec<Command> {
     let mut series = SeriesInstances::new();
-    series.before_frame(graph, &mut Kinds, &windows.shown_charts(key));
-    windows.draw(graph, &mut series, key, size).unwrap()
+    series.before_frame(host.graph_mut(), &mut Kinds, &windows.shown_charts(key));
+    windows.draw(host.graph(), &mut series, key, size).unwrap()
 }
 
 /// The first chart of the window `key`.
@@ -78,19 +204,6 @@ fn right_of(next_to: ChartId) -> Beside {
         direction: Direction::LeftToRight,
         place: Place::After,
     }
-}
-
-/// Windows on a graph of ten rows, with one window of two charts side by side, both in `link`.
-fn two_charts(link: Option<u64>) -> (Windows, Graph, ChartId, WindowKey) {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let left = windows.open(view(rows), chart(link));
-    let right = windows.open(view(rows), chart(link));
-    let next_to = first(&windows, left);
-    windows
-        .move_chart(right, first(&windows, right), left, right_of(next_to))
-        .unwrap();
-    (windows, graph, rows, left)
 }
 
 /// How many lines the draw list draws in the colour `token`.
@@ -119,26 +232,88 @@ fn divider_lines(commands: &[Command]) -> usize {
 
 #[test]
 fn windows_open_and_close_and_keys_are_not_reused() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let a = windows.open(view(rows), chart(None));
-    let b = windows.open(view(rows), chart(None));
+    let mut app = App::new("windows-keys", false);
+    let a = app.open(None);
+    let b = app.open(None);
     assert_ne!(a, b, "two windows");
-    assert_eq!(windows.keys(), vec![a, b]);
-    assert!(windows.close(a), "an open window closes");
-    assert!(!windows.close(a), "a closed window");
-    assert!(windows.window(a).is_none(), "a closed window is gone");
-    let c = windows.open(view(rows), chart(None));
+    assert_eq!(app.windows.keys(), vec![a, b]);
+    assert!(app.windows.close(&mut app.host, a), "an open window closes");
+    assert!(!app.windows.close(&mut app.host, a), "a closed window");
+    assert!(app.windows.window(a).is_none(), "a closed window is gone");
+    let c = app.open(None);
     assert!(c != a && c != b, "a new window gets a new key: {c:?}");
-    assert_eq!(windows.keys(), vec![b, c]);
+    assert_eq!(app.windows.keys(), vec![b, c]);
+}
+
+#[test]
+fn a_window_and_its_chart_are_the_graph_s() {
+    let mut app = App::new("windows-graph", false);
+    let new = NewChart {
+        symbol: "BTC".into(),
+        timeframe: "1h".into(),
+        ..new_chart(Some(3))
+    };
+    let (key, chart) = app.windows.open(&mut app.host, new).unwrap();
+    let graph = app.host.graph();
+    assert!(graph.has_window(WindowId(key.0)), "the window");
+    let state = graph.chart(chart).unwrap();
+    assert_eq!(
+        (
+            state.window,
+            state.symbol.as_str(),
+            state.timeframe.as_str()
+        ),
+        (WindowId(key.0), "BTC", "1h"),
+        "the chart, in it"
+    );
+    assert_eq!(app.windows.shown_charts(key), [chart]);
+    let link = app
+        .windows
+        .window(key)
+        .unwrap()
+        .layout()
+        .unwrap()
+        .chart(chart);
+    assert_eq!(link.map(|state| state.link), Some(Some(LinkGroup(3))));
+    assert!(
+        app.windows.shown_charts(WindowKey(99)).is_empty(),
+        "no such window"
+    );
+}
+
+#[test]
+fn open_skips_the_keys_of_the_graph_s_windows() {
+    let mut app = App::new("windows-skip-keys", false);
+    assert!(app.host.graph_mut().add_window(WindowId(0)));
+    assert!(app.host.graph_mut().add_window(WindowId(2)));
+    let first = app.open(None);
+    let second = app.open(None);
+    assert_eq!([first, second], [WindowKey(1), WindowKey(3)]);
+}
+
+#[test]
+fn opening_a_window_is_one_undo_step() {
+    let mut app = App::new("windows-undo-open", false);
+    let a = app.open(None);
+    let (b, chart) = app.windows.open(&mut app.host, new_chart(None)).unwrap();
+    assert_eq!(app.undo(), Vec::<Vec<u8>>::new(), "no edit of the app's");
+    assert_eq!(app.windows.keys(), [a], "the window closed");
+    assert!(
+        !app.host.graph().has_window(WindowId(b.0)),
+        "and the graph's"
+    );
+    assert!(app.host.graph().chart(chart).is_none(), "with its chart");
+    app.redo();
+    assert_eq!(app.windows.keys(), [a, b], "it opens again");
+    assert_eq!(app.charts(b), [chart], "with its chart");
 }
 
 #[test]
 fn the_focused_window_follows_the_keyboard() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let a = windows.open(view(rows), chart(None));
-    let b = windows.open(view(rows), chart(None));
+    let mut app = App::new("windows-focus", false);
+    let a = app.open(None);
+    let b = app.open(None);
+    let windows = &mut app.windows;
     assert_eq!(windows.focused(), None, "at first");
     windows.set_focused(a, true);
     assert_eq!(windows.focused(), Some(a), "a got it");
@@ -155,88 +330,109 @@ fn the_focused_window_follows_the_keyboard() {
     windows.set_focused(WindowKey(9), true);
     assert_eq!(windows.focused(), None, "a window that isn't open");
     windows.set_focused(a, true);
-    windows.close(a);
-    assert_eq!(windows.focused(), None, "a closed");
+    windows.close(&mut app.host, a);
+    assert_eq!(app.windows.focused(), None, "a closed");
 }
 
 #[test]
-fn a_chart_moves_between_windows_with_its_link_and_view() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(Some(2)));
-    let c = windows.open(view(rows), chart(Some(3)));
+fn a_chart_moves_between_windows_with_its_id_link_and_view() {
+    let mut app = App::new("windows-move", true);
+    let a = app.open(Some(1));
+    let b = app.open(Some(2));
+    let c = app.open(Some(3));
     // A zoomed view, to see that it moves along.
-    windows.input(&graph, c, &wheel(1.0, 124.0), ONE).unwrap();
-    let zoomed = range(
-        windows
-            .window(c)
-            .unwrap()
-            .layout()
-            .unwrap()
-            .chart(first(&windows, c))
-            .unwrap()
-            .viewport,
-    );
+    app.input(c, &wheel(1.0, 124.0), ONE);
+    let moving = app.first(c);
+    let zoomed = app.viewport(c, moving);
     assert!(zoomed.is_some(), "the wheel zoomed c");
 
-    let moved = windows
-        .move_chart(c, first(&windows, c), a, right_of(first(&windows, a)))
-        .unwrap();
-    assert_eq!(moved.closed, Some(c), "c had one chart, so it closed");
-    assert_eq!(windows.keys(), vec![a, b]);
-    let a_charts = charts(&windows, a);
-    assert_eq!(a_charts.len(), 2, "a has both");
-    assert_eq!(a_charts[1], moved.chart, "the moved chart is right of a's");
-    let window = windows.window(a).unwrap();
-    let state = window.layout().unwrap().chart(moved.chart).unwrap();
+    let to = right_of(app.first(a));
+    let closed = app.move_chart(moving, a, to).unwrap();
+    assert_eq!(closed, Some(c), "c had one chart, so it closed");
+    assert_eq!(app.windows.keys(), vec![a, b]);
+    assert!(
+        !app.host.graph().has_window(WindowId(c.0)),
+        "so did the graph's"
+    );
+    assert_eq!(
+        app.charts(a)[1],
+        moving,
+        "the chart keeps its id, right of a's"
+    );
+    assert_eq!(
+        app.host.graph().chart(moving).unwrap().window,
+        WindowId(a.0),
+        "the graph's chart moved"
+    );
+    let state = app.windows.window(a).unwrap().layout().unwrap();
+    let state = state.chart(moving).unwrap();
     assert_eq!(state.link, Some(LinkGroup(3)), "its link moved with it");
     assert_eq!(range(state.viewport), zoomed, "its viewport moved with it");
 
-    let back = windows
-        .move_chart(a, moved.chart, b, right_of(first(&windows, b)))
-        .unwrap();
-    assert_eq!(back.closed, None, "a keeps a chart, so it stays open");
-    assert_eq!(charts(&windows, a).len(), 1, "a has one again");
+    let to = right_of(app.first(b));
+    let closed = app.move_chart(moving, b, to).unwrap();
+    assert_eq!(closed, None, "a keeps a chart, so it stays open");
+    assert_eq!(app.charts(a).len(), 1, "a has one again");
     assert!(
-        windows.window(a).unwrap().view(moved.chart).is_none(),
+        app.windows.window(a).unwrap().view(moving).is_none(),
         "its view left a"
     );
-    assert_eq!(charts(&windows, b).len(), 2, "b has two");
+    assert_eq!(app.charts(b).len(), 2, "b has two");
     assert!(
-        windows.window(b).unwrap().view(back.chart).is_some(),
+        app.windows.window(b).unwrap().view(moving).is_some(),
         "with a view"
     );
 }
 
 #[test]
-fn a_refused_move_leaves_the_windows_as_they_were() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let a = windows.open(view(rows), chart(None));
-    let b = windows.open(view(rows), chart(None));
-    let (in_a, in_b) = (first(&windows, a), first(&windows, b));
+fn undoing_a_move_puts_the_chart_and_its_window_back() {
+    let mut app = App::new("windows-undo-move", true);
+    let a = app.open(None);
+    let c = app.open(None);
+    let moving = app.first(c);
+    app.input(c, &wheel(1.0, 124.0), ONE);
+    let to = right_of(app.first(a));
+    app.move_chart(moving, a, to).unwrap();
+    app.input(a, &wheel(1.0, 124.0), TWO);
+    let kept = app.viewport(a, app.first(a));
+    assert!(kept.is_some(), "a's own chart zoomed after the move");
+
+    app.undo();
+    assert_eq!(app.windows.keys(), [a, c], "c opens again");
+    assert_eq!(app.charts(c), [moving], "with the chart");
+    assert_eq!(app.charts(a).len(), 1, "a has its own chart alone");
+    assert_eq!(
+        app.viewport(a, app.first(a)),
+        kept,
+        "a chart that stays keeps its viewport"
+    );
+    assert!(
+        app.windows.window(c).unwrap().view(moving).is_some(),
+        "the chart keeps its view"
+    );
+    assert_eq!(
+        app.host.graph().chart(moving).unwrap().window,
+        WindowId(c.0)
+    );
+    assert!(!app.draw(c, ONE).is_empty(), "the window draws its chart");
+
+    app.redo();
+    assert_eq!(app.windows.keys(), [a], "c closes again");
+    assert_eq!(app.charts(a), [app.first(a), moving]);
+}
+
+#[test]
+fn a_refused_move_leaves_the_windows_and_the_graph_as_they_were() {
+    let mut app = App::new("windows-refused-move", false);
+    let a = app.open(None);
+    let b = app.open(None);
+    let (in_a, in_b) = (app.first(a), app.first(b));
     let missing = WindowKey(7);
+    let saved = app.host.graph().save();
     let cases = [
-        (
-            "the same window",
-            a,
-            in_a,
-            a,
-            in_a,
-            WindowError::SameWindow(a),
-        ),
-        (
-            "from no window",
-            missing,
-            in_a,
-            b,
-            in_b,
-            WindowError::NoSuchWindow(missing),
-        ),
+        ("the same window", in_a, a, in_a, WindowError::SameWindow(a)),
         (
             "to no window",
-            a,
             in_a,
             missing,
             in_b,
@@ -244,7 +440,6 @@ fn a_refused_move_leaves_the_windows_as_they_were() {
         ),
         (
             "no such chart",
-            a,
             ChartId(5),
             b,
             in_b,
@@ -252,109 +447,302 @@ fn a_refused_move_leaves_the_windows_as_they_were() {
         ),
         (
             "beside no such chart",
-            a,
             in_a,
             b,
             ChartId(6),
             WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(6))),
         ),
     ];
-    for (case, from, chart, to, next_to, expected) in cases {
-        let error = windows
-            .move_chart(from, chart, to, right_of(next_to))
-            .unwrap_err();
+    for (case, chart, to, next_to, expected) in cases {
+        let error = app.move_chart(chart, to, right_of(next_to)).unwrap_err();
         assert_eq!(error, expected, "{case}");
-        assert_eq!(windows.keys(), vec![a, b], "{case}: both still open");
-        assert_eq!(charts(&windows, a), vec![in_a], "{case}: a as it was");
-        assert_eq!(charts(&windows, b), vec![in_b], "{case}: b as it was");
+        assert_eq!(app.windows.keys(), vec![a, b], "{case}: both still open");
+        assert_eq!(app.charts(a), vec![in_a], "{case}: a as it was");
+        assert_eq!(app.charts(b), vec![in_b], "{case}: b as it was");
+        assert_eq!(
+            app.host.graph().save(),
+            saved,
+            "{case}: the graph as it was"
+        );
     }
 }
 
 #[test]
+fn a_move_the_host_refuses_changes_nothing() {
+    let mut app = App::new("windows-host-refuses", false);
+    let a = app.open(None);
+    let b = app.open(None);
+    let moving = app.first(b);
+    // The graph lost the window, as a hand-made edit could do.
+    app.host.graph_mut().remove_window(WindowId(a.0));
+    let saved = app.host.graph().save();
+    let to = right_of(app.first(a));
+    assert_eq!(
+        app.move_chart(moving, a, to),
+        Err(WindowError::Edit(StackError::Chart(
+            ChartError::NoSuchWindow(WindowId(a.0))
+        ))),
+    );
+    assert_eq!(app.charts(b), [moving], "the chart stayed");
+    assert_eq!(app.host.graph().save(), saved, "the graph as it was");
+}
+
+#[test]
 fn a_refused_move_out_of_a_window_of_two_keeps_both_charts() {
-    let (mut windows, _, rows, left) = two_charts(None);
-    let other = windows.open(view(rows), chart(None));
-    let before = charts(&windows, left);
-    let error = windows
-        .move_chart(left, before[1], other, right_of(ChartId(9)))
+    let mut app = App::new("windows-refused-two", false);
+    let left = app.two_charts(None);
+    let other = app.open(None);
+    let before = app.charts(left);
+    let error = app
+        .move_chart(before[1], other, right_of(ChartId(99)))
         .unwrap_err();
     assert_eq!(
         error,
-        WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(9)))
+        WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(99)))
     );
-    assert_eq!(charts(&windows, left), before, "the chart stayed");
+    assert_eq!(app.charts(left), before, "the chart stayed");
     assert!(
-        windows.window(left).unwrap().view(before[1]).is_some(),
+        app.windows.window(left).unwrap().view(before[1]).is_some(),
         "with its view"
     );
 }
 
 #[test]
-fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
-    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
-    let other = windows.open(view(rows), chart(None));
-    let ids = charts(&windows, left);
-    let over = pointer(PointerAction::Moved, 320.0, 60.0);
-    windows.input(&graph, left, &over, TWO).unwrap();
-    let press = pointer(PointerAction::Pressed(Button::Primary), 320.0, 60.0);
-    windows.input(&graph, left, &press, TWO).unwrap();
+fn a_split_adds_a_chart_beside_another_in_one_undo_step() {
+    let mut app = App::new("windows-split", false);
+    let key = app.open(Some(1));
+    let left = app.first(key);
+    let new = NewChart {
+        symbol: "ETH".into(),
+        ..new_chart(Some(2))
+    };
+    let added = app
+        .windows
+        .split(&mut app.host, key, right_of(left), new)
+        .unwrap();
+    assert_eq!(app.charts(key), [left, added]);
+    let state = app.host.graph().chart(added).unwrap();
     assert_eq!(
-        windows.window(left).unwrap().focus(),
+        (state.window, state.symbol.as_str()),
+        (WindowId(key.0), "ETH")
+    );
+    assert_eq!(app.windows.shown_charts(key), [left, added]);
+    let saved = app.host.graph().save();
+    let refused = app
+        .windows
+        .split(&mut app.host, key, right_of(ChartId(99)), new_chart(None));
+    assert_eq!(
+        refused,
+        Err(WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(
+            99
+        )))),
+        "beside no such chart"
+    );
+    assert_eq!(app.host.graph().save(), saved, "the graph as it was");
+    assert_eq!(
+        app.windows
+            .split(&mut app.host, WindowKey(9), right_of(left), new_chart(None)),
+        Err(WindowError::NoSuchWindow(WindowKey(9)))
+    );
+
+    app.undo();
+    assert_eq!(app.charts(key), [left], "the split went");
+    assert!(app.host.graph().chart(added).is_none(), "with the chart");
+    app.redo();
+    assert_eq!(app.charts(key), [left, added], "and came back");
+}
+
+#[test]
+fn closing_a_chart_removes_it_and_its_series_in_one_undo_step() {
+    let mut app = App::new("windows-close-chart", false);
+    let key = app.two_charts(None);
+    let [left, right] = app.charts(key)[..] else {
+        panic!("two charts");
+    };
+    let owned = testing::line(app.rows, "half", right);
+    let owned = app
+        .host
+        .graph_mut()
+        .add_series(achart_core::Series {
+            owner: Some(Owner::Chart(right)),
+            ..owned
+        })
+        .unwrap();
+    assert_eq!(
+        app.windows.close_chart(&mut app.host, key, right),
+        Ok(None),
+        "the window keeps a chart"
+    );
+    assert_eq!(app.charts(key), [left]);
+    assert!(
+        app.host.graph().chart(right).is_none(),
+        "the graph's chart went"
+    );
+    assert!(
+        app.host.graph().series(owned).is_none(),
+        "with the line it owned"
+    );
+    app.undo();
+    assert_eq!(app.charts(key), [left, right], "an undo puts it back");
+    assert!(app.host.graph().series(owned).is_some(), "and the line");
+
+    assert_eq!(
+        app.windows.close_chart(&mut app.host, key, ChartId(99)),
+        Err(WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(
+            99
+        ))))
+    );
+    assert_eq!(
+        app.windows.close_chart(&mut app.host, WindowKey(9), left),
+        Err(WindowError::NoSuchWindow(WindowKey(9)))
+    );
+    app.windows.close_chart(&mut app.host, key, right).unwrap();
+    assert_eq!(
+        app.windows.close_chart(&mut app.host, key, left),
+        Ok(Some(key)),
+        "the last chart takes the window"
+    );
+    assert!(app.windows.keys().is_empty());
+    assert!(!app.host.graph().has_window(WindowId(key.0)));
+    app.undo();
+    assert_eq!(app.windows.keys(), [key], "the window opens again");
+    assert_eq!(app.charts(key), [left]);
+}
+
+#[test]
+fn closing_a_window_is_one_undo_step() {
+    let mut app = App::new("windows-undo-close", true);
+    let key = app.two_charts(Some(1));
+    let ids = app.charts(key);
+    app.input(key, &wheel(1.0, 124.0), TWO);
+    assert!(app.windows.close(&mut app.host, key));
+    assert!(
+        app.host.graph().charts().next().is_none(),
+        "the graph's charts went"
+    );
+    app.undo();
+    assert_eq!(app.windows.keys(), [key]);
+    assert_eq!(app.charts(key), ids, "with its charts");
+    assert_eq!(
+        app.viewport(key, ids[0]),
+        None,
+        "a chart that comes back shows every row"
+    );
+    assert_eq!(divider_lines(&app.draw(key, TWO)), 1, "it draws both");
+    app.redo();
+    assert!(app.windows.keys().is_empty(), "a redo closes it again");
+}
+
+#[test]
+fn walked_hands_the_app_its_own_edits() {
+    let mut app = App::new("windows-app-edits", false);
+    let key = app.open(None);
+    let graph = app.host.graph_mut();
+    graph.begin_group();
+    graph.app_edit(AppEdit {
+        apply: vec![1],
+        take_back: vec![2],
+    });
+    graph.end_group();
+    assert_eq!(app.undo(), [vec![2]], "the app's edit");
+    assert_eq!(app.redo(), [vec![1]]);
+    assert_eq!(app.windows.keys(), [key], "the windows as they were");
+    let this = super::edit::encode(&[]);
+    let later = b"24:achart-desktop.layouts.2,1:0,4:null,".to_vec();
+    let walked = app.windows.walked(
+        app.host.graph(),
+        &[vec![3], this.clone(), later],
+        |_, _, _| ChartView::new(),
+    );
+    assert_eq!(
+        walked,
+        [vec![3]],
+        "the windows' own edits stay with them, a later version's skipped"
+    );
+    assert_eq!(app.windows.keys(), [key], "the later edit changed nothing");
+    let later = this.clone();
+    let broken = [later, b"2:{,".to_vec()].concat();
+    assert!(
+        app.windows
+            .walked(app.host.graph(), &[broken], |_, _, _| ChartView::new())
+            .is_empty(),
+        "an edit of the windows that doesn't read is skipped"
+    );
+}
+
+#[test]
+fn a_chart_s_app_edit_holds_no_viewport() {
+    let mut app = App::new("windows-no-viewports", true);
+    let key = app.two_charts(None);
+    app.input(key, &wheel(1.0, 124.0), TWO);
+    let right = app.charts(key)[1];
+    app.windows.close_chart(&mut app.host, key, right).unwrap();
+    let saved = app.host.graph().save();
+    let step = saved.history.undo.last().unwrap();
+    let app_edit = step
+        .iter()
+        .find_map(|edit| {
+            if let achart_core::SavedEdit::App(edit) = edit {
+                Some(edit.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let text = String::from_utf8(app_edit.take_back).unwrap();
+    assert!(text.contains("\"viewport\": null"), "{text}");
+    assert!(!text.contains("\"start\""), "no range: {text}");
+}
+
+#[test]
+fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
+    let mut app = App::new("windows-move-pointer", true);
+    let left = app.two_charts(Some(1));
+    let other = app.open(None);
+    let ids = app.charts(left);
+    app.input(left, &pointer(PointerAction::Moved, 320.0, 60.0), TWO);
+    let press = pointer(PointerAction::Pressed(Button::Primary), 320.0, 60.0);
+    app.input(left, &press, TWO);
+    assert_eq!(
+        app.windows.window(left).unwrap().focus(),
         Some(ids[1]),
         "the right chart has the keys"
     );
-    let moved = windows
-        .move_chart(left, ids[1], other, right_of(first(&windows, other)))
-        .unwrap();
+    let to = right_of(app.first(other));
+    app.move_chart(ids[1], other, to).unwrap();
     assert_eq!(
-        windows.window(left).unwrap().focus(),
+        app.windows.window(left).unwrap().focus(),
         Some(ids[0]),
         "the chart left keeps them"
     );
-    let commands = draw(&mut windows, &mut graph, other, TWO);
+    let commands = app.draw(other, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
         "the pointer was over the other window"
     );
-    assert!(windows.window(other).unwrap().view(moved.chart).is_some());
+    assert!(app.windows.window(other).unwrap().view(ids[1]).is_some());
 }
 
 #[test]
 fn each_chart_and_window_keeps_its_own_viewport() {
-    let (mut windows, graph, rows, left) = two_charts(None);
-    let other = windows.open(view(rows), chart(None));
-    let ids = charts(&windows, left);
-    let viewport = |windows: &Windows, key, id| {
-        range(
-            windows
-                .window(key)
-                .unwrap()
-                .layout()
-                .unwrap()
-                .chart(id)
-                .unwrap()
-                .viewport,
-        )
-    };
+    let mut app = App::new("windows-viewports", true);
+    let left = app.two_charts(None);
+    let other = app.open(None);
+    let ids = app.charts(left);
     assert!(
-        windows
-            .input(&graph, left, &wheel(1.0, 372.0), TWO)
-            .unwrap(),
+        app.input(left, &wheel(1.0, 372.0), TWO),
         "the wheel over the right chart"
     );
     assert_eq!(
-        viewport(&windows, left, ids[0]),
+        app.viewport(left, ids[0]),
         None,
         "the left chart didn't move"
     );
-    assert!(
-        viewport(&windows, left, ids[1]).is_some(),
-        "the right one zoomed"
-    );
-    let in_other = first(&windows, other);
+    assert!(app.viewport(left, ids[1]).is_some(), "the right one zoomed");
+    let in_other = app.first(other);
     assert_eq!(
-        viewport(&windows, other, in_other),
+        app.viewport(other, in_other),
         None,
         "nor did the other window"
     );
@@ -362,108 +750,78 @@ fn each_chart_and_window_keeps_its_own_viewport() {
 
 #[test]
 fn keys_go_to_the_chart_last_clicked_in_each_window() {
-    let (mut windows, graph, rows, left) = two_charts(None);
-    let other = windows.open(view(rows), chart(None));
-    let ids = charts(&windows, left);
-    let viewport = |windows: &Windows, id| {
-        range(
-            windows
-                .window(left)
-                .unwrap()
-                .layout()
-                .unwrap()
-                .chart(id)
-                .unwrap()
-                .viewport,
-        )
-    };
+    let mut app = App::new("windows-keys-focus", true);
+    let left = app.two_charts(None);
+    let other = app.open(None);
+    let ids = app.charts(left);
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
     assert_eq!(
-        windows.window(left).unwrap().focus(),
+        app.windows.window(left).unwrap().focus(),
         Some(ids[0]),
         "the first chart at first"
     );
-    for id in &ids {
+    for x in [124.0, 372.0] {
         // Zoom both charts.
-        let x = if *id == ids[0] { 124.0 } else { 372.0 };
-        windows.input(&graph, left, &wheel(1.0, x), TWO).unwrap();
+        app.input(left, &wheel(1.0, x), TWO);
     }
-    windows
-        .input(
-            &graph,
-            left,
-            &pointer(PointerAction::Pressed(Button::Primary), 372.0, 60.0),
-            TWO,
-        )
-        .unwrap();
+    let press = pointer(PointerAction::Pressed(Button::Primary), 372.0, 60.0);
+    app.input(left, &press, TWO);
     assert_eq!(
-        windows.window(left).unwrap().focus(),
+        app.windows.window(left).unwrap().focus(),
         Some(ids[1]),
         "the click focused the right chart"
     );
     assert_eq!(
-        windows.window(other).unwrap().focus(),
-        Some(first(&windows, other)),
+        app.windows.window(other).unwrap().focus(),
+        Some(app.first(other)),
         "not the other window's"
     );
-    assert!(windows.input(&graph, left, &home, TWO).unwrap(), "Home");
+    assert!(app.input(left, &home, TWO), "Home");
     assert_eq!(
-        viewport(&windows, ids[1]),
+        app.viewport(left, ids[1]),
         None,
         "Home reset the focused chart"
     );
-    assert!(viewport(&windows, ids[0]).is_some(), "and left the other");
+    assert!(app.viewport(left, ids[0]).is_some(), "and left the other");
 }
 
 #[test]
 fn touches_go_to_the_chart_a_finger_is_on() {
-    let (mut windows, graph, _, left) = two_charts(None);
-    let ids = charts(&windows, left);
-    let viewport = |windows: &Windows, id| {
-        range(
-            windows
-                .window(left)
-                .unwrap()
-                .layout()
-                .unwrap()
-                .chart(id)
-                .unwrap()
-                .viewport,
-        )
-    };
+    let mut app = App::new("windows-touches", true);
+    let left = app.two_charts(None);
+    let ids = app.charts(left);
     // Pixel 372 is the middle of the right chart, at 45 ns, and 200 pixels are 90 ns.
-    let mut send = |phase, finger, x| {
-        windows
-            .input(&graph, left, &touch(phase, finger, x), TWO)
-            .unwrap()
-    };
+    let send = |app: &mut App, phase, finger, x| app.input(left, &touch(phase, finger, x), TWO);
     assert!(
-        !send(TouchPhase::Moved, 1, 372.0),
+        !send(&mut app, TouchPhase::Moved, 1, 372.0),
         "a move without a touch goes nowhere"
     );
-    assert!(!send(TouchPhase::Started, 1, 372.0), "a touch");
-    assert!(send(TouchPhase::Moved, 1, 392.0), "a pan");
+    assert!(!send(&mut app, TouchPhase::Started, 1, 372.0), "a touch");
+    assert!(send(&mut app, TouchPhase::Moved, 1, 392.0), "a pan");
     // The second finger lands on the left chart, and the pinch stays on the right one.
-    assert!(!send(TouchPhase::Started, 2, 232.0), "a second finger");
-    assert!(send(TouchPhase::Moved, 2, 272.0), "a pinch");
-    assert!(!send(TouchPhase::Ended, 1, 392.0), "a lift");
-    assert!(!send(TouchPhase::Ended, 2, 272.0), "a lift");
     assert!(
-        !send(TouchPhase::Moved, 2, 100.0),
+        !send(&mut app, TouchPhase::Started, 2, 232.0),
+        "a second finger"
+    );
+    assert!(send(&mut app, TouchPhase::Moved, 2, 272.0), "a pinch");
+    assert!(!send(&mut app, TouchPhase::Ended, 1, 392.0), "a lift");
+    assert!(!send(&mut app, TouchPhase::Ended, 2, 272.0), "a lift");
+    assert!(
+        !send(&mut app, TouchPhase::Moved, 2, 100.0),
         "a move after the fingers lifted"
     );
     assert_eq!(
-        viewport(&windows, ids[0]),
+        app.viewport(left, ids[0]),
         None,
         "the left chart didn't move"
     );
-    let right = viewport(&windows, ids[1]).unwrap();
+    let right = app.viewport(left, ids[1]).unwrap();
     assert!(
         right.1 - right.0 > 90,
         "the right chart panned and zoomed out: {right:?}"
     );
     assert_eq!(
-        windows.window(left).unwrap().focus(),
+        app.windows.window(left).unwrap().focus(),
         Some(ids[1]),
         "the touch focused the right chart"
     );
@@ -471,38 +829,23 @@ fn touches_go_to_the_chart_a_finger_is_on() {
 
 #[test]
 fn linked_charts_in_a_window_follow_the_crosshair() {
-    let (mut windows, mut graph, _, left) = two_charts(Some(1));
-    windows
-        .input(
-            &graph,
-            left,
-            &pointer(PointerAction::Moved, 70.0, 60.0),
-            TWO,
-        )
-        .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let mut app = App::new("windows-linked", true);
+    let left = app.two_charts(Some(1));
+    app.input(left, &pointer(PointerAction::Moved, 70.0, 60.0), TWO);
+    let commands = app.draw(left, TWO);
     // The left chart's two lines, and the right chart's vertical one.
     assert_eq!(crosshair_lines(&commands), 3, "{commands:?}");
 
-    windows
-        .input(
-            &graph,
-            left,
-            &pointer(PointerAction::Moved, 320.0, 60.0),
-            TWO,
-        )
-        .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    app.input(left, &pointer(PointerAction::Moved, 320.0, 60.0), TWO);
+    let commands = app.draw(left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         3,
         "over the right chart: {commands:?}"
     );
 
-    windows
-        .input(&graph, left, &pointer(PointerAction::Left, 0.0, 0.0), TWO)
-        .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    app.input(left, &pointer(PointerAction::Left, 0.0, 0.0), TWO);
+    let commands = app.draw(left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -512,19 +855,14 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
 
 #[test]
 fn the_pointer_moving_over_and_off_a_chart_redraws() {
-    let (mut windows, mut graph, _, left) = two_charts(None);
+    let mut app = App::new("windows-pointer-off", true);
+    let left = app.two_charts(None);
     let over = pointer(PointerAction::Moved, 70.0, 60.0);
-    assert!(
-        windows.input(&graph, left, &over, TWO).unwrap(),
-        "over the left chart"
-    );
+    assert!(app.input(left, &over, TWO), "over the left chart");
     // Off the window while a button is held, which keeps the pointer's events coming.
     let off = pointer(PointerAction::Moved, 600.0, 60.0);
-    assert!(
-        windows.input(&graph, left, &off, TWO).unwrap(),
-        "off every chart"
-    );
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    assert!(app.input(left, &off, TWO), "off every chart");
+    let commands = app.draw(left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -534,27 +872,16 @@ fn the_pointer_moving_over_and_off_a_chart_redraws() {
 
 #[test]
 fn a_press_that_stops_a_followed_crosshair_redraws() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(Some(1)));
-    let to_a = right_of(first(&windows, a));
-    windows.move_chart(b, first(&windows, b), a, to_a).unwrap();
-    let c = windows.open(view(rows), chart(Some(1)));
-    windows
-        .input(&graph, c, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
-        .unwrap();
-    deliver_all(&bus);
-    assert!(windows.receive().0, "both charts of a follow c");
+    let mut app = App::new("windows-press-stops", true);
+    let a = app.two_charts(Some(1));
+    let c = app.open(Some(1));
+    app.input(c, &pointer(PointerAction::Moved, 70.0, 60.0), ONE);
+    assert!(app.receive().0, "both charts of a follow c");
     // The press over a's left chart, where the pointer hadn't moved, gives it no crosshair,
     // and its linked chart stops following c's.
     let press = pointer(PointerAction::Pressed(Button::Primary), 70.0, 60.0);
-    assert!(
-        windows.input(&graph, a, &press, TWO).unwrap(),
-        "the right chart changed"
-    );
-    let commands = draw(&mut windows, &mut graph, a, TWO);
+    assert!(app.input(a, &press, TWO), "the right chart changed");
+    let commands = app.draw(a, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         1,
@@ -564,16 +891,10 @@ fn a_press_that_stops_a_followed_crosshair_redraws() {
 
 #[test]
 fn charts_in_no_group_follow_nothing() {
-    let (mut windows, mut graph, _, left) = two_charts(None);
-    windows
-        .input(
-            &graph,
-            left,
-            &pointer(PointerAction::Moved, 70.0, 60.0),
-            TWO,
-        )
-        .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let mut app = App::new("windows-no-group", true);
+    let left = app.two_charts(None);
+    app.input(left, &pointer(PointerAction::Moved, 70.0, 60.0), TWO);
+    let commands = app.draw(left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         2,
@@ -583,39 +904,29 @@ fn charts_in_no_group_follow_nothing() {
 
 #[test]
 fn linked_charts_in_other_windows_follow_through_the_bus() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(Some(1)));
-    let c = windows.open(view(rows), chart(Some(2)));
-    windows
-        .input(&graph, a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
-        .unwrap();
+    let mut app = App::new("windows-bus", true);
+    let a = app.open(Some(1));
+    let b = app.open(Some(1));
+    let c = app.open(Some(2));
+    app.input(a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE);
     assert_eq!(
-        windows.receive(),
+        app.windows.receive(&mut app.host),
         (false, Vec::new()),
         "nothing delivered yet"
     );
-    deliver_all(&bus);
-    assert_eq!(windows.receive(), (true, Vec::new()), "b follows");
-    let lines = |windows: &mut Windows, graph: &mut Graph, key| {
-        crosshair_lines(&draw(windows, graph, key, ONE))
-    };
-    assert_eq!(lines(&mut windows, &mut graph, b), 1, "b in a's group");
-    assert_eq!(lines(&mut windows, &mut graph, c), 0, "c in another group");
+    assert_eq!(app.receive(), (true, Vec::new()), "b follows");
+    let lines = |app: &mut App, key| crosshair_lines(&app.draw(key, ONE));
+    assert_eq!(lines(&mut app, b), 1, "b in a's group");
+    assert_eq!(lines(&mut app, c), 0, "c in another group");
 
-    windows
-        .input(&graph, a, &pointer(PointerAction::Left, 0.0, 0.0), ONE)
-        .unwrap();
-    deliver_all(&bus);
-    assert!(windows.receive().0, "b stops following");
-    assert_eq!(lines(&mut windows, &mut graph, b), 0, "the pointer left a");
+    app.input(a, &pointer(PointerAction::Left, 0.0, 0.0), ONE);
+    assert!(app.receive().0, "b stops following");
+    assert_eq!(lines(&mut app, b), 0, "the pointer left a");
 }
 
 /// Where the window `key` draws its first vertical crosshair line, if it draws one.
-fn crosshair_x(windows: &mut Windows, graph: &mut Graph, key: WindowKey) -> Option<f32> {
-    let commands = draw(windows, graph, key, ONE);
+fn crosshair_x(app: &mut App, key: WindowKey) -> Option<f32> {
+    let commands = app.draw(key, ONE);
     commands.iter().find_map(|command| {
         if let Command::Segments { stroke, segments } = command
             && stroke.color == Paint::Token(ColorToken::Crosshair)
@@ -629,33 +940,22 @@ fn crosshair_x(windows: &mut Windows, graph: &mut Graph, key: WindowKey) -> Opti
 
 #[test]
 fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(Some(1)));
-    let send = |windows: &mut Windows, graph: &Graph, input| {
-        windows.input(graph, a, &input, ONE).unwrap();
-        deliver_all(&bus);
-        windows.receive()
+    let mut app = App::new("windows-home", true);
+    let a = app.open(Some(1));
+    let b = app.open(Some(1));
+    let send = |app: &mut App, input| {
+        app.input(a, &input, ONE);
+        app.receive()
     };
     // Zoom in on the last rows, then rest the pointer near the left edge.
-    send(
-        &mut windows,
-        &graph,
-        pointer(PointerAction::Moved, 200.0, 60.0),
-    );
-    send(&mut windows, &graph, wheel(3.0, 200.0));
-    send(
-        &mut windows,
-        &graph,
-        pointer(PointerAction::Moved, 60.0, 60.0),
-    );
-    let zoomed = crosshair_x(&mut windows, &mut graph, b);
+    send(&mut app, pointer(PointerAction::Moved, 200.0, 60.0));
+    send(&mut app, wheel(3.0, 200.0));
+    send(&mut app, pointer(PointerAction::Moved, 60.0, 60.0));
+    let zoomed = crosshair_x(&mut app, b);
     assert!(zoomed.is_some(), "b follows a");
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
-    assert!(send(&mut windows, &graph, home).0, "b follows a's new row");
-    let shown_all = crosshair_x(&mut windows, &mut graph, b);
+    assert!(send(&mut app, home).0, "b follows a's new row");
+    let shown_all = crosshair_x(&mut app, b);
     assert!(
         shown_all.is_some() && shown_all != zoomed,
         "Home put a's crosshair on an earlier row: {zoomed:?} then {shown_all:?}"
@@ -664,97 +964,70 @@ fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
 
 #[test]
 fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
-    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
-    let bus = windows.bus.clone();
-    let watching = windows.open(view(rows), chart(Some(1)));
-    let target = windows.open(view(rows), chart(Some(1)));
-    let ids = charts(&windows, left);
-    let over = pointer(PointerAction::Moved, 320.0, 60.0);
-    windows.input(&graph, left, &over, TWO).unwrap();
-    deliver_all(&bus);
-    windows.receive();
-    assert!(
-        crosshair_x(&mut windows, &mut graph, watching).is_some(),
-        "at first"
-    );
+    let mut app = App::new("windows-moved-crosshair", true);
+    let left = app.two_charts(Some(1));
+    let watching = app.open(Some(1));
+    let target = app.open(Some(1));
+    let ids = app.charts(left);
+    app.input(left, &pointer(PointerAction::Moved, 320.0, 60.0), TWO);
+    app.receive();
+    assert!(crosshair_x(&mut app, watching).is_some(), "at first");
 
-    windows
-        .move_chart(left, ids[1], target, right_of(first(&windows, target)))
-        .unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let to = right_of(app.first(target));
+    app.move_chart(ids[1], target, to).unwrap();
+    let commands = app.draw(left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
         "the chart left behind stops following: {commands:?}"
     );
-    deliver_all(&bus);
-    assert!(windows.receive().0, "the other windows stop following");
-    assert_eq!(
-        crosshair_x(&mut windows, &mut graph, watching),
-        None,
-        "nor in another"
-    );
+    assert!(app.receive().0, "the other windows stop following");
+    assert_eq!(crosshair_x(&mut app, watching), None, "nor in another");
 
     // The pointer moves on over the chart left behind, which gets no `Left` for the moved one.
-    let on = pointer(PointerAction::Moved, 70.0, 60.0);
-    windows.input(&graph, left, &on, TWO).unwrap();
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    app.input(left, &pointer(PointerAction::Moved, 70.0, 60.0), TWO);
+    let commands = app.draw(left, TWO);
     assert_eq!(crosshair_lines(&commands), 2, "its own: {commands:?}");
 }
 
 #[test]
 fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let watching = windows.open(view(rows), chart(Some(1)));
+    let mut app = App::new("windows-last-crosshair", true);
+    let watching = app.open(Some(1));
     let over = pointer(PointerAction::Moved, 70.0, 60.0);
     for closes in [true, false] {
-        let a = windows.open(view(rows), chart(Some(1)));
-        windows.input(&graph, a, &over, ONE).unwrap();
-        deliver_all(&bus);
-        windows.receive();
-        assert!(
-            crosshair_x(&mut windows, &mut graph, watching).is_some(),
-            "{closes}"
-        );
+        let a = app.open(Some(1));
+        app.input(a, &over, ONE);
+        app.receive();
+        assert!(crosshair_x(&mut app, watching).is_some(), "{closes}");
         if closes {
-            windows.close(a);
+            app.windows.close(&mut app.host, a);
         } else {
-            let to = right_of(first(&windows, watching));
-            windows
-                .move_chart(a, first(&windows, a), watching, to)
-                .unwrap();
+            let to = right_of(app.first(watching));
+            let chart = app.first(a);
+            app.move_chart(chart, watching, to).unwrap();
         }
-        deliver_all(&bus);
-        windows.receive();
+        app.receive();
         // The moved chart sits beside `watching`'s own, which would still follow it.
         let size = if closes { ONE } else { TWO };
-        let lines = crosshair_lines(&draw(&mut windows, &mut graph, watching, size));
+        let lines = crosshair_lines(&app.draw(watching, size));
         assert_eq!(lines, 0, "closes: {closes}");
     }
 }
 
 #[test]
 fn a_window_skips_the_crosshairs_it_published() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    windows
-        .input(&graph, a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE)
-        .unwrap();
-    deliver_all(&bus);
-    assert_eq!(windows.receive(), (false, Vec::new()), "a's own");
+    let mut app = App::new("windows-own-crosshair", true);
+    let a = app.open(Some(1));
+    app.input(a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE);
+    assert_eq!(app.receive(), (false, Vec::new()), "a's own");
 }
 
 #[test]
 fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(None));
+    let mut app = App::new("windows-plugin-crosshair", true);
+    let a = app.open(Some(1));
+    let b = app.open(None);
     let message = |group: Option<u64>| Crosshair {
         source: "example.panel".into(),
         group,
@@ -763,134 +1036,170 @@ fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
             price: Some(1.0),
         }),
     };
-    bus.publish(Crosshair::TOPIC, vec![0xc1]).unwrap();
-    bus.publish(Crosshair::TOPIC, message(None).encode().unwrap())
+    app.bus.publish(Crosshair::TOPIC, vec![0xc1]).unwrap();
+    app.bus
+        .publish(Crosshair::TOPIC, message(None).encode().unwrap())
         .unwrap();
-    deliver_all(&bus);
+    assert_eq!(app.receive(), (false, Vec::new()), "garbage, and no group");
+    app.bus
+        .publish(Crosshair::TOPIC, message(Some(1)).encode().unwrap())
+        .unwrap();
+    assert!(app.receive().0, "group 1");
     assert_eq!(
-        windows.receive(),
-        (false, Vec::new()),
-        "garbage, and no group"
+        crosshair_lines(&app.draw(a, ONE)),
+        1,
+        "a's chart is in group 1"
     );
-    bus.publish(Crosshair::TOPIC, message(Some(1)).encode().unwrap())
-        .unwrap();
-    deliver_all(&bus);
-    assert!(windows.receive().0, "group 1");
-    let mut lines = |key| crosshair_lines(&draw(&mut windows, &mut graph, key, ONE));
-    assert_eq!(lines(a), 1, "a's chart is in group 1");
-    assert_eq!(lines(b), 0, "b's is in none");
+    assert_eq!(crosshair_lines(&app.draw(b, ONE)), 0, "b's is in none");
 }
 
 #[test]
-fn a_symbol_follows_its_group_across_windows() {
-    let (_, rows) = graph(10, false).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(1)));
-    let b = windows.open(view(rows), chart(Some(1)));
-    let c = windows.open(view(rows), chart(None));
-    let in_a = first(&windows, a);
-    let changed = windows.set_symbol(a, in_a, "BTCUSDT").unwrap();
+fn a_symbol_follows_its_group_across_windows_in_one_undo_step() {
+    let mut app = App::new("windows-symbol", false);
+    let a = app.open(Some(1));
+    let b = app.open(Some(1));
+    let c = app.open(None);
+    let (in_a, in_b, in_c) = (app.first(a), app.first(b), app.first(c));
+    let changed = app
+        .windows
+        .set_symbol(&mut app.host, a, in_a, "BTCUSDT")
+        .unwrap();
     assert_eq!(
         changed,
-        vec![SymbolChanged {
-            window: a,
-            chart: in_a,
-            old: None
-        }]
+        [
+            SymbolChanged {
+                window: a,
+                chart: in_a,
+                old: String::new(),
+            },
+            SymbolChanged {
+                window: b,
+                chart: in_b,
+                old: String::new(),
+            },
+        ],
+        "a's chart and b's, which is in its group"
     );
-    deliver_all(&bus);
-    let (redraw, changed) = windows.receive();
-    assert!(redraw, "b changed");
-    let in_b = first(&windows, b);
+    assert_eq!(app.symbol(in_b), "BTCUSDT", "the graph's chart");
+    assert_eq!(app.symbol(in_c), "", "c is in no group");
     assert_eq!(
-        changed,
-        vec![SymbolChanged {
-            window: b,
-            chart: in_b,
-            old: None
-        }],
-        "b alone: a skips its own, and c is in no group"
-    );
-    let symbol = |key| {
-        let window = windows.window(key).unwrap();
-        window.layout().unwrap().charts()[0].1.symbol.clone()
-    };
-    assert_eq!(symbol(b).as_deref(), Some("BTCUSDT"));
-    assert_eq!(symbol(c), None);
-
-    assert_eq!(
-        windows
-            .set_symbol(c, first(&windows, c), "ETHUSDT")
-            .unwrap()
-            .len(),
-        1,
-        "c's own chart"
-    );
-    deliver_all(&bus);
-    assert_eq!(
-        windows.receive(),
+        app.receive(),
         (false, Vec::new()),
+        "the windows skip their own change"
+    );
+    app.undo();
+    assert_eq!(
+        [app.symbol(in_a), app.symbol(in_b)],
+        [String::new(), String::new()],
+        "one undo takes back both"
+    );
+    app.redo();
+    let again = app
+        .windows
+        .set_symbol(&mut app.host, b, in_b, "BTCUSDT")
+        .unwrap();
+    assert!(again.is_empty(), "nothing changed");
+
+    let changed = app
+        .windows
+        .set_symbol(&mut app.host, c, in_c, "ETHUSDT")
+        .unwrap();
+    assert_eq!(changed.len(), 1, "c's own chart");
+    deliver_all(&app.bus);
+    assert!(
+        app.bus.listen(SymbolChange::TOPIC).take().is_empty(),
         "c is in no group, so nothing went out"
     );
+}
 
+#[test]
+fn a_symbol_needs_its_window_and_chart() {
+    let mut app = App::new("windows-symbol-refused", false);
+    let a = app.open(Some(1));
+    let in_a = app.first(a);
     let missing = WindowKey(9);
     assert_eq!(
-        windows.set_symbol(missing, in_a, "X"),
+        app.windows.set_symbol(&mut app.host, missing, in_a, "X"),
         Err(WindowError::NoSuchWindow(missing))
     );
     assert_eq!(
-        windows.set_symbol(a, ChartId(8), "X"),
+        app.windows.set_symbol(&mut app.host, a, ChartId(80), "X"),
         Err(WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(
-            8
+            80
         ))))
     );
 }
 
 #[test]
+fn a_symbol_goes_out_for_plugins() {
+    let mut app = App::new("windows-symbol-out", false);
+    let a = app.open(Some(1));
+    let listener = app.bus.listen(SymbolChange::TOPIC);
+    let in_a = app.first(a);
+    app.windows
+        .set_symbol(&mut app.host, a, in_a, "SOL")
+        .unwrap();
+    deliver_all(&app.bus);
+    let sent: Vec<SymbolChange> = listener
+        .take()
+        .iter()
+        .map(|delivered| SymbolChange::decode(&delivered.message).unwrap())
+        .collect();
+    assert_eq!(
+        sent,
+        [SymbolChange {
+            source: format!("window:{}", a.0),
+            group: Some(1),
+            symbol: "SOL".into(),
+        }]
+    );
+}
+
+#[test]
 fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
-    let (_, rows) = graph(10, false).unwrap();
-    let bus = Bus::new();
-    let mut windows = Windows::new(&bus);
-    let a = windows.open(view(rows), chart(Some(4)));
-    bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
+    let mut app = App::new("windows-plugin-symbol", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(4));
+    app.bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
     let change = |group: Option<u64>| SymbolChange {
         source: "example.watchlist".into(),
         group,
         symbol: "SOL".into(),
     };
-    bus.publish(SymbolChange::TOPIC, change(None).encode().unwrap())
+    for group in [None, Some(5)] {
+        app.bus
+            .publish(SymbolChange::TOPIC, change(group).encode().unwrap())
+            .unwrap();
+    }
+    assert_eq!(app.receive(), (false, Vec::new()), "nothing for group 4");
+    app.bus
+        .publish(SymbolChange::TOPIC, change(Some(4)).encode().unwrap())
         .unwrap();
-    bus.publish(SymbolChange::TOPIC, change(Some(5)).encode().unwrap())
-        .unwrap();
-    deliver_all(&bus);
+    let (in_a, in_b) = (app.first(a), app.first(b));
+    let changed = |window, chart| SymbolChanged {
+        window,
+        chart,
+        old: String::new(),
+    };
     assert_eq!(
-        windows.receive(),
-        (false, Vec::new()),
-        "nothing for group 4"
+        app.receive(),
+        (true, vec![changed(a, in_a), changed(b, in_b)])
     );
-    bus.publish(SymbolChange::TOPIC, change(Some(4)).encode().unwrap())
-        .unwrap();
-    deliver_all(&bus);
-    let in_a = first(&windows, a);
+    assert_eq!(app.symbol(in_b), "SOL");
+    app.undo();
     assert_eq!(
-        windows.receive(),
-        (
-            true,
-            vec![SymbolChanged {
-                window: a,
-                chart: in_a,
-                old: None
-            }]
-        )
+        [app.symbol(in_a), app.symbol(in_b)],
+        [String::new(), String::new()],
+        "one undo step"
     );
 }
 
 #[test]
 fn a_window_draws_its_charts_and_the_dividers_between_them() {
-    let (mut windows, mut graph, rows, left) = two_charts(None);
-    let single = windows.open(view(rows), chart(None));
-    let commands = draw(&mut windows, &mut graph, left, TWO);
+    let mut app = App::new("windows-draw", true);
+    let left = app.two_charts(None);
+    let single = app.open(None);
+    let commands = app.draw(left, TWO);
     assert_eq!(divider_lines(&commands), 1, "one divider: {commands:?}");
     let legends = commands
         .iter()
@@ -899,16 +1208,11 @@ fn a_window_draws_its_charts_and_the_dividers_between_them() {
         })
         .count();
     assert_eq!(legends, 2, "a legend for each chart");
-    let commands = draw(&mut windows, &mut graph, single, ONE);
+    let commands = app.draw(single, ONE);
     assert_eq!(divider_lines(&commands), 0, "one chart: {commands:?}");
+    assert!(app.draw(WindowKey(9), ONE).is_empty(), "no such window");
     assert!(
-        draw(&mut windows, &mut graph, WindowKey(9), ONE).is_empty(),
-        "no such window"
-    );
-    assert!(
-        !windows
-            .input(&graph, WindowKey(9), &wheel(1.0, 124.0), ONE)
-            .unwrap(),
+        !app.input(WindowKey(9), &wheel(1.0, 124.0), ONE),
         "input to no such window"
     );
 }
@@ -916,6 +1220,7 @@ fn a_window_draws_its_charts_and_the_dividers_between_them() {
 #[test]
 fn window_errors_explain_themselves() {
     let layout = WindowError::Layout(ChartLayoutError::LastChart);
+    let edit = WindowError::Edit(StackError::Chart(ChartError::NoSuchChart(ChartId(4))));
     let cases = [
         (
             WindowError::NoSuchWindow(WindowKey(3)),
@@ -933,22 +1238,26 @@ fn window_errors_explain_themselves() {
             "two windows have the key 4",
             true,
         ),
+        (edit, "the graph has no chart 4", true),
     ];
     for (error, message, has_source) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(error.source().is_some(), has_source, "{message}");
     }
+    assert_eq!(
+        WindowError::from(StackError::Chart(ChartError::IdsExhausted)),
+        WindowError::Edit(StackError::Chart(ChartError::IdsExhausted))
+    );
 }
 
 #[test]
 fn the_windows_save_and_open_again_with_their_keys_and_charts() {
-    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
-    let other = windows.open(view(rows), chart(None));
-    let right = charts(&windows, left)[1];
-    windows
-        .input(&graph, left, &wheel(1.0, 372.0), TWO)
-        .unwrap();
-    let saved = windows.saved();
+    let mut app = App::new("windows-save", true);
+    let left = app.two_charts(Some(1));
+    let other = app.open(None);
+    let right = app.charts(left)[1];
+    app.input(left, &wheel(1.0, 372.0), TWO);
+    let saved = app.windows.saved();
     let keys: Vec<u64> = saved.iter().map(|window| window.key).collect();
     assert_eq!(keys, [left.0, other.0], "every window, by key");
     let zoomed = saved[0]
@@ -961,13 +1270,13 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
     assert!(zoomed.is_some(), "the zoomed chart's range");
 
     let mut restored = Windows::new(&Bus::new());
-    let replaced = restored.open(view(rows), chart(None));
+    let replaced = restored.open(&mut app.host, new_chart(None)).unwrap().0;
     restored.set_focused(replaced, true);
     let mut asked = Vec::new();
     restored
-        .restore(&saved, |key, id, state| {
+        .restore(app.host.graph(), &saved, |key, id, state| {
             asked.push((key, id, state.link));
-            view(rows)
+            ChartView::new()
         })
         .unwrap();
     assert_eq!(restored.saved(), saved, "the same windows");
@@ -977,8 +1286,8 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
         None,
         "the window that had the keyboard closed"
     );
-    let first_chart = charts(&windows, left)[0];
-    let in_other = first(&windows, other);
+    let first_chart = app.charts(left)[0];
+    let in_other = app.first(other);
     assert_eq!(
         asked,
         [
@@ -989,23 +1298,22 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
         "a view for each chart"
     );
     assert_eq!(
-        draw(&mut restored, &mut graph, left, TWO),
-        draw(&mut windows, &mut graph, left, TWO),
+        draw(&mut restored, &mut app.host, left, TWO),
+        app.draw(left, TWO),
         "the restored window draws the saved ranges"
     );
-    let next = restored.open(view(rows), chart(None));
+    let next = restored.open(&mut app.host, new_chart(None)).unwrap().0;
     assert!(
-        next > other,
-        "a new window's key is above the saved ones: {next:?}"
+        next > replaced,
+        "a new window's key is above the saved ones and the graph's: {next:?}"
     );
 }
 
 #[test]
 fn a_refused_restore_leaves_the_windows_as_they_were() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let open = windows.open(view(rows), chart(None));
-    let layout = windows.window(open).unwrap().layout().cloned();
+    let mut app = App::new("windows-refused-restore", false);
+    let open = app.open(None);
+    let layout = app.windows.window(open).unwrap().layout().cloned();
     let saved = |key| SavedWindow {
         key,
         layout: layout.clone(),
@@ -1013,13 +1321,18 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
         theme: SavedTheme::new(),
         chart_themes: BTreeMap::new(),
     };
+    let graph = app.host.graph();
+    let mut restore = |windows: &[SavedWindow]| {
+        app.windows
+            .restore(graph, windows, |_, _, _| ChartView::new())
+    };
     assert_eq!(
-        windows.restore(&[saved(2), saved(2)], |_, _, _| view(rows)),
-        Err(WindowError::Saved(WindowsError::DuplicateWindow(2))),
+        restore(&[saved(open.0), saved(open.0)]),
+        Err(WindowError::Saved(WindowsError::DuplicateWindow(open.0))),
         "a key twice"
     );
     assert_eq!(
-        windows.restore(&[saved(2), saved(MAX_WINDOW_KEY)], |_, _, _| view(rows)),
+        restore(&[saved(open.0), saved(MAX_WINDOW_KEY)]),
         Err(WindowError::Saved(WindowsError::KeyTooHigh(MAX_WINDOW_KEY))),
         "a key at the bound"
     );
@@ -1028,48 +1341,72 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
         ..saved(3)
     };
     assert_eq!(
-        windows.restore(&[empty], |_, _, _| view(rows)),
+        restore(&[empty]),
         Err(WindowError::Saved(WindowsError::EmptyWindow(3))),
         "a window that shows nothing"
     );
-    assert_eq!(windows.keys(), [open], "still the window that was open");
+    assert_eq!(
+        restore(&[saved(7)]),
+        Err(WindowError::Saved(WindowsError::NoGraphWindow(7))),
+        "a key that isn't the graph's window"
+    );
+    let chart = layout.as_ref().unwrap().charts()[0].0;
+    assert_eq!(
+        restore(&[SavedWindow {
+            layout: Some(achart_view::ChartLayout::single(
+                ChartId(50),
+                chart_of(layout.as_ref())
+            )),
+            ..saved(open.0)
+        }]),
+        Err(WindowError::Saved(WindowsError::ChartNotInWindow {
+            window: open.0,
+            chart: ChartId(50),
+        })),
+        "a chart the graph doesn't have in the window"
+    );
+    assert_ne!(chart, ChartId(50));
+    assert_eq!(app.windows.keys(), [open], "still the window that was open");
+}
+
+/// The state of the only chart of `layout`.
+fn chart_of(layout: Option<&achart_view::ChartLayout>) -> Chart {
+    layout.unwrap().charts()[0].1.clone()
 }
 
 #[test]
 fn past_the_highest_key_open_takes_the_lowest_free_one() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    windows.open(view(rows), chart(None));
-    let mut saved = windows.saved();
-    saved[0].key = MAX_WINDOW_KEY - 1;
-    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
-    assert_eq!(
-        windows.keys(),
-        [WindowKey(MAX_WINDOW_KEY - 1)],
-        "the highest key"
-    );
-    let next = [
-        windows.open(view(rows), chart(None)),
-        windows.open(view(rows), chart(None)),
-    ];
+    let mut app = App::new("windows-highest", false);
+    let top = WindowId(MAX_WINDOW_KEY - 1);
+    let graph = app.host.graph_mut();
+    assert!(graph.add_window(top));
+    let chart = graph
+        .add_chart(achart_core::ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: top,
+        })
+        .unwrap();
+    let saved = [SavedWindow::new(
+        top.0,
+        Some(achart_view::ChartLayout::single(chart, self::chart(None))),
+        Vec::new(),
+    )];
+    app.windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
+    assert_eq!(app.windows.keys(), [WindowKey(top.0)], "the highest key");
+    let next = [app.open(None), app.open(None)];
     assert_eq!(
         next,
         [WindowKey(0), WindowKey(1)],
         "the lowest free keys, as none is left above"
     );
-    windows.close(WindowKey(0));
+    app.windows.close(&mut app.host, WindowKey(0));
+    assert_eq!(app.open(None), WindowKey(0), "a gap is filled");
+    assert_eq!(app.open(None), WindowKey(2), "then the key after the last");
     assert_eq!(
-        windows.open(view(rows), chart(None)),
-        WindowKey(0),
-        "a gap is filled"
-    );
-    assert_eq!(
-        windows.open(view(rows), chart(None)),
-        WindowKey(2),
-        "then the key after the last"
-    );
-    assert_eq!(
-        check_windows(&windows.saved()),
+        check_windows(&app.windows.saved()),
         Ok(()),
         "every key it gave saves"
     );
@@ -1077,73 +1414,115 @@ fn past_the_highest_key_open_takes_the_lowest_free_one() {
 
 #[test]
 fn the_pointer_doesnt_change_what_saves() {
-    let (mut graph, rows) = graph(10, true).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let key = windows.open(view(rows), chart(Some(1)));
-    let saved = windows.saved();
-    windows
-        .input(
-            &graph,
-            key,
-            &pointer(PointerAction::Moved, 124.0, 60.0),
-            ONE,
-        )
+    let mut app = App::new("windows-pointer-saves", true);
+    let key = app.open(Some(1));
+    let saved = app.windows.saved();
+    app.input(key, &pointer(PointerAction::Moved, 124.0, 60.0), ONE);
+    app.draw(key, ONE);
+    assert_eq!(app.windows.saved(), saved, "the crosshair isn't saved");
+    assert!(app.input(key, &wheel(1.0, 124.0), ONE), "the wheel zoomed");
+    assert_ne!(app.windows.saved(), saved, "a zoom changes what saves");
+}
+
+/// Owns a new node by the graph's window `key`, as a panel of it.
+fn panel_in(app: &mut App, key: WindowKey) -> NodeId {
+    let panel = testing::rows(app.host.graph_mut(), vec![0]).unwrap();
+    app.host
+        .graph_mut()
+        .set_owner(panel, Some(Owner::Window(WindowId(key.0))))
         .unwrap();
-    draw(&mut windows, &mut graph, key, ONE);
-    assert_eq!(windows.saved(), saved, "the crosshair isn't saved");
-    let zoomed = windows.input(&graph, key, &wheel(1.0, 124.0), ONE).unwrap();
-    assert!(zoomed, "the wheel zoomed");
-    assert_ne!(windows.saved(), saved, "a zoom changes what saves");
+    panel
 }
 
 #[test]
-fn a_restored_window_saves_its_panels_again() {
-    let (_, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let open = windows.open(view(rows), chart(None));
-    let mut saved = windows.saved();
+fn a_restored_window_takes_its_panels_from_the_graph() {
+    let mut app = App::new("windows-restored-panels", false);
+    let open = app.open(None);
+    let mut saved = app.windows.saved();
     assert_eq!(saved[0].panels, [], "a window the app opened has no panels");
-    saved[0].panels = vec![NodeId::from_index(4)];
-    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
-    assert_eq!(windows.saved(), saved, "the panels came back");
-    assert_eq!(windows.keys(), [open]);
+    let panel = panel_in(&mut app, open);
+    saved[0].panels = vec![NodeId::from_index(40)];
+    app.windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
+    assert_eq!(
+        app.windows.window(open).unwrap().panels(),
+        [panel],
+        "the owners' panels"
+    );
+}
+
+#[test]
+fn a_graph_window_with_panels_and_no_layout_opens() {
+    let mut app = App::new("windows-panel-only", false);
+    let open = app.open(None);
+    let saved = app.windows.saved();
+    let lonely = WindowKey(7);
+    assert!(app.host.graph_mut().add_window(WindowId(lonely.0)));
+    let panel = panel_in(&mut app, lonely);
+    assert!(
+        app.host.graph_mut().add_window(WindowId(8)),
+        "a window of nothing"
+    );
+    app.windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
+    assert_eq!(
+        app.windows.keys(),
+        [open, lonely],
+        "a window for the graph's window of a panel, none for the empty one"
+    );
+    let window = app.windows.window(lonely).unwrap();
+    assert_eq!((window.layout(), window.panels()), (None, &[panel][..]));
+    assert_eq!(app.open(None), WindowKey(9), "keys go on above it");
+
+    app.host.graph_mut().set_owner(panel, None).unwrap();
+    app.windows
+        .walked(app.host.graph(), &[], |_, _, _| ChartView::new());
+    assert_eq!(
+        app.windows.keys(),
+        [open, WindowKey(9)],
+        "it closes once it owns no panel"
+    );
+    app.undo();
+    assert!(
+        app.windows.keys().contains(&lonely),
+        "an undo that gives the window its panel back opens it"
+    );
+    app.redo();
+    assert_eq!(
+        app.windows.keys(),
+        [open, WindowKey(9)],
+        "a redo that takes it away closes it"
+    );
 }
 
 #[test]
 fn a_window_with_panels_stays_open_without_charts() {
-    let (mut graph, rows) = graph(10, false).unwrap();
-    let mut windows = Windows::new(&Bus::new());
-    let a = windows.open(view(rows), chart(None));
-    let b = windows.open(view(rows), chart(Some(2)));
-    let mut saved = windows.saved();
-    saved[1].panels = vec![NodeId::from_index(4)];
-    windows.restore(&saved, |_, _, _| view(rows)).unwrap();
-
-    let moved = windows
-        .move_chart(b, first(&windows, b), a, right_of(first(&windows, a)))
+    let mut app = App::new("windows-panels-stay", false);
+    let a = app.open(None);
+    let b = app.open(Some(2));
+    let panel = panel_in(&mut app, b);
+    let saved = app.windows.saved();
+    app.windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
         .unwrap();
-    assert_eq!(moved.closed, None, "b holds a panel, so it stays open");
-    assert_eq!(windows.keys(), [a, b]);
-    let window = windows.window(b).unwrap();
+
+    let moved = app.first(b);
+    let to = right_of(app.first(a));
+    let closed = app.move_chart(moved, a, to).unwrap();
+    assert_eq!(closed, None, "b holds a panel, so it stays open");
+    assert_eq!(app.windows.keys(), [a, b]);
+    let window = app.windows.window(b).unwrap();
     assert_eq!(window.layout(), None, "with no chart");
     assert_eq!(window.focus(), None, "nor a chart for keys");
-    assert_eq!(window.panels(), [NodeId::from_index(4)]);
-    assert_eq!(
-        draw(&mut windows, &mut graph, b, ONE),
-        [],
-        "it draws nothing"
-    );
+    assert_eq!(window.panels(), [panel]);
+    assert_eq!(app.draw(b, ONE), [], "it draws nothing");
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
-    assert!(
-        !windows.input(&graph, b, &home, ONE).unwrap(),
-        "keys go nowhere"
-    );
+    assert!(!app.input(b, &home, ONE), "keys go nowhere");
     let over = pointer(PointerAction::Moved, 124.0, 60.0);
-    assert!(
-        !windows.input(&graph, b, &over, ONE).unwrap(),
-        "nor the pointer"
-    );
-    let saved = windows.saved();
+    assert!(!app.input(b, &over, ONE), "nor the pointer");
+    let saved = app.windows.saved();
     assert_eq!(
         (saved[1].key, &saved[1].layout),
         (b.0, &None),
@@ -1151,38 +1530,204 @@ fn a_window_with_panels_stays_open_without_charts() {
     );
 
     // Wherever `beside` says, a chart moved in is the window's only chart.
-    let back = windows
-        .move_chart(a, moved.chart, b, right_of(ChartId(9)))
-        .unwrap();
-    assert_eq!(back.closed, None, "a keeps its chart");
-    let window = windows.window(b).unwrap();
-    assert_eq!(charts(&windows, b), [back.chart], "b has the chart again");
-    assert_eq!(window.focus(), Some(back.chart), "and it has the keys");
-    let state = window.layout().unwrap().chart(back.chart).unwrap();
+    let closed = app.move_chart(moved, b, right_of(ChartId(99))).unwrap();
+    assert_eq!(closed, None, "a keeps its chart");
+    let window = app.windows.window(b).unwrap();
+    assert_eq!(app.charts(b), [moved], "b has the chart again");
+    assert_eq!(window.focus(), Some(moved), "and it has the keys");
+    let state = window.layout().unwrap().chart(moved).unwrap();
     assert_eq!(state.link, Some(LinkGroup(2)), "its link came along");
     assert_eq!(
-        windows.move_chart(a, ChartId(9), b, right_of(back.chart)),
+        app.move_chart(ChartId(99), b, right_of(moved)),
         Err(WindowError::Layout(ChartLayoutError::NoSuchChart(ChartId(
-            9
+            99
         )))),
-        "a has no chart 9"
+        "a has no chart 99"
     );
 }
 
 mod theme;
 
 #[test]
-fn a_window_shows_the_graph_charts_of_its_views() {
-    let (mut windows, _, shown, left) = two_charts(None);
+fn a_linked_chart_s_symbol_resolves_its_nodes_in_the_switch_s_group() {
+    use achart_abi::{Setting, Settings, SettingsCodec};
+
+    use crate::host::tests::wasm;
+    use crate::{LayerTarget, TargetScope, Variant};
+
+    let mut app = App::new("windows-symbol-stack", false);
+    app.host
+        .load_plugin(&wasm("achart-plugin-sma"), &[])
+        .unwrap();
+    let a = app.open(Some(1));
+    let b = app.open(Some(1));
+    let (in_a, in_b) = (app.first(a), app.first(b));
+    let node = app
+        .host
+        .add_resolved("achart.sma", Some(Owner::Chart(in_b)))
+        .unwrap();
+    let eth = LayerTarget {
+        plugin: "achart.sma".into(),
+        scope: TargetScope::Workspace,
+        variant: Variant::Symbol("ETHUSDT".into()),
+    };
+    let period = Settings::new().with("period", 7_i64);
+    app.host.set_settings_layer(&eth, &period).unwrap();
+    let period_of = |app: &App| {
+        let description = app.host.graph().description(node).unwrap();
+        let settings = Settings::decode(&description.settings).unwrap();
+        settings.get("period").cloned().unwrap()
+    };
+    assert_eq!(period_of(&app), Setting::Int(20), "no variant applies yet");
+    app.windows
+        .set_symbol(&mut app.host, a, in_a, "ETHUSDT")
+        .unwrap();
     assert_eq!(
-        windows.shown_charts(left),
-        [shown, shown],
-        "both views show the one chart"
+        period_of(&app),
+        Setting::Int(7),
+        "the linked chart's node takes the symbol's variant"
     );
-    let other = windows.open(view(ChartId(9)), chart(None));
-    assert_eq!(windows.shown_charts(other), [ChartId(9)]);
+    app.undo();
+    assert_eq!(
+        period_of(&app),
+        Setting::Int(20),
+        "one undo takes back both"
+    );
+    assert_eq!(
+        [app.symbol(in_a), app.symbol(in_b)],
+        [String::new(), String::new()]
+    );
+}
+
+#[test]
+fn the_windows_follow_the_graph_without_their_app_edits() {
+    let mut app = App::new("windows-drift", false);
+    let key = app.open(None);
+    let left = app.first(key);
+    let added = app
+        .windows
+        .split(&mut app.host, key, right_of(left), new_chart(None))
+        .unwrap();
+    let mut layer = achart_draw::theme::Layer::new("c");
+    layer.set(ColorToken::Up, achart_draw::Color::rgb(1, 2, 3));
+    app.windows.set_chart_theme(key, added, layer).unwrap();
+    // An undo whose app edits the app loses: the graph took the chart back, the layout didn't.
+    let _withheld = app.host.undo().unwrap();
+    app.windows
+        .walked(app.host.graph(), &[], |_, _, _| ChartView::new());
+    assert_eq!(
+        app.windows.shown_charts(key),
+        [left],
+        "the chart the graph no longer has left the layout, with its view"
+    );
+    assert_eq!(
+        app.windows.window(key).unwrap().chart_theme(added),
+        None,
+        "and its theme layer"
+    );
+    let mut workspace = achart_workspace::Workspace {
+        graph: app.host.graph().save(),
+        windows: app.windows.saved(),
+        shells: BTreeMap::new(),
+    };
+    workspace.take_panels_from_owners();
+    assert_eq!(
+        achart_workspace::check_workspace(&workspace),
+        Ok(()),
+        "so the windows still save"
+    );
+}
+
+#[test]
+fn a_split_the_layout_refuses_takes_the_graph_s_chart_back() {
+    let mut app = App::new("windows-split-refused", false);
+    let key = app.open(None);
+    let saved = app.host.graph().save();
+    let refused = app
+        .windows
+        .split(&mut app.host, key, right_of(ChartId(99)), new_chart(None));
+    assert!(refused.is_err());
+    assert_eq!(app.host.graph().save(), saved, "the add was taken back");
+    assert!(!app.host.graph().can_redo(), "no step to redo");
+    app.windows.open(&mut app.host, new_chart(None)).unwrap();
+    app.undo();
+    assert_eq!(
+        app.windows.keys(),
+        [key],
+        "the group was closed: the open is its own step"
+    );
+}
+
+#[test]
+fn walking_away_the_chart_under_the_pointer_takes_its_crosshair() {
+    let mut app = App::new("windows-walk-hovered", true);
+    let key = app.two_charts(Some(1));
+    let right = app.charts(key)[1];
+    app.windows.close_chart(&mut app.host, key, right).unwrap();
+    app.undo();
+    app.input(key, &pointer(PointerAction::Moved, 320.0, 60.0), TWO);
+    assert_eq!(
+        crosshair_lines(&app.draw(key, TWO)),
+        3,
+        "over the right chart"
+    );
+    app.redo();
+    assert_eq!(app.charts(key).len(), 1, "the redo closed it again");
+    // The pointer rested on the chart that went, so nothing is under it any more, even once an
+    // undo brings the chart back.
+    app.undo();
+    assert_eq!(app.charts(key).len(), 2);
+    let left = pointer(PointerAction::Left, 0.0, 0.0);
     assert!(
-        windows.shown_charts(WindowKey(99)).is_empty(),
-        "no such window"
+        !app.input(key, &left, TWO),
+        "no chart had the pointer to lose"
+    );
+    assert_eq!(crosshair_lines(&app.draw(key, TWO)), 0, "no crosshair");
+}
+
+#[test]
+fn free_key_takes_the_first_key_no_window_has() {
+    let mut app = App::new("windows-free-key", false);
+    for window in 0..4 {
+        assert!(app.host.graph_mut().add_window(WindowId(window)));
+    }
+    let graph = app.host.graph();
+    assert_eq!(
+        app.windows.free_key(graph),
+        WindowKey(4),
+        "past keys 0 to 3"
+    );
+    assert_eq!(app.windows.free_key(graph), WindowKey(5), "counting on");
+    app.windows.next_key = 2;
+    assert_eq!(
+        app.windows.free_key(graph),
+        WindowKey(4),
+        "skipping taken ones"
+    );
+    app.windows.next_key = MAX_WINDOW_KEY - 1;
+    assert_eq!(
+        app.windows.free_key(graph),
+        WindowKey(MAX_WINDOW_KEY - 1),
+        "the last key below the bound"
+    );
+    assert_eq!(
+        app.windows.free_key(graph),
+        WindowKey(4),
+        "then the lowest key no window has"
+    );
+    assert_eq!(app.windows.next_key, MAX_WINDOW_KEY);
+}
+
+#[test]
+fn closing_another_chart_leaves_the_pointer_where_it_is() {
+    let mut app = App::new("windows-keep-hovered", true);
+    let key = app.two_charts(Some(1));
+    let right = app.charts(key)[1];
+    app.input(key, &pointer(PointerAction::Moved, 70.0, 60.0), TWO);
+    app.windows.close_chart(&mut app.host, key, right).unwrap();
+    let left = pointer(PointerAction::Left, 0.0, 0.0);
+    assert!(
+        app.input(key, &left, ONE),
+        "the chart under the pointer still had it, so leaving changes it"
     );
 }

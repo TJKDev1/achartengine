@@ -55,7 +55,7 @@ use run::{
     input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
-    HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, SavedEdit, SavedGraph, SavedHistory,
+    HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit, SavedGraph, SavedHistory,
     SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;

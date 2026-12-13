@@ -1,6 +1,6 @@
 # 0058: Several windows on one host
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (windows are graph state, saved in format version 6, and a window with panels stays open when its last chart moves out), [ADR 0064](0064-shell-role.md) (a window holds panels, and a shell arranges it) and [ADR 0066](0066-windows-in-workspace-json.md) (the windows save in `workspace.json` version 5)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (windows are graph state, saved in format version 6, and a window with panels stays open when its last chart moves out), [ADR 0064](0064-shell-role.md) (a window holds panels, and a shell arranges it), [ADR 0066](0066-windows-in-workspace-json.md) (the windows save in `workspace.json` version 5) and #357 (a window's key is the graph's window id, and a moved chart keeps its id)
 - Date: 2026-12-10
 - Issue: #131
 

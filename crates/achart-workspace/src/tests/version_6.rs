@@ -1,6 +1,7 @@
-//! Tests of format version 6: the graph's windows, charts, owners, series, settings layers and
-//! settings versions, the history's edits of them, and opening a version 5 file (#296, #315,
-//! #317, #327).
+//! Tests of the graph's windows, charts, owners, series, settings layers and settings versions,
+//! which format version 6 added and version 7 keeps, the history's edits of them, and opening
+//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as version 7, with a
+//! layout of the graph's charts for each of its windows (#357).
 
 use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
@@ -16,8 +17,8 @@ use achart_core::{
     Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, Chart, ChartId, ChartLayout, Direction, LayoutNode, PaneId, PaneLayout,
-    Split, SplitChild, SplitId,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, Pane, PaneId,
+    PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
 };
 
 use super::{BASE, describe, factory, with, written_workspace};
@@ -34,6 +35,11 @@ fn version_6_still_opens() {
     let expected = fixture::version_6();
     assert_eq!(read.graph, expected.graph, "the graph");
     assert_eq!(read.shells, expected.shells, "the shells");
+    assert_eq!(
+        read.unshown_charts(),
+        [ChartId(0)],
+        "the graph's chart 0 is one, and window 4's layout three, so no window shows chart 0"
+    );
     // The layout holds a NaN, which no `PartialEq` finds equal to itself, so the windows are
     // compared as their debug text, which writes a NaN as `NaN`.
     assert_eq!(
@@ -86,8 +92,8 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     let read = Workspace::from_json(text).unwrap();
     assert_eq!(
         read.graph.windows.iter().copied().collect::<Vec<_>>(),
-        [WindowId(2)],
-        "the window with a panel, under its key"
+        [WindowId(0), WindowId(1), WindowId(2)],
+        "each window, the one with a panel among them, under its key"
     );
     assert_eq!(
         read.graph.owners,
@@ -96,11 +102,11 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 6,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 7,"), "{again}");
     assert_eq!(
         Workspace::from_json(&again),
         Ok(read),
-        "saved again, it is version 6 and reads back the same"
+        "saved again, it is version 7 and reads back the same"
     );
 }
 
@@ -165,7 +171,7 @@ fn panels_are_what_the_owners_put_in_a_window() {
     assert_eq!(
         Workspace::from_json(&listed).map(|read| read.windows.first().unwrap().panels.clone()),
         Ok(vec![NodeId::from_index(2)]),
-        "version 6 reads past a panels member and takes the owners'"
+        "a read past version 5 reads past a panels member and takes the owners'"
     );
     assert!(
         !WindowsError::PanelsNotOwned(4).to_string().is_empty(),
@@ -626,13 +632,7 @@ fn a_session_survives_a_save_and_a_load() {
                 .flatten()
                 .map(edit_kind),
         );
-        let mut workspace = Workspace {
-            windows: layouts(&saved),
-            graph: saved.clone(),
-            shells: BTreeMap::new(),
-        };
-        workspace.take_panels_from_owners();
-        assert_eq!(check_workspace(&workspace), Ok(()), "seed {seed}");
+        let workspace = laid_out(seed, &saved);
         let text = workspace.to_json();
         let read = Workspace::from_json(&text).unwrap();
         assert_eq!(read, workspace, "seed {seed}: the text reads back the same");
@@ -674,6 +674,24 @@ fn a_session_survives_a_save_and_a_load() {
             "no saved history holds a {kind}: {kinds:?}"
         );
     }
+}
+
+/// `saved` with a layout for each of its windows, which the rules of `workspace.json` accept
+/// and whose panes hold every placement.
+fn laid_out(seed: u64, saved: &SavedGraph) -> Workspace {
+    let mut workspace = Workspace {
+        windows: layouts(saved),
+        graph: saved.clone(),
+        shells: BTreeMap::new(),
+    };
+    workspace.take_panels_from_owners();
+    assert_eq!(check_workspace(&workspace), Ok(()), "seed {seed}");
+    assert_eq!(
+        workspace.clone().drop_missing_panes(),
+        [],
+        "seed {seed}: every placement's pane is in its chart's layout"
+    );
+    workspace
 }
 
 /// The kind of `edit`, as `workspace.json` names it.
@@ -719,9 +737,8 @@ fn layouts(graph: &SavedGraph) -> Vec<SavedWindow> {
                     id,
                     chart: Chart {
                         viewport: None,
-                        panes: PaneLayout::default(),
+                        panes: three_panes(),
                         link: None,
-                        symbol: None,
                     },
                 })
                 .collect();
@@ -746,6 +763,22 @@ fn layouts(graph: &SavedGraph) -> Vec<SavedWindow> {
             SavedWindow::new(window.0, layout, Vec::new())
         })
         .collect()
+}
+
+/// Panes 0 to 2, the panes a session places its series on.
+fn three_panes() -> PaneLayout {
+    // Axis ids are unique across a chart's panes.
+    let pane = |id| Pane {
+        id: PaneId(id),
+        height: 1.0,
+        axes: vec![YAxis {
+            id: AxisId(id),
+            side: AxisSide::Right,
+            y: YRange::Auto,
+            scale: AxisScale::Linear,
+        }],
+    };
+    PaneLayout::new(vec![pane(0), pane(1), pane(2)]).unwrap()
 }
 
 /// Undoes every step of `live` and `loaded`, then redoes them, checking after each that both

@@ -98,7 +98,7 @@ pub enum Subject {
 }
 
 /// Why the host couldn't resolve a stack or make an edit of one.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StackError {
     /// The graph has no such node or series.
     NoSuchSubject(Subject),

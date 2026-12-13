@@ -21,7 +21,9 @@ use achart_view::{
 
 use crate::{SavedTheme, SavedWindow, Workspace};
 
-/// The workspace `fixtures/version-6.json` holds.
+/// The workspace `fixtures/version-6.json` opens as. Version 7 converts its layout (ADR 0066):
+/// window 4's charts 0, 2 and 3 are its own, so they become the graph's 2, 3 and 4, above chart
+/// 1, which the history names, and the first one's symbol moves into the graph.
 pub(super) fn version_6() -> Workspace {
     Workspace {
         graph: graph(),
@@ -33,7 +35,7 @@ pub(super) fn version_6() -> Workspace {
                     dark: strings(&[("color.down", "#7ed3bc")]),
                 },
                 chart_themes: BTreeMap::from([(
-                    ChartId(2),
+                    ChartId(3),
                     SavedTheme {
                         light: strings(&[("color.text", "mix(#000000, #ffffff, 0.1)")]),
                         ..SavedTheme::new()
@@ -82,7 +84,7 @@ fn graph() -> SavedGraph {
         ],
         drawings: vec![trendline(vec![0x92, 0x01])],
         windows: BTreeSet::from([WindowId(4), WindowId(9)]),
-        charts: BTreeMap::from([(ChartId(0), chart("BTC"))]),
+        charts: charts(),
         owners: BTreeMap::from([
             (NodeId::from_index(1), Owner::Chart(ChartId(0))),
             (NodeId::from_index(2), Owner::Window(WindowId(4))),
@@ -282,6 +284,26 @@ fn chart(symbol: &str) -> ChartState {
     }
 }
 
+/// The graph's charts: chart 0, and the charts of window 4's layout, 2 to 4.
+fn charts() -> BTreeMap<ChartId, ChartState> {
+    BTreeMap::from([
+        (ChartId(0), chart("BTC")),
+        (ChartId(2), converted("a \"b\"")),
+        (ChartId(3), converted("")),
+        (ChartId(4), converted("")),
+    ])
+}
+
+/// A chart of window 4's layout, which the graph gets with the layout chart's symbol and no
+/// timeframe.
+fn converted(symbol: &str) -> ChartState {
+    ChartState {
+        symbol: symbol.to_owned(),
+        timeframe: String::new(),
+        window: WindowId(4),
+    }
+}
+
 /// Series 3: a white line on node 1, owned by chart 0 and placed on its pane 0.
 fn line() -> Series {
     Series {
@@ -297,7 +319,7 @@ fn line() -> Series {
     }
 }
 
-/// Window 4's layout: chart 0 above charts 2 and 3 side by side.
+/// Window 4's layout: chart 2 above charts 3 and 4 side by side.
 fn layout() -> ChartLayout {
     let axis = |y| YAxis {
         id: AxisId(1),
@@ -317,13 +339,11 @@ fn layout() -> ChartLayout {
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: panes(YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY))),
         link: Some(LinkGroup(7)),
-        symbol: Some(String::from("a \"b\"")),
     };
     let bottom = Chart {
         viewport: None,
         panes: panes(YRange::Auto),
         link: None,
-        symbol: None,
     };
     let child = |share, id, chart| SplitChild {
         share,
@@ -338,13 +358,13 @@ fn layout() -> ChartLayout {
         node: LayoutNode::Split(Split {
             id: SplitId(4),
             direction: Direction::LeftToRight,
-            children: vec![child(1.0, 2, bottom), child(1.0, 3, right)],
+            children: vec![child(1.0, 3, bottom), child(1.0, 4, right)],
         }),
     };
     ChartLayout::new(LayoutNode::Split(Split {
         id: SplitId(1),
         direction: Direction::TopToBottom,
-        children: vec![child(1.0, 0, top), below],
+        children: vec![child(1.0, 2, top), below],
     }))
     .unwrap()
 }
@@ -373,7 +393,6 @@ fn left_and_hidden() -> Chart {
         }])
         .unwrap(),
         link: None,
-        symbol: None,
     }
 }
 

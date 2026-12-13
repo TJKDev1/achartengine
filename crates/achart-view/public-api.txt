@@ -629,10 +629,31 @@ impl core::marker::Unpin for achart_view::BandScale
 impl core::marker::UnsafeUnpin for achart_view::BandScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::BandScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::BandScale
+pub struct achart_view::Beside
+pub achart_view::Beside::direction: achart_view::Direction
+pub achart_view::Beside::next_to: achart_core::chart::ChartId
+pub achart_view::Beside::place: achart_view::Place
+impl core::clone::Clone for achart_view::Beside
+pub fn achart_view::Beside::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::Beside
+impl core::cmp::PartialEq for achart_view::Beside
+pub fn achart_view::Beside::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Beside
+pub fn achart_view::Beside::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Beside
+impl core::marker::StructuralPartialEq for achart_view::Beside
+impl core::marker::Forget for achart_view::Beside
+impl core::marker::Freeze for achart_view::Beside
+impl core::marker::Move for achart_view::Beside
+impl core::marker::Send for achart_view::Beside
+impl core::marker::Sync for achart_view::Beside
+impl core::marker::Unpin for achart_view::Beside
+impl core::marker::UnsafeUnpin for achart_view::Beside
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Beside
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Beside
 pub struct achart_view::Chart
 pub achart_view::Chart::link: core::option::Option<achart_view::LinkGroup>
 pub achart_view::Chart::panes: achart_view::PaneLayout
-pub achart_view::Chart::symbol: core::option::Option<alloc::string::String>
 pub achart_view::Chart::viewport: core::option::Option<achart_view::Viewport>
 impl core::clone::Clone for achart_view::Chart
 pub fn achart_view::Chart::clone(&self) -> Self
@@ -666,9 +687,8 @@ pub fn achart_view::ChartLayout::move_divider(&mut self, achart_view::Divider, f
 pub fn achart_view::ChartLayout::new(achart_view::LayoutNode) -> core::result::Result<Self, achart_view::ChartLayoutError>
 pub fn achart_view::ChartLayout::remove(&mut self, achart_core::chart::ChartId) -> core::result::Result<achart_view::Chart, achart_view::ChartLayoutError>
 pub fn achart_view::ChartLayout::root(&self) -> &achart_view::LayoutNode
-pub fn achart_view::ChartLayout::set_symbol(&mut self, achart_core::chart::ChartId, core::option::Option<&str>) -> core::result::Result<alloc::vec::Vec<(achart_core::chart::ChartId, core::option::Option<alloc::string::String>)>, achart_view::ChartLayoutError>
-pub fn achart_view::ChartLayout::single(achart_view::Chart) -> Self
-pub fn achart_view::ChartLayout::split(&mut self, achart_core::chart::ChartId, achart_view::Direction, achart_view::Place, achart_view::Chart) -> core::result::Result<achart_core::chart::ChartId, achart_view::ChartLayoutError>
+pub fn achart_view::ChartLayout::single(achart_core::chart::ChartId, achart_view::Chart) -> Self
+pub fn achart_view::ChartLayout::split(&mut self, achart_view::Beside, achart_core::chart::ChartId, achart_view::Chart) -> core::result::Result<(), achart_view::ChartLayoutError>
 impl core::clone::Clone for achart_view::ChartLayout
 pub fn achart_view::ChartLayout::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::ChartLayout

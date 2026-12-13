@@ -1,0 +1,375 @@
+//! Tests of format version 7: layouts keyed by the graph's windows and naming its charts, how
+//! versions 5 and 6 convert to it, and the placements a host drops on a pane that is gone
+//! (#357, ADR 0066).
+
+use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_core::{ChartState, Missing, Placement, SeriesId, Unplaced, WindowId};
+use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, PaneId};
+
+use super::{written_layout, written_workspace};
+use crate::{
+    ReadError, SavedTheme, WindowsError, Workspace, check_workspace, layout_from_json,
+    layout_to_json,
+};
+
+mod fixture;
+
+/// The frozen fixture, which a later format version must still read to the same workspace.
+const FIXTURE: &str = include_str!("../../fixtures/version-7.json");
+
+#[test]
+fn the_writer_writes_the_fixture() {
+    let written = fixture::version_7().to_json();
+    assert_eq!(format!("{written}\n"), FIXTURE);
+}
+
+#[test]
+fn version_7_still_opens() {
+    let read = Workspace::from_json(FIXTURE).unwrap();
+    let expected = fixture::version_7();
+    assert_eq!(read.graph, expected.graph, "the graph");
+    assert_eq!(read.shells, expected.shells, "the shells");
+    // The layout holds a NaN, which no `PartialEq` finds equal to itself.
+    assert_eq!(
+        format!("{:?}", read.windows),
+        format!("{:?}", expected.windows),
+        "the windows"
+    );
+}
+
+/// A version 6 file whose history names chart 7, with layouts under three keys:
+///
+/// - 1, which the graph has no window for;
+/// - 2, a window of the graph's chart 3, and a layout of one chart, which pair up;
+/// - 4, a window of the graph's charts 5 and 6, and a layout of one chart with a symbol, a theme
+///   and a log axis, which don't.
+const VERSION_6: &str = r#"{"version": 6, "seed": 0, "nodes": [], "connections": [],
+    "drawings": [], "windows": [2, 4],
+    "charts": [{"chart": 3, "window": 2, "symbol": "SOL", "timeframe": "1d"},
+        {"chart": 5, "window": 4, "symbol": "BTC", "timeframe": "1h"},
+        {"chart": 6, "window": 4, "symbol": "BTC", "timeframe": "1h"}],
+    "series": [], "layers": [],
+    "history": {"undo": [[{"edit": "remove-chart", "chart": 7}]], "redo": []},
+    "layouts": [
+        {"window": 4, "layout": {"chart": 0, "viewport": null,
+            "panes": [{"id": 0, "height": 1.0,
+                "axes": [{"id": 1, "side": "right", "y": "auto", "scale": "log"}]}],
+            "link": null, "symbol": "ETH", "theme": {"values": {"knob.weight": "2"}}}},
+        {"window": 2, "layout": {"chart": 0, "viewport": null,
+            "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+            "link": null, "symbol": "DOGE"}},
+        {"window": 1, "layout": {"chart": 0, "viewport": null,
+            "panes": [{"id": 0, "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}],
+            "link": null, "symbol": null}}],
+    "shells": {}}"#;
+
+#[test]
+fn a_version_6_layout_becomes_its_graph_window_s() {
+    let read = Workspace::from_json(VERSION_6).unwrap();
+    assert_eq!(
+        read.graph.windows,
+        BTreeSet::from([WindowId(1), WindowId(2), WindowId(4)]),
+        "a key the graph has names its window, and one it hasn't adds a window"
+    );
+    let chart = |window, symbol: &str, timeframe: &str| ChartState {
+        symbol: symbol.to_owned(),
+        timeframe: timeframe.to_owned(),
+        window: WindowId(window),
+    };
+    assert_eq!(
+        read.graph.charts,
+        BTreeMap::from([
+            (ChartId(3), chart(2, "SOL", "1d")),
+            (ChartId(5), chart(4, "BTC", "1h")),
+            (ChartId(6), chart(4, "BTC", "1h")),
+            (ChartId(8), chart(1, "", "")),
+            (ChartId(9), chart(4, "ETH", "")),
+        ]),
+        "window 2's layout takes the graph's chart 3 as it is, and the others' charts are new, \
+         above 7, in the order of the keys, with their symbols"
+    );
+    let ids: Vec<(u64, Vec<ChartId>)> = read
+        .windows
+        .iter()
+        .map(|window| {
+            let charts = window.layout.iter().flat_map(ChartLayout::charts);
+            (window.key, charts.map(|(id, _)| id).collect())
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (1, vec![ChartId(8)]),
+            (2, vec![ChartId(3)]),
+            (4, vec![ChartId(9)])
+        ]
+    );
+    assert_eq!(check_workspace(&read), Ok(()));
+    let again = read.to_json();
+    assert!(again.starts_with("{\n  \"version\": 7,"), "{again}");
+    let layouts = again.split("\"layouts\"").nth(1).unwrap();
+    assert!(
+        !layouts.contains("symbol"),
+        "a layout has no symbol: {layouts}"
+    );
+    assert_eq!(
+        Workspace::from_json(&again),
+        Ok(read),
+        "saved again, it is version 7 and reads back the same"
+    );
+}
+
+#[test]
+fn a_layout_pairs_with_as_many_graph_charts_in_reading_order() {
+    let text = VERSION_6
+        .replacen(
+            r#"{"window": 4, "layout": {"chart": 0,"#,
+            r#"{"window": 4, "layout": {"split": 1, "direction": "left-to-right", "children": [
+                {"share": 1.0, "node": {"chart": 2, "viewport": null, "link": null,
+                    "panes": [{"id": 0, "height": 1.0,
+                        "axes": [{"id": 1, "side": "right", "y": "auto"}]}]}},
+                {"share": 1.0, "node": {"chart": 0,"#,
+            1,
+        )
+        .replacen(
+            r#""theme": {"values": {"knob.weight": "2"}}}},"#,
+            r#""theme": {"values": {"knob.weight": "2"}}}}]}},"#,
+            1,
+        );
+    let read = Workspace::from_json(&text).unwrap();
+    let window = read.windows.iter().find(|window| window.key == 4).unwrap();
+    let ids: Vec<ChartId> = window
+        .layout
+        .iter()
+        .flat_map(ChartLayout::charts)
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        ids,
+        [ChartId(5), ChartId(6)],
+        "the graph's charts in order of id are the layout's in reading order"
+    );
+    assert_eq!(
+        window.chart_themes.keys().copied().collect::<Vec<_>>(),
+        [ChartId(6)],
+        "a theme follows its chart"
+    );
+    assert_eq!(read.graph.charts.len(), 4, "only window 1 got a new chart");
+    assert_eq!(read.unshown_charts(), [], "every chart shows");
+}
+
+#[test]
+fn a_converted_chart_keeps_its_theme_and_axes() {
+    let read = Workspace::from_json(VERSION_6).unwrap();
+    let themed = read.windows.get(2).unwrap();
+    let axis = themed
+        .layout
+        .as_ref()
+        .unwrap()
+        .chart(ChartId(9))
+        .unwrap()
+        .panes
+        .panes()[0]
+        .axes[0]
+        .scale;
+    assert_eq!(
+        axis,
+        achart_view::AxisScale::Log,
+        "the axis keeps its scale"
+    );
+    assert_eq!(
+        themed.chart_themes.keys().copied().collect::<Vec<_>>(),
+        [ChartId(9)],
+        "the chart's theme follows its new id"
+    );
+}
+
+#[test]
+fn a_conversion_that_runs_out_of_chart_ids_is_refused() {
+    let text = VERSION_6.replacen(r#""chart": 7}"#, r#""chart": 9007199254740990}"#, 1);
+    assert_eq!(
+        Workspace::from_json(&text),
+        Err(ReadError::Field {
+            path: String::from("layouts"),
+            expected: "layouts whose charts fit below 2^53 with the graph's",
+        }),
+        "the second chart would get 2^53"
+    );
+    let last = VERSION_6.replacen(r#""chart": 7}"#, r#""chart": 9007199254740989}"#, 1);
+    let read = Workspace::from_json(&last).unwrap();
+    assert_eq!(
+        read.graph.charts.keys().last(),
+        Some(&ChartId(9_007_199_254_740_991)),
+        "the last chart below 2^53 fits"
+    );
+}
+
+#[test]
+fn a_version_7_layout_names_the_graph_s_window_and_charts() {
+    let mut workspace = written_workspace();
+    assert_eq!(check_workspace(&workspace), Ok(()));
+    workspace.graph.windows.remove(&WindowId(9));
+    assert_eq!(
+        check_workspace(&workspace),
+        Err(WindowsError::NoGraphWindow(9)),
+        "a key the graph has no window for"
+    );
+    let mut workspace = written_workspace();
+    workspace.graph.charts.remove(&ChartId(2));
+    assert_eq!(
+        check_workspace(&workspace),
+        Err(WindowsError::ChartNotInWindow {
+            window: 4,
+            chart: ChartId(2),
+        }),
+        "a chart the graph doesn't have"
+    );
+    let mut workspace = written_workspace();
+    if let Some(chart) = workspace.graph.charts.get_mut(&ChartId(3)) {
+        chart.window = WindowId(9);
+    }
+    assert_eq!(
+        check_workspace(&workspace),
+        Err(WindowsError::ChartNotInWindow {
+            window: 4,
+            chart: ChartId(3),
+        }),
+        "a chart in another window"
+    );
+    let text = written_workspace().to_json().replacen(
+        "\"window\": 4,\n      \"layout\"",
+        "\"window\": 5,\n      \"layout\"",
+        1,
+    );
+    assert_eq!(
+        Workspace::from_json(&text),
+        Err(ReadError::Windows(WindowsError::NoGraphWindow(5))),
+        "a read checks them"
+    );
+    assert_eq!(
+        WindowsError::NoGraphWindow(5).to_string(),
+        "window 5 has a layout, and the graph has no such window"
+    );
+    assert_eq!(
+        WindowsError::ChartNotInWindow {
+            window: 4,
+            chart: ChartId(3),
+        }
+        .to_string(),
+        "window 4's layout has chart 3, which the graph doesn't have in it"
+    );
+}
+
+#[test]
+fn a_graph_chart_needs_no_layout() {
+    let mut workspace = written_workspace();
+    workspace.graph.charts.insert(
+        ChartId(6),
+        ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(9),
+        },
+    );
+    assert_eq!(check_workspace(&workspace), Ok(()), "as in a headless run");
+    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    assert_eq!(read.graph, workspace.graph);
+}
+
+#[test]
+fn placements_on_a_pane_that_is_gone_are_dropped_and_reported() {
+    let mut workspace = written_workspace();
+    let placed = |chart, pane| Placement {
+        chart: ChartId(chart),
+        pane: PaneId(pane),
+        axis: AxisId(1),
+    };
+    workspace.graph.charts.insert(
+        ChartId(6),
+        ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(9),
+        },
+    );
+    let line = workspace.graph.series.first_mut().unwrap();
+    line.series.placements = vec![placed(0, 5), placed(0, 0), placed(6, 5), placed(2, 3)];
+    let other = workspace.graph.series.get_mut(1).unwrap();
+    other.series.placements = vec![placed(3, 0), placed(3, 9)];
+    assert_eq!(
+        workspace.drop_missing_panes(),
+        [
+            Unplaced {
+                series: SeriesId(3),
+                placement: placed(0, 5),
+                missing: Missing::Pane,
+            },
+            Unplaced {
+                series: SeriesId(3),
+                placement: placed(2, 3),
+                missing: Missing::Pane,
+            },
+            Unplaced {
+                series: SeriesId(1),
+                placement: placed(3, 9),
+                missing: Missing::Pane,
+            },
+        ],
+        "in the order of the series and their placements"
+    );
+    let kept: Vec<Vec<Placement>> = workspace
+        .graph
+        .series
+        .iter()
+        .map(|saved| saved.series.placements.clone())
+        .collect();
+    assert_eq!(
+        kept,
+        [vec![placed(0, 0), placed(6, 5)], vec![placed(3, 0)]],
+        "a pane its chart has, and any pane of a chart in no layout, stay"
+    );
+    assert_eq!(workspace.drop_missing_panes(), [], "nothing left to drop");
+}
+
+#[test]
+fn a_layout_reads_back_from_its_json() {
+    let layout = written_layout();
+    let text = layout_to_json(&layout);
+    assert!(text.starts_with("{\n  \"split\": 1,"), "{text}");
+    // The layout holds a NaN, which no `PartialEq` finds equal to itself.
+    assert_eq!(
+        format!("{:?}", layout_from_json(&text)),
+        format!("{:?}", Ok::<_, ReadError>(layout)),
+    );
+    assert!(
+        matches!(layout_from_json("{"), Err(ReadError::Syntax(_))),
+        "text that isn't JSON"
+    );
+    let lonely = r#"{"split": 3, "direction": "left-to-right", "children": [{"share": 1.0,
+        "node": {"chart": 0, "viewport": null, "link": null, "panes": [{"id": 0,
+            "height": 1.0, "axes": [{"id": 1, "side": "right", "y": "auto"}]}]}}]}"#;
+    assert_eq!(
+        layout_from_json(lonely),
+        Err(ReadError::Layout(ChartLayoutError::LonelySplit(
+            achart_view::SplitId(3)
+        ))),
+        "a layout that breaks a rule"
+    );
+    let root = LayoutNode::Chart {
+        id: ChartId(4),
+        chart: achart_view::Chart {
+            viewport: None,
+            panes: achart_view::PaneLayout::default(),
+            link: None,
+        },
+    };
+    let single = ChartLayout::new(root).unwrap();
+    assert_eq!(layout_from_json(&layout_to_json(&single)), Ok(single));
+    assert!(SavedTheme::new().is_empty());
+}

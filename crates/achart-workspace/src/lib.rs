@@ -3,7 +3,8 @@
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it, with
 //! its drawings, windows, charts, owners, series, settings layers and undo history, and the
 //! app's windows, each a [`ChartLayout`] of charts with their viewports and panes, and the
-//! theme layers of the windows and charts that have one. [`Workspace::to_json`] writes it, and
+//! theme layers of the windows and charts that have one; a window's key and its charts' ids are
+//! the graph's (ADR 0066). [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -15,12 +16,12 @@
 //!
 //! # Format
 //!
-//! Version 6 looks like this, shortened; `fixtures/version-6.json` has every member and every
+//! Version 7 looks like this, shortened; `fixtures/version-7.json` has every member and every
 //! kind of edit:
 //!
 //! ```json
 //! {
-//!   "version": 6,
+//!   "version": 7,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -116,8 +117,7 @@
 //!             ]
 //!           }
 //!         ],
-//!         "link": null,
-//!         "symbol": "BTC-USD"
+//!         "link": null
 //!       }
 //!     }
 //!   ],
@@ -153,38 +153,48 @@
 //! - `layouts` are the app's windows (ADR 0066), each with its key in `window` and its
 //!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
-//!   `children`, each a `share` and a `node`. A chart has its viewport and panes, its `link`
-//!   group and its `symbol`, the last two `null` when it has none. A `null` viewport shows every
-//!   row, with new rows coming into view. `layouts` is empty in a workspace without a chart,
-//!   such as a headless run. They are written in the order of their keys and read in any
-//!   order. Each key is below 2^53 and names one window ([`check_windows`]). In versions 5
-//!   and 6 a layout's chart ids are its own, and its window key names the graph window whose
-//!   owners give its panels; `achart-desktop` numbers each layout's charts itself until it opens
-//!   them through the graph (#357). Version 7 makes the ids the graph's (ADR 0066).
+//!   `children`, each a `share` and a `node`. A chart has its viewport and panes and its `link`
+//!   group, `null` when it has none. A `null` viewport shows every row, with new rows coming
+//!   into view. `layouts` is empty in a workspace without a chart, such as a headless run. They
+//!   are written in the order of their keys and read in any order. Each key is below 2^53,
+//!   names one window and is the id of the graph's window, and each chart id is the graph's chart
+//!   in that window, whose symbol and timeframe are in `charts` ([`check_workspace`]). A graph's
+//!   chart needn't be in a layout.
 //! - A window's panels are the nodes the graph's owners put in it, so version 6 writes none
 //!   and reads past a `panels` member: a read gives each window those nodes, in order of id
 //!   ([`check_workspace`]). A window of panels alone has a `null` layout, and a window has a
 //!   chart or a panel. Version 5 lists each window's node ids in `panels`. Reading version 5
 //!   turns its panels into owners and adds each window that has one to the graph's windows
 //!   under its key. It drops a panel whose node isn't saved, then a window left with nothing,
-//!   and a save writes version 6 (ADR 0066).
+//!   and a save writes version 7 (ADR 0066).
 //! - A window or a chart of a layout may have a `theme`: the values its theme layer sets
 //!   (ADR 0060), as a `values` object for both modes and `light` and `dark` objects for one,
 //!   each from a token's name to its value as a theme file writes it in quotes. A missing
 //!   `theme`, or a missing object in it, sets nothing, and neither is written empty. The names
-//!   and values are kept as strings: the host checks them when it builds the theme. Theme
-//!   layers move into the graph's settings layers in version 7 (#357), since their scopes are
-//!   the graph's windows and charts.
+//!   and values are kept as strings: the host checks them when it builds the theme. In version
+//!   7 a chart's `theme` is keyed by the graph's chart id. Moving the layers into the graph's
+//!   settings layers needs no new version: a reader turns any `theme` member into a layer, and
+//!   an engine that reads version 7 keeps the layers it can't use (#458, ADR 0066).
 //! - `shells` holds each shell's state in hex by the shell's id (#309). Nothing in the engine
 //!   fills it yet: a read keeps what it holds for the next write, and a missing one is empty.
+//! - Versions 5 and 6 number each layout's charts themselves, and a chart of a layout has a
+//!   `symbol`, a string or `null`. Reading one makes each window the graph's: a layout whose
+//!   key names a graph window becomes its layout, and one whose key names none adds a graph
+//!   window under that key. A layout whose graph window has exactly as many charts as it takes
+//!   them, the graph's in order of id as the layout's in reading order. Every other layout's
+//!   charts get new ids in the graph, counting up from one above every chart the graph has or
+//!   its history names, in the order of the keys and of each layout's charts, and the graph gets
+//!   a chart of each id in the window, with the layout chart's symbol and no timeframe. A chart's
+//!   theme follows its chart's id. A version 6 graph chart that didn't pair up stays where it
+//!   was, and no layout shows it ([`Workspace::unshown_charts`], ADR 0066).
 //! - Version 5 has the app's windows in `windows`, with their `panels`, and none of the
 //!   graph's windows, charts, series or layers. Version 4 has one `layout` in place of
 //!   `windows`, `null` without a chart, and its charts always have a viewport. It opens as one
 //!   window with key 0, or none. Version 3 has a top-level `viewport` and `panes` for its one
 //!   chart in place of `layout`, and differs from version 4 in nothing else. A version 1 to 3
-//!   file opens as one window with key 0 holding a layout of that chart with id 0, the default
-//!   panes if `panes` is `null` and no link group or symbol, or with no window if `viewport` is
-//!   `null`.
+//!   file opens as one window with key 0 holding a layout of that chart, the default panes if
+//!   `panes` is `null` and no link group or symbol, or with no window if `viewport` is `null`;
+//!   versions 1 to 4 convert as version 5 does.
 //! - A connection over a feedback edge has an `"edge": "feedback"` member, and one without an
 //!   `edge` is a forward edge (ADR 0042). That member is all version 2 adds to version 1, whose
 //!   connections are all forward edges.
@@ -207,7 +217,10 @@
 //!   `add-series` (with `at`, its place in the order, and a series' members), `set-series`
 //!   (with a series' members), `remove-series` (with `id`) and `move-series` (with `id` and
 //!   `to`). An app edit's bytes are the app's: the engine keeps them as they are and can't
-//!   renumber ids inside them, so an app puts a version of its own in them.
+//!   renumber ids inside them, so an app puts a version of its own in them. `achart-desktop`'s
+//!   windows start theirs with `achart-desktop.layouts.1`, from version 7 on.
+//! - Version 7 adds no member to version 6. A host drops each series' placement on a pane its
+//!   chart's layout doesn't have, and reports it ([`Workspace::drop_missing_panes`]).
 
 #![no_std]
 
@@ -222,7 +235,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{NodeId, Owner, SavedGraph, WindowId};
+use achart_core::{Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
@@ -232,7 +245,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 6;
+pub const FORMAT_VERSION: u64 = 7;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +356,17 @@ pub enum WindowsError {
         /// The chart.
         chart: ChartId,
     },
+    /// The graph has no window with this key, which a layout's key must name
+    /// ([`check_workspace`]).
+    NoGraphWindow(u64),
+    /// A layout names a chart the graph doesn't have in the layout's window
+    /// ([`check_workspace`]).
+    ChartNotInWindow {
+        /// The window's key.
+        window: u64,
+        /// The chart.
+        chart: ChartId,
+    },
 }
 
 impl fmt::Display for WindowsError {
@@ -363,6 +387,17 @@ impl fmt::Display for WindowsError {
             Self::NoSuchChart { window, chart } => write!(
                 f,
                 "window {window} has a theme for chart {}, which it doesn't have",
+                chart.0
+            ),
+            Self::NoGraphWindow(key) => {
+                write!(
+                    f,
+                    "window {key} has a layout, and the graph has no such window"
+                )
+            }
+            Self::ChartNotInWindow { window, chart } => write!(
+                f,
+                "window {window}'s layout has chart {}, which the graph doesn't have in it",
                 chart.0
             ),
         }
@@ -411,23 +446,39 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
 }
 
 /// Checks the rules `workspace.json` keeps for a whole workspace: those of [`check_windows`],
-/// and that each window's panels are the nodes the graph's owners put in that window, in
-/// order of id. Version 6 writes no panels: a read gives each window the nodes its owners put
-/// in it (ADR 0066), so panels that differ wouldn't read back.
+/// that each window's key names a window of the graph and each chart of its layout is the
+/// graph's chart in that window, and that each window's panels are the nodes the graph's
+/// owners put in it, in order of id. The format writes no panels: a read gives each window the
+/// nodes its owners put in it (ADR 0066), so panels that differ wouldn't read back.
+///
+/// A graph's chart needn't be in a layout, as in a headless run.
 ///
 /// # Errors
 ///
 /// The first rule broken, as a [`WindowsError`].
 pub fn check_workspace(workspace: &Workspace) -> Result<(), WindowsError> {
     check_windows(&workspace.windows)?;
-    match workspace
-        .windows
-        .iter()
-        .find(|window| window.panels != panels_of(&workspace.graph, window.key))
-    {
-        Some(window) => Err(WindowsError::PanelsNotOwned(window.key)),
-        None => Ok(()),
+    let graph = &workspace.graph;
+    for window in &workspace.windows {
+        let key = window.key;
+        if !graph.windows.contains(&WindowId(key)) {
+            return Err(WindowsError::NoGraphWindow(key));
+        }
+        let charts = window.layout.iter().flat_map(ChartLayout::charts);
+        for (chart, _) in charts {
+            let in_window = graph
+                .charts
+                .get(&chart)
+                .is_some_and(|state| state.window == WindowId(key));
+            if !in_window {
+                return Err(WindowsError::ChartNotInWindow { window: key, chart });
+            }
+        }
+        if window.panels != panels_of(graph, key) {
+            return Err(WindowsError::PanelsNotOwned(key));
+        }
     }
+    Ok(())
 }
 
 /// The nodes of `graph` owned by the window with key `key`, in order of id: the window's
@@ -501,12 +552,14 @@ impl Workspace {
     }
 
     /// Reads a workspace from `workspace.json` text of any format version up to
-    /// [`FORMAT_VERSION`].
+    /// [`FORMAT_VERSION`], converting an older one as the format's docs say: each of its windows
+    /// becomes the graph's, and each of its layouts' charts gets a new id in the graph
+    /// (ADR 0066).
     ///
     /// # Errors
     ///
-    /// A [`ReadError`] if the text isn't JSON, its version is unknown, or a value is missing or
-    /// out of place.
+    /// A [`ReadError`] if the text isn't JSON, its version is unknown, a value is missing or out
+    /// of place, or the windows break a rule of [`check_workspace`].
     pub fn from_json(text: &str) -> Result<Self, ReadError> {
         read::workspace(&json::parse(text).map_err(ReadError::Syntax)?)
     }
@@ -523,6 +576,75 @@ impl Workspace {
         self.windows
             .retain(|window| window.layout.is_some() || !window.panels.is_empty());
     }
+
+    /// The graph's charts that no window's layout has, in order of id: those a version 6 file
+    /// kept beside layouts of their own that didn't pair up with them (ADR 0066), and those of a
+    /// headless run. A host reports them, since no window shows them.
+    #[must_use]
+    pub fn unshown_charts(&self) -> Vec<ChartId> {
+        let shown: BTreeSet<ChartId> = self
+            .windows
+            .iter()
+            .filter_map(|window| window.layout.as_ref())
+            .flat_map(|layout| layout.charts().into_iter().map(|(id, _)| id))
+            .collect();
+        self.graph
+            .charts
+            .keys()
+            .copied()
+            .filter(|id| !shown.contains(id))
+            .collect()
+    }
+
+    /// Drops each series' placement on a pane that its chart's layout doesn't have, and returns
+    /// them, in the order of the series and of each series' placements, with
+    /// [`Missing::Pane`]. A host calls it before it loads the graph, whose load drops the
+    /// placements on a chart that is gone (ADR 0065, ADR 0066). A chart in no layout, as in a
+    /// headless run, keeps its placements, since nothing says which panes it has.
+    pub fn drop_missing_panes(&mut self) -> Vec<Unplaced> {
+        let panes: BTreeMap<ChartId, BTreeSet<_>> = self
+            .windows
+            .iter()
+            .filter_map(|window| window.layout.as_ref())
+            .flat_map(ChartLayout::charts)
+            .map(|(id, chart)| (id, chart.panes.panes().iter().map(|pane| pane.id).collect()))
+            .collect();
+        let mut unplaced = Vec::new();
+        for saved in &mut self.graph.series {
+            let series = saved.id;
+            saved.series.placements.retain(|&placement| {
+                let gone = panes
+                    .get(&placement.chart)
+                    .is_some_and(|panes| !panes.contains(&placement.pane));
+                if gone {
+                    unplaced.push(Unplaced {
+                        series,
+                        placement,
+                        missing: Missing::Pane,
+                    });
+                }
+                !gone
+            });
+        }
+        unplaced
+    }
+}
+
+/// `layout` as `workspace.json` writes a window's `layout`, for an app that keeps layouts in
+/// bytes of its own, such as the app edits of `achart-desktop`'s windows (ADR 0065).
+#[must_use]
+pub fn layout_to_json(layout: &ChartLayout) -> String {
+    json::write(&write::layout_node(layout.root(), &BTreeMap::new()))
+}
+
+/// Reads a layout that [`layout_to_json`] wrote.
+///
+/// # Errors
+///
+/// A [`ReadError`] if the text isn't JSON, a value is missing or out of place, or the layout
+/// breaks a rule of [`ChartLayout::new`].
+pub fn layout_from_json(text: &str) -> Result<ChartLayout, ReadError> {
+    read::layout(&json::parse(text).map_err(ReadError::Syntax)?)
 }
 
 #[cfg(test)]

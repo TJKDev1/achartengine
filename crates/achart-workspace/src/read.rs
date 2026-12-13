@@ -21,7 +21,7 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{ReadError, SavedTheme, SavedWindow, Workspace, check_windows};
+use crate::{ReadError, SavedTheme, SavedWindow, Workspace, check_windows, check_workspace};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -37,21 +37,159 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
         4 => version_4(&root),
         5 => version_5(&root),
         6 => version_6(&root),
+        7 => version_7(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }
+}
+
+/// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
+/// ids the graph's, so a layout's chart has no `symbol`: the graph's chart has it (ADR 0066).
+fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let graph = graph_6_on(root)?;
+    let mut windows = Vec::new();
+    for read in root.items("layouts", |json, path| {
+        saved_window(json, path, Format::SixOn, Layouts::Graph)
+    })? {
+        windows.push(read.saved);
+    }
+    for window in &mut windows {
+        window.panels = crate::panels_of(&graph, window.key);
+    }
+    let workspace = Workspace {
+        graph,
+        windows,
+        shells: optional_shells(root)?,
+    };
+    check_workspace(&workspace).map_err(ReadError::Windows)?;
+    Ok(workspace)
 }
 
 /// Version 6 adds the graph's windows, charts, series and settings layers, each node's owner
 /// and settings version, and the history's edits of them (ADR 0062, ADR 0065). The app's
 /// windows move to `layouts`, without `panels`: a window's panels are the nodes the graph's
-/// owners put in it.
+/// owners put in it. A layout's key and chart ids are its own, which [`adopt`] makes the
+/// graph's.
 fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
+    let mut graph = graph_6_on(root)?;
+    let mut windows = root.items("layouts", |json, path| {
+        saved_window(json, path, Format::SixOn, Layouts::Own)
+    })?;
+    for window in &mut windows {
+        window.saved.panels = crate::panels_of(&graph, window.saved.key);
+    }
+    check_windows(&saved_of(&windows)).map_err(ReadError::Windows)?;
+    let windows = adopt(&mut graph, windows, &root.path("layouts"))?;
+    let workspace = Workspace {
+        graph,
+        windows,
+        shells: optional_shells(root)?,
+    };
+    check_workspace(&workspace).map_err(ReadError::Windows)?;
+    Ok(workspace)
+}
+
+/// The windows of `read`, without what [`adopt`] reads of them.
+fn saved_of(read: &[ReadWindow]) -> Vec<SavedWindow> {
+    read.iter().map(|read| read.saved.clone()).collect()
+}
+
+/// A window as a file before version 7 has it, whose layout's chart ids are its own, with the
+/// symbol of each of its charts that has one.
+struct ReadWindow {
+    saved: SavedWindow,
+    symbols: BTreeMap<ChartId, String>,
+}
+
+/// Makes `windows`, from a file before version 7, windows of `graph` (ADR 0066). Each key
+/// names the graph's window, which is added if the graph doesn't have it.
+///
+/// A layout whose window the graph has with as many charts as the layout, which only a version
+/// 6 file can hold, takes those charts: the graph's in order of id are the layout's in reading
+/// order, and keep their symbols and timeframes. Any other layout's charts get new ids, counting
+/// up from [`SavedGraph::next_chart_id`] in the order of the keys and then of the layout's
+/// charts, and the graph gets a chart of each new id in the window, with the layout chart's
+/// symbol and no timeframe. The charts' theme layers follow their charts' ids.
+fn adopt(
+    graph: &mut SavedGraph,
+    mut windows: Vec<ReadWindow>,
+    path: &str,
+) -> Result<Vec<SavedWindow>, ReadError> {
+    windows.sort_by_key(|read| read.saved.key);
+    let mut in_window: BTreeMap<WindowId, Vec<ChartId>> = BTreeMap::new();
+    for (&id, chart) in &graph.charts {
+        in_window.entry(chart.window).or_default().push(id);
+    }
+    let mut next = graph.next_chart_id().0;
+    let mut adopted = Vec::new();
+    for ReadWindow { mut saved, symbols } in windows {
+        let window = WindowId(saved.key);
+        graph.windows.insert(window);
+        let Some(layout) = saved.layout.take() else {
+            adopted.push(saved);
+            continue;
+        };
+        let old: Vec<ChartId> = layout.charts().iter().map(|&(id, _)| id).collect();
+        let graphs = in_window.remove(&window).unwrap_or_default();
+        let new: Vec<ChartId> = if graphs.len() == old.len() {
+            graphs
+        } else {
+            let count = u64::try_from(old.len()).unwrap_or(u64::MAX);
+            let end = next.checked_add(count).filter(|&end| end <= ID_BOUND);
+            let Some(end) = end else {
+                return Err(ReadError::Field {
+                    path: path.into(),
+                    expected: "layouts whose charts fit below 2^53 with the graph's",
+                });
+            };
+            let fresh: Vec<ChartId> = (next..end).map(ChartId).collect();
+            next = end;
+            for (old, &new) in old.iter().zip(&fresh) {
+                let state = ChartState {
+                    symbol: symbols.get(old).cloned().unwrap_or_default(),
+                    timeframe: String::new(),
+                    window,
+                };
+                graph.charts.insert(new, state);
+            }
+            fresh
+        };
+        let ids: BTreeMap<ChartId, ChartId> = old.into_iter().zip(new).collect();
+        let mut root = layout.root().clone();
+        renumber(&mut root, &ids);
+        saved.chart_themes = core::mem::take(&mut saved.chart_themes)
+            .into_iter()
+            .filter_map(|(old, theme)| Some((*ids.get(&old)?, theme)))
+            .collect();
+        saved.layout = Some(ChartLayout::new(root).map_err(ReadError::Layout)?);
+        adopted.push(saved);
+    }
+    Ok(adopted)
+}
+
+/// Gives each chart under `node` its new id in `ids`, by its old one.
+fn renumber(node: &mut LayoutNode, ids: &BTreeMap<ChartId, ChartId>) {
+    match node {
+        LayoutNode::Chart { id, .. } => {
+            if let Some(&new) = ids.get(id) {
+                *id = new;
+            }
+        }
+        LayoutNode::Split(split) => {
+            for child in &mut split.children {
+                renumber(&mut child.node, ids);
+            }
+        }
+    }
+}
+
+/// The graph of version 6 and later.
+fn graph_6_on(root: &Object<'_>) -> Result<SavedGraph, ReadError> {
     let owned_nodes = root.items("nodes", owned_node)?;
     let owners = owned_nodes
         .iter()
         .filter_map(|(node, owner)| Some((node.id, (*owner)?)))
         .collect();
-    let graph = SavedGraph {
+    Ok(SavedGraph {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: owned_nodes.into_iter().map(|(node, _)| node).collect(),
         connections: root.items("connections", connection_2)?,
@@ -78,19 +216,7 @@ fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
         series: root.items("series", |json, path| {
             saved_series(&Object::new(json, path)?)
         })?,
-        history: saved_history(root, Format::Six)?,
-    };
-    let mut windows = root.items("layouts", |json, path| {
-        saved_window(json, path, Format::Six)
-    })?;
-    for window in &mut windows {
-        window.panels = crate::panels_of(&graph, window.key);
-    }
-    check_windows(&windows).map_err(ReadError::Windows)?;
-    Ok(Workspace {
-        graph,
-        windows,
-        shells: optional_shells(root)?,
+        history: saved_history(root, Format::SixOn)?,
     })
 }
 
@@ -100,8 +226,17 @@ enum Format {
     /// Versions 1 to 5: descriptions have no settings version, a window lists its panels, and
     /// the history has no edits of windows, charts, owners, layers or series and no app edits.
     BeforeSix,
-    /// Version 6.
-    Six,
+    /// Version 6 and later.
+    SixOn,
+}
+
+/// Whose ids a file's layouts have.
+#[derive(Clone, Copy)]
+enum Layouts {
+    /// Their own, with a symbol on each chart, as before version 7.
+    Own,
+    /// The graph's, from version 7.
+    Graph,
 }
 
 /// `pairs` as a map, refusing a key that comes twice, since keeping either would drop the
@@ -161,7 +296,7 @@ fn owned_node(json: &Json, path: String) -> Result<(SavedNode, Option<Owner>), R
         None => None,
         Some(json) => Some(owner(json, node_object.path("owner"))?),
     };
-    Ok((node(json, path, Format::Six)?, owner))
+    Ok((node(json, path, Format::SixOn)?, owner))
 }
 
 /// What an owner must be.
@@ -306,26 +441,29 @@ fn optional_shells(root: &Object<'_>) -> Result<BTreeMap<String, Vec<u8>>, ReadE
 /// (ADR 0066). A missing `panels` or `shells` is empty. The windows may come in any order.
 /// A window or a chart may have a `theme` (ADR 0060).
 ///
-/// Its panels become owners, as version 6 keeps them (ADR 0066): the graph gets each window
-/// that has a panel, with the window's key as its id, and each panel's node is owned by it. A
-/// panel whose node isn't saved is dropped, since nothing could own it, and so is a window
-/// left with neither a chart nor a panel. No engine or app ever wrote a version 5 file with a
-/// panel, so nothing is lost silently in practice.
+/// Its panels become owners, as version 6 keeps them (ADR 0066), and each panel's node is
+/// owned by the graph's window with the window's key. A panel whose node isn't saved is
+/// dropped, since nothing could own it, and so is a window left with neither a chart nor a
+/// panel. No engine or app ever wrote a version 5 file with a panel, so nothing is lost
+/// silently in practice. Then [`adopt`] makes the windows the graph's, as for version 6.
 fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let windows = root.items("windows", |json, path| {
-        saved_window(json, path, Format::BeforeSix)
+    let mut windows = root.items("windows", |json, path| {
+        saved_window(json, path, Format::BeforeSix, Layouts::Own)
     })?;
-    check_windows(&windows).map_err(ReadError::Windows)?;
+    check_windows(&saved_of(&windows)).map_err(ReadError::Windows)?;
     let mut graph = graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?;
-    for window in &windows {
-        let id = WindowId(window.key);
-        for &panel in &window.panels {
+    for read in &mut windows {
+        let id = WindowId(read.saved.key);
+        let panels = core::mem::take(&mut read.saved.panels);
+        for panel in panels {
             if graph.nodes.iter().any(|node| node.id == panel) {
-                graph.windows.insert(id);
                 graph.owners.insert(panel, Owner::Window(id));
+                read.saved.panels.push(panel);
             }
         }
     }
+    windows.retain(|read| read.saved.layout.is_some() || !read.saved.panels.is_empty());
+    let windows = adopt(&mut graph, windows, &root.path("windows"))?;
     let mut workspace = Workspace {
         graph,
         windows,
@@ -351,8 +489,14 @@ fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadEr
         .collect()
 }
 
-/// A window of `windows` in version 5 or of `layouts` in version 6, which has no `panels`.
-fn saved_window(json: &Json, path: String, format: Format) -> Result<SavedWindow, ReadError> {
+/// A window of `windows` in version 5 or of `layouts` in versions 6 and 7, which have no
+/// `panels`, with its charts' symbols if its layouts are [`Layouts::Own`].
+fn saved_window(
+    json: &Json,
+    path: String,
+    format: Format,
+    layouts: Layouts,
+) -> Result<ReadWindow, ReadError> {
     let window = Object::new(json, path)?;
     let key = window.field("window", "an unsigned integer", as_u64)?;
     let layout = match window.get("layout") {
@@ -370,24 +514,29 @@ fn saved_window(json: &Json, path: String, format: Format) -> Result<SavedWindow
     };
     let panels = match (format, window.get("panels")) {
         (Format::BeforeSix, Some(_)) => window.items("panels", panel)?,
-        (Format::BeforeSix | Format::Six, None) | (Format::Six, Some(_)) => Vec::new(),
+        (Format::BeforeSix | Format::SixOn, None) | (Format::SixOn, Some(_)) => Vec::new(),
     };
-    let mut saved = SavedWindow::new(key, layout, panels);
+    let mut read = ReadWindow {
+        saved: SavedWindow::new(key, layout, panels),
+        symbols: BTreeMap::new(),
+    };
     if let Some(json) = window.get("theme") {
-        saved.theme = saved_theme(json, window.path("theme"))?;
+        read.saved.theme = saved_theme(json, window.path("theme"))?;
     }
     if let Some(json @ Json::Object(_)) = window.get("layout") {
-        chart_themes(json, window.path("layout"), &mut saved.chart_themes)?;
+        chart_members(json, window.path("layout"), layouts, &mut read)?;
     }
-    Ok(saved)
+    Ok(read)
 }
 
-/// Reads the `theme` of each chart in the layout node `json`, which [`layout_node`] has read, into
-/// `themes`, leaving out those that set nothing.
-fn chart_themes(
+/// Reads the `theme` of each chart in the layout node `json`, which [`layout_node`] has read,
+/// into `read`'s chart themes, leaving out those that set nothing, and its `symbol` if the
+/// layouts are [`Layouts::Own`].
+fn chart_members(
     json: &Json,
     path: String,
-    themes: &mut BTreeMap<ChartId, SavedTheme>,
+    layouts: Layouts,
+    read: &mut ReadWindow,
 ) -> Result<(), ReadError> {
     let node = Object::new(json, path)?;
     if node.get("chart").is_some() {
@@ -395,8 +544,15 @@ fn chart_themes(
         if let Some(json) = node.get("theme") {
             let layer = saved_theme(json, node.path("theme"))?;
             if !layer.is_empty() {
-                themes.insert(id, layer);
+                read.saved.chart_themes.insert(id, layer);
             }
+        }
+        let symbol = match layouts {
+            Layouts::Own => node.optional("symbol", "a string or null", as_string)?,
+            Layouts::Graph => None,
+        };
+        if let Some(symbol) = symbol {
+            read.symbols.insert(id, symbol);
         }
         return Ok(());
     }
@@ -411,7 +567,7 @@ fn chart_themes(
     for (i, child) in children.iter().enumerate() {
         let child = Object::new(child, format!("{}[{i}]", node.path("children")))?;
         if let Some(json) = child.get("node") {
-            chart_themes(json, child.path("node"), themes)?;
+            chart_members(json, child.path("node"), layouts, read)?;
         }
     }
     Ok(())
@@ -452,27 +608,34 @@ fn panel(json: &Json, path: String) -> Result<NodeId, ReadError> {
 /// Version 4 is version 3 with a layout of charts in place of one chart's viewport and panes
 /// (ADR 0051). It opens as one window with key 0.
 fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let layout = match root.get("layout") {
+    let mut graph = graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?;
+    let window = match root.get("layout") {
         None | Some(Json::Null) => None,
         Some(json) => {
             let node = layout_node(json, root.path("layout"), Viewports::Range)?;
-            Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
+            let layout = ChartLayout::new(node).map_err(ReadError::Layout)?;
+            let mut read = first_window(layout);
+            chart_members(json, root.path("layout"), Layouts::Own, &mut read)?;
+            Some(read)
         }
     };
     Ok(Workspace {
-        graph: graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?,
-        windows: first_window(layout),
+        windows: adopt(
+            &mut graph,
+            window.into_iter().collect(),
+            &root.path("layout"),
+        )?,
+        graph,
         shells: BTreeMap::new(),
     })
 }
 
-/// A list of one window with key 0 holding `layout`, or none without a layout, as a file from
-/// before version 5 opens.
-fn first_window(layout: Option<ChartLayout>) -> Vec<SavedWindow> {
-    layout
-        .map(|layout| SavedWindow::new(0, Some(layout), Vec::new()))
-        .into_iter()
-        .collect()
+/// A window with key 0 holding `layout`, as a file from before version 5 opens.
+fn first_window(layout: ChartLayout) -> ReadWindow {
+    ReadWindow {
+        saved: SavedWindow::new(0, Some(layout), Vec::new()),
+        symbols: BTreeMap::new(),
+    }
 }
 
 /// A workspace of version 1, 2 or 3, which has one chart's `viewport` and `panes`. They differ
@@ -493,17 +656,24 @@ fn old_chart(
         None | Some(Json::Null) => None,
         Some(_) => Some(PaneLayout::new(root.items("panes", pane)?).map_err(ReadError::Panes)?),
     };
-    let layout = viewport.map(|viewport| {
-        ChartLayout::single(Chart {
-            viewport: Some(viewport),
-            panes: panes.unwrap_or_default(),
-            link: None,
-            symbol: None,
-        })
+    let window = viewport.map(|viewport| {
+        first_window(ChartLayout::single(
+            ChartId(0),
+            Chart {
+                viewport: Some(viewport),
+                panes: panes.unwrap_or_default(),
+                link: None,
+            },
+        ))
     });
+    let mut graph = graph;
     Ok(Workspace {
+        windows: adopt(
+            &mut graph,
+            window.into_iter().collect(),
+            &root.path("viewport"),
+        )?,
         graph,
-        windows: first_window(layout),
         shells: BTreeMap::new(),
     })
 }
@@ -548,7 +718,7 @@ fn node(json: &Json, path: String, format: Format) -> Result<SavedNode, ReadErro
     let kind = node.field("kind", "a string", as_string)?;
     let settings_version = match format {
         Format::BeforeSix => 1,
-        Format::Six => node.field("settings_version", "an unsigned 32-bit integer", as_u32)?,
+        Format::SixOn => node.field("settings_version", "an unsigned 32-bit integer", as_u32)?,
     };
     Ok(SavedNode {
         id: NodeId::from_index(id),
@@ -713,6 +883,12 @@ fn y_range(json: &Json) -> Option<YRange> {
     }
 }
 
+/// A layout as [`layout_to_json`](crate::layout_to_json) writes it.
+pub(crate) fn layout(json: &Json) -> Result<ChartLayout, ReadError> {
+    let node = layout_node(json, String::new(), Viewports::RangeOrNull)?;
+    ChartLayout::new(node).map_err(ReadError::Layout)
+}
+
 /// What a node of the layout must be.
 const LAYOUT_NODE: &str = "a chart or a split";
 
@@ -761,12 +937,10 @@ fn chart(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadErro
     };
     let panes = PaneLayout::new(node.items("panes", pane)?).map_err(ReadError::Panes)?;
     let link = node.optional("link", "an unsigned integer or null", as_u64)?;
-    let symbol = node.optional("symbol", "a string or null", as_string)?;
     let chart = Chart {
         viewport,
         panes,
         link: link.map(LinkGroup),
-        symbol,
     };
     Ok(LayoutNode::Chart { id, chart })
 }
@@ -847,7 +1021,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
     let edit = Object::new(json, path.clone())?;
     let kinds = match format {
         Format::BeforeSix => EDIT_KINDS,
-        Format::Six => EDIT_KINDS_6,
+        Format::SixOn => EDIT_KINDS_6,
     };
     let node_id = |name: &str| {
         edit.field(name, "an unsigned integer", as_usize)
@@ -890,7 +1064,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
         "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
         other => {
             let graph_edit = match format {
-                Format::Six => graph_edit(&edit, other),
+                Format::SixOn => graph_edit(&edit, other),
                 Format::BeforeSix => None,
             };
             graph_edit.unwrap_or_else(|| {

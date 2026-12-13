@@ -4,7 +4,9 @@
 
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
-use super::{Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, Unplaced};
+use super::{
+    Graph, LoadError, Missing, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, Unplaced,
+};
 use crate::Timestamp;
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::journal::HostEdit;
@@ -585,10 +587,12 @@ fn a_load_drops_and_reports_placements_on_charts_not_saved() {
         Unplaced {
             series: SeriesId(1),
             placement: on(gone, 3),
+            missing: Missing::Chart,
         },
         Unplaced {
             series: SeriesId(3),
             placement: on(gone, 0),
+            missing: Missing::Chart,
         },
     ];
     saved.series[1].series.placements.insert(1, on(gone, 3));
@@ -606,6 +610,14 @@ fn a_load_drops_and_reports_placements_on_charts_not_saved() {
     assert_eq!(
         lost[0].to_string(),
         "series 1 was on pane 3 of chart 8, which is gone"
+    );
+    let no_pane = Unplaced {
+        missing: Missing::Pane,
+        ..lost[0]
+    };
+    assert_eq!(
+        no_pane.to_string(),
+        "series 1 was on pane 3 of chart 8, which has no such pane"
     );
     let whole = Graph::load(&four_series().save(), &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
@@ -626,6 +638,7 @@ fn a_series_that_loses_every_placement_loads_with_none() {
         [Unplaced {
             series: SeriesId(2),
             placement: on(gone, 0),
+            missing: Missing::Chart,
         }]
     );
     let mut expected = four_series().save().series;
