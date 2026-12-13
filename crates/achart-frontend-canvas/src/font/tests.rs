@@ -1,35 +1,70 @@
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use super::css_font;
+
+fn families(names: &[&str]) -> Vec<String> {
+    names.iter().copied().map(String::from).collect()
+}
 
 #[test]
 fn generic_families_become_css_ones_and_names_are_quoted() {
     let cases = [
         (
-            "Inter, ui",
+            families(&["Inter", "ui"]),
             "400 12px \"Inter\", system-ui, sans-serif",
-            "the default",
+            "ui",
         ),
-        ("mono", "400 12px ui-monospace, monospace", "mono"),
-        ("Charter, serif", "400 12px \"Charter\", serif", "serif"),
         (
-            " Font Awesome 6 ,, ui ",
+            families(&["mono"]),
+            "400 12px ui-monospace, monospace",
+            "mono",
+        ),
+        (
+            families(&["Charter", "serif"]),
+            "400 12px \"Charter\", serif",
+            "serif",
+        ),
+        (
+            families(&["Font Awesome 6", "ui"]),
             "400 12px \"Font Awesome 6\", system-ui, sans-serif",
-            "spaces trimmed, empty names dropped",
+            "a name with spaces is one family",
         ),
         (
-            r#"A "B" \C"#,
-            r#"400 12px "A \"B\" \\C""#,
+            families(&[r#"A "B" \C"#, "ui"]),
+            r#"400 12px "A \"B\" \\C", system-ui, sans-serif"#,
             "quotes and backslashes escaped",
+        ),
+        (
+            families(&["A, B; 1px x", "ui"]),
+            "400 12px \"A, B; 1px x\", system-ui, sans-serif",
+            "commas and semicolons stay inside the string",
+        ),
+        (
+            families(&["A\nB\u{7f}"]),
+            "400 12px \"A\\a B\\7f \"",
+            "control characters as hex escapes",
+        ),
+        (
+            families(&["Ui", "MONO", " serif"]),
+            "400 12px \"Ui\", \"MONO\", \" serif\"",
+            "only the exact generic names are generic",
+        ),
+        (
+            Vec::new(),
+            "400 12px system-ui, sans-serif",
+            "no families draws in ui",
         ),
     ];
     for (families, font, case) in cases {
-        assert_eq!(css_font(400, 12.0, families), font, "{case}");
+        assert_eq!(css_font(400, 12.0, &families), font, "{case}");
     }
 }
 
 #[test]
 fn the_weight_and_size_lead() {
     assert_eq!(
-        css_font(600, 10.5, "ui"),
+        css_font(600, 10.5, &families(&["ui"])),
         "600 10.5px system-ui, sans-serif",
         "weight, then size in pixels"
     );

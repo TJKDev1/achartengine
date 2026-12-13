@@ -7,12 +7,16 @@ pub achart_frontend_canvas::Call::Fill
 pub achart_frontend_canvas::Call::FillRect(f64, f64, f64, f64)
 pub achart_frontend_canvas::Call::FillText(alloc::string::String, f64, f64)
 pub achart_frontend_canvas::Call::LineTo(f64, f64)
+pub achart_frontend_canvas::Call::MeasureText(alloc::string::String)
 pub achart_frontend_canvas::Call::MoveTo(f64, f64)
 pub achart_frontend_canvas::Call::Rect(f64, f64, f64, f64)
 pub achart_frontend_canvas::Call::Restore
 pub achart_frontend_canvas::Call::Save
 pub achart_frontend_canvas::Call::SetFillStyle(alloc::string::String)
 pub achart_frontend_canvas::Call::SetFont(alloc::string::String)
+pub achart_frontend_canvas::Call::SetLineCap(achart_frontend_canvas::LineCap)
+pub achart_frontend_canvas::Call::SetLineDash(alloc::vec::Vec<f64>)
+pub achart_frontend_canvas::Call::SetLineDashOffset(f64)
 pub achart_frontend_canvas::Call::SetLineWidth(f64)
 pub achart_frontend_canvas::Call::SetStrokeStyle(alloc::string::String)
 pub achart_frontend_canvas::Call::SetTransform
@@ -37,8 +41,49 @@ impl core::marker::Unpin for achart_frontend_canvas::Call
 impl core::marker::UnsafeUnpin for achart_frontend_canvas::Call
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::Call
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::Call
+pub enum achart_frontend_canvas::LineCap
+pub achart_frontend_canvas::LineCap::Butt
+pub achart_frontend_canvas::LineCap::Round
+impl core::clone::Clone for achart_frontend_canvas::LineCap
+pub fn achart_frontend_canvas::LineCap::clone(&self) -> Self
+impl core::cmp::Eq for achart_frontend_canvas::LineCap
+impl core::cmp::PartialEq for achart_frontend_canvas::LineCap
+pub fn achart_frontend_canvas::LineCap::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_frontend_canvas::LineCap
+pub fn achart_frontend_canvas::LineCap::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_frontend_canvas::LineCap
+impl core::marker::StructuralPartialEq for achart_frontend_canvas::LineCap
+impl core::marker::Forget for achart_frontend_canvas::LineCap
+impl core::marker::Freeze for achart_frontend_canvas::LineCap
+impl core::marker::Move for achart_frontend_canvas::LineCap
+impl core::marker::Send for achart_frontend_canvas::LineCap
+impl core::marker::Sync for achart_frontend_canvas::LineCap
+impl core::marker::Unpin for achart_frontend_canvas::LineCap
+impl core::marker::UnsafeUnpin for achart_frontend_canvas::LineCap
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::LineCap
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::LineCap
+pub struct achart_frontend_canvas::CanvasMeasure<C>
+impl<C: achart_frontend_canvas::Canvas2d> achart_frontend_canvas::CanvasMeasure<C>
+pub fn achart_frontend_canvas::CanvasMeasure<C>::canvas_mut(&mut self) -> &mut C
+pub fn achart_frontend_canvas::CanvasMeasure<C>::clear(&mut self)
+pub fn achart_frontend_canvas::CanvasMeasure<C>::new(C, achart_draw::theme::Theme) -> Self
+pub fn achart_frontend_canvas::CanvasMeasure<C>::set_theme(&mut self, achart_draw::theme::Theme)
+impl<C: achart_frontend_canvas::Canvas2d> achart_draw::text::Measure for achart_frontend_canvas::CanvasMeasure<C>
+pub fn achart_frontend_canvas::CanvasMeasure<C>::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
+impl<C: core::fmt::Debug> core::fmt::Debug for achart_frontend_canvas::CanvasMeasure<C>
+pub fn achart_frontend_canvas::CanvasMeasure<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C> core::marker::Forget for achart_frontend_canvas::CanvasMeasure<C>
+impl<C> !core::marker::Freeze for achart_frontend_canvas::CanvasMeasure<C>
+impl<C> core::marker::Move for achart_frontend_canvas::CanvasMeasure<C>
+impl<C> core::marker::Send for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::marker::Send
+impl<C> !core::marker::Sync for achart_frontend_canvas::CanvasMeasure<C>
+impl<C> core::marker::Unpin for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::marker::Unpin
+impl<C> core::marker::UnsafeUnpin for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::marker::UnsafeUnpin
+impl<C> !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::CanvasMeasure<C>
+impl<C> core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_frontend_canvas::Recorder
 pub achart_frontend_canvas::Recorder::calls: alloc::vec::Vec<achart_frontend_canvas::Call>
+pub achart_frontend_canvas::Recorder::char_size: achart_frontend_canvas::TextSize
 impl achart_frontend_canvas::Canvas2d for achart_frontend_canvas::Recorder
 pub fn achart_frontend_canvas::Recorder::begin_path(&mut self)
 pub fn achart_frontend_canvas::Recorder::clip(&mut self)
@@ -47,12 +92,16 @@ pub fn achart_frontend_canvas::Recorder::fill(&mut self)
 pub fn achart_frontend_canvas::Recorder::fill_rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::fill_text(&mut self, &str, f64, f64)
 pub fn achart_frontend_canvas::Recorder::line_to(&mut self, f64, f64)
+pub fn achart_frontend_canvas::Recorder::measure_text(&mut self, &str) -> achart_frontend_canvas::TextSize
 pub fn achart_frontend_canvas::Recorder::move_to(&mut self, f64, f64)
 pub fn achart_frontend_canvas::Recorder::rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::restore(&mut self)
 pub fn achart_frontend_canvas::Recorder::save(&mut self)
 pub fn achart_frontend_canvas::Recorder::set_fill_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_font(&mut self, &str)
+pub fn achart_frontend_canvas::Recorder::set_line_cap(&mut self, achart_frontend_canvas::LineCap)
+pub fn achart_frontend_canvas::Recorder::set_line_dash(&mut self, &[f64])
+pub fn achart_frontend_canvas::Recorder::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_line_width(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_transform(&mut self, f64, f64, f64)
@@ -97,6 +146,29 @@ impl core::marker::Unpin for achart_frontend_canvas::Surface
 impl core::marker::UnsafeUnpin for achart_frontend_canvas::Surface
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::Surface
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::Surface
+pub struct achart_frontend_canvas::TextSize
+pub achart_frontend_canvas::TextSize::ascent: f64
+pub achart_frontend_canvas::TextSize::descent: f64
+pub achart_frontend_canvas::TextSize::width: f64
+impl core::clone::Clone for achart_frontend_canvas::TextSize
+pub fn achart_frontend_canvas::TextSize::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_frontend_canvas::TextSize
+pub fn achart_frontend_canvas::TextSize::eq(&self, &Self) -> bool
+impl core::default::Default for achart_frontend_canvas::TextSize
+pub fn achart_frontend_canvas::TextSize::default() -> Self
+impl core::fmt::Debug for achart_frontend_canvas::TextSize
+pub fn achart_frontend_canvas::TextSize::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_frontend_canvas::TextSize
+impl core::marker::StructuralPartialEq for achart_frontend_canvas::TextSize
+impl core::marker::Forget for achart_frontend_canvas::TextSize
+impl core::marker::Freeze for achart_frontend_canvas::TextSize
+impl core::marker::Move for achart_frontend_canvas::TextSize
+impl core::marker::Send for achart_frontend_canvas::TextSize
+impl core::marker::Sync for achart_frontend_canvas::TextSize
+impl core::marker::Unpin for achart_frontend_canvas::TextSize
+impl core::marker::UnsafeUnpin for achart_frontend_canvas::TextSize
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::TextSize
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::TextSize
 pub trait achart_frontend_canvas::Canvas2d
 pub fn achart_frontend_canvas::Canvas2d::begin_path(&mut self)
 pub fn achart_frontend_canvas::Canvas2d::clip(&mut self)
@@ -105,12 +177,16 @@ pub fn achart_frontend_canvas::Canvas2d::fill(&mut self)
 pub fn achart_frontend_canvas::Canvas2d::fill_rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Canvas2d::fill_text(&mut self, &str, f64, f64)
 pub fn achart_frontend_canvas::Canvas2d::line_to(&mut self, f64, f64)
+pub fn achart_frontend_canvas::Canvas2d::measure_text(&mut self, &str) -> achart_frontend_canvas::TextSize
 pub fn achart_frontend_canvas::Canvas2d::move_to(&mut self, f64, f64)
 pub fn achart_frontend_canvas::Canvas2d::rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Canvas2d::restore(&mut self)
 pub fn achart_frontend_canvas::Canvas2d::save(&mut self)
 pub fn achart_frontend_canvas::Canvas2d::set_fill_style(&mut self, &str)
 pub fn achart_frontend_canvas::Canvas2d::set_font(&mut self, &str)
+pub fn achart_frontend_canvas::Canvas2d::set_line_cap(&mut self, achart_frontend_canvas::LineCap)
+pub fn achart_frontend_canvas::Canvas2d::set_line_dash(&mut self, &[f64])
+pub fn achart_frontend_canvas::Canvas2d::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Canvas2d::set_line_width(&mut self, f64)
 pub fn achart_frontend_canvas::Canvas2d::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Canvas2d::set_transform(&mut self, f64, f64, f64)
@@ -124,12 +200,16 @@ pub fn achart_frontend_canvas::Recorder::fill(&mut self)
 pub fn achart_frontend_canvas::Recorder::fill_rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::fill_text(&mut self, &str, f64, f64)
 pub fn achart_frontend_canvas::Recorder::line_to(&mut self, f64, f64)
+pub fn achart_frontend_canvas::Recorder::measure_text(&mut self, &str) -> achart_frontend_canvas::TextSize
 pub fn achart_frontend_canvas::Recorder::move_to(&mut self, f64, f64)
 pub fn achart_frontend_canvas::Recorder::rect(&mut self, f64, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::restore(&mut self)
 pub fn achart_frontend_canvas::Recorder::save(&mut self)
 pub fn achart_frontend_canvas::Recorder::set_fill_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_font(&mut self, &str)
+pub fn achart_frontend_canvas::Recorder::set_line_cap(&mut self, achart_frontend_canvas::LineCap)
+pub fn achart_frontend_canvas::Recorder::set_line_dash(&mut self, &[f64])
+pub fn achart_frontend_canvas::Recorder::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_line_width(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_transform(&mut self, f64, f64, f64)
