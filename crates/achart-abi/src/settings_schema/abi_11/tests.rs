@@ -1047,10 +1047,6 @@ fn a_schema_holds_up_to_max_steps() {
 
 #[test]
 fn a_step_holds_up_to_max_fields_of_each_change() {
-    let rename = Rename {
-        old: "a".into(),
-        new: "b".into(),
-    };
     let copy = Transform::Copy {
         field: "a".into(),
         from: "b".into(),
@@ -1059,7 +1055,12 @@ fn a_step_holds_up_to_max_fields_of_each_change() {
         version: 2,
         steps: vec![Step {
             to: 2,
-            renames: vec![rename.clone(); renames],
+            renames: (0..renames)
+                .map(|index| Rename {
+                    old: format!("a{index}"),
+                    new: format!("b{index}"),
+                })
+                .collect(),
             transforms: vec![copy.clone(); transforms],
             resets: vec![String::from("a"); resets],
         }],
@@ -1375,4 +1376,33 @@ fn write_value(bytes: &mut Vec<u8>, value: &Setting) {
 
 fn len<T>(items: &[T]) -> u32 {
     u32::try_from(items.len()).unwrap()
+}
+
+#[test]
+fn a_steps_renames_use_each_old_and_new_name_once() {
+    const EXPECTED: &str =
+        "a rename: [old: str, new: str], with an old and a new name used once in its step";
+    let renames = |pairs: &[(&str, &str)]| {
+        with(average(), |schema| {
+            schema.steps[0].renames = pairs
+                .iter()
+                .map(|(old, new)| Rename {
+                    old: String::from(*old),
+                    new: String::from(*new),
+                })
+                .collect();
+        })
+    };
+    assert_decodes(&renames(&[("a", "b"), ("b", "a")]));
+    assert_decodes(&renames(&[("a", "b"), ("c", "d")]));
+    assert_eq!(
+        refusal_of(&renames(&[("a", "c"), ("b", "c")])),
+        EXPECTED,
+        "one new name"
+    );
+    assert_eq!(
+        refusal_of(&renames(&[("a", "b"), ("a", "c")])),
+        EXPECTED,
+        "one old name"
+    );
 }

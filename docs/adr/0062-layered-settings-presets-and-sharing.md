@@ -416,8 +416,9 @@ the limits with its minimum below its maximum; a preset's name follows the id ru
 fit, and it sets only fields of input groups. A panel's schema has no style groups, and the
 decoder refuses one that does: a panel's looks come from its plugin tokens (ADR 0060). The
 decoder (#294) also refuses an `f64` slider that isn't finite, a `when` with no values or one
-value twice, a value map that lists an old value twice, a linear map that isn't finite and a name
-in a step that breaks the id rule, and limits each list: 256 fields, presets' values and step
+value twice, a value map that lists an old value twice, a linear map that isn't finite, a name
+in a step that breaks the id rule and two renames in one step with the same old name or the same
+new one (#295), and limits each list: 256 fields, presets' values and step
 changes, 256 options, `when` values and value-map pairs, 64 presets and 256 steps.
 
 ### Sharing

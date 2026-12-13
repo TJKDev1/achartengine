@@ -82,7 +82,7 @@ use crate::{DecodeError, Setting, Settings};
 
 pub use abi_11::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub use declare::{StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema};
-pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair};
+pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
 
 /// The name of the custom section that holds the settings schema.
 pub const SECTION: &str = "achart.settings";

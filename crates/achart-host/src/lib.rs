@@ -19,7 +19,10 @@
 //!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
-//! describes a form for them that an app draws with its own widgets (ADR 0040).
+//! describes a form for them that an app draws with its own widgets (ADR 0040). [`resolve`]
+//! resolves them from the schema's defaults and ordered layers, [`migrate`] brings a layer
+//! written for an older settings version up to the schema's, and
+//! [`SettingsForm::for_layer`] describes the form for one layer (ADR 0062).
 //!
 //! [`read_services`] reads the services a plugin provides to other plugins and needs from
 //! them. The app installs them on the [`Bus`], which reports the needs no plugin meets, lists
@@ -56,6 +59,7 @@ mod secrets;
 mod service_registry;
 mod services;
 mod settings_form;
+mod settings_stack;
 mod socket;
 mod storage;
 #[cfg(test)]
@@ -110,7 +114,11 @@ pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
     MAX_SUBSCRIPTIONS_PER_NODE,
 };
-pub use settings_form::{FormEntry, FormSection, SettingsForm, check_settings};
+pub use settings_form::{FormEntry, FormSection, SettingsForm, TargetState, View, check_settings};
+pub use settings_stack::{
+    DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
+    Source, Warning, WarningKind, migrate, resolve,
+};
 pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
     SocketId, SocketRequest, StreamEnded,
