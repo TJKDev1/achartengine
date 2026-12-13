@@ -2,7 +2,7 @@
 //! for them (ADR 0040), or for one layer of their stack (ADR 0062).
 
 use achart_abi::settings_schema::{Field, FieldKind, Importance, Problem, same_setting};
-use achart_abi::{Setting, Settings, SettingsSchema};
+use achart_abi::{Setting, Settings, SettingsCodec, SettingsSchema};
 use achart_core::{NodeError, Schema};
 
 use crate::settings_stack::{LayerValues, Resolved, Source};

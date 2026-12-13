@@ -1,5 +1,7 @@
 use achart_host_wasmtime::testing::{compare, plugin_node};
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
+use achart_sdk::settings_schema::ToSchema;
 
 use crate::{SETTINGS, random_walk};
 

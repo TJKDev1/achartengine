@@ -1,4 +1,4 @@
-use achart_abi::{Setting, Settings};
+use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     ChartError, ChartId, ChartState, HostEdit, LayerError, LayerScope, NodeDescription, NodeId,
     Owner, OwnerError, ReplaceError, Series, SeriesId, SettingsLayer, Timestamp, UndoError, Walked,

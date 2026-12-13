@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use achart_abi::{Setting, Settings};
+use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, InputPort, LayerScope,
     NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory,

@@ -1,6 +1,7 @@
+use achart_abi::settings_schema::ToSchema;
 use std::ops::Range;
 
-use achart_abi::{Response, encode_init, encode_update};
+use achart_abi::{Response, SettingsCodec, encode_init, encode_update};
 use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Ema;
 use achart_sdk::core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Timestamp};

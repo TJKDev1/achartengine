@@ -2,6 +2,7 @@
 //! logs each one, publishes it on the bus and posts it to a webhook on a host the user named
 //! (ADR 0029).
 
+use achart_sdk::SettingsCodec;
 use std::cell::RefCell;
 use std::rc::Rc;
 

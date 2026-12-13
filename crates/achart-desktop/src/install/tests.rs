@@ -1,3 +1,4 @@
+use achart_abi::settings_schema::{encode_static, static_len};
 use std::error::Error as _;
 use std::fs;
 use std::path::Path;
@@ -55,7 +56,10 @@ fn a_plugin_file_reads_its_sections() {
     assert_eq!(file.settings_schema(), None, "no settings");
     let with_settings = PluginFile::from_wasm(module(&[
         ("achart.manifest", &encoded!(PLAIN)),
-        ("achart.settings", &encoded!(PERIOD)),
+        (
+            "achart.settings",
+            &encode_static::<{ static_len(&PERIOD) }>(&PERIOD).unwrap(),
+        ),
     ]))
     .unwrap();
     let fields = with_settings

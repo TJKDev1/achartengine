@@ -1,5 +1,6 @@
 use achart_host_wasmtime::testing::{NodeLink, TestHost, plugin_node_in, reload};
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::{
     ColumnValues, Graph, Node, NodeDescription, NodeError, NodeFactory, NodeId, Timestamp,
 };

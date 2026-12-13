@@ -1,6 +1,7 @@
 //! The harness's own tests, with the SMA plugin. The test plugins' tests show it passing
 //! when the builds agree; these show that it fails when they don't.
 
+use achart_abi::SettingsCodec;
 use std::ops::Range;
 
 use achart_core::{Change, Column, ColumnValues, Dataset, Node, Recomputed, Timestamp};

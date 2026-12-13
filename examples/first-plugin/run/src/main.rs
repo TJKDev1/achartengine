@@ -13,8 +13,8 @@ use achart_core::{
 use achart_host::manifest::Role;
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Grants, HostServices, Limits, Logs, PluginNode, Runtime, check_settings, read_manifest,
-    read_settings_schema,
+    Grants, HostServices, Limits, Logs, PluginNode, Runtime, SettingsCodec, check_settings,
+    read_manifest, read_settings_schema,
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 

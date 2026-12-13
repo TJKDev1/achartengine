@@ -71,6 +71,8 @@ mod tool;
 pub use achart_abi::Commands;
 /// The level of a [`LogLine`].
 pub use achart_abi::LogLevel;
+/// Encodes and decodes the settings a schema's `defaults` and a form give.
+pub use achart_abi::SettingsCodec;
 /// The messages of the topics the engine defines (ADR 0029, ADR 0052).
 pub use achart_abi::bus as topics;
 pub use achart_abi::commands::{

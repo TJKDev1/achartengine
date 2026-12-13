@@ -6,6 +6,7 @@ use achart_host_wasmtime::testing::{
     read_commands,
 };
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::{ColumnValues, Graph, Node, NodeDescription, NodeError, NodeId, Timestamp};
 
 const FUEL: u64 = 10_000_000;

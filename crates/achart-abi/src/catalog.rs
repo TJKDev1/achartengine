@@ -70,7 +70,7 @@ use core::fmt;
 
 use crate::read::{self, Reader};
 use crate::services::Version;
-use crate::settings::Settings;
+use crate::settings::{Settings, read_settings, write_settings};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -671,13 +671,13 @@ impl Entry {
                 writer.uint(METRIC);
             }
         }
-        self.settings.write(writer);
+        write_settings(writer, &self.settings);
         writer.array(self.timeframes.len());
         for timeframe in &self.timeframes {
             writer.array(3);
             writer.uint(timeframe.count.into());
             writer.uint(timeframe.unit.code());
-            timeframe.settings.write(writer);
+            write_settings(writer, &timeframe.settings);
         }
     }
 
@@ -687,7 +687,7 @@ impl Entry {
         let title = reader.str("an entry's title: a str")?.into();
         let detail = reader.str("an entry's detail: a str")?.into();
         let kind = read_kind(reader)?;
-        let settings = Settings::read(reader)?;
+        let settings = read_settings(reader)?;
         let at = reader.at();
         let len = reader.array("timeframes: an array")?;
         if len > MAX_TIMEFRAMES {
@@ -735,7 +735,7 @@ fn read_timeframe(reader: &mut Reader<'_>) -> Result<Timeframe, DecodeError> {
     let count = u32::try_from(reader.uint(EXPECTED_COUNT)?)
         .map_err(|_overflow| read::malformed(EXPECTED_COUNT, at))?;
     let unit = TimeUnit::read(reader)?;
-    let settings = Settings::read(reader)?;
+    let settings = read_settings(reader)?;
     Ok(Timeframe {
         count,
         unit,

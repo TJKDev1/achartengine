@@ -2,7 +2,7 @@
 //! defaults and labels, in groups that a form shows as sections.
 //!
 //! The SDK writes a [`StaticSettingsSchema`] into the plugin's module at compile time, in the
-//! [`SECTION`] custom section, with [`StaticSettingsSchema::encode`]. The host reads it back with
+//! [`SECTION`] custom section, with [`encode_static`]. The host reads it back with
 //! [`SettingsSchema::decode`] without running the plugin, and checks a node's [`Settings`]
 //! against it with [`SettingsSchema::check`] before it builds the node.
 //!
@@ -89,7 +89,10 @@ use core::fmt;
 
 use crate::{Setting, Settings};
 
-pub use declare::{StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema};
+pub use declare::{
+    LineStyle, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema,
+    ToSchema, check_static, encode_static, static_len,
+};
 pub use decode::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
 
@@ -308,18 +311,6 @@ pub struct Choice {
     pub label: String,
 }
 
-/// How a line is drawn. A setting holds its [`name`](LineStyle::name), so a saved workspace
-/// stays readable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineStyle {
-    /// `solid`.
-    Solid,
-    /// `dashed`.
-    Dashed,
-    /// `dotted`.
-    Dotted,
-}
-
 impl SettingsSchema {
     /// Every field, group by group.
     pub fn fields(&self) -> impl Iterator<Item = &Field> {
@@ -486,27 +477,6 @@ impl FieldKind {
             | Self::LineStyle { .. }
             | Self::Column { .. } => "a str",
         }
-    }
-}
-
-impl LineStyle {
-    /// Every line style, in the order a form lists them.
-    pub const ALL: [Self; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
-
-    /// The name a setting holds: `solid`, `dashed` or `dotted`.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Solid => "solid",
-            Self::Dashed => "dashed",
-            Self::Dotted => "dotted",
-        }
-    }
-
-    /// The line style called `name`, if there is one.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|style| style.name() == name)
     }
 }
 
@@ -708,7 +678,7 @@ fn as_str(value: &Setting) -> Option<&str> {
 }
 
 /// Whether an integer field's limits follow the rules: the default is from min to max, and the
-/// step is at least 1. [`SettingsSchema::decode`] and [`StaticSettingsSchema::check`] share it.
+/// step is at least 1. [`SettingsSchema::decode`] and [`check_static`] share it.
 const fn int_fits(default: i64, min: i64, max: i64, step: u64) -> bool {
     min <= default && default <= max && step >= 1
 }

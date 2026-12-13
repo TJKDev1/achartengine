@@ -217,7 +217,7 @@ pub use message::{
     encode_init_catalog, encode_outputs_for, encode_update,
 };
 pub use services::Services;
-pub use settings::{Setting, SettingError, Settings};
+pub use settings::{Setting, SettingError, Settings, SettingsCodec};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
 pub use tool::MAX_CLIP_DEPTH;
 

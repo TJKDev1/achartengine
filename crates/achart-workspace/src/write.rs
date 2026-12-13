@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use achart_abi::{Setting, Settings};
+use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, LayerScope, NodeId, OutputPort,
     Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Series,

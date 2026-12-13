@@ -98,6 +98,7 @@ mod recompute;
 mod rng;
 mod schema;
 mod series;
+pub mod settings;
 mod validity;
 
 pub use change::{Change, first_changed_row};
@@ -122,6 +123,7 @@ pub use recompute::{Recompute, Recomputed};
 pub use rng::Rng;
 pub use schema::{ColumnSpec, Schema, SchemaMismatch};
 pub use series::{AxisId, MAX_SERIES_ID, PaneId, Placement, Series, SeriesError, SeriesId};
+pub use settings::{Setting, SettingError, Settings};
 pub use validity::Validity;
 
 /// Version of this crate, as set in `Cargo.toml`.

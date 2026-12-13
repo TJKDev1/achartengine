@@ -5,10 +5,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use rmp::encode;
 
+use super::declare::write_static;
 use super::{
     Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
     MAX_FIELDS, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField, StaticGroup,
-    StaticSettingsSchema, StyleGroups, colour_rgba,
+    StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba, encode_static,
+    static_len,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -72,8 +74,8 @@ fn one_group(fields: &'static [StaticField]) -> StaticSettingsSchema {
 
 #[test]
 fn a_schema_decodes_to_what_the_plugin_declared() {
-    const LEN: usize = EVERY_KIND.encoded_len();
-    const BYTES: [u8; LEN] = match EVERY_KIND.encode() {
+    const LEN: usize = static_len(&EVERY_KIND);
+    const BYTES: [u8; LEN] = match encode_static(&EVERY_KIND) {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
@@ -106,8 +108,8 @@ fn a_schema_decodes_to_what_the_plugin_declared() {
 
 #[test]
 fn the_sdk_writes_adr_0062s_other_parts_at_their_defaults() {
-    const LEN: usize = EVERY_KIND.encoded_len();
-    const BYTES: [u8; LEN] = match EVERY_KIND.encode() {
+    const LEN: usize = static_len(&EVERY_KIND);
+    const BYTES: [u8; LEN] = match encode_static(&EVERY_KIND) {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
@@ -144,7 +146,7 @@ fn the_sdk_writes_adr_0062s_other_parts_at_their_defaults() {
 fn an_empty_schema_is_version_1_with_no_groups_presets_or_steps() {
     const EMPTY: StaticSettingsSchema = StaticSettingsSchema { groups: &[] };
     const BYTES: [u8; 5] = [0x94, 1, 0x90, 0x90, 0x90];
-    assert_eq!(EMPTY.encode::<5>(), Ok(BYTES));
+    assert_eq!(encode_static::<5>(&EMPTY), Ok(BYTES));
     assert_eq!(decode(&BYTES), Ok(SettingsSchema::default()));
 }
 
@@ -152,12 +154,12 @@ fn an_empty_schema_is_version_1_with_no_groups_presets_or_steps() {
 fn encode_refuses_the_wrong_length_and_a_broken_schema() {
     const UNLABELLED: &[StaticField] = &[StaticField::bool("b", "", false)];
     assert_eq!(
-        EVERY_KIND.encode::<3>(),
+        encode_static::<3>(&EVERY_KIND),
         Err("N isn't the settings schema's encoded length")
     );
     let broken = one_group(UNLABELLED);
     assert_eq!(
-        broken.encode::<0>(),
+        encode_static::<0>(&broken),
         Err("a field's label must not be empty")
     );
 }
@@ -271,9 +273,13 @@ const BROKEN_FIELDS: &[(&str, StaticField, &str)] = &[
 fn check_refuses_a_field_that_breaks_a_rule() {
     for &(case, field, message) in BROKEN_FIELDS {
         let fields = Box::leak(Box::new([field]));
-        assert_eq!(one_group(fields).check(), Err(message), "{case}");
+        assert_eq!(check_static(&one_group(fields)), Err(message), "{case}");
     }
-    assert_eq!(EVERY_KIND.check(), Ok(()), "a schema that keeps every rule");
+    assert_eq!(
+        check_static(&EVERY_KIND),
+        Ok(()),
+        "a schema that keeps every rule"
+    );
 }
 
 const B: StaticField = StaticField::bool("b", "B", false);
@@ -324,7 +330,7 @@ const BROKEN_GROUPS: &[(&str, &[StaticGroup], &str)] = &[
 fn check_refuses_broken_groups_and_names_used_twice() {
     for &(case, groups, message) in BROKEN_GROUPS {
         assert_eq!(
-            StaticSettingsSchema { groups }.check(),
+            check_static(&StaticSettingsSchema { groups }),
             Err(message),
             "{case}"
         );
@@ -341,7 +347,7 @@ fn check_refuses_broken_groups_and_names_used_twice() {
     ];
     let groups = Box::leak(Box::new(apart));
     assert_eq!(
-        StaticSettingsSchema { groups }.check(),
+        check_static(&StaticSettingsSchema { groups }),
         Ok(()),
         "two names in two groups"
     );
@@ -368,8 +374,8 @@ fn choice_of(n: usize) -> StaticField {
 #[test]
 fn check_keeps_the_decoders_limits() {
     let full = one_group(bools(MAX_FIELDS));
-    assert_eq!(full.check(), Ok(()), "MAX_FIELDS fields");
-    let bytes = full.write::<{ 64 * 1024 }>();
+    assert_eq!(check_static(&full), Ok(()), "MAX_FIELDS fields");
+    let bytes = write_static::<{ 64 * 1024 }>(&full);
     assert_eq!(
         decode(bytes.bytes.get(..bytes.len).unwrap()),
         Ok(full.to_schema()),
@@ -387,26 +393,34 @@ fn check_keeps_the_decoders_limits() {
         },
     ]));
     assert_eq!(
-        StaticSettingsSchema { groups }.check(),
+        check_static(&StaticSettingsSchema { groups }),
         Err("a settings schema may have at most 256 fields"),
         "one more, across two groups"
     );
     let options = Box::leak(Box::new([choice_of(MAX_OPTIONS)]));
-    assert_eq!(one_group(options).check(), Ok(()), "MAX_OPTIONS options");
+    assert_eq!(
+        check_static(&one_group(options)),
+        Ok(()),
+        "MAX_OPTIONS options"
+    );
     let options = Box::leak(Box::new([choice_of(MAX_OPTIONS + 1)]));
     assert_eq!(
-        one_group(options).check(),
+        check_static(&one_group(options)),
         Err("a choice may have at most 256 options"),
         "one more option"
     );
     let every_type = Box::leak(Box::new([StaticField::column(
         "c", "C", "close", EVERY_TYPE,
     )]));
-    assert_eq!(one_group(every_type).check(), Ok(()), "every column type");
+    assert_eq!(
+        check_static(&one_group(every_type)),
+        Ok(()),
+        "every column type"
+    );
     let twice = &[ColumnType::F64, ColumnType::Str, ColumnType::F64];
     let twice = Box::leak(Box::new([StaticField::column("c", "C", "close", twice)]));
     assert_eq!(
-        one_group(twice).check(),
+        check_static(&one_group(twice)),
         Err("a column's types may list each type once"),
         "a column type twice"
     );
@@ -718,10 +732,10 @@ fn each_kind_reads_from_its_bytes_and_matches_its_declaration() {
         assert_eq!(schema.groups[0].fields[0].kind, kind, "decoded {kind:?}");
         let declared = one_group(Box::leak(Box::new([declared])));
         assert_eq!(declared.to_schema(), schema, "to_schema of {kind:?}");
-        let written = declared.write::<256>();
+        let written = write_static::<256>(&declared);
         assert_eq!(
             written.len,
-            declared.encoded_len(),
+            static_len(&declared),
             "encoded_len of {kind:?}"
         );
         let encoded = decode(&written.bytes[..written.len]);

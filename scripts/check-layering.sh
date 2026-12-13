@@ -21,6 +21,7 @@ declare -A allowed=(
   [achart-host]="achart-core achart-abi achart-draw achart-tools"
   [achart-host-wasmtime]="achart-host achart-core"
   [achart-draw]=""
+  # Series read their settings and declare their schemas with core's types (ADR 0073).
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
   # The Canvas2D frontend maps draw commands to a trait the browser host implements (ADR 0068).

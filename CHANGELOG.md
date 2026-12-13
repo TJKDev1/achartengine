@@ -42,6 +42,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   them as given, so the caller cuts them with `Sessions::between` to cover every time it will
   map, not only the visible range. `Sessions` gains an origin (`with_origin`, `origin`) and
   `between`, and `SessionError` gains `OriginAfterOpen`.
+- **core and abi:** `Settings`, `Setting`, `SettingError` and the declared schema types
+  (`StaticSettingsSchema`, `StaticGroup`, `StaticField`, `StaticFieldKind`, `StaticChoice`,
+  `LineStyle`) live in `achart_core::settings`; `achart-abi` and the SDK re-export them where they
+  were. `Settings::encode` and `Settings::decode` need the new `SettingsCodec` trait in scope,
+  which `achart_abi`, `achart_sdk` and `achart_host` export. `StaticSettingsSchema`'s `check`,
+  `encoded_len` and `encode` are now `achart_abi::settings_schema`'s `check_static`,
+  `static_len` and `encode_static`, and `to_schema` comes from the `ToSchema` trait in
+  `achart_abi::settings_schema` and `achart_sdk::settings_schema`. Code that uses only the SDK
+  checks a schema with `achart_sdk::settings_schema::check_static` (#286, ADR 0073).
 - **abi:** `encode_update` takes the node's `Context` in place of its time, whether it starts
   over and its generator (#191).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
