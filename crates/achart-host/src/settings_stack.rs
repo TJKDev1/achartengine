@@ -2,7 +2,7 @@
 //! layer written for an older settings version (ADR 0062).
 
 use achart_abi::settings_schema::Problem;
-use achart_abi::{DecodeError, Setting, Settings, SettingsSchema};
+use achart_abi::{DecodeError, Setting, Settings, SettingsCodec, SettingsSchema};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;

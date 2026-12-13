@@ -609,8 +609,8 @@ pub achart_desktop::Appearance::mode: achart_desktop::ModeSetting
 pub achart_desktop::Appearance::overlays: alloc::vec::Vec<alloc::string::String>
 pub achart_desktop::Appearance::theme: alloc::string::String
 impl achart_desktop::Appearance
-pub fn achart_desktop::Appearance::from_settings(&achart_abi::settings::Settings) -> Self
-pub fn achart_desktop::Appearance::write(&self, achart_abi::settings::Settings) -> achart_abi::settings::Settings
+pub fn achart_desktop::Appearance::from_settings(&achart_core::settings::Settings) -> Self
+pub fn achart_desktop::Appearance::write(&self, achart_core::settings::Settings) -> achart_core::settings::Settings
 impl core::clone::Clone for achart_desktop::Appearance
 pub fn achart_desktop::Appearance::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::Appearance
@@ -829,9 +829,9 @@ pub fn achart_desktop::Host::move_chart(&mut self, achart_core::chart::ChartId, 
 pub fn achart_desktop::Host::resolve_settings(&self, achart_desktop::Subject) -> core::result::Result<achart_host::settings_stack::Resolved, achart_desktop::StackError>
 pub fn achart_desktop::Host::set_chart_symbol(&mut self, achart_core::chart::ChartId, alloc::string::String) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::set_chart_timeframe(&mut self, achart_core::chart::ChartId, alloc::string::String) -> core::result::Result<(), achart_desktop::StackError>
-pub fn achart_desktop::Host::set_layer_value(&mut self, &achart_desktop::LayerTarget, &str, core::option::Option<achart_abi::settings::Setting>) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_layer_value(&mut self, &achart_desktop::LayerTarget, &str, core::option::Option<achart_core::settings::Setting>) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::set_owner(&mut self, achart_desktop::Subject, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<(), achart_desktop::StackError>
-pub fn achart_desktop::Host::set_settings_layer(&mut self, &achart_desktop::LayerTarget, &achart_abi::settings::Settings) -> core::result::Result<(), achart_desktop::StackError>
+pub fn achart_desktop::Host::set_settings_layer(&mut self, &achart_desktop::LayerTarget, &achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject, &achart_desktop::LayerTarget, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_host::settings_form::SettingsForm<'a>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
@@ -1198,17 +1198,17 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginManager
 pub struct achart_desktop::Preferences
 impl achart_desktop::Preferences
 pub const achart_desktop::Preferences::MAX_BYTES: u64
-pub fn achart_desktop::Preferences::app(&self, &achart_abi::settings_schema::SettingsSchema) -> achart_abi::settings::Settings
+pub fn achart_desktop::Preferences::app(&self, &achart_abi::settings_schema::SettingsSchema) -> achart_core::settings::Settings
 pub fn achart_desktop::Preferences::damaged_lines(&self) -> &[achart_desktop::DamagedLine]
 pub fn achart_desktop::Preferences::empty(impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn achart_desktop::Preferences::keys(&self) -> &achart_desktop::KeyOverrides
 pub fn achart_desktop::Preferences::open(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::pages<'a>(&self, &'a achart_abi::settings_schema::SettingsSchema, impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a achart_abi::settings_schema::SettingsSchema)>) -> alloc::vec::Vec<achart_desktop::SettingsPage<'a>>
 pub fn achart_desktop::Preferences::path(&self) -> &std::path::Path
-pub fn achart_desktop::Preferences::plugin(&self, &str, &achart_abi::settings_schema::SettingsSchema) -> achart_abi::settings::Settings
-pub fn achart_desktop::Preferences::set_app(&mut self, &achart_abi::settings_schema::SettingsSchema, achart_abi::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::Preferences::plugin(&self, &str, &achart_abi::settings_schema::SettingsSchema) -> achart_core::settings::Settings
+pub fn achart_desktop::Preferences::set_app(&mut self, &achart_abi::settings_schema::SettingsSchema, achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_keys(&mut self, achart_desktop::KeyOverrides) -> core::result::Result<(), achart_desktop::PreferencesError>
-pub fn achart_desktop::Preferences::set_plugin(&mut self, &str, &achart_abi::settings_schema::SettingsSchema, achart_abi::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::Preferences::set_plugin(&mut self, &str, &achart_abi::settings_schema::SettingsSchema, achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
 impl core::clone::Clone for achart_desktop::Preferences
 pub fn achart_desktop::Preferences::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::Preferences
@@ -1494,7 +1494,7 @@ impl core::marker::Unpin for achart_desktop::Windows
 impl core::marker::UnsafeUnpin for achart_desktop::Windows
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Windows
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::Windows
-pub const achart_desktop::APPEARANCE: achart_abi::settings_schema::declare::StaticGroup
+pub const achart_desktop::APPEARANCE: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::FUEL_PER_REQUEST: u64
 pub const achart_desktop::MAX_BASES: usize
 pub const achart_desktop::MAX_HOST_LEN: usize

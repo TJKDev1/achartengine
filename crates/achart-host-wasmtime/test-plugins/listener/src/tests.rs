@@ -2,6 +2,7 @@ use achart_host_wasmtime::testing::{
     NodeLink, SentMessage, SocketMessage, TestHost, plugin_node_in,
 };
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::{
     ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
 };

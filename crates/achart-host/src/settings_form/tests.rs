@@ -1,7 +1,8 @@
+use achart_abi::settings_schema::ToSchema;
 use achart_abi::settings_schema::{
     Importance, LineStyle, Problem, StaticField, StaticGroup, StaticSettingsSchema, When,
 };
-use achart_abi::{Setting, Settings, SettingsSchema};
+use achart_abi::{Setting, Settings, SettingsCodec, SettingsSchema};
 use achart_core::{ColumnSpec, ColumnType, NodeError, Schema};
 use alloc::string::String;
 use alloc::vec;

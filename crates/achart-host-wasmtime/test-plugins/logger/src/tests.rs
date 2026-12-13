@@ -1,5 +1,6 @@
 use achart_host_wasmtime::testing::{LogLine, TestHost, compare, plugin_node_in};
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::Node;
 use achart_sdk::host::LogLevel;
 use achart_sources::RandomWalk;

@@ -2,6 +2,7 @@
 //! settings versions, the history's edits of them, and opening a version 5 file (#296, #315,
 //! #317, #327).
 
+use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;

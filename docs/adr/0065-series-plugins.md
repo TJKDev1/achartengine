@@ -1,7 +1,8 @@
 # 0065: Series live in the graph, and series plugins keep a copy of their rows
 
 - Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) (a chart-layout app
-  edit carries no viewports) and by [ADR 0070](0070-performance-budgets.md) (the frame budget)
+  edit carries no viewports), by [ADR 0070](0070-performance-budgets.md) (the frame budget) and by
+  [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`)
 - Date: 2026-12-12
 - Issue: #270
 

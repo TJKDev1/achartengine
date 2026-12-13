@@ -1,3 +1,4 @@
+use achart_abi::settings_schema::ToSchema;
 use std::fs;
 
 use achart_abi::{Setting, Settings};

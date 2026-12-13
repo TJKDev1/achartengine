@@ -2,6 +2,7 @@ use achart_host_wasmtime::testing::{
     Dependent, NeedProblem, NodeLink, TestHost, UnmetNeed, plugin_node_in, read_services,
 };
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::{Graph, NodeDescription, NodeId, Timestamp};
 use achart_sdk::host::LogLevel;
 

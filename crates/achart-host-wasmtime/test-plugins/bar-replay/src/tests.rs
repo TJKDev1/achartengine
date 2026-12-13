@@ -1,5 +1,6 @@
 use achart_host_wasmtime::testing::plugin_node;
 use achart_sdk::Settings;
+use achart_sdk::SettingsCodec;
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, ConnectError, Context, Dataset, Graph,
     Input, Node, NodeDescription, NodeError, NodeId, Schema, SchemaMismatch, Timestamp,

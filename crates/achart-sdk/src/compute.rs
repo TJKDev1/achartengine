@@ -4,7 +4,7 @@
 use core::fmt;
 
 use achart_abi::manifest::Orders;
-use achart_abi::{ABI_VERSION, Request, Response, Settings};
+use achart_abi::{ABI_VERSION, Request, Response, Settings, SettingsCodec};
 use achart_core::{Change, Context, Dataset, Input, Node, Rng, Timestamp};
 
 /// Builds the plugin's node from its settings, or says why it can't.

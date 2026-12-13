@@ -2,7 +2,7 @@
 
 #![no_main]
 
-use achart_abi::Settings;
+use achart_abi::{Settings, SettingsCodec};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {

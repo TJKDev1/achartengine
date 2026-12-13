@@ -1,7 +1,8 @@
+use achart_abi::settings_schema::ToSchema;
 use achart_abi::settings_schema::{
     LineStyle, Problem, Rename, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, Step,
 };
-use achart_abi::{DecodeError, Setting, Settings, SettingsSchema};
+use achart_abi::{DecodeError, Setting, Settings, SettingsCodec, SettingsSchema};
 use alloc::vec;
 use alloc::vec::Vec;
 

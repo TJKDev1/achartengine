@@ -1,3 +1,5 @@
+use achart_abi::settings_schema::ToSchema;
+use achart_abi::settings_schema::check_static;
 use achart_host::settings_schema::{FieldKind, StaticSettingsSchema};
 
 use super::*;
@@ -15,7 +17,7 @@ fn appearance_has_a_theme_overlays_and_a_mode() {
     let schema = StaticSettingsSchema {
         groups: &[APPEARANCE],
     };
-    assert_eq!(schema.check(), Ok(()));
+    assert_eq!(check_static(&schema), Ok(()));
     let schema = schema.to_schema();
     let kind = |name| schema.field(name).map(|field| field.kind.clone());
     assert_eq!(

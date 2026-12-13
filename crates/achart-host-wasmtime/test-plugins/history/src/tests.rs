@@ -1,3 +1,4 @@
+use achart_sdk::SettingsCodec;
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;

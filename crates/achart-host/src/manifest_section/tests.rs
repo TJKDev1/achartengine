@@ -1,6 +1,9 @@
 use achart_abi::commands::{StaticCommand, StaticCommands};
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
+use achart_abi::settings_schema::ToSchema;
+use achart_abi::settings_schema::encode_static;
+use achart_abi::settings_schema::static_len;
 use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
 use achart_abi::{Commands, Manifest, Services, SettingsSchema};
 use alloc::string::String;
@@ -55,8 +58,7 @@ const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
 };
 
 fn period_bytes() -> Vec<u8> {
-    PERIOD
-        .encode::<{ PERIOD.encoded_len() }>()
+    encode_static::<{ static_len(&PERIOD) }>(&PERIOD)
         .unwrap()
         .to_vec()
 }

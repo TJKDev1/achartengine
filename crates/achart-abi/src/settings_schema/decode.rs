@@ -54,7 +54,7 @@ impl SettingsSchema {
     /// Decodes the contents of a plugin's [`SECTION`](super::SECTION), whose layout the
     /// [module](crate::settings_schema) gives.
     ///
-    /// A schema follows these rules. [`StaticSettingsSchema::check`](super::StaticSettingsSchema::check)
+    /// A schema follows these rules. [`check_static`](super::check_static)
     /// applies those that concern groups and fields at compile time too.
     ///
     /// - Every group has a label and at least one field.

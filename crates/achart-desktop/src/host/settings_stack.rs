@@ -25,7 +25,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use achart_abi::{Setting, Settings};
+use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     ChartError, ChartId, ChartState, Graph, LayerError, LayerScope, Node, NodeDescription,
     NodeError, NodeFactory, NodeId, Owner, OwnerError, ReplaceError, Schema, Series, SeriesError,

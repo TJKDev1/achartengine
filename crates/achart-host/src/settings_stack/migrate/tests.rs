@@ -1,10 +1,11 @@
 extern crate std;
 
+use achart_abi::settings_schema::ToSchema;
 use achart_abi::settings_schema::{
     FieldKind, MAX_FIELDS, MAX_STEPS, OutOfRange, Problem, Rename, StaticChoice, StaticField,
     StaticGroup, StaticSettingsSchema, Step, Transform, ValuePair,
 };
-use achart_abi::{Setting, Settings, SettingsSchema};
+use achart_abi::{Setting, Settings, SettingsCodec, SettingsSchema};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;

@@ -27,6 +27,7 @@
 //! theme files in a `themes` folder beside it, and `theme.toml` there holds the user's changes to
 //! the theme.
 
+use achart_host::settings_schema::ToSchema;
 use std::error::Error;
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
@@ -45,7 +46,7 @@ use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
-use achart_host::{Commands, Keybinding, read_manifest, read_settings_schema};
+use achart_host::{Commands, Keybinding, SettingsCodec, read_manifest, read_settings_schema};
 use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
 
 /// The random numbers the walk draws from. Any seed works.

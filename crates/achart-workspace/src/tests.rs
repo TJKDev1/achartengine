@@ -1,5 +1,6 @@
 //! Tests of writing a workspace and reading it back, and of rebuilding its graph (#128).
 
+use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};

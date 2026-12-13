@@ -7,9 +7,10 @@ use std::path::Path;
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::settings_schema::{
-    LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
+    LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, encode_static,
+    static_len,
 };
-use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings};
+use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings, SettingsCodec};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
@@ -403,7 +404,7 @@ const SDK_SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
     ],
 };
 
-const SDK_SCHEMA_BYTES: [u8; SDK_SCHEMA.encoded_len()] = match SDK_SCHEMA.encode() {
+const SDK_SCHEMA_BYTES: [u8; static_len(&SDK_SCHEMA)] = match encode_static(&SDK_SCHEMA) {
     Ok(bytes) => bytes,
     Err(message) => panic!("{}", message),
 };

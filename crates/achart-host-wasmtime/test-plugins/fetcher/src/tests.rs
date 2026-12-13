@@ -1,3 +1,4 @@
+use achart_sdk::SettingsCodec;
 use std::rc::Rc;
 
 use achart_host_wasmtime::testing::{

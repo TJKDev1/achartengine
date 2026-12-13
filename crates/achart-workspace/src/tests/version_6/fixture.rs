@@ -1,6 +1,7 @@
 //! What the frozen `fixtures/version-6.json` holds, written out here rather than taken from the
 //! writer's tests, so a change to those can't change what the fixture must read as.
 
+use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;

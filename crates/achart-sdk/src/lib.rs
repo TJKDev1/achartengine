@@ -84,7 +84,7 @@ pub use achart_abi::manifest::Orders;
 /// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as
 /// `achart_host::manifest::Permission`, which owns its strings.
 pub use achart_abi::manifest::StaticPermission as Permission;
-pub use achart_abi::{Setting, SettingError, Settings};
+pub use achart_abi::{Setting, SettingError, Settings, SettingsCodec};
 pub use compute::ComputePlugin;
 pub use tool::answer_tool;
 
@@ -96,7 +96,7 @@ pub use tool::answer_tool;
 ///
 /// ```
 /// use achart_sdk::core::ColumnType;
-/// use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// use achart_sdk::settings_schema::{Field, Group, SettingsSchema, ToSchema};
 ///
 /// const SETTINGS: SettingsSchema = SettingsSchema {
 ///     groups: &[Group {
@@ -125,6 +125,11 @@ pub mod settings_schema {
     /// The settings a plugin's node takes, in groups. The SDK writes it into the module at
     /// compile time, where the host reads it as `achart_host::settings_schema::SettingsSchema`.
     pub use achart_abi::settings_schema::StaticSettingsSchema as SettingsSchema;
+    /// Turns a declared schema into the schema as the host reads it, with `to_schema`.
+    pub use achart_abi::settings_schema::ToSchema;
+    /// Checks a declared schema against the rules the host applies, as the SDK's macros do at
+    /// compile time.
+    pub use achart_abi::settings_schema::check_static;
 }
 
 /// The services a plugin provides to other plugins and needs from them, which it declares in
@@ -336,6 +341,7 @@ pub mod __private {
         Declaration as CatalogDeclaration, check_declaration as check_catalog,
     };
     pub use achart_abi::manifest::{Role, StaticManifest};
+    pub use achart_abi::settings_schema::{encode_static, static_len};
 }
 
 /// The version of `source.catalog` the services list as provided, or `None` with no services.
@@ -902,14 +908,17 @@ macro_rules! __export_plugin {
                 const __ACHART_SETTINGS: $crate::settings_schema::SettingsSchema = $settings;
 
                 // Checked on every target, as the manifest is.
-                const _: () = if let Err(message) = __ACHART_SETTINGS.check() {
+                const _: () = if let Err(message) =
+                    $crate::settings_schema::check_static(&__ACHART_SETTINGS)
+                {
                     panic!("{}", message)
                 };
 
                 #[cfg(target_arch = "wasm32")]
                 #[unsafe(link_section = "achart.settings")]
                 #[used]
-                static SECTION: [u8; __ACHART_SETTINGS.encoded_len()] = match __ACHART_SETTINGS.encode() {
+                static SECTION: [u8; $crate::__private::static_len(&__ACHART_SETTINGS)] =
+                    match $crate::__private::encode_static(&__ACHART_SETTINGS) {
                     Ok(bytes) => bytes,
                     Err(message) => panic!("{}", message),
                 };
