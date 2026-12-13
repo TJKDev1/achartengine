@@ -1,0 +1,266 @@
+//! Tests of fitting an axis to what the series on it declared (ADR 0065, #316).
+
+use super::{AxisFit, FitColumn, SeriesFit};
+use crate::panes::{AxisSide, YAxis};
+use crate::scale::Span;
+use crate::viewport::{Viewport, YRange};
+use achart_core::{AxisId, Column, ColumnValues, Dataset, Timestamp, Validity};
+use alloc::borrow::ToOwned;
+use alloc::vec;
+use alloc::vec::Vec;
+
+fn view(start: i64, end: i64) -> Viewport {
+    Viewport::new(Timestamp(start), Timestamp(end)).unwrap()
+}
+
+/// Bars at `times` with `high` and `low` columns.
+fn bars(times: &[i64], highs: &[f64], lows: &[f64]) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new(
+                "t",
+                ColumnValues::Timestamp(times.iter().copied().map(Timestamp).collect()),
+            ),
+            Column::new("high", ColumnValues::F64(highs.to_vec())),
+            Column::new("low", ColumnValues::F64(lows.to_vec())),
+        ],
+        Some("t"),
+    )
+    .unwrap()
+}
+
+/// Column `column` of input `input`.
+fn column(input: usize, column: &str) -> FitColumn {
+    FitColumn {
+        input,
+        column: column.to_owned(),
+    }
+}
+
+/// Fits `columns` of input 0 and includes `include`.
+fn fit(columns: &[&str], include: &[f64]) -> AxisFit {
+    AxisFit {
+        columns: columns.iter().map(|name| column(0, name)).collect(),
+        include: include.to_vec(),
+    }
+}
+
+fn extent(fit: &AxisFit, inputs: &[Option<&Dataset>], viewport: &Viewport) -> Option<(f64, f64)> {
+    SeriesFit { fit, inputs }.extent(viewport)
+}
+
+fn fitted() -> YAxis {
+    YAxis {
+        id: AxisId(1),
+        side: AxisSide::Right,
+        y: YRange::Auto,
+    }
+}
+
+#[test]
+fn a_series_fits_its_declared_columns_in_view() {
+    let candles = bars(
+        &[10, 20, 30, 40],
+        &[500.0, 12.0, 14.0, 500.0],
+        &[-500.0, 9.0, 11.0, -500.0],
+    );
+    let inputs = [Some(&candles)];
+    let viewport = view(15, 30);
+    // (fit, extent, case)
+    let cases = [
+        (
+            fit(&["high", "low"], &[]),
+            Some((9.0, 14.0)),
+            "high and low",
+        ),
+        (fit(&["high"], &[]), Some((12.0, 14.0)), "the high alone"),
+        (fit(&[], &[]), None, "nothing declared"),
+        (
+            fit(&["high", "close"], &[]),
+            Some((12.0, 14.0)),
+            "a column the input lacks is skipped",
+        ),
+        (
+            fit(&["t"], &[]),
+            None,
+            "a column of times isn't a number to fit",
+        ),
+        (
+            fit(&["high"], &[0.0]),
+            Some((0.0, 14.0)),
+            "an included value is fitted though it isn't in the rows",
+        ),
+        (
+            fit(&["low"], &[f64::NAN, f64::INFINITY, 100.0]),
+            Some((9.0, 100.0)),
+            "included values that aren't finite are skipped",
+        ),
+        (
+            fit(&[], &[0.0]),
+            Some((0.0, 0.0)),
+            "a series may fit included values alone",
+        ),
+    ];
+    for (fit, expected, case) in cases {
+        assert_eq!(extent(&fit, &inputs, &viewport), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_series_counts_only_while_it_shows_something() {
+    let candles = bars(&[10, 20], &[2.0, 3.0], &[1.0, 2.0]);
+    let declared = fit(&["high"], &[0.0]);
+    assert_eq!(
+        extent(&declared, &[Some(&candles)], &view(100, 200)),
+        None,
+        "no main rows in view, so the included value doesn't count either"
+    );
+    assert_eq!(
+        extent(&declared, &[None], &view(0, 30)),
+        None,
+        "an input with no dataset"
+    );
+    assert_eq!(
+        extent(&declared, &[Some(&candles), None], &view(0, 30)),
+        None,
+        "a series isn't drawn until every input has rows"
+    );
+    assert_eq!(
+        extent(&declared, &[], &view(0, 30)),
+        None,
+        "no inputs at all"
+    );
+}
+
+#[test]
+fn each_column_is_read_over_its_own_inputs_rows() {
+    let main = bars(&[10, 20, 30], &[1.0, 2.0, 3.0], &[1.0, 2.0, 3.0]);
+    // A second input on other times, such as an average on a higher timeframe.
+    let other = bars(&[5, 25, 45], &[-50.0, 7.0, 90.0], &[-50.0, 7.0, 90.0]);
+    let declared = AxisFit {
+        columns: vec![column(0, "high"), column(1, "low"), column(2, "low")],
+        include: Vec::new(),
+    };
+    assert_eq!(
+        extent(&declared, &[Some(&main), Some(&other)], &view(15, 30)),
+        Some((2.0, 7.0)),
+        "the other input's rows in view are those near 25, and input 2 doesn't exist"
+    );
+}
+
+#[test]
+fn an_input_not_keyed_by_time_is_read_whole() {
+    let main = bars(&[10, 20], &[5.0, 6.0], &[4.0, 5.0]);
+    let profile = Dataset::new(
+        vec![
+            Column::new("price", ColumnValues::F64(vec![1.0, 2.0, 30.0])),
+            Column::new("volume", ColumnValues::I64(vec![7, 8, 9])),
+        ],
+        Some("price"),
+    )
+    .unwrap();
+    let declared = AxisFit {
+        columns: vec![column(1, "price")],
+        include: Vec::new(),
+    };
+    assert_eq!(
+        extent(&declared, &[Some(&main), Some(&profile)], &view(15, 30)),
+        Some((1.0, 30.0)),
+        "every price of the profile"
+    );
+    let volume = AxisFit {
+        columns: vec![column(1, "volume")],
+        include: Vec::new(),
+    };
+    assert_eq!(
+        extent(&volume, &[Some(&main), Some(&profile)], &view(15, 30)),
+        Some((7.0, 9.0)),
+        "integers are fitted as numbers"
+    );
+}
+
+#[test]
+fn missing_values_are_skipped() {
+    let validity = Validity::from_bools([true, false, true]);
+    let dataset = Dataset::new(
+        vec![
+            Column::new(
+                "t",
+                ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(3)]),
+            ),
+            Column::with_validity("high", ColumnValues::F64(vec![1.0, 1000.0, 2.0]), validity),
+            Column::new("low", ColumnValues::F64(vec![1.0, f64::NAN, 2.0])),
+        ],
+        Some("t"),
+    )
+    .unwrap();
+    assert_eq!(
+        extent(&fit(&["high", "low"], &[]), &[Some(&dataset)], &view(0, 10)),
+        Some((1.0, 2.0)),
+        "the value stored in a missing row and a NaN are both skipped"
+    );
+}
+
+#[test]
+fn an_axis_fits_every_series_on_it() {
+    let price = bars(
+        &[10, 20, 30, 40],
+        &[500.0, 12.0, 14.0, 500.0],
+        &[-500.0, 9.0, 11.0, -500.0],
+    );
+    let average = bars(
+        &[15, 25, 45],
+        &[-8.0, f64::NAN, 900.0],
+        &[-8.0, f64::NAN, 900.0],
+    );
+    let candles = fit(&["high", "low"], &[]);
+    let line = fit(&["low"], &[]);
+    let price_inputs = [Some(&price)];
+    let average_inputs = [Some(&average)];
+    let price = SeriesFit {
+        fit: &candles,
+        inputs: &price_inputs,
+    };
+    let other = SeriesFit {
+        fit: &line,
+        inputs: &average_inputs,
+    };
+    let viewport = view(15, 30);
+    // (series, span, case)
+    let cases = [
+        (
+            vec![price, other],
+            Some(Span::new(-8.0, 14.0)),
+            "both, each by its own times",
+        ),
+        (
+            vec![other, price],
+            Some(Span::new(-8.0, 14.0)),
+            "in either order",
+        ),
+        (vec![price], Some(Span::new(9.0, 14.0)), "the price alone"),
+        (
+            vec![other],
+            Some(Span::new(-8.0 - 0.08, -8.0 + 0.08)),
+            "one value is widened",
+        ),
+        (vec![], None, "no series"),
+    ];
+    for (series, expected, case) in cases {
+        assert_eq!(fitted().y_span(&viewport, &series), expected, "{case}");
+    }
+    assert_eq!(
+        fitted().y_span(&view(100, 200), &[price, other]),
+        None,
+        "nothing visible"
+    );
+    let fixed = YAxis {
+        y: YRange::Fixed(Span::new(0.0, 100.0)),
+        ..fitted()
+    };
+    assert_eq!(
+        fixed.y_span(&viewport, &[price, other]),
+        Some(Span::new(0.0, 100.0)),
+        "a fixed range ignores the series"
+    );
+}

@@ -136,6 +136,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   ADR 0062).
 - **abi:** `SettingsSchema::decode_abi_11` refuses a step with two renames from the same name
   or to the same name (#295, ADR 0062).
+- **view:** `YAxis::y_span` fits the `SeriesFit` of each series on the axis, the columns and
+  values its `AxisFit` declares read from its input datasets, in place of `SeriesValues`, which
+  is gone (#316, ADR 0065).
 
 ### Added
 
@@ -177,6 +180,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   input, and `reset_series` makes the next take a reset (#285, ADR 0065).
 - **core:** settings layers scoped to a series. `Graph::series_layer_scopes` lists the scopes a
   series resolves from: its own, then its owner's chain, then the workspace (#285, ADR 0065).
+- **core:** `Graph::series_in_pane` lists the series placed in a pane with their axes, in the
+  order the pane draws them, and `Graph::remove_pane` takes a pane the app removed out of every
+  series' placements, in one undo step with the app's edit (#316, ADR 0065).
+- **view:** `AxisFit` and `FitColumn`, the columns and values a series asks its axis to fit, and
+  `SeriesFit`, which reads them from the series' inputs over the rows in view (#316, ADR 0065).
 - **view:** the scales moved out of the core into `achart-view` (#136, ADR 0013). Linear, log,
   time, band and session-time scales have ticks (#79, #150).
 - **view:** time labels in a display time zone, with the UTC offset for clock times that occur

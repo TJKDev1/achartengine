@@ -6,10 +6,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{AxisId, PaneId, Timestamp};
+use achart_core::{AxisId, PaneId};
 
+use crate::fit::SeriesFit;
 use crate::scale::Span;
-use crate::viewport::{Viewport, YRange, extent, widened};
+use crate::viewport::{Viewport, YRange, widened};
 
 /// A pane: one plot of the chart, with its share of the height and its y-axes.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,15 +46,6 @@ pub enum AxisSide {
     Right,
     /// Nowhere: the axis scales its series without labels, as volume under the price does.
     Hidden,
-}
-
-/// The values one series on an axis shows, for fitting the axis to them.
-#[derive(Clone, Copy, Debug)]
-pub struct SeriesValues<'a> {
-    /// The series' key, ascending as a dataset's key always is.
-    pub times: &'a [Timestamp],
-    /// The columns the series draws: highs and lows for candles, one column for a line.
-    pub columns: &'a [&'a [f64]],
 }
 
 /// The panes of one chart, from top to bottom.
@@ -120,20 +112,20 @@ impl core::error::Error for LayoutError {}
 
 impl YAxis {
     /// The y range to show: [`YRange::Fixed`] as it is, or for [`YRange::Auto`] the lowest to
-    /// the highest finite value of every series on the axis, in the rows `viewport` shows.
+    /// the highest value every series on the axis asks it to fit in `viewport`, as
+    /// [`SeriesFit::extent`] reads them.
     ///
-    /// Each series is fitted over its own visible rows, so series with different keys can share
-    /// an axis. Rows past the end of a column shorter than its `times` are skipped, and with no
-    /// values to fit the answer is `None`. Equal lowest and highest values are widened as
-    /// [`Viewport::y_span`] widens them.
+    /// Each series is fitted over its own rows in view, so series with different keys can share
+    /// an axis. With no values to fit the answer is `None`. Equal lowest and highest values are
+    /// widened as [`Viewport::y_span`] widens them.
     #[must_use]
-    pub fn y_span(&self, viewport: &Viewport, series: &[SeriesValues<'_>]) -> Option<Span> {
+    pub fn y_span(&self, viewport: &Viewport, series: &[SeriesFit<'_>]) -> Option<Span> {
         match self.y {
             YRange::Fixed(span) => Some(span),
             YRange::Auto => {
                 let (low, high) = series
                     .iter()
-                    .filter_map(|one| extent(one.columns, viewport.visible_rows(one.times)))
+                    .filter_map(|one| one.extent(viewport))
                     .reduce(|(low, high), (other_low, other_high)| {
                         (low.min(other_low), high.max(other_high))
                     })?;
@@ -270,8 +262,9 @@ impl PaneLayout {
     }
 
     /// Removes the pane named `id` and returns it with the index it had, to put it back with
-    /// [`insert_pane`](Self::insert_pane). The series on its axes have nowhere to go: the app
-    /// moves them or removes them too.
+    /// [`insert_pane`](Self::insert_pane). The app hands the graph the removal with
+    /// [`Graph::remove_pane`](achart_core::Graph::remove_pane), which takes the pane out of the
+    /// series' placements in the same undo step.
     ///
     /// # Errors
     ///
@@ -570,7 +563,7 @@ fn check_id(id: u64) -> Result<(), LayoutError> {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
-    use super::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, SeriesValues, YAxis};
+    use super::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, YAxis};
     use crate::scale::{LinearScale, Span};
     use crate::viewport::{Viewport, YRange};
     use achart_core::Timestamp;
@@ -1214,62 +1207,6 @@ mod tests {
 
     fn view(start: i64, end: i64) -> Viewport {
         Viewport::new(Timestamp(start), Timestamp(end)).unwrap()
-    }
-
-    #[test]
-    fn an_axis_fits_every_series_on_it() {
-        let price_times = [10, 20, 30, 40].map(Timestamp);
-        let highs = [500.0, 12.0, 14.0, 500.0];
-        let lows = [-500.0, 9.0, 11.0, -500.0];
-        // Another series keyed by other times, such as an average on a higher timeframe.
-        let other_times = [15, 25, 45].map(Timestamp);
-        let average = [-8.0, f64::NAN, 900.0];
-        let price = SeriesValues {
-            times: &price_times,
-            columns: &[&highs, &lows],
-        };
-        let other = SeriesValues {
-            times: &other_times,
-            columns: &[&average],
-        };
-        let viewport = view(15, 30);
-        // (series, span, case)
-        let cases = [
-            (
-                vec![price, other],
-                Some(Span::new(-8.0, 14.0)),
-                "both, each by its own times",
-            ),
-            (
-                vec![other, price],
-                Some(Span::new(-8.0, 14.0)),
-                "in either order",
-            ),
-            (vec![price], Some(Span::new(9.0, 14.0)), "the price alone"),
-            (
-                vec![other],
-                Some(Span::new(-8.0 - 0.08, -8.0 + 0.08)),
-                "one value is widened",
-            ),
-            (vec![], None, "no series"),
-        ];
-        for (series, expected, case) in cases {
-            assert_eq!(axis(1).y_span(&viewport, &series), expected, "{case}");
-        }
-        assert_eq!(
-            axis(1).y_span(&view(100, 200), &[price, other]),
-            None,
-            "nothing visible"
-        );
-        let fixed = YAxis {
-            y: YRange::Fixed(Span::new(0.0, 100.0)),
-            ..axis(1)
-        };
-        assert_eq!(
-            fixed.y_span(&viewport, &[price, other]),
-            Some(Span::new(0.0, 100.0)),
-            "a fixed range ignores the series"
-        );
     }
 
     #[test]

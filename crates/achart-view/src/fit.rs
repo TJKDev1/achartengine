@@ -1,0 +1,122 @@
+//! What a y-axis fits: the columns each series on it declared at Bind, and the values it must
+//! include, read from the series' input datasets (ADR 0065).
+//!
+//! A series says what its axis fits as data, an [`AxisFit`] its Bind returns once, so the host
+//! fits every series on an axis before it draws any of them and calls no series per frame to
+//! do it.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ops::Range;
+
+use achart_core::{Column, ColumnValues, Dataset};
+
+use crate::viewport::Viewport;
+
+/// What a series asks of the axis it is placed on, as its Bind returns it: the columns whose
+/// values in view the axis fits, and values the axis includes whatever is in view.
+///
+/// Candles fit their `high` and `low`, a line its one column, and a histogram its column and a
+/// base of 0 in [`include`](Self::include).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AxisFit {
+    /// The columns to fit, each of one of the series' inputs.
+    pub columns: Vec<FitColumn>,
+    /// Values the axis includes while the series shows anything, such as a histogram's base.
+    pub include: Vec<f64>,
+}
+
+/// A column a series' axis fits: column `column` of the series' input number `input`, counting
+/// from 0 for the main input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FitColumn {
+    /// The input, by its position in the series' bound outputs.
+    pub input: usize,
+    /// The column's name in the input's dataset.
+    pub column: String,
+}
+
+/// One series on an axis, for fitting the axis: what it declared, and the dataset of each of
+/// its inputs.
+#[derive(Clone, Copy, Debug)]
+pub struct SeriesFit<'a> {
+    /// What the series' Bind declared.
+    pub fit: &'a AxisFit,
+    /// The dataset of each input, in the order of the series' inputs: the graph's
+    /// [`output`](achart_core::Graph::output) for each bound output. `None` for an output with
+    /// no dataset.
+    pub inputs: &'a [Option<&'a Dataset>],
+}
+
+impl SeriesFit<'_> {
+    /// The lowest and the highest finite value the series asks its axis to fit in `viewport`,
+    /// or `None` if it has none.
+    ///
+    /// A series counts once every input has a dataset and its main input has a row in view,
+    /// since otherwise it draws nothing. Each column is read over the rows in view of its own
+    /// input, so inputs with different keys can be fitted together; an input not keyed by
+    /// time, such as a volume profile keyed by price, is read whole. Missing values, columns
+    /// that aren't numbers, and columns or inputs the series doesn't have are skipped.
+    #[must_use]
+    pub fn extent(&self, viewport: &Viewport) -> Option<(f64, f64)> {
+        let inputs: Vec<&Dataset> = self.inputs.iter().copied().collect::<Option<_>>()?;
+        let main = inputs.first()?;
+        if rows_in_view(main, viewport).is_empty() {
+            return None;
+        }
+        let columns = self.fit.columns.iter().filter_map(|fitted| {
+            let dataset = inputs.get(fitted.input)?;
+            let column = dataset.column(&fitted.column)?;
+            Some(values(column, rows_in_view(dataset, viewport)))
+        });
+        let mut all = columns.flatten().chain(self.fit.include.iter().copied());
+        extent_of(&mut all)
+    }
+}
+
+/// The rows of `dataset` the viewport shows: those in its range if the key is a time, and every
+/// row otherwise.
+fn rows_in_view(dataset: &Dataset, viewport: &Viewport) -> Range<usize> {
+    match dataset.key().map(|key| &key.values) {
+        Some(ColumnValues::Timestamp(times)) => viewport.visible_rows(times),
+        Some(
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Str(_)
+            | ColumnValues::Bool(_),
+        )
+        | None => 0..dataset.row_count(),
+    }
+}
+
+/// The values of `column` in `rows` that the column holds, as `f64`. A column of anything but
+/// numbers has none.
+fn values(column: &Column, rows: Range<usize>) -> impl Iterator<Item = f64> + '_ {
+    rows.filter(|&row| column.is_valid(row))
+        .filter_map(|row| number(&column.values, row))
+}
+
+/// The number in `row` of `values`, or `None` if it holds no number there.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "an axis places an integer as the f64 it draws at"
+)]
+fn number(values: &ColumnValues, row: usize) -> Option<f64> {
+    match values {
+        ColumnValues::F64(numbers) => numbers.get(row).copied(),
+        ColumnValues::I64(numbers) => numbers.get(row).map(|&number| number as f64),
+        ColumnValues::Timestamp(_) | ColumnValues::Str(_) | ColumnValues::Bool(_) => None,
+    }
+}
+
+/// The lowest and the highest finite value of `values`, or `None` if there is none.
+pub(crate) fn extent_of(values: &mut dyn Iterator<Item = f64>) -> Option<(f64, f64)> {
+    let mut finite = values.filter(|value| value.is_finite());
+    let first = finite.next()?;
+    Some(finite.fold((first, first), |(low, high), value| {
+        (low.min(value), high.max(value))
+    }))
+}
+
+#[cfg(test)]
+mod tests;
