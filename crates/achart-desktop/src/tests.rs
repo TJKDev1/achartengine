@@ -3,10 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use achart_chart::ChartError;
-use achart_core::{NodeError, Timestamp};
+use achart_core::{NodeError, SeriesError, SeriesId, Timestamp};
 use achart_frontend_wgpu::RendererError;
 use achart_host::{InvokeError, PluginError};
-use achart_series::SeriesError;
 use achart_view::ScaleError;
 
 use crate::{DesktopError, PreferencesError, step_time};
@@ -54,8 +53,13 @@ fn errors_explain_themselves() {
         ),
         (DesktopError::Step(Vec::new()), "the step failed: ", false),
         (
-            DesktopError::Chart(ChartError::Series(SeriesError::NoTimeKey)),
-            "can't plot: the dataset isn't keyed by time",
+            DesktopError::NotASeries("a.b".into()),
+            "`a.b` isn't a series plugin",
+            false,
+        ),
+        (
+            DesktopError::Series(SeriesError::NoSuchSeries(SeriesId(3))),
+            "series error: the graph has no series 3",
             true,
         ),
         (

@@ -190,6 +190,8 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         DesktopError::Node(error) => error,
         DesktopError::Plugin(_)
         | DesktopError::NotANode(_)
+        | DesktopError::NotASeries(_)
+        | DesktopError::Series(_)
         | DesktopError::AlreadyLoaded(_)
         | DesktopError::UnknownPlugin(_)
         | DesktopError::Step(_)

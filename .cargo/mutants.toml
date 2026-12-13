@@ -58,10 +58,10 @@ exclude_re = [
   # `InputTranslator::key`, which takes its result, is tested.
   'achart-frontend-wgpu/src/input\.rs:.* replace key_without_modifiers ->',
   # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
-  # wall clock. The demo is the check for it, and for the defaults of `App`'s methods, which only
-  # the loop calls. `step_time`, which decides a step's time, is tested in
+  # wall clock, as `monotonic_clock` does. The demo is the check for them, and for the defaults
+  # of `App`'s methods, which only the loop calls. `step_time`, which decides a step's time, is tested in
   # `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|replace run(_windows)? ->)',
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|replace run(_windows)? ->)',
   # `Network`'s `NetBackend` methods pass each call on to the methods that take any sink, which
   # the network's tests run against local servers. They need `achart-host`'s `Completion`,
   # `SocketEvents` and `ServerEvents`, which only `HostServices` makes.

@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
-use achart_chart::ChartView;
-use achart_chart::testing::{graph, key, plot, pointer, range, touch, wheel};
+use achart_chart::testing::{self, Kinds, key, pointer, range, touch, wheel};
+use achart_chart::{ChartView, SeriesInstances};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
@@ -31,8 +31,30 @@ fn chart(link: Option<u64>) -> Chart {
     }
 }
 
-fn view(rows: NodeId) -> ChartView {
-    ChartView::new(vec![plot(rows, "close")])
+/// A view of the graph's chart `chart`.
+fn view(chart: ChartId) -> ChartView {
+    ChartView::new(chart)
+}
+
+/// A graph of `count` rows and a chart in it with a line of their `close`, which [`view`]
+/// shows, stepped once if `stepped`.
+fn graph(count: i32, stepped: bool) -> Result<(Graph, ChartId), String> {
+    let (mut graph, rows) = testing::graph(count, stepped)?;
+    let (chart, _) = testing::chart(&mut graph, rows, &["close"])?;
+    Ok((graph, chart))
+}
+
+/// The draw list for the window `key` of `size`, with the series of the charts it shows
+/// ready, as an app draws it.
+pub(super) fn draw(
+    windows: &mut Windows,
+    graph: &mut Graph,
+    key: WindowKey,
+    size: PhysicalSize<u32>,
+) -> Vec<Command> {
+    let mut series = SeriesInstances::new();
+    series.before_frame(graph, &mut Kinds, &windows.shown_charts(key));
+    windows.draw(graph, &mut series, key, size).unwrap()
 }
 
 /// The first chart of the window `key`.
@@ -59,7 +81,7 @@ fn right_of(next_to: ChartId) -> Beside {
 }
 
 /// Windows on a graph of ten rows, with one window of two charts side by side, both in `link`.
-fn two_charts(link: Option<u64>) -> (Windows, Graph, NodeId, WindowKey) {
+fn two_charts(link: Option<u64>) -> (Windows, Graph, ChartId, WindowKey) {
     let (graph, rows) = graph(10, true).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let left = windows.open(view(rows), chart(link));
@@ -269,7 +291,7 @@ fn a_refused_move_out_of_a_window_of_two_keeps_both_charts() {
 
 #[test]
 fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
-    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
     let other = windows.open(view(rows), chart(None));
     let ids = charts(&windows, left);
     let over = pointer(PointerAction::Moved, 320.0, 60.0);
@@ -289,7 +311,7 @@ fn a_moved_chart_leaves_its_pointer_and_focus_behind() {
         Some(ids[0]),
         "the chart left keeps them"
     );
-    let commands = windows.draw(&graph, other, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, other, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -449,7 +471,7 @@ fn touches_go_to_the_chart_a_finger_is_on() {
 
 #[test]
 fn linked_charts_in_a_window_follow_the_crosshair() {
-    let (mut windows, graph, _, left) = two_charts(Some(1));
+    let (mut windows, mut graph, _, left) = two_charts(Some(1));
     windows
         .input(
             &graph,
@@ -458,7 +480,7 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
             TWO,
         )
         .unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     // The left chart's two lines, and the right chart's vertical one.
     assert_eq!(crosshair_lines(&commands), 3, "{commands:?}");
 
@@ -470,7 +492,7 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
             TWO,
         )
         .unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         3,
@@ -480,7 +502,7 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
     windows
         .input(&graph, left, &pointer(PointerAction::Left, 0.0, 0.0), TWO)
         .unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -490,7 +512,7 @@ fn linked_charts_in_a_window_follow_the_crosshair() {
 
 #[test]
 fn the_pointer_moving_over_and_off_a_chart_redraws() {
-    let (mut windows, graph, _, left) = two_charts(None);
+    let (mut windows, mut graph, _, left) = two_charts(None);
     let over = pointer(PointerAction::Moved, 70.0, 60.0);
     assert!(
         windows.input(&graph, left, &over, TWO).unwrap(),
@@ -502,7 +524,7 @@ fn the_pointer_moving_over_and_off_a_chart_redraws() {
         windows.input(&graph, left, &off, TWO).unwrap(),
         "off every chart"
     );
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -512,7 +534,7 @@ fn the_pointer_moving_over_and_off_a_chart_redraws() {
 
 #[test]
 fn a_press_that_stops_a_followed_crosshair_redraws() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -532,7 +554,7 @@ fn a_press_that_stops_a_followed_crosshair_redraws() {
         windows.input(&graph, a, &press, TWO).unwrap(),
         "the right chart changed"
     );
-    let commands = windows.draw(&graph, a, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, a, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         1,
@@ -542,7 +564,7 @@ fn a_press_that_stops_a_followed_crosshair_redraws() {
 
 #[test]
 fn charts_in_no_group_follow_nothing() {
-    let (mut windows, graph, _, left) = two_charts(None);
+    let (mut windows, mut graph, _, left) = two_charts(None);
     windows
         .input(
             &graph,
@@ -551,7 +573,7 @@ fn charts_in_no_group_follow_nothing() {
             TWO,
         )
         .unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         2,
@@ -561,7 +583,7 @@ fn charts_in_no_group_follow_nothing() {
 
 #[test]
 fn linked_charts_in_other_windows_follow_through_the_bus() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -577,21 +599,23 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
     );
     deliver_all(&bus);
     assert_eq!(windows.receive(), (true, Vec::new()), "b follows");
-    let lines = |windows: &Windows, key| crosshair_lines(&windows.draw(&graph, key, ONE).unwrap());
-    assert_eq!(lines(&windows, b), 1, "b in a's group");
-    assert_eq!(lines(&windows, c), 0, "c in another group");
+    let lines = |windows: &mut Windows, graph: &mut Graph, key| {
+        crosshair_lines(&draw(windows, graph, key, ONE))
+    };
+    assert_eq!(lines(&mut windows, &mut graph, b), 1, "b in a's group");
+    assert_eq!(lines(&mut windows, &mut graph, c), 0, "c in another group");
 
     windows
         .input(&graph, a, &pointer(PointerAction::Left, 0.0, 0.0), ONE)
         .unwrap();
     deliver_all(&bus);
     assert!(windows.receive().0, "b stops following");
-    assert_eq!(lines(&windows, b), 0, "the pointer left a");
+    assert_eq!(lines(&mut windows, &mut graph, b), 0, "the pointer left a");
 }
 
 /// Where the window `key` draws its first vertical crosshair line, if it draws one.
-fn crosshair_x(windows: &Windows, graph: &Graph, key: WindowKey) -> Option<f32> {
-    let commands = windows.draw(graph, key, ONE).unwrap();
+fn crosshair_x(windows: &mut Windows, graph: &mut Graph, key: WindowKey) -> Option<f32> {
+    let commands = draw(windows, graph, key, ONE);
     commands.iter().find_map(|command| {
         if let Command::Segments { stroke, segments } = command
             && stroke.color == Paint::Token(ColorToken::Crosshair)
@@ -605,25 +629,33 @@ fn crosshair_x(windows: &Windows, graph: &Graph, key: WindowKey) -> Option<f32> 
 
 #[test]
 fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
     let b = windows.open(view(rows), chart(Some(1)));
-    let send = |windows: &mut Windows, input| {
-        windows.input(&graph, a, &input, ONE).unwrap();
+    let send = |windows: &mut Windows, graph: &Graph, input| {
+        windows.input(graph, a, &input, ONE).unwrap();
         deliver_all(&bus);
         windows.receive()
     };
     // Zoom in on the last rows, then rest the pointer near the left edge.
-    send(&mut windows, pointer(PointerAction::Moved, 200.0, 60.0));
-    send(&mut windows, wheel(3.0, 200.0));
-    send(&mut windows, pointer(PointerAction::Moved, 60.0, 60.0));
-    let zoomed = crosshair_x(&windows, &graph, b);
+    send(
+        &mut windows,
+        &graph,
+        pointer(PointerAction::Moved, 200.0, 60.0),
+    );
+    send(&mut windows, &graph, wheel(3.0, 200.0));
+    send(
+        &mut windows,
+        &graph,
+        pointer(PointerAction::Moved, 60.0, 60.0),
+    );
+    let zoomed = crosshair_x(&mut windows, &mut graph, b);
     assert!(zoomed.is_some(), "b follows a");
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
-    assert!(send(&mut windows, home).0, "b follows a's new row");
-    let shown_all = crosshair_x(&windows, &graph, b);
+    assert!(send(&mut windows, &graph, home).0, "b follows a's new row");
+    let shown_all = crosshair_x(&mut windows, &mut graph, b);
     assert!(
         shown_all.is_some() && shown_all != zoomed,
         "Home put a's crosshair on an earlier row: {zoomed:?} then {shown_all:?}"
@@ -632,7 +664,7 @@ fn home_under_a_resting_pointer_moves_the_linked_crosshairs() {
 
 #[test]
 fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
-    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
     let bus = windows.bus.clone();
     let watching = windows.open(view(rows), chart(Some(1)));
     let target = windows.open(view(rows), chart(Some(1)));
@@ -642,14 +674,14 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
     deliver_all(&bus);
     windows.receive();
     assert!(
-        crosshair_x(&windows, &graph, watching).is_some(),
+        crosshair_x(&mut windows, &mut graph, watching).is_some(),
         "at first"
     );
 
     windows
         .move_chart(left, ids[1], target, right_of(first(&windows, target)))
         .unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(
         crosshair_lines(&commands),
         0,
@@ -658,7 +690,7 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
     deliver_all(&bus);
     assert!(windows.receive().0, "the other windows stop following");
     assert_eq!(
-        crosshair_x(&windows, &graph, watching),
+        crosshair_x(&mut windows, &mut graph, watching),
         None,
         "nor in another"
     );
@@ -666,13 +698,13 @@ fn a_chart_moved_from_under_the_pointer_takes_its_crosshair_away() {
     // The pointer moves on over the chart left behind, which gets no `Left` for the moved one.
     let on = pointer(PointerAction::Moved, 70.0, 60.0);
     windows.input(&graph, left, &on, TWO).unwrap();
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(crosshair_lines(&commands), 2, "its own: {commands:?}");
 }
 
 #[test]
 fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let watching = windows.open(view(rows), chart(Some(1)));
@@ -683,7 +715,7 @@ fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away()
         deliver_all(&bus);
         windows.receive();
         assert!(
-            crosshair_x(&windows, &graph, watching).is_some(),
+            crosshair_x(&mut windows, &mut graph, watching).is_some(),
             "{closes}"
         );
         if closes {
@@ -698,7 +730,7 @@ fn moving_or_closing_the_last_chart_under_the_pointer_takes_its_crosshair_away()
         windows.receive();
         // The moved chart sits beside `watching`'s own, which would still follow it.
         let size = if closes { ONE } else { TWO };
-        let lines = crosshair_lines(&windows.draw(&graph, watching, size).unwrap());
+        let lines = crosshair_lines(&draw(&mut windows, &mut graph, watching, size));
         assert_eq!(lines, 0, "closes: {closes}");
     }
 }
@@ -718,7 +750,7 @@ fn a_window_skips_the_crosshairs_it_published() {
 
 #[test]
 fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let bus = Bus::new();
     let mut windows = Windows::new(&bus);
     let a = windows.open(view(rows), chart(Some(1)));
@@ -744,7 +776,7 @@ fn crosshairs_from_plugins_reach_every_window_and_garbage_is_skipped() {
         .unwrap();
     deliver_all(&bus);
     assert!(windows.receive().0, "group 1");
-    let lines = |key| crosshair_lines(&windows.draw(&graph, key, ONE).unwrap());
+    let mut lines = |key| crosshair_lines(&draw(&mut windows, &mut graph, key, ONE));
     assert_eq!(lines(a), 1, "a's chart is in group 1");
     assert_eq!(lines(b), 0, "b's is in none");
 }
@@ -856,19 +888,21 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
 
 #[test]
 fn a_window_draws_its_charts_and_the_dividers_between_them() {
-    let (mut windows, graph, rows, left) = two_charts(None);
+    let (mut windows, mut graph, rows, left) = two_charts(None);
     let single = windows.open(view(rows), chart(None));
-    let commands = windows.draw(&graph, left, TWO).unwrap();
+    let commands = draw(&mut windows, &mut graph, left, TWO);
     assert_eq!(divider_lines(&commands), 1, "one divider: {commands:?}");
     let legends = commands
         .iter()
-        .filter(|command| matches!(command, Command::Text { .. }))
+        .filter(|command| {
+            matches!(command, Command::Text { content, .. } if content.starts_with("close "))
+        })
         .count();
     assert_eq!(legends, 2, "a legend for each chart");
-    let commands = windows.draw(&graph, single, ONE).unwrap();
+    let commands = draw(&mut windows, &mut graph, single, ONE);
     assert_eq!(divider_lines(&commands), 0, "one chart: {commands:?}");
     assert!(
-        windows.draw(&graph, WindowKey(9), ONE).unwrap().is_empty(),
+        draw(&mut windows, &mut graph, WindowKey(9), ONE).is_empty(),
         "no such window"
     );
     assert!(
@@ -908,7 +942,7 @@ fn window_errors_explain_themselves() {
 
 #[test]
 fn the_windows_save_and_open_again_with_their_keys_and_charts() {
-    let (mut windows, graph, rows, left) = two_charts(Some(1));
+    let (mut windows, mut graph, rows, left) = two_charts(Some(1));
     let other = windows.open(view(rows), chart(None));
     let right = charts(&windows, left)[1];
     windows
@@ -955,8 +989,8 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
         "a view for each chart"
     );
     assert_eq!(
-        restored.draw(&graph, left, TWO).unwrap(),
-        windows.draw(&graph, left, TWO).unwrap(),
+        draw(&mut restored, &mut graph, left, TWO),
+        draw(&mut windows, &mut graph, left, TWO),
         "the restored window draws the saved ranges"
     );
     let next = restored.open(view(rows), chart(None));
@@ -1043,7 +1077,7 @@ fn past_the_highest_key_open_takes_the_lowest_free_one() {
 
 #[test]
 fn the_pointer_doesnt_change_what_saves() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (mut graph, rows) = graph(10, true).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let key = windows.open(view(rows), chart(Some(1)));
     let saved = windows.saved();
@@ -1055,7 +1089,7 @@ fn the_pointer_doesnt_change_what_saves() {
             ONE,
         )
         .unwrap();
-    windows.draw(&graph, key, ONE).unwrap();
+    draw(&mut windows, &mut graph, key, ONE);
     assert_eq!(windows.saved(), saved, "the crosshair isn't saved");
     let zoomed = windows.input(&graph, key, &wheel(1.0, 124.0), ONE).unwrap();
     assert!(zoomed, "the wheel zoomed");
@@ -1077,7 +1111,7 @@ fn a_restored_window_saves_its_panels_again() {
 
 #[test]
 fn a_window_with_panels_stays_open_without_charts() {
-    let (graph, rows) = graph(10, false).unwrap();
+    let (mut graph, rows) = graph(10, false).unwrap();
     let mut windows = Windows::new(&Bus::new());
     let a = windows.open(view(rows), chart(None));
     let b = windows.open(view(rows), chart(Some(2)));
@@ -1095,7 +1129,7 @@ fn a_window_with_panels_stays_open_without_charts() {
     assert_eq!(window.focus(), None, "nor a chart for keys");
     assert_eq!(window.panels(), [NodeId::from_index(4)]);
     assert_eq!(
-        windows.draw(&graph, b, ONE).unwrap(),
+        draw(&mut windows, &mut graph, b, ONE),
         [],
         "it draws nothing"
     );
@@ -1136,3 +1170,19 @@ fn a_window_with_panels_stays_open_without_charts() {
 }
 
 mod theme;
+
+#[test]
+fn a_window_shows_the_graph_charts_of_its_views() {
+    let (mut windows, _, shown, left) = two_charts(None);
+    assert_eq!(
+        windows.shown_charts(left),
+        [shown, shown],
+        "both views show the one chart"
+    );
+    let other = windows.open(view(ChartId(9)), chart(None));
+    assert_eq!(windows.shown_charts(other), [ChartId(9)]);
+    assert!(
+        windows.shown_charts(WindowKey(99)).is_empty(),
+        "no such window"
+    );
+}

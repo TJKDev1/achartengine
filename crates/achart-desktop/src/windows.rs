@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
-use achart_chart::{ChartView, Size};
+use achart_chart::{ChartView, SeriesInstances, Size};
 use achart_core::{Graph, NodeId, Timestamp};
 use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
@@ -760,8 +760,24 @@ impl Windows {
         (changed || !symbols.is_empty(), symbols)
     }
 
+    /// The graph's charts the window `key` shows, which the host gets ready before it draws
+    /// with [`Host::before_frame`](crate::Host::before_frame). Empty if the window isn't open.
+    #[must_use]
+    pub fn shown_charts(&self, key: WindowKey) -> Vec<ChartId> {
+        self.open
+            .get(&key)
+            .into_iter()
+            .flat_map(|window| window.views.values())
+            .map(ChartView::chart)
+            .collect()
+    }
+
     /// The draw list for the window `key`, of `size`: each chart in its area, and a line on
     /// each divider between them. Empty if the window isn't open.
+    ///
+    /// `series` runs the graph's series, and the host gets those on the window's
+    /// [charts](Self::shown_charts) ready first. A chart draws a series again only when its
+    /// frame, rows or settings changed, and its last list otherwise (ADR 0065).
     ///
     /// A chart with a theme layer of its own draws with colours and lengths in place of tokens,
     /// from its theme ([`Theme::resolve_tokens`]), so the window's renderer draws it as its theme
@@ -772,23 +788,23 @@ impl Windows {
     ///
     /// As [`ChartView::draw`].
     pub fn draw(
-        &self,
+        &mut self,
         graph: &Graph,
+        series: &mut SeriesInstances,
         key: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        let Some((window, layout)) = self
-            .open
-            .get(&key)
-            .and_then(|window| Some((window, window.layout.as_ref()?)))
-        else {
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(Vec::new());
+        };
+        let Some(layout) = window.layout.as_ref() else {
             return Ok(Vec::new());
         };
         let whole = window_area(size);
         let mut commands = Vec::new();
         for (id, area) in layout.areas(whole) {
-            if let (Some(view), Some(chart)) = (window.views.get(&id), layout.chart(id)) {
-                let mut drawn = view.draw_in(graph, chart, area)?;
+            if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
+                let mut drawn = view.draw_in(graph, series, chart, area)?;
                 if let Some(theme) = window.themed.charts.get(&id) {
                     theme.resolve_tokens(&mut drawn, Theme::BACKGROUND_STEP);
                 }

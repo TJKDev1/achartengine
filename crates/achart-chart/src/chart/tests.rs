@@ -1,43 +1,57 @@
 use achart_core::{
-    Change, Column, ColumnValues, Context, Dataset, Graph, Input as NodeInput, Node,
-    NodeDescription, NodeError, Schema, Timestamp,
+    Change, ChartId, Column, ColumnMeta, ColumnValues, Context, Dataset, Graph, Input as NodeInput,
+    Node, NodeDescription, NodeError, Placement, Precision, Schema, SeriesId, Timestamp,
 };
 use achart_draw::input::{
     Button, Input, Key, KeyState, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta,
 };
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint, Point, Rect};
-use achart_view::{Area, Chart, PaneLayout, Span, Viewport};
+use achart_view::{
+    Area, AxisSide, Chart, Hit, Locale, PaneLayout, Session, Span, Target, Viewport, ZoneOffsets,
+};
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{ChartView, MARGIN, Plot};
-use crate::testing::{graph, key, leaves, plot, pointer, range, touch, wheel, wheel_by};
-use crate::{ChartError, Size};
+use super::{ChartView, MARGIN};
+use crate::series::tests::CountingKinds;
+use crate::testing::{
+    PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
+};
+use crate::{ChartError, SeriesInstances, Size};
 
-/// A window 248 pixels wide, so the plot spans pixels 24 to 224: 200 pixels for the 90 ns
-/// from the first row to the last.
-const SIZE: Size = Size::new(248, 148);
+/// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
+/// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
+/// so the plot runs from 24 to 124.
+const SIZE: Size = Size::new(280, 148);
 
-/// A view with the layout's chart it draws, as a window holds them.
+/// A view with the layout's chart it draws and the series it runs, as a host holds them.
 struct ShownChart {
     view: ChartView,
     chart: Chart,
+    series: SeriesInstances,
+    kinds: CountingKinds,
 }
 
 impl ShownChart {
-    /// A view of `plots` on a chart that shows every row.
-    fn new(plots: Vec<Plot>) -> Self {
+    /// A view of the graph's chart `chart` that shows every row.
+    fn new(chart: ChartId) -> Self {
+        Self::with_panes(chart, PaneLayout::default())
+    }
+
+    fn with_panes(chart: ChartId, panes: PaneLayout) -> Self {
         Self {
-            view: ChartView::new(plots),
+            view: ChartView::new(chart),
             chart: Chart {
                 viewport: None,
-                panes: PaneLayout::default(),
+                panes,
                 link: None,
                 symbol: None,
             },
+            series: SeriesInstances::new(),
+            kinds: CountingKinds::default(),
         }
     }
 
@@ -49,100 +63,246 @@ impl ShownChart {
         self.view.input(graph, &mut self.chart, input, size)
     }
 
-    fn draw(&self, graph: &Graph, size: Size) -> Result<Vec<Command>, ChartError> {
-        self.view.draw(graph, &self.chart, size)
+    /// Gets the series ready and draws, as a host does each frame.
+    fn draw(&mut self, graph: &mut Graph, size: Size) -> Result<Vec<Command>, ChartError> {
+        let charts = [self.view.chart()];
+        self.series.before_frame(graph, &mut self.kinds, &charts);
+        self.view.draw(graph, &mut self.series, &self.chart, size)
     }
 
-    fn draw_in(&self, graph: &Graph, area: Area) -> Result<Vec<Command>, ChartError> {
-        self.view.draw_in(graph, &self.chart, area)
+    fn draw_in(&mut self, graph: &mut Graph, area: Area) -> Result<Vec<Command>, ChartError> {
+        let charts = [self.view.chart()];
+        self.series.before_frame(graph, &mut self.kinds, &charts);
+        self.view
+            .draw_in(graph, &mut self.series, &self.chart, area)
     }
 
-    fn current_viewport(&self, graph: &Graph) -> Result<Option<Viewport>, ChartError> {
-        self.view.current_viewport(graph, self.chart.viewport)
+    /// How many Draws the series made.
+    fn draws(&self) -> usize {
+        self.kinds.draws()
     }
 }
 
-/// The text of the legend, the last command.
-fn legend(commands: &[Command]) -> &str {
-    match commands.last() {
-        Some(Command::Text { content, .. }) => content,
-        other => panic!("the last command is {other:?}"),
-    }
+/// A graph of `count` rows and a chart showing a line of each of `columns`.
+fn shown(count: i32, columns: &[&str]) -> (Graph, ShownChart, Vec<SeriesId>) {
+    let (mut graph, rows) = graph(count, true).unwrap();
+    let (chart, series) = chart(&mut graph, rows, columns).unwrap();
+    (graph, ShownChart::new(chart), series)
+}
+
+/// A graph of ten rows and a chart with a line of their `close`.
+fn one_chart() -> (Graph, ChartId) {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    (graph, chart)
+}
+
+/// The legends' lines: the text that isn't an axis label.
+fn legend(commands: &[Command]) -> Vec<&str> {
+    texts(commands)
+        .filter(|&(_, color, _)| color != super::LABEL_COLOR)
+        .map(|(content, _, _)| content)
+        .collect()
+}
+
+/// The axes' labels.
+fn labels(commands: &[Command]) -> Vec<&str> {
+    texts(commands)
+        .filter(|&(_, color, _)| color == super::LABEL_COLOR)
+        .map(|(content, _, _)| content)
+        .collect()
+}
+
+/// Each text of `commands`, with its colour and where it starts.
+fn texts(commands: &[Command]) -> impl Iterator<Item = (&str, Paint, Point)> {
+    commands.iter().filter_map(|command| {
+        if let Command::Text {
+            content,
+            color,
+            origin,
+            ..
+        } = command
+        {
+            Some((content.as_str(), *color, *origin))
+        } else {
+            None
+        }
+    })
+}
+
+/// The points of each line drawn.
+fn lines(commands: &[Command]) -> Vec<&Vec<Point>> {
+    leaves(commands)
+        .into_iter()
+        .filter_map(|command| {
+            if let Command::Polyline { points, .. } = command {
+                Some(points)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// The clips around series, each with its rectangle and how many commands it holds.
+fn clips(commands: &[Command]) -> Vec<(Rect, usize)> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let Command::Clip {
+                rect,
+                commands,
+                offset,
+            } = command
+            else {
+                return None;
+            };
+            assert_eq!(
+                *offset,
+                Point::new(0.0, 0.0),
+                "a clip doesn't move a series"
+            );
+            Some((*rect, commands.len()))
+        })
+        .collect()
+}
+
+/// The crosshair's lines, if it is drawn.
+fn crosshair(commands: &[Command]) -> Option<&Vec<[Point; 2]>> {
+    commands.iter().find_map(|command| {
+        if let Command::Segments { stroke, segments } = command
+            && *stroke == super::CROSSHAIR_STROKE
+        {
+            Some(segments)
+        } else {
+            None
+        }
+    })
 }
 
 #[test]
-fn each_line_is_clipped_to_the_pane() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
-    // A chart 248 by 148 pixels whose top-left corner is at (100, 50).
+fn each_series_is_clipped_to_its_pane() {
+    let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
+    // A chart 280 by 148 pixels whose top-left corner is at (100, 50).
     let area = Area {
-        x: Span::new(100.0, 348.0),
+        x: Span::new(100.0, 380.0),
         y: Span::new(50.0, 198.0),
     };
-    let commands = chart.draw_in(&graph, area).unwrap();
+    let commands = chart.draw_in(&mut graph, area).unwrap();
     let pane = Rect {
         x: 124.0,
         y: 74.0,
         width: 200.0,
         height: 100.0,
     };
-    let clips: Vec<(Point, Rect, usize)> = commands
-        .iter()
-        .filter_map(|command| match command {
-            Command::Clip {
-                offset,
-                rect,
-                commands,
-            } => Some((*offset, *rect, commands.len())),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::Polyline { .. }
-            | Command::StrokeRects { .. }
-            | Command::Text { .. } => None,
-        })
-        .collect();
-    let unmoved = Point::new(0.0, 0.0);
     assert_eq!(
-        clips,
-        [(unmoved, pane, 1), (unmoved, pane, 1)],
-        "a clip around each line, inside the margins of the chart's area"
+        clips(&commands),
+        [(pane, 1), (pane, 1)],
+        "a clip around each series, inside the margins and the axis of the chart's area"
+    );
+}
+
+/// A graph of ten rows and a chart of two panes, with a line of `close` in the upper one and
+/// of `half` in the lower one, drawn in [`SIZE`].
+fn two_panes() -> Vec<Command> {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let mut panes = PaneLayout::default();
+    let (lower, lower_axis) = panes.add_pane(1, 1.0).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut half = line(rows, "half", chart_id);
+    half.placements = vec![Placement {
+        chart: chart_id,
+        pane: lower,
+        axis: lower_axis,
+    }];
+    graph.add_series(half).unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, panes);
+    chart.draw(&mut graph, SIZE).unwrap()
+}
+
+#[test]
+fn each_pane_fits_its_own_axis() {
+    let commands = two_panes();
+    let upper = Rect {
+        x: 24.0,
+        y: 24.0,
+        width: 200.0,
+        height: 50.0,
+    };
+    let lower_rect = Rect { y: 74.0, ..upper };
+    assert_eq!(
+        clips(&commands),
+        [(upper, 1), (lower_rect, 1)],
+        "a clip per pane"
+    );
+    let lines = lines(&commands);
+    assert_eq!(
+        (lines[0].first(), lines[0].last()),
+        (
+            Some(&Point::new(24.0, 74.0)),
+            Some(&Point::new(224.0, 24.0))
+        ),
+        "close fills the upper pane, from 1 to 10"
+    );
+    assert_eq!(
+        (lines[1].first(), lines[1].last()),
+        (
+            Some(&Point::new(24.0, 124.0)),
+            Some(&Point::new(224.0, 74.0))
+        ),
+        "half fills the lower pane, from 0.5 to 5"
+    );
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            Command::Segments { segments, .. }
+                if *segments == vec![[Point::new(24.0, 74.0), Point::new(224.0, 74.0)]]
+        )),
+        "a line between the panes"
     );
 }
 
 #[test]
-fn a_chart_without_data_draws_the_legend_alone() {
-    let (graph, rows) = graph(10, false).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close")]);
-    let commands = chart.draw(&graph, SIZE).unwrap();
+fn each_pane_has_a_legend_at_its_corner() {
+    let commands = two_panes();
+    assert_eq!(
+        legend(&commands),
+        ["close 10", "half 5"],
+        "a legend in each pane"
+    );
+    let corners: Vec<Point> = texts(&commands)
+        .filter(|&(_, color, _)| color != super::LABEL_COLOR)
+        .map(|(_, _, origin)| origin)
+        .collect();
+    assert_eq!(
+        corners,
+        [Point::new(28.0, 37.0), Point::new(28.0, 87.0)],
+        "at each pane's top-left corner"
+    );
+}
+
+#[test]
+fn a_chart_without_data_draws_the_legends_alone() {
+    let (mut graph, rows) = graph(10, false).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(
         commands.len(),
         2,
         "the background and the legend: {commands:?}"
     );
-    assert_eq!(legend(&commands), "close -", "no value yet");
+    assert_eq!(legend(&commands), ["close —"], "no value yet");
 }
 
 #[test]
-fn a_chart_draws_each_plot_and_their_last_values() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    let lines: Vec<&Vec<Point>> = leaves(&commands)
-        .into_iter()
-        .filter_map(|command| match command {
-            Command::Polyline { points, .. } => Some(points),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::StrokeRects { .. }
-            | Command::Text { .. }
-            | Command::Clip { .. } => None,
-        })
-        .collect();
-    assert_eq!(lines.len(), 2, "one line a plot");
-    // Every row shows: the first at the left of the plot and the last at the right. The y axis
-    // fits both plots, from the lowest half (0.5) at the bottom to the highest close (10) at
+fn a_chart_draws_each_series_and_their_last_values() {
+    let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    let lines = lines(&commands);
+    assert_eq!(lines.len(), 2, "one line a series");
+    // Every row shows: the first at the left of the plot and the last at the right. The axis
+    // fits both series, from the lowest half (0.5) at the bottom to the highest close (10) at
     // the top.
     assert_eq!(
         lines[0].first(),
@@ -159,31 +319,31 @@ fn a_chart_draws_each_plot_and_their_last_values() {
         Some(&Point::new(24.0, 124.0)),
         "half's first row"
     );
-    assert_eq!(
-        legend(&commands),
-        "close 10.00    half 5.00",
-        "the last values"
+    assert_eq!(legend(&commands), ["close 10", "half 5"], "the last values");
+    let labels = labels(&commands);
+    assert!(
+        labels.contains(&"10"),
+        "the axis labels the values: {labels:?}"
     );
 }
 
 #[test]
 fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close")]);
-    for size in [Size::new(48, 148), Size::new(248, 48)] {
-        let commands = chart.draw(&graph, size).unwrap();
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    for size in [Size::new(80, 148), Size::new(280, 48)] {
+        let commands = chart.draw(&mut graph, size).unwrap();
         assert_eq!(commands.len(), 2, "{size:?}: {commands:?}");
     }
     assert!(
-        (MARGIN - 24.0).abs() < f64::EPSILON,
+        (MARGIN - 24.0).abs() < f64::EPSILON && (super::AXIS_WIDTH - 56.0).abs() < f64::EPSILON,
         "the margins the sizes above are made for"
     );
 }
 
 #[test]
 fn the_wheel_zooms_around_the_pointer() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
     assert_eq!(chart.viewport(), None, "every row shows at first");
     // Pixel 124 is the middle of the plot, at 45 ns.
     assert!(
@@ -218,9 +378,9 @@ fn the_wheel_zooms_around_the_pointer() {
 
 #[test]
 fn a_touchpad_zooms_by_how_far_it_scrolls() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (graph, chart_id) = one_chart();
     let pixels = |y| wheel_by(WheelDelta::Pixels { x: 0.0, y }, 124.0);
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let mut chart = ShownChart::new(chart_id);
     assert!(
         chart.input(&graph, &pixels(100.0), SIZE).unwrap(),
         "zoomed in"
@@ -230,7 +390,7 @@ fn a_touchpad_zooms_by_how_far_it_scrolls() {
         Some((9, 81)),
         "100 pixels zoom as far as a notch"
     );
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let mut chart = ShownChart::new(chart_id);
     assert!(
         chart.input(&graph, &pixels(10.0), SIZE).unwrap(),
         "zoomed in"
@@ -248,8 +408,8 @@ fn a_touchpad_zooms_by_how_far_it_scrolls() {
 
 #[test]
 fn dragging_pans_and_home_shows_every_row_again() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     assert!(
         !chart.input(&graph, &pressed, SIZE).unwrap(),
@@ -300,8 +460,8 @@ fn dragging_pans_and_home_shows_every_row_again() {
 
 #[test]
 fn leaving_the_window_ends_a_drag() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     chart.input(&graph, &pressed, SIZE).unwrap();
     assert!(
@@ -318,162 +478,168 @@ fn leaving_the_window_ends_a_drag() {
 
 #[test]
 fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close"), plot(rows, "half")]);
+    let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
     // Pixel 70 is at 20.7 ns, nearest the row at 20 ns, pixel 68.4.
     chart
         .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
         .unwrap();
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    let crosshair = commands.iter().find_map(|command| match command {
-        Command::Segments { stroke, segments } => Some((stroke, segments)),
-        Command::FillRects { .. }
-        | Command::FillTriangles { .. }
-        | Command::Polyline { .. }
-        | Command::StrokeRects { .. }
-        | Command::Text { .. }
-        | Command::Clip { .. } => None,
-    });
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
     let at = 24.0 + 200.0 * 20.0 / 90.0;
     assert_eq!(
-        crosshair,
-        Some((
-            &super::CROSSHAIR_STROKE,
-            &vec![
-                [Point::new(at, 24.0), Point::new(at, 124.0)],
-                [Point::new(24.0, 60.0), Point::new(224.0, 60.0)],
-            ]
-        )),
+        crosshair(&commands),
+        Some(&vec![
+            [Point::new(at, 24.0), Point::new(at, 124.0)],
+            [Point::new(24.0, 60.0), Point::new(224.0, 60.0)],
+        ]),
         "a line on the row and one through the pointer"
     );
     assert_eq!(
         legend(&commands),
-        "close 3.00    half 1.50",
+        ["close 3", "half 1.5"],
         "the row's values"
     );
 
     chart
         .input(&graph, &pointer(PointerAction::Left, 0.0, 0.0), SIZE)
         .unwrap();
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(command, Command::Segments { .. })),
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        crosshair(&commands),
+        None,
         "no crosshair once the pointer left"
     );
     assert_eq!(
         legend(&commands),
-        "close 10.00    half 5.00",
+        ["close 10", "half 5"],
         "the last values again"
     );
 }
 
 #[test]
 fn the_crosshair_hides_over_the_margins() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
-    chart
-        .input(&graph, &pointer(PointerAction::Moved, 10.0, 60.0), SIZE)
-        .unwrap();
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert!(
-        !commands
-            .iter()
-            .any(|command| matches!(command, Command::Segments { .. })),
-        "no crosshair over the margin"
-    );
-    assert_eq!(legend(&commands), "close 10.00", "the last value");
-
-    // Over the legend, in the top margin, and in the bottom one.
-    for y in [17.0, 130.0] {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    // Left of the plot, over the axis' labels, in the top margin and in the bottom one.
+    for (x, y) in [(10.0, 60.0), (240.0, 60.0), (70.0, 17.0), (70.0, 130.0)] {
         chart
-            .input(&graph, &pointer(PointerAction::Moved, 70.0, y), SIZE)
+            .input(&graph, &pointer(PointerAction::Moved, x, y), SIZE)
             .unwrap();
-        let commands = chart.draw(&graph, SIZE).unwrap();
-        assert!(
-            !commands
-                .iter()
-                .any(|command| matches!(command, Command::Segments { .. })),
-            "no crosshair at y {y}"
+        let commands = chart.draw(&mut graph, SIZE).unwrap();
+        assert_eq!(crosshair(&commands), None, "no crosshair at ({x}, {y})");
+        assert_eq!(
+            legend(&commands),
+            ["close 10"],
+            "the last value at ({x}, {y})"
         );
-        assert_eq!(legend(&commands), "close 10.00", "the last value at y {y}");
     }
 }
 
 #[test]
 fn the_crosshair_shows_on_the_edges_of_the_plot() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
-    // The plot runs from the top margin to the bottom one, both edges included.
-    for y in [24.0, 124.0] {
-        assert!(
-            (f64::from(y) - MARGIN).abs() < f64::EPSILON
-                || (f64::from(y) - (f64::from(SIZE.height) - MARGIN)).abs() < f64::EPSILON,
-            "y {y} is on an edge of the plot"
-        );
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    // The plot runs from the top margin to the bottom one, and from the left margin to the
+    // axis, all edges included.
+    for (x, y) in [(70.0, 24.0), (70.0, 124.0), (24.0, 60.0), (224.0, 60.0)] {
         chart
-            .input(&graph, &pointer(PointerAction::Moved, 70.0, y), SIZE)
+            .input(&graph, &pointer(PointerAction::Moved, x, y), SIZE)
             .unwrap();
-        let commands = chart.draw(&graph, SIZE).unwrap();
-        assert!(
-            commands
-                .iter()
-                .any(|command| matches!(command, Command::Segments { .. })),
-            "a crosshair at y {y}"
-        );
+        let commands = chart.draw(&mut graph, SIZE).unwrap();
+        assert!(crosshair(&commands).is_some(), "a crosshair at ({x}, {y})");
     }
 }
 
 #[test]
+fn the_crosshair_snaps_to_the_series_the_app_picks() {
+    let mut graph = Graph::new();
+    let every_ten = rows(&mut graph, (0..10).map(|row| row * 10).collect()).unwrap();
+    let every_thirty = rows(&mut graph, vec![0, 30, 60, 90]).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, ids) = chart(&mut graph, every_ten, &["close"]).unwrap();
+    let thirties = graph
+        .add_series(line(every_thirty, "half", chart_id))
+        .unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    // Pixel 70 is at 20.7 ns.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    let line_at = |commands: &[Command]| crosshair(commands).map(|lines| lines[0][0].x);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        line_at(&commands),
+        Some(24.0 + 200.0 * 20.0 / 90.0),
+        "the first series of the top pane: the row at 20 ns"
+    );
+    assert_eq!(
+        legend(&commands),
+        ["close 3", "half 0.5"],
+        "the other as of 20 ns"
+    );
+    assert!(chart.view.snap_to(Some(thirties)), "picked");
+    assert!(!chart.view.snap_to(Some(thirties)), "picked already");
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        line_at(&commands),
+        Some(24.0 + 200.0 * 30.0 / 90.0),
+        "the row of the picked series nearest 20.7 ns: 30 ns"
+    );
+    assert_eq!(
+        legend(&commands),
+        ["close 4", "half 1"],
+        "the first as of 30 ns"
+    );
+    // A series not on the chart snaps as no pick does: to the first series of the top pane.
+    chart.view.snap_to(Some(SeriesId(99)));
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        line_at(&commands),
+        Some(24.0 + 200.0 * 20.0 / 90.0),
+        "the first series' row at 20 ns"
+    );
+    assert_eq!(ids.len(), 1);
+}
+
+#[test]
 fn a_chart_in_part_of_a_window_draws_there() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
     let area = |left: f64, right: f64| Area {
         x: Span::new(left, right),
         y: Span::new(10.0, 158.0),
     };
-    let commands = chart.draw_in(&graph, area(248.0, 496.0)).unwrap();
+    let commands = chart.draw_in(&mut graph, area(280.0, 560.0)).unwrap();
     let Some(Command::Text { origin, .. }) = commands.last() else {
         panic!("no legend: {commands:?}");
     };
     assert_eq!(
         *origin,
-        Point::new(272.0, 27.0),
+        Point::new(308.0, 47.0),
         "the legend's corner moved with the chart"
-    );
-    assert_eq!(
-        commands.len(),
-        3,
-        "the background, a line and the legend: {commands:?}"
     );
     assert_eq!(
         commands.first(),
         Some(&Command::FillRects {
             color: Paint::Token(ColorToken::Background),
             rects: vec![Rect {
-                x: 248.0,
+                x: 280.0,
                 y: 10.0,
-                width: 248.0,
+                width: 280.0,
                 height: 148.0,
             }],
         }),
         "the background fills the chart's area first"
     );
-    let narrow = chart.draw_in(&graph, area(248.0, 290.0)).unwrap();
+    let narrow = chart.draw_in(&mut graph, area(280.0, 360.0)).unwrap();
     assert_eq!(narrow.len(), 2, "too narrow for the margins: {narrow:?}");
     let short = Area {
-        x: Span::new(0.0, 248.0),
+        x: Span::new(0.0, 280.0),
         y: Span::new(100.0, 140.0),
     };
-    let short = chart.draw_in(&graph, short).unwrap();
+    let short = chart.draw_in(&mut graph, short).unwrap();
     assert_eq!(short.len(), 2, "too short for the margins: {short:?}");
 }
 
 #[test]
 fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
     chart
         .input(
             &graph,
@@ -497,12 +663,9 @@ fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
         Some((101, 191)),
         "past the last row"
     );
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(
-        commands.len(),
-        2,
-        "the background and the legend: {commands:?}"
-    );
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert!(lines(&commands).is_empty(), "no lines: {commands:?}");
+    assert_eq!(legend(&commands), ["close 10"], "the legend stays");
     chart
         .input(&graph, &pointer(PointerAction::Moved, 224.0, 50.0), SIZE)
         .unwrap();
@@ -557,71 +720,69 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
     };
     let node = graph.add_node(Box::new(Extremes), description);
     graph.step(Timestamp(0)).unwrap();
-    let chart = ShownChart::new(vec![plot(node, "close")]);
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(
-        commands.len(),
-        2,
-        "the background and the legend: {commands:?}"
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert!(lines(&commands).is_empty(), "no line: {commands:?}");
+    assert_eq!(chart.draws(), 0, "the series wasn't asked to draw");
+    assert!(
+        labels(&commands)
+            .iter()
+            .all(|label| label.contains(':') || label.contains('/')),
+        "no value labels: {commands:?}"
     );
 }
 
 #[test]
-fn a_plot_of_a_missing_column_fails_to_draw() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "volume")]);
-    let error = chart.draw(&graph, SIZE).unwrap_err();
+fn a_series_whose_outputs_dont_fit_draws_nothing_and_is_reported() {
+    let (mut graph, mut chart, ids) = shown(10, &["volume"]);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert!(lines(&commands).is_empty(), "no line: {commands:?}");
+    assert!(legend(&commands).is_empty(), "no legend: {commands:?}");
+    let problems = chart.series.take_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].series, ids[0]);
     assert_eq!(
-        error.to_string(),
-        "can't plot: the dataset has no f64 column `volume`"
+        problems[0].kind.to_string(),
+        "the output bound to input 0 has no column named `volume`"
     );
 }
 
 #[test]
 fn every_row_shows_until_the_user_moves_the_view() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close")]);
-    let viewport = chart.current_viewport(&graph).unwrap().unwrap();
-    assert_eq!(range(Some(viewport)), Some((0, 90)), "every row");
+    let (graph, chart, _) = shown(10, &["close"]);
+    let viewport = chart.view.current_viewport(&graph, None);
+    assert_eq!(range(viewport), Some((0, 90)), "every row");
+    let moved = Viewport::new(Timestamp(20), Timestamp(40)).unwrap();
     assert_eq!(
-        chart.view.visible_values(&graph, &viewport).unwrap(),
-        Some(Span::new(1.0, 10.0)),
-        "the closes"
+        chart.view.current_viewport(&graph, Some(moved)),
+        Some(moved),
+        "the user's range"
     );
 }
 
 #[test]
 fn one_row_gets_a_nanosecond_of_room() {
-    let (graph, rows) = graph(1, true).unwrap();
-    let chart = ShownChart::new(vec![plot(rows, "close")]);
-    let viewport = chart.current_viewport(&graph).unwrap();
+    let (mut graph, mut chart, _) = shown(1, &["close"]);
+    let viewport = chart.view.current_viewport(&graph, None);
     assert_eq!(
         range(viewport),
         Some((0, 1)),
         "the row's time and a nanosecond after"
     );
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(legend(&commands), "close 1.00", "the row's value");
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&commands), ["close 1"], "the row's value");
 }
 
 #[test]
 fn the_view_shows_and_moves_the_charts_range() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
     chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
-    let commands = chart.draw(&graph, SIZE).unwrap();
-    assert_eq!(legend(&commands), "close 10.00", "the last value");
-    let first_point = leaves(&commands)
-        .into_iter()
-        .find_map(|command| match command {
-            Command::Polyline { points, .. } => points.first().copied(),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::StrokeRects { .. }
-            | Command::Text { .. }
-            | Command::Clip { .. } => None,
-        });
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&commands), ["close 10"], "the last value");
+    let first_point = lines(&commands)
+        .first()
+        .and_then(|points| points.first().copied());
     assert_eq!(
         first_point.map(|point| point.x),
         Some(24.0 - 100.0),
@@ -640,9 +801,233 @@ fn the_view_shows_and_moves_the_charts_range() {
 }
 
 #[test]
+fn a_series_draws_again_only_when_its_frame_rows_or_settings_change() {
+    let (mut graph, mut chart, ids) = shown(10, &["close"]);
+    let first = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 1, "drawn");
+    assert_eq!(
+        chart.draw(&mut graph, SIZE).unwrap(),
+        first,
+        "the same list"
+    );
+    assert_eq!(chart.draws(), 1, "kept");
+
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 1, "the crosshair calls no series");
+
+    chart.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap();
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 2, "a zoom changes the frame");
+
+    graph.reset_series(ids[0]);
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 3, "the rows came again");
+
+    let mut half = graph.series(ids[0]).unwrap().clone();
+    half.settings = b"half".to_vec();
+    graph.set_series(ids[0], half).unwrap();
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 4, "new settings");
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.draws(), 4, "kept again");
+
+    let wider = Size::new(SIZE.width + 10, SIZE.height);
+    chart.draw(&mut graph, wider).unwrap();
+    assert_eq!(chart.draws(), 5, "a resize changes the frame");
+}
+
+#[test]
+fn a_locale_or_zone_change_writes_the_labels_again_and_calls_no_series() {
+    let hour = 3_600_000_000_000;
+    let mut graph = Graph::new();
+    let node = rows(&mut graph, (0..10).map(|row| row * hour).collect()).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["half"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    // Pixel 46.2 is the row at 1 hour, whose half is 1.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 46.0, 60.0), SIZE)
+        .unwrap();
+    chart.draw(&mut graph, SIZE).unwrap();
+    // Pixel 68.4 is the row at 2 hours, whose half is 1.5.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 68.0, 60.0), SIZE)
+        .unwrap();
+    let before = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&before), ["half 1.5"]);
+    let comma = Locale {
+        decimal_separator: ',',
+        ..Locale::default()
+    };
+    assert!(chart.view.set_locale(comma.clone()), "a new locale");
+    assert!(!chart.view.set_locale(comma), "the same locale");
+    let after = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&after), ["half 1,5"], "written in the locale");
+    let zone = ZoneOffsets::fixed(30 * 60).unwrap();
+    assert!(chart.view.set_zone(zone.clone()), "a new zone");
+    assert!(!chart.view.set_zone(zone), "the same zone");
+    let zoned = chart.draw(&mut graph, SIZE).unwrap();
+    assert_ne!(labels(&zoned), labels(&after), "the times in the zone");
+    assert_eq!(chart.draws(), 1, "no series was called");
+}
+
+#[test]
+fn pointer_moves_hit_test_the_last_shapes() {
+    let (mut graph, mut chart, ids) = shown(10, &["close"]);
+    chart.draw(&mut graph, SIZE).unwrap();
+    // The line's segment from the row at 10 ns to the one at 20 ns, which names the later
+    // row, passes through this point.
+    let (x, y) = (24.0 + 200.0 * 15.0 / 90.0, 124.0 - 100.0 * 1.5 / 9.0);
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, x, y), SIZE)
+        .unwrap();
+    assert!(
+        matches!(
+            chart.view.hovered(),
+            Some(Hit { target: Target::Series { series, row: 2 }, .. }) if series == ids[0]
+        ),
+        "{:?}",
+        chart.view.hovered()
+    );
+    assert_eq!(chart.draws(), 1, "no series was called");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, x, 30.0), SIZE)
+        .unwrap();
+    assert_eq!(chart.view.hovered(), None, "far from the line");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, x, y), SIZE)
+        .unwrap();
+    chart
+        .input(&graph, &pointer(PointerAction::Left, 0.0, 0.0), SIZE)
+        .unwrap();
+    assert_eq!(chart.view.hovered(), None, "the pointer left");
+}
+
+#[test]
+fn a_chart_on_sessions_leaves_out_the_closed_time() {
+    // Open from 0 to 40 ns and from 1,000 to 1,050 ns.
+    let mut graph = Graph::new();
+    let times = vec![0, 10, 20, 30, 1000, 1010, 1020, 1030, 1040];
+    let node = rows(&mut graph, times).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    chart
+        .view
+        .set_sessions(sessions(&[(0, 40), (1000, 1050)]))
+        .unwrap();
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    let xs: Vec<f32> = lines(&commands)[0].iter().map(|point| point.x).collect();
+    // 80 ns of open time across 200 pixels.
+    assert_eq!(
+        xs,
+        [24.0, 49.0, 74.0, 99.0, 124.0, 149.0, 174.0, 199.0, 224.0],
+        "each row 25 pixels from the last, across the gap"
+    );
+    // 25 pixels are 10 ns of open time.
+    let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
+    chart.input(&graph, &pressed, SIZE).unwrap();
+    let moved = pointer(PointerAction::Moved, 149.0, 50.0);
+    chart.input(&graph, &moved, SIZE).unwrap();
+    assert_eq!(
+        range(chart.viewport()),
+        Some((-10, 1030)),
+        "panned by open time"
+    );
+    chart.input(&graph, &wheel(-1.0, 24.0), SIZE).unwrap();
+    let shown = chart.viewport().unwrap();
+    let sessions = chart.view.sessions().unwrap();
+    let open = sessions.session_time(shown.end()) - sessions.session_time(shown.start());
+    assert_eq!(open, 100, "zoomed out by open time: 80 ns times 1.25");
+}
+
+/// Sessions from `(open, close)` pairs in nanoseconds.
+fn sessions(pairs: &[(i64, i64)]) -> Vec<Session> {
+    pairs
+        .iter()
+        .map(|&(open, close)| Session {
+            open: Timestamp(open),
+            close: Timestamp(close),
+        })
+        .collect()
+}
+
+#[test]
+fn older_history_keeps_the_session_times_of_the_rows_there_were() {
+    let day = 86_400_000_000_000;
+    // Trading days 10 to 19, open from 9:30 to 16:00, with a row each half hour.
+    let open = 34_200_000_000_000;
+    let close = 57_600_000_000_000;
+    let days = |from: i64, to: i64| -> Vec<(i64, i64)> {
+        (from..to)
+            .map(|n| (n * day + open, n * day + close))
+            .collect()
+    };
+    let mut view = ChartView::new(ChartId(0));
+    view.set_sessions(sessions(&days(10, 20))).unwrap();
+    let first = view.sessions().unwrap().iter().next().unwrap();
+    assert_eq!(
+        view.sessions().unwrap().session_time(first.open),
+        0,
+        "the first list starts at session time 0"
+    );
+    let half_hour: i64 = 1_800_000_000_000;
+    // Thirteen half hours from 9:30 to 16:00.
+    let rows: Vec<Timestamp> = days(10, 20)
+        .iter()
+        .flat_map(|&(open, _)| (0..13).map(move |k| Timestamp(open + k * half_hour)))
+        .collect();
+    let times = |view: &ChartView| -> Vec<i64> {
+        let sessions = view.sessions().unwrap();
+        rows.iter().map(|&row| sessions.session_time(row)).collect()
+    };
+    let before = times(&view);
+
+    // Days 3 to 9 load, as older history does.
+    view.set_sessions(sessions(&days(3, 20))).unwrap();
+    assert_eq!(
+        times(&view),
+        before,
+        "the rows there were keep their session times"
+    );
+    let older = view
+        .sessions()
+        .unwrap()
+        .session_time(Timestamp(3 * day + open));
+    assert_eq!(
+        older,
+        -7 * (close - open),
+        "the older days take the open time before the origin"
+    );
+    view.set_sessions(sessions(&days(3, 25))).unwrap();
+    assert_eq!(times(&view), before, "newer sessions move nothing");
+    // A calendar that gives the recent days alone starts at the session time they had.
+    view.set_sessions(sessions(&days(15, 25))).unwrap();
+    let recent = &rows[rows.len() / 2..];
+    let sessions_now = view.sessions().unwrap();
+    let kept: Vec<i64> = recent
+        .iter()
+        .map(|&row| sessions_now.session_time(row))
+        .collect();
+    assert_eq!(kept, before[before.len() / 2..], "a list that starts later");
+    view.set_sessions(sessions(&days(3, 25))).unwrap();
+    assert_eq!(times(&view), before, "and back");
+    assert!(
+        view.set_sessions(sessions(&[(10, 5)])).is_err(),
+        "a session that closes first"
+    );
+    assert_eq!(times(&view), before, "a refused list leaves the sessions");
+    view.set_sessions(Vec::new()).unwrap();
+    assert!(view.sessions().is_none(), "no sessions: a time scale again");
+}
+
+#[test]
 fn a_click_doesnt_stop_a_chart_following_new_rows() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
     let pressed = pointer(PointerAction::Pressed(Button::Primary), 124.0, 50.0);
     chart.input(&graph, &pressed, SIZE).unwrap();
     let still = pointer(PointerAction::Moved, 124.0, 50.0);
@@ -783,9 +1168,9 @@ const TOUCH_CASES: &[TouchCase] = &[
 
 #[test]
 fn touches_pan_and_pinch() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (graph, chart_id) = one_chart();
     for case in TOUCH_CASES {
-        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        let mut chart = ShownChart::new(chart_id);
         for (step, &(phase, finger, x, changed)) in case.touches.iter().enumerate() {
             let input = touch(phase, finger, x);
             assert_eq!(
@@ -801,7 +1186,7 @@ fn touches_pan_and_pinch() {
 
 #[test]
 fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (graph, chart_id) = one_chart();
     // The second finger moves to `to`. A range of 90 ns is no zoom.
     let cases = [
         ("ten pixels, then fifty", [119.0, 129.0], 169.0, 90),
@@ -815,7 +1200,7 @@ fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
         ),
     ];
     for (name, [first, second], to, width) in cases {
-        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        let mut chart = ShownChart::new(chart_id);
         for input in [
             touch(TouchPhase::Started, 1, first),
             touch(TouchPhase::Started, 2, second),
@@ -833,7 +1218,7 @@ fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
 
 #[test]
 fn a_pinch_that_moves_nothing_keeps_a_chart_following_new_rows() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (graph, chart_id) = one_chart();
     let at = |phase, finger, x, y| {
         Input::Touch(TouchEvent {
             phase,
@@ -847,7 +1232,7 @@ fn a_pinch_that_moves_nothing_keeps_a_chart_following_new_rows() {
         ("a finger at infinity", f32::INFINITY, 50.0),
     ];
     for (name, x, y) in cases {
-        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        let mut chart = ShownChart::new(chart_id);
         chart
             .input(&graph, &at(TouchPhase::Started, 1, 84.0, 50.0), SIZE)
             .unwrap();
@@ -865,9 +1250,9 @@ fn a_pinch_that_moves_nothing_keeps_a_chart_following_new_rows() {
 
 #[test]
 fn a_finger_off_the_screen_pans_nothing() {
-    let (graph, rows) = graph(10, true).unwrap();
+    let (graph, chart_id) = one_chart();
     for x in [f32::NAN, f32::INFINITY] {
-        let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+        let mut chart = ShownChart::new(chart_id);
         chart
             .input(&graph, &touch(TouchPhase::Started, 1, 124.0), SIZE)
             .unwrap();
@@ -888,8 +1273,8 @@ fn a_finger_off_the_screen_pans_nothing() {
 
 #[test]
 fn a_chart_knows_while_a_finger_is_on_it() {
-    let (graph, rows) = graph(10, true).unwrap();
-    let mut chart = ShownChart::new(vec![plot(rows, "close")]);
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
     assert!(!chart.view.touched(), "no finger yet");
     chart
         .input(&graph, &touch(TouchPhase::Started, 1, 124.0), SIZE)
@@ -910,4 +1295,231 @@ fn a_chart_knows_while_a_finger_is_on_it() {
         !chart.input(&graph, &moved, SIZE).unwrap(),
         "no pan after the fingers were forgotten"
     );
+}
+
+/// A source of ten rows at 0, 10, 20, … ns whose `close`, 1 to 10, shows two decimals.
+#[derive(Debug)]
+struct Priced;
+
+impl Priced {
+    fn dataset() -> Dataset {
+        let times = (0..10).map(|row| Timestamp(row * 10)).collect();
+        let closes = (1..=10).map(f64::from).collect();
+        let two_decimals = ColumnMeta {
+            precision: Precision::Decimals(2),
+            ..ColumnMeta::default()
+        };
+        Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(times)),
+                Column::new("close", ColumnValues::F64(closes)).with_meta(two_decimals),
+            ],
+            Some("time"),
+        )
+        .unwrap()
+    }
+}
+
+impl Node for Priced {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Self::dataset().schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![vec![Change::Reset(Self::dataset())]])
+    }
+}
+
+/// Each label's text and where it starts.
+fn placed_labels(commands: &[Command]) -> Vec<(&str, Point)> {
+    texts(commands)
+        .filter(|&(_, color, _)| color == super::LABEL_COLOR)
+        .map(|(content, _, origin)| (content, origin))
+        .collect()
+}
+
+#[test]
+fn axes_label_their_values_beside_the_plot_and_the_times_under_it() {
+    let mut graph = Graph::new();
+    let description = NodeDescription {
+        kind: "priced".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let priced = graph.add_node(Box::new(Priced), description);
+    let halves = rows(&mut graph, (0..10).map(|row| row * 10).collect()).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let mut panes = PaneLayout::default();
+    let left = panes.add_axis(PANE, AxisSide::Left).unwrap();
+    let (chart_id, _) = chart(&mut graph, priced, &["close"]).unwrap();
+    let mut half = line(halves, "half", chart_id);
+    half.placements[0].axis = left;
+    graph.add_series(half).unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, panes);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    // The left axis takes 56 pixels too, so the plot runs from 56 to 224, and from 24 to 124
+    // down. Close runs from 1 to 10 on the right axis, and half from 0.5 to 5 on the left.
+    let near = |a: f32, b: f64| (f64::from(a) - b).abs() < 1e-3;
+    let labels = placed_labels(&commands);
+    let (mut right, mut left_labels, mut times) = (0, 0, 0);
+    for (text, origin) in labels {
+        if near(origin.y, 140.0) {
+            times += 1;
+            continue;
+        }
+        let value: f64 = text.parse().unwrap();
+        if near(origin.x, 230.0) {
+            right += 1;
+            assert_eq!(text.split('.').nth(1).map(str::len), Some(2), "{text}");
+            assert!(
+                near(origin.y, 124.0 - 100.0 * (value - 1.0) / 9.0 + 4.0),
+                "{text} at {origin:?}"
+            );
+        } else {
+            assert!(near(origin.x, 6.0), "{text} at {origin:?}");
+            left_labels += 1;
+            assert!(
+                !text.contains('.'),
+                "the half has no format of its own: {text}"
+            );
+            assert!(
+                near(origin.y, 124.0 - 100.0 * (value - 0.5) / 4.5 + 4.0),
+                "{text} at {origin:?}"
+            );
+        }
+    }
+    // The plot is 100 pixels tall and 168 wide, so each axis aims at two ticks: 5 and 10 on
+    // the right, 5 alone on the left, and the first row's time and 50 ns under the plot.
+    assert_eq!((right, left_labels, times), (2, 1, 2), "{commands:?}");
+    assert!(
+        placed_labels(&commands)
+            .iter()
+            .any(|&(_, origin)| origin == Point::new(56.0, 140.0)),
+        "a time label on the first row, at the plot's left edge"
+    );
+}
+
+#[test]
+fn a_pane_writes_a_legend_line_for_each_series_under_the_one_before() {
+    let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    let corners: Vec<Point> = texts(&commands)
+        .filter(|&(_, color, _)| color != super::LABEL_COLOR)
+        .map(|(_, _, origin)| origin)
+        .collect();
+    assert_eq!(corners, [Point::new(28.0, 37.0), Point::new(28.0, 51.0)]);
+}
+
+#[test]
+fn the_crosshair_time_is_the_snapped_rows_while_the_pointer_is_on_the_plot() {
+    let (graph, mut chart, _) = shown(10, &["close"]);
+    let area = SIZE.area();
+    let time = |chart: &ShownChart| {
+        chart
+            .view
+            .crosshair_time(&graph, &chart.chart, area)
+            .unwrap()
+    };
+    assert_eq!(time(&chart), None, "no pointer");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(time(&chart), Some(Timestamp(20)), "the row at 20 ns");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 10.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(time(&chart), None, "over the margin");
+    let too_small = Area {
+        x: Span::new(0.0, 60.0),
+        y: Span::new(0.0, 148.0),
+    };
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 30.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        chart
+            .view
+            .crosshair_time(&graph, &chart.chart, too_small)
+            .unwrap(),
+        None,
+        "no plot"
+    );
+}
+
+#[test]
+fn of_shapes_as_near_the_one_drawn_last_is_hit() {
+    let (mut graph, mut chart, ids) = shown(10, &["close", "close"]);
+    chart.draw(&mut graph, SIZE).unwrap();
+    let (x, y) = (24.0 + 200.0 * 15.0 / 90.0, 124.0 - 100.0 * 1.5 / 9.0);
+    let hit = chart.view.hit(Point::new(x, y)).map(|hit| hit.target);
+    assert_eq!(
+        hit,
+        Some(Target::Series {
+            series: ids[1],
+            row: 2
+        }),
+        "the second line lies on the first"
+    );
+}
+
+#[test]
+fn ticks_fit_the_pixels_and_are_at_least_two() {
+    assert_eq!(super::ticks_for(400.0, 40.0), 10);
+    assert_eq!(super::ticks_for(100.0, 40.0), 2);
+    assert_eq!(super::ticks_for(150.0, 40.0), 3);
+    assert_eq!(super::ticks_for(10.0, 40.0), 2);
+}
+
+#[test]
+fn a_view_says_what_it_shows() {
+    let view = ChartView::new(ChartId(7));
+    let text = alloc::format!("{view:?}");
+    assert!(text.starts_with("ChartView { chart: ChartId(7)"), "{text}");
+}
+
+#[test]
+fn a_series_that_fails_to_draw_in_two_views_is_reported_once() {
+    let (mut graph, mut first, ids) = shown(10, &["close"]);
+    let mut second = ChartView::new(first.view.chart());
+    let chart = first.chart.clone();
+    first.draw(&mut graph, SIZE).unwrap();
+    // Settings that don't decode fail every Draw with the same message.
+    first.series.drag(ids[0], vec![0xff]);
+    for _ in 0..2 {
+        first.draw(&mut graph, SIZE).unwrap();
+        second
+            .draw(&graph, &mut first.series, &chart, SIZE)
+            .unwrap();
+        // A zoom between the frames changes the frame each view draws on.
+        first.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap();
+    }
+    let problems = first.series.take_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[test]
+fn the_number_of_ticks_follows_the_plot_wherever_it_is() {
+    // A chart far from the window's corner, 1,000 pixels wide and 400 tall inside the margins
+    // and the axis, so the time axis aims at 10 ticks and the value axis at 10.
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let area = Area {
+        x: Span::new(1000.0, 2080.0),
+        y: Span::new(1000.0, 1448.0),
+    };
+    let commands = chart.draw_in(&mut graph, area).unwrap();
+    let labels = placed_labels(&commands);
+    let times = labels
+        .iter()
+        .filter(|(_, origin)| origin.y > 1430.0)
+        .count();
+    let values = labels.len() - times;
+    assert_eq!((values, times), (10, 10), "{labels:?}");
 }

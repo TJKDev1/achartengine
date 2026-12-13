@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use achart_chart::SeriesInstances;
 use achart_core::{Graph, Journal, NodeDescription, NodeId, Rng, Timestamp};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
@@ -14,12 +15,14 @@ use achart_host::{
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 pub use catalog::CatalogFailed;
+pub use series::decode_settings;
 
 use crate::DesktopError;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
 use factory::Linked;
+use series::SeriesKind;
 pub use settings_stack::{
     EntryError, LayerTarget, OpenEntry, OpenedEntry, StackError, Subject, TargetScope, Variant,
     YourDefaults,
@@ -39,6 +42,11 @@ pub const MEMORY_BYTES: usize = 256 << 20;
 /// An app [loads](Self::load_plugin) each plugin's module once, with the permissions the user
 /// approved, then [adds nodes](Self::add_node) that run it, and [steps](Self::step) the graph
 /// whenever a source has new data or a call has results.
+///
+/// It runs the graph's series too, native or plugin: an app adds the kinds it has with
+/// [`add_native_series`](Self::add_native_series) and
+/// [`load_series_plugin`](Self::load_series_plugin), and gets them ready before each frame with
+/// [`before_frame`](Self::before_frame) (ADR 0065).
 ///
 /// It also runs the catalogs of the sources the app's symbol picker lists, outside the graph
 /// ([`open_catalog`](Self::open_catalog), ADR 0067), each with a store of its own in a second
@@ -65,6 +73,10 @@ pub struct Host {
     pub(crate) left_out: LeftOut,
     /// The invocations the deliveries took to no node since the app last took them.
     unreached: Vec<Unreached>,
+    /// The kinds of series the host runs, native or plugin, by kind.
+    series_kinds: BTreeMap<String, SeriesKind>,
+    /// An instance of each of the graph's series.
+    series: SeriesInstances,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -132,6 +144,8 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             unreached: Vec::new(),
+            series_kinds: BTreeMap::new(),
+            series: SeriesInstances::new(),
         }
     }
 
@@ -337,12 +351,17 @@ impl std::fmt::Debug for Host {
             .field("plugins", &self.plugins.keys().collect::<Vec<_>>())
             .field("nodes_with_links", &self.links.keys().collect::<Vec<_>>())
             .field("catalogs", &self.catalogs.keys().collect::<Vec<_>>())
+            .field(
+                "series_kinds",
+                &self.series_kinds.keys().collect::<Vec<_>>(),
+            )
             .finish_non_exhaustive()
     }
 }
 
 mod catalog;
 pub(crate) mod factory;
+mod series;
 mod settings_stack;
 
 #[cfg(test)]

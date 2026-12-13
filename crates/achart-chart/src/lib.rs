@@ -1,7 +1,9 @@
 //! The chart a user pans, zooms and reads in AChartEngine (ADR 0068).
 //!
-//! A [`ChartView`] draws lines of datasets in the graph and turns input into pans, zooms and a
-//! crosshair. The desktop host shows it, and the web host will. The chart depends on neither
+//! A [`ChartView`] draws the series the graph places in a chart's panes and turns input into
+//! pans, zooms and a crosshair. [`SeriesInstances`] runs those series for a host, native or
+//! plugin: it binds them, feeds them the changes of the outputs they read before each frame,
+//! and draws them when a chart asks (ADR 0065). The desktop host shows it, and the web host will. The chart depends on neither
 //! host's window types: a host passes the [`Size`] of its window or canvas, or the
 //! [`achart_view::Area`] of a chart in a layout, and gets a draw list back.
 //!
@@ -14,12 +16,16 @@
 extern crate alloc;
 
 mod chart;
+mod series;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use chart::{ChartView, Plot};
+pub use chart::ChartView;
+pub use series::{
+    Clock, DRAW_BUDGET_NANOS, DecodeSettings, FRAMES_OVER_BUDGET, NativeSeries, Problem,
+    SeriesInstance, SeriesInstances, SeriesKinds, SeriesProblem,
+};
 
-use achart_series::SeriesError;
 use achart_view::{Area, ScaleError, Span};
 use core::fmt;
 
@@ -49,11 +55,10 @@ impl Size {
     }
 }
 
-/// Why a chart couldn't act on input or draw.
+/// Why a chart couldn't act on input or draw. A series that fails doesn't fail its chart:
+/// [`SeriesInstances::take_problems`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChartError {
-    /// A dataset a chart plots lacks its time key or the column the chart draws.
-    Series(SeriesError),
     /// A chart's scales couldn't be built for its area.
     Scale(ScaleError),
 }
@@ -61,7 +66,6 @@ pub enum ChartError {
 impl fmt::Display for ChartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Series(error) => write!(f, "can't plot: {error}"),
             Self::Scale(error) => write!(f, "can't scale the chart: {error}"),
         }
     }
@@ -70,15 +74,8 @@ impl fmt::Display for ChartError {
 impl core::error::Error for ChartError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            Self::Series(error) => Some(error),
             Self::Scale(error) => Some(error),
         }
-    }
-}
-
-impl From<SeriesError> for ChartError {
-    fn from(error: SeriesError) -> Self {
-        Self::Series(error)
     }
 }
 

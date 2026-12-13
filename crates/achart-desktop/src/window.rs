@@ -44,12 +44,17 @@ pub trait App {
         size: PhysicalSize<u32>,
     ) -> Result<bool, DesktopError>;
 
-    /// The draw list for a window of `size`.
+    /// The draw list for a window of `size`. An app that shows charts gets the host's series
+    /// ready first, with [`Host::before_frame`].
     ///
     /// # Errors
     ///
     /// Whatever stops the app; [`run`] returns it.
-    fn draw(&mut self, host: &Host, size: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError>;
+    fn draw(
+        &mut self,
+        host: &mut Host,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError>;
 
     /// The theme the window resolves the draw list's tokens with, read before each frame, so
     /// an app that switches themes returns the new one from the next frame on and asks for a
@@ -162,14 +167,16 @@ pub trait MultiWindowApp {
     /// Whatever stops the app; [`run_windows`] returns it.
     fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError>;
 
-    /// The draw list for the window `window`, of `size`.
+    /// The draw list for the window `window`, of `size`. An app that shows charts gets the
+    /// host's series on them ready first, with [`Host::before_frame`] and
+    /// [`Windows::shown_charts`](crate::Windows::shown_charts).
     ///
     /// # Errors
     ///
     /// Whatever stops the app; [`run_windows`] returns it.
     fn draw(
         &mut self,
-        host: &Host,
+        host: &mut Host,
         window: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError>;
@@ -690,7 +697,7 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
 
     fn draw(
         &mut self,
-        host: &Host,
+        host: &mut Host,
         _: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
@@ -998,7 +1005,9 @@ impl<A: MultiWindowApp> Runner<A> {
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
-        let commands = self.app.draw(&self.host, key, shown.window.inner_size())?;
+        let commands = self
+            .app
+            .draw(&mut self.host, key, shown.window.inner_size())?;
         let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
         let Err(error) = shown.renderer.draw(theme, &commands) else {
             self.since_rebuild = SinceRebuild::Drawn;
@@ -1123,6 +1132,9 @@ impl<A: MultiWindowApp> ApplicationHandler<NetworkWoke> for Runner<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Every window that redraws in this pass of the loop has drawn, so the frame ends here
+        // for the series' budget.
+        self.host.series_mut().end_frame();
         // winit has sent every file of a drag by now, so the app gets them as one group.
         if self.drops.0.is_empty() {
             return;
@@ -1166,6 +1178,21 @@ fn wall_clock_nanos() -> i64 {
         Ok(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
         Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |nanos| -nanos),
     }
+}
+
+/// A clock in nanoseconds since its first read, which never goes back, for an app to time
+/// what it measures with: each series' Draw ([`SeriesInstances::set_clock`] with
+/// [`DRAW_BUDGET_NANOS`]) and each node's update (`Meter::set_clock`), sharing one clock. No
+/// node or draw list sees it.
+///
+/// [`SeriesInstances::set_clock`]: achart_chart::SeriesInstances::set_clock
+/// [`DRAW_BUDGET_NANOS`]: achart_chart::DRAW_BUDGET_NANOS
+#[must_use]
+pub fn monotonic_clock() -> achart_chart::Clock {
+    let start = monotonic_now();
+    std::rc::Rc::new(move || {
+        u64::try_from(monotonic_now().duration_since(start).as_nanos()).unwrap_or(u64::MAX)
+    })
 }
 
 /// A clock that never goes back, for when the next step is due.

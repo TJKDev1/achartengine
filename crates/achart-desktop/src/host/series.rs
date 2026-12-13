@@ -1,0 +1,191 @@
+//! The kinds of series the host runs, native or plugin, and the instances that draw the graph's
+//! series (ADR 0065).
+
+use achart_abi::SettingsCodec as _;
+use achart_chart::{NativeSeries, SeriesInstance, SeriesInstances, SeriesKinds};
+use achart_core::{Change, ChartId, Dataset, Graph, Schema, SeriesId, Settings};
+use achart_host::manifest::Role;
+use achart_host::{Limits, NoHostCalls, PluginSeries, Runtime, read_manifest};
+use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
+use achart_series::{Bound, Drawn, Series};
+use achart_view::Frame;
+use std::collections::BTreeMap;
+
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+use crate::DesktopError;
+
+/// A kind of series the host can start.
+pub(super) enum SeriesKind {
+    /// A native series, made fresh for each series of the kind.
+    Native(fn() -> Box<dyn Series>),
+    /// A series plugin's compiled module, instantiated for each series of the kind.
+    Plugin(<WasmtimeRuntime as Runtime>::Module),
+}
+
+impl Host {
+    /// Compiles the series plugin in `wasm`, or takes it from the module cache, and returns its
+    /// id, the kind of series it draws.
+    ///
+    /// A series asks for no permissions, and each of its instances has every host call refused
+    /// (ADR 0065). Each Bind, Feed and Draw gets [`FUEL_PER_REQUEST`], and each instance
+    /// [`MEMORY_BYTES`].
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::Plugin`] if the manifest doesn't read or wasmtime can't compile the
+    /// module, [`DesktopError::NotASeries`] if the plugin has no series role, and
+    /// [`DesktopError::AlreadyLoaded`] if a series of its kind is.
+    pub fn load_series_plugin(&mut self, wasm: &[u8]) -> Result<String, DesktopError> {
+        let manifest = read_manifest(wasm)?;
+        if !manifest.roles.contains(&Role::Series) {
+            return Err(DesktopError::NotASeries(manifest.id));
+        }
+        if self.series_kinds.contains_key(&manifest.id) {
+            return Err(DesktopError::AlreadyLoaded(manifest.id));
+        }
+        let module = self.runtime.load(wasm)?;
+        self.series_kinds
+            .insert(manifest.id.clone(), SeriesKind::Plugin(module));
+        Ok(manifest.id)
+    }
+
+    /// Runs the graph's series of kind `kind` as the native series `start` makes, with their
+    /// settings decoded as a workspace saves them.
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::AlreadyLoaded`] if a series of the kind is.
+    pub fn add_native_series(
+        &mut self,
+        kind: &str,
+        start: fn() -> Box<dyn Series>,
+    ) -> Result<(), DesktopError> {
+        if self.series_kinds.contains_key(kind) {
+            return Err(DesktopError::AlreadyLoaded(kind.to_owned()));
+        }
+        self.series_kinds
+            .insert(kind.to_owned(), SeriesKind::Native(start));
+        Ok(())
+    }
+
+    /// Gets the graph's series ready for a frame that shows the graph's charts `charts`, before
+    /// any of them draws, with [`SeriesInstances::before_frame`]: it starts and binds new
+    /// series, checks their outputs, and feeds those on `charts` their changes.
+    pub fn before_frame(&mut self, charts: &[ChartId]) {
+        let mut kinds = HostKinds {
+            runtime: &self.runtime,
+            kinds: &self.series_kinds,
+        };
+        self.series
+            .before_frame(&mut self.graph, &mut kinds, charts);
+    }
+
+    /// The graph and the series instances, for a chart to draw with: see
+    /// [`Windows::draw`](crate::Windows::draw).
+    pub fn draw_parts(&mut self) -> (&Graph, &mut SeriesInstances) {
+        (&self.graph, &mut self.series)
+    }
+
+    /// The series instances, to read what each series binds.
+    #[must_use]
+    pub fn series(&self) -> &SeriesInstances {
+        &self.series
+    }
+
+    /// The series instances, for settings drags, the clock that times each Draw, and the
+    /// problems to show the user.
+    pub fn series_mut(&mut self) -> &mut SeriesInstances {
+        &mut self.series
+    }
+
+    /// Ends the settings drag of series `id` with one edit that gives it the dragged settings,
+    /// and returns whether there was a drag (ADR 0065).
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::Series`] if the graph refuses the edit.
+    pub fn release_series_drag(&mut self, id: SeriesId) -> Result<bool, DesktopError> {
+        self.series
+            .release(&mut self.graph, id)
+            .map_err(DesktopError::Series)
+    }
+}
+
+/// The host's series kinds, which start instances for [`SeriesInstances::before_frame`].
+struct HostKinds<'a> {
+    runtime: &'a WasmtimeRuntime,
+    kinds: &'a BTreeMap<String, SeriesKind>,
+}
+
+impl SeriesKinds for HostKinds<'_> {
+    fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
+        let started: Result<Box<dyn SeriesInstance>, String> = match self.kinds.get(kind)? {
+            SeriesKind::Native(start) => Ok(Box::new(NativeSeries::new(start(), decode_settings))),
+            SeriesKind::Plugin(module) => {
+                let limits = Limits {
+                    fuel: FUEL_PER_REQUEST,
+                    memory_bytes: MEMORY_BYTES,
+                    deadline_ticks: None,
+                };
+                match PluginSeries::start(self.runtime, module, limits, kind, FUEL_PER_REQUEST) {
+                    Ok(series) => Ok(Box::new(PluginInstance(series))),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+        };
+        Some(started)
+    }
+}
+
+/// Decodes a series' settings as the graph holds them, a MessagePack map.
+///
+/// # Errors
+///
+/// Why the bytes aren't a map of settings.
+pub fn decode_settings(bytes: &[u8]) -> Result<Settings, String> {
+    Settings::decode(bytes).map_err(|error| error.to_string())
+}
+
+/// A series plugin's instance, which keeps its own copy of its rows.
+struct PluginInstance(PluginSeries<WasmtimePlugin<NoHostCalls>>);
+
+impl SeriesInstance for PluginInstance {
+    fn bind(&mut self, settings: &[u8], outputs: &[Schema]) -> Result<Bound, String> {
+        // `SeriesInstances` works out whether the inputs changed and checks the outputs itself.
+        let _binding = self
+            .0
+            .bind(settings, outputs)
+            .map_err(|error| error.to_string())?;
+        self.0
+            .bound()
+            .cloned()
+            .ok_or_else(|| "the plugin bound nothing".to_owned())
+    }
+
+    fn check(&mut self, outputs: &[Schema]) {
+        // The plugin draws only once its outputs fit; `SeriesInstances` reports those that don't.
+        let _fit = self.0.check(outputs);
+    }
+
+    fn keeps_rows(&self) -> bool {
+        true
+    }
+
+    fn feed(&mut self, changes: &[Vec<Change>]) -> Result<(), String> {
+        self.0.feed(changes).map_err(|error| error.to_string())
+    }
+
+    fn draw(
+        &mut self,
+        settings: &[u8],
+        _inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, String> {
+        self.0
+            .draw(settings, frame)
+            .map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests;

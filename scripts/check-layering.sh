@@ -83,10 +83,10 @@ declare -A allowed=(
   # The desktop host joins the engine to the frontend: the graph, plugins on wasmtime with the
   # bus and real I/O, the charts in windows laid out with the view, and workspaces (ADR 0053,
   # ADR 0055, ADR 0068). No market crates or plugins.
-  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-workspace"
+  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-workspace"
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
-  [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-view"
+  [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-series achart-view"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.
