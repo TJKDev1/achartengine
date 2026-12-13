@@ -769,6 +769,7 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
     let describe = |kind: &str| NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let strategy = graph.add_node(strategy, describe("strategy"));
     let sources: Vec<_> = sources
@@ -1316,6 +1317,7 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
     let describe = |kind: &str| NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let mut graph = Graph::with_seed(1);
     let live = vec![vec![Change::Append(orders(&[5]))]];

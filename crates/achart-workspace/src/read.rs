@@ -270,6 +270,9 @@ fn node(json: &Json, path: String) -> Result<SavedNode, ReadError> {
         description: NodeDescription {
             kind,
             settings: bytes,
+            // No format up to version 5 saves a settings version, and a save writes only
+            // descriptions at settings version 1.
+            settings_version: 1,
         },
     })
 }

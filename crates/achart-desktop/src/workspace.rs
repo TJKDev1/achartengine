@@ -7,12 +7,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{error, fmt};
 
-use achart_core::{LoadError, Unbuilt, Unconnected};
+use achart_core::{HistoryDropped, LoadError, Unbuilt, Unconnected};
 use achart_workspace::{
     FORMAT_VERSION, ReadError, SavedWindow, WindowsError, Workspace, check_windows, fits_format,
 };
 
 use crate::Host;
+use crate::host::factory::LoadReport;
 use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
 
 /// The file in a workspace's folder that holds the graph and the windows.
@@ -31,9 +32,10 @@ pub struct Opened {
     pub unbuilt: Vec<Unbuilt>,
     /// The connections the graph refused, those to or from an unbuilt node among them.
     pub unconnected: Vec<Unconnected>,
-    /// Whether the saved undo history was dropped, because the graph didn't load whole or the
-    /// history didn't fit it ([`achart_core::Loaded::history_dropped`]).
-    pub history_dropped: bool,
+    /// Why the saved undo history was dropped, if it was
+    /// ([`achart_core::Loaded::history_dropped`]): the graph didn't load whole, the history
+    /// didn't fit it, or it names a plugin's old settings version.
+    pub history_dropped: Option<HistoryDropped>,
 }
 
 /// Why a workspace couldn't be opened or saved.
@@ -54,9 +56,10 @@ pub enum WorkspaceError {
     /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
-    /// The graph has windows, charts, node owners, series or settings layers, or its undo
-    /// history names some or holds app edits, which this format version can't hold
-    /// ([`fits_format`]). Version 6 (#296, #315) holds them.
+    /// The graph has windows, charts, node owners, series or settings layers, its undo history
+    /// names some or holds app edits, or a description is at a settings version other than 1,
+    /// which this format version can't hold ([`fits_format`]). Version 6 (#296, #315) holds
+    /// them.
     NeedsVersion6,
 }
 
@@ -69,8 +72,8 @@ impl fmt::Display for WorkspaceError {
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
             Self::NeedsVersion6 => write!(
                 f,
-                "can't save the graph's windows, charts, owners, series, settings layers or app \
-                 edits in workspace.json format version {FORMAT_VERSION}"
+                "can't save the graph's windows, charts, owners, series, settings layers, app \
+                 edits or settings versions in workspace.json format version {FORMAT_VERSION}"
             ),
         }
     }
@@ -124,11 +127,14 @@ impl Host {
         self.storage
             .borrow_mut()
             .switch_to(folder.join(PLUGINS_FOLDER));
-        let (unbuilt, unconnected, history_dropped) =
-            self.run_loaded(&workspace.graph).map_err(|error| {
-                self.storage.borrow_mut().switch_to(stores);
-                WorkspaceError::Load(error)
-            })?;
+        let LoadReport {
+            unbuilt,
+            unconnected,
+            history_dropped,
+        } = self.run_loaded(&workspace.graph).map_err(|error| {
+            self.storage.borrow_mut().switch_to(stores);
+            WorkspaceError::Load(error)
+        })?;
         self.left_out = LeftOut {
             unbuilt: unbuilt.clone(),
             unconnected: unconnected.clone(),
@@ -163,7 +169,7 @@ impl Host {
     ///
     /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
     /// [`WorkspaceError::NeedsVersion6`] if the graph has windows, charts, owners, series,
-    /// settings layers or app edits, both before anything is written, and
+    /// settings layers, app edits or settings versions, both before anything is written, and
     /// [`WorkspaceError::Io`] if a file or folder can't be read, written, renamed or deleted.
     /// The host keeps its stores where they were unless every file was renamed into place.
     pub fn save_workspace(

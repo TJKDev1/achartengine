@@ -19,6 +19,11 @@ pub struct NodeDescription {
     /// The node's settings, encoded as MessagePack like the plugin ABI's messages (ADR 0001).
     /// The engine stores and passes them on without reading them.
     pub settings: Vec<u8>,
+    /// The settings version of the plugin's schema the settings were resolved for, from 1
+    /// (ADR 0062). A plugin without a settings schema, and a built-in node, is at version 1.
+    /// A load drops an undo history that names another version than the factory's
+    /// ([`NodeFactory::settings_version`]).
+    pub settings_version: u32,
 }
 
 /// Builds nodes from [`NodeDescription`]s. The host provides it, since only the host knows its
@@ -43,6 +48,20 @@ pub trait NodeFactory {
         node: NodeId,
         description: &NodeDescription,
     ) -> Result<Box<dyn Node>, NodeError>;
+
+    /// The settings version the factory builds nodes of `kind` at now, or `None` if it doesn't
+    /// know, such as for a kind it can't build (ADR 0062). A kind that names an older module of
+    /// an installed plugin, such as `plugin#1` after a hot reload to `plugin#2` (ADR 0034),
+    /// gives the installed plugin's version too, so a history that would build the older
+    /// module from settings at an older version is dropped.
+    ///
+    /// [`Graph::load`](crate::Graph::load) and
+    /// [`Graph::check_history`](crate::Graph::check_history) drop an undo history that names a
+    /// description of `kind` at another version, and `None` skips the check for `kind`. The
+    /// default knows no kind, so they check none.
+    fn settings_version(&self, _kind: &str) -> Option<u32> {
+        None
+    }
 }
 
 impl<F> NodeFactory for F

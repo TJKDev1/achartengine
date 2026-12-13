@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::Settings;
-use achart_core::{ColumnValues, Dataset, NodeId, Timestamp};
+use achart_core::{ColumnValues, Dataset, NodeDescription, NodeId, Timestamp};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Invocation, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
@@ -348,4 +348,72 @@ fn the_app_takes_the_commands_the_deliveries_took_to_no_node() {
         "both deliveries', the marker having no node"
     );
     assert_eq!(host.take_unreached(), [], "each is taken once");
+}
+
+#[test]
+fn nodes_take_their_plugins_settings_version() {
+    let mut host = host(&empty_folder("host-settings-version"));
+    let walk = add(&mut host, "achart-test-plugin-random-walk");
+    let (_, description) = host
+        .graph()
+        .descriptions()
+        .find(|(node, _)| *node == walk)
+        .unwrap();
+    assert_eq!(description.settings_version, 1, "the walk's schema is at 1");
+    let kind = description.kind.clone();
+    let versions = host.with_factory(|_, factory| {
+        (
+            factory.settings_version(&kind),
+            factory.settings_version("not.loaded"),
+        )
+    });
+    assert_eq!(
+        versions,
+        (Some(1), None),
+        "the factory knows the loaded plugins'"
+    );
+    let at_3 = SettingsSchema {
+        version: 3,
+        ..SettingsSchema::default()
+    };
+    assert_eq!(
+        super::settings_version(Some(&at_3)),
+        3,
+        "a schema's version"
+    );
+    assert_eq!(super::settings_version(None), 1, "without a schema");
+}
+
+#[test]
+fn a_plugin_at_settings_version_3_builds_only_descriptions_at_3() {
+    let mut host = host(&empty_folder("host-settings-version-3"));
+    let wasm = wasm("achart-test-plugin-random-walk");
+    let id = host.load_plugin(&wasm, &[]).unwrap();
+    let schema = host.plugins.get_mut(&id).unwrap().schema.as_mut().unwrap();
+    schema.version = 3;
+    let settings = defaults(schema);
+    let walk = host.add_node(&id, settings.clone()).unwrap();
+    let (_, description) = host
+        .graph()
+        .descriptions()
+        .find(|(node, _)| *node == walk)
+        .unwrap();
+    assert_eq!(description.settings_version, 3, "add_node's description");
+    let at_1 = NodeDescription {
+        kind: id.clone(),
+        settings,
+        settings_version: 1,
+    };
+    let (version, added) = host.with_factory(|graph, factory| {
+        (
+            factory.settings_version(&id),
+            graph.add_described(at_1, factory),
+        )
+    });
+    assert_eq!(version, Some(3), "the factory's");
+    assert_eq!(
+        added.unwrap_err().message,
+        "the settings are at settings version 1, and test.random-walk is at version 3",
+        "a description at another version is refused"
+    );
 }

@@ -688,7 +688,7 @@ fn undoing_a_feedback_disconnect_after_a_reload_keeps_history_from_the_armed_gat
     assert!(reloaded.graph.undo(&mut nodes).unwrap().is_step());
     // The redo now holds the disconnect, and the save keeps it.
     let loaded = Graph::load(&reloaded.graph.save(), &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     reloaded.graph = loaded.graph;
     reloaded.step(4..=7);
     // The loaded loop starts over as a new one does, and its gate has seen the order at 7.

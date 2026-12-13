@@ -79,6 +79,7 @@ pub fn graph(count: i32, stepped: bool) -> Result<(Graph, NodeId), String> {
     let description = NodeDescription {
         kind: "rows".into(),
         settings: Vec::new(),
+        settings_version: 1,
     };
     let rows = graph.add_node(Box::new(Rows { dataset }), description);
     if stepped {

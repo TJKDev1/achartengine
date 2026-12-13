@@ -257,7 +257,8 @@ pub enum HostEdit {
     },
     /// The undo history was replaced by `history`. A [load](crate::Graph::load) sets the
     /// history the graph was saved with, or an empty one if it dropped it, and an undo that
-    /// finds the history doesn't match the graph sets an empty one.
+    /// finds the history doesn't match the graph sets an empty one, as does
+    /// [`Graph::check_history`](crate::Graph::check_history) when it drops the history.
     SetHistory {
         /// The history, which is empty when it was cleared.
         history: SavedHistory,

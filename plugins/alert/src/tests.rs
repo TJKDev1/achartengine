@@ -69,6 +69,7 @@ fn describe(kind: &str) -> NodeDescription {
     NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
+        settings_version: 1,
     }
 }
 

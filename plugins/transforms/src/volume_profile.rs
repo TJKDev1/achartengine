@@ -47,6 +47,7 @@ use crate::f64_column::F64Column;
 /// let description = NodeDescription {
 ///     kind: "volume profile".to_owned(),
 ///     settings: Vec::new(),
+///     settings_version: 1,
 /// };
 /// graph.add_node(Box::new(profile), description);
 /// ```

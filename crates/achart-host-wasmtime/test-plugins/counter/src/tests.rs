@@ -24,6 +24,7 @@ impl Run {
         let description = NodeDescription {
             kind: "test.counter".into(),
             settings,
+            settings_version: 1,
         };
         let node = graph.add_node(node, description);
         Self {
@@ -145,6 +146,7 @@ fn a_reloaded_counter_counts_on_from_its_store() {
     let description = NodeDescription {
         kind: "test.counter#1".into(),
         settings,
+        settings_version: 1,
     };
     let node = graph.add_described(description, &mut modules).unwrap();
     let mut run = Run {

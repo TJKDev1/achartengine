@@ -473,6 +473,7 @@ fn a_description_survives_a_save() {
     let description = NodeDescription {
         kind: "walk".to_owned(),
         settings: vec![0x80],
+        settings_version: 1,
     };
     graph
         .add_described(description.clone(), &mut factory(RandomWalk::new(1.0)))

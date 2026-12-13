@@ -95,6 +95,7 @@ fn describe(kind: &str, settings: &Settings) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings: settings.encode().unwrap(),
+        settings_version: 1,
     }
 }
 
@@ -339,6 +340,7 @@ fn fixture_pass() -> SavedNode {
         description: NodeDescription {
             kind: String::from("pass"),
             settings: Vec::new(),
+            settings_version: 1,
         },
     }
 }
@@ -447,7 +449,10 @@ fn versions_1_and_2_open_with_no_history() {
             "version {version}"
         );
         let loaded = Graph::load(&read.graph, &mut factory).unwrap();
-        assert!(!loaded.history_dropped, "version {version}: none to drop");
+        assert!(
+            loaded.history_dropped.is_none(),
+            "version {version}: none to drop"
+        );
         assert!(
             !loaded.graph.can_undo() && !loaded.graph.can_redo(),
             "version {version}: nothing to undo or redo"
@@ -469,7 +474,7 @@ fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
     let (mut graph, workspace) = saved_chart();
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     let loaded = Graph::load(&read.graph, &mut factory).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     let mut reopened = loaded.graph;
     // Bounded, so a history that never empties fails instead of hanging.
     for step in 0..10 {
@@ -661,8 +666,8 @@ fn version_1_still_opens() {
                 SavedNode {
                     id: NodeId::from_index(3),
                     description: NodeDescription {
-                        kind: String::from("sma"),
                         settings: Vec::new(),
+                        ..describe("sma", &sma_settings)
                     },
                 },
             ],
@@ -929,6 +934,7 @@ fn written_history() -> SavedHistory {
         description: NodeDescription {
             kind: String::from("raw"),
             settings: vec![0x0a, 0xff],
+            settings_version: 1,
         },
     };
     SavedHistory {
@@ -1042,6 +1048,7 @@ fn writes_the_current_format() {
                     description: NodeDescription {
                         kind: String::from("raw"),
                         settings: vec![0x0a, 0xff],
+                        settings_version: 1,
                     },
                 },
             ],
@@ -1143,6 +1150,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
                     description: NodeDescription {
                         kind: String::from("x"),
                         settings: bytes,
+                        settings_version: 1,
                     },
                 }],
                 connections: Vec::new(),
@@ -2369,6 +2377,42 @@ fn the_format_holds_no_graph_windows_or_charts() {
     });
     assert!(!fits_format(&with_series), "a series");
     for edit in version_6_edits() {
+        let mut undone = plain.graph.clone();
+        undone.history.undo.push(vec![edit.clone()]);
+        assert!(!fits_format(&undone), "{edit:?} to undo");
+        let mut redone = plain.graph.clone();
+        redone.history.redo.push(vec![edit.clone()]);
+        assert!(!fits_format(&redone), "{edit:?} to redo");
+    }
+}
+
+#[test]
+fn the_format_holds_descriptions_at_settings_version_1_only() {
+    let (_, plain) = saved_chart();
+    let mut upgraded = plain.graph.clone();
+    upgraded.nodes[0].description.settings_version = 2;
+    assert!(
+        !fits_format(&upgraded),
+        "a description at settings version 2"
+    );
+    let mut node = plain.graph.nodes[0].clone();
+    let history_edits = |node: &SavedNode| {
+        [
+            SavedEdit::Restore { node: node.clone() },
+            SavedEdit::Replace { node: node.clone() },
+            SavedEdit::Restart {
+                node: node.id,
+                nodes: vec![node.clone()],
+            },
+        ]
+    };
+    for edit in history_edits(&node) {
+        let mut undone = plain.graph.clone();
+        undone.history.undo.push(vec![edit.clone()]);
+        assert!(fits_format(&undone), "{edit:?} at settings version 1");
+    }
+    node.description.settings_version = 2;
+    for edit in history_edits(&node) {
         let mut undone = plain.graph.clone();
         undone.history.undo.push(vec![edit.clone()]);
         assert!(!fits_format(&undone), "{edit:?} to undo");

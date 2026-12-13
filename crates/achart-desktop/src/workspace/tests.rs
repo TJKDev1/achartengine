@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    AppEdit, Drawing, LayerScope, NodeDescription, NodeId, SavedGraph, SavedHistory, SavedNode,
-    SettingsLayer, Timestamp, WindowId,
+    AppEdit, Drawing, HistoryDropped, LayerScope, NodeDescription, NodeId, SavedGraph,
+    SavedHistory, SavedNode, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
@@ -164,7 +164,7 @@ fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
     assert_eq!(opened.windows, windows(), "the windows");
     assert!(opened.unbuilt.is_empty(), "every node was built");
     assert!(opened.unconnected.is_empty(), "every connection was made");
-    assert!(!opened.history_dropped, "the history came back");
+    assert!(opened.history_dropped.is_none(), "the history came back");
     assert_eq!(
         reopened.host.graph().save(),
         graph,
@@ -254,7 +254,11 @@ fn nodes_of_a_plugin_that_isnt_loaded_are_saved_again() {
     let opened = without_sma.open_workspace(&folder).unwrap();
     assert_eq!(opened.unbuilt.len(), 1, "the average wasn't built");
     assert_eq!(opened.unconnected.len(), 1, "nor connected");
-    assert!(opened.history_dropped, "its history was dropped");
+    assert_eq!(
+        opened.history_dropped,
+        Some(HistoryDropped::Incomplete),
+        "its history was dropped"
+    );
     without_sma.save_workspace(&again, &[]).unwrap();
 
     let mut with_sma = reopening_host(&again.join(PLUGINS_FOLDER), &PLUGINS);
@@ -295,6 +299,7 @@ fn a_workspace_that_doesnt_open_leaves_the_host_as_it_was() {
         description: NodeDescription {
             kind: "test.random-walk".into(),
             settings: host.graph().save().nodes[0].description.settings.clone(),
+            settings_version: 1,
         },
     };
     let out_of_order = Workspace {
@@ -506,8 +511,8 @@ fn a_save_refuses_a_graph_with_windows_layers_or_app_edits() {
     assert!(matches!(error, WorkspaceError::NeedsVersion6), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "can't save the graph's windows, charts, owners, series, settings layers or app edits \
-         in workspace.json format version 5"
+        "can't save the graph's windows, charts, owners, series, settings layers, app edits or \
+         settings versions in workspace.json format version 5"
     );
     assert!(error.source().is_none());
     assert!(!folder.exists(), "nothing was written");

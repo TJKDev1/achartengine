@@ -252,16 +252,17 @@ The program does what an app does with a plugin. `main` reads the plugin's manif
 lists the permissions the plugin asks for, and grants them. An app asks the user which to
 approve first, and the host refuses any call the grants don't cover. This plugin asks for none.
 
-`settings_with_period_3` reads the plugin's settings schema, takes its defaults, sets the period
-to 3 and checks the result, as an app does with the values from its settings form.
+`main` reads the plugin's settings schema, and `settings_with_period_3` takes its defaults, sets
+the period to 3 and checks the result, as an app does with the values from its settings form.
 `plugin_node` compiles the module with wasmtime and starts it as a `PluginNode`. The node gets
 fuel, a budget of WebAssembly instructions for each request, and a memory limit, so a plugin
 that loops forever or allocates without end fails instead of hanging the app.
 
-`main` adds each node to the graph with a `NodeDescription`, the node's kind and settings, from
-which a host can build the node again for a replay or an undo. `Bars` is a source that holds
-eight bars and sends all of them as one `Change::Reset` each time it updates. The fourth bar's
-close is missing, to show what the plugin does with a gap.
+`main` adds each node to the graph with a `NodeDescription`, the node's kind, settings and
+settings version, from which a host can build the node again for a replay or an undo. The
+plugin's settings are at its schema's version, and `Bars` has no schema, so it uses 1. `Bars` is
+a source that holds eight bars and sends all of them as one `Change::Reset` each time it
+updates. The fourth bar's close is missing, to show what the plugin does with a gap.
 
 `main` then connects the output of `Bars` to the plugin's input and calls `graph.wake(bars)`,
 which asks the graph to update `Bars` in the next step even though nothing feeds it. The step
@@ -284,6 +285,7 @@ use achart_core::{
     Schema, Timestamp, Validity,
 };
 use achart_host::manifest::Role;
+use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
     Grants, HostServices, Limits, Logs, PluginNode, Runtime, check_settings, read_manifest,
     read_settings_schema,
@@ -309,12 +311,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     )?;
     // An app asks the user which of these permissions to approve. This program approves them all.
     let grants = Grants::new(&manifest, &manifest.permissions);
-    let settings = settings_with_period_3(&wasm)?;
+    let schema = read_settings_schema(&wasm)?.ok_or("the plugin declares no settings")?;
+    let settings = settings_with_period_3(&schema)?;
     let plugin = plugin_node(&wasm, grants, &settings)?;
 
     let mut graph = Graph::new();
-    let bars = graph.add_node(Box::new(Bars::new()?), description("bars", Vec::new()));
-    let sma = graph.add_node(plugin, description(&manifest.id, settings));
+    // `Bars` has no settings schema, so its settings are at settings version 1.
+    let bars = graph.add_node(Box::new(Bars::new()?), description("bars", Vec::new(), 1));
+    let sma = graph.add_node(plugin, description(&manifest.id, settings, schema.version));
     graph.connect(bars.output(0), sma.input(0))?;
 
     graph.wake(bars);
@@ -331,10 +335,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// The plugin's default settings with a period of 3, checked against its settings schema as a
 /// host checks them.
-fn settings_with_period_3(wasm: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
-    let schema = read_settings_schema(wasm)?.ok_or("the plugin declares no settings")?;
+fn settings_with_period_3(schema: &SettingsSchema) -> Result<Vec<u8>, Box<dyn Error>> {
     let settings = schema.defaults().with("period", 3_i64).encode()?;
-    check_settings(&schema, &settings)?;
+    check_settings(schema, &settings)?;
     Ok(settings)
 }
 
@@ -361,11 +364,13 @@ fn plugin_node(
     Ok(Box::new(node))
 }
 
-/// What a host records about a node, so a replay or an undo can build it again.
-fn description(kind: &str, settings: Vec<u8>) -> NodeDescription {
+/// What a host records about a node, so a replay or an undo can build it again: its kind, and
+/// its settings at the settings version of the schema they were made for.
+fn description(kind: &str, settings: Vec<u8>, settings_version: u32) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings,
+        settings_version,
     }
 }
 

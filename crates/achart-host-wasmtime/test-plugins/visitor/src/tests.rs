@@ -16,6 +16,7 @@ fn add(host: &TestHost, graph: &mut Graph, package: &str, kind: &str) -> (NodeId
     let description = NodeDescription {
         kind: kind.into(),
         settings,
+        settings_version: 1,
     };
     (graph.add_node(node, description), link)
 }

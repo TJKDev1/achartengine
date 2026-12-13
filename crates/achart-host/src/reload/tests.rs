@@ -1,6 +1,6 @@
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
-    NodeDescription, NodeError, NodeId, Schema, Timestamp,
+    NodeDescription, NodeError, NodeFactory, NodeId, Schema, Timestamp,
 };
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
@@ -113,6 +113,7 @@ fn describe(kind: &str, setting: u8) -> NodeDescription {
     NodeDescription {
         kind: kind.to_owned(),
         settings: vec![setting],
+        settings_version: 1,
     }
 }
 
@@ -233,7 +234,7 @@ fn a_failed_reload_leaves_the_graph_unchanged() {
             "plugin#2",
             &mut old_modules_only
         ),
-        Err(ReloadError {
+        Err(ReloadError::Build {
             node: fixture.first,
             error: NodeError {
                 message: "the new module doesn't compile".to_owned(),
@@ -318,7 +319,7 @@ fn reloading_a_plugin_without_nodes_changes_nothing() {
 
 #[test]
 fn errors_say_which_node_failed() {
-    let error = ReloadError {
+    let error = ReloadError::Build {
         node: Fixture::new().first,
         error: NodeError {
             message: "the new module doesn't compile".to_owned(),
@@ -328,4 +329,93 @@ fn errors_say_which_node_failed() {
         error.to_string(),
         "couldn't build node 0 again: the new module doesn't compile"
     );
+    let error = ReloadError::OtherSettingsVersion {
+        node: NodeId::from_index(2),
+        saved: 1,
+        installed: 2,
+    };
+    assert_eq!(
+        error.to_string(),
+        "can't build node 2 again at settings version 2, since its settings are at version 1"
+    );
+}
+
+/// The test factory, building `plugin#2` at settings version `0`.
+struct NewModuleAt(u32);
+
+impl NodeFactory for NewModuleAt {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
+        factory(description)
+    }
+
+    fn settings_version(&self, kind: &str) -> Option<u32> {
+        (kind == "plugin#2").then_some(self.0)
+    }
+}
+
+#[test]
+fn a_reload_to_another_settings_version_is_refused() {
+    let mut fixture = Fixture::new();
+    let before = fixture.kinds();
+    assert_eq!(
+        reload(
+            &mut fixture.graph,
+            "plugin#1",
+            "plugin#2",
+            &mut NewModuleAt(2)
+        ),
+        Err(ReloadError::OtherSettingsVersion {
+            node: fixture.first,
+            saved: 1,
+            installed: 2,
+        })
+    );
+    assert_eq!(fixture.kinds(), before, "every node keeps its description");
+    assert_eq!(
+        reload(
+            &mut fixture.graph,
+            "plugin#1",
+            "plugin#2",
+            &mut NewModuleAt(1)
+        ),
+        Ok(vec![fixture.first, fixture.second]),
+        "the same version"
+    );
+}
+
+#[test]
+fn a_reload_keeps_each_nodes_settings_version() {
+    let at_3 = NodeDescription {
+        settings_version: 3,
+        ..describe("plugin#1", 3)
+    };
+    let factories: [(&str, Box<dyn NodeFactory>); 2] = [
+        ("a factory at the version", Box::new(NewModuleAt(3))),
+        ("a factory that knows none", Box::new(factory)),
+    ];
+    for (case, mut factory) in factories {
+        let factory = &mut *factory;
+        let mut graph = Graph::new();
+        let node = graph.add_described(at_3.clone(), factory).unwrap();
+        assert_eq!(
+            reload(&mut graph, "plugin#1", "plugin#2", factory),
+            Ok(vec![node]),
+            "{case}"
+        );
+        let kept = graph
+            .descriptions()
+            .map(|(_, description)| description.clone());
+        assert_eq!(
+            kept.collect::<Vec<_>>(),
+            vec![NodeDescription {
+                kind: "plugin#2".to_owned(),
+                ..at_3.clone()
+            }],
+            "{case}"
+        );
+    }
 }

@@ -583,7 +583,7 @@ fn undo_after_a_reload_takes_back_a_feedback_connection() {
         "the history keeps the edge's kind"
     );
     let loaded = Graph::load(&saved, &mut nodes).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     let mut reloaded = loaded.graph;
     assert_eq!(
         reloaded.undo(&mut nodes).map(|walked| walked.is_step()),

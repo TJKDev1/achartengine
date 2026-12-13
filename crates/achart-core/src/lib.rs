@@ -70,6 +70,7 @@
 //! let description = NodeDescription {
 //!     kind: "fixed-closes".into(),
 //!     settings: Vec::new(),
+//!     settings_version: 1,
 //! };
 //! let source = graph.add_node(Box::new(FixedCloses(closes.clone())), description);
 //! assert!(graph.step(Timestamp(0)).is_ok());
@@ -109,10 +110,10 @@ pub use dataset::{Dataset, DatasetError, EditError};
 pub use description::{NodeDescription, NodeFactory};
 pub use drawing::{Drawing, DrawingId};
 pub use graph::{
-    AppEdit, ConnectError, Connection, Context, Edge, Graph, Input, InputPort, LoadError, Loaded,
-    MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError, ReplayError, RestartError,
-    RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected,
-    UndoError, Walked,
+    AppEdit, ConnectError, Connection, Context, Edge, Graph, HistoryDropped, Input, InputPort,
+    LoadError, Loaded, MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError,
+    ReplayError, RestartError, RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedSeries, Unbuilt, Unconnected, UndoError, Walked,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use layer::{LayerError, LayerScope, SettingsLayer};

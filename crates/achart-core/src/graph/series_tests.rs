@@ -496,7 +496,7 @@ fn a_save_keeps_the_series_with_their_ids_in_order() {
     let ids: Vec<u64> = saved.series.iter().map(|saved| saved.id.0).collect();
     assert_eq!(ids, vec![3, 1, 2], "the graph's order, with the ids");
     let mut loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
-    assert!(!loaded.history_dropped, "the history fits");
+    assert!(loaded.history_dropped.is_none(), "the history fits");
     assert_eq!(order(&loaded.graph), order(&graph), "the same series");
     assert_eq!(loaded.graph.save(), saved, "and the same save");
     assert_eq!(
@@ -609,6 +609,7 @@ fn drops_history(saved: &SavedGraph) -> bool {
     Graph::load(saved, &mut factory(RandomWalk::new(1.0)))
         .unwrap()
         .history_dropped
+        .is_some()
 }
 
 #[test]
@@ -702,7 +703,7 @@ fn a_loaded_history_reserves_the_series_ids_it_names() {
         series: line(0, None, &[]),
     }]];
     let mut loaded = Graph::load(&saved, &mut factory(RandomWalk::new(1.0))).unwrap();
-    assert!(!loaded.history_dropped);
+    assert!(loaded.history_dropped.is_none());
     assert_eq!(loaded.graph.add_series(line(1, None, &[])), Ok(SeriesId(7)));
 }
 

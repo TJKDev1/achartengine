@@ -7,9 +7,9 @@ use std::rc::{Rc, Weak};
 
 use achart_core::Change;
 use achart_core::{
-    Context, Graph, Input, JournalStep, LoadError, Node, NodeDescription, NodeError, NodeFactory,
-    NodeId, ReplaceError, ReplayError, RestartError, SavedGraph, Schema, Unbuilt, Unconnected,
-    UndoError, Walked,
+    Context, Graph, HistoryDropped, Input, JournalStep, LoadError, Node, NodeDescription,
+    NodeError, NodeFactory, NodeId, ReplaceError, ReplayError, RestartError, SavedGraph, Schema,
+    Unbuilt, Unconnected, UndoError, Walked,
 };
 use achart_host::{
     Bus, Grants, HostServices, Limits, Logs, NodeLink, PluginNode, Runtime, StorageBackend,
@@ -17,7 +17,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::WasmtimeRuntime;
 
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES};
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, settings_version};
 use crate::DesktopError;
 use crate::storage::FileStorage;
 
@@ -50,7 +50,8 @@ impl Host {
     /// # Errors
     ///
     /// What [`Graph::replace`] reports: no such node, or the plugin isn't loaded, refuses the
-    /// settings or fails to start. The graph is then unchanged.
+    /// settings or fails to start. The factory refuses settings at another settings version
+    /// than the plugin's. The graph is then unchanged.
     pub fn replace(
         &mut self,
         node: NodeId,
@@ -103,12 +104,9 @@ impl Host {
     }
 
     /// Builds `saved` with the host's factory and runs it in place of the graph, keeping the
-    /// links of its nodes. Returns what [`Graph::load`] couldn't build and connect, and whether
-    /// it dropped the undo history.
-    pub(crate) fn run_loaded(
-        &mut self,
-        saved: &SavedGraph,
-    ) -> Result<(Vec<Unbuilt>, Vec<Unconnected>, bool), LoadError> {
+    /// links of its nodes. Returns what [`Graph::load`] couldn't build and connect, and why it
+    /// dropped the undo history, if it did.
+    pub(crate) fn run_loaded(&mut self, saved: &SavedGraph) -> Result<LoadReport, LoadError> {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
@@ -123,7 +121,11 @@ impl Host {
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
         keep_links(&mut self.links, built);
-        Ok((loaded.unbuilt, loaded.unconnected, loaded.history_dropped))
+        Ok(LoadReport {
+            unbuilt: loaded.unbuilt,
+            unconnected: loaded.unconnected,
+            history_dropped: loaded.history_dropped,
+        })
     }
 
     /// Starts a node from `description` with the host's factory and returns it, with the link
@@ -182,6 +184,16 @@ struct Factory<'a> {
     built: Vec<(NodeId, Linked)>,
 }
 
+/// What [`Host::run_loaded`] couldn't put in the graph: [`Graph::load`]'s report.
+pub(crate) struct LoadReport {
+    /// The nodes it couldn't build.
+    pub(crate) unbuilt: Vec<Unbuilt>,
+    /// The connections it couldn't make.
+    pub(crate) unconnected: Vec<Unconnected>,
+    /// Why it dropped the undo history, if it did.
+    pub(crate) history_dropped: Option<HistoryDropped>,
+}
+
 impl NodeFactory for Factory<'_> {
     fn build(
         &mut self,
@@ -208,6 +220,11 @@ impl NodeFactory for Factory<'_> {
         self.built.push((node, linked));
         Ok(built)
     }
+
+    fn settings_version(&self, kind: &str) -> Option<u32> {
+        let loaded = self.plugins.get(kind)?;
+        Some(settings_version(loaded.schema.as_ref()))
+    }
 }
 
 impl Factory<'_> {
@@ -221,6 +238,15 @@ impl Factory<'_> {
             .plugins
             .get(&description.kind)
             .ok_or_else(|| DesktopError::UnknownPlugin(description.kind.clone()))?;
+        let installed = settings_version(loaded.schema.as_ref());
+        if description.settings_version != installed {
+            return Err(DesktopError::Node(NodeError {
+                message: format!(
+                    "the settings are at settings version {}, and {} is at version {installed}",
+                    description.settings_version, description.kind
+                ),
+            }));
+        }
         if let Some(schema) = &loaded.schema {
             check_settings(schema, &description.settings)?;
         }

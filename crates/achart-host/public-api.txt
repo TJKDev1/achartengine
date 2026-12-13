@@ -190,6 +190,34 @@ impl core::marker::Unpin for achart_host::PluginError
 impl core::marker::UnsafeUnpin for achart_host::PluginError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
+pub enum achart_host::ReloadError
+pub achart_host::ReloadError::Build
+pub achart_host::ReloadError::Build::error: achart_core::graph::NodeError
+pub achart_host::ReloadError::Build::node: achart_core::graph::NodeId
+pub achart_host::ReloadError::OtherSettingsVersion
+pub achart_host::ReloadError::OtherSettingsVersion::installed: u32
+pub achart_host::ReloadError::OtherSettingsVersion::node: achart_core::graph::NodeId
+pub achart_host::ReloadError::OtherSettingsVersion::saved: u32
+impl core::clone::Clone for achart_host::ReloadError
+pub fn achart_host::ReloadError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ReloadError
+impl core::cmp::PartialEq for achart_host::ReloadError
+pub fn achart_host::ReloadError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::ReloadError
+impl core::fmt::Debug for achart_host::ReloadError
+pub fn achart_host::ReloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::ReloadError
+pub fn achart_host::ReloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::ReloadError
+impl core::marker::Forget for achart_host::ReloadError
+impl core::marker::Freeze for achart_host::ReloadError
+impl core::marker::Move for achart_host::ReloadError
+impl core::marker::Send for achart_host::ReloadError
+impl core::marker::Sync for achart_host::ReloadError
+impl core::marker::Unpin for achart_host::ReloadError
+impl core::marker::UnsafeUnpin for achart_host::ReloadError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReloadError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ReloadError
 pub enum achart_host::Scheme
 pub achart_host::Scheme::Http
 pub achart_host::Scheme::Https
@@ -1007,29 +1035,6 @@ impl core::marker::Unpin for achart_host::Region
 impl core::marker::UnsafeUnpin for achart_host::Region
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
-pub struct achart_host::ReloadError
-pub achart_host::ReloadError::error: achart_core::graph::NodeError
-pub achart_host::ReloadError::node: achart_core::graph::NodeId
-impl core::clone::Clone for achart_host::ReloadError
-pub fn achart_host::ReloadError::clone(&self) -> Self
-impl core::cmp::Eq for achart_host::ReloadError
-impl core::cmp::PartialEq for achart_host::ReloadError
-pub fn achart_host::ReloadError::eq(&self, &Self) -> bool
-impl core::error::Error for achart_host::ReloadError
-impl core::fmt::Debug for achart_host::ReloadError
-pub fn achart_host::ReloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for achart_host::ReloadError
-pub fn achart_host::ReloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_host::ReloadError
-impl core::marker::Forget for achart_host::ReloadError
-impl core::marker::Freeze for achart_host::ReloadError
-impl core::marker::Move for achart_host::ReloadError
-impl core::marker::Send for achart_host::ReloadError
-impl core::marker::Sync for achart_host::ReloadError
-impl core::marker::Unpin for achart_host::ReloadError
-impl core::marker::UnsafeUnpin for achart_host::ReloadError
-impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReloadError
-impl core::panic::unwind_safe::UnwindSafe for achart_host::ReloadError
 pub struct achart_host::Resolved
 pub achart_host::Resolved::settings: achart_abi::settings::Settings
 pub achart_host::Resolved::warnings: alloc::vec::Vec<achart_host::Warning>
