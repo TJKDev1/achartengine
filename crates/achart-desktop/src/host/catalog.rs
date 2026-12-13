@@ -38,11 +38,11 @@ impl Host {
     /// your defaults and the workspace's values. A workspace with no node of the plugin has no
     /// copy yet, so `your_defaults`, the plugin's section of the preferences file, stands in
     /// for it. The catalog runs with the plugin's grants, serves the app over the bus, keeps its
-    /// store apart from its nodes' and outside the workspace, and gets no commands, and no
-    /// secrets, as the host gives its nodes none. It reaches the network as the plugin's nodes do, under the plugin's
-    /// id, so their requests share the plugin's place in the queue, and closing it closes the
-    /// connections and event streams it opened. It isn't a node, so nothing it does reaches
-    /// the graph, the journal or the undo history.
+    /// store apart from its nodes' and outside the workspace, and gets no commands and no
+    /// secrets, as the host gives its nodes none. It reaches the network as the plugin's nodes
+    /// do, under the plugin's id, so their requests share the plugin's place in the queue, and
+    /// closing it closes the connections and event streams it opened. It isn't a node, so
+    /// nothing it does reaches the graph, the journal or the undo history.
     ///
     /// The app sends it a request for each page with [`Bus::call_catalog`] on
     /// [`bus`](Self::bus), and [`step_catalogs`](Self::step_catalogs) runs it.
