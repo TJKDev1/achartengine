@@ -689,3 +689,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 - The workspace, strict lints and CI. CI also checks the crates build for `wasm32`, snapshots
   each crate's public API and runs mutation tests.
+- `achart-bench` holds the scenarios of ADR 0070's budgets once, timed with criterion
+  (`benches/times.rs`) and counted with gungraun on Linux (`benches/counts.rs`): frames, crosshair
+  moves, graph steps, dataset edits, settings resolution, workspace open and save, series, both
+  frontends' work per draw command, ABI messages and plugin calls of every role that exists.
+  `bench/budgets.toml` lists every time and memory budget, and `scripts/check-budgets.sh`
+  compares criterion's medians with them before a release. `scripts/public-api.sh` leaves out
+  crates with `publish = false` (#408, #409, #410).

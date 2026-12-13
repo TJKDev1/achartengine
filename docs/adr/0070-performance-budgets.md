@@ -292,10 +292,13 @@ encoding and decoding, and the wgpu and Canvas2D frontends' work per draw comman
 runs for at least 100,000 instructions, looping over many messages or rows if it has to, so that a
 few added instructions don't count as a regression.
 
-A frame benchmark stops where the frontend's CPU work ends. Under criterion on a Mac it draws to a
-real wgpu device and stops at `Queue::submit`. Counted under Valgrind there is no GPU, so it stops
-at the draw list and the frontend's CPU-side work on it: the wgpu frontend's mesh building without
-a device, and the Canvas2D frontend drawing into its `Recorder` (ADR 0068).
+A frame benchmark stops where the frontend's CPU work ends. Under criterion on a Mac it draws with
+the wgpu frontend into a texture on the real device, with no window, and stops at
+`Queue::submit`; these are the frames the budgets name. CI has no GPU, so the counted frames stop
+at the wgpu frontend's `Tessellator`, the triangles and vertex bytes the renderer builds on the CPU
+and draws through, and criterion times that path too, under `frame_cpu` and `crosshair_cpu`. The
+Canvas2D frontend's work into its `Recorder` (ADR 0068) isn't part of a frame: it is counted and
+timed per draw command, beside the wgpu frontend's.
 
 DHAT counts what the program allocates on its heap, and wasmtime maps each instance's linear memory
 with `mmap`, which DHAT doesn't see. So each memory scenario also reports the size of every

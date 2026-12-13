@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Writes each workspace library's public API to public-api.txt in its folder (DESIGN §6.5).
+# Writes each workspace library's public API to public-api.txt in its folder (DESIGN §6.5),
+# except unpublished ones.
 # The files are committed, so any public API change shows up as a diff in review. CI reruns
 # this and fails if a file changed; rerun it locally and commit the result when that happens.
 #
@@ -12,9 +13,11 @@ set -euo pipefail
 toolchain=nightly-2026-11-25
 rustup toolchain install "$toolchain" --profile minimal >/dev/null
 
-# Library crates as "name directory". jq on Windows prints CRLF; strip the CR.
+# Library crates as "name directory", leaving out those with `publish = false`, such as
+# `achart-bench`, which have no API of their own (ADR 0070). jq on Windows prints CRLF; strip
+# the CR.
 crates=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '
-  .packages[] | select(any(.targets[]; .kind | index("lib")))
+  .packages[] | select(any(.targets[]; .kind | index("lib")) and .publish != [])
   | "\(.name) \(.manifest_path | rtrimstr("Cargo.toml"))"' | tr -d '\r')
 
 while read -r crate dir; do

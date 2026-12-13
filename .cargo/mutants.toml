@@ -9,7 +9,7 @@ exclude_re = [
   # Sources, catalogs and the visitor and panel test plugins have no inputs, so replacing `inputs` with
   # `vec![]` returns the same empty list and no test can tell. Add a node here only when its
   # `inputs` is `Vec::new()`.
-  "<impl Node for (Bars|Clicker|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor)>::inputs",
+  "<impl Node for (Bars|Clicker|Counter|CsvBars|Fetcher|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor|Walk)>::inputs",
   # Sinks, the visitor test plugin and the catalog test plugin's catalog (`Symbols`) have no
   # outputs, so replacing `outputs` with `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|Symbols|Visitor)>::outputs",
@@ -86,9 +86,17 @@ exclude_re = [
   'achart-host-wasmtime/src/cache\.rs:.* replace < with <= in ModuleCache::remove_stale_partials',
 ]
 
-# The renderer talks to a GPU and a window, which CI doesn't have. The code that can run
-# without them lives beside it and is tested there: turning draw lists into triangles in
-# `mesh.rs`, and what to do when the surface gives no frame in `frame.rs`.
-# The `candles` example is the check for the rest.
+# The renderer talks to a GPU and a window, which CI doesn't have, and so does the texture
+# renderer in `renderer/`. The code that can run without them lives beside it and is tested
+# there: turning draw lists into triangles in `mesh.rs` and `tessellator.rs`, and what to do
+# when the surface gives no frame in `frame.rs`. The `candles` example and the frame benchmarks
+# are the check for the rest.
 # The demo is a binary with no tests: running it is the check for it.
-exclude_globs = ["crates/achart-frontend-wgpu/src/renderer.rs", "demo/**"]
+# `achart-bench` is benchmark code with no API of its own: running the benchmarks is the check
+# for it (ADR 0070).
+exclude_globs = [
+  "crates/achart-frontend-wgpu/src/renderer.rs",
+  "crates/achart-frontend-wgpu/src/renderer/**",
+  "demo/**",
+  "bench/**",
+]

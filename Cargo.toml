@@ -6,6 +6,7 @@ members = [
   "plugins/*",
   "examples/first-plugin/*",
   "demo",
+  "bench",
 ]
 
 [workspace.package]

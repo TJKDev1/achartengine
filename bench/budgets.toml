@@ -1,0 +1,181 @@
+# The time and memory budgets of ADR 0070, on the reference machine: the M1 Max MacBook Pro,
+# on mains power, with no build running.
+#
+# A `benchmark` row names the criterion benchmarks of `benches/times.rs` that check it, and its
+# budget is their median; `scripts/check-budgets.sh` compares them before a release. A
+# `profiled` row is checked by hand against the profiling of the issue it names. A row whose
+# benchmark waits for the engine names the issue it waits for in `pending`, and the check skips
+# it. A row known to miss its budget names the issue that fixes it in `missed`: the check prints
+# the miss and doesn't fail on it (ADR 0070).
+#
+# Raise or lower a budget only in a PR that says why, with the measurement before and after
+# (ADR 0070). The size budgets stay in `scripts/check-wasm-size.sh` and ADR 0068's
+# `scripts/check-web-size.sh`, which CI checks exactly.
+
+[[budget]]
+what = "A pan or zoom frame of the standard chart, 1,000 rows in view"
+milliseconds = 4.0
+checked_by = "benchmark"
+benchmarks = ["frame/native/pan/1000", "frame/native/zoom/1000"]
+
+[[budget]]
+what = "A pan or zoom frame of the standard chart, 100,000 rows in view"
+milliseconds = 8.0
+checked_by = "benchmark"
+benchmarks = ["frame/native/pan/100000", "frame/native/zoom/100000"]
+
+[[budget]]
+what = "A pan or zoom frame of the plugin standard chart, 100,000 rows in view"
+milliseconds = 8.0
+checked_by = "benchmark"
+benchmarks = ["frame/plugin/pan/100000", "frame/plugin/zoom/100000"]
+# Missed while the candle plugin's Draw takes twice the native one's time.
+missed = 452
+
+[[budget]]
+what = "A pan or zoom frame of the standard chart, 1,000,000 rows in view"
+milliseconds = 8.0
+checked_by = "benchmark"
+benchmarks = ["frame/native/pan/1000000", "frame/native/zoom/1000000"]
+# Missed until the series stop visiting every row in view.
+missed = 293
+
+[[budget]]
+what = "A crosshair move over the standard chart, at 1,000 and 100,000 rows"
+milliseconds = 4.0
+checked_by = "benchmark"
+benchmarks = ["crosshair/1000", "crosshair/100000"]
+
+[[budget]]
+what = "A crosshair move over the standard chart, at 1,000,000 rows"
+milliseconds = 4.0
+checked_by = "benchmark"
+benchmarks = ["crosshair/1000000"]
+# Missed while each move refits every axis over every row in view.
+missed = 453
+
+[[budget]]
+what = "A crosshair move over a 2 by 2 layout of linked standard charts, 1,000 rows each"
+milliseconds = 8.0
+checked_by = "benchmark"
+benchmarks = ["crosshair/linked_2x2/1000"]
+
+[[budget]]
+what = "Desktop start to the first chart, launched again"
+milliseconds = 500.0
+checked_by = "profiled"
+issue = 412
+
+[[budget]]
+what = "Desktop start to the first chart, first launch after an install or a plugin update"
+milliseconds = 2000.0
+checked_by = "profiled"
+issue = 412
+
+[[budget]]
+what = "Lite web start to the first chart"
+milliseconds = 100.0
+checked_by = "profiled"
+issue = 413
+
+[[budget]]
+what = "Open the large workspace: Workspace::from_json and Graph::load"
+milliseconds = 20.0
+checked_by = "benchmark"
+benchmarks = ["workspace/open"]
+
+[[budget]]
+what = "Save the large workspace: Graph::save and Workspace::to_json"
+milliseconds = 10.0
+checked_by = "benchmark"
+benchmarks = ["workspace/save"]
+
+[[budget]]
+what = "Open the large workspace in the desktop host, to every window's first frame"
+milliseconds = 1000.0
+checked_by = "profiled"
+issue = 412
+
+[[budget]]
+what = "Memory of the desktop host with one plugin standard chart of 100,000 rows"
+megabytes = 200
+checked_by = "profiled"
+issue = 412
+
+[[budget]]
+what = "Memory of each further plugin standard chart of 100,000 rows, on another symbol"
+megabytes = 32
+checked_by = "profiled"
+issue = 412
+
+[[budget]]
+what = "Memory a lite web page gains from one standard chart of 100,000 rows"
+megabytes = 32
+checked_by = "profiled"
+issue = 413
+
+[[budget]]
+what = "Plugin call, compute: Update with one changed row on one input, the SMA plugin"
+milliseconds = 0.02
+checked_by = "benchmark"
+benchmarks = ["plugin_call/compute"]
+
+[[budget]]
+what = "Plugin call, sink: Update with one changed row, the alert plugin"
+milliseconds = 0.02
+checked_by = "benchmark"
+benchmarks = ["plugin_call/sink"]
+
+[[budget]]
+what = "Plugin call, source: Update that appends 1,000 rows, the random-walk test plugin"
+milliseconds = 0.2
+checked_by = "benchmark"
+benchmarks = ["plugin_call/source"]
+
+[[budget]]
+what = "Plugin call, tool: Create, Drag or Draw of one trendline, each"
+milliseconds = 0.02
+checked_by = "benchmark"
+benchmarks = [
+  "plugin_call/tool_create",
+  "plugin_call/tool_drag",
+  "plugin_call/tool_draw",
+]
+
+[[budget]]
+what = "Plugin call, series: Feed of one changed row, the candle plugin"
+milliseconds = 0.02
+checked_by = "benchmark"
+benchmarks = ["plugin_call/series_feed"]
+
+[[budget]]
+what = "Plugin call, series: Draw of the candle plugin with 100,000 rows in view"
+milliseconds = 2.0
+checked_by = "benchmark"
+benchmarks = ["plugin_call/series_draw"]
+# Also at most twice the native candles' draw, `series/candles/draw/100000` (ADR 0065).
+
+[[budget]]
+what = "Plugin call, panel: View of a panel of 100 widgets"
+milliseconds = 1.0
+checked_by = "benchmark"
+benchmarks = ["plugin_call/panel_view"]
+
+[[budget]]
+what = "Plugin call, panel: Input of one pointer or key event"
+milliseconds = 0.1
+checked_by = "benchmark"
+benchmarks = ["plugin_call/panel_input"]
+
+[[budget]]
+what = "Plugin call, shell: View of a window with 4 panels and its chart layout"
+milliseconds = 0.2
+checked_by = "benchmark"
+benchmarks = []
+pending = 306
+
+[[budget]]
+what = "Plugin call, any role: instantiating from a compiled module, and Init"
+milliseconds = 1.0
+checked_by = "benchmark"
+benchmarks = ["plugin/instantiate"]
