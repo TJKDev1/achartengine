@@ -102,6 +102,7 @@
 //! | Polyline command | `[3, stroke, [point, ...]]` |
 //! | Text command | `[4, origin: point, content: str, size: length, color: paint, font, weight]` |
 //! | Clip command | `[5, offset: point, rect, [command, ...]]`, at most [`MAX_CLIP_DEPTH`] clips deep |
+//! | Stroke rects command | `[6, stroke, [rect, ...]]` |
 //! | Disc shape | `[0, center: point, radius: f32]` |
 //! | Segment shape | `[1, [point, point]]` |
 //! | Rect shape | `[2, rect]` |

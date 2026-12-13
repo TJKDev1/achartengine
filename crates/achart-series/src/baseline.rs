@@ -114,6 +114,7 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
                 | Command::Text { .. }
                 | Command::Clip { .. } => None,
             })

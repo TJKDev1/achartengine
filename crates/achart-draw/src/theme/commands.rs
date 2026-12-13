@@ -18,7 +18,9 @@ impl Theme {
                 Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
                     *color = Paint::Color(self.paint(*color, step));
                 }
-                Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
+                Command::Segments { stroke, .. }
+                | Command::Polyline { stroke, .. }
+                | Command::StrokeRects { stroke, .. } => {
                     *stroke = Stroke {
                         color: Paint::Color(self.paint(stroke.color, step)),
                         width: Length::Pixels(self.pixels(stroke.width)),

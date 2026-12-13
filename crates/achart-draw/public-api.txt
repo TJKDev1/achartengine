@@ -1507,6 +1507,9 @@ pub achart_draw::Command::Polyline::stroke: achart_draw::Stroke
 pub achart_draw::Command::Segments
 pub achart_draw::Command::Segments::segments: alloc::vec::Vec<[achart_draw::Point; 2]>
 pub achart_draw::Command::Segments::stroke: achart_draw::Stroke
+pub achart_draw::Command::StrokeRects
+pub achart_draw::Command::StrokeRects::rects: alloc::vec::Vec<achart_draw::Rect>
+pub achart_draw::Command::StrokeRects::stroke: achart_draw::Stroke
 pub achart_draw::Command::Text
 pub achart_draw::Command::Text::color: achart_draw::Paint
 pub achart_draw::Command::Text::content: alloc::string::String

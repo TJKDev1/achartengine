@@ -165,6 +165,7 @@ pub fn leaves(commands: &[Command]) -> Vec<&Command> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Text { .. } => leaves.push(command),
         }
     }

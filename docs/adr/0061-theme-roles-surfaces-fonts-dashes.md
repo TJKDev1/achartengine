@@ -229,7 +229,9 @@ following `color.last-price`.
 The candle series always draws a candle's wick in two parts, above and below the body, and its
 border as an outline inside the body's edge, `width.thin` wide. A body of `#00000000` then draws
 a hollow candle without the series knowing the colour, which 0039 keeps out of a series' output,
-and a filled body looks as it does now.
+and a filled body looks as it does now. The series sends its outlines as rectangles in a
+`StrokeRects` command, and the frontend moves each line in by half its width once it has resolved
+the width's token to pixels (#389).
 
 Four of the app's tokens leave the theme. `candle-width` decides where the series puts its bodies,
 and 0039 keeps such lengths in the series' styles so that a theme change never runs a node; it
@@ -285,8 +287,9 @@ drawn length of 0 is a round dot as wide as the line. The limit keeps a dash a f
 picked a line style, and may declare dash tokens of its own. Across the ABI a dash is
 `[0, pattern]` or `[1, name]`.
 
-The pattern starts at the first point of a `Polyline` and runs on through its corners, and starts
-again at the first point of each segment of `Segments`. A series line's first point is the first
+The pattern starts at the first point of a `Polyline` and runs on through its corners, starts
+again at the first point of each segment of `Segments`, and starts at the top-left corner of each
+rectangle of `StrokeRects`, running clockwise. A series line's first point is the first
 bar in view, so its dashes shift while the user pans. Fixing them to the data would need the
 line's length from a bar out of view, which the series doesn't draw, and other charting apps
 shift theirs too.

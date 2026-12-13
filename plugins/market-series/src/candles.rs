@@ -15,7 +15,7 @@ use achart_series::{SeriesError, ValueScale};
 pub struct CandleColors {
     /// The body's fill. A see-through fill draws a hollow candle.
     pub body: Paint,
-    /// The outline on the body's edge.
+    /// The outline inside the body's edge.
     pub border: Paint,
     /// The wick above and below the body.
     pub wick: Paint,
@@ -74,10 +74,10 @@ impl Default for CandleStyle {
 /// scale. A `body_fraction` outside 0 to 1 is clamped to that range.
 ///
 /// A wick is drawn in two parts, from the high to the body and from the body to the low, so a
-/// see-through body shows no wick through it. Each body's outline runs around its edge as a
-/// closed line. The commands come in this order: up wicks, down wicks, up bodies, down bodies,
-/// then the outlines of the up bodies and of the down bodies, one line each. Empty commands are
-/// left out.
+/// see-through body shows no wick through it. Each body's outline lies inside its edge, so a
+/// thick outline doesn't make the body look wider (ADR 0061). The commands come in this order: up
+/// wicks, down wicks, up bodies, down bodies, then the outlines of the up bodies and of the down
+/// bodies, as one [`Command::StrokeRects`] each. Empty commands are left out.
 ///
 /// # Errors
 ///
@@ -139,15 +139,6 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
         width: style.line_width,
         dash: Dash::SOLID,
     };
-    let outlines: Vec<Command> = [(&up.bodies, style.up), (&down.bodies, style.down)]
-        .into_iter()
-        .flat_map(|(rects, colors)| {
-            rects.iter().map(move |&rect| Command::Polyline {
-                stroke: stroke_in(colors.border),
-                points: outline(rect),
-            })
-        })
-        .collect();
     let mut commands = Vec::new();
     for (segments, colors) in [(up.wicks, style.up), (down.wicks, style.down)] {
         if !segments.is_empty() {
@@ -155,29 +146,21 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
             commands.push(Command::Segments { stroke, segments });
         }
     }
-    for (rects, colors) in [(up.bodies, style.up), (down.bodies, style.down)] {
+    for (rects, colors) in [(&up.bodies, style.up), (&down.bodies, style.down)] {
         if !rects.is_empty() {
             commands.push(Command::FillRects {
                 color: colors.body,
-                rects,
+                rects: rects.clone(),
             });
         }
     }
-    commands.extend(outlines);
+    for (rects, colors) in [(up.bodies, style.up), (down.bodies, style.down)] {
+        if !rects.is_empty() {
+            let stroke = stroke_in(colors.border);
+            commands.push(Command::StrokeRects { stroke, rects });
+        }
+    }
     commands
-}
-
-/// The corners of `rect`, around and back to the first.
-fn outline(rect: Rect) -> Vec<Point> {
-    let (left, top) = (rect.x, rect.y);
-    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-    alloc::vec![
-        Point::new(left, top),
-        Point::new(right, top),
-        Point::new(right, bottom),
-        Point::new(left, bottom),
-        Point::new(left, top),
-    ]
 }
 
 #[cfg(test)]
@@ -228,18 +211,15 @@ mod tests {
         }
     }
 
-    /// The outline of a body at `x` and `y`, `width` by `height`.
-    fn outline(color: Paint, [x, y, width, height]: [f32; 4]) -> Command {
-        let (right, bottom) = (x + width, y + height);
-        Command::Polyline {
+    /// The outlines of bodies at `x` and `y`, `width` by `height`.
+    fn outlines(color: Paint, rects: &[[f32; 4]]) -> Command {
+        Command::StrokeRects {
             stroke: Stroke {
                 color,
                 width: Length::Pixels(1.0),
                 dash: Dash::SOLID,
             },
-            points: [(x, y), (right, y), (right, bottom), (x, bottom), (x, y)]
-                .map(|(x, y)| Point::new(x, y))
-                .to_vec(),
+            rects: to_rects(rects),
         }
     }
 
@@ -273,16 +253,20 @@ mod tests {
     fn bodies(color: Paint, rects: &[[f32; 4]]) -> Command {
         Command::FillRects {
             color,
-            rects: rects
-                .iter()
-                .map(|&[x, y, width, height]| Rect {
-                    x,
-                    y,
-                    width,
-                    height,
-                })
-                .collect(),
+            rects: to_rects(rects),
         }
+    }
+
+    fn to_rects(rects: &[[f32; 4]]) -> Vec<Rect> {
+        rects
+            .iter()
+            .map(|&[x, y, width, height]| Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+            .collect()
     }
 
     #[test]
@@ -303,8 +287,8 @@ mod tests {
                 ),
                 bodies(STYLE.up.body, &[[7.5, 50.0, 5.0, 10.0]]),
                 bodies(STYLE.down.body, &[[17.5, 50.0, 5.0, 25.0]]),
-                outline(STYLE.up.border, [7.5, 50.0, 5.0, 10.0]),
-                outline(STYLE.down.border, [17.5, 50.0, 5.0, 25.0]),
+                outlines(STYLE.up.border, &[[7.5, 50.0, 5.0, 10.0]]),
+                outlines(STYLE.down.border, &[[17.5, 50.0, 5.0, 25.0]]),
             ]),
             "one up candle and one down candle, the wicks above and below the bodies"
         );
@@ -469,8 +453,8 @@ mod tests {
                 ),
                 bodies(STYLE.up.body, &[[0.75, 85.0, 1.0, 5.0]]),
                 bodies(STYLE.down.body, &[[0.0, 60.0, 1.0, 5.0]]),
-                outline(STYLE.up.border, [0.75, 85.0, 1.0, 5.0]),
-                outline(STYLE.down.border, [0.0, 60.0, 1.0, 5.0]),
+                outlines(STYLE.up.border, &[[0.75, 85.0, 1.0, 5.0]]),
+                outlines(STYLE.down.border, &[[0.0, 60.0, 1.0, 5.0]]),
             ]),
             "the first open, highest high, lowest low and last close, halfway between the first \
              and last bar; bars with a NaN price take no part, and a column of them draws nothing"

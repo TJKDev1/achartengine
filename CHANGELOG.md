@@ -172,6 +172,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   another settings version than a node's (#327, #328, ADR 0062).
 - **desktop:** `DesktopError` has an `Exit` variant, so exhaustive matches on it need a new arm
   (#281).
+- **draw:** `Command` has a `StrokeRects` variant, so exhaustive matches on it need a new arm.
+  The candle series sends its body outlines as one `StrokeRects` for each direction in place of
+  a `Polyline` for each body (#389).
 
 ### Added
 
@@ -404,6 +407,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** consumers are no longer woken for changes that alter nothing.
 - **core:** a string column reuses dictionary entries that no row uses. A feed with a new label
   on every tick used to fill the dictionary until edits failed (#90).
+- **draw, abi, frontends, market-series:** candle outlines lie inside the body's edge, as ADR
+  0061 says, instead of half outside it. `Command::StrokeRects` outlines rectangles, and each
+  frontend moves the line in by half its width once it knows the width in pixels; a rectangle
+  too small for its outline is filled. A tool plugin may send it as draw-command tag 6. A host
+  from before this change refuses an answer that holds it, as it refuses an unknown token
+  (ADR 0048), so the command ships with ABI version 11 (#314), as the clip command (tag 5)
+  does. The wgpu frontend draws a solid outline as four bands, so its corners have no notch
+  (#389).
 - **view, tools:** a log axis fits only values above zero, so a histogram's base of 0 or a
   negative column no longer stretches it, and an axis with nothing above zero has no span, as
   an empty one has none. `LogScale::pixel_of` maps zero and below to NaN on every pixel span,

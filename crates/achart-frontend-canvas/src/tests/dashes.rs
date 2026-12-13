@@ -458,3 +458,29 @@ fn a_clip_limits_dashes_along_both_axes() {
     ]);
     assert_eq!(shape_calls(&[inside], 1.0), expected);
 }
+
+#[test]
+fn a_dashed_rect_outline_starts_at_each_top_left_corner() {
+    // Inside the edges of 10 to 30 and 50 to 70 across, 10 to 20 down, 2 pixels wide.
+    let outlines = Command::StrokeRects {
+        stroke: dashed(2.0, &[4.0, 3.0]),
+        rects: vec![rect(10.0, 10.0, 20.0, 10.0), rect(50.0, 10.0, 20.0, 10.0)],
+    };
+    let mut expected = line_style(2.0, &[8.0, 6.0]);
+    expected.push(BeginPath);
+    for (left, right) in [(11.0, 29.0), (51.0, 69.0)] {
+        expected.extend([
+            MoveTo(left, 11.0),
+            LineTo(right, 11.0),
+            LineTo(right, 19.0),
+            LineTo(left, 19.0),
+            LineTo(left, 11.0),
+        ]);
+    }
+    expected.push(StrokePath);
+    assert_eq!(
+        shape_calls(&[outlines], 1.0),
+        expected,
+        "clockwise from the top left"
+    );
+}

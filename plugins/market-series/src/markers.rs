@@ -453,6 +453,7 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
                 | Command::Text { .. }
                 | Command::Clip { .. } => None,
             })
@@ -623,6 +624,7 @@ mod tests {
                 Command::FillRects { .. }
                 | Command::FillTriangles { .. }
                 | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
                 | Command::Text { .. }
                 | Command::Clip { .. } => None,
             })

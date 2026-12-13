@@ -76,6 +76,22 @@ pub enum Command {
         /// The points the line passes through. Fewer than two draw nothing.
         points: Vec<Point>,
     },
+    /// Strokes the outline of each rectangle inside its edge, so the line covers no pixel outside
+    /// the rectangle: a body filled with [`Command::FillRects`] and outlined with this has the
+    /// same size whatever the line's width.
+    ///
+    /// A series can't move the line in itself when its width is a [`Length`] token, which the
+    /// host resolves after the series has drawn, so the frontend moves it in by half its width
+    /// once it knows the pixels. A line at least half as wide as the rectangle's width or height
+    /// fills the rectangle. A dash pattern starts at each rectangle's top-left corner and runs
+    /// clockwise around it. A rectangle with no width or height, or with a field that isn't
+    /// finite, draws nothing.
+    StrokeRects {
+        /// The colour, width and dashes of the outlines.
+        stroke: Stroke,
+        /// The rectangles to outline.
+        rects: Vec<Rect>,
+    },
     /// Draws a line of text. The frontend shapes it in the families the theme gives `font`, so
     /// plugins never ship fonts.
     Text {
@@ -275,7 +291,8 @@ impl From<DashToken> for Dash {
 /// dashes keep their shape when the theme thickens the line (ADR 0061).
 ///
 /// The pattern starts at the first point of a [`Command::Polyline`] and runs on through its
-/// corners, and starts again at the first point of each segment of [`Command::Segments`]. A
+/// corners, starts again at the first point of each segment of [`Command::Segments`], and
+/// starts at each rectangle's top-left corner in [`Command::StrokeRects`]. A
 /// dash's ends are square-cut, and a drawn length of 0 is a round dot as wide as the line.
 ///
 /// It holds at most [`DashPattern::MAX_LENGTHS`] lengths, so a [`Stroke`] stays `Copy`.

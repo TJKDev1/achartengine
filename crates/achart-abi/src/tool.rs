@@ -25,6 +25,7 @@ const SEGMENTS: u64 = 2;
 const POLYLINE: u64 = 3;
 const TEXT: u64 = 4;
 const CLIP: u64 = 5;
+const STROKE_RECTS: u64 = 6;
 
 /// How deep clips may nest in a draw list a plugin sends. Each clip is a call deeper in the
 /// decoder and the frontends, so the limit keeps a hostile list from running out of stack. A
@@ -242,10 +243,7 @@ fn write_command(writer: &mut Writer, command: &Command) {
             writer.array(3);
             writer.uint(FILL_RECTS);
             write_paint(writer, *color);
-            writer.array(rects.len());
-            for &rect in rects {
-                write_rect(writer, rect);
-            }
+            write_rects(writer, rects);
         }
         Command::FillTriangles { color, triangles } => {
             writer.array(3);
@@ -270,6 +268,12 @@ fn write_command(writer: &mut Writer, command: &Command) {
             writer.uint(POLYLINE);
             write_stroke(writer, *stroke);
             write_points(writer, points);
+        }
+        Command::StrokeRects { stroke, rects } => {
+            writer.array(3);
+            writer.uint(STROKE_RECTS);
+            write_stroke(writer, *stroke);
+            write_rects(writer, rects);
         }
         Command::Text {
             origin,
@@ -316,7 +320,7 @@ fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
 
 /// Reads a command that sits inside `depth` clips.
 fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeError> {
-    const EXPECTED: &str = "a draw command: tag 0 to 5, with its fields";
+    const EXPECTED: &str = "a draw command: tag 0 to 6, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let tag = reader.uint(EXPECTED)?;
@@ -354,6 +358,10 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
             },
         }),
         (CLIP, 4) => read_clip(reader, depth + 1),
+        (STROKE_RECTS, 3) => Ok(Command::StrokeRects {
+            stroke: read_stroke(reader)?,
+            rects: read_list(reader, "rectangles: an array", read_rect)?,
+        }),
         _ => Err(malformed(EXPECTED, at)),
     }
 }
@@ -640,6 +648,14 @@ fn read_dash(reader: &mut Reader<'_>) -> Result<Dash, DecodeError> {
             .map(Dash::Token)
             .ok_or(malformed(EXPECTED, at)),
         _ => Err(malformed(EXPECTED, at)),
+    }
+}
+
+/// Writes rectangles as `[rect, ...]`.
+fn write_rects(writer: &mut Writer, rects: &[Rect]) {
+    writer.array(rects.len());
+    for &rect in rects {
+        write_rect(writer, rect);
     }
 }
 

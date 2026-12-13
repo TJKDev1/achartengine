@@ -5,11 +5,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, Theme};
-use achart_draw::{Color, Command, Font, Paint, Point, Rect, Stroke, Weight};
+use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
 use crate::font::css_font;
-use crate::grid::Grid;
+use crate::grid::{Grid, Span};
 use crate::{Canvas2d, LineCap, Surface};
 
 /// Draws commands onto one canvas for one frame.
@@ -101,6 +101,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             Command::FillTriangles { color, triangles } => self.fill_triangles(*color, triangles),
             Command::Segments { stroke, segments } => self.segments(*stroke, segments),
             Command::Polyline { stroke, points } => self.polyline(*stroke, points),
+            Command::StrokeRects { stroke, rects } => self.stroke_rects(*stroke, rects),
             Command::Text {
                 origin,
                 content,
@@ -265,6 +266,82 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         self.stroke_path(&line);
     }
 
+    /// Strokes the outline of each of `rects` inside its edge, as one path.
+    ///
+    /// A rectangle's edges go on device pixels as a fill's do, so the outline lines up with the
+    /// body it borders, and the line, a whole number of device pixels wide, moves in by half its
+    /// width, so it covers whole device pixels inside the edges. A rectangle at most twice the
+    /// line's width across either way has no inside left, and is filled in the line's colour
+    /// instead. A rectangle with no width or height, or with a field that isn't finite, is left
+    /// out. With no rectangle to outline, the stroke's style isn't set.
+    fn stroke_rects(&mut self, stroke: Stroke, rects: &[Rect]) {
+        let Some(pixels) = self.line_pixels(stroke.width) else {
+            return;
+        };
+        let line_width = pixels / self.grid.ratio;
+        let (mut outlined, mut solid) = (Vec::new(), Vec::new());
+        for rect in rects {
+            let fields = [rect.x, rect.y, rect.width, rect.height];
+            let has_area = rect.width != 0.0 && rect.height != 0.0;
+            if !has_area || !fields.iter().all(|field| field.is_finite()) {
+                continue;
+            }
+            let across = self
+                .grid
+                .span(self.origin.x, f64::from(rect.x), f64::from(rect.width));
+            let down = self
+                .grid
+                .span(self.origin.y, f64::from(rect.y), f64::from(rect.height));
+            let across_line = 2.0 * line_width;
+            if across.length <= across_line || down.length <= across_line {
+                solid.push((across, down));
+            } else {
+                outlined.push((across, down));
+            }
+        }
+        if !outlined.is_empty() {
+            self.outline_spans(stroke, &outlined);
+        }
+        if solid.is_empty() {
+            return;
+        }
+        self.fill_style(stroke.color);
+        self.canvas.begin_path();
+        for (across, down) in solid {
+            self.canvas
+                .rect(across.start, down.start, across.length, down.length);
+        }
+        self.canvas.fill();
+    }
+
+    /// Strokes the outline of each rectangle in `spans`, snapped and wider than twice the line,
+    /// moved in by half the line's width.
+    fn outline_spans(&mut self, stroke: Stroke, spans: &[(Span, Span)]) {
+        let Some(line) = self.line_style(stroke) else {
+            return;
+        };
+        self.canvas.begin_path();
+        for (across, down) in spans {
+            let half = line.width / 2.0;
+            let (left, top) = (across.start + half, down.start + half);
+            let (width, height) = (across.length - line.width, down.length - line.width);
+            if line.dashes.is_some() {
+                let (right, bottom) = (left + width, top + height);
+                let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
+                let around: Vec<_> = corners
+                    .iter()
+                    .chain(corners.first())
+                    .copied()
+                    .map(Some)
+                    .collect();
+                self.dashed_polyline(&around, &line);
+            } else {
+                self.canvas.rect(left, top, width, height);
+            }
+        }
+        self.stroke_path(&line);
+    }
+
     /// Each of `points` where it goes on a line `pixels` device pixels wide, or `None` for one
     /// that isn't finite.
     fn snapped_points(&self, points: &[Point], pixels: f64) -> Vec<Option<(f64, f64)>> {
@@ -378,17 +455,20 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             .fill_text(content, f64::from(origin.x), f64::from(origin.y));
     }
 
+    /// The device pixels a line `width` wide covers across, or `None` for a width that isn't a
+    /// finite number above 0.
+    fn line_pixels(&self, width: Length) -> Option<f64> {
+        let width = f64::from(self.theme.pixels(width));
+        (width > 0.0 && width.is_finite()).then(|| self.grid.line_pixels(width))
+    }
+
     /// Sets the stroke colour, line width and dashes of `stroke`, and returns them. A width that
     /// isn't a finite number above 0 draws nothing, and returns `None`.
     ///
     /// The dash pattern is in multiples of the width drawn, which is the theme's width rounded
     /// to device pixels, so the dashes keep their shape against the line on the screen.
     fn line_style(&mut self, stroke: Stroke) -> Option<Line> {
-        let width = f64::from(self.theme.pixels(stroke.width));
-        if !(width > 0.0 && width.is_finite()) {
-            return None;
-        }
-        let pixels = self.grid.line_pixels(width);
+        let pixels = self.line_pixels(stroke.width)?;
         let width = pixels / self.grid.ratio;
         let color = self.theme.paint(stroke.color, Theme::BACKGROUND_STEP);
         if self.styles.stroke != Some(color) {
