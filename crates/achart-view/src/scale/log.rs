@@ -55,12 +55,19 @@ impl LogScale {
         self.pixels
     }
 
-    /// The pixel position of `value`. Zero maps to infinity and negative values to NaN, except
-    /// on an empty pixel span, where every value maps to its one pixel.
+    /// The pixel position of `value`, or NaN if `value` is zero or below, since it has no
+    /// logarithm. Code that draws skips NaN as it skips a missing value, so such a value draws
+    /// nothing.
     #[must_use]
     pub fn pixel_of(&self, value: f64) -> f64 {
-        self.pixels
-            .at_fraction(self.log_domain.fraction_of(libm::log10(value)))
+        // Checked here because log10(0) is -inf, which maps to an infinite pixel, and on an
+        // empty pixel span every logarithm maps to its one pixel.
+        if value > 0.0 {
+            self.pixels
+                .at_fraction(self.log_domain.fraction_of(libm::log10(value)))
+        } else {
+            f64::NAN
+        }
     }
 
     /// The value at pixel position `pixel`, the inverse of [`pixel_of`](Self::pixel_of).
@@ -227,9 +234,28 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_pixel_span_maps_even_zero_to_its_pixel() {
-        let scale = LogScale::new(Span::new(1.0, 10.0), Span::new(5.0, 5.0)).unwrap();
-        assert_eq!(scale.pixel_of(0.0).to_bits(), 5.0_f64.to_bits(), "zero");
+    fn values_at_or_below_zero_have_no_pixel() {
+        let pixel_spans = [Span::new(300.0, 0.0), Span::new(5.0, 5.0)];
+        for pixels in pixel_spans {
+            let scale = LogScale::new(Span::new(1.0, 10.0), pixels).unwrap();
+            for value in [0.0, -0.0, -5.0, f64::NEG_INFINITY] {
+                assert!(
+                    scale.pixel_of(value).is_nan(),
+                    "{value} on {pixels:?} maps to {}",
+                    scale.pixel_of(value)
+                );
+            }
+            assert!(
+                scale.pixel_of(f64::MIN_POSITIVE).is_finite(),
+                "the smallest normal positive value has a pixel on {pixels:?}"
+            );
+        }
+        let empty = LogScale::new(Span::new(1.0, 10.0), Span::new(5.0, 5.0)).unwrap();
+        assert_eq!(
+            empty.pixel_of(1000.0).to_bits(),
+            5.0_f64.to_bits(),
+            "an empty pixel span maps a positive value to its one pixel"
+        );
     }
 
     #[test]

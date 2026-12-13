@@ -36,6 +36,16 @@ pub struct FitColumn {
     pub column: String,
 }
 
+/// How an axis maps values to pixels, which decides the values it can fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisScale {
+    /// A [`LinearScale`](crate::LinearScale): equal differences get equal distances.
+    Linear,
+    /// A [`LogScale`](crate::LogScale): equal ratios get equal distances. Only values above
+    /// zero have a logarithm, so the axis fits no others.
+    Log,
+}
+
 /// One series on an axis, for fitting the axis: what it declared, and the dataset of each of
 /// its inputs.
 #[derive(Clone, Copy, Debug)]
@@ -49,16 +59,18 @@ pub struct SeriesFit<'a> {
 }
 
 impl SeriesFit<'_> {
-    /// The lowest and the highest finite value the series asks its axis to fit in `viewport`,
-    /// or `None` if it has none.
+    /// The lowest and the highest finite value the series asks an axis on `scale` to fit in
+    /// `viewport`, or `None` if it has none.
     ///
     /// A series counts once every input has rows and its main input has a row in view, since
     /// otherwise it draws nothing. Each column is read over the rows in view of its own input,
     /// so inputs with different keys can be fitted together; an input not keyed by time, such
     /// as a volume profile keyed by price, is read whole. Missing values, columns that aren't
-    /// numbers, and columns or inputs the series doesn't have are skipped.
+    /// numbers, and columns or inputs the series doesn't have are skipped. On a log axis, so
+    /// are values at or below zero, included values too: a histogram's base of 0 doesn't count
+    /// there.
     #[must_use]
-    pub fn extent(&self, viewport: &Viewport) -> Option<(f64, f64)> {
+    pub fn extent(&self, viewport: &Viewport, scale: AxisScale) -> Option<(f64, f64)> {
         let inputs: Vec<&Dataset> = self.inputs.iter().copied().collect::<Option<_>>()?;
         let main = inputs.first()?;
         let drawn = inputs.iter().all(|input| input.row_count() > 0)
@@ -71,7 +83,19 @@ impl SeriesFit<'_> {
             let column = dataset.column(&fitted.column)?;
             Some(values(column, rows_in_view(dataset, viewport)))
         });
-        extent_of(columns.flatten().chain(self.fit.include.iter().copied()))
+        let values = columns.flatten().chain(self.fit.include.iter().copied());
+        extent_of(values.filter(|&value| scale.places(value)))
+    }
+}
+
+impl AxisScale {
+    /// Whether the scale has a place for `value`. NaN and the infinities pass on a linear
+    /// scale, for [`extent_of`] to skip.
+    fn places(self, value: f64) -> bool {
+        match self {
+            Self::Linear => true,
+            Self::Log => value > 0.0,
+        }
     }
 }
 

@@ -160,6 +160,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   as a literal has to set them, and `Reason` and `Warning` have new variants. `CandleStyle`
   takes `CandleColors` for each direction and a `line_width` in place of `wick_width`. A tool
   plugin's paint that names `color.live` or `color.paper` is refused (#266, ADR 0061).
+- **view:** `YAxis::y_span` and `SeriesFit::extent` take the axis's `AxisScale`, linear or log
+  (#395).
 
 ### Added
 
@@ -382,6 +384,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** consumers are no longer woken for changes that alter nothing.
 - **core:** a string column reuses dictionary entries that no row uses. A feed with a new label
   on every tick used to fill the dictionary until edits failed (#90).
+- **view, tools:** a log axis fits only values above zero, so a histogram's base of 0 or a
+  negative column no longer stretches it, and an axis with nothing above zero has no span, as
+  an empty one has none. `LogScale::pixel_of` maps zero and below to NaN on every pixel span, so
+  they draw nothing, and a trendline with an end there draws nothing (#395).
 - **deps:** wasmtime 51.0.1 for its security advisories, and serde 1.0.230 because 1.0.229 was
   yanked.
 

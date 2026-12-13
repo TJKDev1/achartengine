@@ -2,10 +2,10 @@
 
 use super::{Trendline, TrendlineState};
 use crate::tests::{at, frame};
-use crate::{Created, Drag, Look, Part, PartShape, Tool, ToolError};
+use crate::{Created, Drag, Drawn, Frame, Look, Part, PartShape, Tool, ToolError, YScale};
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Color, Command, Paint, Point, Rect, Stroke};
-use achart_view::Shape;
+use achart_view::{LogScale, Shape, Span};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -359,6 +359,44 @@ fn a_line_with_its_own_colour_keeps_it_until_selected() {
         selected.commands.first(),
         Some(&segment(ColorToken::DrawingSelected.into())),
         "selection shows whatever the line's colour"
+    );
+}
+
+#[test]
+fn a_line_with_an_end_a_log_scale_cant_place_draws_nothing() {
+    let log = Frame {
+        value: YScale::Log(LogScale::new(Span::new(1.0, 1000.0), Span::new(1000.0, 0.0)).unwrap()),
+        ..frame()
+    };
+    let cases = [
+        (at(100, 0.0), at(300, 400.0), "the start at zero"),
+        (at(100, 200.0), at(300, -5.0), "the end below zero"),
+    ];
+    for (start, end, case) in cases {
+        let state = TrendlineState {
+            start,
+            end,
+            color: None,
+        }
+        .encode();
+        for look in [Look::Plain, Look::Selected] {
+            assert_eq!(
+                Trendline.draw(&state, &log, look),
+                Ok(Drawn {
+                    commands: Vec::new(),
+                    parts: Vec::new(),
+                }),
+                "{case}, {look:?}"
+            );
+        }
+    }
+    let drawn = Trendline
+        .draw(&rising().encode(), &log, Look::Plain)
+        .unwrap();
+    assert_eq!(
+        (drawn.commands.len(), drawn.parts.len()),
+        (1, 3),
+        "both ends above zero: the line, its body and two handles"
     );
 }
 
