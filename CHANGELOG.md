@@ -417,6 +417,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   image for every place, which it scales, so it gets the largest (#368).
 - **desktop:** `MultiWindowApp::window_failed` tells the app that a window couldn't open, or
   that its renderer failed and the loop closed it. The other windows stay open (#249).
+- **host-wasmtime, desktop:** `WasmtimeRuntime::with_cache` keeps each compiled plugin module
+  in a folder the app passes in, signed with a key the app keeps, so a launch after the first
+  loads its plugins without compiling them: 6.8 ms instead of 404 ms for the SMA plugin. Entries
+  are named by the module's SHA-256 and the engine's settings, checked with HMAC-SHA256 before
+  they load, and capped at 256 MiB, least recently used first. `Host::with_runtime` runs a host
+  on such a runtime, `Host::module_compiler` gives a `ModuleCompiler` that compiles an
+  installed plugin into the cache on another thread, and `compile_count` counts what was
+  compiled (#415, ADR 0071).
 
 ### Changed
 

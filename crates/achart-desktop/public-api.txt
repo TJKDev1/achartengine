@@ -1,8 +1,12 @@
 pub mod achart_desktop
+pub use achart_desktop::CacheError
 pub use achart_desktop::MAX_WINDOW_KEY
+pub use achart_desktop::MODULE_CACHE_BYTES
+pub use achart_desktop::ModuleCompiler
 pub use achart_desktop::PhysicalSize
 pub use achart_desktop::SavedTheme
 pub use achart_desktop::SavedWindow
+pub use achart_desktop::WasmtimeRuntime
 pub use achart_desktop::WindowsError
 pub use achart_desktop::check_windows
 pub enum achart_desktop::BoundBy
@@ -804,17 +808,20 @@ pub struct achart_desktop::Host
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
+pub fn achart_desktop::Host::compile_count(&self) -> u64
 pub fn achart_desktop::Host::deliver(&mut self)
 pub fn achart_desktop::Host::graph(&self) -> &achart_core::graph::Graph
 pub fn achart_desktop::Host::graph_mut(&mut self) -> &mut achart_core::graph::Graph
 pub fn achart_desktop::Host::load_plugin(&mut self, &[u8], &[achart_abi::manifest::Permission]) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::logs(&self) -> &achart_host::services::Logs
 pub fn achart_desktop::Host::manifest(&self, &str) -> core::option::Option<&achart_abi::manifest::Manifest>
+pub fn achart_desktop::Host::module_compiler(&self) -> achart_host_wasmtime::compiler::ModuleCompiler
 pub fn achart_desktop::Host::new(u64, achart_desktop::FileStorage) -> core::result::Result<Self, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::settings_schemas(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::settings_schema::SettingsSchema)>
 pub fn achart_desktop::Host::step(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::Host::take_journal(&mut self) -> achart_core::journal::Journal
 pub fn achart_desktop::Host::take_unreached(&mut self) -> alloc::vec::Vec<achart_host::bus::Unreached>
+pub fn achart_desktop::Host::with_runtime(u64, achart_desktop::FileStorage, achart_host_wasmtime::WasmtimeRuntime) -> Self
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::add_resolved_series(&mut self, achart_core::series::Series) -> core::result::Result<achart_core::series::SeriesId, achart_desktop::StackError>

@@ -129,6 +129,8 @@ dependencies = [
  "achart-core",
  "achart-host",
  "achart-indicators",
+ "hmac",
+ "sha2 0.11.3",
  "wasmtime",
 ]
 

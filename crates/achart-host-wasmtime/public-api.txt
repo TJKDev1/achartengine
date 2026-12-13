@@ -1,4 +1,41 @@
 pub mod achart_host_wasmtime
+pub enum achart_host_wasmtime::CacheError
+pub achart_host_wasmtime::CacheError::Folder
+pub achart_host_wasmtime::CacheError::Folder::error: core::io::error::Error
+pub achart_host_wasmtime::CacheError::Folder::path: std::path::PathBuf
+pub achart_host_wasmtime::CacheError::Runtime(achart_host::runtime::PluginError)
+impl core::error::Error for achart_host_wasmtime::CacheError
+pub fn achart_host_wasmtime::CacheError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_host_wasmtime::CacheError
+pub fn achart_host_wasmtime::CacheError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host_wasmtime::CacheError
+pub fn achart_host_wasmtime::CacheError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host_wasmtime::CacheError
+impl core::marker::Freeze for achart_host_wasmtime::CacheError
+impl core::marker::Move for achart_host_wasmtime::CacheError
+impl core::marker::Send for achart_host_wasmtime::CacheError
+impl core::marker::Sync for achart_host_wasmtime::CacheError
+impl core::marker::Unpin for achart_host_wasmtime::CacheError
+impl core::marker::UnsafeUnpin for achart_host_wasmtime::CacheError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host_wasmtime::CacheError
+impl !core::panic::unwind_safe::UnwindSafe for achart_host_wasmtime::CacheError
+pub struct achart_host_wasmtime::ModuleCompiler
+impl achart_host_wasmtime::ModuleCompiler
+pub fn achart_host_wasmtime::ModuleCompiler::compile_ahead(&self, &[u8]) -> core::result::Result<(), achart_host::runtime::PluginError>
+pub fn achart_host_wasmtime::ModuleCompiler::compile_count(&self) -> u64
+impl core::clone::Clone for achart_host_wasmtime::ModuleCompiler
+pub fn achart_host_wasmtime::ModuleCompiler::clone(&self) -> Self
+impl core::fmt::Debug for achart_host_wasmtime::ModuleCompiler
+pub fn achart_host_wasmtime::ModuleCompiler::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host_wasmtime::ModuleCompiler
+impl core::marker::Freeze for achart_host_wasmtime::ModuleCompiler
+impl core::marker::Move for achart_host_wasmtime::ModuleCompiler
+impl core::marker::Send for achart_host_wasmtime::ModuleCompiler
+impl core::marker::Sync for achart_host_wasmtime::ModuleCompiler
+impl core::marker::Unpin for achart_host_wasmtime::ModuleCompiler
+impl core::marker::UnsafeUnpin for achart_host_wasmtime::ModuleCompiler
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host_wasmtime::ModuleCompiler
+impl !core::panic::unwind_safe::UnwindSafe for achart_host_wasmtime::ModuleCompiler
 pub struct achart_host_wasmtime::Ticker
 impl achart_host_wasmtime::Ticker
 pub fn achart_host_wasmtime::Ticker::tick(&self)
@@ -35,8 +72,11 @@ impl<H> !core::panic::unwind_safe::RefUnwindSafe for achart_host_wasmtime::Wasmt
 impl<H> !core::panic::unwind_safe::UnwindSafe for achart_host_wasmtime::WasmtimePlugin<H>
 pub struct achart_host_wasmtime::WasmtimeRuntime
 impl achart_host_wasmtime::WasmtimeRuntime
+pub fn achart_host_wasmtime::WasmtimeRuntime::compile_count(&self) -> u64
+pub fn achart_host_wasmtime::WasmtimeRuntime::compiler(&self) -> achart_host_wasmtime::ModuleCompiler
 pub fn achart_host_wasmtime::WasmtimeRuntime::new() -> core::result::Result<Self, achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimeRuntime::ticker(&self) -> achart_host_wasmtime::Ticker
+pub fn achart_host_wasmtime::WasmtimeRuntime::with_cache(impl core::convert::Into<std::path::PathBuf>, &[u8; 32]) -> core::result::Result<Self, achart_host_wasmtime::CacheError>
 impl achart_host::runtime::Runtime for achart_host_wasmtime::WasmtimeRuntime
 pub type achart_host_wasmtime::WasmtimeRuntime::Module = wasmtime::runtime::module::Module
 pub type achart_host_wasmtime::WasmtimeRuntime::Plugin<H: achart_host::runtime::HostCall + 'static> = achart_host_wasmtime::WasmtimePlugin<H>
@@ -53,3 +93,4 @@ impl core::marker::Unpin for achart_host_wasmtime::WasmtimeRuntime
 impl core::marker::UnsafeUnpin for achart_host_wasmtime::WasmtimeRuntime
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host_wasmtime::WasmtimeRuntime
 impl !core::panic::unwind_safe::UnwindSafe for achart_host_wasmtime::WasmtimeRuntime
+pub const achart_host_wasmtime::MODULE_CACHE_BYTES: u64

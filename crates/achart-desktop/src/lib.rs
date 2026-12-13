@@ -43,6 +43,9 @@ mod window;
 mod windows;
 mod workspace;
 
+/// The plugin runtime and its module cache, which an app sets up and passes to
+/// [`Host::with_runtime`] (ADR 0071).
+pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{

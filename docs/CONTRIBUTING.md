@@ -44,9 +44,12 @@ rejects any warning. In short:
 - **Every public item has docs.** Functions that can fail need an `# Errors` section.
 - **Suppressing a lint** uses `#[expect(lint, reason = "...")]`, never `#[allow]`. `expect` warns
   once the lint stops firing, so suppressions can't go stale.
-- **`unsafe` is denied workspace-wide.** A crate that really needs it (for example the WASM host)
-  opts in at crate level with a reason. Every block needs a `// SAFETY:` comment and should do
-  only one unsafe operation.
+- **`unsafe` is denied workspace-wide.** Code that really needs it puts
+  `#[expect(unsafe_code, reason = "...")]` on the smallest item that holds it: one function, as
+  in `achart-host-wasmtime`'s module cache, whose reason names the ADR with the safety argument
+  (ADR 0071). `achart-sdk` opts in for the whole crate on wasm32 only, since every export it
+  generates reads the host's buffers by pointer. Every block needs a `// SAFETY:` comment and
+  should do only one unsafe operation.
 - **Modules** use `foo.rs` plus `foo/`, never `foo/mod.rs`.
 - **Errors:** libraries use `thiserror` with typed errors; binaries and tests may use `anyhow`.
 - **Keep it simple.** Pick the clever solution only when the simple one clearly fails a

@@ -1,13 +1,17 @@
 //! A random walk and its moving average, both plugins, on a plain chart.
 //!
-//! Usage: `achart-demo [--install <plugin.wasm>] [plugin folder] [data folder]`. The plugin
-//! folder holds the wasm32 builds of `achart-test-plugin-random-walk` and `achart-plugin-sma`,
-//! and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh` builds them and
-//! starts the demo. The data folder, `target/demo-data` by default, is a workspace: Ctrl+S saves
-//! the graph and the windows there, and the demo opens them on start if they were saved before.
-//! Plugins keep their stores in it. A chart that showed every bar does so again, and one the
-//! user moved comes back with its range. The walk dates each bar at the time it makes it, so
-//! that range holds the earlier run's bars, and Home shows this run's.
+//! Usage: `achart-demo [--install <plugin.wasm>] [plugin folder] [data folder] [cache folder]`.
+//! The plugin folder holds the wasm32 builds of `achart-test-plugin-random-walk` and
+//! `achart-plugin-sma`, and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh`
+//! builds them and starts the demo. The data folder, `target/demo-data` by default, is a
+//! workspace: Ctrl+S saves the graph and the windows there, and the demo opens them on start if
+//! they were saved before. Plugins keep their stores in it. A chart that showed every bar does
+//! so again, and one the user moved comes back with its range. The walk dates each bar at the
+//! time it makes it, so that range holds the earlier run's bars, and Home shows this run's.
+//!
+//! The cache folder, `target/demo-cache` by default, keeps the plugins' compiled modules, so a
+//! second start doesn't compile them again (ADR 0071). It is apart from the data folder, since
+//! a workspace may be copied to another machine and compiled code is only good on this one.
 //!
 //! With `--install`, the demo shows the permission prompt for the plugin over every window, and
 //! installs it into `installed/` under the data folder if you approve it.
@@ -35,7 +39,7 @@ use achart_desktop::{
     APPEARANCE, Appearance, Beside, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
     ModeSetting, MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile,
     PluginFolder, Preferences, SavedWindow, ThemeFiles, ThemeOptions, ThemeStack, WORKSPACE_FILE,
-    WindowKey, WindowOptions, Windows, chord_from_text, run_windows,
+    WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text, run_windows,
 };
 use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -71,12 +75,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .unwrap_or_else(|| "target/wasm32-unknown-unknown/release".into()),
     );
     let data = PathBuf::from(args.next().unwrap_or_else(|| "target/demo-data".into()));
+    let cache = PathBuf::from(args.next().unwrap_or_else(|| "target/demo-cache".into()));
 
     let preferences = open_preferences(&data.join("preferences.toml"));
-    let mut host = Host::new(
-        SEED,
-        FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA),
-    )?;
+    let mut host = open_host(&data, &cache)?;
     let (walk, sma, saved) = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
@@ -127,6 +129,76 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     run_windows(host, demo, options)?;
     Ok(())
+}
+
+/// A host keeping the plugins' stores in `data` and their compiled modules in `cache`. If the
+/// cache can't be set up, the demo says so and compiles its plugins on every start.
+fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
+    let storage = FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA);
+    let runtime = cache_key(cache)
+        .map_err(|error| format!("couldn't read or make the cache's key: {error}"))
+        .and_then(|key| {
+            WasmtimeRuntime::with_cache(cache, &key).map_err(|error| error.to_string())
+        });
+    let runtime = match runtime {
+        Ok(runtime) => runtime,
+        Err(message) => {
+            report(&format!("{message}; compiling every plugin"));
+            WasmtimeRuntime::new()?
+        }
+    };
+    Ok(Host::with_runtime(SEED, storage, runtime))
+}
+
+/// The key that signs the demo's compiled modules, from a `.key` file beside the cache folder,
+/// made on the first start. It isn't in the folder, which holds the cache's entries alone.
+///
+/// Any program running as the user can read this file, so it can forge an entry and run native
+/// code in the demo. An app keeps the key in the keychain instead (ADR 0071), which the desktop
+/// host can do once it has a keychain backend (#234, #422).
+fn cache_key(cache: &Path) -> std::io::Result<[u8; 32]> {
+    let path = cache.with_extension("key");
+    match fs::read(&path) {
+        Ok(bytes) => {
+            if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
+                return Ok(key);
+            }
+            // A key of another length is replaced, and the cache's entries are compiled again.
+            fs::remove_file(&path)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let key = random_key();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // A new file, so the mode below holds: an existing file would keep its own.
+    let mut options = fs::File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(&mut options.open(&path)?, &key)?;
+    Ok(key)
+}
+
+/// 32 random bytes without a random number crate. The first `RandomState` of a thread takes
+/// 128 bits from the OS's random source, and each later one adds 1 to its first half, so the
+/// four hashes are as hard to guess as those 128 bits. That relies on how std builds
+/// `RandomState` today, which is good enough for a key kept in a file anyone running as the user
+/// can read. An app takes its key from the OS's random source, as the keychain work of #422
+/// will.
+fn random_key() -> [u8; 32] {
+    use std::hash::{BuildHasher as _, RandomState};
+
+    let mut key = [0; 32];
+    for (index, chunk) in key.chunks_exact_mut(8).enumerate() {
+        chunk.copy_from_slice(&RandomState::new().hash_one(index).to_le_bytes());
+    }
+    key
 }
 
 /// Loads the plugins in `plugins` and opens the workspace in `data`, or builds the walk and its
@@ -236,6 +308,15 @@ fn open_preferences(path: &Path) -> Preferences {
 )]
 fn report(message: &str) {
     eprintln!("{message}");
+}
+
+/// Compiles `wasm` into the host's module cache on a thread of its own, so the windows keep
+/// drawing. The demo never loads plugins from `installed/`, so this only shows what an app does
+/// after an install, and the result is dropped: an app would load the plugin on its next start
+/// and report a module that doesn't compile then.
+fn compile_in_background(host: &Host, wasm: Vec<u8>) {
+    let compiler = host.module_compiler();
+    let _detached = std::thread::spawn(move || compiler.compile_ahead(&wasm));
 }
 
 /// Loads the plugin at `path`, approving every permission it asks for.
@@ -413,9 +494,9 @@ impl Demo {
         report(&message);
     }
 
-    /// Once the user has decided, closes the prompt, installs the plugin if they approved it,
-    /// and shows the result in the status line.
-    fn finish_install(&mut self) {
+    /// Once the user has decided, closes the prompt, installs the plugin if they approved it
+    /// and starts compiling it for the next launch, and shows the result in the status line.
+    fn finish_install(&mut self, host: &Host) {
         let Some(install) = &self.install else {
             return;
         };
@@ -424,7 +505,10 @@ impl Demo {
             None => return,
             Some(Decision::Approved(approval)) => {
                 self.status = Some(match self.installs.install(&install.file, approval) {
-                    Ok(()) => format!("Installed {id} into {}", self.installs.folder().display()),
+                    Ok(()) => {
+                        compile_in_background(host, install.file.wasm().to_vec());
+                        format!("Installed {id} into {}", self.installs.folder().display())
+                    }
                     Err(error) => format!("Couldn't install {id}: {error}"),
                 });
             }
@@ -496,7 +580,7 @@ impl MultiWindowApp for Demo {
         // can't be used around it.
         if let Some(install) = &mut self.install {
             let changed = install.prompt.input(input, &self.theme, size);
-            self.finish_install();
+            self.finish_install(host);
             return Ok(changed);
         }
         if let Input::Key(key) = input {

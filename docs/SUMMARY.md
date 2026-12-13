@@ -77,4 +77,5 @@
   - [0068: A lite web build of the engine, drawn with Canvas2D, that grows into the full engine](adr/0068-lite-web-build.md)
   - [0069: Required CI on main](adr/0069-required-ci-on-main.md)
   - [0070: Performance budgets, timed on a reference machine and guarded in CI by instruction counts](adr/0070-performance-budgets.md)
+  - [0071: Keeping compiled plugin modules between launches](adr/0071-compiled-module-cache.md)
   - [Template](adr/0000-template.md)

@@ -11,7 +11,7 @@ use achart_host::{
     Bus, Commands, Logs, Runtime, Services, Unreached, read_commands, read_manifest, read_services,
     read_settings_schema,
 };
-use achart_host_wasmtime::WasmtimeRuntime;
+use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 use crate::DesktopError;
 use crate::storage::FileStorage;
@@ -68,9 +68,18 @@ impl Host {
     ///
     /// [`DesktopError::Plugin`] if wasmtime can't set up a compiler for this machine.
     pub fn new(seed: u64, storage: FileStorage) -> Result<Self, DesktopError> {
-        Ok(Self {
+        Ok(Self::with_runtime(seed, storage, WasmtimeRuntime::new()?))
+    }
+
+    /// An empty graph as [`new`](Self::new) makes, whose plugins run on `runtime`. An app passes
+    /// a runtime made with [`WasmtimeRuntime::with_cache`], so a later launch loads its plugins
+    /// without compiling them again (ADR 0071), and falls back to [`WasmtimeRuntime::new`] if
+    /// the cache's folder can't be made.
+    #[must_use]
+    pub fn with_runtime(seed: u64, storage: FileStorage, runtime: WasmtimeRuntime) -> Self {
+        Self {
             graph: Graph::with_seed(seed),
-            runtime: WasmtimeRuntime::new()?,
+            runtime,
             bus: Bus::new(),
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(storage)),
@@ -78,10 +87,30 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             unreached: Vec::new(),
-        })
+        }
     }
 
-    /// Compiles the plugin in `wasm` and returns its id, which its nodes' descriptions name.
+    /// A handle that compiles plugins into the module cache on another thread, so the next
+    /// launch loads them from it. An app gives it a plugin after [`PluginFolder::install`]
+    /// installs or updates it. Compiling takes a few hundred milliseconds, which would stall
+    /// the windows on the event loop's thread.
+    ///
+    /// [`PluginFolder::install`]: crate::PluginFolder::install
+    #[must_use]
+    pub fn module_compiler(&self) -> ModuleCompiler {
+        self.runtime.compiler()
+    }
+
+    /// How many plugin modules this host and its [`ModuleCompiler`]s have compiled. One loaded
+    /// from the module cache isn't counted, so an app can tell whether a launch compiled its
+    /// plugins.
+    #[must_use]
+    pub fn compile_count(&self) -> u64 {
+        self.runtime.compile_count()
+    }
+
+    /// Compiles the plugin in `wasm`, or takes it from the module cache, and returns its id,
+    /// which its nodes' descriptions name.
     /// Its nodes get the permissions in `approved` that its manifest asks for; an app shows the
     /// user the manifest from [`read_manifest`] first and passes what they approved.
     ///

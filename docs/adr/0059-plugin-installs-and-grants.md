@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`) and [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch)
 - Date: 2026-12-10
 - Issue: #59
 
@@ -75,7 +75,8 @@ compares hosts in lower case and without the scheme's default port (ADR 0022), a
 holding a line break could show the user one server while naming another. For the same
 reason it refuses a version that isn't 1 to 64 bytes of ASCII letters, digits, `.`, `-` and
 `+`, since the prompt's heading shows it. Wasmtime compiles the module only when the app loads
-it.
+it, or, since [ADR 0071](0071-compiled-module-cache.md), when the app compiles it into the
+module cache after the install.
 
 **The grants file** is UTF-8 text, at most 1 MiB:
 
