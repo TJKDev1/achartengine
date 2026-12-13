@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5) and #296 (version 6, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -113,7 +113,8 @@ engine doesn't lose them.
 and drops `panels`, and reading a version 5 file turns each window's `panels` into owners. The
 other changes ADR 0062 and [ADR 0065](0065-series-plugins.md) list (windows and charts in the
 graph, settings layers, series and app edits) all go into that one version 6, which treats
-version 5's ids this way:
+version 5's ids this way (superseded in part by "Version 6" below, which leaves both to
+version 7):
 
 - A version 5 window key becomes the graph's id for that window.
 - Version 5 chart ids are per window, so two windows can each have chart 0. Version 6 gives
@@ -139,6 +140,60 @@ keeps its `None` viewport while rows come in, and a press with no move doesn't p
 
 **Sizes and positions** of the windows aren't saved: the event loop owns them and `Windows`
 doesn't see them. #334 adds them.
+
+**Version 6 (#296).** Version 6 saves what ADR 0062 and ADR 0065 put in the graph: its windows,
+charts, owners, series, settings layers and each description's settings version, and the
+history's edits of them and app edits. `achart-desktop` still keys its own windows and numbers
+each layout's charts until it opens its windows and charts through the graph (#357), so the
+graph's windows and the app's can differ for now, and the file keeps them apart: `windows` lists
+the graph's window ids and `layouts` holds the app's windows in version 5's shape. Merging the
+two would have forced #357 into this bump, or a save that refuses every window the desktop
+opens today.
+
+In versions 5 and 6 a layout's chart ids are the layout's own, and its window key names the graph
+window whose owners give its panels; nothing else ties a layout to the graph. #357 makes the
+layouts' ids the graph's and moves theme layers into the graph's settings layers, and it bumps the
+format to version 7 to do it. Without the bump an engine from before #357 would read such a file
+and drop its themes without a word, and a reader after it could tell an early version 6 file from a
+late one only by guessing from ids that collide. Version 7's reader converts versions 5 and 6 the
+same way. A layout whose key matches a graph window becomes that window's layout, and one whose
+key matches none adds a graph window under that key. Each of its charts gets a fresh graph chart id
+in that window, and its `theme` members become layers.
+
+Two other changes need a format version, and go into version 7 with #357 instead of bumping
+again. A drawing is a tool and its state (`Drawing { tool, state }`), with no chart or pane, so a
+drawing can't belong to one chart of several; giving it a chart and a pane is #421. Which preset a
+node follows (#330, ADR 0062) has no place in version 6 either. Both are graph state that a file
+without them would lose.
+
+App edits are bytes the app writes and the engine keeps without reading (ADR 0065), so no
+conversion can renumber the ids inside them. An app puts a version of its own in its app edits'
+bytes and converts or skips those it can't read.
+
+What version 6 does with version 5's members:
+
+- `panels` go, since owners are the one record of which window a panel is in. A read gives each
+  layout the nodes the graph's owners put in its window, in order of id. `Host::save_workspace`
+  takes each window's panels from the owners before it writes, since `Windows` keeps the panels
+  it was restored with while the graph's edits move and remove them, and it leaves out a window
+  with no chart whose panels have all gone, which would show nothing. `check_workspace` refuses
+  panels that differ from the owners, for an app that writes a `Workspace` itself.
+- Reading version 5 turns its panels into owners: each window that has a panel joins the graph's
+  windows under its key, a panel whose node isn't saved is dropped, and so is a window left with
+  nothing. The drops are silent on purpose: no engine or app ever wrote a version 5 file with a
+  panel. Windows without panels stay out of the graph's windows, so the desktop doesn't get graph
+  windows it never removes.
+- Chart ids aren't renumbered, and `theme` stays on layouts and charts, until version 7.
+- A graph window can own panels and have no layout, as after a save that leaves out a window
+  whose layout went or an undo that gives a removed window's panels back. The desktop opens no
+  window for it yet, so its panels don't show. #309, which opens panels, and #357 must open a
+  window for each graph window that owns panels and has no layout.
+
+A load drops and reports a placement whose chart is gone (ADR 0065, `Loaded::unplaced`), and
+`Host::open_workspace` passes the report on in `Opened::unplaced`. Dropping a placement whose pane
+is gone waits for version 7 too: the panes are in the layouts, and until then a layout's chart
+ids match the graph's only by chance, so a check could drop a placement against the wrong chart.
+`Host::save_workspace` no longer refuses any graph for its format.
 
 ## Consequences
 

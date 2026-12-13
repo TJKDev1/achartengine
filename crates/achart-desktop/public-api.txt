@@ -583,7 +583,6 @@ pub achart_desktop::WorkspaceError::Io
 pub achart_desktop::WorkspaceError::Io::error: core::io::error::Error
 pub achart_desktop::WorkspaceError::Io::path: std::path::PathBuf
 pub achart_desktop::WorkspaceError::Load(achart_core::graph::saved::LoadError)
-pub achart_desktop::WorkspaceError::NeedsVersion6
 pub achart_desktop::WorkspaceError::Read(achart_workspace::ReadError)
 pub achart_desktop::WorkspaceError::Windows(achart_workspace::WindowsError)
 impl core::error::Error for achart_desktop::WorkspaceError
@@ -1046,6 +1045,7 @@ pub struct achart_desktop::Opened
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>
+pub achart_desktop::Opened::unplaced: alloc::vec::Vec<achart_core::graph::saved::Unplaced>
 pub achart_desktop::Opened::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl core::fmt::Debug for achart_desktop::Opened
 pub fn achart_desktop::Opened::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

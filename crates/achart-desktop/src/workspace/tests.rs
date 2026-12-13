@@ -4,8 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    AppEdit, Drawing, HistoryDropped, LayerScope, NodeDescription, NodeId, SavedGraph,
-    SavedHistory, SavedNode, SettingsLayer, Timestamp, WindowId,
+    AppEdit, AxisId, ChartState, Drawing, HistoryDropped, LayerScope, NodeDescription, NodeId,
+    Owner, PaneId, Placement, SavedGraph, SavedHistory, SavedNode, Series, SeriesId, SettingsLayer,
+    Timestamp, Unplaced, Walked, WindowId,
 };
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
@@ -24,8 +25,8 @@ const PLUGINS: [&str; 3] = [
     "achart-test-plugin-counter",
 ];
 
-/// A walk feeding a 3-bar average, a counter that keeps its count in its store, a 5-bar
-/// average that was removed, so an undo puts it back, and a drawing.
+/// A walk feeding a 3-bar average, a counter that keeps its count in its store and is a panel
+/// of window 3, a 5-bar average that was removed, so an undo puts it back, and a drawing.
 struct Session {
     host: Host,
     walk: NodeId,
@@ -51,6 +52,11 @@ impl Session {
             tool: "trendline".into(),
             state: vec![0x92, 1, 2],
         });
+        // The counter is a panel of window 3 of `windows`.
+        assert!(host.graph_mut().add_window(WindowId(3)));
+        host.graph_mut()
+            .set_owner(counter, Some(Owner::Window(WindowId(3))))
+            .unwrap();
         // Last, so it's the step an undo takes back.
         assert!(host.graph_mut().remove(removed), "the 5-bar average goes");
         Self {
@@ -124,7 +130,7 @@ fn windows() -> Vec<SavedWindow> {
         SavedWindow {
             key: 3,
             layout: Some(ChartLayout::single(chart(None))),
-            panels: vec![NodeId::from_index(2)],
+            panels: vec![NodeId::from_index(3)],
             theme: SavedTheme {
                 values: BTreeMap::from([("knob.density".into(), "2".into())]),
                 ..SavedTheme::new()
@@ -480,6 +486,8 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
     let folder = empty_folder("workspace-bad-windows");
     let mut host = reopening_host(&empty_folder("workspace-bad-windows-stores"), &[]);
     let mut windows = windows();
+    // This host has no nodes, so no panels.
+    windows[1].panels.clear();
     windows[1].key = MAX_WINDOW_KEY;
     let error = host.save_workspace(&folder, &windows).unwrap_err();
     assert!(
@@ -502,44 +510,177 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
     fs::remove_dir_all(&folder).unwrap();
 }
 
-#[test]
-fn a_save_refuses_a_graph_with_windows_layers_or_app_edits() {
-    let folder = empty_folder("workspace-graph-charts");
-    let mut host = reopening_host(&empty_folder("workspace-graph-charts-stores"), &[]);
-    assert!(host.graph_mut().add_window(WindowId(3)));
-    let error = host.save_workspace(&folder, &[]).unwrap_err();
-    assert!(matches!(error, WorkspaceError::NeedsVersion6), "{error:?}");
+/// Pane `pane` of chart 0, on axis 1.
+fn on_chart_0(pane: u64) -> Placement {
+    Placement {
+        chart: ChartId(0),
+        pane: PaneId(pane),
+        axis: AxisId(1),
+    }
+}
+
+/// A host whose graph has window 1 with chart 0 in it, a series owned by the chart and placed
+/// on its pane 0, added in one group with an app edit, and a layer of the chart. Returns the
+/// series.
+fn charted_host(stores: &Path) -> (Host, SeriesId) {
+    let mut host = reopening_host(stores, &[]);
+    let graph = host.graph_mut();
+    assert!(graph.add_window(WindowId(1)));
+    let chart = graph
+        .add_chart(ChartState {
+            symbol: "walk".into(),
+            timeframe: "1m".into(),
+            window: WindowId(1),
+        })
+        .unwrap();
     assert_eq!(
-        error.to_string(),
-        "can't save the graph's windows, charts, owners, series, settings layers, app edits or \
-         settings versions in workspace.json format version 5"
+        chart,
+        ChartId(0),
+        "the id window 1's layout gives its chart"
     );
-    assert!(error.source().is_none());
-    assert!(!folder.exists(), "nothing was written");
-
-    let mut host = reopening_host(&empty_folder("workspace-graph-layers-stores"), &[]);
-    let layer = SettingsLayer {
-        scope: LayerScope::Workspace,
-        version: 1,
-        values: Vec::new(),
-    };
-    host.graph_mut().set_layer(b"sma".to_vec(), layer).unwrap();
-    let error = host.save_workspace(&folder, &[]).unwrap_err();
-    assert!(
-        matches!(error, WorkspaceError::NeedsVersion6),
-        "a layer: {error:?}"
-    );
-    assert!(!folder.exists(), "nothing was written");
-
-    let mut host = reopening_host(&empty_folder("workspace-graph-app-stores"), &[]);
-    host.graph_mut().app_edit(AppEdit {
+    graph.begin_group();
+    graph.app_edit(AppEdit {
         apply: vec![1],
         take_back: vec![2],
     });
-    let error = host.save_workspace(&folder, &[]).unwrap_err();
-    assert!(
-        matches!(error, WorkspaceError::NeedsVersion6),
-        "an app edit: {error:?}"
+    let series = graph
+        .add_series(Series {
+            kind: "chart.line".into(),
+            settings: Vec::new(),
+            inputs: Vec::new(),
+            owner: Some(Owner::Chart(chart)),
+            placements: vec![on_chart_0(0)],
+        })
+        .unwrap();
+    graph.end_group();
+    let layer = SettingsLayer {
+        scope: LayerScope::Chart(chart),
+        version: 2,
+        values: Vec::new(),
+    };
+    graph.set_layer(b"sma".to_vec(), layer).unwrap();
+    (host, series)
+}
+
+#[test]
+fn the_graphs_windows_charts_series_layers_and_app_edits_open_again() {
+    let folder = empty_folder("workspace-version-6");
+    let (mut host, series) = charted_host(&empty_folder("workspace-version-6-stores"));
+    host.save_workspace(&folder, &[first_window()]).unwrap();
+    let saved = host.graph().save();
+
+    let mut reopened = reopening_host(&empty_folder("workspace-version-6-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(opened.unplaced, [], "every placement's chart was saved");
+    assert_eq!(opened.history_dropped, None, "the history came back");
+    assert_eq!(reopened.graph().save(), saved, "the same graph");
+    assert!(reopened.undo().unwrap().is_step(), "the layer edit");
+    let walked = reopened.undo().unwrap();
+    assert_eq!(
+        walked,
+        Walked::Step {
+            app_edits: vec![vec![2]],
+        },
+        "the series' group, whose app edit the app takes back"
     );
-    assert!(!folder.exists(), "nothing was written");
+    assert_eq!(reopened.graph().series(series), None, "the series went");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn an_open_reports_placements_on_charts_not_saved() {
+    let folder = empty_folder("workspace-unplaced");
+    let (mut host, series) = charted_host(&empty_folder("workspace-unplaced-stores"));
+    host.save_workspace(&folder, &[first_window()]).unwrap();
+    let path = folder.join(WORKSPACE_FILE);
+    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
+    let gone = Placement {
+        chart: ChartId(5),
+        pane: PaneId(0),
+        axis: AxisId(1),
+    };
+    edited.graph.series[0].series.placements.push(gone);
+    // The history names the series as it was, so the history checks it against chart 5 too.
+    edited.graph.history = SavedHistory::default();
+    fs::write(&path, edited.to_json()).unwrap();
+
+    let mut reopened = reopening_host(&empty_folder("workspace-unplaced-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(
+        opened.unplaced,
+        [Unplaced {
+            series,
+            placement: gone,
+        }]
+    );
+    assert_eq!(
+        reopened
+            .graph()
+            .series(series)
+            .map(|kept| kept.placements.clone()),
+        Some(vec![on_chart_0(0)]),
+        "the series keeps the placement whose chart was saved"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Window 1 of [`windows`], whose chart 0 is the graph's chart 0.
+fn first_window() -> SavedWindow {
+    windows().swap_remove(0)
+}
+
+/// The panels of each window `folder`'s workspace saved, by key.
+fn saved_panels(folder: &Path) -> Vec<(u64, Vec<NodeId>)> {
+    let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    Workspace::from_json(&text)
+        .unwrap()
+        .windows
+        .into_iter()
+        .map(|window| (window.key, window.panels))
+        .collect()
+}
+
+#[test]
+fn a_save_takes_each_windows_panels_from_the_owners() {
+    let stores = empty_folder("workspace-panels-stores");
+    let folder = empty_folder("workspace-panels");
+    let mut session = Session::new(&stores);
+    let counter = session.counter;
+    session.host.save_workspace(&folder, &windows()).unwrap();
+    assert_eq!(
+        saved_panels(&folder),
+        [(1, vec![]), (3, vec![counter])],
+        "the counter is window 3's panel"
+    );
+
+    assert!(session.host.graph_mut().remove(counter));
+    session.host.save_workspace(&folder, &windows()).unwrap();
+    assert_eq!(
+        saved_panels(&folder),
+        [(1, vec![]), (3, vec![])],
+        "a removed panel goes, though the windows still list it"
+    );
+
+    let mut alone = windows();
+    alone[1].layout = None;
+    session.host.save_workspace(&folder, &alone).unwrap();
+    assert_eq!(
+        saved_panels(&folder),
+        [(1, vec![])],
+        "a window of panels alone whose panels all went shows nothing, so it goes"
+    );
+
+    let mut undone = Session::new(&empty_folder("workspace-panels-undo-stores"));
+    assert!(
+        undone.host.undo().unwrap().is_step(),
+        "the 5-bar average's removal"
+    );
+    assert!(undone.host.undo().unwrap().is_step(), "the counter's owner");
+    undone.host.save_workspace(&folder, &windows()).unwrap();
+    assert_eq!(
+        saved_panels(&folder),
+        [(1, vec![]), (3, vec![])],
+        "the undone owner put no panel in window 3"
+    );
+    fs::remove_dir_all(&folder).unwrap();
 }

@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files)
+- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files) and [ADR 0066](0066-windows-in-workspace-json.md) (the layers move into graph settings layers in format version 7, #357)
 - Date: 2026-12-12
 - Issue: #252
 
@@ -334,7 +334,7 @@ A window's layer and a chart's layer (#257's "pane" is one chart of the layout) 
 `workspace.json` version 5: the window's as a `theme` member of the window, a chart's as a `theme`
 member of the chart in the window's layout, each with `values`, `light` and `dark` tables of
 strings. Both members are optional, so the format version stays 5: an engine from before them reads
-past them and only drops the layers. Version 6 is the one bump #296 owns. The host checks the
+past them and only drops the layers. Version 6 (#296) keeps them there too. The host checks the
 strings when it builds the theme, as it does a theme file's. A name that isn't a token and a token
 whose value doesn't read are skipped with a warning each, and kept as they were for the next save,
 so a layer from a newer engine or with a plugin's token (#256) loses nothing. The window's layer
@@ -345,11 +345,11 @@ draws, and a chart with a layer of its own resolves its drawing's tokens against
 their tokens and aren't resolved again.
 
 Theme layers cascade with windows and charts, which #325 made graph state with host edits, so by ADR
-0065's rule they belong in the history. With the version 6 bump (#296), a window's and a chart's
-theme layers become graph settings-layer state, keyed by the graph's window and chart ids, and
-setting one is a host edit that undoes. Until then `Windows` keeps them outside the history: undoing
-the close of a window doesn't bring its theme back, and a chart's layer is keyed by the layout's
-`ChartId` until #357 gives charts the graph's ids.
+0065's rule they belong in the history. In format version 7 (#357, ADR 0066), a window's and a
+chart's theme layers become graph settings-layer state, keyed by the graph's window and chart ids,
+and setting one is a host edit that undoes. Until then `Windows` keeps them outside the history:
+undoing the close of a window doesn't bring its theme back, and a chart's layer is keyed by the
+layout's `ChartId` until #357 gives charts the graph's ids.
 
 ## Consequences
 

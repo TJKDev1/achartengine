@@ -23,7 +23,7 @@ use achart_view::{
 
 use crate::{
     FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedTheme, SavedWindow, SyntaxError, WindowsError,
-    Workspace, fits_format,
+    Workspace,
 };
 
 /// A source of one `close` per step, drawn from its random numbers.
@@ -150,6 +150,12 @@ fn saved_chart() -> (Graph, Workspace) {
         .unwrap();
     graph.remove(removed);
     graph.connect(noise.output(0), pass.input(0)).unwrap();
+    for (window, panel) in [(3, pass), (8, noise)] {
+        assert!(graph.add_window(WindowId(window)));
+        graph
+            .set_owner(panel, Some(Owner::Window(WindowId(window))))
+            .unwrap();
+    }
     graph.add_drawing(Drawing {
         tool: String::from("trendline"),
         state: vec![0x92, 0x01, 0xff],
@@ -408,6 +414,63 @@ fn fixture_history() -> SavedHistory {
             SavedEdit::RemoveDrawing { id: DrawingId(1) },
         ]],
     }
+}
+
+/// One edit of each kind version 6 adds, as [`written_history`] has them.
+fn version_6_edits() -> Vec<SavedEdit> {
+    let line = written_series().swap_remove(0);
+    vec![
+        SavedEdit::AddWindow { id: WindowId(6) },
+        SavedEdit::RemoveWindow { id: WindowId(6) },
+        SavedEdit::AddChart {
+            id: ChartId(1),
+            chart: btc(),
+        },
+        SavedEdit::SetChart {
+            id: ChartId(1),
+            chart: ChartState {
+                symbol: "ETH".to_owned(),
+                ..btc()
+            },
+        },
+        SavedEdit::RemoveChart { id: ChartId(1) },
+        SavedEdit::SetOwner {
+            node: NodeId::from_index(2),
+            owner: None,
+        },
+        SavedEdit::SetLayer {
+            key: vec![0xfe],
+            layer: SettingsLayer {
+                scope: LayerScope::Window(WindowId(4)),
+                version: 3,
+                values: Settings::new().with("period", 9_i64).encode().unwrap(),
+            },
+        },
+        SavedEdit::RemoveLayer {
+            key: b"3:sma,9:workspace,3:all,".to_vec(),
+        },
+        SavedEdit::App(AppEdit {
+            apply: vec![0x01],
+            take_back: vec![0x02],
+        }),
+        SavedEdit::AddSeries {
+            id: SeriesId(5),
+            at: 1,
+            series: line.series.clone(),
+        },
+        SavedEdit::SetSeries {
+            id: SeriesId(5),
+            series: Series {
+                owner: None,
+                ..line.series
+            },
+        },
+        SavedEdit::RemoveSeries { id: SeriesId(5) },
+        SavedEdit::MoveSeries {
+            id: SeriesId(3),
+            to: 1,
+        },
+    ]
 }
 
 #[test]
@@ -728,12 +791,13 @@ fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// What [`writes_the_current_format`] expects.
 const WRITTEN: &str = r##"{
-  "version": 5,
+  "version": 6,
   "seed": 7,
   "nodes": [
     {
       "id": 1,
       "kind": "sma",
+      "settings_version": 3,
       "settings": {
         "gap": {
           "f64": "-inf"
@@ -741,12 +805,43 @@ const WRITTEN: &str = r##"{
         "on": false,
         "period": 20,
         "start": 1e300
+      },
+      "owner": {
+        "chart": 0
       }
     },
     {
       "id": 2,
       "kind": "raw",
-      "settings_msgpack": "0aff"
+      "settings_version": 1,
+      "settings_msgpack": "0aff",
+      "owner": {
+        "window": 4
+      }
+    },
+    {
+      "id": 3,
+      "kind": "panel",
+      "settings_version": 1,
+      "settings": {
+        "inf": {
+          "f64": "inf"
+        },
+        "nan": {
+          "f64": "NaN"
+        },
+        "offset": -3,
+        "ratio": 0.25
+      },
+      "owner": {
+        "window": 9
+      }
+    },
+    {
+      "id": 5,
+      "kind": "note",
+      "settings_version": 1,
+      "settings": {}
     }
   ],
   "connections": [
@@ -772,13 +867,125 @@ const WRITTEN: &str = r##"{
       "edge": "feedback"
     }
   ],
+  "drawings": [
+    {
+      "tool": "trendline",
+      "state": "9201"
+    }
+  ],
+  "windows": [4, 9],
+  "charts": [
+    {
+      "chart": 0,
+      "window": 4,
+      "symbol": "BTC",
+      "timeframe": "1h"
+    }
+  ],
+  "series": [
+    {
+      "id": 3,
+      "kind": "chart.line",
+      "settings": {
+        "color": "#fff"
+      },
+      "inputs": [
+        {
+          "node": 1,
+          "port": 0
+        }
+      ],
+      "placements": [
+        {
+          "chart": 0,
+          "pane": 0,
+          "axis": 1
+        }
+      ],
+      "owner": {
+        "chart": 0
+      }
+    },
+    {
+      "id": 1,
+      "kind": "someone.else",
+      "settings_msgpack": "c1",
+      "inputs": [
+        {
+          "node": 2,
+          "port": 0
+        },
+        {
+          "node": 1,
+          "port": 0
+        }
+      ],
+      "placements": []
+    }
+  ],
+  "layers": [
+    {
+      "key": "10:chart.line,6:series,1:3,3:all,",
+      "scope": {
+        "series": 3
+      },
+      "settings_version": 1,
+      "values": {
+        "color": "#000"
+      }
+    },
+    {
+      "key": "3:sma,5:chart,1:0,3:all,",
+      "scope": {
+        "chart": 0
+      },
+      "settings_version": 3,
+      "values": {
+        "period": 30
+      }
+    },
+    {
+      "key": "3:sma,6:window,1:4,3:all,",
+      "scope": {
+        "window": 4
+      },
+      "settings_version": 3,
+      "values": {
+        "period": 9
+      }
+    },
+    {
+      "key": "3:sma,9:workspace,3:all,",
+      "scope": "workspace",
+      "settings_version": 3,
+      "values": {
+        "period": 14
+      }
+    },
+    {
+      "key_hex": "ff01",
+      "scope": {
+        "node": 1
+      },
+      "settings_version": 2,
+      "values_msgpack": "c1"
+    }
+  ],
   "history": {
     "undo": [
       [
         {
+          "edit": "restore",
+          "id": 0,
+          "kind": "raw",
+          "settings_version": 1,
+          "settings_msgpack": "0aff"
+        },
+        {
           "edit": "replace",
           "id": 2,
           "kind": "raw",
+          "settings_version": 1,
           "settings_msgpack": "0aff"
         },
         {
@@ -813,6 +1020,114 @@ const WRITTEN: &str = r##"{
           "id": 0,
           "state": "01"
         }
+      ],
+      [
+        {
+          "edit": "add-window",
+          "window": 6
+        },
+        {
+          "edit": "remove-window",
+          "window": 6
+        },
+        {
+          "edit": "add-chart",
+          "chart": 1,
+          "window": 4,
+          "symbol": "BTC",
+          "timeframe": "1h"
+        },
+        {
+          "edit": "set-chart",
+          "chart": 1,
+          "window": 4,
+          "symbol": "ETH",
+          "timeframe": "1h"
+        },
+        {
+          "edit": "remove-chart",
+          "chart": 1
+        },
+        {
+          "edit": "set-owner",
+          "node": 2,
+          "owner": null
+        },
+        {
+          "edit": "set-layer",
+          "key_hex": "fe",
+          "scope": {
+            "window": 4
+          },
+          "settings_version": 3,
+          "values": {
+            "period": 9
+          }
+        },
+        {
+          "edit": "remove-layer",
+          "key": "3:sma,9:workspace,3:all,"
+        },
+        {
+          "edit": "app",
+          "apply": "01",
+          "take_back": "02"
+        },
+        {
+          "edit": "add-series",
+          "at": 1,
+          "id": 5,
+          "kind": "chart.line",
+          "settings": {
+            "color": "#fff"
+          },
+          "inputs": [
+            {
+              "node": 1,
+              "port": 0
+            }
+          ],
+          "placements": [
+            {
+              "chart": 0,
+              "pane": 0,
+              "axis": 1
+            }
+          ],
+          "owner": {
+            "chart": 0
+          }
+        },
+        {
+          "edit": "set-series",
+          "id": 5,
+          "kind": "chart.line",
+          "settings": {
+            "color": "#fff"
+          },
+          "inputs": [
+            {
+              "node": 1,
+              "port": 0
+            }
+          ],
+          "placements": [
+            {
+              "chart": 0,
+              "pane": 0,
+              "axis": 1
+            }
+          ]
+        },
+        {
+          "edit": "remove-series",
+          "id": 5
+        },
+        {
+          "edit": "move-series",
+          "id": 3,
+          "to": 1
+        }
       ]
     ],
     "redo": [
@@ -828,6 +1143,7 @@ const WRITTEN: &str = r##"{
             {
               "id": 1,
               "kind": "raw",
+              "settings_version": 1,
               "settings_msgpack": "0aff"
             }
           ]
@@ -835,11 +1151,36 @@ const WRITTEN: &str = r##"{
         {
           "edit": "remove-drawing",
           "id": 1
+        },
+        {
+          "edit": "set-owner",
+          "node": 2,
+          "owner": {
+            "chart": 0
+          }
+        },
+        {
+          "edit": "set-owner",
+          "node": 3,
+          "owner": {
+            "window": 9
+          }
+        },
+        {
+          "edit": "connect",
+          "from": {
+            "node": 1,
+            "port": 0
+          },
+          "to": {
+            "node": 2,
+            "port": 3
+          }
         }
       ]
     ]
   },
-  "windows": [
+  "layouts": [
     {
       "window": 4,
       "layout": {
@@ -880,33 +1221,68 @@ const WRITTEN: &str = r##"{
           {
             "share": 0.5,
             "node": {
-              "chart": 2,
-              "viewport": null,
-              "panes": [
+              "split": 4,
+              "direction": "left-to-right",
+              "children": [
                 {
-                  "id": 0,
-                  "height": 1.0,
-                  "axes": [
-                    {
-                      "id": 1,
-                      "side": "right",
-                      "y": "auto"
+                  "share": 1.0,
+                  "node": {
+                    "chart": 2,
+                    "viewport": null,
+                    "panes": [
+                      {
+                        "id": 0,
+                        "height": 1.0,
+                        "axes": [
+                          {
+                            "id": 1,
+                            "side": "right",
+                            "y": "auto"
+                          }
+                        ]
+                      }
+                    ],
+                    "link": null,
+                    "symbol": null,
+                    "theme": {
+                      "light": {
+                        "color.text": "mix(#000000, #ffffff, 0.1)"
+                      }
                     }
-                  ]
+                  }
+                },
+                {
+                  "share": 1.0,
+                  "node": {
+                    "chart": 3,
+                    "viewport": null,
+                    "panes": [
+                      {
+                        "id": 0,
+                        "height": 1.0,
+                        "axes": [
+                          {
+                            "id": 2,
+                            "side": "left",
+                            "y": "auto"
+                          },
+                          {
+                            "id": 3,
+                            "side": "hidden",
+                            "y": "auto"
+                          }
+                        ]
+                      }
+                    ],
+                    "link": null,
+                    "symbol": null
+                  }
                 }
-              ],
-              "link": null,
-              "symbol": null,
-              "theme": {
-                "light": {
-                  "color.text": "mix(#000000, #ffffff, 0.1)"
-                }
-              }
+              ]
             }
           }
         ]
       },
-      "panels": [3, 1],
       "theme": {
         "values": {
           "color.up": "{color.down}",
@@ -916,9 +1292,12 @@ const WRITTEN: &str = r##"{
           "color.down": "#7ed3bc"
         }
       }
+    },
+    {
+      "window": 9,
+      "layout": null
     }
   ],
-  "drawings": [],
   "shells": {
     "desk": "81a1",
     "grid": ""
@@ -926,8 +1305,7 @@ const WRITTEN: &str = r##"{
 }
 "##;
 
-/// The history [`writes_the_current_format`] writes: an edit of each kind but a restore, which
-/// is written as a replace is.
+/// The history [`writes_the_current_format`] writes: an edit of each kind.
 fn written_history() -> SavedHistory {
     let raw = SavedNode {
         id: NodeId::from_index(2),
@@ -940,6 +1318,12 @@ fn written_history() -> SavedHistory {
     SavedHistory {
         undo: vec![
             vec![
+                SavedEdit::Restore {
+                    node: SavedNode {
+                        id: NodeId::from_index(0),
+                        ..raw.clone()
+                    },
+                },
                 SavedEdit::Replace { node: raw.clone() },
                 SavedEdit::Disconnect {
                     input: NodeId::from_index(2).input(3),
@@ -962,25 +1346,49 @@ fn written_history() -> SavedHistory {
                     state: vec![0x01],
                 },
             ],
+            version_6_edits(),
         ],
-        redo: vec![vec![
-            SavedEdit::Remove {
-                node: NodeId::from_index(1),
-            },
-            SavedEdit::Restart {
-                node: NodeId::from_index(1),
-                nodes: vec![SavedNode {
-                    id: NodeId::from_index(1),
-                    ..raw
-                }],
-            },
-            SavedEdit::RemoveDrawing { id: DrawingId(1) },
-        ]],
+        redo: vec![written_redo()],
     }
 }
 
-/// The layout [`writes_the_current_format`] writes: a split of two charts, one with a range,
-/// a link group and a symbol to escape and one with none of them.
+/// The step to redo [`written_history`] has.
+fn written_redo() -> Vec<SavedEdit> {
+    let raw = SavedNode {
+        id: NodeId::from_index(1),
+        description: NodeDescription {
+            kind: String::from("raw"),
+            settings: vec![0x0a, 0xff],
+            settings_version: 1,
+        },
+    };
+    vec![
+        SavedEdit::Remove {
+            node: NodeId::from_index(1),
+        },
+        SavedEdit::Restart {
+            node: NodeId::from_index(1),
+            nodes: vec![raw],
+        },
+        SavedEdit::RemoveDrawing { id: DrawingId(1) },
+        SavedEdit::SetOwner {
+            node: NodeId::from_index(2),
+            owner: Some(Owner::Chart(ChartId(0))),
+        },
+        SavedEdit::SetOwner {
+            node: NodeId::from_index(3),
+            owner: Some(Owner::Window(WindowId(9))),
+        },
+        SavedEdit::Connect(Connection::forward(
+            NodeId::from_index(1).output(0),
+            NodeId::from_index(2).input(3),
+        )),
+    ]
+}
+
+/// The layout [`writes_the_current_format`] writes: chart 0, with a range, a link group and a
+/// symbol to escape, above a split of chart 2, with none of them, and chart 3, whose axes are on
+/// the left and hidden.
 fn written_layout() -> ChartLayout {
     let first = Chart {
         viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
@@ -1016,42 +1424,66 @@ fn written_layout() -> ChartLayout {
             },
             SplitChild {
                 share: 0.5,
-                node: LayoutNode::Chart {
-                    id: ChartId(2),
-                    chart: second,
-                },
+                node: LayoutNode::Split(Split {
+                    id: SplitId(4),
+                    direction: Direction::LeftToRight,
+                    children: vec![
+                        SplitChild {
+                            share: 1.0,
+                            node: LayoutNode::Chart {
+                                id: ChartId(2),
+                                chart: second,
+                            },
+                        },
+                        SplitChild {
+                            share: 1.0,
+                            node: LayoutNode::Chart {
+                                id: ChartId(3),
+                                chart: left_axis(),
+                            },
+                        },
+                    ],
+                }),
             },
         ],
     }))
     .unwrap()
 }
 
-#[test]
-fn writes_the_current_format() {
-    let workspace = Workspace {
-        graph: SavedGraph {
-            seed: 7,
-            nodes: vec![
-                SavedNode {
-                    id: NodeId::from_index(1),
-                    description: describe(
-                        "sma",
-                        &Settings::new()
-                            .with("period", 20_i64)
-                            .with("start", 1e300)
-                            .with("on", false)
-                            .with("gap", f64::NEG_INFINITY),
-                    ),
+/// A chart with one pane, with an axis on the left and a hidden one.
+fn left_axis() -> Chart {
+    Chart {
+        viewport: None,
+        panes: PaneLayout::new(vec![Pane {
+            id: PaneId(0),
+            height: 1.0,
+            axes: vec![
+                YAxis {
+                    id: AxisId(2),
+                    side: AxisSide::Left,
+                    y: YRange::Auto,
                 },
-                SavedNode {
-                    id: NodeId::from_index(2),
-                    description: NodeDescription {
-                        kind: String::from("raw"),
-                        settings: vec![0x0a, 0xff],
-                        settings_version: 1,
-                    },
+                YAxis {
+                    id: AxisId(3),
+                    side: AxisSide::Hidden,
+                    y: YRange::Auto,
                 },
             ],
+        }])
+        .unwrap(),
+        link: None,
+        symbol: None,
+    }
+}
+
+/// The workspace [`writes_the_current_format`] writes, which the version 6 fixture holds too:
+/// one of each part of the format, with three charts in window 4's layout, the first of which
+/// is the graph's chart 0, and window 9 of a panel alone.
+fn written_workspace() -> Workspace {
+    Workspace {
+        graph: SavedGraph {
+            seed: 7,
+            nodes: written_nodes(),
             connections: vec![
                 Connection::forward(
                     NodeId::from_index(1).output(0),
@@ -1062,32 +1494,181 @@ fn writes_the_current_format() {
                     NodeId::from_index(1).input(0),
                 ),
             ],
-            drawings: Vec::new(),
-            windows: BTreeSet::new(),
-            charts: BTreeMap::new(),
-            owners: BTreeMap::new(),
-            layers: BTreeMap::new(),
-            series: Vec::new(),
+            drawings: vec![Drawing {
+                tool: String::from("trendline"),
+                state: vec![0x92, 0x01],
+            }],
+            windows: BTreeSet::from([WindowId(4), WindowId(9)]),
+            charts: BTreeMap::from([(ChartId(0), btc())]),
+            owners: BTreeMap::from([
+                (NodeId::from_index(1), Owner::Chart(ChartId(0))),
+                (NodeId::from_index(2), Owner::Window(WindowId(4))),
+                (NodeId::from_index(3), Owner::Window(WindowId(9))),
+            ]),
+            layers: written_layers(),
+            series: written_series(),
             history: written_history(),
         },
-        windows: vec![SavedWindow {
-            theme: written_theme(),
-            chart_themes: BTreeMap::from([
-                (ChartId(2), written_chart_theme()),
-                (ChartId(0), SavedTheme::new()),
-            ]),
-            ..SavedWindow::new(
-                4,
-                Some(written_layout()),
-                vec![NodeId::from_index(3), NodeId::from_index(1)],
-            )
-        }],
+        windows: vec![
+            SavedWindow {
+                theme: written_theme(),
+                chart_themes: BTreeMap::from([(ChartId(2), written_chart_theme())]),
+                ..SavedWindow::new(4, Some(written_layout()), vec![NodeId::from_index(2)])
+            },
+            SavedWindow::new(9, None, vec![NodeId::from_index(3)]),
+        ],
         shells: BTreeMap::from([
             (String::from("grid"), Vec::new()),
             (String::from("desk"), vec![0x81, 0xa1]),
         ]),
-    };
+    }
+}
+
+/// The nodes [`written_workspace`] has: an SMA at settings version 3, settings that aren't
+/// canonical, a panel with every kind of number, and a node with no owner.
+fn written_nodes() -> Vec<SavedNode> {
+    let mut sma = describe(
+        "sma",
+        &Settings::new()
+            .with("period", 20_i64)
+            .with("start", 1e300)
+            .with("on", false)
+            .with("gap", f64::NEG_INFINITY),
+    );
+    sma.settings_version = 3;
+    vec![
+        SavedNode {
+            id: NodeId::from_index(1),
+            description: sma,
+        },
+        SavedNode {
+            id: NodeId::from_index(2),
+            description: NodeDescription {
+                kind: String::from("raw"),
+                settings: vec![0x0a, 0xff],
+                settings_version: 1,
+            },
+        },
+        SavedNode {
+            id: NodeId::from_index(3),
+            description: describe(
+                "panel",
+                &Settings::new()
+                    .with("nan", f64::NAN)
+                    .with("inf", f64::INFINITY)
+                    .with("ratio", 0.25)
+                    .with("offset", -3_i64),
+            ),
+        },
+        SavedNode {
+            id: NodeId::from_index(5),
+            description: describe("note", &Settings::new()),
+        },
+    ]
+}
+
+/// BTC hourly in window 4.
+fn btc() -> ChartState {
+    ChartState {
+        symbol: "BTC".to_owned(),
+        timeframe: "1h".to_owned(),
+        window: WindowId(4),
+    }
+}
+
+/// The settings layers [`written_workspace`] has: the workspace's for every SMA, with a key
+/// made as `achart-desktop` makes them, chart 0's, window 4's and series 3's, and node 1's under
+/// a key that isn't UTF-8, with values that aren't canonical settings.
+fn written_layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
+    BTreeMap::from([
+        (
+            b"3:sma,6:window,1:4,3:all,".to_vec(),
+            SettingsLayer {
+                scope: LayerScope::Window(WindowId(4)),
+                version: 3,
+                values: Settings::new().with("period", 9_i64).encode().unwrap(),
+            },
+        ),
+        (
+            b"3:sma,5:chart,1:0,3:all,".to_vec(),
+            SettingsLayer {
+                scope: LayerScope::Chart(ChartId(0)),
+                version: 3,
+                values: Settings::new().with("period", 30_i64).encode().unwrap(),
+            },
+        ),
+        (
+            b"10:chart.line,6:series,1:3,3:all,".to_vec(),
+            SettingsLayer {
+                scope: LayerScope::Series(SeriesId(3)),
+                version: 1,
+                values: Settings::new().with("color", "#000").encode().unwrap(),
+            },
+        ),
+        (
+            b"3:sma,9:workspace,3:all,".to_vec(),
+            SettingsLayer {
+                scope: LayerScope::Workspace,
+                version: 3,
+                values: Settings::new().with("period", 14_i64).encode().unwrap(),
+            },
+        ),
+        (
+            vec![0xff, 0x01],
+            SettingsLayer {
+                scope: LayerScope::Node(NodeId::from_index(1)),
+                version: 2,
+                values: vec![0xc1],
+            },
+        ),
+    ])
+}
+
+/// The series [`written_workspace`] has, in their order: a line on chart 0 owned by it, and
+/// one of a kind no app has with settings that aren't canonical, placed nowhere.
+fn written_series() -> Vec<SavedSeries> {
+    vec![
+        SavedSeries {
+            id: SeriesId(3),
+            series: Series {
+                kind: "chart.line".to_owned(),
+                settings: Settings::new().with("color", "#fff").encode().unwrap(),
+                inputs: vec![NodeId::from_index(1).output(0)],
+                owner: Some(Owner::Chart(ChartId(0))),
+                placements: vec![achart_core::Placement {
+                    chart: ChartId(0),
+                    pane: PaneId(0),
+                    axis: AxisId(1),
+                }],
+            },
+        },
+        SavedSeries {
+            id: SeriesId(1),
+            series: Series {
+                kind: "someone.else".to_owned(),
+                settings: vec![0xc1],
+                inputs: vec![
+                    NodeId::from_index(2).output(0),
+                    NodeId::from_index(1).output(0),
+                ],
+                owner: None,
+                placements: Vec::new(),
+            },
+        },
+    ]
+}
+
+#[test]
+fn writes_the_current_format() {
+    let mut workspace = written_workspace();
     assert_eq!(workspace.to_json(), WRITTEN);
+    let window = workspace.windows.first_mut().unwrap();
+    window.chart_themes.insert(ChartId(0), SavedTheme::new());
+    assert_eq!(
+        workspace.to_json(),
+        WRITTEN,
+        "a theme that sets nothing isn't written"
+    );
 }
 
 #[test]
@@ -1171,7 +1752,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
     }
 }
 
-/// A workspace of the current version that the error cases below change one part of.
+/// A workspace of version 5 that the error cases below change one part of.
 const BASE: &str = r#"{"version": 5, "seed": 0,
     "nodes": [{"id": 0, "kind": "k", "settings": {}}],
     "connections": [{"from": {"node": 0, "port": 0}, "to": {"node": 0, "port": 1}}],
@@ -1804,6 +2385,11 @@ fn a_window_of_panels_alone_has_a_null_layout() {
     let text = with(
         r#"{"window": 5, "layout": {"chart": 0, "viewport": null,"#,
         &format!(r#"{alone}, {{"window": 6, "layout": {{"chart": 0, "viewport": null,"#),
+    )
+    .replacen(
+        r#""nodes": [{"id": 0, "kind": "k", "settings": {}}]"#,
+        r#""nodes": [{"id": 0, "kind": "k", "settings": {}}, {"id": 1, "kind": "k", "settings": {}}]"#,
+        1,
     );
     let read = Workspace::from_json(&text).unwrap();
     let window = read.windows.get(1).unwrap();
@@ -1833,8 +2419,8 @@ fn windows_open_in_any_order_and_save_in_the_order_of_their_keys() {
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(keys(&read), [2, 5], "written in key order");
     let reversed = Workspace::from_json(&read.to_json().replacen(
-        r#""window": 2"#,
-        r#""window": 9"#,
+        "\"window\": 2,\n      \"layout\"",
+        "\"window\": 9,\n      \"layout\"",
         1,
     ))
     .unwrap();
@@ -1886,7 +2472,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 5",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 6",
         ),
         (
             ReadError::Field {
@@ -2006,8 +2592,8 @@ fn the_base_layout_reads_as_written() {
     let panels: Vec<&[NodeId]> = windows.iter().map(|window| &window.panels[..]).collect();
     assert_eq!(
         panels,
-        [&[NodeId::from_index(0), NodeId::from_index(7)][..], &[]],
-        "the panels, none where the member is missing"
+        [&[NodeId::from_index(0)][..], &[]],
+        "the panels of saved nodes, none where the member is missing"
     );
     let read = windows[0].layout.as_ref().unwrap();
     let charts: Vec<(u64, Option<LinkGroup>, Option<&str>, i64)> = read
@@ -2277,149 +2863,5 @@ fn chart_with_fixed_y() -> Chart {
     }
 }
 
-/// A settings layer for the whole workspace.
-fn workspace_layer() -> SettingsLayer {
-    SettingsLayer {
-        scope: LayerScope::Workspace,
-        version: 1,
-        values: vec![0x80],
-    }
-}
-
-/// BTC hourly in window 4.
-/// A line series reading node 0, with no owner and no placements.
-fn line_series() -> Series {
-    Series {
-        kind: "chart.line".to_owned(),
-        settings: Vec::new(),
-        inputs: vec![NodeId::from_index(0).output(0)],
-        owner: None,
-        placements: Vec::new(),
-    }
-}
-
-fn btc() -> ChartState {
-    ChartState {
-        symbol: "BTC".to_owned(),
-        timeframe: "1h".to_owned(),
-        window: WindowId(4),
-    }
-}
-
-/// One edit of each kind that needs format version 6.
-fn version_6_edits() -> Vec<SavedEdit> {
-    vec![
-        SavedEdit::AddWindow { id: WindowId(4) },
-        SavedEdit::RemoveWindow { id: WindowId(4) },
-        SavedEdit::AddChart {
-            id: ChartId(2),
-            chart: btc(),
-        },
-        SavedEdit::SetChart {
-            id: ChartId(2),
-            chart: btc(),
-        },
-        SavedEdit::RemoveChart { id: ChartId(2) },
-        SavedEdit::SetOwner {
-            node: NodeId::from_index(0),
-            owner: None,
-        },
-        SavedEdit::SetLayer {
-            key: b"sma".to_vec(),
-            layer: workspace_layer(),
-        },
-        SavedEdit::RemoveLayer {
-            key: b"sma".to_vec(),
-        },
-        SavedEdit::App(AppEdit {
-            apply: vec![1],
-            take_back: vec![2],
-        }),
-        SavedEdit::AddSeries {
-            id: SeriesId(0),
-            at: 0,
-            series: line_series(),
-        },
-        SavedEdit::SetSeries {
-            id: SeriesId(0),
-            series: line_series(),
-        },
-        SavedEdit::RemoveSeries { id: SeriesId(0) },
-        SavedEdit::MoveSeries {
-            id: SeriesId(0),
-            to: 0,
-        },
-    ]
-}
-
-#[test]
-fn the_format_holds_no_graph_windows_or_charts() {
-    let (_, plain) = saved_chart();
-    assert!(fits_format(&plain.graph), "a graph of nodes and drawings");
-    let mut windowed = plain.graph.clone();
-    windowed.windows.insert(WindowId(4));
-    assert!(!fits_format(&windowed), "a window");
-    let mut charted = plain.graph.clone();
-    charted.charts.insert(ChartId(2), btc());
-    assert!(!fits_format(&charted), "a chart");
-    let mut owned = plain.graph.clone();
-    owned
-        .owners
-        .insert(NodeId::from_index(0), Owner::Window(WindowId(4)));
-    assert!(!fits_format(&owned), "an owner");
-    let mut layered = plain.graph.clone();
-    layered.layers.insert(b"sma".to_vec(), workspace_layer());
-    assert!(!fits_format(&layered), "a settings layer");
-    let mut with_series = plain.graph.clone();
-    with_series.series.push(SavedSeries {
-        id: SeriesId(0),
-        series: line_series(),
-    });
-    assert!(!fits_format(&with_series), "a series");
-    for edit in version_6_edits() {
-        let mut undone = plain.graph.clone();
-        undone.history.undo.push(vec![edit.clone()]);
-        assert!(!fits_format(&undone), "{edit:?} to undo");
-        let mut redone = plain.graph.clone();
-        redone.history.redo.push(vec![edit.clone()]);
-        assert!(!fits_format(&redone), "{edit:?} to redo");
-    }
-}
-
-#[test]
-fn the_format_holds_descriptions_at_settings_version_1_only() {
-    let (_, plain) = saved_chart();
-    let mut upgraded = plain.graph.clone();
-    upgraded.nodes[0].description.settings_version = 2;
-    assert!(
-        !fits_format(&upgraded),
-        "a description at settings version 2"
-    );
-    let mut node = plain.graph.nodes[0].clone();
-    let history_edits = |node: &SavedNode| {
-        [
-            SavedEdit::Restore { node: node.clone() },
-            SavedEdit::Replace { node: node.clone() },
-            SavedEdit::Restart {
-                node: node.id,
-                nodes: vec![node.clone()],
-            },
-        ]
-    };
-    for edit in history_edits(&node) {
-        let mut undone = plain.graph.clone();
-        undone.history.undo.push(vec![edit.clone()]);
-        assert!(fits_format(&undone), "{edit:?} at settings version 1");
-    }
-    node.description.settings_version = 2;
-    for edit in history_edits(&node) {
-        let mut undone = plain.graph.clone();
-        undone.history.undo.push(vec![edit.clone()]);
-        assert!(!fits_format(&undone), "{edit:?} to undo");
-        let mut redone = plain.graph.clone();
-        redone.history.redo.push(vec![edit.clone()]);
-        assert!(!fits_format(&redone), "{edit:?} to redo");
-    }
-}
-
 mod theme;
+mod version_6;

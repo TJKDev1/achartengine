@@ -7,10 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{error, fmt};
 
-use achart_core::{HistoryDropped, LoadError, Unbuilt, Unconnected};
-use achart_workspace::{
-    FORMAT_VERSION, ReadError, SavedWindow, WindowsError, Workspace, check_windows, fits_format,
-};
+use achart_core::{HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced};
+use achart_workspace::{ReadError, SavedWindow, WindowsError, Workspace, check_workspace};
 
 use crate::Host;
 use crate::host::factory::LoadReport;
@@ -36,6 +34,11 @@ pub struct Opened {
     /// ([`achart_core::Loaded::history_dropped`]): the graph didn't load whole, the history
     /// didn't fit it, or it names a plugin's old settings version.
     pub history_dropped: Option<HistoryDropped>,
+    /// The series' placements the open dropped because their chart wasn't saved, in the order
+    /// of the series and of each series' placements ([`achart_core::Loaded::unplaced`],
+    /// ADR 0065). Dropping those on a pane that is gone waits for #357, which makes the
+    /// layouts' chart ids the graph's.
+    pub unplaced: Vec<Unplaced>,
 }
 
 /// Why a workspace couldn't be opened or saved.
@@ -53,14 +56,9 @@ pub enum WorkspaceError {
     /// The saved graph's node ids are out of order or too high, or a chart is in a window it
     /// doesn't have.
     Load(LoadError),
-    /// The windows to save break a rule of [`check_windows`], so `workspace.json` wouldn't
+    /// The windows to save break a rule of [`check_workspace`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
-    /// The graph has windows, charts, node owners, series or settings layers, its undo history
-    /// names some or holds app edits, or a description is at a settings version other than 1,
-    /// which this format version can't hold ([`fits_format`]). Version 6 (#296, #315) holds
-    /// them.
-    NeedsVersion6,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -70,11 +68,6 @@ impl fmt::Display for WorkspaceError {
             Self::Read(error) => write!(f, "{error}"),
             Self::Load(error) => write!(f, "can't load the graph: {error}"),
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
-            Self::NeedsVersion6 => write!(
-                f,
-                "can't save the graph's windows, charts, owners, series, settings layers, app \
-                 edits or settings versions in workspace.json format version {FORMAT_VERSION}"
-            ),
         }
     }
 }
@@ -86,7 +79,6 @@ impl error::Error for WorkspaceError {
             Self::Read(error) => Some(error),
             Self::Load(error) => Some(error),
             Self::Windows(error) => Some(error),
-            Self::NeedsVersion6 => None,
         }
     }
 }
@@ -119,6 +111,9 @@ impl Host {
     /// it isn't a workspace of a format version this engine reads, and
     /// [`WorkspaceError::Load`] if its node ids are out of order or too high. The host then
     /// runs the graph it ran before, with the stores it had.
+    ///
+    /// A series' placement whose chart is gone is dropped and listed in [`Opened::unplaced`]
+    /// (ADR 0065).
     pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
         let path = folder.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
@@ -131,6 +126,7 @@ impl Host {
             unbuilt,
             unconnected,
             history_dropped,
+            unplaced,
         } = self.run_loaded(&workspace.graph).map_err(|error| {
             self.storage.borrow_mut().switch_to(stores);
             WorkspaceError::Load(error)
@@ -145,43 +141,52 @@ impl Host {
             unbuilt,
             unconnected,
             history_dropped,
+            unplaced,
         })
     }
 
     /// Saves the graph and `windows` as the workspace in `folder`, creating the folder if it's
     /// missing.
     ///
-    /// `workspace.json` gets the graph's nodes, connections, drawings and undo history, with
-    /// the nodes and connections the latest [open](Self::open_workspace) couldn't load,
-    /// `windows`, as [`Windows::saved`](crate::Windows::saved) gives them, and the shells'
-    /// states that open read. Each plugin's store is copied into the workspace's `plugins`
-    /// folder, so the workspace opens with the stores the graph ran with, and the host keeps
-    /// the stores there from now on, as a save-as does. Saving to the folder the stores are in
-    /// writes each again in place.
+    /// `workspace.json` gets the graph's nodes, connections, drawings, windows, charts, owners,
+    /// series, settings layers and undo history, with the nodes and connections the latest
+    /// [open](Self::open_workspace) couldn't load, `windows`, as
+    /// [`Windows::saved`](crate::Windows::saved) gives them, and the shells' states that open read.
+    /// Each window's panels are the nodes the graph's owners put in it now, whatever `windows`
+    /// lists, and a window with no chart whose panels have all gone is left out, since it would
+    /// show nothing. Each plugin's store is copied into the workspace's `plugins` folder, so the
+    /// workspace opens with the stores the graph ran with, and the host keeps the stores there from
+    /// now on, as a save-as does. Saving to the folder the stores are in writes each again in
+    /// place.
     ///
-    /// Every file is written beside the one it replaces and flushed to disk before any is
-    /// renamed over its old file, `workspace.json` last. Only then are the stores in `plugins`
-    /// of plugins that have none in the session deleted. So a save that fails while writing,
-    /// such as on a full disk, leaves the folder as it was, and a crash leaves at worst new
-    /// stores beside the old `workspace.json`, never a missing store.
+    /// Every file is written beside the one it replaces and flushed to disk before any is renamed
+    /// over its old file, `workspace.json` last. Only then are the stores in `plugins` of plugins
+    /// that have none in the session deleted. So a save that fails while writing, such as on a full
+    /// disk, leaves the folder as it was, and a crash leaves at worst new stores beside the old
+    /// `workspace.json`, never a missing store.
     ///
     /// # Errors
     ///
-    /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_windows`] and
-    /// [`WorkspaceError::NeedsVersion6`] if the graph has windows, charts, owners, series,
-    /// settings layers, app edits or settings versions, both before anything is written, and
-    /// [`WorkspaceError::Io`] if a file or folder can't be read, written, renamed or deleted.
-    /// The host keeps its stores where they were unless every file was renamed into place.
+    /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_workspace`], such as a key
+    /// at the bound, before anything is written, and [`WorkspaceError::Io`] if a file or folder
+    /// can't be read, written, renamed or deleted. The host keeps its stores where they were unless
+    /// every file was renamed into place.
     pub fn save_workspace(
         &mut self,
         folder: &Path,
         windows: &[SavedWindow],
     ) -> Result<(), WorkspaceError> {
-        check_windows(windows).map_err(WorkspaceError::Windows)?;
         let mut graph = self.graph().save();
-        if !fits_format(&graph) {
-            return Err(WorkspaceError::NeedsVersion6);
-        }
+        graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);
+        let mut workspace = Workspace {
+            graph,
+            windows: windows.to_vec(),
+            shells: self.left_out.shells.clone(),
+        };
+        // `Windows` keeps the panels it was restored with, and the graph's edits since may
+        // have moved or removed them. The owners are the record (ADR 0066).
+        workspace.take_panels_from_owners();
+        check_workspace(&workspace).map_err(WorkspaceError::Windows)?;
         let plugins = folder.join(PLUGINS_FOLDER);
         let stores = self.storage.borrow().folder().to_path_buf();
         let copied = plugins_with_stores(&stores)?;
@@ -194,12 +199,6 @@ impl Host {
             })?;
             files.push((plugins.join(plugin).join(STORE_FILE), bytes));
         }
-        graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);
-        let workspace = Workspace {
-            graph,
-            windows: windows.to_vec(),
-            shells: self.left_out.shells.clone(),
-        };
         files.push((
             folder.join(WORKSPACE_FILE),
             workspace.to_json().into_bytes(),

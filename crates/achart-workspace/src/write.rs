@@ -9,7 +9,9 @@ use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
 use achart_core::{
-    Connection, Drawing, DrawingId, Edge, NodeId, SavedEdit, SavedHistory, SavedNode,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, LayerScope, NodeId, OutputPort,
+    Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Series,
+    SeriesId, SettingsLayer, WindowId,
 };
 use achart_view::{
     AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split, Viewport,
@@ -21,24 +23,34 @@ use crate::{FORMAT_VERSION, SavedTheme, SavedWindow, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
-    let mut windows: Vec<&SavedWindow> = workspace.windows.iter().collect();
-    windows.sort_by_key(|window| window.key);
+    let mut layouts: Vec<&SavedWindow> = workspace.windows.iter().collect();
+    layouts.sort_by_key(|window| window.key);
+    let nodes = graph
+        .nodes
+        .iter()
+        .map(|saved| owned(node(saved), graph.owners.get(&saved.id).copied()))
+        .collect();
+    let [windows, charts, series, layers] = graph_state(graph);
     object([
         ("version", number(FORMAT_VERSION)),
         ("seed", number(graph.seed)),
-        ("nodes", Json::Array(graph.nodes.iter().map(node).collect())),
+        ("nodes", Json::Array(nodes)),
         (
             "connections",
             Json::Array(graph.connections.iter().map(connection).collect()),
         ),
-        ("history", history(&graph.history)),
-        (
-            "windows",
-            Json::Array(windows.into_iter().map(window).collect()),
-        ),
         (
             "drawings",
             Json::Array(graph.drawings.iter().map(drawing).collect()),
+        ),
+        windows,
+        charts,
+        series,
+        layers,
+        ("history", history(&graph.history)),
+        (
+            "layouts",
+            Json::Array(layouts.into_iter().map(window).collect()),
         ),
         (
             "shells",
@@ -53,17 +65,166 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
     ])
 }
 
+/// The members for what the graph keeps for the host: its windows, its charts, its series in
+/// their order and its settings layers in the order of their keys (ADR 0062, ADR 0065).
+fn graph_state(graph: &SavedGraph) -> [(&'static str, Json); 4] {
+    [
+        (
+            "windows",
+            Json::Array(graph.windows.iter().map(|id| number(id.0)).collect()),
+        ),
+        (
+            "charts",
+            Json::Array(
+                graph
+                    .charts
+                    .iter()
+                    .map(|(&id, state)| chart_state(id, state))
+                    .collect(),
+            ),
+        ),
+        (
+            "series",
+            Json::Array(
+                graph
+                    .series
+                    .iter()
+                    .map(|SavedSeries { id, series: saved }| series(*id, saved))
+                    .collect(),
+            ),
+        ),
+        (
+            "layers",
+            Json::Array(
+                graph
+                    .layers
+                    .iter()
+                    .map(|(key, saved)| layer(key, saved))
+                    .collect(),
+            ),
+        ),
+    ]
+}
+
+/// A node: its id, its kind, the settings version its settings were resolved for and its
+/// settings.
 fn node(node: &SavedNode) -> Json {
-    let id = number(node.id.index());
-    let kind = Json::Str(node.description.kind.clone());
-    let bytes = &node.description.settings;
+    let mut written = members([
+        ("id", number(node.id.index())),
+        ("kind", text(&node.description.kind)),
+        (
+            "settings_version",
+            number(node.description.settings_version),
+        ),
+    ]);
+    written.push(settings_member("settings", &node.description.settings));
+    Json::Object(written)
+}
+
+/// `json`, an object, with an `owner` member after the others if `owner` is `Some`.
+fn owned(json: Json, owner: Option<Owner>) -> Json {
+    match (json, owner) {
+        (Json::Object(mut written), Some(owner)) => {
+            written.push((String::from("owner"), owner_json(owner)));
+            Json::Object(written)
+        }
+        (json, _) => json,
+    }
+}
+
+/// MessagePack settings as the member `name`, a JSON object if [`readable_settings`] can
+/// write them as one, and otherwise `<name>_msgpack` in hex.
+fn settings_member(name: &str, bytes: &[u8]) -> (String, Json) {
     match readable_settings(bytes) {
-        Some(settings) => object([("id", id), ("kind", kind), ("settings", settings)]),
-        None => object([
-            ("id", id),
-            ("kind", kind),
-            ("settings_msgpack", Json::Str(hex(bytes))),
-        ]),
+        Some(settings) => (String::from(name), settings),
+        None => (format!("{name}_msgpack"), Json::Str(hex(bytes))),
+    }
+}
+
+/// An owner: `{"chart": id}` or `{"window": id}`.
+fn owner_json(owner: Owner) -> Json {
+    match owner {
+        Owner::Chart(chart) => object([("chart", number(chart.0))]),
+        Owner::Window(window) => object([("window", number(window.0))]),
+    }
+}
+
+/// A chart of the graph: its id, its window, its symbol and its timeframe.
+fn chart_state(id: ChartId, chart: &ChartState) -> Json {
+    object([
+        ("chart", number(id.0)),
+        ("window", number(chart.window.0)),
+        ("symbol", text(&chart.symbol)),
+        ("timeframe", text(&chart.timeframe)),
+    ])
+}
+
+/// A series: its id, kind, settings, the outputs it reads, its placements and its owner if it
+/// has one.
+fn series(id: SeriesId, series: &Series) -> Json {
+    let mut written = members([("id", number(id.0)), ("kind", text(&series.kind))]);
+    written.push(settings_member("settings", &series.settings));
+    written.extend(members([
+        (
+            "inputs",
+            Json::Array(
+                series
+                    .inputs
+                    .iter()
+                    .map(|output| output_port(*output))
+                    .collect(),
+            ),
+        ),
+        (
+            "placements",
+            Json::Array(series.placements.iter().map(placement).collect()),
+        ),
+    ]));
+    owned(Json::Object(written), series.owner)
+}
+
+fn output_port(output: OutputPort) -> Json {
+    port(output.node, output.port)
+}
+
+fn placement(placement: &Placement) -> Json {
+    object([
+        ("chart", number(placement.chart.0)),
+        ("pane", number(placement.pane.0)),
+        ("axis", number(placement.axis.0)),
+    ])
+}
+
+/// A settings layer: its key, its scope, the settings version its values were written for and
+/// its values.
+fn layer(key: &[u8], layer: &SettingsLayer) -> Json {
+    let mut written = vec![layer_key(key)];
+    written.extend(members([
+        ("scope", scope(layer.scope)),
+        ("settings_version", number(layer.version)),
+    ]));
+    written.push(settings_member("values", &layer.values));
+    Json::Object(written)
+}
+
+/// A layer's key as `key`, a string, if it is UTF-8, as the keys `achart-desktop` makes are,
+/// and otherwise as `key_hex`.
+fn layer_key(key: &[u8]) -> (String, Json) {
+    match core::str::from_utf8(key) {
+        Ok(key) => (String::from("key"), text(key)),
+        Err(_) => (String::from("key_hex"), Json::Str(hex(key))),
+    }
+}
+
+/// A layer's scope: `"workspace"`, or `{"chart": id}`, `{"window": id}`, `{"node": id}` or
+/// `{"series": id}`.
+fn scope(scope: LayerScope) -> Json {
+    match scope {
+        LayerScope::Workspace => text("workspace"),
+        LayerScope::Chart(chart) => object([("chart", number(chart.0))]),
+        LayerScope::Window(window) => object([("window", number(window.0))]),
+        LayerScope::Node(node) => object([("node", number(node.index()))]),
+        LayerScope::Series(series) => object([("series", number(series.0))]),
     }
 }
 
@@ -118,10 +279,14 @@ fn history(history: &SavedHistory) -> Json {
 }
 
 /// An edit of the undo history: an object with the kind of edit in `edit`, and the members
-/// that kind needs beside it, as a node, a connection or a drawing has them elsewhere.
+/// that kind needs beside it, as a node, a connection, a drawing, a chart, a series or a layer
+/// has them elsewhere.
+#[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
 fn saved_edit(edit: &SavedEdit) -> Json {
     let node_id = |id: NodeId| number(id.index());
     let drawing_id = |id: DrawingId| ("id", number(id.0));
+    let window_id = |id: WindowId| ("window", number(id.0));
+    let series_id = |id: SeriesId| ("id", number(id.0));
     match edit {
         SavedEdit::Remove { node: id } => {
             object([("edit", text("remove")), ("node", node_id(*id))])
@@ -149,22 +314,40 @@ fn saved_edit(edit: &SavedEdit) -> Json {
         SavedEdit::RemoveDrawing { id } => {
             object([("edit", text("remove-drawing")), drawing_id(*id)])
         }
-        // A save refuses these edits until version 6 (`fits_format`), and the names they'll be
-        // written under are decided with it, in #315. Until then they write nothing a reader
-        // takes for an edit.
-        SavedEdit::AddWindow { .. }
-        | SavedEdit::RemoveWindow { .. }
-        | SavedEdit::AddChart { .. }
-        | SavedEdit::SetChart { .. }
-        | SavedEdit::RemoveChart { .. }
-        | SavedEdit::SetOwner { .. }
-        | SavedEdit::SetLayer { .. }
-        | SavedEdit::RemoveLayer { .. }
-        | SavedEdit::App(_)
-        | SavedEdit::AddSeries { .. }
-        | SavedEdit::SetSeries { .. }
-        | SavedEdit::RemoveSeries { .. }
-        | SavedEdit::MoveSeries { .. } => Json::Null,
+        SavedEdit::AddWindow { id } => object([("edit", text("add-window")), window_id(*id)]),
+        SavedEdit::RemoveWindow { id } => object([("edit", text("remove-window")), window_id(*id)]),
+        SavedEdit::AddChart { id, chart } => tagged("add-chart", [], chart_state(*id, chart)),
+        SavedEdit::SetChart { id, chart } => tagged("set-chart", [], chart_state(*id, chart)),
+        SavedEdit::RemoveChart { id } => {
+            object([("edit", text("remove-chart")), ("chart", number(id.0))])
+        }
+        SavedEdit::SetOwner { node: id, owner } => object([
+            ("edit", text("set-owner")),
+            ("node", node_id(*id)),
+            ("owner", owner.map_or(Json::Null, owner_json)),
+        ]),
+        SavedEdit::SetLayer { key, layer: saved } => tagged("set-layer", [], layer(key, saved)),
+        SavedEdit::RemoveLayer { key } => Json::Object(vec![
+            (String::from("edit"), text("remove-layer")),
+            layer_key(key),
+        ]),
+        SavedEdit::App(AppEdit { apply, take_back }) => object([
+            ("edit", text("app")),
+            ("apply", Json::Str(hex(apply))),
+            ("take_back", Json::Str(hex(take_back))),
+        ]),
+        SavedEdit::AddSeries {
+            id,
+            at,
+            series: saved,
+        } => tagged("add-series", [("at", number(at))], series(*id, saved)),
+        SavedEdit::SetSeries { id, series: saved } => tagged("set-series", [], series(*id, saved)),
+        SavedEdit::RemoveSeries { id } => object([("edit", text("remove-series")), series_id(*id)]),
+        SavedEdit::MoveSeries { id, to } => object([
+            ("edit", text("move-series")),
+            series_id(*id),
+            ("to", number(to)),
+        ]),
     }
 }
 
@@ -190,6 +373,8 @@ fn port(node: NodeId, port: usize) -> Json {
     object([("node", number(node.index())), ("port", number(port))])
 }
 
+/// A window's layout, with its key, and its theme layer if it has one. Its panels are the
+/// nodes the graph's owners put in it, so they aren't written here.
 fn window(window: &SavedWindow) -> Json {
     let mut written = members([
         ("window", number(window.key)),
@@ -198,10 +383,6 @@ fn window(window: &SavedWindow) -> Json {
             window.layout.as_ref().map_or(Json::Null, |layout| {
                 layout_node(layout.root(), &window.chart_themes)
             }),
-        ),
-        (
-            "panels",
-            Json::Array(window.panels.iter().map(|id| number(id.index())).collect()),
         ),
     ]);
     written.extend(theme(&window.theme));

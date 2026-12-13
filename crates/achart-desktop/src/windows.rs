@@ -134,8 +134,8 @@ impl From<ChartLayoutError> for WindowError {
 /// [`saved`](Self::saved) gives the windows' layouts and theme layers for a workspace, and
 /// [`restore`](Self::restore) opens them again. The journal doesn't record the windows, their
 /// charts or their theme layers yet: `Windows` opens them through the graph's chart edits with
-/// #357, and the layers become graph settings layers with #296, so undoing the close of a window
-/// doesn't bring its layer back until then (ADR 0060, ADR 0062).
+/// #357, and the layers become graph settings layers in `workspace.json` version 7 with it, so
+/// undoing the close of a window doesn't bring its layer back until then (ADR 0060, ADR 0066).
 #[derive(Debug)]
 pub struct Windows {
     open: BTreeMap<WindowKey, ChartWindow>,
