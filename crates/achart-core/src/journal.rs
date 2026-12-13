@@ -213,6 +213,7 @@ pub enum HostEdit {
         series: Box<Series>,
     },
     /// [`Graph::remove_series`](crate::Graph::remove_series) took series `id` out of the graph.
+    /// The removes of its settings layers come before it.
     RemoveSeries {
         /// The series removed.
         id: SeriesId,
