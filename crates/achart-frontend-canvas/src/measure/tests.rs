@@ -1,12 +1,13 @@
 #![expect(clippy::float_cmp, reason = "the values compared are exact in f32")]
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, Kind, Layer, Theme, Value, WeightToken};
 
-use super::CanvasMeasure;
+use super::{CanvasMeasure, MAX_KEPT};
 use crate::Call::{MeasureText, SetFont};
 use crate::{Call, Recorder, TextSize};
 
@@ -100,6 +101,25 @@ fn results_are_kept_by_font_and_text() {
     measure.clear();
     measure.measure(&run("ab"));
     assert_eq!(calls(&mut measure).len(), 3, "measured again once cleared");
+}
+
+#[test]
+fn the_results_kept_are_forgotten_once_there_are_too_many() {
+    let measure = measure();
+    for number in 0..MAX_KEPT {
+        measure.measure(&run(&format!("{number}")));
+    }
+    assert_eq!(
+        measure.cache.borrow().len(),
+        MAX_KEPT,
+        "all kept up to the limit"
+    );
+    measure.measure(&run("one more"));
+    assert_eq!(
+        measure.cache.borrow().len(),
+        1,
+        "only the newest kept past it"
+    );
 }
 
 #[test]

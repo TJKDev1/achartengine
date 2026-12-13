@@ -18,7 +18,9 @@ use crate::font::css_font;
 /// Each result is kept, keyed by the CSS font and the text, since layout measures the same
 /// labels every frame and a text of `n` chars takes `n + 1` calls to `measure_text`. When a web
 /// font finishes loading, the same key measures differently, so the page's wrapper calls
-/// [`CanvasMeasure::clear`] and redraws.
+/// [`CanvasMeasure::clear`] and redraws. A label that changes as the pointer moves, such as the
+/// crosshair's price, is a new text each frame, so the results are forgotten each time
+/// [`MAX_KEPT`] of them are kept, rather than piling up for as long as the page is open.
 ///
 /// A caret may stand at every `char` boundary. That is wrong only inside characters made of
 /// several `char`s, which the lite build never puts a caret in, as it has no text fields.
@@ -30,6 +32,9 @@ pub struct CanvasMeasure<C> {
     theme: Theme,
     cache: RefCell<BTreeMap<(String, String), Metrics>>,
 }
+
+/// The most results a [`CanvasMeasure`] keeps, a few times the labels one frame measures.
+const MAX_KEPT: usize = 4096;
 
 impl<C: Canvas2d> CanvasMeasure<C> {
     /// Measures on `canvas` in the fonts of `theme`. Measuring sets the canvas's font.
@@ -69,6 +74,8 @@ impl<C: Canvas2d> Measure for CanvasMeasure<C> {
         let weight = self.theme.weight(run.weight);
         let font = css_font(weight, run.size, self.theme.families(run.font));
         let key = (font, String::from(run.content));
+        // The borrows fail only if `measure_text` measured through this again, which a canvas
+        // doesn't do.
         let kept = self
             .cache
             .try_borrow()
@@ -77,13 +84,14 @@ impl<C: Canvas2d> Measure for CanvasMeasure<C> {
         if let Some(metrics) = kept {
             return metrics;
         }
-        // The borrows fail only if `measure_text` measured through this again, which a canvas
-        // doesn't do.
         let Ok(mut canvas) = self.canvas.try_borrow_mut() else {
             return Metrics::default();
         };
         let metrics = measure_text(&mut *canvas, &key.0, run.content);
         if let Ok(mut cache) = self.cache.try_borrow_mut() {
+            if cache.len() >= MAX_KEPT {
+                cache.clear();
+            }
             cache.insert(key, metrics.clone());
         }
         metrics
