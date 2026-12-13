@@ -668,6 +668,7 @@ pub struct achart_desktop::Host
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
+pub fn achart_desktop::Host::deliver(&mut self)
 pub fn achart_desktop::Host::graph(&self) -> &achart_core::graph::Graph
 pub fn achart_desktop::Host::graph_mut(&mut self) -> &mut achart_core::graph::Graph
 pub fn achart_desktop::Host::load_plugin(&mut self, &[u8], &[achart_abi::manifest::Permission]) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
@@ -677,6 +678,7 @@ pub fn achart_desktop::Host::new(u64, achart_desktop::FileStorage) -> core::resu
 pub fn achart_desktop::Host::settings_schemas(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::settings_schema::SettingsSchema)>
 pub fn achart_desktop::Host::step(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::Host::take_journal(&mut self) -> achart_core::journal::Journal
+pub fn achart_desktop::Host::take_unreached(&mut self) -> alloc::vec::Vec<achart_host::bus::Unreached>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>

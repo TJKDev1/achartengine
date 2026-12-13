@@ -135,8 +135,20 @@ enum Queued {
     Invocation {
         plugin: String,
         node: Option<WeakInbox>,
-        invocation: Vec<u8>,
+        invocation: Invocation,
+        encoded: Vec<u8>,
     },
+}
+
+/// An invocation that reached no node at a delivery, so the app tells the user the command did
+/// nothing: no node it was for handled commands then, or each one it was for was gone, had
+/// failed, or was over [`MAX_UNREAD_INVOCATIONS`], which fails its call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unreached {
+    /// The plugin whose command it was.
+    pub plugin: String,
+    /// The invocation.
+    pub invocation: Invocation,
 }
 
 /// A node's serve call: the node takes the requests to `service` sent to `plugin`.
@@ -238,8 +250,11 @@ impl Bus {
     ///
     /// It also hands each queued request to the first node that serves it, and each answer to
     /// its caller. A request whose provider has no such node fails. Each invocation goes to
-    /// the nodes it's for that handle commands.
-    pub fn deliver(&self) {
+    /// the nodes it's for that handle commands, and it returns the invocations that reached
+    /// none ([`Unreached`]), in the order the app ran them. They are at most as many as the
+    /// bus holds ([`MAX_QUEUED_BUS_MESSAGES`]).
+    #[must_use = "an invocation that reached no node did nothing, which the app tells the user"]
+    pub fn deliver(&self) -> Vec<Unreached> {
         let mut topics = self.0.borrow_mut();
         let Topics {
             queued,
@@ -250,6 +265,7 @@ impl Bus {
             ..
         } = &mut *topics;
         *queued_bytes = 0;
+        let mut unreached = Vec::new();
         for queued in queued.drain(..) {
             match queued {
                 // Each `retain` hands the item to every recipient it's for, and drops one whose
@@ -270,14 +286,18 @@ impl Bus {
                     plugin,
                     node,
                     invocation,
-                } => handlers.retain(|handler| {
-                    !handler.takes(&plugin, node.as_ref()) || handler.receive(&invocation)
-                }),
+                    encoded,
+                } => {
+                    if !deliver_invocation(handlers, &plugin, node.as_ref(), &encoded) {
+                        unreached.push(Unreached { plugin, invocation });
+                    }
+                }
             }
         }
         subscribers.retain(|subscriber| subscriber.to.is_alive());
         servers.retain(Server::is_serving);
         handlers.retain(Handler::is_handling);
+        unreached
     }
 
     /// Records the commands `plugin` offers, with their keybindings and menu entries, in place
@@ -303,8 +323,8 @@ impl Bus {
     /// Queues `invocation` of a command of `plugin` for every node of the plugin that handles
     /// commands, in the order they started, at the next [`deliver`](Self::deliver). Each node
     /// it reaches gets it as a result of its handle-commands call, and the app wakes the node
-    /// to read it. If no node handles the
-    /// command at that delivery, the invocation goes nowhere and nothing reports it.
+    /// to read it. If no node handles commands at that delivery, the invocation goes nowhere,
+    /// and [`deliver`](Self::deliver) returns it.
     ///
     /// # Errors
     ///
@@ -348,7 +368,8 @@ impl Bus {
             .enqueue(Queued::Invocation {
                 plugin: plugin.into(),
                 node,
-                invocation: encoded,
+                invocation: invocation.clone(),
+                encoded,
             })
             .map_err(|BusFull| InvokeError::Full)
     }
@@ -495,7 +516,7 @@ impl Topics {
             Queued::Message { delivered, .. }
             | Queued::Request { delivered, .. }
             | Queued::Answer { delivered, .. } => delivered.message.len(),
-            Queued::Invocation { invocation, .. } => invocation.len(),
+            Queued::Invocation { encoded, .. } => encoded.len(),
         };
         let bytes = self.queued_bytes.saturating_add(len);
         if self.queued.len() >= MAX_QUEUED_BUS_MESSAGES || bytes > MAX_QUEUED_BUS_BYTES {
@@ -620,6 +641,32 @@ impl Listener {
     pub fn dropped(&self) -> u64 {
         self.mailbox.borrow().dropped
     }
+}
+
+/// Hands `invocation` to each handler it's for, and drops one whose node is gone or whose call
+/// failed now. Returns whether any of them took it.
+fn deliver_invocation(
+    handlers: &mut Vec<Handler>,
+    plugin: &str,
+    node: Option<&WeakInbox>,
+    invocation: &[u8],
+) -> bool {
+    let mut reached = false;
+    handlers.retain(|handler| {
+        if !handler.takes(plugin, node) {
+            return true;
+        }
+        let received = handler.receive(invocation);
+        reached |= received;
+        received
+    });
+    reached
+}
+
+/// Delivers what `bus` holds, for a test that only moves messages.
+#[cfg(test)]
+pub(crate) fn deliver_all(bus: &Bus) {
+    let _unreached = bus.deliver();
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{HostServices, Logs};
+use crate::bus::deliver_all;
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
@@ -162,7 +163,7 @@ fn a_request_reaches_the_provider_and_its_answer_the_caller() {
         "nothing arrives before the delivery"
     );
 
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         provider_link.take_results(),
         [request(0, 0, b"world"), request(0, 1, b"moon")],
@@ -186,7 +187,7 @@ fn a_request_reaches_the_provider_and_its_answer_the_caller() {
         "the answers wait for the delivery"
     );
 
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         caller_link.take_results(),
         [answer(1, b"hi moon"), answer(0, b"hi world")],
@@ -226,7 +227,7 @@ fn a_request_goes_to_the_highest_version_its_range_takes() {
         call(&mut caller, &call_service("greeting", b"hi")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         old_link.take_results(),
         [request(0, 0, b"hi")],
@@ -251,7 +252,7 @@ fn the_first_node_that_serves_gets_the_requests() {
         call(&mut caller, &call_service("greeting", b"a")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(first_link.take_results(), [request(0, 0, b"a")]);
     assert!(!second_link.has_results());
 
@@ -261,7 +262,7 @@ fn the_first_node_that_serves_gets_the_requests() {
         call(&mut caller, &call_service("greeting", b"b")),
         HostResponse::Pending { id: 1 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         second_link.take_results(),
         [request(0, 0, b"b")],
@@ -367,7 +368,7 @@ fn a_request_no_node_serves_fails() {
         call(&mut caller, &call_service("greeting", b"")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         link.take_results(),
         [failure(
@@ -393,7 +394,7 @@ fn forgetting_a_serve_call_fails_the_requests_it_got() {
             HostResponse::Pending { id }
         );
     }
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(provider_link.take_results().len(), 2);
     assert_eq!(
         call(&mut provider, &respond(1, b"done")),
@@ -409,7 +410,7 @@ fn forgetting_a_serve_call_fails_the_requests_it_got() {
         [failure(0, ErrorKind::Failed, stopped)],
         "the request it hadn't answered fails at once"
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         caller_link.take_results(),
         [answer(1, b"done")],
@@ -419,7 +420,7 @@ fn forgetting_a_serve_call_fails_the_requests_it_got() {
         call(&mut caller, &call_service("greeting", b"")),
         HostResponse::Pending { id: 2 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         caller_link.take_results(),
         [failure(
@@ -449,7 +450,7 @@ fn removing_the_provider_fails_the_requests_it_hadnt_answered() {
         call(&mut caller, &call_service("greeting", b"")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     drop(provider);
     assert!(!caller_link.has_results(), "the node still holds the inbox");
     drop(provider_link);
@@ -480,7 +481,7 @@ fn a_forgotten_call_gets_no_answer() {
         call(&mut caller, &HostRequest::Forget { id: 0 }),
         HostResponse::Done
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         provider_link.take_results().len(),
         1,
@@ -490,7 +491,7 @@ fn a_forgotten_call_gets_no_answer() {
         call(&mut provider, &respond(0, b"late")),
         HostResponse::Done
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!caller_link.has_results(), "the answer is thrown away");
 }
 
@@ -518,14 +519,14 @@ fn requests_and_answers_carry_their_senders_licence() {
         HostResponse::Pending { id: 1 }
     );
     assert_eq!(provider_link.inbox().received_licence(), Licence::default());
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         provider_link.inbox().received_licence(),
         forbidden,
         "the request joined the provider's record"
     );
     assert_eq!(call(&mut provider, &respond(1, b"")), HostResponse::Done);
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         caller_link.inbox().received_licence(),
         forbidden,
@@ -608,7 +609,7 @@ fn a_provider_that_falls_behind_stops_serving() {
         call(&mut caller, &call_service("greeting", b"x")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     let fell_behind = "the plugin fell behind: its unread messages passed the host's limit";
     assert_eq!(
         caller_link.take_results(),
@@ -659,7 +660,7 @@ fn a_serve_call_that_failed_gets_no_more_requests() {
         call(&mut caller, &call_service("greeting", b"hi")),
         HostResponse::Pending { id: 0 }
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         second_link.take_results(),
         [request(0, 0, b"hi")],

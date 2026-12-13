@@ -119,8 +119,8 @@ pub trait MultiWindowApp {
     ) -> Result<bool, DesktopError>;
 
     /// Runs after the bus delivered, at the end of each step and after each input, so what one
-    /// window published reaches the others before they draw. Says whether the windows should
-    /// draw again.
+    /// window published reaches the others before they draw. [`Host::take_unreached`] gives
+    /// the commands the deliveries took to no node. Says whether the windows should draw again.
     ///
     /// # Errors
     ///
@@ -534,7 +534,7 @@ impl<A: MultiWindowApp> Runner<A> {
         }
         // What the input published, such as a crosshair, reaches the other windows now
         // instead of after the next step.
-        self.host.bus().deliver();
+        self.host.deliver();
         self.delivered()
     }
 

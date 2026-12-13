@@ -10,6 +10,12 @@ use achart_series::SeriesError;
 use achart_view::ScaleError;
 
 use crate::{DesktopError, PreferencesError, step_time};
+use achart_host::Bus;
+
+/// Delivers what `bus` holds, for a test that only moves messages.
+pub(crate) fn deliver_all(bus: &Bus) {
+    let _unreached = bus.deliver();
+}
 
 /// An empty folder for one test, under the system's temporary folder. It doesn't exist yet.
 pub(crate) fn empty_folder(test: &str) -> PathBuf {

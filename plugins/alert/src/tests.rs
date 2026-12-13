@@ -154,7 +154,7 @@ impl Run {
                 self.graph.wake(self.alert);
             }
             self.graph.step(Timestamp(step * MINUTE)).unwrap();
-            host.bus.deliver();
+            let _unreached = host.bus.deliver();
         }
     }
 
@@ -354,7 +354,7 @@ fn run_script_through(
         if let Err(failed) = graph.step(Timestamp(step)) {
             errors.extend(failed.iter().map(ToString::to_string));
         }
-        host.bus.deliver();
+        let _unreached = host.bus.deliver();
     }
     errors
 }

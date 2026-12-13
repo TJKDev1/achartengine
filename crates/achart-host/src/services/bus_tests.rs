@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::{HostServices, Logs, MAX_SUBSCRIPTIONS_PER_NODE};
+use crate::bus::deliver_all;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Bus, CannedNet, Delivered, Grants, Limits, Listener, MAX_QUEUED_BUS_MESSAGES,
@@ -121,7 +122,7 @@ fn a_published_message_reaches_subscribers_after_delivery() {
     assert!(!link.has_results(), "nothing arrives before the delivery");
     assert!(messages(&app).is_empty());
 
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         link.take_results(),
         [message(0, b"one"), message(0, b"two")],
@@ -129,7 +130,7 @@ fn a_published_message_reaches_subscribers_after_delivery() {
     );
     assert_eq!(messages(&app), [b"one".to_vec(), b"two".to_vec()]);
 
-    bus.deliver();
+    deliver_all(&bus);
     assert!(
         !link.has_results(),
         "a delivery hands each message over once"
@@ -150,7 +151,7 @@ fn subscribers_get_only_their_topics() {
     call(&mut plugin, &publish("news", b"n"));
     call(&mut plugin, &publish("alert", b"a"));
     bus.publish("alerts", b"s".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         link.take_results(),
         [message(0, b"a")],
@@ -184,7 +185,7 @@ fn a_topic_outside_the_grant_is_denied() {
         );
     }
     let app = bus.listen("news");
-    bus.deliver();
+    deliver_all(&bus);
     assert!(
         app.take().is_empty(),
         "the refused publish didn't reach the bus"
@@ -231,7 +232,7 @@ fn a_full_bus_refuses_a_publish_until_its_delivery() {
             "the bus holds as many messages as it may until the next delivery"
         )
     );
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         call(&mut plugin, &publish("alert", b"")),
         HostResponse::Done
@@ -247,7 +248,7 @@ fn forgetting_a_subscribe_call_ends_its_subscription() {
         HostResponse::Pending { id: 0 }
     );
     bus.publish("alert", b"waiting".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(link.has_results());
     assert_eq!(
         call(&mut plugin, &HostRequest::Forget { id: 0 }),
@@ -255,7 +256,7 @@ fn forgetting_a_subscribe_call_ends_its_subscription() {
     );
     assert!(!link.has_results(), "the messages waiting are thrown away");
     bus.publish("alert", b"later".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!link.has_results(), "no message comes after");
     assert_eq!(
         call(&mut plugin, &HostRequest::Forget { id: 0 }),
@@ -306,10 +307,10 @@ fn a_subscriber_that_falls_behind_loses_its_subscription() {
     for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
         bus.publish("alert", Vec::new()).unwrap();
     }
-    bus.deliver();
+    deliver_all(&bus);
     bus.publish("alert", b"one too many".to_vec()).unwrap();
     bus.publish("alert", b"after the end".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let results = link.take_results();
     assert_eq!(results.len(), MAX_UNREAD_SOCKET_EVENTS + 1);
     assert_eq!(
@@ -324,7 +325,7 @@ fn a_subscriber_that_falls_behind_loses_its_subscription() {
         })
     );
     bus.publish("alert", b"later".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert!(!link.has_results(), "the subscription has ended");
     assert_eq!(
         call(&mut plugin, &subscribe("alert")),
@@ -342,10 +343,10 @@ fn a_removed_node_stops_getting_messages() {
     drop(link);
     bus.publish("alert", b"to no one".to_vec()).unwrap();
     // The bus holds the inbox weakly, so this finds it gone instead of keeping it alive.
-    bus.deliver();
+    deliver_all(&bus);
     let app = bus.listen("alert");
     bus.publish("alert", b"to the app".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(messages(&app), [b"to the app".to_vec()]);
 }
 
@@ -375,7 +376,7 @@ fn a_message_carries_what_its_publisher_had_read() {
     publisher_link.read_licence().set(None);
     call(&mut publisher, &publish("alert", b"unknown"));
     bus.publish("alert", b"from the app".to_vec()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
 
     let forbids_all = Licence {
         export: LicenceRule::Forbidden,
@@ -434,7 +435,7 @@ fn a_licensed_message_stops_its_subscriber_sending_out_of_the_app() {
     );
     publisher_link.read_licence().set(Some(NO_REDISTRIBUTION));
     call(&mut publisher, &publish("alert", b"licensed"));
-    bus.deliver();
+    deliver_all(&bus);
 
     assert_eq!(
         call(&mut subscriber, &get("https://example.com/")),
@@ -446,7 +447,7 @@ fn a_licensed_message_stops_its_subscriber_sending_out_of_the_app() {
     );
     let relayed = bus.listen("relay");
     call(&mut subscriber, &publish("relay", b"again"));
-    bus.deliver();
+    deliver_all(&bus);
     assert_eq!(
         relayed.take().first().map(|delivered| delivered.licence),
         Some(NO_REDISTRIBUTION),
@@ -470,9 +471,9 @@ fn a_failed_subscription_no_longer_counts_once_the_node_has_read_it() {
     for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
         bus.publish("alert", Vec::new()).unwrap();
     }
-    bus.deliver();
+    deliver_all(&bus);
     bus.publish("alert", Vec::new()).unwrap();
-    bus.deliver();
+    deliver_all(&bus);
     let results = link.take_results();
     assert!(
         results.last().is_some_and(|result| result.outcome.is_err()),

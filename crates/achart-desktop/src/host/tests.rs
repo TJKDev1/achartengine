@@ -3,13 +3,14 @@ use std::path::Path;
 
 use achart_abi::Settings;
 use achart_core::{ColumnValues, Dataset, NodeId, Timestamp};
-use achart_host::LogLevel;
 use achart_host::settings_schema::SettingsSchema;
+use achart_host::{Invocation, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
 use achart_host_wasmtime::build_plugin;
 
 use super::Host;
 use crate::DesktopError;
+use crate::install::fixtures::COMMANDS;
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 
@@ -322,4 +323,29 @@ fn settings_schemas_list_the_plugins_that_declare_one() {
         schemas,
         [(id, read_settings_schema(&sma).unwrap().unwrap())]
     );
+}
+
+#[test]
+fn the_app_takes_the_commands_the_deliveries_took_to_no_node() {
+    let mut host = host(&empty_folder("host-unreached"));
+    host.bus()
+        .install_commands("test.marker", COMMANDS.to_commands().unwrap());
+    let refresh = Invocation {
+        command: "refresh".into(),
+        point: None,
+    };
+    let unreached = Unreached {
+        plugin: "test.marker".into(),
+        invocation: refresh.clone(),
+    };
+    host.bus().invoke("test.marker", &refresh).unwrap();
+    host.step(Timestamp(0)).unwrap();
+    host.bus().invoke("test.marker", &refresh).unwrap();
+    host.deliver();
+    assert_eq!(
+        host.take_unreached(),
+        [unreached.clone(), unreached],
+        "both deliveries', the marker having no node"
+    );
+    assert_eq!(host.take_unreached(), [], "each is taken once");
 }
