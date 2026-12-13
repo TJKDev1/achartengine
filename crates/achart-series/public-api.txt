@@ -2,7 +2,7 @@ pub mod achart_series
 pub mod achart_series::rows
 pub struct achart_series::rows::Columns
 impl achart_series::rows::Columns
-pub fn achart_series::rows::Columns::in_view(&[achart_core::column::Timestamp], &achart_view::scale::time::TimeScale) -> Self
+pub fn achart_series::rows::Columns::in_view(&[achart_core::column::Timestamp], &achart_view::frame::XScale) -> Self
 pub fn achart_series::rows::Columns::rows(&self) -> &[core::ops::range::Range<usize>]
 pub const fn achart_series::rows::Columns::spacing(&self) -> f32
 impl core::clone::Clone for achart_series::rows::Columns
@@ -58,10 +58,13 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_series::rows::StrCol
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_series::rows::StrColumn<'a>
 pub fn achart_series::rows::bar_width(f32, f32) -> f32
 pub fn achart_series::rows::f64_column<'a>(&'a achart_core::dataset::Dataset, &str) -> core::result::Result<achart_series::rows::F64Column<'a>, achart_series::SeriesError>
+pub fn achart_series::rows::fit(usize, &[&str], &[f64]) -> achart_view::fit::AxisFit
+pub fn achart_series::rows::input<'a>(&[&'a achart_core::dataset::Dataset], usize) -> core::result::Result<&'a achart_core::dataset::Dataset, achart_series::SeriesError>
 pub fn achart_series::rows::str_column<'a>(&'a achart_core::dataset::Dataset, &str) -> core::result::Result<achart_series::rows::StrColumn<'a>, achart_series::SeriesError>
 pub fn achart_series::rows::time_key(&achart_core::dataset::Dataset) -> core::result::Result<&[achart_core::column::Timestamp], achart_series::SeriesError>
+pub fn achart_series::rows::time_keyed(&[&str]) -> achart_core::schema::Schema
 pub const fn achart_series::rows::to_f32(f64) -> f32
-pub fn achart_series::rows::visible(&[achart_core::column::Timestamp], &achart_view::scale::time::TimeScale) -> core::ops::range::Range<usize>
+pub fn achart_series::rows::visible(&[achart_core::column::Timestamp], &achart_view::frame::XScale) -> core::ops::range::Range<usize>
 pub enum achart_series::HistogramColors
 pub achart_series::HistogramColors::ByBar
 pub achart_series::HistogramColors::ByBar::down: achart_draw::Paint
@@ -89,13 +92,17 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_series::HistogramColors
 impl core::panic::unwind_safe::UnwindSafe for achart_series::HistogramColors
 pub enum achart_series::SeriesError
 pub achart_series::SeriesError::MissingColumn(alloc::string::String)
+pub achart_series::SeriesError::MissingInput(usize)
 pub achart_series::SeriesError::MissingStrColumn(alloc::string::String)
 pub achart_series::SeriesError::NoTimeKey
+pub achart_series::SeriesError::Setting(achart_core::settings::SettingError)
 impl core::clone::Clone for achart_series::SeriesError
 pub fn achart_series::SeriesError::clone(&self) -> Self
 impl core::cmp::Eq for achart_series::SeriesError
 impl core::cmp::PartialEq for achart_series::SeriesError
 pub fn achart_series::SeriesError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_core::settings::SettingError> for achart_series::SeriesError
+pub fn achart_series::SeriesError::from(achart_core::settings::SettingError) -> Self
 impl core::error::Error for achart_series::SeriesError
 impl core::fmt::Debug for achart_series::SeriesError
 pub fn achart_series::SeriesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -111,6 +118,33 @@ impl core::marker::Unpin for achart_series::SeriesError
 impl core::marker::UnsafeUnpin for achart_series::SeriesError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::SeriesError
 impl core::panic::unwind_safe::UnwindSafe for achart_series::SeriesError
+pub struct achart_series::Area
+impl achart_series::Area
+pub const achart_series::Area::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Area
+pub fn achart_series::Area::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Area::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Area::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_series::Area
+pub fn achart_series::Area::clone(&self) -> Self
+impl core::cmp::Eq for achart_series::Area
+impl core::cmp::PartialEq for achart_series::Area
+pub fn achart_series::Area::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Area
+pub fn achart_series::Area::default() -> Self
+impl core::fmt::Debug for achart_series::Area
+pub fn achart_series::Area::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::Area
+impl core::marker::StructuralPartialEq for achart_series::Area
+impl core::marker::Forget for achart_series::Area
+impl core::marker::Freeze for achart_series::Area
+impl core::marker::Move for achart_series::Area
+impl core::marker::Send for achart_series::Area
+impl core::marker::Sync for achart_series::Area
+impl core::marker::Unpin for achart_series::Area
+impl core::marker::UnsafeUnpin for achart_series::Area
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Area
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Area
 pub struct achart_series::AreaStyle
 pub achart_series::AreaStyle::base: f64
 pub achart_series::AreaStyle::fill: achart_draw::Paint
@@ -134,6 +168,33 @@ impl core::marker::Unpin for achart_series::AreaStyle
 impl core::marker::UnsafeUnpin for achart_series::AreaStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::AreaStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::AreaStyle
+pub struct achart_series::Baseline
+impl achart_series::Baseline
+pub const achart_series::Baseline::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Baseline
+pub fn achart_series::Baseline::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Baseline::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Baseline::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_series::Baseline
+pub fn achart_series::Baseline::clone(&self) -> Self
+impl core::cmp::Eq for achart_series::Baseline
+impl core::cmp::PartialEq for achart_series::Baseline
+pub fn achart_series::Baseline::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Baseline
+pub fn achart_series::Baseline::default() -> Self
+impl core::fmt::Debug for achart_series::Baseline
+pub fn achart_series::Baseline::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::Baseline
+impl core::marker::StructuralPartialEq for achart_series::Baseline
+impl core::marker::Forget for achart_series::Baseline
+impl core::marker::Freeze for achart_series::Baseline
+impl core::marker::Move for achart_series::Baseline
+impl core::marker::Send for achart_series::Baseline
+impl core::marker::Sync for achart_series::Baseline
+impl core::marker::Unpin for achart_series::Baseline
+impl core::marker::UnsafeUnpin for achart_series::Baseline
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Baseline
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Baseline
 pub struct achart_series::BaselineStyle
 pub achart_series::BaselineStyle::above: achart_draw::Paint
 pub achart_series::BaselineStyle::base: f64
@@ -158,6 +219,76 @@ impl core::marker::Unpin for achart_series::BaselineStyle
 impl core::marker::UnsafeUnpin for achart_series::BaselineStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::BaselineStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::BaselineStyle
+pub struct achart_series::Bound
+pub achart_series::Bound::fit: achart_view::fit::AxisFit
+pub achart_series::Bound::inputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_series::Bound::legend: alloc::vec::Vec<achart_series::LegendValue>
+impl core::clone::Clone for achart_series::Bound
+pub fn achart_series::Bound::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::Bound
+pub fn achart_series::Bound::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Bound
+pub fn achart_series::Bound::default() -> Self
+impl core::fmt::Debug for achart_series::Bound
+pub fn achart_series::Bound::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_series::Bound
+impl core::marker::Forget for achart_series::Bound
+impl core::marker::Freeze for achart_series::Bound
+impl core::marker::Move for achart_series::Bound
+impl core::marker::Send for achart_series::Bound
+impl core::marker::Sync for achart_series::Bound
+impl core::marker::Unpin for achart_series::Bound
+impl core::marker::UnsafeUnpin for achart_series::Bound
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Bound
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Bound
+pub struct achart_series::Drawn
+pub achart_series::Drawn::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_series::Drawn::shapes: alloc::vec::Vec<achart_series::RowShape>
+impl core::clone::Clone for achart_series::Drawn
+pub fn achart_series::Drawn::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::Drawn
+pub fn achart_series::Drawn::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Drawn
+pub fn achart_series::Drawn::default() -> Self
+impl core::fmt::Debug for achart_series::Drawn
+pub fn achart_series::Drawn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_series::Drawn
+impl core::marker::Forget for achart_series::Drawn
+impl core::marker::Freeze for achart_series::Drawn
+impl core::marker::Move for achart_series::Drawn
+impl core::marker::Send for achart_series::Drawn
+impl core::marker::Sync for achart_series::Drawn
+impl core::marker::Unpin for achart_series::Drawn
+impl core::marker::UnsafeUnpin for achart_series::Drawn
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Drawn
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Drawn
+pub struct achart_series::Histogram
+impl achart_series::Histogram
+pub const achart_series::Histogram::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Histogram
+pub fn achart_series::Histogram::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Histogram::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Histogram::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_series::Histogram
+pub fn achart_series::Histogram::clone(&self) -> Self
+impl core::cmp::Eq for achart_series::Histogram
+impl core::cmp::PartialEq for achart_series::Histogram
+pub fn achart_series::Histogram::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Histogram
+pub fn achart_series::Histogram::default() -> Self
+impl core::fmt::Debug for achart_series::Histogram
+pub fn achart_series::Histogram::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::Histogram
+impl core::marker::StructuralPartialEq for achart_series::Histogram
+impl core::marker::Forget for achart_series::Histogram
+impl core::marker::Freeze for achart_series::Histogram
+impl core::marker::Move for achart_series::Histogram
+impl core::marker::Send for achart_series::Histogram
+impl core::marker::Sync for achart_series::Histogram
+impl core::marker::Unpin for achart_series::Histogram
+impl core::marker::UnsafeUnpin for achart_series::Histogram
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Histogram
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Histogram
 pub struct achart_series::HistogramStyle
 pub achart_series::HistogramStyle::bar_fraction: f32
 pub achart_series::HistogramStyle::base: f64
@@ -181,13 +312,104 @@ impl core::marker::Unpin for achart_series::HistogramStyle
 impl core::marker::UnsafeUnpin for achart_series::HistogramStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_series::HistogramStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_series::HistogramStyle
+pub struct achart_series::LegendValue
+pub achart_series::LegendValue::column: alloc::string::String
+pub achart_series::LegendValue::input: usize
+pub achart_series::LegendValue::label: alloc::string::String
+pub achart_series::LegendValue::paint: achart_draw::Paint
+impl core::clone::Clone for achart_series::LegendValue
+pub fn achart_series::LegendValue::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::LegendValue
+pub fn achart_series::LegendValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_series::LegendValue
+pub fn achart_series::LegendValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_series::LegendValue
+impl core::marker::Forget for achart_series::LegendValue
+impl core::marker::Freeze for achart_series::LegendValue
+impl core::marker::Move for achart_series::LegendValue
+impl core::marker::Send for achart_series::LegendValue
+impl core::marker::Sync for achart_series::LegendValue
+impl core::marker::Unpin for achart_series::LegendValue
+impl core::marker::UnsafeUnpin for achart_series::LegendValue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::LegendValue
+impl core::panic::unwind_safe::UnwindSafe for achart_series::LegendValue
+pub struct achart_series::Line
+impl achart_series::Line
+pub const achart_series::Line::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+pub const achart_series::Line::STROKE: achart_draw::Stroke
+impl achart_series::Series for achart_series::Line
+pub fn achart_series::Line::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Line::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Line::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl core::clone::Clone for achart_series::Line
+pub fn achart_series::Line::clone(&self) -> Self
+impl core::cmp::Eq for achart_series::Line
+impl core::cmp::PartialEq for achart_series::Line
+pub fn achart_series::Line::eq(&self, &Self) -> bool
+impl core::default::Default for achart_series::Line
+pub fn achart_series::Line::default() -> Self
+impl core::fmt::Debug for achart_series::Line
+pub fn achart_series::Line::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::Line
+impl core::marker::StructuralPartialEq for achart_series::Line
+impl core::marker::Forget for achart_series::Line
+impl core::marker::Freeze for achart_series::Line
+impl core::marker::Move for achart_series::Line
+impl core::marker::Send for achart_series::Line
+impl core::marker::Sync for achart_series::Line
+impl core::marker::Unpin for achart_series::Line
+impl core::marker::UnsafeUnpin for achart_series::Line
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::Line
+impl core::panic::unwind_safe::UnwindSafe for achart_series::Line
+pub struct achart_series::RowShape
+pub achart_series::RowShape::row: usize
+pub achart_series::RowShape::shape: achart_view::hit::Shape
+impl core::clone::Clone for achart_series::RowShape
+pub fn achart_series::RowShape::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_series::RowShape
+pub fn achart_series::RowShape::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_series::RowShape
+pub fn achart_series::RowShape::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_series::RowShape
+impl core::marker::StructuralPartialEq for achart_series::RowShape
+impl core::marker::Forget for achart_series::RowShape
+impl core::marker::Freeze for achart_series::RowShape
+impl core::marker::Move for achart_series::RowShape
+impl core::marker::Send for achart_series::RowShape
+impl core::marker::Sync for achart_series::RowShape
+impl core::marker::Unpin for achart_series::RowShape
+impl core::marker::UnsafeUnpin for achart_series::RowShape
+impl core::panic::unwind_safe::RefUnwindSafe for achart_series::RowShape
+impl core::panic::unwind_safe::UnwindSafe for achart_series::RowShape
+pub trait achart_series::Series
+pub fn achart_series::Series::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Series::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Series::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Area
+pub fn achart_series::Area::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Area::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Area::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Baseline
+pub fn achart_series::Baseline::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Baseline::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Baseline::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Histogram
+pub fn achart_series::Histogram::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Histogram::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Histogram::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
+impl achart_series::Series for achart_series::Line
+pub fn achart_series::Line::bind(&self, &achart_core::settings::Settings) -> core::result::Result<achart_series::Bound, achart_series::SeriesError>
+pub fn achart_series::Line::draw(&self, &achart_core::settings::Settings, &[&achart_core::dataset::Dataset], &achart_view::frame::Frame) -> core::result::Result<achart_series::Drawn, achart_series::SeriesError>
+pub fn achart_series::Line::settings(&self) -> achart_core::settings::schema::StaticSettingsSchema
 pub trait achart_series::ValueScale
 pub fn achart_series::ValueScale::pixel_of(&self, f64) -> f64
+impl achart_series::ValueScale for achart_view::frame::YScale
+pub fn achart_view::frame::YScale::pixel_of(&self, f64) -> f64
 impl achart_series::ValueScale for achart_view::scale::linear::LinearScale
 pub fn achart_view::scale::linear::LinearScale::pixel_of(&self, f64) -> f64
 impl achart_series::ValueScale for achart_view::scale::log::LogScale
 pub fn achart_view::scale::log::LogScale::pixel_of(&self, f64) -> f64
-pub fn achart_series::area(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::AreaStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_series::baseline(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::BaselineStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_series::histogram(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_series::HistogramStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
-pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::scale::time::TimeScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::area(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::AreaStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::baseline(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::BaselineStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::histogram(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::HistogramStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>

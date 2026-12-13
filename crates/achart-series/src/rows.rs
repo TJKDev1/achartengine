@@ -1,11 +1,13 @@
-//! Reading a dataset for a series: its time key, its `f64` and string columns, and the rows in
-//! view.
+//! Reading a dataset for a series (its time key, its columns, the rows in view) and building what
+//! a series' bind returns.
 //!
 //! The series in this crate use these, and so can series in other crates, such as the candles of
 //! `achart-market-series`, so every series reads missing values and places bars the same way.
 
-use achart_core::{Column, ColumnValues, Dataset, StrValues, Timestamp};
-use achart_view::{TimeScale, pixel_columns};
+use achart_core::{
+    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues, Timestamp,
+};
+use achart_view::{AxisFit, FitColumn, XScale, pixel_columns};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -128,7 +130,7 @@ pub struct Columns {
 impl Columns {
     /// Groups the rows of `times` in view of `x` by [`pixel_columns`].
     #[must_use]
-    pub fn in_view(times: &[Timestamp], x: &TimeScale) -> Self {
+    pub fn in_view(times: &[Timestamp], x: &XScale) -> Self {
         let columns = pixel_columns(times, visible(times, x), x);
         let width = columns.width();
         let rows: Vec<Range<usize>> = columns.collect();
@@ -167,7 +169,7 @@ impl Columns {
 /// The extra rows let a line run to the edge of the view instead of stopping at the last row
 /// inside it. `times` must be ascending, as a dataset's key always is.
 #[must_use]
-pub fn visible(times: &[Timestamp], x: &TimeScale) -> Range<usize> {
+pub fn visible(times: &[Timestamp], x: &XScale) -> Range<usize> {
     let (first, last) = (x.start().min(x.end()), x.start().max(x.end()));
     let start = times.partition_point(|&time| time < first);
     let end = times.partition_point(|&time| time <= last);
@@ -200,7 +202,7 @@ fn holds_several_times(times: &[Timestamp], column: &Range<usize>) -> bool {
 /// The smallest gap in pixels between neighbouring bars at `centers`, as
 /// [`Columns::spacing`] describes it. Pass the width of a pixel column as `merged_column` when a
 /// column merges rows at several times.
-fn smallest_gap(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f32 {
+fn smallest_gap(centers: &[f32], merged_column: Option<f64>, x: &XScale) -> f32 {
     centers
         .iter()
         .zip(centers.iter().skip(1))
@@ -208,6 +210,47 @@ fn smallest_gap(centers: &[f32], merged_column: Option<f64>, x: &TimeScale) -> f
         .chain(merged_column.map(to_f32))
         .reduce(f32::min)
         .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
+}
+
+/// A schema keyed by time, with `f64` columns called `columns`, for [`Bound::inputs`](crate::Bound::inputs).
+#[must_use]
+pub fn time_keyed(columns: &[&str]) -> Schema {
+    Schema {
+        columns: columns
+            .iter()
+            .map(|&name| ColumnSpec::new(name, ColumnType::F64))
+            .collect(),
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+/// An axis fit of `columns` of input `input`, including `include`, for
+/// [`Bound::fit`](crate::Bound::fit).
+#[must_use]
+pub fn fit(input: usize, columns: &[&str], include: &[f64]) -> AxisFit {
+    AxisFit {
+        columns: columns
+            .iter()
+            .map(|&column| FitColumn {
+                input,
+                column: column.into(),
+            })
+            .collect(),
+        include: include.to_vec(),
+    }
+}
+
+/// The dataset of input `index` of the datasets a series' draw was given.
+///
+/// # Errors
+///
+/// [`SeriesError::MissingInput`] if there is none.
+pub fn input<'a>(inputs: &[&'a Dataset], index: usize) -> Result<&'a Dataset, SeriesError> {
+    inputs
+        .get(index)
+        .copied()
+        .ok_or(SeriesError::MissingInput(index))
 }
 
 #[cfg(test)]

@@ -1,15 +1,18 @@
 //! The volume profile series: one horizontal bar per row of prices, as long as its volume.
 
-use achart_core::Dataset;
+use achart_core::settings::{
+    Settings, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
+};
+use achart_core::{ColumnSpec, ColumnType, Dataset, Schema};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint, Rect};
-use achart_view::LinearScale;
+use achart_view::{Frame, LinearScale, Span};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use achart_series::rows::{f64_column, to_f32};
-use achart_series::{SeriesError, ValueScale};
+use achart_series::rows::{f64_column, fit, input, time_keyed, to_f32};
+use achart_series::{Bound, Drawn, Series, SeriesError, ValueScale};
 
 /// How a volume profile looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,6 +74,106 @@ pub fn volume_profile(
         color: style.color,
         rects,
     }])
+}
+
+/// The volume profile series as a [`Series`]: [`volume_profile()`] of its second input, against
+/// the edge of the plot, in the theme's [`ColorToken::NeutralFill`].
+///
+/// The main input is the bars the profile was made from, keyed by time, which the series reads
+/// nothing from but the rows; the second needs `f64` columns `low`, `high` and `volume`, and
+/// may be keyed by anything, such as price. The axis fits the profile's lows and highs, and the
+/// legend shows nothing. It draws no hit shapes: its bars stand for rows of the profile, not of
+/// the main input.
+///
+/// # Settings
+///
+/// - `row_fraction`: how much of its row a bar fills, 0.8 unless set.
+/// - `width_fraction`: how much of the plot's width the longest bar takes, 0.25 unless set.
+/// - `side`: `right` or `left`, the edge the bars grow from, `right` unless set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VolumeProfile;
+
+impl VolumeProfile {
+    /// The volume profile's settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[StaticGroup {
+            label: "Style",
+            fields: &[
+                StaticField::f64("row_fraction", "Row height", 0.8, 0.0..=1.0, 0.05),
+                StaticField::f64("width_fraction", "Width", 0.25, 0.05..=1.0, 0.05),
+                StaticField::choice("side", "Side", "right", SIDES),
+            ],
+        }],
+    };
+}
+
+/// The options of the volume profile's `side` setting.
+const SIDES: &[StaticChoice] = &[
+    StaticChoice {
+        value: "right",
+        label: "Right",
+    },
+    StaticChoice {
+        value: "left",
+        label: "Left",
+    },
+];
+
+impl Series for VolumeProfile {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, _settings: &Settings) -> Result<Bound, SeriesError> {
+        let profile = Schema {
+            columns: ["low", "high", "volume"]
+                .map(|name| ColumnSpec::new(name, ColumnType::F64))
+                .to_vec(),
+            key: None,
+            tags: Vec::new(),
+        };
+        Ok(Bound {
+            inputs: vec![time_keyed(&[]), profile],
+            fit: fit(1, &["low", "high"], &[]),
+            legend: Vec::new(),
+        })
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = ProfileStyle {
+            row_fraction: to_f32(settings.f64("row_fraction")?),
+            ..ProfileStyle::default()
+        };
+        let profile = input(inputs, 1)?;
+        // Read every column first, so a profile without one is an error even when it draws
+        // nothing.
+        f64_column(profile, "low")?;
+        f64_column(profile, "high")?;
+        let longest = f64_column(profile, "volume")?
+            .iter()
+            .filter(|volume| volume.is_finite())
+            .fold(0.0, f64::max);
+        let plot = frame.x.pixels();
+        let width = (plot.max() - plot.min()) * settings.f64("width_fraction")?;
+        let pixels = match settings.str("side")? {
+            "left" => Span::new(plot.min(), plot.min() + width),
+            // `right`, and a value the schema doesn't list, which the host refuses before a draw.
+            _ => Span::new(plot.max(), plot.max() - width),
+        };
+        // A profile with no volume, or a plot with no width, has no scale and no bars.
+        let Ok(volume_scale) = LinearScale::new(Span::new(0.0, longest), pixels) else {
+            return Ok(Drawn::default());
+        };
+        Ok(Drawn {
+            commands: volume_profile(profile, &frame.y, &volume_scale, style)?,
+            shapes: Vec::new(),
+        })
+    }
 }
 
 /// The bar for a row of `prices` where `traded` volume traded, filling the row's height, or

@@ -1,14 +1,21 @@
 //! The histogram series: one column drawn as vertical bars from a base value, such as volume
 //! from 0 or a MACD histogram around 0.
 
-use achart_core::Dataset;
+use achart_core::settings::{
+    Settings, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
+};
+use achart_core::{ColumnType, Dataset};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint, Rect};
-use achart_view::TimeScale;
+use achart_view::{Frame, Shape, XScale};
+use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::rows::{Columns, F64Column, bar_width, f64_column, time_key, to_f32};
-use crate::{SeriesError, ValueScale};
+use crate::area::BASE;
+use crate::rows::{
+    Columns, F64Column, bar_width, f64_column, fit, input, time_key, time_keyed, to_f32,
+};
+use crate::{Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale};
 
 /// How a histogram looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,9 +84,151 @@ impl Default for HistogramStyle {
 pub fn histogram(
     dataset: &Dataset,
     column: &str,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: HistogramStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    histogram_drawn(dataset, column, x, y, style, None)
+}
+
+/// The histogram series as a [`Series`]: [`histogram()`] of one `f64` column of its one input.
+///
+/// The axis fits the column and the base, and the legend shows the column. Each bar is a hit
+/// shape naming the row whose value it draws.
+///
+/// # Settings
+///
+/// - `column`: the column, `volume` unless set.
+/// - `colors`: `one` for every bar in [`ColorToken::Neutral`], `by-sign` for [`ColorToken::Up`]
+///   at or above the base and [`ColorToken::Down`] under it, or `by-bar` for
+///   [`ColorToken::VolumeUp`] and [`ColorToken::VolumeDown`] by whether the row closes at or
+///   above its open, which reads the `open` and `close` columns too. `one` unless set.
+/// - `base`: the value bars start from, 0 unless set.
+/// - `bar_fraction`: how much of the space between bars a bar fills, 0.7 unless set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Histogram;
+
+impl Histogram {
+    /// The histogram's settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[
+            StaticGroup {
+                label: "Inputs",
+                // `colors` decides which columns the series reads, so it is an input (ADR 0062).
+                fields: &[
+                    StaticField::column("column", "Source", "volume", &[ColumnType::F64]),
+                    StaticField::choice("colors", "Colours", "one", COLORS),
+                ],
+            },
+            StaticGroup {
+                label: "Style",
+                fields: &[
+                    BASE,
+                    StaticField::f64("bar_fraction", "Bar width", 0.7, 0.0..=1.0, 0.05),
+                ],
+            },
+        ],
+    };
+}
+
+/// The options of the histogram's `colors` setting.
+const COLORS: &[StaticChoice] = &[
+    StaticChoice {
+        value: "one",
+        label: "One colour",
+    },
+    StaticChoice {
+        value: "by-sign",
+        label: "Above and below the base",
+    },
+    StaticChoice {
+        value: "by-bar",
+        label: "Up and down bars",
+    },
+];
+
+impl Series for Histogram {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
+        let style = histogram_style(settings)?;
+        let column = settings.str("column")?;
+        let mut columns = vec![column];
+        match style.colors {
+            // A dataset holds each column once, so a histogram of `close` asks for it once.
+            HistogramColors::ByBar { .. } => {
+                columns.extend(["open", "close"].into_iter().filter(|&name| name != column));
+            }
+            HistogramColors::One(_) | HistogramColors::BySign { .. } => {}
+        }
+        let paint = match style.colors {
+            HistogramColors::One(paint)
+            | HistogramColors::BySign { above: paint, .. }
+            | HistogramColors::ByBar { up: paint, .. } => paint,
+        };
+        Ok(Bound {
+            inputs: vec![time_keyed(&columns)],
+            fit: fit(0, &[column], &[style.base]),
+            legend: vec![LegendValue {
+                input: 0,
+                column: column.into(),
+                label: column.into(),
+                paint,
+            }],
+        })
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = histogram_style(settings)?;
+        let column = settings.str("column")?;
+        let mut shapes = Vec::new();
+        let data = input(inputs, 0)?;
+        let commands = histogram_drawn(data, column, &frame.x, &frame.y, style, Some(&mut shapes))?;
+        Ok(Drawn { commands, shapes })
+    }
+}
+
+/// The style the histogram series' settings give.
+fn histogram_style(settings: &Settings) -> Result<HistogramStyle, SeriesError> {
+    let colors = match settings.str("colors")? {
+        "by-sign" => HistogramColors::BySign {
+            above: ColorToken::Up.into(),
+            below: ColorToken::Down.into(),
+        },
+        "by-bar" => HistogramColors::ByBar {
+            up: ColorToken::VolumeUp.into(),
+            down: ColorToken::VolumeDown.into(),
+        },
+        // `one`, and a value the schema doesn't list, which the host refuses before a draw.
+        _ => HistogramColors::One(ColorToken::Neutral.into()),
+    };
+    Ok(HistogramStyle {
+        colors,
+        bar_fraction: to_f32(settings.f64("bar_fraction")?),
+        base: settings.f64("base")?,
+    })
+}
+
+/// [`histogram()`]'s commands. With `shapes`, it adds a hit shape for each bar naming its row;
+/// the plain function passes none, so it builds no shapes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the plain function's five, and where to put the shapes"
+)]
+fn histogram_drawn(
+    dataset: &Dataset,
+    column: &str,
+    x: &XScale,
+    y: &impl ValueScale,
+    style: HistogramStyle,
+    mut shapes: Option<&mut Vec<RowShape>>,
 ) -> Result<Vec<Command>, SeriesError> {
     let times = time_key(dataset)?;
     let values = f64_column(dataset, column)?;
@@ -118,6 +267,12 @@ pub fn histogram(
             width,
             height: (bar.top - base).abs(),
         };
+        if let Some(shapes) = shapes.as_deref_mut() {
+            shapes.push(RowShape {
+                row: bar.row,
+                shape: Shape::Rect(rect),
+            });
+        }
         match bar.group {
             Group::AboveOrUp => above_or_up.push(rect),
             Group::BelowOrDown => below_or_down.push(rect),

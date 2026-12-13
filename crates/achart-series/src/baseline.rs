@@ -2,14 +2,16 @@
 //! above the base and another under it, such as gains and losses against an entry price.
 
 use achart_core::Dataset;
+use achart_core::settings::{Settings, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Paint, Stroke};
-use achart_view::TimeScale;
+use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::area::fill_between;
-use crate::line::{polylines, runs};
-use crate::{SeriesError, ValueScale};
+use crate::area::{BASE, fill_between};
+use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
+use crate::rows::input;
+use crate::{Bound, Drawn, Series, SeriesError, ValueScale};
 
 /// How a baseline looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,17 +60,83 @@ impl Default for BaselineStyle {
 pub fn baseline(
     dataset: &Dataset,
     column: &str,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: BaselineStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    let runs = runs(dataset, column, x, y)?;
-    let [above, below] = fill_between(&runs, style.base, y);
+    Ok(baseline_commands(&runs(dataset, column, x, y)?, y, style))
+}
+
+/// The baseline series as a [`Series`]: [`baseline()`] in its default style, through one `f64`
+/// column of its one input.
+///
+/// Its settings are `column`, the column, `close` unless set, and `base`, the value the fills
+/// meet at, 0 unless set. The axis fits the column and the base, and the legend shows the
+/// column. Each segment of the line is a hit shape naming the row it runs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Baseline;
+
+impl Baseline {
+    /// The baseline's settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[
+            StaticGroup {
+                label: "Inputs",
+                fields: &[COLUMN],
+            },
+            StaticGroup {
+                label: "Style",
+                fields: &[BASE],
+            },
+        ],
+    };
+}
+
+impl Series for Baseline {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
+        let base = settings.f64("base")?;
+        bind_column(settings, &[base], BaselineStyle::default().line.color)
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = BaselineStyle {
+            base: settings.f64("base")?,
+            ..BaselineStyle::default()
+        };
+        let runs = runs(
+            input(inputs, 0)?,
+            settings.str("column")?,
+            &frame.x,
+            &frame.y,
+        )?;
+        Ok(Drawn {
+            commands: baseline_commands(&runs, &frame.y, style),
+            shapes: segment_shapes(&runs),
+        })
+    }
+}
+
+/// The commands of a baseline along `runs`, as [`baseline()`] documents them.
+fn baseline_commands(
+    runs: &[Vec<LinePoint>],
+    y: &impl ValueScale,
+    style: BaselineStyle,
+) -> Vec<Command> {
+    let [above, below] = fill_between(runs, style.base, y);
     let fills = [(above, style.above), (below, style.below)]
         .into_iter()
         .filter(|(triangles, _)| !triangles.is_empty())
         .map(|(triangles, color)| Command::FillTriangles { color, triangles });
-    Ok(fills.chain(polylines(&runs, style.line)).collect())
+    fills.chain(polylines(runs, style.line)).collect()
 }
 
 #[cfg(test)]

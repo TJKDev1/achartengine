@@ -1,13 +1,16 @@
 //! The line series: one column drawn as a line through its values.
 
-use achart_core::Dataset;
-use achart_draw::{Command, Point, Stroke};
-use achart_view::{Extremes, TimeScale, pixel_columns};
+use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
+use achart_core::{ColumnType, Dataset};
+use achart_draw::theme::{ColorToken, DashToken, LengthToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
+use achart_view::{Extremes, Frame, Shape, XScale, pixel_columns};
+use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::rows::{f64_column, time_key, to_f32, visible};
-use crate::{SeriesError, ValueScale};
+use crate::rows::{f64_column, fit, input, time_key, time_keyed, to_f32, visible};
+use crate::{Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale};
 
 /// Draws the `f64` column `column` of `dataset` as a line, one point per row.
 ///
@@ -27,18 +30,97 @@ use crate::{SeriesError, ValueScale};
 pub fn line(
     dataset: &Dataset,
     column: &str,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     stroke: Stroke,
 ) -> Result<Vec<Command>, SeriesError> {
     Ok(polylines(&runs(dataset, column, x, y)?, stroke))
 }
 
-/// A point of a line and the value it was placed from.
+/// The line series as a [`Series`]: [`line()`] through one `f64` column of its one input, in the
+/// theme's [`ColorToken::Line`], [`LengthToken::LineWidth`] wide and dashed as
+/// [`DashToken::Series1`].
+///
+/// Its one setting, `column`, names the column, `close` unless set. The axis fits that column,
+/// and the legend shows it. Each segment of the line is a hit shape naming the row it runs to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Line;
+
+impl Line {
+    /// The line's settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[StaticGroup {
+            label: "Inputs",
+            fields: &[COLUMN],
+        }],
+    };
+
+    /// How the line is drawn.
+    pub const STROKE: Stroke = Stroke {
+        color: Paint::Token(ColorToken::Line),
+        width: Length::Token(LengthToken::LineWidth),
+        dash: Dash::Token(DashToken::Series1),
+    };
+}
+
+/// The `column` setting of the line, area and baseline series.
+pub(crate) const COLUMN: StaticField =
+    StaticField::column("column", "Source", "close", &[ColumnType::F64]);
+
+impl Series for Line {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
+        bind_column(settings, &[], Self::STROKE.color)
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let runs = runs(
+            input(inputs, 0)?,
+            settings.str("column")?,
+            &frame.x,
+            &frame.y,
+        )?;
+        Ok(Drawn {
+            commands: polylines(&runs, Self::STROKE),
+            shapes: segment_shapes(&runs),
+        })
+    }
+}
+
+/// What a series through the `column` setting's column reads: that column of its one input,
+/// which its axis fits with `include` and its legend shows in `paint`.
+pub(crate) fn bind_column(
+    settings: &Settings,
+    include: &[f64],
+    paint: Paint,
+) -> Result<Bound, SeriesError> {
+    let column = settings.str("column")?;
+    Ok(Bound {
+        inputs: vec![time_keyed(&[column])],
+        fit: fit(0, &[column], include),
+        legend: vec![LegendValue {
+            input: 0,
+            column: column.into(),
+            label: column.into(),
+            paint,
+        }],
+    })
+}
+
+/// A point of a line, the value it was placed from and the row that holds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinePoint {
     pub(crate) point: Point,
     pub(crate) value: f64,
+    pub(crate) row: usize,
 }
 
 /// The rows of `column` in view, placed by `x` and `y`, split into runs wherever `y` places a
@@ -50,7 +132,7 @@ pub(crate) struct LinePoint {
 pub(crate) fn runs(
     dataset: &Dataset,
     column: &str,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
 ) -> Result<Vec<Vec<LinePoint>>, SeriesError> {
     let times = time_key(dataset)?;
@@ -58,7 +140,10 @@ pub(crate) fn runs(
     let place = |row: usize| {
         let (&time, value) = (times.get(row)?, values.get(row)?);
         let point = Point::new(to_f32(x.pixel_of(time)), to_f32(y.pixel_of(value)));
-        point.x.is_finite().then_some(LinePoint { point, value })
+        point
+            .x
+            .is_finite()
+            .then_some(LinePoint { point, value, row })
     };
     // Only the rows a column keeps need an x, so the value alone decides whether a row breaks
     // the line, and `place` only sees values `drawable` gave. That saves placing a million rows
@@ -120,6 +205,21 @@ impl Runs {
         self.break_run();
         self.done
     }
+}
+
+/// The segments between neighbouring points of `runs`, each naming the row of its later point:
+/// the last row its stretch of line shows (ADR 0065).
+pub(crate) fn segment_shapes(runs: &[Vec<LinePoint>]) -> Vec<RowShape> {
+    runs.iter()
+        .flat_map(|run| run.windows(2))
+        .filter_map(|pair| match pair {
+            [from, to] => Some(RowShape {
+                row: to.row,
+                shape: Shape::Segment([from.point, to.point]),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// One polyline per run of `runs` that has at least two points.

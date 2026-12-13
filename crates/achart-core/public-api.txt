@@ -108,6 +108,8 @@ pub achart_core::settings::StaticFieldKind::LineStyle
 pub achart_core::settings::StaticFieldKind::LineStyle::default: achart_core::settings::LineStyle
 pub achart_core::settings::StaticFieldKind::Text
 pub achart_core::settings::StaticFieldKind::Text::default: &'static str
+impl achart_core::settings::StaticFieldKind
+pub fn achart_core::settings::StaticFieldKind::default_value(&self) -> achart_core::settings::Setting
 impl core::clone::Clone for achart_core::settings::StaticFieldKind
 pub fn achart_core::settings::StaticFieldKind::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticFieldKind
@@ -251,6 +253,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticGr
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticGroup
 pub struct achart_core::settings::StaticSettingsSchema
 pub achart_core::settings::StaticSettingsSchema::groups: &'static [achart_core::settings::StaticGroup]
+impl achart_core::settings::StaticSettingsSchema
+pub fn achart_core::settings::StaticSettingsSchema::defaults(&self) -> achart_core::settings::Settings
 impl core::clone::Clone for achart_core::settings::StaticSettingsSchema
 pub fn achart_core::settings::StaticSettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticSettingsSchema

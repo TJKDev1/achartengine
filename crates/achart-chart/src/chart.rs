@@ -10,7 +10,7 @@ use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightTo
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::line;
 use achart_series::rows::{f64_column, time_key};
-use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport};
+use achart_view::{Area, Chart, Crosshair, LinearScale, Snap, Span, TimeScale, Viewport, XScale};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -172,7 +172,7 @@ impl ChartView {
         let mut crosshair = None;
         if let Some((x, y)) = self.scales(graph, chart.viewport, area)? {
             for (plot, dataset) in self.datasets(graph) {
-                let line = line(dataset, &plot.column, &x, &y, plot.stroke)?;
+                let line = line(dataset, &plot.column, &XScale::Time(x), &y, plot.stroke)?;
                 commands.push(pane_clip(area, line));
             }
             crosshair = self.crosshair(graph, &x, area)?;

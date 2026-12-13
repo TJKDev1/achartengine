@@ -1,7 +1,7 @@
 //! Datasets and scales the tests share.
 
 use achart_core::{Column, ColumnValues, Dataset, Timestamp, Validity};
-use achart_view::{LinearScale, Span, TimeScale};
+use achart_view::{LinearScale, Span, TimeScale, XScale};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -49,8 +49,8 @@ pub(crate) fn without(dataset: &Dataset, name: &str, rows: &[usize]) -> Dataset 
 }
 
 /// A time scale from `start` to `end` over the pixels `left` to `right`.
-pub(crate) fn time_scale(start: i64, end: i64, left: f64, right: f64) -> TimeScale {
-    TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap()
+pub(crate) fn time_scale(start: i64, end: i64, left: f64, right: f64) -> XScale {
+    XScale::Time(TimeScale::new(Timestamp(start), Timestamp(end), Span::new(left, right)).unwrap())
 }
 
 /// A price scale that maps 0 to pixel 100 and 100 to pixel 0, so a price is 100 minus its pixel.

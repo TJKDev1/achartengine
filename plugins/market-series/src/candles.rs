@@ -1,14 +1,15 @@
 //! The candlestick series: a body from open to close and a wick from high to low for each bar.
 
 use achart_core::Dataset;
+use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
-use achart_view::TimeScale;
+use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::bars::{Ohlc, merged_bars};
-use achart_series::rows::{Columns, bar_width};
-use achart_series::{SeriesError, ValueScale};
+use crate::bars::{Ohlc, bar_shape, bind_bars, merged_bars};
+use achart_series::rows::{Columns, bar_width, input, to_f32};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
 
 /// The colours of one direction of candles.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,9 +86,73 @@ impl Default for CandleStyle {
 /// price column.
 pub fn candles(
     bars: &Dataset,
-    x: &TimeScale,
+    x: &XScale,
     y: &impl ValueScale,
     style: CandleStyle,
+) -> Result<Vec<Command>, SeriesError> {
+    candles_drawn(bars, x, y, style, None)
+}
+
+/// The candle series as a [`Series`]: [`candles()`] of its one input, in the theme's candle
+/// colours.
+///
+/// Its one setting, `body_fraction`, is how much of the space between bars a body fills, 0.7
+/// unless set. The axis fits the highs and lows, and the legend shows the open, high, low and
+/// close. Each candle is a hit shape from its high to its low, as wide as its body, naming the
+/// last bar it merges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Candles;
+
+impl Candles {
+    /// The candles' settings.
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[StaticGroup {
+            label: "Style",
+            fields: &[StaticField::f64(
+                "body_fraction",
+                "Body width",
+                0.7,
+                0.0..=1.0,
+                0.05,
+            )],
+        }],
+    };
+}
+
+impl Series for Candles {
+    fn settings(&self) -> StaticSettingsSchema {
+        Self::SETTINGS
+    }
+
+    fn bind(&self, _settings: &Settings) -> Result<Bound, SeriesError> {
+        Ok(bind_bars())
+    }
+
+    fn draw(
+        &self,
+        settings: &Settings,
+        inputs: &[&Dataset],
+        frame: &Frame,
+    ) -> Result<Drawn, SeriesError> {
+        let style = CandleStyle {
+            body_fraction: to_f32(settings.f64("body_fraction")?),
+            ..CandleStyle::default()
+        };
+        let mut shapes = Vec::new();
+        let data = input(inputs, 0)?;
+        let commands = candles_drawn(data, &frame.x, &frame.y, style, Some(&mut shapes))?;
+        Ok(Drawn { commands, shapes })
+    }
+}
+
+/// [`candles()`]' commands. With `shapes`, it adds the hit shape of each candle; the plain
+/// function passes none, so it builds no shapes.
+fn candles_drawn(
+    bars: &Dataset,
+    x: &XScale,
+    y: &impl ValueScale,
+    style: CandleStyle,
+    mut shapes: Option<&mut Vec<RowShape>>,
 ) -> Result<Vec<Command>, SeriesError> {
     let ohlc = Ohlc::read(bars)?;
     let columns = Columns::in_view(ohlc.times, x);
@@ -96,6 +161,9 @@ pub fn candles(
     for bar in merged_bars(&ohlc, &columns, x, y) {
         let group = if bar.up { &mut up } else { &mut down };
         group.add(bar.center, body_width, bar.pixels);
+        if let Some(shapes) = shapes.as_deref_mut() {
+            shapes.push(bar_shape(&bar, body_width));
+        }
     }
     Ok(draw_list(up, down, style))
 }
