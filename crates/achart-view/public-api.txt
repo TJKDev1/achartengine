@@ -198,6 +198,7 @@ pub achart_view::LayoutError::NoAxes
 pub achart_view::LayoutError::NoPanes
 pub achart_view::LayoutError::NoSuchAxis(achart_core::series::AxisId)
 pub achart_view::LayoutError::NoSuchPane(achart_core::series::PaneId)
+pub achart_view::LayoutError::NotPositive(achart_core::series::AxisId)
 pub achart_view::LayoutError::OutOfIds
 impl core::clone::Clone for achart_view::LayoutError
 pub fn achart_view::LayoutError::clone(&self) -> Self
@@ -511,6 +512,7 @@ impl achart_view::YScale
 pub const fn achart_view::YScale::domain(&self) -> achart_view::Span
 pub fn achart_view::YScale::pixel_of(&self, f64) -> f64
 pub const fn achart_view::YScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::YScale::ticks(&self, usize, &achart_view::Locale, &achart_view::NumberFormat) -> alloc::vec::Vec<achart_view::Tick<f64>>
 pub fn achart_view::YScale::value_at(&self, f64) -> f64
 impl core::clone::Clone for achart_view::YScale
 pub fn achart_view::YScale::clone(&self) -> Self
@@ -1085,6 +1087,7 @@ pub fn achart_view::PaneLayout::panes(&self) -> &[achart_view::Pane]
 pub fn achart_view::PaneLayout::remove_axis(&mut self, achart_core::series::AxisId) -> core::result::Result<(achart_core::series::PaneId, usize, achart_view::YAxis), achart_view::LayoutError>
 pub fn achart_view::PaneLayout::remove_pane(&mut self, achart_core::series::PaneId) -> core::result::Result<(usize, achart_view::Pane), achart_view::LayoutError>
 pub fn achart_view::PaneLayout::set_axis(&mut self, achart_view::YAxis) -> core::result::Result<achart_view::YAxis, achart_view::LayoutError>
+pub fn achart_view::PaneLayout::set_axis_scale(&mut self, achart_core::series::AxisId, achart_view::AxisScale) -> core::result::Result<achart_view::AxisScale, achart_view::LayoutError>
 pub fn achart_view::PaneLayout::set_height(&mut self, achart_core::series::PaneId, f64) -> core::result::Result<f64, achart_view::LayoutError>
 impl core::clone::Clone for achart_view::PaneLayout
 pub fn achart_view::PaneLayout::clone(&self) -> Self
@@ -1386,10 +1389,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Viewport
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Viewport
 pub struct achart_view::YAxis
 pub achart_view::YAxis::id: achart_core::series::AxisId
+pub achart_view::YAxis::scale: achart_view::AxisScale
 pub achart_view::YAxis::side: achart_view::AxisSide
 pub achart_view::YAxis::y: achart_view::YRange
 impl achart_view::YAxis
-pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>], achart_view::AxisScale) -> core::option::Option<achart_view::Span>
+pub fn achart_view::YAxis::y_scale(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>], achart_view::Span) -> core::option::Option<achart_view::YScale>
+pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
 impl core::clone::Clone for achart_view::YAxis
 pub fn achart_view::YAxis::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::YAxis

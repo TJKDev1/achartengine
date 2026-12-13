@@ -166,6 +166,10 @@ drawing can't belong to one chart of several; giving it a chart and a pane is #4
 node follows (#330, ADR 0062) has no place in version 6 either. Both are graph state that a file
 without them would lose.
 
+Until the first release, an optional member that an older engine skips may join the current
+version, as `theme` (ADR 0060) and an axis's `scale` (#440) did. From the first release, a member
+whose loss changes what the file shows needs a new version.
+
 App edits are bytes the app writes and the engine keeps without reading (ADR 0065), so no
 conversion can renumber the ids inside them. An app puts a version of its own in its app edits'
 bytes and converts or skips those it can't read.

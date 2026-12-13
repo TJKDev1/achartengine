@@ -14,8 +14,8 @@ use achart_core::{
     SeriesId, SettingsLayer, WindowId,
 };
 use achart_view::{
-    AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split, Viewport,
-    YAxis, YRange,
+    AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
+    Viewport, YAxis, YRange,
 };
 
 use crate::json::Json;
@@ -494,11 +494,17 @@ fn axis(axis: &YAxis) -> Json {
         AxisSide::Right => "right",
         AxisSide::Hidden => "hidden",
     };
-    object([
+    let mut members = members([
         ("id", number(axis.id.0)),
         ("side", Json::Str(String::from(side))),
         ("y", y_range(axis.y)),
-    ])
+    ]);
+    // A linear axis leaves the member out, as files written before log axes do.
+    match axis.scale {
+        AxisScale::Linear => {}
+        AxisScale::Log => members.push((String::from("scale"), Json::Str(String::from("log")))),
+    }
+    Json::Object(members)
 }
 
 fn y_range(range: YRange) -> Json {

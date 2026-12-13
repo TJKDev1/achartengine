@@ -1,8 +1,10 @@
 //! Tests of fitting an axis to what the series on it declared (ADR 0065, #316).
 
 use super::{AxisFit, AxisScale, FitColumn, SeriesFit};
+use crate::format::{Locale, NumberFormat};
+use crate::frame::YScale;
 use crate::panes::{AxisSide, YAxis};
-use crate::scale::Span;
+use crate::scale::{LinearScale, Span};
 use crate::viewport::{Viewport, YRange};
 use achart_core::{AxisId, Column, ColumnValues, Dataset, Timestamp, Validity};
 use alloc::borrow::ToOwned;
@@ -56,6 +58,14 @@ fn fitted() -> YAxis {
         id: AxisId(1),
         side: AxisSide::Right,
         y: YRange::Auto,
+        scale: AxisScale::Linear,
+    }
+}
+
+fn log_axis() -> YAxis {
+    YAxis {
+        scale: AxisScale::Log,
+        ..fitted()
     }
 }
 
@@ -259,14 +269,10 @@ fn an_axis_fits_every_series_on_it() {
         (vec![], None, "no series"),
     ];
     for (series, expected, case) in cases {
-        assert_eq!(
-            fitted().y_span(&viewport, &series, AxisScale::Linear),
-            expected,
-            "{case}"
-        );
+        assert_eq!(fitted().y_span(&viewport, &series), expected, "{case}");
     }
     assert_eq!(
-        fitted().y_span(&view(100, 200), &[candles, line], AxisScale::Linear),
+        fitted().y_span(&view(100, 200), &[candles, line]),
         None,
         "nothing visible"
     );
@@ -286,12 +292,16 @@ fn a_fixed_axis_ignores_its_series() {
         ..fitted()
     };
     assert_eq!(
-        fixed.y_span(&view(0, 30), &[candles], AxisScale::Linear),
+        fixed.y_span(&view(0, 30), &[candles]),
         Some(Span::new(0.0, 100.0)),
         "linear"
     );
     assert_eq!(
-        fixed.y_span(&view(0, 30), &[candles], AxisScale::Log),
+        YAxis {
+            scale: AxisScale::Log,
+            ..fixed
+        }
+        .y_span(&view(0, 30), &[candles]),
         Some(Span::new(0.0, 100.0)),
         "log: a fixed range is the user's, so the app checks it when it builds the scale"
     );
@@ -358,17 +368,17 @@ fn a_log_axis_with_nothing_above_zero_is_an_empty_axis() {
         inputs: &inputs,
     };
     assert_eq!(
-        fitted().y_span(&viewport, &[histogram], AxisScale::Log),
-        fitted().y_span(&viewport, &[], AxisScale::Log),
+        log_axis().y_span(&viewport, &[histogram]),
+        log_axis().y_span(&viewport, &[]),
         "a histogram of zeros fits as no series at all"
     );
     assert_eq!(
-        fitted().y_span(&viewport, &[histogram], AxisScale::Log),
+        log_axis().y_span(&viewport, &[histogram]),
         None,
         "which has no span"
     );
     assert_eq!(
-        fitted().y_span(&viewport, &[histogram], AxisScale::Linear),
+        fitted().y_span(&viewport, &[histogram]),
         Some(Span::new(-1.0, 1.0)),
         "a linear axis widens the zeros"
     );
@@ -381,8 +391,136 @@ fn a_log_axis_with_nothing_above_zero_is_an_empty_axis() {
         inputs: &price_inputs,
     };
     assert_eq!(
-        fitted().y_span(&viewport, &[histogram, line], AxisScale::Log),
+        log_axis().y_span(&viewport, &[histogram, line]),
         Some(Span::new(0.495, 0.505)),
         "the zeros beside a positive line leave the line's span, widened and above zero"
+    );
+}
+
+#[test]
+fn an_axis_scale_follows_its_kind() {
+    let viewport = view(0, 100);
+    let price = bars(&[10, 20], &[2000.0, 40.0], &[-5.0, 2.0]);
+    let declared = fit(&["high", "low"], &[]);
+    let inputs = [Some(&price)];
+    let candles = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    let pixels = Span::new(300.0, 0.0);
+    let Some(YScale::Log(log)) = log_axis().y_scale(&viewport, &[candles], pixels) else {
+        panic!("a log axis has a log scale");
+    };
+    assert_eq!(
+        log.domain(),
+        Span::new(2.0, 2000.0),
+        "the values above zero"
+    );
+    assert_eq!(log.pixels(), pixels, "onto the pixels");
+    assert_eq!(
+        fitted().y_scale(&viewport, &[candles], pixels),
+        Some(YScale::Linear(
+            LinearScale::new(Span::new(-5.0, 2000.0), pixels).unwrap()
+        )),
+        "a linear axis has a linear scale over every value"
+    );
+}
+
+#[test]
+fn an_axis_that_cant_be_scaled_has_no_scale() {
+    let viewport = view(0, 100);
+    let price = bars(&[10, 20], &[2000.0, 40.0], &[-5.0, 2.0]);
+    let declared = fit(&["high", "low"], &[]);
+    let inputs = [Some(&price)];
+    let candles = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    let pixels = Span::new(300.0, 0.0);
+    let zeros = bars(&[10, 20], &[0.0, -1.0], &[0.0, -2.0]);
+    let zero_inputs = [Some(&zeros)];
+    let flat = SeriesFit {
+        fit: &declared,
+        inputs: &zero_inputs,
+    };
+    assert_eq!(
+        log_axis().y_scale(&viewport, &[flat], pixels),
+        None,
+        "a log axis with nothing above zero has no scale"
+    );
+
+    let from_zero = YAxis {
+        y: YRange::Fixed(Span::new(0.0, 100.0)),
+        ..log_axis()
+    };
+    assert_eq!(
+        from_zero.y_scale(&viewport, &[candles], pixels),
+        None,
+        "a fixed log range that starts at zero can't be scaled"
+    );
+    assert_eq!(
+        YAxis {
+            scale: AxisScale::Linear,
+            ..from_zero
+        }
+        .y_scale(&viewport, &[candles], pixels),
+        Some(YScale::Linear(
+            LinearScale::new(Span::new(0.0, 100.0), pixels).unwrap()
+        )),
+        "a linear one can"
+    );
+    let overflowing = YAxis {
+        y: YRange::Fixed(Span::new(-f64::MAX, f64::MAX)),
+        ..fitted()
+    };
+    assert_eq!(
+        overflowing.y_scale(&viewport, &[candles], pixels),
+        None,
+        "a span whose distance overflows can't be scaled either"
+    );
+}
+
+/// The values of the ticks a log axis fitted to `low` and `high` gives with room for `target`.
+fn log_ticks(low: f64, high: f64, target: usize) -> Vec<f64> {
+    let price = bars(&[10, 20], &[high, high], &[low, low]);
+    let declared = fit(&["high", "low"], &[]);
+    let inputs = [Some(&price)];
+    let line = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    let scale = log_axis()
+        .y_scale(&view(0, 100), &[line], Span::new(300.0, 0.0))
+        .unwrap();
+    let ticks = scale.ticks(target, &Locale::default(), &NumberFormat::default());
+    ticks.iter().map(|tick| tick.value).collect()
+}
+
+#[test]
+fn a_log_axis_ticks_at_round_values() {
+    assert_eq!(
+        log_ticks(3.0, 700.0, 8),
+        [5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0],
+        "1, 2 and 5 in each decade"
+    );
+    assert_eq!(
+        log_ticks(0.0015, 0.8, 8),
+        [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5],
+        "below 1"
+    );
+    assert_eq!(
+        log_ticks(1e-6, 1e12, 7),
+        [1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9, 1e12],
+        "a huge range takes every third power of ten"
+    );
+    assert_eq!(
+        log_ticks(120.0, 180.0, 4),
+        [120.0, 140.0, 160.0, 180.0],
+        "under a factor of ten, steps as a linear axis's"
+    );
+    assert_eq!(
+        log_ticks(1.0, 1e300, 5).len(),
+        5,
+        "301 powers of ten, every 61st"
     );
 }

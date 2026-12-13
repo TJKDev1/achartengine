@@ -8,7 +8,8 @@ use achart_draw::input::{
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_view::{
-    Area, AxisSide, Chart, Hit, Locale, PaneLayout, Session, Span, Target, Viewport, ZoneOffsets,
+    Area, AxisScale, AxisSide, Chart, Hit, Locale, LogScale, Pane, PaneLayout, Session, Span,
+    Target, Viewport, YAxis, YRange, ZoneOffsets,
 };
 use alloc::boxed::Box;
 use alloc::string::ToString;
@@ -18,7 +19,7 @@ use alloc::vec::Vec;
 use super::{ChartView, MARGIN};
 use crate::series::tests::CountingKinds;
 use crate::testing::{
-    PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
+    AXIS, PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
 };
 use crate::{ChartError, SeriesInstances, Size};
 
@@ -730,6 +731,130 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
             .iter()
             .all(|label| label.contains(':') || label.contains('/')),
         "no value labels: {commands:?}"
+    );
+}
+
+/// Panes whose one axis is on a log scale.
+fn log_panes() -> PaneLayout {
+    let mut panes = PaneLayout::default();
+    panes.set_axis_scale(AXIS, AxisScale::Log).unwrap();
+    panes
+}
+
+/// The pixel of `value` on a log axis of the rows' `close`, 1 to 10 across the plot's 100
+/// pixels from 124 up to 24.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn log_pixel(value: f64) -> f32 {
+    let scale = LogScale::new(Span::new(1.0, 10.0), Span::new(124.0, 24.0)).unwrap();
+    scale.pixel_of(value) as f32
+}
+
+#[test]
+fn a_log_axis_draws_its_series_and_labels_by_ratio() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, log_panes());
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    let lines = lines(&commands);
+    let expected: Vec<Point> = (0..10_u16)
+        .map(|row| {
+            let x = 24.0 + 200.0 * f32::from(row) / 9.0;
+            Point::new(x, log_pixel(f64::from(row + 1)))
+        })
+        .collect();
+    assert_eq!(lines.len(), 1, "{commands:?}");
+    for (found, wanted) in lines[0].iter().zip(&expected) {
+        assert!(
+            (found.x - wanted.x).abs() < 1e-3 && (found.y - wanted.y).abs() < 1e-3,
+            "{found:?} isn't {wanted:?}"
+        );
+    }
+    assert_eq!(lines[0].len(), expected.len(), "a point for every row");
+    // log10(2) is 0.30103, so close 2 sits 30.103 pixels above close 1.
+    assert!((lines[0][1].y - 93.897).abs() < 1e-3, "{:?}", lines[0][1]);
+    // Room for two labels: the decade's ends, each 4 pixels under its tick.
+    assert_eq!(
+        placed_labels(&commands)
+            .into_iter()
+            .filter(|&(_, origin)| (origin.x - 230.0).abs() < 1e-3)
+            .collect::<Vec<_>>(),
+        [
+            ("1", Point::new(230.0, 128.0)),
+            ("10", Point::new(230.0, 28.0))
+        ],
+        "the log axis' labels"
+    );
+}
+
+#[test]
+fn the_pointer_hits_a_series_where_the_log_axis_draws_it() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart_id, ids) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, log_panes());
+    chart.draw(&mut graph, SIZE).unwrap();
+    // Halfway along the segment from the row at 10 ns, close 2, to the one at 20 ns, close 3.
+    let x: f32 = 24.0 + 200.0 * 15.0 / 90.0;
+    let on_log = f32::midpoint(log_pixel(2.0), log_pixel(3.0));
+    let on_linear: f32 = 124.0 - 100.0 * 1.5 / 9.0;
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, x, on_linear), SIZE)
+        .unwrap();
+    assert_eq!(
+        chart.view.hovered(),
+        None,
+        "nothing where a linear axis would draw the segment"
+    );
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, x, on_log), SIZE)
+        .unwrap();
+    assert!(
+        matches!(
+            chart.view.hovered(),
+            Some(Hit { target: Target::Series { series, row: 2 }, .. }) if series == ids[0]
+        ),
+        "{:?}",
+        chart.view.hovered()
+    );
+}
+
+#[test]
+fn a_saved_log_axis_with_a_fixed_range_from_zero_draws_nothing() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    // The edits refuse such an axis, but a file can hold one.
+    let mut panes = PaneLayout::new(vec![Pane {
+        id: PANE,
+        height: 1.0,
+        axes: vec![YAxis {
+            id: AXIS,
+            side: AxisSide::Right,
+            y: YRange::Fixed(Span::new(0.0, 100.0)),
+            scale: AxisScale::Log,
+        }],
+    }])
+    .unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, panes.clone());
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert!(lines(&commands).is_empty(), "no line: {commands:?}");
+    assert_eq!(chart.draws(), 0, "the series wasn't asked to draw");
+    assert!(
+        placed_labels(&commands)
+            .iter()
+            .all(|&(_, origin)| (origin.x - 230.0).abs() >= 1e-3),
+        "no value labels: {commands:?}"
+    );
+    assert_eq!(legend(&commands), ["close 10"], "the legend still shows");
+
+    panes.set_axis_scale(AXIS, AxisScale::Linear).unwrap();
+    chart.chart.panes = panes;
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        lines(&commands).len(),
+        1,
+        "a linear axis draws the same range"
     );
 }
 

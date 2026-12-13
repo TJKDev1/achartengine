@@ -16,8 +16,8 @@ use achart_core::{
     Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, Chart, ChartId, ChartLayout, Direction, LayoutNode, PaneId, PaneLayout, Split,
-    SplitChild, SplitId,
+    AxisId, AxisScale, Chart, ChartId, ChartLayout, Direction, LayoutNode, PaneId, PaneLayout,
+    Split, SplitChild, SplitId,
 };
 
 use super::{BASE, describe, factory, with, written_workspace};
@@ -40,6 +40,43 @@ fn version_6_still_opens() {
         format!("{:?}", read.windows),
         format!("{:?}", expected.windows),
         "the windows"
+    );
+}
+
+#[test]
+fn a_version_6_axis_reads_its_scale() {
+    let part = "\"side\": \"left\",\n                            \"y\": \"auto\"";
+    let text = include_str!("../../fixtures/version-6.json");
+    assert!(text.contains(part), "the fixture has a left axis");
+    let log = text.replacen(part, &format!("{part}, \"scale\": \"log\""), 1);
+    let scales = |text: &str| -> Vec<(AxisId, AxisScale)> {
+        let read = Workspace::from_json(text).unwrap();
+        let mut scales = Vec::new();
+        for window in &read.windows {
+            for (_, chart) in window.layout.iter().flat_map(ChartLayout::charts) {
+                for pane in chart.panes.panes() {
+                    scales.extend(pane.axes.iter().map(|axis| (axis.id, axis.scale)));
+                }
+            }
+        }
+        scales
+    };
+    let before = scales(text);
+    let after = scales(&log);
+    assert!(
+        before.iter().all(|&(_, scale)| scale == AxisScale::Linear),
+        "every axis of the fixture is linear: {before:?}"
+    );
+    let changed: Vec<_> = after
+        .iter()
+        .zip(&before)
+        .filter(|(after, before)| after != before)
+        .map(|(after, _)| *after)
+        .collect();
+    assert_eq!(
+        changed,
+        [(AxisId(2), AxisScale::Log)],
+        "the left axis is on a log scale, and only it"
     );
 }
 

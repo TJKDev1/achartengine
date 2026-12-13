@@ -11,9 +11,9 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn};
 use achart_view::{
-    Area, AxisId, AxisScale, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, LinearScale, Locale,
-    NumberFormat, Pane, PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span,
-    Target, Viewport, XScale, YScale, ZoneOffsets, hit_test,
+    Area, AxisId, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, Locale, NumberFormat, Pane,
+    PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Viewport,
+    XScale, YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -139,7 +139,7 @@ struct PaneScales<'a> {
     pane: &'a Pane,
     span: Span,
     plot: &'a Plot,
-    scales: Vec<(AxisId, LinearScale)>,
+    scales: Vec<(AxisId, YScale)>,
 }
 
 impl<'a> PaneScales<'a> {
@@ -169,10 +169,10 @@ impl<'a> PaneScales<'a> {
                         inputs,
                     })
                     .collect();
-                let values = axis.y_span(&plot.viewport, &fits, AxisScale::Linear)?;
-                // Values so far apart that their distance overflows can't be scaled. Only a
-                // broken plugin makes them, and the axis draws nothing instead.
-                let scale = LinearScale::new(values, Span::new(span.end, span.start)).ok()?;
+                // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken
+                // plugin makes values whose distance overflows.
+                let pixels = Span::new(span.end, span.start);
+                let scale = axis.y_scale(&plot.viewport, &fits, pixels)?;
                 Some((axis.id, scale))
             })
             .collect();
@@ -531,9 +531,8 @@ impl ChartView {
         graph: &Graph,
         placed: &Series,
         plot: &Plot,
-        y: LinearScale,
+        y: YScale,
     ) -> Result<Option<Frame>, ChartError> {
-        let y = YScale::Linear(y);
         let Some(sessions) = self.sessions() else {
             return Ok(Some(Frame {
                 x: plot.scale.clone(),
@@ -1028,7 +1027,7 @@ fn session_scale(
 }
 
 /// The y scale of `axis` among `scales`.
-fn scale_of(scales: &[(AxisId, LinearScale)], axis: AxisId) -> Option<LinearScale> {
+fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
     scales
         .iter()
         .find(|&&(id, _)| id == axis)

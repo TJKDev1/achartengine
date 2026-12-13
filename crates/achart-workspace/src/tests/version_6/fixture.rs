@@ -15,8 +15,8 @@ use achart_core::{
     SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup, Pane, PaneId,
-    PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
+    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{SavedTheme, SavedWindow, Workspace};
@@ -303,6 +303,7 @@ fn layout() -> ChartLayout {
         id: AxisId(1),
         side: AxisSide::Right,
         y,
+        scale: AxisScale::Linear,
     };
     let panes = |y| {
         PaneLayout::new(vec![Pane {
@@ -360,11 +361,13 @@ fn left_and_hidden() -> Chart {
                     id: AxisId(2),
                     side: AxisSide::Left,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 },
             ],
         }])

@@ -17,9 +17,9 @@ use achart_core::{
     SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, LayoutError,
-    LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild, SplitId,
-    Viewport, ViewportError, YAxis, YRange,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
+    LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild,
+    SplitId, Viewport, ViewportError, YAxis, YRange,
 };
 
 use crate::{
@@ -110,11 +110,13 @@ fn layout() -> PaneLayout {
                     id: AxisId(7),
                     side: AxisSide::Right,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 },
                 YAxis {
                     id: AxisId(8),
                     side: AxisSide::Hidden,
                     y: YRange::Fixed(Span::new(0.0, 1000.0)),
+                    scale: AxisScale::Linear,
                 },
             ],
         },
@@ -125,6 +127,7 @@ fn layout() -> PaneLayout {
                 id: AxisId(9),
                 side: AxisSide::Left,
                 y: YRange::Auto,
+                scale: AxisScale::Linear,
             }],
         },
     ])
@@ -190,6 +193,9 @@ fn saved_windows(panels: [NodeId; 2]) -> Vec<SavedWindow> {
         link: Some(LinkGroup(1)),
         symbol: Some(String::from("a \"b\"")),
     });
+    let first = charts.chart_mut(ChartId(0)).unwrap();
+    let old = first.panes.set_axis_scale(AxisId(9), AxisScale::Log);
+    assert_eq!(old, Ok(AxisScale::Linear), "the scale it had");
     let second = Chart {
         viewport: None,
         panes: PaneLayout::default(),
@@ -232,6 +238,28 @@ fn a_workspace_survives_a_round_trip() {
     let (_, workspace) = saved_chart();
     let text = workspace.to_json();
     assert_eq!(Workspace::from_json(&text), Ok(workspace), "{text}");
+}
+
+#[test]
+fn only_a_log_axis_writes_its_scale() {
+    let (_, workspace) = saved_chart();
+    let text = workspace.to_json();
+    assert_eq!(
+        text.matches(r#""scale": "log""#).count(),
+        1,
+        "the log axis has a scale and the linear ones don't: {text}"
+    );
+    assert!(!text.contains(r#""linear""#), "{text}");
+    let spelled_out = text.replace(
+        "\"y\": \"auto\"\n",
+        "\"y\": \"auto\", \"scale\": \"linear\"\n",
+    );
+    assert_ne!(spelled_out, text, "some axis spelled out as linear");
+    assert_eq!(
+        Workspace::from_json(&spelled_out),
+        Workspace::from_json(&text),
+        "\"linear\" reads as a missing scale"
+    );
 }
 
 #[test]
@@ -1400,6 +1428,7 @@ fn written_layout() -> ChartLayout {
                 id: AxisId(1),
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY)),
+                scale: AxisScale::Linear,
             }],
         }])
         .unwrap(),
@@ -1463,11 +1492,13 @@ fn left_axis() -> Chart {
                     id: AxisId(2),
                     side: AxisSide::Left,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
+                    scale: AxisScale::Linear,
                 },
             ],
         }])
@@ -2044,6 +2075,12 @@ const BAD_VALUES: &[BadValue] = &[
         by: r#""side": "left", "y": 1"#,
         path: "windows[0].layout.children[0].node.panes[0].axes[0].y",
         expected: super::read::Y_RANGE,
+    },
+    BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": "auto", "scale": "ln""#,
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].scale",
+        expected: "\"linear\" or \"log\"",
     },
     BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"},"#,
@@ -2660,6 +2697,7 @@ fn version_3_opens_as_one_chart() {
             id: AxisId(4),
             side: AxisSide::Left,
             y: YRange::Auto,
+            scale: AxisScale::Linear,
         }],
     }])
     .unwrap();
@@ -2856,6 +2894,7 @@ fn chart_with_fixed_y() -> Chart {
                 id: AxisId(1),
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(0.0, 1.0)),
+                scale: AxisScale::Linear,
             }],
         }])
         .unwrap(),

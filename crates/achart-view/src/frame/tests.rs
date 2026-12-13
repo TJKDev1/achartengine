@@ -1,8 +1,11 @@
 use super::{ChartPoint, Frame, XScale, YScale};
-use crate::{LinearScale, LogScale, Session, SessionScale, Sessions, Span, TimeScale};
+use crate::{
+    LinearScale, Locale, LogScale, NumberFormat, Session, SessionScale, Sessions, Span, TimeScale,
+};
 use achart_core::Timestamp;
 use achart_draw::Point;
 use alloc::vec;
+use alloc::vec::Vec;
 
 const HOUR: i64 = 3_600_000_000_000;
 
@@ -183,4 +186,20 @@ fn y_scales_answer_as_their_scales() {
         (Span::new(100.0, 0.0), Span::new(100.0, 0.0)),
         "the pixels"
     );
+}
+
+#[test]
+fn y_scales_tick_as_their_scales() {
+    let values = |scale: YScale| -> Vec<f64> {
+        let ticks = scale.ticks(5, &Locale::default(), &NumberFormat::default());
+        ticks.iter().map(|tick| tick.value).collect()
+    };
+    let linear = LinearScale::new(Span::new(0.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+    let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
+    assert_eq!(
+        values(linear.into()),
+        [0.0, 20.0, 40.0, 60.0, 80.0, 100.0],
+        "linear"
+    );
+    assert_eq!(values(log.into()), [1.0, 10.0, 100.0], "log");
 }
