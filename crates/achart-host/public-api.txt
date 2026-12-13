@@ -1374,4 +1374,5 @@ pub fn achart_host::read_services(&[u8]) -> core::result::Result<achart_abi::ser
 pub fn achart_host::read_settings_schema(&[u8]) -> core::result::Result<core::option::Option<achart_abi::settings_schema::SettingsSchema>, achart_host::PluginError>
 pub fn achart_host::reload(&mut achart_core::graph::Graph, &str, &str, &mut dyn achart_core::description::NodeFactory) -> core::result::Result<alloc::vec::Vec<achart_core::graph::NodeId>, achart_host::ReloadError>
 pub fn achart_host::resolve(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>]) -> achart_host::Resolved
+pub fn achart_host::with_section(&[u8], &str, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub type achart_host::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>

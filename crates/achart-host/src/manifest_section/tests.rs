@@ -7,7 +7,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{HEADER, read_commands, read_manifest, read_services, read_settings_schema, read_u32};
+use super::{
+    HEADER, read_commands, read_manifest, read_services, read_settings_schema, read_u32,
+    with_section, write_leb128,
+};
 use crate::PluginError;
 
 const SMA: StaticManifest = StaticManifest {
@@ -112,6 +115,116 @@ fn sections_must_fit_in_the_module() {
     assert!(invalid(&module(&[vec![0]])).contains("size"), "no size");
     // A custom section whose name claims 9 bytes but holds 1.
     assert!(invalid(&module(&[section(0, &[9, b'a'])])).contains("name runs past"));
+}
+
+#[test]
+fn with_section_replaces_the_manifest_and_keeps_the_rest() {
+    const NEXT: StaticManifest = StaticManifest {
+        id: "achart.sma",
+        version: "0.2.0",
+        roles: &[Role::Compute],
+        permissions: &[],
+    };
+    let next = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
+    let wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &period_bytes()),
+    ]);
+    let swapped = with_section(&wasm, "achart.manifest", &next).unwrap();
+    // Two manifest sections would fail to read.
+    assert_eq!(
+        read_manifest(&swapped).unwrap().version,
+        "0.2.0",
+        "the new manifest"
+    );
+    assert_eq!(
+        read_settings_schema(&swapped),
+        Ok(Some(PERIOD.to_schema())),
+        "the schema stays"
+    );
+}
+
+#[test]
+fn with_section_drops_every_section_of_the_name_and_adds_one_last() {
+    // A type section whose size takes all 5 bytes, which must be copied as it is.
+    let types = vec![1, 0x81, 0x80, 0x80, 0x80, 0, 9];
+    let wasm = module(&[
+        custom("x", &[1]),
+        types.clone(),
+        custom("xy", &[2]),
+        custom("x", &[]),
+    ]);
+    assert_eq!(
+        with_section(&wasm, "x", b"new"),
+        Ok(module(&[
+            types.clone(),
+            custom("xy", &[2]),
+            custom("x", b"new")
+        ])),
+        "replaced"
+    );
+    assert_eq!(
+        with_section(&module(core::slice::from_ref(&types)), "x", b"new"),
+        Ok(module(&[types, custom("x", b"new")])),
+        "added"
+    );
+}
+
+#[test]
+fn with_section_writes_a_size_over_127_in_two_bytes() {
+    let payload = [7; 200];
+    // The contents are the name's length, the name and the payload: 202 bytes.
+    let mut expected = module(&[vec![0, 0xca, 0x01, 1, b'x']]);
+    expected.extend_from_slice(&payload);
+    assert_eq!(with_section(&HEADER, "x", &payload), Ok(expected));
+}
+
+#[test]
+fn with_section_refuses_what_isnt_a_module() {
+    for (wasm, message) in [
+        (Vec::new(), "not a WebAssembly module"),
+        (b"\0asm\x0d\0\x01\0".to_vec(), "not a WebAssembly module"),
+        (
+            module(&[vec![0, 3, 1, b'x']]),
+            "a section runs past the end of the module",
+        ),
+        (
+            module(&[vec![0]]),
+            "a section's size is cut off or doesn't fit in 32 bits",
+        ),
+        (
+            module(&[vec![0, 0x80]]),
+            "a section's size is cut off or doesn't fit in 32 bits",
+        ),
+        (
+            module(&[vec![1, 0x80, 0x80, 0x80, 0x80, 0x10]]),
+            "a section's size is cut off or doesn't fit in 32 bits",
+        ),
+        (
+            module(&[vec![0, 2, 9, b'a']]),
+            "a custom section's name runs past the section",
+        ),
+    ] {
+        assert_eq!(
+            with_section(&wasm, "x", &[]),
+            Err(PluginError::InvalidModule(message.into())),
+            "{wasm:?}"
+        );
+    }
+}
+
+#[test]
+fn leb128_writes_7_bits_a_byte() {
+    for (value, expected) in [
+        (0, &[0x00][..]),
+        (127, &[0x7f]),
+        (128, &[0x80, 0x01]),
+        (624_485, &[0xe5, 0x8e, 0x26]),
+    ] {
+        let mut bytes = Vec::new();
+        write_leb128(&mut bytes, value);
+        assert_eq!(bytes, expected, "{value}");
+    }
 }
 
 #[test]

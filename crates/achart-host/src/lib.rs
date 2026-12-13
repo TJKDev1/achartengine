@@ -98,7 +98,9 @@ pub use bus::{
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::{ArmState, NodeLink};
-pub use manifest_section::{read_commands, read_manifest, read_services, read_settings_schema};
+pub use manifest_section::{
+    read_commands, read_manifest, read_services, read_settings_schema, with_section,
+};
 pub use memory::{Region, copy_in, copy_out};
 pub use meter::{Clock, Meter, Metered, Usage};
 pub use net::{
