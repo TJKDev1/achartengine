@@ -77,7 +77,10 @@ reason = "...")]`.
   `proptest` for update-protocol invariants such as "streaming equals full recompute".
 - Rendering tests compare images against references with a tolerance.
 - Determinism tests run a scenario twice and compare output hashes.
-- Benchmarks (`criterion`) go in `benches/` and are needed for anything on a hot path.
+- Benchmarks are needed for anything on a hot path. Each scenario is written once in `bench/`
+  (`achart-bench`) and runs under criterion for times and under gungraun for the instruction
+  counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). A budget
+  is raised only in a PR that says why.
 - CI runs `cargo mutants` on changed code: it mutates the code and fails if no test catches the
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
   `.cargo/mutants.toml` (`exclude_re`) with a comment. To fix a mutant CI reported, run it locally with `cargo mutants --in-diff <(git diff)`.
@@ -112,7 +115,8 @@ regression test in the crate's own tests.
   passes when every other job passed or skipped because the change doesn't need it
   ([ADR 0069](adr/0069-required-ci-on-main.md)). A docs-only change skips the Rust jobs.
   `gh pr merge --auto --squash` merges the PR as soon as CI passes. A job added to CI must be
-  added to the `required` job's `needs` too.
+  added to the `required` job's `needs` too, unless an ADR gives it a trial beside `required`
+  first, as [ADR 0070](adr/0070-performance-budgets.md) does for `bench`.
 - **Larger changes** also need reviews before they merge ([ADR 0003](adr/0003-pr-flow.md)). A
   change is larger if it does any of:
   - adds a crate, or a dependency to an existing crate;

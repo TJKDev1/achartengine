@@ -1,6 +1,7 @@
 # 0069: Required CI on main
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0070](0070-performance-budgets.md) (a new job may run beside
+  `required` for a trial an ADR sets)
 - Date: 2026-12-12
 - Issue: #380
 

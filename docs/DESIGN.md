@@ -36,6 +36,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 | D10 | License | Open source, **MIT OR Apache-2.0** (dual). Plugins may use any license. |
 | D11 | Bindings | **Python bindings (PyO3) early.** They also test that the core API is clean. |
 | D12 | Scope | Every capability in §9 stays possible. Nothing is cut, but only the v0 test versions (§10) get built at first. |
+| D13 | Performance | Time and memory budgets hold on one reference machine. CI compares each PR's instruction counts with its base's, and a person checks the times before a release ([ADR 0070](adr/0070-performance-budgets.md)). |
 
 ## 4. Architecture
 
@@ -437,6 +438,8 @@ examples/
                           that runs it in a graph with the wasmtime host
 web/                      the web package: achart-web-package, the cdylib with the series and
                           indicators compiled in, and the TypeScript wrapper (ADR 0068)
+bench/                    achart-bench: the benchmark scenarios, timed with criterion and counted
+                          with gungraun, and the budgets in budgets.toml (ADR 0070)
 demo/                     demo app: achart-desktop with the random-walk and SMA plugins on a plain chart
 ```
 
