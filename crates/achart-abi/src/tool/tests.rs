@@ -29,8 +29,27 @@ fn log() -> YScale {
 /// A draw list with every command, paint, length, font, weight and dash.
 fn every_command() -> Vec<Command> {
     let mut commands = shapes();
+    commands.push(outlines());
     commands.extend(texts());
     commands
+}
+
+/// Rectangle outlines, one of them reaching up from its corner.
+fn outlines() -> Command {
+    let rect = |height| Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 3.0,
+        height,
+    };
+    Command::StrokeRects {
+        stroke: Stroke {
+            color: ColorToken::CandleUpBorder.into(),
+            width: LengthToken::ThinLineWidth.into(),
+            dash: DashToken::Series2.into(),
+        },
+        rects: vec![rect(4.5), rect(-4.0)],
+    }
 }
 
 /// Text in every form of font and weight.
@@ -66,7 +85,7 @@ fn texts() -> Vec<Command> {
     ]
 }
 
-/// Every command but text, in every form of paint, length and dash.
+/// Every command but outlines and text, in every form of paint, length and dash.
 fn shapes() -> Vec<Command> {
     let a = Point::new(1.5, -2.0);
     let b = Point::new(f32::MAX, f32::MIN_POSITIVE);
@@ -499,8 +518,8 @@ fn values_outside_the_layout_are_refused() {
             ],
             "a length",
         ),
-        // A command with tag 6.
-        (&[0x93, 6, 0x91, 0x93, 6, 0, 0, 0x90], "a draw command"),
+        // A command with tag 7.
+        (&[0x93, 6, 0x91, 0x93, 7, 0, 0, 0x90], "a draw command"),
         // A clip with three fields.
         (&[0x93, 6, 0x91, 0x93, 5, 0, 0, 0x90], "a draw command"),
         // A shape with tag 3.

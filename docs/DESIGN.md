@@ -73,7 +73,7 @@ The **engine** and the **tool** built on it are strictly separated, and everythi
 
 ### 4.2 Draw commands (`achart-draw`)
 A small, stable set of retained primitives:
-- path / polyline / rect / circle / triangles. Filled areas, such as the space under a line, are triangles the series build, which a frontend draws as they are. A general path that the frontend triangulates can come later, when something needs curves or shapes a series can't split up itself.
+- path / polyline / rect / circle / triangles, and rectangle outlines that the frontend draws inside each rectangle's edge, since only it knows a line width token's pixels. Filled areas, such as the space under a line, are triangles the series build, which a frontend draws as they are. A general path that the frontend triangulates can come later, when something needs curves or shapes a series can't split up itself.
 - **text**: the host does shaping and font handling, so plugins never ship fonts. Code that lays text out measures it through the `text::Measure` trait, which gives a run's advance, ascent, descent and grapheme boundaries; a plugin's SDK answers it with the host's text-measure call, and a native host with the frontend's `TextMeasurer`, so both measure alike ([ADR 0063](adr/0063-panel-role-and-achart-ui.md)).
 - image
 - clip / transform / layer groups

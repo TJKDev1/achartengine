@@ -98,6 +98,7 @@ fn each_line_is_clipped_to_the_pane() {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Text { .. } => None,
         })
         .collect();
@@ -134,6 +135,7 @@ fn a_chart_draws_each_plot_and_their_last_values() {
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
+            | Command::StrokeRects { .. }
             | Command::Text { .. }
             | Command::Clip { .. } => None,
         })
@@ -328,6 +330,7 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
         Command::FillRects { .. }
         | Command::FillTriangles { .. }
         | Command::Polyline { .. }
+        | Command::StrokeRects { .. }
         | Command::Text { .. }
         | Command::Clip { .. } => None,
     });
@@ -615,6 +618,7 @@ fn the_view_shows_and_moves_the_charts_range() {
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
+            | Command::StrokeRects { .. }
             | Command::Text { .. }
             | Command::Clip { .. } => None,
         });

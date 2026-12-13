@@ -286,9 +286,16 @@ fn a_line_with_no_width_draws_nothing() {
             stroke: stroke(width),
             points: vec![Point::new(0.0, 10.0), Point::new(5.0, 10.0)],
         };
+        let outlines = Command::StrokeRects {
+            stroke: stroke(width),
+            rects: vec![rect(0.0, 10.0, 5.0, 5.0)],
+        };
         for ratio in [1.0, 1.5, 2.0] {
             assert_eq!(
-                shape_calls(&[segments.clone(), polyline.clone()], ratio),
+                shape_calls(
+                    &[segments.clone(), polyline.clone(), outlines.clone()],
+                    ratio
+                ),
                 [],
                 "width {width} at ratio {ratio}"
             );
@@ -337,6 +344,126 @@ fn polylines_snap_their_axis_aligned_pieces() {
              a number breaks the line"
         );
     }
+}
+
+#[test]
+fn rect_outlines_lie_inside_the_edges() {
+    // At ratio 1.5 a line 1 pixel wide covers 2 device pixels, 4/3 of a pixel. The rectangle's
+    // edges land on device pixels 15, 45, 30 and 60, pixels 10, 30, 20 and 40.
+    let command = Command::StrokeRects {
+        stroke: stroke(1.0),
+        rects: vec![rect(10.1, 20.1, 20.0, 19.8)],
+    };
+    for (ratio, width) in [(1.0, 1.0), (1.5, 2.0 / 1.5), (2.0, 1.0)] {
+        let half = width / 2.0;
+        assert_eq!(
+            shape_calls(slice::from_ref(&command), ratio),
+            [
+                SetStrokeStyle(String::from("#ff0000ff")),
+                SetLineWidth(width),
+                SetLineCap(LineCap::Butt),
+                SetLineDash(Vec::new()),
+                BeginPath,
+                Call::Rect(10.0 + half, 20.0 + half, 20.0 - width, 20.0 - width),
+                StrokePath,
+            ],
+            "the line's outer side on the rectangle's edge at ratio {ratio}"
+        );
+    }
+}
+
+#[test]
+fn a_rect_too_small_for_its_outline_is_filled() {
+    // A line 2 pixels wide: 4 pixels across or down leaves no inside.
+    let command = Command::StrokeRects {
+        stroke: stroke(2.0),
+        rects: vec![
+            rect(10.0, 10.0, 4.0, 20.0),
+            rect(20.0, 10.0, 20.0, 4.0),
+            rect(50.0, 10.0, 5.0, 5.0),
+            rect(60.0, 10.0, 0.0, 5.0),
+            rect(70.0, 10.0, 5.0, f32::NAN),
+        ],
+    };
+    assert_eq!(
+        shape_calls(&[command], 1.0),
+        [
+            SetStrokeStyle(String::from("#ff0000ff")),
+            SetLineWidth(2.0),
+            SetLineCap(LineCap::Butt),
+            SetLineDash(Vec::new()),
+            BeginPath,
+            Call::Rect(51.0, 11.0, 3.0, 3.0),
+            StrokePath,
+            fill_style("#ff0000ff"),
+            BeginPath,
+            Call::Rect(10.0, 10.0, 4.0, 20.0),
+            Call::Rect(20.0, 10.0, 20.0, 4.0),
+            Fill,
+        ],
+        "the narrow and the short rectangle filled, the one with no width or a NaN left out"
+    );
+}
+
+#[test]
+fn a_rect_is_filled_up_to_twice_its_outlines_width() {
+    // A line 3 pixels wide: 6 pixels across leaves no inside, 7 leaves one.
+    let command = Command::StrokeRects {
+        stroke: stroke(3.0),
+        rects: vec![rect(10.0, 10.0, 6.0, 20.0), rect(20.0, 10.0, 7.0, 20.0)],
+    };
+    assert_eq!(
+        shape_calls(&[command], 1.0),
+        [
+            SetStrokeStyle(String::from("#ff0000ff")),
+            SetLineWidth(3.0),
+            SetLineCap(LineCap::Butt),
+            SetLineDash(Vec::new()),
+            BeginPath,
+            Call::Rect(21.5, 11.5, 4.0, 17.0),
+            StrokePath,
+            fill_style("#ff0000ff"),
+            BeginPath,
+            Call::Rect(10.0, 10.0, 6.0, 20.0),
+            Fill,
+        ]
+    );
+}
+
+#[test]
+fn the_fill_threshold_is_in_css_pixels_at_any_ratio() {
+    // At ratio 2 a line 1 CSS pixel wide is 2 device pixels, so a rectangle 3 CSS pixels
+    // across still has an inside and gets an outline.
+    let command = Command::StrokeRects {
+        stroke: stroke(1.0),
+        rects: vec![rect(10.0, 10.0, 3.0, 20.0)],
+    };
+    let calls = shape_calls(&[command], 2.0);
+    assert!(calls.contains(&StrokePath), "outlined: {calls:?}");
+    assert!(!calls.contains(&Fill), "not filled: {calls:?}");
+}
+
+#[test]
+fn rects_with_no_outline_set_no_stroke_style() {
+    let command = Command::StrokeRects {
+        stroke: stroke(2.0),
+        rects: vec![rect(10.0, 10.0, 4.0, 20.0), rect(20.0, 10.0, 0.0, 20.0)],
+    };
+    assert_eq!(
+        shape_calls(&[command], 1.0),
+        [
+            fill_style("#ff0000ff"),
+            BeginPath,
+            Call::Rect(10.0, 10.0, 4.0, 20.0),
+            Fill,
+        ],
+        "only the fill of the narrow rectangle"
+    );
+    let empty = Command::StrokeRects {
+        stroke: stroke(2.0),
+        rects: vec![rect(10.0, 10.0, f32::INFINITY, 20.0)],
+    };
+    assert_eq!(shape_calls(&[empty], 1.0), [], "nothing at all");
 }
 
 #[test]

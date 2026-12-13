@@ -196,6 +196,12 @@ mapping for each command:
   the line covers whole device pixels: its device width is `max(1, round(width * ratio))`, and its
   centre lies on a pixel centre when that width is odd and on a pixel edge when it's even. Other
   lines keep their positions. A line width of 0 draws nothing.
+- **`StrokeRects`** (#389): one path and one `stroke`. Each rectangle's edges snap as a
+  `FillRects` rectangle's do, and its `rect` moves in by half the line's device width on each
+  side, so the line covers whole device pixels inside the edges. A rectangle at most twice the
+  line's width across or down has no inside left, and goes in one `fill` in the line's colour
+  after the stroke. A dashed outline is a polyline around the moved-in rectangle from its
+  top-left corner.
 - **`Text`**: `fill_text` at the origin, the left end of the baseline. `achart-web` sets
   `textBaseline = "alphabetic"` and `textAlign = "left"` once, when it wraps the context, so the
   trait has no setters for them. The font string is `"<weight> <size>px <families>"`. A family the

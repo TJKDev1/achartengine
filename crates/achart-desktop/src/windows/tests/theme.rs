@@ -35,6 +35,7 @@ fn text_colors(commands: &[Command]) -> Vec<Paint> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -112,6 +113,7 @@ fn a_chart_takes_the_window_layer_under_its_own() {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -144,6 +146,7 @@ fn fills(commands: &[Command]) -> Vec<Paint> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Clip { .. } => None,
         })
         .collect()

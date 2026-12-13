@@ -39,8 +39,8 @@ fn describe(kind: &str) -> NodeDescription {
 }
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
-const LINEAR_DRAW_HASH: u64 = 0x8cc9_123e_587a_7753;
-const LOG_DRAW_HASH: u64 = 0xfdb6_4b53_edb4_a8e9;
+const LINEAR_DRAW_HASH: u64 = 0xaf92_b59f_3acf_4566;
+const LOG_DRAW_HASH: u64 = 0x8bb4_2d99_7025_04c3;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0x48ea_0782_dfca_ae1a;
 /// Includes the area line's `dash.series-1`.
@@ -284,11 +284,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
             Command::FillRects { color, rects } => {
                 hash.bytes(&[0]);
                 hash.paint(*color);
-                hash.len(rects.len());
-                let edges = rects.iter().flat_map(|r| [r.x, r.y, r.width, r.height]);
-                for value in edges {
-                    hash.f32(value);
-                }
+                hash.rects(rects);
             }
             Command::FillTriangles { color, triangles } => {
                 hash.bytes(&[4]);
@@ -302,9 +298,8 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.bytes(&[1]);
                 hash.stroke(*stroke);
                 hash.len(segments.len());
-                for &[from, to] in segments {
-                    hash.point(from);
-                    hash.point(to);
+                for &point in segments.iter().flatten() {
+                    hash.point(point);
                 }
             }
             Command::Polyline { stroke, points } => {
@@ -314,6 +309,11 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 for &point in points {
                     hash.point(point);
                 }
+            }
+            Command::StrokeRects { stroke, rects } => {
+                hash.bytes(&[6]);
+                hash.stroke(*stroke);
+                hash.rects(rects);
             }
             Command::Text {
                 origin,
@@ -343,6 +343,13 @@ fn draw_hash(commands: &[Command]) -> u64 {
 struct Fnv(u64);
 
 impl Fnv {
+    fn rects(&mut self, rects: &[Rect]) {
+        self.len(rects.len());
+        for value in rects.iter().flat_map(|r| [r.x, r.y, r.width, r.height]) {
+            self.f32(value);
+        }
+    }
+
     fn clip(&mut self, offset: Point, rect: Rect, commands: &[Command]) {
         self.bytes(&[5]);
         self.point(offset);

@@ -234,7 +234,8 @@ The tool role's frame becomes this one, a change to messages that tool plugins a
 series role's messages go to series plugins alone, so on their own they wouldn't raise
 `ABI_VERSION`; the role ships with the frame in ABI version 11, the one after today's 10, which
 also carries 0060's plugin tokens, [ADR 0062](0062-layered-settings-presets-and-sharing.md)'s
-settings section, the clip command and the panel and shell roles of
+settings section, the clip command (draw-command tag 5), the rectangle outlines of #389
+(`StrokeRects`, tag 6) and the panel and shell roles of
 [ADR 0063](0063-panel-role-and-achart-ui.md) and [ADR 0064](0064-shell-role.md) (#314). Tool plugins
 need that version anyway for 0061's renamed tokens.
 

@@ -4,7 +4,7 @@
 //! in two, so the whole draw list draws with one pipeline and one draw call. A line is a quad
 //! around each segment, as wide as the stroke, or around each dash of a dashed line, and a dash
 //! of length 0 is a dot. Polylines have no joins yet, which shows as a notch at the corners of
-//! thick lines.
+//! thick lines. A solid rectangle outline is four bands inside its edges, so it has none.
 //!
 //! A clip moves the shapes inside it and cuts the vertex list into batches, each drawn with a
 //! scissor rectangle, the intersection of the clips around it rounded to whole pixels. Lists
@@ -257,6 +257,12 @@ impl Mesh<'_> {
                     }
                 }
             }
+            Command::StrokeRects { stroke, rects } => {
+                let line = self.line(*stroke);
+                for rect in rects {
+                    self.push_inner_outline(*rect, line);
+                }
+            }
             // The frontend draws every text in Inter Regular until it has a registry of fonts
             // (#87).
             Command::Text {
@@ -463,6 +469,74 @@ impl Mesh<'_> {
         (start < end).then_some((start, end))
     }
 
+    /// Adds the outline of `rect` inside its edge, as wide as `line`.
+    ///
+    /// A solid outline is four bands along the edges, which meet at the corners without the notch
+    /// that quads around a polyline leave there. A dashed one runs clockwise from the top-left
+    /// corner along the middle of those bands, as a polyline. Its dashes have butt ends, so a
+    /// corner where two dashes meet has the notch a polyline has, where Canvas2D's miter join
+    /// fills it. A rectangle at most twice the line's width across either way has no inside left,
+    /// and is filled in the line's colour. A rectangle with no area or with a field that isn't
+    /// finite, or a width that isn't a finite number above 0, draws nothing, as in Canvas2D.
+    fn push_inner_outline(&mut self, rect: Rect, line: Line) {
+        let fields = [rect.x, rect.y, rect.width, rect.height, line.width];
+        if !fields.iter().all(|field| field.is_finite()) {
+            return;
+        }
+        let (left, right) = (
+            rect.x.min(rect.x + rect.width),
+            rect.x.max(rect.x + rect.width),
+        );
+        let (top, bottom) = (
+            rect.y.min(rect.y + rect.height),
+            rect.y.max(rect.y + rect.height),
+        );
+        let width = line.width;
+        // Written as `!(a > b)` so NaN counts as no area or no width.
+        if !(right > left && bottom > top && width > 0.0) {
+            return;
+        }
+        let band = |left, top, right, bottom| {
+            corners(Rect {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            })
+        };
+        if right - left <= 2.0 * width || bottom - top <= 2.0 * width {
+            self.push_quad(band(left, top, right, bottom), line.color);
+            return;
+        }
+        if line.dash.is_solid() {
+            let (inner_top, inner_bottom) = (top + width, bottom - width);
+            for corners in [
+                band(left, top, right, inner_top),
+                band(left, inner_bottom, right, bottom),
+                band(left, inner_top, left + width, inner_bottom),
+                band(right - width, inner_top, right, inner_bottom),
+            ] {
+                self.push_quad(corners, line.color);
+            }
+            return;
+        }
+        let half = width / 2.0;
+        let (left, top, right, bottom) = (left + half, top + half, right - half, bottom - half);
+        let around = [
+            Point::new(left, top),
+            Point::new(right, top),
+            Point::new(right, bottom),
+            Point::new(left, bottom),
+            Point::new(left, top),
+        ];
+        let mut phase = 0.0;
+        for pair in around.windows(2) {
+            if let [from, to] = pair {
+                phase = self.push_line(*from, *to, line, phase);
+            }
+        }
+    }
+
     /// Adds a dot as wide as `line`, centred on `center`.
     fn push_dot(&mut self, center: Point, line: Line) {
         let radius = line.width / 2.0;
@@ -627,7 +701,7 @@ mod tests {
     use achart_draw::theme::{
         ColorToken, FontToken, Layer, LengthToken, Mode, Theme, Value, WeightToken,
     };
-    use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
+    use achart_draw::{Color, Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke};
 
     const RED: Paint = Paint::Color(Color::rgb(255, 0, 0));
     const SEE_THROUGH: Paint = Paint::Color(Color {
@@ -838,6 +912,163 @@ mod tests {
             points: vec![Point::new(1.0, 1.0)],
         };
         assert!(draw(&[lone], 100.0, 100.0).is_empty(), "one point");
+    }
+
+    /// The bands of a rectangle outline from x 64 to 192 and y 64 to 128, 4 pixels wide.
+    fn outline_bands() -> Vec<Command> {
+        [
+            [64.0, 64.0, 128.0, 4.0],
+            [64.0, 124.0, 128.0, 4.0],
+            [64.0, 68.0, 4.0, 56.0],
+            [188.0, 68.0, 4.0, 56.0],
+        ]
+        .map(|[x, y, width, height]| {
+            fill(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
+        })
+        .to_vec()
+    }
+
+    #[test]
+    fn a_rect_outline_is_four_bands_inside_the_edges() {
+        let stroke = Stroke {
+            color: RED,
+            width: Length::Pixels(4.0),
+            dash: Dash::SOLID,
+        };
+        let bands = draw(&outline_bands(), 256.0, 256.0);
+        for (rect, case) in [
+            ([64.0, 64.0, 128.0, 64.0], "from the top left"),
+            ([192.0, 128.0, -128.0, -64.0], "from the bottom right"),
+        ] {
+            let [x, y, width, height] = rect;
+            let outline = Command::StrokeRects {
+                stroke,
+                rects: vec![Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                }],
+            };
+            assert_eq!(draw(&[outline], 256.0, 256.0), bands, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_dashed_rect_outline_runs_around_the_middle_of_its_bands() {
+        let stroke = Stroke {
+            color: RED,
+            width: Length::Pixels(4.0),
+            dash: DashPattern::new(&[4.0, 3.0]).unwrap().into(),
+        };
+        let outline = Command::StrokeRects {
+            stroke,
+            rects: vec![Rect {
+                x: 64.0,
+                y: 64.0,
+                width: 128.0,
+                height: 64.0,
+            }],
+        };
+        let around = Command::Polyline {
+            stroke,
+            points: [
+                (66.0, 66.0),
+                (190.0, 66.0),
+                (190.0, 126.0),
+                (66.0, 126.0),
+                (66.0, 66.0),
+            ]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec(),
+        };
+        let drawn = draw(&[outline], 256.0, 256.0);
+        assert!(!drawn.is_empty(), "dashes to draw");
+        assert_eq!(
+            drawn,
+            draw(&[around], 256.0, 256.0),
+            "clockwise from the top left"
+        );
+    }
+
+    #[test]
+    fn a_rect_too_small_for_its_outline_is_filled() {
+        let stroke = Stroke {
+            color: RED,
+            width: Length::Pixels(4.0),
+            dash: Dash::SOLID,
+        };
+        for (width, height) in [(8.0, 64.0), (64.0, 8.0)] {
+            let rect = Rect {
+                x: 64.0,
+                y: 64.0,
+                width,
+                height,
+            };
+            let outline = Command::StrokeRects {
+                stroke,
+                rects: vec![rect],
+            };
+            assert_eq!(
+                draw(&[outline], 256.0, 256.0),
+                draw(&[fill(rect)], 256.0, 256.0),
+                "{width} by {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rect_outline_with_no_area_or_width_draws_nothing() {
+        let rect = |width, height| Rect {
+            x: 10.0,
+            y: 10.0,
+            width,
+            height,
+        };
+        for (width, rects) in [
+            (
+                2.0,
+                vec![
+                    rect(0.0, 20.0),
+                    rect(20.0, 0.0),
+                    rect(f32::NAN, 20.0),
+                    rect(20.0, f32::NAN),
+                ],
+            ),
+            (
+                2.0,
+                vec![
+                    rect(f32::INFINITY, 20.0),
+                    rect(20.0, f32::NEG_INFINITY),
+                    Rect {
+                        x: f32::NEG_INFINITY,
+                        ..rect(20.0, 20.0)
+                    },
+                    Rect {
+                        y: f32::INFINITY,
+                        ..rect(20.0, 20.0)
+                    },
+                ],
+            ),
+            (0.0, vec![rect(20.0, 20.0)]),
+            (f32::NAN, vec![rect(20.0, 20.0)]),
+            (f32::INFINITY, vec![rect(20.0, 20.0)]),
+        ] {
+            let outline = Command::StrokeRects {
+                stroke: Stroke {
+                    color: RED,
+                    width: Length::Pixels(width),
+                    dash: Dash::SOLID,
+                },
+                rects,
+            };
+            assert!(draw(&[outline], 100.0, 100.0).is_empty(), "width {width}");
+        }
     }
 
     #[test]

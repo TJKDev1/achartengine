@@ -17,6 +17,7 @@ pub(crate) fn texts(screen: &Screen) -> Vec<&str> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -30,7 +31,9 @@ pub(crate) fn all_tokens(screen: &Screen) -> bool {
             Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
                 matches!(color, Paint::Token(_))
             }
-            Command::Segments { stroke, .. } | Command::Polyline { stroke, .. } => {
+            Command::Segments { stroke, .. }
+            | Command::Polyline { stroke, .. }
+            | Command::StrokeRects { stroke, .. } => {
                 matches!(stroke.color, Paint::Token(_))
                     && matches!(stroke.width, achart_draw::Length::Token(_))
             }
@@ -409,9 +412,10 @@ fn layout(screen: &Screen) -> Vec<String> {
                 "text {color:?} {size:?} {:.1},{:.1} {content}",
                 origin.x, origin.y
             ),
-            Command::FillTriangles { .. } | Command::Segments { .. } | Command::Clip { .. } => {
-                "other".into()
-            }
+            Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::StrokeRects { .. }
+            | Command::Clip { .. } => "other".into(),
         })
         .collect();
     lines.extend(screen.controls.iter().map(|shape| match shape.shape {
