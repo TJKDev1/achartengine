@@ -9,7 +9,8 @@
 //! [`plugin_catalog_in`] and pages through it over the host's bus (ADR 0067). The test plugins under `plugins/` and
 //! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
 //! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048), and a series
-//! plugin's test runs it with [`plugin_series`] beside the native series (ADR 0065).
+//! plugin's test runs it with [`plugin_series`] beside the native series (ADR 0065), draws
+//! both on the same [`frames`] and compares them with [`exact_text`].
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -26,6 +27,8 @@ use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
     Timestamp,
 };
+mod frames;
+
 /// The tool [`plugin_tool`] returns.
 pub use achart_host::PluginTool;
 /// The permissions a [`TestHost`]'s user approves.
@@ -58,6 +61,7 @@ use achart_host::{
 /// A source's catalog, which [`plugin_catalog_in`] opens, the answer to a call to it, and what
 /// checks the entries it lists (ADR 0067).
 pub use achart_host::{InvalidEntry, PluginCatalog, Reply, catalog, check_entry};
+pub use frames::{DAY, HOUR, exact_text, frames, sessions_on};
 
 use crate::WasmtimePlugin;
 /// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and

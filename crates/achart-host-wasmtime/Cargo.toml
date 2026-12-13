@@ -24,10 +24,12 @@ wasmtime = { version = "51", default-features = false, features = [
 ] }
 # For the test harness in `testing`, which runs a plugin in a graph.
 achart-core = { path = "../achart-core", version = "0.0.0", optional = true }
+# For the frames the harness gives series plugins' tests (ADR 0065).
+achart-view = { path = "../achart-view", version = "0.0.0", optional = true }
 
 [features]
 # `testing`: a harness that builds a plugin, runs it and compares it with its native node.
-testing = ["dep:achart-core"]
+testing = ["dep:achart-core", "dep:achart-view"]
 
 [dev-dependencies]
 # The harness's tests run the native SMA beside the SMA plugin, and encode its settings.

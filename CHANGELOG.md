@@ -257,6 +257,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   answers each request the way the export does, keeping a copy of each input. `Bound::check`
   and `Unfit` in `achart-series` check bound outputs for native series too, and
   `achart_host_wasmtime::testing::plugin_series` runs a series plugin in a test.
+- **Plugins:** `plugins/candles` and `plugins/line` build the native candles and line as
+  series plugins, `chart.candles` and `chart.line`, with the same settings (#291, ADR 0065).
+  `achart_host_wasmtime::testing` gains `frames`, `sessions_on` and `exact_text`, which series
+  plugins' tests share.
 - **series:** the `achart_series::Series` trait, with `settings`, `bind` and `draw` (ADR 0065).
   `Line`, `Area`, `Baseline` and `Histogram`, and the `Candles`, `OhlcBars`, `Markers` and
   `VolumeProfile` of `achart-market-series`, implement it, each with a settings schema. `bind`

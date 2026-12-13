@@ -1,30 +1,17 @@
 use achart_host_wasmtime::WasmtimePlugin;
 use achart_host_wasmtime::testing::{
-    NoHostCalls, PluginSeries, SeriesCallError, plugin_node, plugin_series,
+    self, HOUR, NoHostCalls, PluginSeries, SeriesCallError, exact_text, plugin_node, plugin_series,
+    sessions_on,
 };
 use achart_sdk::core::{Change, Column, ColumnValues, Dataset, Timestamp};
-use achart_sdk::series::{Drawn, Histogram, Series};
-use achart_sdk::view::{
-    Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Span, TimeScale, XScale, YScale,
-};
+use achart_sdk::series::{Histogram, Series};
+use achart_sdk::view::{Frame, LinearScale, LogScale, Span, YScale};
 use achart_sdk::{Settings, SettingsCodec};
 
 /// Fuel for each call, far more than a draw of these bars takes.
 const FUEL: u64 = 1_000_000_000;
 
-const HOUR: i64 = 3_600_000_000_000;
-const DAY: i64 = 24 * HOUR;
-
 type TestSeries = PluginSeries<WasmtimePlugin<NoHostCalls>>;
-
-/// A session from 09:30 to 16:00 on each of `days`.
-fn sessions_on(days: std::ops::Range<i64>) -> Vec<Session> {
-    days.map(|day| Session {
-        open: Timestamp(day * DAY + 19 * HOUR / 2),
-        close: Timestamp(day * DAY + 16 * HOUR),
-    })
-    .collect()
-}
 
 /// Bars every half hour of the sessions of days 0 to 14, with open, high, low, close and
 /// volume. One bar has no volume, which a histogram skips.
@@ -85,29 +72,13 @@ fn with_volume(row: &Dataset, volume: f64) -> Dataset {
 /// How many bars [`bars`] has.
 const ROWS: usize = 15 * 13;
 
-/// Frames from day 2 to day 12, on a time and a session-time scale, with linear and log y,
-/// 800 pixels wide and 40 wide. At 40 pixels a pixel column holds several bars, so the series
-/// keeps the tallest of each, grouped by time or by session time. The session-time frames cut
-/// their sessions from the list the host keeps for the chart, whose origin isn't its first
-/// open, as it isn't once older history extends the list back.
+/// [`testing::frames`] with linear and log y, 800 pixels wide and 40 wide. At 40 pixels a pixel
+/// column holds several bars, so the series keeps the tallest of each, grouped by time or by
+/// session time.
 fn frames() -> Vec<Frame> {
-    let (start, end) = (Timestamp(2 * DAY), Timestamp(12 * DAY));
-    let chart = Sessions::with_origin(sessions_on(0..40), -1_000 * DAY).unwrap();
     let linear = LinearScale::new(Span::new(0.0, 100.0), Span::new(400.0, 0.0)).unwrap();
     let log = LogScale::new(Span::new(0.5, 200.0), Span::new(400.0, 10.0)).unwrap();
-    let mut frames = Vec::new();
-    for width in [800.0, 40.0] {
-        let pixels = Span::new(0.0, width);
-        let time = TimeScale::new(start, end, pixels).unwrap();
-        let session_time =
-            SessionScale::new(chart.between(start, end), start, end, pixels).unwrap();
-        for x in [XScale::Time(time), XScale::Session(session_time)] {
-            for y in [YScale::Linear(linear), YScale::Log(log)] {
-                frames.push(Frame { x: x.clone(), y });
-            }
-        }
-    }
-    frames
+    testing::frames(&[800.0, 40.0], &[YScale::Linear(linear), YScale::Log(log)]).unwrap()
 }
 
 /// The histogram's settings: its defaults, bars coloured by sign above a base, and by bar.
@@ -122,11 +93,6 @@ fn settings() -> [Settings; 3] {
             .with("bar_fraction", 1.0),
         defaults.with("colors", "by-bar"),
     ]
-}
-
-/// `drawn` as text, which writes each float in full and tells 0.0 from -0.0, as `==` doesn't.
-fn exact_text(drawn: &Drawn) -> String {
-    format!("{drawn:?}")
 }
 
 fn plugin() -> TestSeries {
@@ -206,13 +172,13 @@ fn the_plugin_draws_the_rows_each_feed_leaves() {
     plugin.feed(&[vec![Change::Reset(start)]]).unwrap();
     draws_as_the_native_histogram(&mut plugin, &settings, &bars(0..100));
 
-    // New bars, the last one still forming, then a late correction of two bars.
+    // New bars, the last one still forming, then a late correction of bar 50's volume.
     let changes = vec![
         Change::Append(bars(100..ROWS)),
         Change::UpdateLast(with_volume(&bars(ROWS - 1..ROWS), 500.0)),
         Change::Revise {
-            rows: 50..52,
-            with: bars(50..51),
+            rows: 50..51,
+            with: with_volume(&bars(50..51), 7.0),
         },
     ];
     plugin.feed(std::slice::from_ref(&changes)).unwrap();
