@@ -664,11 +664,12 @@ impl Host {
                     };
                     self.graph.set_layer(key, layer).map_err(StackError::Layer)
                 }
-                Own::Empty if held => {
+                // Removing a layer the graph doesn't hold changes nothing and records nothing.
+                Own::Empty => {
                     let _removed = self.graph.remove_layer(&key);
                     Ok(())
                 }
-                Own::Values { .. } | Own::Empty | Own::Nothing => Ok(()),
+                Own::Values { .. } | Own::Nothing => Ok(()),
             });
         self.graph.end_group();
         made
