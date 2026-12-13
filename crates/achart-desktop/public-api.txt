@@ -1247,9 +1247,10 @@ impl core::marker::Unpin for achart_desktop::ThemeStack
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeStack
-pub struct achart_desktop::WindowIcon(_)
+pub struct achart_desktop::WindowIcon
 impl achart_desktop::WindowIcon
 pub fn achart_desktop::WindowIcon::from_rgba(alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>
+pub fn achart_desktop::WindowIcon::with_rgba(self, alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>
 impl core::clone::Clone for achart_desktop::WindowIcon
 pub fn achart_desktop::WindowIcon::clone(&self) -> Self
 impl core::fmt::Debug for achart_desktop::WindowIcon

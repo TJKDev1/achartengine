@@ -386,6 +386,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **host, host-wasmtime:** `with_section` returns a module with its custom sections called
   `name` replaced by one with the given payload, added last, so a test can run a plugin's code
   under another manifest. The `testing` module of `achart-host-wasmtime` re-exports it (#370).
+- **desktop:** `WindowIcon::with_rgba` adds another size of the window icon. On Windows the
+  title bar gets the smallest size that fills its icon at the window's scale and the taskbar
+  the smallest that fills the large one, so a 16-pixel drawing stays sharp. winit gives X11 one
+  image for every place, which it scales, so it gets the largest (#368).
 
 ### Changed
 
