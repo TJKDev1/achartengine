@@ -38,8 +38,8 @@ fn describe(kind: &str) -> NodeDescription {
 }
 
 const GRAPH_HASH: u64 = 0xef6c_2037_f9d4_f530;
-const LINEAR_DRAW_HASH: u64 = 0xf8fc_c840_67c5_3a7f;
-const LOG_DRAW_HASH: u64 = 0x9d54_7938_09b5_02d4;
+const LINEAR_DRAW_HASH: u64 = 0x8cc9_123e_587a_7753;
+const LOG_DRAW_HASH: u64 = 0xfdb6_4b53_edb4_a8e9;
 const PROFILE_GRAPH_HASH: u64 = 0x47ee_8600_388c_7dba;
 const PROFILE_DRAW_HASH: u64 = 0x48ea_0782_dfca_ae1a;
 /// Includes the area line's `dash.series-1`.

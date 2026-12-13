@@ -543,6 +543,12 @@ pub achart_draw::theme::ColorToken::AreaFill
 pub achart_draw::theme::ColorToken::AxisText
 pub achart_draw::theme::ColorToken::Background
 pub achart_draw::theme::ColorToken::Border
+pub achart_draw::theme::ColorToken::CandleDownBody
+pub achart_draw::theme::ColorToken::CandleDownBorder
+pub achart_draw::theme::ColorToken::CandleDownWick
+pub achart_draw::theme::ColorToken::CandleUpBody
+pub achart_draw::theme::ColorToken::CandleUpBorder
+pub achart_draw::theme::ColorToken::CandleUpWick
 pub achart_draw::theme::ColorToken::Chrome
 pub achart_draw::theme::ColorToken::Crosshair
 pub achart_draw::theme::ColorToken::Danger
@@ -564,9 +570,11 @@ pub achart_draw::theme::ColorToken::LastPriceDown
 pub achart_draw::theme::ColorToken::LastPriceUp
 pub achart_draw::theme::ColorToken::Line
 pub achart_draw::theme::ColorToken::ListRule
+pub achart_draw::theme::ColorToken::Live
 pub achart_draw::theme::ColorToken::Neutral
 pub achart_draw::theme::ColorToken::NeutralFill
 pub achart_draw::theme::ColorToken::OnAccent
+pub achart_draw::theme::ColorToken::Paper
 pub achart_draw::theme::ColorToken::Scrim
 pub achart_draw::theme::ColorToken::SelectedOption
 pub achart_draw::theme::ColorToken::SelectedOptionEdge
@@ -601,8 +609,9 @@ pub achart_draw::theme::ColorToken::VolumeUp
 pub achart_draw::theme::ColorToken::Warning
 pub achart_draw::theme::ColorToken::Watermark
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 63]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 71]
 pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::ColorToken::is_host_only(self) -> bool
 pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
 pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
 pub const fn achart_draw::theme::ColorToken::surface(u8) -> Self
@@ -1027,9 +1036,11 @@ impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Problem
 pub enum achart_draw::theme::Reason
 pub achart_draw::theme::Reason::BadCall(alloc::string::String)
 pub achart_draw::theme::Reason::Cycle
+pub achart_draw::theme::Reason::HostOnly(alloc::string::String)
 pub achart_draw::theme::Reason::NotFinite
 pub achart_draw::theme::Reason::SurfaceInLadder
 pub achart_draw::theme::Reason::UnknownToken(alloc::string::String)
+pub achart_draw::theme::Reason::Untrusted
 pub achart_draw::theme::Reason::WrongKind
 impl core::clone::Clone for achart_draw::theme::Reason
 pub fn achart_draw::theme::Reason::clone(&self) -> Self
@@ -1180,6 +1191,8 @@ pub achart_draw::theme::Warning::LowContrast::front: achart_draw::theme::ColorTo
 pub achart_draw::theme::Warning::LowContrast::minimum: f64
 pub achart_draw::theme::Warning::LowContrast::ratio: f64
 pub achart_draw::theme::Warning::LowContrast::step: u8
+pub achart_draw::theme::Warning::MarksTooClose
+pub achart_draw::theme::Warning::MarksTooClose::layer: core::option::Option<usize>
 pub achart_draw::theme::Warning::Renamed
 pub achart_draw::theme::Warning::Renamed::layer: usize
 pub achart_draw::theme::Warning::Renamed::new: achart_draw::theme::Token
@@ -1239,6 +1252,33 @@ impl core::marker::Unpin for achart_draw::theme::WeightToken
 impl core::marker::UnsafeUnpin for achart_draw::theme::WeightToken
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::WeightToken
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::WeightToken
+pub struct achart_draw::theme::About
+pub achart_draw::theme::About::author: core::option::Option<alloc::string::String>
+pub achart_draw::theme::About::description: core::option::Option<alloc::string::String>
+pub achart_draw::theme::About::license: core::option::Option<alloc::string::String>
+pub achart_draw::theme::About::name: core::option::Option<alloc::string::String>
+pub achart_draw::theme::About::version: core::option::Option<alloc::string::String>
+impl achart_draw::theme::About
+pub fn achart_draw::theme::About::is_empty(&self) -> bool
+impl core::clone::Clone for achart_draw::theme::About
+pub fn achart_draw::theme::About::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::About
+impl core::cmp::PartialEq for achart_draw::theme::About
+pub fn achart_draw::theme::About::eq(&self, &Self) -> bool
+impl core::default::Default for achart_draw::theme::About
+pub fn achart_draw::theme::About::default() -> Self
+impl core::fmt::Debug for achart_draw::theme::About
+pub fn achart_draw::theme::About::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::About
+impl core::marker::Forget for achart_draw::theme::About
+impl core::marker::Freeze for achart_draw::theme::About
+impl core::marker::Move for achart_draw::theme::About
+impl core::marker::Send for achart_draw::theme::About
+impl core::marker::Sync for achart_draw::theme::About
+impl core::marker::Unpin for achart_draw::theme::About
+impl core::marker::UnsafeUnpin for achart_draw::theme::About
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::About
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::About
 pub struct achart_draw::theme::FileError
 pub achart_draw::theme::FileError::line: usize
 pub achart_draw::theme::FileError::problem: achart_draw::theme::Problem
@@ -1263,12 +1303,14 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::FileError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::FileError
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::FileError
 pub struct achart_draw::theme::Layer
+pub achart_draw::theme::Layer::about: achart_draw::theme::About
 pub achart_draw::theme::Layer::bad_values: alloc::vec::Vec<(achart_draw::theme::Token, alloc::string::String)>
 pub achart_draw::theme::Layer::dark: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::light: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::name: alloc::string::String
 pub achart_draw::theme::Layer::renamed: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::skipped: alloc::vec::Vec<alloc::string::String>
+pub achart_draw::theme::Layer::trusted: bool
 pub achart_draw::theme::Layer::values: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 impl achart_draw::theme::Layer
 pub fn achart_draw::theme::Layer::color_blind() -> Self
@@ -1351,6 +1393,7 @@ pub struct achart_draw::theme::Theme
 impl achart_draw::theme::Theme
 pub const achart_draw::theme::Theme::BACKGROUND_STEP: u8
 pub const achart_draw::theme::Theme::TOP_STEP: u8
+pub fn achart_draw::theme::Theme::about(&self) -> core::option::Option<&achart_draw::theme::About>
 pub fn achart_draw::theme::Theme::color(&self, achart_draw::theme::ColorToken) -> achart_draw::Color
 pub fn achart_draw::theme::Theme::dash(&self, achart_draw::Dash) -> achart_draw::DashPattern
 pub fn achart_draw::theme::Theme::families(&self, achart_draw::Font) -> &[alloc::string::String]

@@ -10,28 +10,48 @@ use crate::bars::{Ohlc, merged_bars};
 use achart_series::rows::{Columns, bar_width};
 use achart_series::{SeriesError, ValueScale};
 
+/// The colours of one direction of candles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CandleColors {
+    /// The body's fill. A see-through fill draws a hollow candle.
+    pub body: Paint,
+    /// The outline on the body's edge.
+    pub border: Paint,
+    /// The wick above and below the body.
+    pub wick: Paint,
+}
+
 /// How candles look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CandleStyle {
-    /// The colour of bars that close at or above their open.
-    pub up: Paint,
-    /// The colour of bars that close below their open.
-    pub down: Paint,
+    /// The colours of bars that close at or above their open.
+    pub up: CandleColors,
+    /// The colours of bars that close below their open.
+    pub down: CandleColors,
     /// How much of the space between neighbouring bars a body fills, from 0 to 1.
     pub body_fraction: f32,
-    /// The width of the wicks.
-    pub wick_width: Length,
+    /// The width of the wicks and of the bodies' outlines.
+    pub line_width: Length,
 }
 
 impl Default for CandleStyle {
-    /// Candles in the theme's [`ColorToken::Up`] and [`ColorToken::Down`] whose bodies fill
-    /// 70% of the space between bars, with wicks [`LengthToken::ThinLineWidth`] wide.
+    /// Candles in the theme's candle colours, [`ColorToken::CandleUpBody`] and the rest, whose
+    /// bodies fill 70% of the space between bars, with wicks and outlines
+    /// [`LengthToken::ThinLineWidth`] wide.
     fn default() -> Self {
         Self {
-            up: ColorToken::Up.into(),
-            down: ColorToken::Down.into(),
+            up: CandleColors {
+                body: ColorToken::CandleUpBody.into(),
+                border: ColorToken::CandleUpBorder.into(),
+                wick: ColorToken::CandleUpWick.into(),
+            },
+            down: CandleColors {
+                body: ColorToken::CandleDownBody.into(),
+                border: ColorToken::CandleDownBorder.into(),
+                wick: ColorToken::CandleDownWick.into(),
+            },
             body_fraction: 0.7,
-            wick_width: LengthToken::ThinLineWidth.into(),
+            line_width: LengthToken::ThinLineWidth.into(),
         }
     }
 }
@@ -53,8 +73,11 @@ impl Default for CandleStyle {
 /// every body. With fewer than two bars to measure, the gap is the width of the whole time
 /// scale. A `body_fraction` outside 0 to 1 is clamped to that range.
 ///
-/// Wicks come first so bodies draw over them: up wicks, down wicks, up bodies, down bodies.
-/// Empty commands are left out.
+/// A wick is drawn in two parts, from the high to the body and from the body to the low, so a
+/// see-through body shows no wick through it. Each body's outline runs around its edge as a
+/// closed line. The commands come in this order: up wicks, down wicks, up bodies, down bodies,
+/// then the outlines of the up bodies and of the down bodies, one line each. Empty commands are
+/// left out.
 ///
 /// # Errors
 ///
@@ -77,7 +100,7 @@ pub fn candles(
     Ok(draw_list(up, down, style))
 }
 
-/// The wicks and bodies of the candles of one colour.
+/// The wicks and bodies of the candles of one direction.
 #[derive(Default)]
 struct CandleGroup {
     wicks: Vec<[Point; 2]>,
@@ -89,36 +112,72 @@ impl CandleGroup {
     /// in `ohlc`.
     fn add(&mut self, center: f32, body_width: f32, ohlc: [f32; 4]) {
         let [open, high, low, close] = ohlc;
-        self.wicks
-            .push([Point::new(center, high), Point::new(center, low)]);
-        self.bodies.push(Rect {
+        let body = Rect {
             x: center - body_width / 2.0,
             y: open.min(close),
             width: body_width,
             height: (open - close).abs().max(1.0),
-        });
+        };
+        let bottom = body.y + body.height;
+        // Pixel rows grow downward, so the high lies above the body's top.
+        if high < body.y {
+            self.wicks
+                .push([Point::new(center, high), Point::new(center, body.y)]);
+        }
+        if low > bottom {
+            self.wicks
+                .push([Point::new(center, bottom), Point::new(center, low)]);
+        }
+        self.bodies.push(body);
     }
 }
 
 /// The commands for the `up` and `down` candles, in the order [`candles`] documents.
 fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Command> {
+    let stroke_in = |color| Stroke {
+        color,
+        width: style.line_width,
+        dash: Dash::SOLID,
+    };
+    let outlines: Vec<Command> = [(&up.bodies, style.up), (&down.bodies, style.down)]
+        .into_iter()
+        .flat_map(|(rects, colors)| {
+            rects.iter().map(move |&rect| Command::Polyline {
+                stroke: stroke_in(colors.border),
+                points: outline(rect),
+            })
+        })
+        .collect();
     let mut commands = Vec::new();
-    for (segments, color) in [(up.wicks, style.up), (down.wicks, style.down)] {
+    for (segments, colors) in [(up.wicks, style.up), (down.wicks, style.down)] {
         if !segments.is_empty() {
-            let stroke = Stroke {
-                color,
-                width: style.wick_width,
-                dash: Dash::SOLID,
-            };
+            let stroke = stroke_in(colors.wick);
             commands.push(Command::Segments { stroke, segments });
         }
     }
-    for (rects, color) in [(up.bodies, style.up), (down.bodies, style.down)] {
+    for (rects, colors) in [(up.bodies, style.up), (down.bodies, style.down)] {
         if !rects.is_empty() {
-            commands.push(Command::FillRects { color, rects });
+            commands.push(Command::FillRects {
+                color: colors.body,
+                rects,
+            });
         }
     }
+    commands.extend(outlines);
     commands
+}
+
+/// The corners of `rect`, around and back to the first.
+fn outline(rect: Rect) -> Vec<Point> {
+    let (left, top) = (rect.x, rect.y);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+    alloc::vec![
+        Point::new(left, top),
+        Point::new(right, top),
+        Point::new(right, bottom),
+        Point::new(left, bottom),
+        Point::new(left, top),
+    ]
 }
 
 #[cfg(test)]
@@ -127,7 +186,7 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
     reason = "the expected pixel positions are exact in f32"
 )]
 mod tests {
-    use super::{CandleStyle, candles};
+    use super::{CandleColors, CandleStyle, candles};
     use crate::test_support::{bars, price_scale, time_scale};
     use achart_core::Dataset;
     use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
@@ -138,10 +197,18 @@ mod tests {
     use alloc::vec::Vec;
 
     const STYLE: CandleStyle = CandleStyle {
-        up: Paint::Color(Color::rgb(0, 255, 0)),
-        down: Paint::Color(Color::rgb(255, 0, 0)),
+        up: CandleColors {
+            body: Paint::Color(Color::rgb(0, 255, 0)),
+            border: Paint::Color(Color::rgb(0, 128, 0)),
+            wick: Paint::Color(Color::rgb(0, 64, 0)),
+        },
+        down: CandleColors {
+            body: Paint::Color(Color::rgb(255, 0, 0)),
+            border: Paint::Color(Color::rgb(128, 0, 0)),
+            wick: Paint::Color(Color::rgb(64, 0, 0)),
+        },
         body_fraction: 0.5,
-        wick_width: Length::Pixels(1.0),
+        line_width: Length::Pixels(1.0),
     };
 
     /// A bar at `time` that opens, closes and ranges at one `price`.
@@ -149,21 +216,43 @@ mod tests {
         (time, [price; 4])
     }
 
-    /// The bodies of the last command, which [`candles`] makes the down or up bodies.
+    /// The bodies of the last fill, which [`candles`] makes the down or up bodies.
     fn last_bodies(drawn: &[Command]) -> &[Rect] {
-        match drawn.last() {
+        match drawn
+            .iter()
+            .rev()
+            .find(|command| matches!(command, Command::FillRects { .. }))
+        {
             Some(Command::FillRects { rects, .. }) => rects,
-            other => panic!("expected bodies last, got {other:?}"),
+            other => panic!("expected bodies, got {other:?}"),
         }
     }
 
-    /// The x of each wick in the first command, which [`candles`] makes the up or down wicks.
-    fn first_wick_centers(drawn: &[Command]) -> Vec<f32> {
-        match drawn.first() {
-            Some(Command::Segments { segments, .. }) => {
-                segments.iter().map(|[top, _]| top.x).collect()
+    /// The outline of a body at `x` and `y`, `width` by `height`.
+    fn outline(color: Paint, [x, y, width, height]: [f32; 4]) -> Command {
+        let (right, bottom) = (x + width, y + height);
+        Command::Polyline {
+            stroke: Stroke {
+                color,
+                width: Length::Pixels(1.0),
+                dash: Dash::SOLID,
+            },
+            points: [(x, y), (right, y), (right, bottom), (x, bottom), (x, y)]
+                .map(|(x, y)| Point::new(x, y))
+                .to_vec(),
+        }
+    }
+
+    /// The centre of each body in the first fill, which [`candles`] makes the up or down bodies.
+    fn first_body_centers(drawn: &[Command]) -> Vec<f32> {
+        match drawn
+            .iter()
+            .find(|command| matches!(command, Command::FillRects { .. }))
+        {
+            Some(Command::FillRects { rects, .. }) => {
+                rects.iter().map(|rect| rect.x + rect.width / 2.0).collect()
             }
-            other => panic!("expected wicks first, got {other:?}"),
+            other => panic!("expected bodies, got {other:?}"),
         }
     }
 
@@ -204,12 +293,35 @@ mod tests {
         assert_eq!(
             drawn,
             Ok(vec![
-                wicks(STYLE.up, &[[(10.0, 40.0), (10.0, 70.0)]]),
-                wicks(STYLE.down, &[[(20.0, 45.0), (20.0, 80.0)]]),
-                bodies(STYLE.up, &[[7.5, 50.0, 5.0, 10.0]]),
-                bodies(STYLE.down, &[[17.5, 50.0, 5.0, 25.0]]),
+                wicks(
+                    STYLE.up.wick,
+                    &[[(10.0, 40.0), (10.0, 50.0)], [(10.0, 60.0), (10.0, 70.0)]]
+                ),
+                wicks(
+                    STYLE.down.wick,
+                    &[[(20.0, 45.0), (20.0, 50.0)], [(20.0, 75.0), (20.0, 80.0)]]
+                ),
+                bodies(STYLE.up.body, &[[7.5, 50.0, 5.0, 10.0]]),
+                bodies(STYLE.down.body, &[[17.5, 50.0, 5.0, 25.0]]),
+                outline(STYLE.up.border, [7.5, 50.0, 5.0, 10.0]),
+                outline(STYLE.down.border, [17.5, 50.0, 5.0, 25.0]),
             ]),
-            "one up candle and one down candle"
+            "one up candle and one down candle, the wicks above and below the bodies"
+        );
+    }
+
+    #[test]
+    fn a_wick_ending_at_the_body_is_left_out() {
+        // The up bar's low is its open and the down bar's high is its open.
+        let bars = bars(&[(1, [40.0, 60.0, 40.0, 50.0]), (2, [50.0, 50.0, 20.0, 25.0])]);
+        let drawn = candles(&bars, &time_scale(0, 10, 0.0, 100.0), &price_scale(), STYLE);
+        assert_eq!(
+            drawn.map(|drawn| drawn.into_iter().take(2).collect::<Vec<_>>()),
+            Ok(vec![
+                wicks(STYLE.up.wick, &[[(10.0, 40.0), (10.0, 50.0)]]),
+                wicks(STYLE.down.wick, &[[(20.0, 75.0), (20.0, 80.0)]]),
+            ]),
+            "only the wick above the up body and the one below the down body"
         );
     }
 
@@ -229,7 +341,11 @@ mod tests {
             Some((1.0, 1.0)),
             "bodies are at least one pixel each way"
         );
-        assert_eq!(drawn.len(), 2, "only up candles, so no down commands");
+        assert_eq!(
+            drawn.len(),
+            2,
+            "one merged up candle without wicks: its body and its outline"
+        );
     }
 
     #[test]
@@ -274,7 +390,7 @@ mod tests {
         ]);
         let drawn = candles(&bars, &time_scale(3, 5, 0.0, 20.0), &price_scale(), STYLE).unwrap();
         assert_eq!(
-            first_wick_centers(&drawn),
+            first_body_centers(&drawn),
             [-10.0, 20.0, 30.0],
             "bars 2, 5 and 6: one each side of the view, without the NaN and infinite ones"
         );
@@ -286,7 +402,7 @@ mod tests {
         let log = LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap();
         let drawn = candles(&bars, &time_scale(0, 10, 0.0, 100.0), &log, STYLE).unwrap();
         assert_eq!(
-            first_wick_centers(&drawn),
+            first_body_centers(&drawn),
             [20.0],
             "the bar with a low of 0 has no log pixel"
         );
@@ -343,10 +459,18 @@ mod tests {
         assert_eq!(
             drawn,
             Ok(vec![
-                wicks(STYLE.up, &[[(1.25, 80.0), (1.25, 95.0)]]),
-                wicks(STYLE.down, &[[(0.5, 30.0), (0.5, 80.0)]]),
-                bodies(STYLE.up, &[[0.75, 85.0, 1.0, 5.0]]),
-                bodies(STYLE.down, &[[0.0, 60.0, 1.0, 5.0]]),
+                wicks(
+                    STYLE.up.wick,
+                    &[[(1.25, 80.0), (1.25, 85.0)], [(1.25, 90.0), (1.25, 95.0)]]
+                ),
+                wicks(
+                    STYLE.down.wick,
+                    &[[(0.5, 30.0), (0.5, 60.0)], [(0.5, 65.0), (0.5, 80.0)]]
+                ),
+                bodies(STYLE.up.body, &[[0.75, 85.0, 1.0, 5.0]]),
+                bodies(STYLE.down.body, &[[0.0, 60.0, 1.0, 5.0]]),
+                outline(STYLE.up.border, [0.75, 85.0, 1.0, 5.0]),
+                outline(STYLE.down.border, [0.0, 60.0, 1.0, 5.0]),
             ]),
             "the first open, highest high, lowest low and last close, halfway between the first \
              and last bar; bars with a NaN price take no part, and a column of them draws nothing"

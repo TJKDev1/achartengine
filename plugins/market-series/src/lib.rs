@@ -27,7 +27,7 @@ mod markers;
 mod ohlc;
 mod profile;
 
-pub use candles::{CandleStyle, candles};
+pub use candles::{CandleColors, CandleStyle, candles};
 pub use markers::{MarkerStyle, markers};
 pub use ohlc::{OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, volume_profile};

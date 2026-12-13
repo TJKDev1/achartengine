@@ -20,13 +20,19 @@ const ON_EVERY_STEP: [(ColorToken, f64); 6] = [
     (ColorToken::Focus, 3.0),
 ];
 
-/// The colours drawn on steps 0 to 3: the market, series and status colours, and the divider,
-/// which only has to show faintly.
-const ON_STEPS_TO_3: [(ColorToken, f64); 18] = [
+/// The colours drawn on steps 0 to 3: the market, series and status colours, the live mark,
+/// and the divider, which only has to show faintly. A candle's body may be see-through, for a
+/// hollow candle, so only its border and wick count.
+const ON_STEPS_TO_3: [(ColorToken, f64); 23] = [
     (ColorToken::UpText, 4.5),
     (ColorToken::DownText, 4.5),
     (ColorToken::Up, 3.0),
     (ColorToken::Down, 3.0),
+    (ColorToken::CandleUpBorder, 3.0),
+    (ColorToken::CandleUpWick, 3.0),
+    (ColorToken::CandleDownBorder, 3.0),
+    (ColorToken::CandleDownWick, 3.0),
+    (ColorToken::Live, 3.0),
     (ColorToken::Series1, 3.0),
     (ColorToken::Series2, 3.0),
     (ColorToken::Series3, 3.0),
@@ -156,6 +162,60 @@ pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
         }
     }
     warnings
+}
+
+/// The least distance in OKLab between a mark of live or paper trading and any other colour.
+const LEAST_MARK_DISTANCE: f64 = 0.1;
+
+/// The least difference of hue between the live mark and a colourful colour, in degrees.
+const LEAST_MARK_HUE: f64 = 30.0;
+
+/// The chroma above which a colour counts as colourful, so its hue shows.
+const COLOURFUL: f64 = 0.04;
+
+/// Whether the live and paper marks stand apart: at least [`LEAST_MARK_DISTANCE`] in OKLab from
+/// each other and from every visible colour on steps 0 to 3, and a colourful live mark at least
+/// [`LEAST_MARK_HUE`] from every colourful hue (ADR 0061). A grey live mark has no hue to
+/// compare. `color` gives a token's colour on a step.
+pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
+    let live = color(ColorToken::Live, 0).to_oklab();
+    let paper = color(ColorToken::Paper, 0).to_oklab();
+    let live_hue = Some(live.to_oklch()).filter(|live| is_colourful(live.chroma));
+    let mut others = ColorToken::ALL
+        .into_iter()
+        .filter(|token| !token.is_host_only())
+        .flat_map(|token| (0..=Theme::TOP_STEP).map(move |step| (token, step)))
+        .map(|(token, step)| color(token, step))
+        .filter(|other| other.a > 0)
+        .map(Color::to_oklab);
+    let far = |a, b| !too_close_to_mark(distance(a, b));
+    far(live, paper)
+        && others.all(|other| {
+            let other_hue = other.to_oklch();
+            let hue_clear = match live_hue {
+                Some(live) if is_colourful(other_hue.chroma) => hue_apart(live.hue, other_hue.hue),
+                Some(_) | None => true,
+            };
+            far(live, other) && far(paper, other) && hue_clear
+        })
+}
+
+/// Whether a colour of `chroma` is colourful enough for its hue to show. [`COLOURFUL`] itself
+/// counts as grey.
+pub(super) fn is_colourful(chroma: f64) -> bool {
+    chroma > COLOURFUL
+}
+
+/// Whether two colours `distance` apart in OKLab are too close for a mark.
+pub(super) fn too_close_to_mark(distance: f64) -> bool {
+    distance < LEAST_MARK_DISTANCE
+}
+
+/// Whether hues `a` and `b`, in degrees from 0 to 360, lie at least [`LEAST_MARK_HUE`] apart
+/// around the circle.
+pub(super) fn hue_apart(a: f64, b: f64) -> bool {
+    let difference = (a - b).abs();
+    difference.min(360.0 - difference) >= LEAST_MARK_HUE
 }
 
 /// The least distance in OKLab between neighbouring steps of the ladder, below which they're

@@ -18,6 +18,8 @@ use super::{BuiltIn, Layer, Mode, Theme, Token, Value, ValueError};
 /// ```text
 /// # Stone: warm greys, rounder panels.
 /// base = "default"
+/// about.name = "Stone"
+/// about.license = "CC0-1.0"
 /// knob.roundness = 1.25
 /// color.handle-fill = "{color.surface-1}"
 ///
@@ -36,6 +38,9 @@ use super::{BuiltIn, Layer, Mode, Theme, Token, Value, ValueError};
 /// token from a newer engine, is skipped and kept in [`Layer::skipped`], so a theme written for a
 /// newer app still loads. A token's old name reads as its new one, and is kept in
 /// [`Layer::renamed`], whether it names the token set or one a value refers to.
+///
+/// The `about.` names say who made the theme ([`About`]). They go before the first section with
+/// `base` and `modes`, and an `about.` name that isn't one of the five is skipped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThemeFile {
     /// `base`: the name of the theme this one builds on, which lies under it. A [`BuiltIn`]
@@ -117,6 +122,17 @@ impl ThemeFile {
             .map(|(name, value)| (name.trim(), strip_comment(value.trim())))
             .ok_or(Problem::NotAssignment)?;
         let name = unquote(name).unwrap_or(name);
+        if let Some(field) = name.strip_prefix("about.") {
+            if section.is_some() {
+                return Err(Problem::InSection(name.to_owned()));
+            }
+            let Some(slot) = self.layer.about.field(field) else {
+                self.layer.skip(name);
+                return Ok(());
+            };
+            let text = unquote(value).ok_or_else(|| Problem::NeedsQuotes(value.to_owned()))?;
+            return set_once(slot, text.to_owned(), name);
+        }
         match (name, section) {
             ("base" | "modes", Some(_)) => Err(Problem::InSection(name.to_owned())),
             ("base", None) => {
@@ -166,6 +182,11 @@ impl fmt::Display for ThemeFile {
         if let Some(modes) = self.modes {
             writeln!(f, "modes = \"{}\"", modes.name())?;
         }
+        for (field, text) in self.layer.about.fields() {
+            if let Some(text) = text {
+                writeln!(f, "about.{field} = \"{text}\"")?;
+            }
+        }
         write_values(f, &self.layer.values)?;
         for mode in Mode::ALL {
             let values = self.layer.for_mode(mode);
@@ -175,6 +196,53 @@ impl fmt::Display for ThemeFile {
             }
         }
         Ok(())
+    }
+}
+
+/// Who made a theme and what it is, from its file's `about.` names (ADR 0061). A theme picker
+/// or a gallery shows them; they change nothing about how the theme draws.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct About {
+    /// `about.name`, such as "Stone".
+    pub name: Option<String>,
+    /// `about.author`.
+    pub author: Option<String>,
+    /// `about.version`, such as "1.2".
+    pub version: Option<String>,
+    /// `about.description`.
+    pub description: Option<String>,
+    /// `about.license`, an SPDX expression such as "CC0-1.0".
+    pub license: Option<String>,
+}
+
+impl About {
+    /// Whether it says nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.fields().iter().all(|(_, text)| text.is_none())
+    }
+
+    /// Each field by its name after `about.`, in the order a theme file writes them.
+    fn fields(&self) -> [(&'static str, Option<&str>); 5] {
+        [
+            ("name", self.name.as_deref()),
+            ("author", self.author.as_deref()),
+            ("version", self.version.as_deref()),
+            ("description", self.description.as_deref()),
+            ("license", self.license.as_deref()),
+        ]
+    }
+
+    /// The field called `about.{name}`, if there is one.
+    fn field(&mut self, name: &str) -> Option<&mut Option<String>> {
+        match name {
+            "name" => Some(&mut self.name),
+            "author" => Some(&mut self.author),
+            "version" => Some(&mut self.version),
+            "description" => Some(&mut self.description),
+            "license" => Some(&mut self.license),
+            _ => None,
+        }
     }
 }
 

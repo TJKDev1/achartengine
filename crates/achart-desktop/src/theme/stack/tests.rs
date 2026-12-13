@@ -583,3 +583,24 @@ fn missing_files_are_compared_as_written() {
         "different paths"
     );
 }
+
+#[test]
+fn only_the_users_changes_and_built_in_layers_are_trusted() {
+    let (folder, mut files) = folder("theme-trust", &[("stone", "color.up = \"#010101\"")]);
+    let workspace = folder.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    files.workspace = Some(workspace.join(THEME_FILE));
+    fs::write(&files.user, "color.up = \"#020202\"").unwrap();
+    fs::write(workspace.join(THEME_FILE), "color.down = \"#030303\"").unwrap();
+    let stack = ThemeStack::build(
+        &appearance("stone", &["color-blind"], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    let trusted: Vec<bool> = stack.layers().iter().map(|layer| layer.trusted).collect();
+    assert_eq!(
+        trusted,
+        [false, true, true, false],
+        "the color-blind layer and the user's changes may set the live and paper marks"
+    );
+}

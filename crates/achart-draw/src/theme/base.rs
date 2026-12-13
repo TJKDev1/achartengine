@@ -123,6 +123,16 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         // Away from the text on the accent, so that text keeps its contrast.
         ColorToken::AccentHover => "mix({color.accent}, {color.text}, 0.15)",
         ColorToken::OnAccent | ColorToken::HandleFill => "{color.background}",
+        // A blue at least 30 degrees of hue from every colourful role, and a grey, each at
+        // least 0.1 in OKLab from every other colour.
+        ColorToken::Live => by_mode(mode, "oklch(0.33 0.08 226)", "oklch(0.76 0.16 230)"),
+        ColorToken::Paper => by_mode(mode, "oklch(0.71 0 0)", "oklch(0.52 0 0)"),
+        ColorToken::CandleUpBody | ColorToken::CandleUpBorder | ColorToken::CandleUpWick => {
+            "{color.up}"
+        }
+        ColorToken::CandleDownBody | ColorToken::CandleDownBorder | ColorToken::CandleDownWick => {
+            "{color.down}"
+        }
         ColorToken::Up => by_mode(mode, "#08806f", "#26a69a"),
         ColorToken::Down => by_mode(mode, "#d32f2f", "#ef5350"),
         // Moved toward the text until they reach 4.5 to 1 on steps 0 to 3. A selected row's fill
@@ -151,15 +161,17 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         // Hues at least 30 degrees apart, each at the lightness that reaches 3 to 1 on steps 0
         // to 3.
         ColorToken::Series2 => by_mode(mode, "oklch(0.58 0.16 55)", "oklch(0.67 0.16 55)"),
-        ColorToken::Series3 => by_mode(mode, "oklch(0.56 0.12 175)", "oklch(0.64 0.12 175)"),
+        ColorToken::Series3 => by_mode(mode, "oklch(0.56 0.12 160)", "oklch(0.64 0.12 160)"),
         ColorToken::Series4 => by_mode(mode, "oklch(0.59 0.16 305)", "oklch(0.68 0.16 305)"),
-        ColorToken::Series5 => by_mode(mode, "oklch(0.57 0.14 95)", "oklch(0.66 0.14 95)"),
+        ColorToken::Series5 => by_mode(mode, "oklch(0.57 0.14 90)", "oklch(0.66 0.14 90)"),
         ColorToken::Series6 => by_mode(mode, "oklch(0.59 0.16 350)", "oklch(0.68 0.16 350)"),
-        ColorToken::Series7 => by_mode(mode, "oklch(0.55 0.15 140)", "oklch(0.65 0.15 140)"),
-        ColorToken::Series8 => by_mode(mode, "oklch(0.56 0.12 215)", "oklch(0.65 0.12 215)"),
+        ColorToken::Series7 => by_mode(mode, "oklch(0.56 0.15 125)", "oklch(0.65 0.15 125)"),
+        // A cyan for the eighth series and for notes, clear of the live mark's blue.
+        ColorToken::Series8 | ColorToken::Info => {
+            by_mode(mode, "oklch(0.56 0.12 195)", "oklch(0.65 0.12 195)")
+        }
         ColorToken::Warning => by_mode(mode, "oklch(0.57 0.15 75)", "oklch(0.66 0.15 75)"),
         ColorToken::Danger => by_mode(mode, "oklch(0.59 0.19 25)", "oklch(0.68 0.19 25)"),
-        ColorToken::Info => by_mode(mode, "oklch(0.56 0.12 220)", "oklch(0.65 0.12 220)"),
         ColorToken::Neutral => by_mode(mode, "#667780", "#8a9ba5"),
         ColorToken::VolumeUp | ColorToken::VolumeDown => "{color.neutral}",
         // In light mode a dark amber, as the dark mode's orange has a contrast of 2.2 on white,
@@ -278,6 +290,7 @@ const fn knob(knob: Knob, mode: Mode) -> &'static str {
 /// the blue (ADR 0061).
 pub(super) fn color_blind() -> Layer {
     let mut layer = Layer::new("color-blind");
+    layer.trusted = true;
     let dashes = [
         (DashToken::Series5, "4 2"),
         (DashToken::Series6, "0 2"),
@@ -294,8 +307,11 @@ pub(super) fn color_blind() -> Layer {
         // The bluish green, so drawings don't look like the blue and vermilion data.
         (ColorToken::Drawing, "{color.series-3}"),
         (ColorToken::Series8, "{knob.ink}"),
+        (ColorToken::Info, "{color.series-5}"),
     ];
     let light = [
+        // The live mark moves to a cyan, as the palette's blues take the hues around the base's.
+        (ColorToken::Live, "oklch(0.33 0.08 198)"),
         (ColorToken::Up, "#0072b2"),
         (ColorToken::Accent, "#0072b2"),
         (ColorToken::Neutral, "#6f6f6f"),
@@ -308,6 +324,7 @@ pub(super) fn color_blind() -> Layer {
         (ColorToken::Series7, "#827a00"),
     ];
     let dark = [
+        (ColorToken::Live, "oklch(0.82 0.14 198)"),
         (ColorToken::Up, "#3e99dc"),
         (ColorToken::Accent, "#3e99dc"),
         (ColorToken::Neutral, "#8c8c8c"),

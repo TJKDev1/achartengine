@@ -12,7 +12,7 @@
 //! knob moves every token the base writes in terms of it.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -31,7 +31,7 @@ mod tokens;
 mod value;
 
 pub use dashes::DashToken;
-pub use file::{FileError, Modes, Problem, ThemeFile};
+pub use file::{About, FileError, Modes, Problem, ThemeFile};
 pub use fonts::{FontToken, GenericFamily, WeightToken};
 pub use lengths::Lengths;
 pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
@@ -91,6 +91,18 @@ impl Theme {
     #[must_use]
     pub fn layers(&self) -> &[Layer] {
         &self.layers
+    }
+
+    /// Who made the theme: the [`About`] of the topmost layer that gives one, or `None` if no
+    /// layer does. An overlay file that gives one hides the theme's under it, so a picker that
+    /// lists theme files reads each file's [`Layer::about`].
+    #[must_use]
+    pub fn about(&self) -> Option<&About> {
+        self.layers
+            .iter()
+            .rev()
+            .map(|layer| &layer.about)
+            .find(|about| !about.is_empty())
     }
 
     /// The mode the theme draws in.
@@ -275,8 +287,9 @@ impl Theme {
         &self.warnings
     }
 
-    fn resolve(&mut self) {
-        let resolution = resolve::resolve(&self.layers, self.mode);
+    /// The warnings about what the layers' sources held: names that aren't tokens, old names,
+    /// and values that didn't read.
+    fn layer_warnings(&self) -> Vec<Warning> {
         let skipped = self.layers.iter().enumerate().flat_map(|(index, layer)| {
             layer.skipped.iter().map(move |name| Warning::Skipped {
                 layer: index,
@@ -302,14 +315,55 @@ impl Theme {
                 })
             })
         });
-        let mut warnings: Vec<Warning> = skipped.chain(renamed).chain(bad_values).collect();
+        skipped.chain(renamed).chain(bad_values).collect()
+    }
+
+    fn resolve(&mut self) {
+        let (resolution, mark_warnings) = self.resolve_marks();
+        let mut warnings = self.layer_warnings();
         warnings.extend(resolution.warnings);
+        warnings.extend(mark_warnings);
         warnings.extend(contrast::ladder(&resolution.table));
         self.table = resolution.table;
         self.origins = resolution.origins;
         self.raised = resolution.raised;
         warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
         self.warnings = warnings;
+    }
+
+    /// Resolves the layers until the marks of live and paper trading stand apart from every
+    /// other colour. While they don't, the topmost layer that sets either loses its values for
+    /// both, with a warning for each such layer.
+    fn resolve_marks(&mut self) -> (resolve::Resolution, Vec<Warning>) {
+        let mut dropped = BTreeSet::new();
+        let mut warnings = Vec::new();
+        loop {
+            let resolution = resolve::resolve(&self.layers, self.mode, dropped.clone());
+            // `color_on` reads the table, so the check needs this round's values.
+            self.table = resolution.table.clone();
+            self.raised = resolution.raised.clone();
+            if contrast::marks_apart(|token, step| self.color_on(token, step)) {
+                return (resolution, warnings);
+            }
+            let topmost_setter = [ColorToken::Live, ColorToken::Paper]
+                .into_iter()
+                .filter_map(|token| match resolution.origins.get(&token.into()) {
+                    Some(Origin::Layer { index, .. }) => Some(*index),
+                    Some(Origin::Base) | None => None,
+                })
+                .max();
+            warnings.push(Warning::MarksTooClose {
+                layer: topmost_setter,
+            });
+            let Some(index) = topmost_setter else {
+                return (resolution, warnings);
+            };
+            for token in [ColorToken::Live, ColorToken::Paper] {
+                for mode in [None, Some(self.mode)] {
+                    dropped.insert((Origin::Layer { index, mode }, token.into()));
+                }
+            }
+        }
     }
 }
 
@@ -384,6 +438,12 @@ pub struct Layer {
     /// The old names of tokens the layer's file used, in its keys or its values, which it read
     /// as the tokens' new names. [`Theme::warnings`] lists them.
     pub renamed: Vec<String>,
+    /// Whether the layer may set the host-only tokens, `color.live` and `color.paper`. The host
+    /// trusts the built-in layers and the user's changes, and not a layer from a file, such as a
+    /// workspace's or a gallery theme. A new layer isn't trusted.
+    pub trusted: bool,
+    /// Who made the layer, from its file's `about.` names.
+    pub about: About,
 }
 
 impl Layer {
@@ -635,6 +695,13 @@ pub enum Warning {
         /// The step, from 1 to 4.
         step: u8,
     },
+    /// `color.live` or `color.paper` lies too close to the other or to another colour: less than
+    /// 0.1 apart in OKLab, or for `color.live` less than 30 degrees of hue from a colourful one.
+    MarksTooClose {
+        /// The layer whose values for both were dropped, so the marks took the values below it,
+        /// or `None` if the base's values are too close to a layer's colours and stay.
+        layer: Option<usize>,
+    },
     /// A colour has less contrast with the one behind it than WCAG AA asks for.
     LowContrast {
         /// The colour in front, such as text.
@@ -667,6 +734,10 @@ pub enum Reason {
     /// It lies on a chain by which a step of the ladder of surfaces reads `{surface}`, and was
     /// the one taken out to break it.
     SurfaceInLadder,
+    /// It refers to `color.live` or `color.paper`; only the other mark may refer to one.
+    HostOnly(String),
+    /// It sets a host-only token from a layer that isn't trusted, such as a workspace's.
+    Untrusted,
 }
 
 impl fmt::Display for Reason {
@@ -682,6 +753,8 @@ impl fmt::Display for Reason {
                 )
             }
             Self::Cycle => f.write_str("it refers back to itself"),
+            Self::HostOnly(name) => write!(f, "only the host may use `{name}`"),
+            Self::Untrusted => f.write_str("only a trusted layer may set it"),
             Self::SurfaceInLadder => {
                 f.write_str("a surface would depend on `{surface}`, which it is part of")
             }

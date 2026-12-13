@@ -1,9 +1,30 @@
 pub mod achart_market_series
+pub struct achart_market_series::CandleColors
+pub achart_market_series::CandleColors::body: achart_draw::Paint
+pub achart_market_series::CandleColors::border: achart_draw::Paint
+pub achart_market_series::CandleColors::wick: achart_draw::Paint
+impl core::clone::Clone for achart_market_series::CandleColors
+pub fn achart_market_series::CandleColors::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_market_series::CandleColors
+pub fn achart_market_series::CandleColors::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_market_series::CandleColors
+pub fn achart_market_series::CandleColors::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_market_series::CandleColors
+impl core::marker::StructuralPartialEq for achart_market_series::CandleColors
+impl core::marker::Forget for achart_market_series::CandleColors
+impl core::marker::Freeze for achart_market_series::CandleColors
+impl core::marker::Move for achart_market_series::CandleColors
+impl core::marker::Send for achart_market_series::CandleColors
+impl core::marker::Sync for achart_market_series::CandleColors
+impl core::marker::Unpin for achart_market_series::CandleColors
+impl core::marker::UnsafeUnpin for achart_market_series::CandleColors
+impl core::panic::unwind_safe::RefUnwindSafe for achart_market_series::CandleColors
+impl core::panic::unwind_safe::UnwindSafe for achart_market_series::CandleColors
 pub struct achart_market_series::CandleStyle
 pub achart_market_series::CandleStyle::body_fraction: f32
-pub achart_market_series::CandleStyle::down: achart_draw::Paint
-pub achart_market_series::CandleStyle::up: achart_draw::Paint
-pub achart_market_series::CandleStyle::wick_width: achart_draw::Length
+pub achart_market_series::CandleStyle::down: achart_market_series::CandleColors
+pub achart_market_series::CandleStyle::line_width: achart_draw::Length
+pub achart_market_series::CandleStyle::up: achart_market_series::CandleColors
 impl core::clone::Clone for achart_market_series::CandleStyle
 pub fn achart_market_series::CandleStyle::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_market_series::CandleStyle
