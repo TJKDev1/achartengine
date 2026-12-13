@@ -86,10 +86,11 @@ impl ValuePair {
     }
 }
 
-/// Whether two values are the same, for a list that holds each once and for the value a
-/// [`ValuePair`] replaces. `f64`s compare as `==` does, so `0.0` and `-0.0` are the same, except
+/// Whether two values are the same, for a list that holds each once, for the value a
+/// [`ValuePair`] replaces and for the values a [`When`](super::When) lists. `f64`s compare as `==` does, so `0.0` and `-0.0` are the same, except
 /// that a NaN is the same as any other NaN, which `==` never says.
-pub(super) fn same_setting(a: &Setting, b: &Setting) -> bool {
+#[must_use]
+pub fn same_setting(a: &Setting, b: &Setting) -> bool {
     match (a, b) {
         (Setting::F64(a), Setting::F64(b)) => number_bits(*a) == number_bits(*b),
         (a, b) => a == b,

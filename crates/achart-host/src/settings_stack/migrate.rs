@@ -1,16 +1,17 @@
 //! Migrates a layer's values from the settings version they were written for to the schema's,
 //! with the steps the schema declares (ADR 0062).
 
-use achart_abi::settings_schema::{Field, FieldKind, OutOfRange, Problem, Rename, Step, Transform};
+use achart_abi::settings_schema::{Field, FieldKind, OutOfRange, Problem, Step, Transform};
 use achart_abi::{Setting, Settings, SettingsSchema};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// What migrating a layer's values gives.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Migration {
-    /// The values as they mean in the schema's settings version, and the values dropped on the
-    /// way. Values written for the schema's version come back as they were, unfit ones too.
+    /// The values migrated to the schema's settings version, and the values dropped on the way.
+    /// Values written for the schema's version come back as they were, unfit ones too.
     Current {
         /// The values after the steps.
         values: Settings,
@@ -41,6 +42,12 @@ pub enum DropReason {
         /// The version the step leads to.
         step: u32,
     },
+    /// The step to settings version `step` renamed another setting to this one's name, and
+    /// the renamed value took its place.
+    Replaced {
+        /// The version the step leads to.
+        step: u32,
+    },
     /// The layer is older than the oldest settings version the schema migrates from, so every
     /// value resets.
     TooOld {
@@ -53,12 +60,18 @@ pub enum DropReason {
     DoesNotFit(Problem),
 }
 
+/// The values while a migration works on them, by name.
+type Values = BTreeMap<String, Setting>;
+
 /// Migrates `values`, written for settings `version`, to `schema`'s version.
 ///
 /// A layer older than the oldest step resets entirely. Otherwise each step from `version` on
 /// applies its renames, its transforms in order and its resets, and then every value that
-/// doesn't fit the schema is dropped. The work is bounded by the values and the schema's steps,
-/// which [`SettingsSchema::decode`] limits.
+/// doesn't fit the schema is dropped.
+///
+/// Each rename, transform and reset is a lookup by name, so the work grows with the values
+/// times the logarithm of their count, plus the schema's steps and fields, which
+/// [`SettingsSchema::decode_abi_11`] limits: never with the values times the steps.
 #[must_use]
 pub fn migrate(schema: &SettingsSchema, version: u32, values: Settings) -> Migration {
     if version > schema.version {
@@ -85,15 +98,25 @@ pub fn migrate(schema: &SettingsSchema, version: u32, values: Settings) -> Migra
             dropped,
         };
     }
-    let mut dropped = Vec::new();
-    let stepped = schema
-        .steps
+    let fields: BTreeMap<&str, &Field> = schema
+        .fields()
+        .map(|field| (field.name.as_str(), field))
+        .collect();
+    let mut values: Values = values
         .iter()
-        .filter(|step| step.to > version)
-        .fold(values, |values, step| {
-            apply_step(schema, step, &values, &mut dropped)
-        });
-    let values = drop_unfit(schema, &stepped, &mut dropped);
+        .map(|(name, value)| (String::from(name), value.clone()))
+        .collect();
+    let mut dropped = Vec::new();
+    for (step, names) in schema.steps.iter().zip(current_names(&schema.steps)) {
+        if step.to > version {
+            let current_field = |name: &str| {
+                let current = names.get(name).copied().unwrap_or(name);
+                fields.get(current).copied()
+            };
+            apply_step(step, current_field, &mut values, &mut dropped);
+        }
+    }
+    let values = drop_unfit(&fields, values, &mut dropped);
     Migration::Current { values, dropped }
 }
 
@@ -106,91 +129,132 @@ fn oldest_version(schema: &SettingsSchema) -> u32 {
         .map_or(schema.version, |step| step.to.saturating_sub(1))
 }
 
-fn apply_step(
-    schema: &SettingsSchema,
+/// For each step, the name in the schema's version of each setting its linear maps change,
+/// where a later step renamed it. A linear map takes the limits of the field it ends up as.
+///
+/// It goes from the last step back, keeping what each name after a step is called in the
+/// schema's version, so each rename and linear map is one lookup.
+fn current_names(steps: &[Step]) -> Vec<BTreeMap<&str, &str>> {
+    let mut later: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut names: Vec<BTreeMap<&str, &str>> = steps
+        .iter()
+        .rev()
+        .map(|step| {
+            let mapped: BTreeMap<&str, &str> = step
+                .transforms
+                .iter()
+                .filter_map(|transform| match transform {
+                    Transform::LinearMap { field, .. } => later
+                        .get(field.as_str())
+                        .map(|current| (field.as_str(), *current)),
+                    Transform::ValueMap { .. } | Transform::Copy { .. } => None,
+                })
+                .collect();
+            // Before this step, a renamed setting goes by its old name. The renames apply at
+            // once, so every lookup comes before any change.
+            let before: Vec<(&str, &str)> = step
+                .renames
+                .iter()
+                .map(|rename| {
+                    let new = rename.new.as_str();
+                    (rename.old.as_str(), later.get(new).copied().unwrap_or(new))
+                })
+                .collect();
+            later.extend(before);
+            mapped
+        })
+        .collect();
+    names.reverse();
+    names
+}
+
+fn apply_step<'s>(
     step: &Step,
-    values: &Settings,
+    current_field: impl Fn(&str) -> Option<&'s Field>,
+    values: &mut Values,
     dropped: &mut Vec<Dropped>,
-) -> Settings {
-    let renamed = rename(values, &step.renames);
-    let transformed = step.transforms.iter().fold(renamed, |values, transform| {
-        apply_transform(schema, transform, values, dropped)
-    });
-    step.resets.iter().fold(transformed, |values, name| {
-        let (values, value) = take(&values, name);
-        if let Some(value) = value {
+) {
+    rename(step, values, dropped);
+    for transform in &step.transforms {
+        apply_transform(transform, &current_field, values, dropped);
+    }
+    for name in &step.resets {
+        if let Some(value) = values.remove(name) {
             dropped.push(Dropped {
                 field: name.clone(),
                 value,
                 reason: DropReason::Reset { step: step.to },
             });
         }
-        values
-    })
+    }
 }
 
-/// `values` with every renamed setting under its new name. The renames apply at once, so a
-/// swap of two names works, and a renamed value replaces one already under the new name.
-fn rename(values: &Settings, renames: &[Rename]) -> Settings {
-    let (kept, moved): (Vec<_>, Vec<_>) = values
+/// Moves every renamed setting to its new name. The renames apply at once, so a swap of two
+/// names works. A renamed value replaces one already under the new name, which is dropped.
+fn rename(step: &Step, values: &mut Values, dropped: &mut Vec<Dropped>) {
+    let moved: Vec<(&str, Setting)> = step
+        .renames
         .iter()
-        .partition(|(name, _)| !renames.iter().any(|rename| rename.old == *name));
-    let kept = kept
-        .into_iter()
-        .fold(Settings::new(), |settings, (name, value)| {
-            settings.with(name, value.clone())
-        });
-    moved.into_iter().fold(kept, |settings, (name, value)| {
-        renames
-            .iter()
-            .filter(|rename| rename.old == name)
-            .fold(settings, |settings, rename| {
-                settings.with(rename.new.as_str(), value.clone())
-            })
-    })
+        .filter_map(|rename| Some((rename.new.as_str(), values.remove(&rename.old)?)))
+        .collect();
+    for (new, value) in moved {
+        if let Some(replaced) = values.insert(new.into(), value) {
+            dropped.push(Dropped {
+                field: new.into(),
+                value: replaced,
+                reason: DropReason::Replaced { step: step.to },
+            });
+        }
+    }
 }
 
-fn apply_transform(
-    schema: &SettingsSchema,
+fn apply_transform<'s>(
     transform: &Transform,
-    values: Settings,
+    current_field: impl Fn(&str) -> Option<&'s Field>,
+    values: &mut Values,
     dropped: &mut Vec<Dropped>,
-) -> Settings {
+) {
     match transform {
-        Transform::ValueMap { field, pairs } => match values.get(field).and_then(|value| {
-            pairs
-                .iter()
-                .find(|pair| pair.matches(value))
-                .map(|pair| pair.new.clone())
-        }) {
-            Some(new) => values.with(field.as_str(), new),
-            None => values,
-        },
+        Transform::ValueMap { field, pairs } => {
+            if let Some(value) = values.get_mut(field)
+                && let Some(pair) = pairs.iter().find(|pair| pair.matches(value))
+            {
+                *value = pair.new.clone();
+            }
+        }
         Transform::LinearMap {
             field,
             multiply,
             offset,
             out_of_range,
         } => {
-            let Some(old) = values.get(field).cloned() else {
-                return values;
+            let Some(value) = values.get_mut(field) else {
+                return;
             };
-            match linear_map(schema.field(field), &old, *multiply, *offset, *out_of_range) {
-                Ok(new) => values.with(field.as_str(), new),
+            match linear_map(
+                current_field(field),
+                value,
+                *multiply,
+                *offset,
+                *out_of_range,
+            ) {
+                Ok(new) => *value = new,
                 Err(problem) => {
-                    dropped.push(Dropped {
-                        field: field.clone(),
-                        value: old,
-                        reason: DropReason::DoesNotFit(problem),
-                    });
-                    take(&values, field).0
+                    if let Some(old) = values.remove(field) {
+                        dropped.push(Dropped {
+                            field: field.clone(),
+                            value: old,
+                            reason: DropReason::DoesNotFit(problem),
+                        });
+                    }
                 }
             }
         }
-        Transform::Copy { field, from } => match values.get(from).cloned() {
-            Some(value) => values.with(field.as_str(), value),
-            None => values,
-        },
+        Transform::Copy { field, from } => {
+            if let Some(value) = values.get(from).cloned() {
+                values.insert(field.clone(), value);
+            }
+        }
     }
 }
 
@@ -236,7 +300,9 @@ fn linear_map(
                 return Ok(Setting::F64(result));
             }
             match out_of_range {
-                OutOfRange::Clamp if !result.is_nan() => Ok(Setting::F64(result.clamp(*min, *max))),
+                OutOfRange::Clamp if !result.is_nan() => {
+                    Ok(Setting::F64(result.max(*min).min(*max)))
+                }
                 OutOfRange::Clamp | OutOfRange::Reset => Err(Problem::F64OutOfRange {
                     min: *min,
                     max: *max,
@@ -261,36 +327,30 @@ fn linear_map(
     }
 }
 
-/// `values` with only the settings that fit `schema`, each other one in `dropped`.
-fn drop_unfit(schema: &SettingsSchema, values: &Settings, dropped: &mut Vec<Dropped>) -> Settings {
-    values.iter().fold(Settings::new(), |kept, (name, value)| {
-        let problem = schema
-            .field(name)
-            .map_or(Err(Problem::Unknown), |field| field.check(Some(value)));
-        match problem {
-            Ok(()) => kept.with(name, value.clone()),
-            Err(problem) => {
-                dropped.push(Dropped {
-                    field: name.into(),
-                    value: value.clone(),
-                    reason: DropReason::DoesNotFit(problem),
-                });
-                kept
+/// The values that fit their fields, each other one in `dropped`.
+fn drop_unfit(
+    fields: &BTreeMap<&str, &Field>,
+    values: Values,
+    dropped: &mut Vec<Dropped>,
+) -> Settings {
+    values
+        .into_iter()
+        .fold(Settings::new(), |kept, (name, value)| {
+            let fits = fields
+                .get(name.as_str())
+                .map_or(Err(Problem::Unknown), |field| field.check(Some(&value)));
+            match fits {
+                Ok(()) => kept.with(name, value),
+                Err(problem) => {
+                    dropped.push(Dropped {
+                        field: name,
+                        value,
+                        reason: DropReason::DoesNotFit(problem),
+                    });
+                    kept
+                }
             }
-        }
-    })
-}
-
-/// `values` without `name`, and the value it had.
-fn take(values: &Settings, name: &str) -> (Settings, Option<Setting>) {
-    let taken = values.get(name).cloned();
-    let rest = values
-        .iter()
-        .filter(|(other, _)| *other != name)
-        .fold(Settings::new(), |rest, (other, value)| {
-            rest.with(other, value.clone())
-        });
-    (rest, taken)
+        })
 }
 
 /// A number rounded to a whole one.

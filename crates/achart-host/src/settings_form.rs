@@ -1,7 +1,7 @@
 //! Checks a node's settings against its plugin's schema, and describes the form an app shows
 //! for them (ADR 0040), or for one layer of their stack (ADR 0062).
 
-use achart_abi::settings_schema::{Field, FieldKind, Importance, Problem};
+use achart_abi::settings_schema::{Field, FieldKind, Importance, Problem, same_setting};
 use achart_abi::{Setting, Settings, SettingsSchema};
 use achart_core::{NodeError, Schema};
 
@@ -45,10 +45,21 @@ pub struct SettingsForm<'a> {
     /// The names of the settings the schema doesn't have, in byte order. A form has nowhere to
     /// show them, and [`check_settings`] refuses them.
     pub unknown: Vec<String>,
-    /// The settings version of a target written for a newer one than the schema's. The form
-    /// warns that the layer waits for a newer version of the plugin, and doesn't let the user
-    /// edit it.
-    pub newer: Option<u32>,
+    /// Whether the user can edit the target.
+    pub target: TargetState,
+}
+
+/// Whether the user can edit a form's target layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetState {
+    /// The values could be read, after any migration, and a change sets one in the target.
+    Editable,
+    /// The target was written for this settings version, newer than the schema's. The form
+    /// warns that it waits for a newer version of the plugin, and doesn't let the user edit it.
+    Newer(u32),
+    /// The target's bytes are too large or don't decode, so the form doesn't let the user edit
+    /// it, and a save keeps them as they are.
+    Unreadable,
 }
 
 /// Which fields a form shows (ADR 0062).
@@ -129,7 +140,7 @@ impl<'a> SettingsForm<'a> {
         Self {
             sections,
             unknown,
-            newer: None,
+            target: TargetState::Editable,
         }
     }
 
@@ -175,14 +186,15 @@ impl<'a> SettingsForm<'a> {
         let unknown = own_values.map_or_else(Vec::new, |values| {
             schema.unknown(values).map(String::from).collect()
         });
-        let newer = match values {
-            Some(LayerValues::Newer(version)) => Some(*version),
-            Some(LayerValues::Applied(_) | LayerValues::Unreadable) | None => None,
+        let target = match values {
+            Some(LayerValues::Applied(_)) | None => TargetState::Editable,
+            Some(LayerValues::Newer(version)) => TargetState::Newer(*version),
+            Some(LayerValues::Unreadable) => TargetState::Unreadable,
         };
         Self {
             sections,
             unknown,
-            newer,
+            target,
         }
     }
 }
@@ -225,7 +237,7 @@ fn applies(field: &Field, settings: &Settings) -> bool {
     field.when.as_ref().is_none_or(|when| {
         settings
             .get(&when.field)
-            .is_some_and(|value| when.values.contains(value))
+            .is_some_and(|value| when.values.iter().any(|listed| same_setting(listed, value)))
     })
 }
 

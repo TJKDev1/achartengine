@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{FormEntry, SettingsForm, View, check_settings};
+use super::{FormEntry, SettingsForm, TargetState, View, check_settings};
 use crate::settings_stack::{Layer, Source, resolve};
 
 const MA: StaticSettingsSchema = StaticSettingsSchema {
@@ -191,7 +191,7 @@ fn a_forms_settings_are_its_one_layer() {
         ]
     );
     assert!(entries(&form).all(|entry| entry.overridden_by.is_none() && entry.applies));
-    assert_eq!(form.newer, None);
+    assert_eq!(form.target, TargetState::Editable);
 }
 
 fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormEntry<'a>> {
@@ -253,7 +253,7 @@ fn a_layers_form_shows_the_resolved_values_and_their_layers() {
     assert_eq!(column.source, Source::Base);
     assert_eq!(column.overridden_by, None);
     assert_eq!(column.problem, None, "an unset value isn't a problem");
-    assert_eq!(form.newer, None);
+    assert_eq!(form.target, TargetState::Editable);
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn a_form_for_a_newer_layer_warns_and_holds_no_values() {
         &Settings::new().with("period", 9_i64).with("smooth", true),
     )];
     let form = layer_form(&schema, &layers, 0, View::Full);
-    assert_eq!(form.newer, Some(2));
+    assert_eq!(form.target, TargetState::Newer(2));
     assert!(form.unknown.is_empty());
     let period = entry(&form, "period");
     assert!(!period.own);
@@ -311,11 +311,26 @@ fn a_form_for_a_newer_layer_warns_and_holds_no_values() {
 }
 
 #[test]
+fn a_form_for_an_unreadable_layer_cant_edit_it() {
+    let schema = ma();
+    let layers = vec![
+        layer("Workspace", 1, &Settings::new().with("period", 21_i64)),
+        ("Chart", 1, vec![0xc1]),
+    ];
+    let form = layer_form(&schema, &layers, 1, View::Full);
+    assert_eq!(form.target, TargetState::Unreadable);
+    assert!(entries(&form).all(|entry| !entry.own));
+    assert_eq!(entry(&form, "period").value, Setting::Int(21));
+    let workspace = layer_form(&schema, &layers, 0, View::Full);
+    assert_eq!(workspace.target, TargetState::Editable);
+}
+
+#[test]
 fn a_form_for_a_layer_past_the_stack_holds_no_values() {
     let schema = ma();
     let form = layer_form(&schema, &stack(), 3, View::Full);
     assert!(entries(&form).all(|entry| !entry.own && entry.overridden_by.is_none()));
-    assert_eq!(form.newer, None);
+    assert_eq!(form.target, TargetState::Editable);
 }
 
 #[test]

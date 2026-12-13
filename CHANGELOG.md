@@ -132,8 +132,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **core:** `LayerScope` has a `Series` variant, so exhaustive matches on it need a new arm.
   `Graph::remove_series` removes the series' layers first, in one group with the remove (#285).
 - **host:** `FormEntry` has `source`, `own`, `overridden_by` and `applies` fields and
-  `SettingsForm` a `newer` field, so code that builds them has to set the new fields (#295,
+  `SettingsForm` a `target` field, so code that builds them has to set the new fields (#295,
   ADR 0062).
+- **abi:** `SettingsSchema::decode_abi_11` refuses a step with two renames from the same name
+  or to the same name (#295, ADR 0062).
 
 ### Added
 
@@ -296,6 +298,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a layer written for an older settings version up to the schema's with its steps and reports
   each value it dropped, and `SettingsForm::for_layer` describes the form for one layer of the
   stack, in the primary or the full view (#295, ADR 0062).
+- **abi:** `settings_schema::same_setting`, the comparison a value map and a `when` use (#295).
 - **draw:** `Theme::resolve_tokens` puts a theme's colours, lengths, dashes and weights in place
   of the tokens in draw commands, so a host can draw part of a window in a theme of its own. A
   font stays a token until #383 (#257, ADR 0060).

@@ -1750,6 +1750,7 @@ pub const achart_abi::settings_schema::MAX_PRESETS: usize
 pub const achart_abi::settings_schema::MAX_STEPS: usize
 pub const achart_abi::settings_schema::SECTION: &str
 pub const fn achart_abi::settings_schema::colour_rgba(&str) -> core::option::Option<[u8; 4]>
+pub fn achart_abi::settings_schema::same_setting(&achart_abi::Setting, &achart_abi::Setting) -> bool
 pub mod achart_abi::tags
 pub const achart_abi::tags::LIVE_ORDERS: &str
 pub const achart_abi::tags::ORDERS: &str

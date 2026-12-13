@@ -3,7 +3,7 @@
 
 use achart_abi::settings_schema::Problem;
 use achart_abi::{DecodeError, Setting, Settings, SettingsSchema};
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -12,9 +12,13 @@ mod migrate;
 pub use migrate::{DropReason, Dropped, Migration, migrate};
 
 /// The most bytes a layer's values may take. A larger layer isn't decoded, and resolves as if it
-/// weren't there, so a layer's bytes can't make the host read more. Every value the host then
-/// keeps, checks or warns about comes from those bytes, or from the schema, which
-/// [`SettingsSchema::decode`] limits.
+/// weren't there.
+///
+/// The limit bounds how many values a layer has, and how long their names and strs are. The
+/// work and memory each layer then takes grow with that count times its logarithm, plus the
+/// schema's fields and steps, which [`SettingsSchema::decode_abi_11`] limits: [`migrate`] looks
+/// each rename, transform and reset up by name, and the resolver looks each value's field up
+/// by name.
 pub const MAX_LAYER_BYTES: usize = 64 * 1024;
 
 /// One layer of a stack, as the graph or a file holds it.
@@ -254,9 +258,11 @@ fn skipped<'a>(
             problem,
         })
     });
-    let unknown = schema
-        .unknown(values)
-        .map(|name| WarningKind::Unknown { name: name.into() });
+    let names: BTreeSet<&str> = schema.fields().map(|field| field.name.as_str()).collect();
+    let unknown = values
+        .iter()
+        .filter(move |(name, _)| !names.contains(name))
+        .map(|(name, _)| WarningKind::Unknown { name: name.into() });
     unfit.chain(unknown)
 }
 

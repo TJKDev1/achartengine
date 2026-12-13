@@ -1,5 +1,5 @@
 use achart_abi::settings_schema::{
-    Problem, Rename, StaticField, StaticGroup, StaticSettingsSchema, Step,
+    LineStyle, Problem, Rename, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, Step,
 };
 use achart_abi::{DecodeError, Setting, Settings, SettingsSchema};
 use alloc::vec;
@@ -267,4 +267,104 @@ fn warnings_go_layer_by_layer_from_the_bottom() {
         resolved.layer(0).map(|layer| layer.name.as_str()),
         Some("Workspace")
     );
+}
+
+const KINDS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Style",
+        fields: &[
+            StaticField::choice(
+                "shape",
+                "Shape",
+                "line",
+                &[
+                    StaticChoice {
+                        value: "line",
+                        label: "Line",
+                    },
+                    StaticChoice {
+                        value: "area",
+                        label: "Area",
+                    },
+                ],
+            ),
+            StaticField::colour("colour", "Colour", "#2962ff"),
+            StaticField::line_style("style", "Style", LineStyle::Solid),
+            StaticField::column("column", "Source", "close", &[]),
+            StaticField::text("label", "Label", "MA"),
+        ],
+    }],
+};
+
+/// Values to try for each field of [`KINDS`]: some fit it, and some don't.
+fn candidates(field: &str) -> Vec<Setting> {
+    let text = |value: &str| Setting::Str(value.into());
+    let fitting: &[&str] = match field {
+        "shape" => &["line", "area"],
+        "colour" => &["#ff0000", "#00ff0080"],
+        "style" => &["dashed", "dotted"],
+        "column" => &["high", "low"],
+        _ => &["", "RSI 14"],
+    };
+    let unfit: &[&str] = match field {
+        "shape" => &["bars", ""],
+        "colour" => &["red", "#12345"],
+        "style" => &["wavy", "{dash.series-2}x"],
+        "column" => &[""],
+        _ => &[],
+    };
+    fitting
+        .iter()
+        .chain(unfit)
+        .map(|value| text(value))
+        .chain([Setting::Int(1), Setting::Bool(true)])
+        .collect()
+}
+
+#[test]
+fn every_stack_resolves_to_settings_that_pass_check_settings() {
+    // Stacks of up to 3 layers, each field in each layer absent or one of its candidates,
+    // picked by a fixed sequence of numbers (SplitMix64), so the run is the same every time.
+    let schema = KINDS.to_schema();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |below: usize| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        usize::try_from((z ^ (z >> 31)) % u64::try_from(below).unwrap()).unwrap()
+    };
+    for _ in 0..500 {
+        let stack: Vec<Settings> = (0..next(4))
+            .map(|_| {
+                schema.fields().fold(Settings::new(), |values, field| {
+                    let candidates = candidates(&field.name);
+                    match candidates.get(next(candidates.len() + 1)) {
+                        Some(value) => values.with(field.name.as_str(), value.clone()),
+                        None => values,
+                    }
+                })
+            })
+            .collect();
+        let encoded: Vec<Vec<u8>> = stack.iter().map(bytes).collect();
+        let layers: Vec<Layer<'_>> = encoded.iter().map(|values| layer("L", 1, values)).collect();
+        let resolved = resolve(&schema, &layers);
+        assert_eq!(
+            check_settings(&schema, &bytes(&resolved.settings)),
+            Ok(resolved.settings.clone()),
+            "{stack:?}"
+        );
+        for field in schema.fields() {
+            let topmost = stack.iter().rev().find_map(|values| {
+                let value = values.get(&field.name)?;
+                field.check(Some(value)).is_ok().then_some(value)
+            });
+            let expected = topmost.cloned().unwrap_or_else(|| field.default_value());
+            assert_eq!(
+                resolved.settings.get(&field.name),
+                Some(&expected),
+                "{stack:?}"
+            );
+        }
+    }
 }

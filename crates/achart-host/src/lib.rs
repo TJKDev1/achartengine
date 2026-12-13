@@ -114,7 +114,7 @@ pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
     MAX_SUBSCRIPTIONS_PER_NODE,
 };
-pub use settings_form::{FormEntry, FormSection, SettingsForm, View, check_settings};
+pub use settings_form::{FormEntry, FormSection, SettingsForm, TargetState, View, check_settings};
 pub use settings_stack::{
     DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
     Source, Warning, WarningKind, migrate, resolve,

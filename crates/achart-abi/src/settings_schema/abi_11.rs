@@ -104,7 +104,8 @@ impl SettingsSchema {
     /// - A linear map's factor and offset are finite, and no value matches two of a value map's
     ///   pairs ([`ValuePair::matches`](super::ValuePair::matches)), so `0.0` and `-0.0` can't
     ///   both be olds.
-    /// - Every name in a step follows `valid_id`'s rule.
+    /// - Every name in a step follows `valid_id`'s rule, and no two of a step's renames have the
+    ///   same old name or the same new one.
     /// - With [`StyleGroups::Refused`], every group is an input group.
     /// - The lists stay within [`MAX_FIELDS`], [`MAX_OPTIONS`], [`MAX_PRESETS`] and
     ///   [`MAX_STEPS`].
@@ -483,12 +484,7 @@ fn read_step(reader: &mut Reader<'_>) -> Result<Step, DecodeError> {
     reader.fields(4, "a step: an array of 4")?;
     Ok(Step {
         to: read_version(reader, 2, "a step's version: an integer from 2")?,
-        renames: read_list(
-            reader,
-            0..=MAX_FIELDS,
-            concat!("a step's renames: an array of at most ", max_fields!()),
-            read_rename,
-        )?,
+        renames: read_renames(reader)?,
         transforms: read_list(
             reader,
             0..=MAX_FIELDS,
@@ -502,6 +498,31 @@ fn read_step(reader: &mut Reader<'_>) -> Result<Step, DecodeError> {
             |reader| read_name(reader, EXPECTED_SETTING_NAME),
         )?,
     })
+}
+
+/// A step's renames, of which no two have the same old name or the same new one: a setting
+/// can't go to two names, and two settings can't go to one.
+fn read_renames(reader: &mut Reader<'_>) -> Result<Vec<Rename>, DecodeError> {
+    const EXPECTED_RENAME: &str = "a rename: [old: str, new: str], with an old and a new name \
+                                   used once in its step";
+    let len = read_len(
+        reader,
+        0..=MAX_FIELDS,
+        concat!("a step's renames: an array of at most ", max_fields!()),
+    )?;
+    let mut renames: Vec<Rename> = reader.vec_for(len);
+    for _ in 0..len {
+        let at = reader.at();
+        let rename = read_rename(reader)?;
+        let repeats = renames
+            .iter()
+            .any(|other| other.old == rename.old || other.new == rename.new);
+        if repeats {
+            return Err(malformed(EXPECTED_RENAME, at));
+        }
+        renames.push(rename);
+    }
+    Ok(renames)
 }
 
 fn read_rename(reader: &mut Reader<'_>) -> Result<Rename, DecodeError> {

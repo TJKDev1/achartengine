@@ -52,6 +52,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ArmState
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ArmState
 pub enum achart_host::DropReason
 pub achart_host::DropReason::DoesNotFit(achart_abi::settings_schema::Problem)
+pub achart_host::DropReason::Replaced
+pub achart_host::DropReason::Replaced::step: u32
 pub achart_host::DropReason::Reset
 pub achart_host::DropReason::Reset::step: u32
 pub achart_host::DropReason::TooOld
@@ -305,6 +307,28 @@ impl core::marker::Unpin for achart_host::StorageCall
 impl core::marker::UnsafeUnpin for achart_host::StorageCall
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::StorageCall
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::StorageCall
+pub enum achart_host::TargetState
+pub achart_host::TargetState::Editable
+pub achart_host::TargetState::Newer(u32)
+pub achart_host::TargetState::Unreadable
+impl core::clone::Clone for achart_host::TargetState
+pub fn achart_host::TargetState::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::TargetState
+impl core::cmp::PartialEq for achart_host::TargetState
+pub fn achart_host::TargetState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::TargetState
+pub fn achart_host::TargetState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::TargetState
+impl core::marker::StructuralPartialEq for achart_host::TargetState
+impl core::marker::Forget for achart_host::TargetState
+impl core::marker::Freeze for achart_host::TargetState
+impl core::marker::Move for achart_host::TargetState
+impl core::marker::Send for achart_host::TargetState
+impl core::marker::Sync for achart_host::TargetState
+impl core::marker::Unpin for achart_host::TargetState
+impl core::marker::UnsafeUnpin for achart_host::TargetState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::TargetState
+impl core::panic::unwind_safe::UnwindSafe for achart_host::TargetState
 pub enum achart_host::View
 pub achart_host::View::Full
 pub achart_host::View::Primary
@@ -1069,8 +1093,8 @@ impl core::marker::UnsafeUnpin for achart_host::ServerEvents
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::ServerEvents
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::ServerEvents
 pub struct achart_host::SettingsForm<'a>
-pub achart_host::SettingsForm::newer: core::option::Option<u32>
 pub achart_host::SettingsForm::sections: alloc::vec::Vec<achart_host::FormSection<'a>>
+pub achart_host::SettingsForm::target: achart_host::TargetState
 pub achart_host::SettingsForm::unknown: alloc::vec::Vec<alloc::string::String>
 impl<'a> achart_host::SettingsForm<'a>
 pub fn achart_host::SettingsForm<'a>::for_layer(&'a achart_abi::settings_schema::SettingsSchema, &achart_host::Resolved, usize, achart_host::View, core::option::Option<&'a achart_core::schema::Schema>) -> Self

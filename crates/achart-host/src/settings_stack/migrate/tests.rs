@@ -1,11 +1,16 @@
+extern crate std;
+
 use achart_abi::settings_schema::{
-    OutOfRange, Problem, Rename, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
-    Step, Transform, ValuePair,
+    FieldKind, MAX_FIELDS, MAX_STEPS, OutOfRange, Problem, Rename, StaticChoice, StaticField,
+    StaticGroup, StaticSettingsSchema, Step, Transform, ValuePair,
 };
 use achart_abi::{Setting, Settings, SettingsSchema};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+use crate::settings_stack::MAX_LAYER_BYTES;
 
 use super::{
     DropReason, Dropped, Migration, Rounded, TWO_TO_52, TWO_TO_63, migrate, round_half_up,
@@ -34,6 +39,7 @@ const MACD: StaticSettingsSchema = StaticSettingsSchema {
             ),
             StaticField::f64("width", "Width", 2.0, 0.0..=10.0, 0.5),
             StaticField::colour("colour", "Colour", "#2962ff"),
+            StaticField::int("shift", "Shift", 0, -50..=50, 1),
         ],
     }],
 };
@@ -128,6 +134,14 @@ fn dropped(field: &str, value: impl Into<Setting>, reason: DropReason) -> Droppe
         reason,
     }
 }
+
+/// One integer setting from 1 to 10.
+const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Inputs",
+        fields: &[StaticField::int("period", "Period", 5, 1..=10, 1)],
+    }],
+};
 
 const FAST_RANGE: Problem = Problem::IntOutOfRange { min: 1, max: 500 };
 
@@ -261,8 +275,94 @@ fn renames_apply_at_once() {
 #[test]
 fn a_renamed_value_replaces_the_one_under_its_new_name() {
     let values = Settings::new().with("period", 9_i64).with("fast", 30_i64);
-    let (values, _) = current(migrate(&macd(), 1, values));
+    let (values, drops) = current(migrate(&macd(), 1, values));
     assert_eq!(values.get("fast"), Some(&Setting::Int(9)));
+    assert_eq!(
+        drops,
+        vec![dropped("fast", 30_i64, DropReason::Replaced { step: 2 })]
+    );
+}
+
+#[test]
+fn two_renames_to_one_name_keep_the_last_and_report_the_first() {
+    // The decoder refuses such a step, but a schema built in code can have one.
+    let schema = SettingsSchema {
+        version: 2,
+        steps: vec![Step {
+            to: 2,
+            renames: vec![rename("a", "fast"), rename("b", "fast")],
+            transforms: Vec::new(),
+            resets: Vec::new(),
+        }],
+        ..MACD.to_schema()
+    };
+    let values = Settings::new().with("a", 9_i64).with("b", 30_i64);
+    let (values, drops) = current(migrate(&schema, 1, values));
+    assert_eq!(values, Settings::new().with("fast", 30_i64));
+    assert_eq!(
+        drops,
+        vec![dropped("fast", 9_i64, DropReason::Replaced { step: 2 })]
+    );
+}
+
+#[test]
+fn a_linear_map_takes_the_limits_of_the_field_a_later_step_renames_it_to() {
+    let schema = SettingsSchema {
+        version: 3,
+        steps: vec![
+            Step {
+                to: 2,
+                renames: Vec::new(),
+                transforms: vec![linear("len", 100.0, 0.0, OutOfRange::Clamp)],
+                resets: Vec::new(),
+            },
+            Step {
+                to: 3,
+                renames: vec![rename("len", "period")],
+                transforms: Vec::new(),
+                resets: Vec::new(),
+            },
+        ],
+        ..PERIOD.to_schema()
+    };
+    let (values, drops) = current(migrate(&schema, 1, Settings::new().with("len", 5_i64)));
+    assert_eq!(values, Settings::new().with("period", 10_i64));
+    assert_eq!(drops, Vec::new());
+}
+
+#[test]
+fn a_linear_map_follows_renames_through_several_steps() {
+    // `a` becomes `b` and then `fast`, and the map in the first step clamps to `fast`'s limits.
+    // `fast` is renamed in the first step too, which mustn't change what `a` ends up as.
+    let schema = SettingsSchema {
+        version: 4,
+        steps: vec![
+            Step {
+                to: 2,
+                renames: vec![rename("fast", "old_fast")],
+                transforms: vec![linear("a", 1000.0, 0.0, OutOfRange::Clamp)],
+                resets: Vec::new(),
+            },
+            Step {
+                to: 3,
+                renames: vec![rename("a", "b")],
+                transforms: Vec::new(),
+                resets: Vec::new(),
+            },
+            Step {
+                to: 4,
+                renames: vec![rename("b", "fast")],
+                transforms: Vec::new(),
+                resets: Vec::new(),
+            },
+        ],
+        ..MACD.to_schema()
+    };
+    let (values, _) = current(migrate(&schema, 1, Settings::new().with("a", 9_i64)));
+    assert_eq!(values, Settings::new().with("fast", 500_i64));
+    // From version 3, only the last rename applies, and `b` isn't mapped.
+    let (values, _) = current(migrate(&schema, 3, Settings::new().with("b", 9_i64)));
+    assert_eq!(values, Settings::new().with("fast", 9_i64));
 }
 
 #[test]
@@ -305,11 +405,10 @@ fn a_copy_without_its_source_leaves_the_setting() {
 
 #[test]
 fn a_linear_map_rounds_an_integer_halves_up() {
-    // -2.5 rounds up to -2, which is below the minimum, so it clamps to 1.
-    for (period, fast) in [(5, 3), (4, 2), (7, 4), (-5, 1)] {
-        let half = linear("fast", 0.5, 0.0, OutOfRange::Clamp);
-        let (values, _) = map_one(half, Settings::new().with("fast", i64::from(period)));
-        assert_eq!(values.get("fast"), Some(&Setting::Int(fast)), "{period}");
+    for (shift, halved) in [(5, 3), (4, 2), (7, 4), (-5, -2), (-7, -3), (-1, 0)] {
+        let half = linear("shift", 0.5, 0.0, OutOfRange::Clamp);
+        let (values, _) = map_one(half, Settings::new().with("shift", i64::from(shift)));
+        assert_eq!(values.get("shift"), Some(&Setting::Int(halved)), "{shift}");
     }
 }
 
@@ -381,21 +480,33 @@ fn a_linear_map_gives_the_type_of_a_number_field() {
 #[test]
 fn a_linear_map_drops_a_nan() {
     for out_of_range in [OutOfRange::Clamp, OutOfRange::Reset] {
-        let map = linear("width", 1.0, 0.0, out_of_range);
-        let (values, drops) = map_one(map, Settings::new().with("width", f64::NAN));
+        // Infinity times 0 is a NaN, which fits no range, and the drop has the value before.
+        let map = linear("width", 0.0, 0.0, out_of_range);
+        let (values, drops) = map_one(map, Settings::new().with("width", f64::INFINITY));
         assert_eq!(values, Settings::new());
         let problem = Problem::F64OutOfRange {
             min: 0.0,
             max: 10.0,
         };
-        let reasons: Vec<_> = drops.into_iter().map(|drop| drop.reason).collect();
-        assert_eq!(reasons, vec![DropReason::DoesNotFit(problem)]);
-        let map = linear("fast", 1.0, 0.0, out_of_range);
-        let (values, drops) = map_one(map, Settings::new().with("fast", f64::NAN));
+        assert_eq!(
+            drops,
+            vec![dropped(
+                "width",
+                f64::INFINITY,
+                DropReason::DoesNotFit(problem)
+            )]
+        );
+        let map = linear("fast", 0.0, 0.0, out_of_range);
+        let (values, drops) = map_one(map, Settings::new().with("fast", f64::NEG_INFINITY));
         assert_eq!(values, Settings::new());
-        // A NaN isn't equal to itself, so only the reasons compare.
-        let reasons: Vec<_> = drops.into_iter().map(|drop| drop.reason).collect();
-        assert_eq!(reasons, vec![DropReason::DoesNotFit(FAST_RANGE)]);
+        assert_eq!(
+            drops,
+            vec![dropped(
+                "fast",
+                f64::NEG_INFINITY,
+                DropReason::DoesNotFit(FAST_RANGE)
+            )]
+        );
     }
 }
 
@@ -437,6 +548,7 @@ fn rounding_takes_halves_up() {
     assert_eq!(round_half_up(2.4), Rounded::Int(2));
     assert_eq!(round_half_up(-2.5), Rounded::Int(-2));
     assert_eq!(round_half_up(-0.5), Rounded::Int(0));
+    assert_eq!(round_half_up(-0.0), Rounded::Int(0));
     assert_eq!(round_half_up(-0.6), Rounded::Int(-1));
     assert_eq!(round_half_up(-3.0), Rounded::Int(-3));
     // Just below a half, which `floor(value + 0.5)` would round up.
@@ -456,4 +568,73 @@ fn rounding_reports_what_doesnt_fit_an_integer() {
     assert_eq!(round_half_up(-TWO_TO_63), Rounded::Int(i64::MIN));
     assert_eq!(round_half_up(-TWO_TO_63 * 2.0), Rounded::Below);
     assert_eq!(round_half_up(f64::NEG_INFINITY), Rounded::Below);
+}
+
+#[test]
+fn a_linear_map_clamps_to_limits_in_the_wrong_order_without_panicking() {
+    // The decoder refuses such limits, but a schema built in code can have them.
+    let mut schema = one_step(linear("width", 1.0, 0.0, OutOfRange::Clamp));
+    for field in schema.groups.iter_mut().flat_map(|group| &mut group.fields) {
+        if let FieldKind::F64 { min, max, .. } = &mut field.kind {
+            (*min, *max) = (10.0, f64::NAN);
+        }
+    }
+    let (_, drops) = current(migrate(&schema, 1, Settings::new().with("width", 3.0)));
+    assert_eq!(
+        drops.len(),
+        1,
+        "3 is outside, and 10 doesn't fit a NaN maximum either"
+    );
+}
+
+/// As many names as a step may change, `prefix` and a number.
+fn names(prefix: &'static str) -> impl Iterator<Item = String> {
+    (0..MAX_FIELDS).map(move |index| format!("{prefix}{index}"))
+}
+
+/// How many settings fit in a full layer: the map's length takes 3 bytes, and each setting 7,
+/// a name of `n` and 4 digits after a byte of length, and a value of one byte.
+const FULL_LAYER: usize = (MAX_LAYER_BYTES - 3) / 7;
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a coarse bound on wall time catches work that grows with values times steps"
+)]
+fn migration_work_grows_with_the_values_not_with_values_times_steps() {
+    // A full layer of names the schema doesn't have, through as many steps as the decoder
+    // allows, each with as many renames, transforms and resets as it allows. A migration that
+    // touched every value for each change took minutes on this; one that looks each change up
+    // by name takes milliseconds, so a bound of seconds holds on a slow machine.
+    let step = |to: u32| Step {
+        to,
+        renames: names("r")
+            .zip(names("s"))
+            .map(|(old, new)| Rename { old, new })
+            .collect(),
+        transforms: names("t")
+            .map(|field| Transform::LinearMap {
+                field,
+                multiply: 2.0,
+                offset: 1.0,
+                out_of_range: OutOfRange::Clamp,
+            })
+            .collect(),
+        resets: names("u").collect(),
+    };
+    let last = u32::try_from(MAX_STEPS).unwrap() + 1;
+    let schema = SettingsSchema {
+        version: last,
+        steps: (2..=last).map(step).collect(),
+        ..MACD.to_schema()
+    };
+    let values = (0..FULL_LAYER).fold(Settings::new(), |values, index| {
+        values.with(format!("n{index:04}"), 1_i64)
+    });
+    assert!(values.encode().unwrap().len() <= MAX_LAYER_BYTES);
+    let started = std::time::Instant::now();
+    let (_, drops) = current(migrate(&schema, 1, values));
+    let took = started.elapsed();
+    assert_eq!(drops.len(), FULL_LAYER);
+    assert!(took.as_secs() < 5, "{took:?}");
 }
