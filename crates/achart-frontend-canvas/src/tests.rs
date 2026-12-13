@@ -431,6 +431,19 @@ fn a_rect_is_filled_up_to_twice_its_outlines_width() {
 }
 
 #[test]
+fn the_fill_threshold_is_in_css_pixels_at_any_ratio() {
+    // At ratio 2 a line 1 CSS pixel wide is 2 device pixels, so a rectangle 3 CSS pixels
+    // across still has an inside and gets an outline.
+    let command = Command::StrokeRects {
+        stroke: stroke(1.0),
+        rects: vec![rect(10.0, 10.0, 3.0, 20.0)],
+    };
+    let calls = shape_calls(&[command], 2.0);
+    assert!(calls.contains(&StrokePath), "outlined: {calls:?}");
+    assert!(!calls.contains(&Fill), "not filled: {calls:?}");
+}
+
+#[test]
 fn rects_with_no_outline_set_no_stroke_style() {
     let command = Command::StrokeRects {
         stroke: stroke(2.0),
