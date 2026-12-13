@@ -1963,6 +1963,8 @@ mod owner_tests;
 #[cfg(test)]
 mod series_layer_tests;
 #[cfg(test)]
+mod series_pane_tests;
+#[cfg(test)]
 mod series_queue_tests;
 #[cfg(test)]
 mod series_tests;

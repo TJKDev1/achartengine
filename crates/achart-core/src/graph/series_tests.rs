@@ -14,12 +14,12 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-const BTC: ChartId = ChartId(0);
-const ETH: ChartId = ChartId(1);
+pub(super) const BTC: ChartId = ChartId(0);
+pub(super) const ETH: ChartId = ChartId(1);
 
 /// A graph with windows `LEFT` and `RIGHT`, BTC as chart 0 in `LEFT`, ETH as chart 1 in
 /// `RIGHT`, and a walk as node 0.
-fn two_charts() -> Graph {
+pub(super) fn two_charts() -> Graph {
     let mut graph = Graph::with_seed(3);
     assert!(graph.add_window(LEFT));
     assert!(graph.add_window(RIGHT));
@@ -41,7 +41,7 @@ fn on(chart: ChartId, pane: u64) -> Placement {
 }
 
 /// A line of `settings` reading node 0, owned by `owner` and placed at `placements`.
-fn line(settings: u8, owner: Option<Owner>, placements: &[Placement]) -> Series {
+pub(super) fn line(settings: u8, owner: Option<Owner>, placements: &[Placement]) -> Series {
     Series {
         kind: "chart.line".to_owned(),
         settings: vec![settings],
@@ -62,7 +62,7 @@ fn order(graph: &Graph) -> Vec<(u64, u8)> {
 /// [`two_charts`] with series 0 owned by BTC and shown on it, series 1 owned by ETH and shown
 /// on BTC and ETH, series 2 owned by `LEFT` and shown on BTC, and series 3 with no owner shown
 /// on ETH.
-fn four_series() -> Graph {
+pub(super) fn four_series() -> Graph {
     let mut graph = two_charts();
     let adds = [
         line(0, Some(Owner::Chart(BTC)), &[on(BTC, 0)]),
