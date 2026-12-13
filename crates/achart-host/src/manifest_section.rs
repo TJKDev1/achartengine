@@ -273,14 +273,19 @@ fn read_u32(bytes: &[u8]) -> Option<(u32, &[u8])> {
 }
 
 /// Appends `value` to `bytes` in unsigned LEB128.
+///
+/// A `usize` takes at most ten groups of seven bits. The loop is bounded by that so a broken
+/// condition can't spin forever.
 fn write_leb128(bytes: &mut Vec<u8>, mut value: usize) {
-    while value > 0x7f {
+    for _ in 0..10 {
         let [low, ..] = (value & 0x7f).to_le_bytes();
-        bytes.push(low + 0x80);
         value >>= 7;
+        if value == 0 {
+            bytes.push(low);
+            return;
+        }
+        bytes.push(low + 0x80);
     }
-    let [low, ..] = value.to_le_bytes();
-    bytes.push(low);
 }
 
 #[cfg(test)]
