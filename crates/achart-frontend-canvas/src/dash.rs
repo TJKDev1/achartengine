@@ -32,8 +32,8 @@ pub(crate) struct Dashes {
     pub(crate) dots: Option<Dots>,
 }
 
-/// A pattern that draws only the dots of another, the drawn lengths of 0, which need round caps
-/// where the other's dashes need butt ones.
+/// The pattern that strokes a dash pattern's dots, its drawn lengths of 0, on their own. Dots
+/// need round caps and dashes butt ones, so the two are stroked apart.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Dots {
     /// The lengths drawn and skipped in turn, starting with the first dot.
@@ -64,12 +64,13 @@ impl Dashes {
         })
     }
 
-    /// The part of `run`, `phase` pixels into the pattern, to draw so that it covers
-    /// `visible`, from [`visible`]: from the start of the repeat `visible` starts in, to its end
-    /// or [`MAX_REPEATS`] repeats on, whichever is first. In pixels from the start of the run.
+    /// The part of a run to draw so that it covers `near`, a part from [`visible`], when the run
+    /// starts `phase` pixels into the pattern. In pixels from the run's start.
     ///
-    /// The start may lie before the run's start. That happens only where the run starts outside
-    /// the clip, so the part before it is outside too.
+    /// The part begins where the repeat that `near` starts in begins, and ends at `near`'s end
+    /// or [`MAX_REPEATS`] repeats on, whichever is first. Its beginning lies before the run's
+    /// start only if `near` doesn't start at the run's start, which happens only where the run
+    /// starts outside the clip, so the part before it is outside too.
     pub(crate) fn cut(&self, phase: f64, (start, end): (f64, f64)) -> (f64, f64) {
         let first = start - wrap(start + phase, self.period);
         (first, end.min(first + MAX_REPEATS * self.period))
@@ -79,17 +80,18 @@ impl Dashes {
 impl Dots {
     /// The dots of `lengths`, which cover `period` pixels, or `None` if no drawn length is 0.
     fn of(lengths: &[f64], period: f64) -> Option<Self> {
-        let mut at = Vec::new();
+        let mut dots = Vec::new();
         let mut position = 0.0;
         for (index, &length) in lengths.iter().enumerate() {
             if index % 2 == 0 && length == 0.0 {
-                at.push(position);
+                dots.push(position);
             }
             position += length;
         }
-        let (&start, rest) = at.split_first()?;
+        let (&start, rest) = dots.split_first()?;
         let mut lengths = Vec::new();
         let mut previous = start;
+        // The last gap runs on to the first dot of the next repeat.
         for &dot in rest.iter().chain([&(start + period)]) {
             lengths.extend([0.0, dot - previous]);
             previous = dot;

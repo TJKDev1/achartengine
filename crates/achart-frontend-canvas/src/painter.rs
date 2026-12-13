@@ -56,7 +56,7 @@ struct Line {
 }
 
 /// Where a dashed path has got to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Pen {
     /// Whether the last subpath ends where the next piece of a polyline starts, so the piece
     /// carries it on.
@@ -226,18 +226,13 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             }
             let start = self.snap_point(from, [Some(to), None], line.pixels);
             let end = self.snap_point(to, [Some(from), None], line.pixels);
-            if line.dashes.is_some() {
-                let pen = Pen {
-                    is_open: false,
-                    offset: 0.0,
-                };
-                if let Some(run) = Run::new(start, end) {
-                    self.dashed_piece(&run, 0.0, pen, &line);
-                }
-                continue;
+            if line.dashes.is_none() {
+                self.canvas.move_to(start.0, start.1);
+                self.canvas.line_to(end.0, end.1);
+            } else if let Some(run) = Run::new(start, end) {
+                // Each segment starts the pattern again, so no pen carries over.
+                self.dashed_piece(&run, 0.0, Pen::default(), &line);
             }
-            self.canvas.move_to(start.0, start.1);
-            self.canvas.line_to(end.0, end.1);
         }
         self.stroke_path(&line);
     }
@@ -295,10 +290,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
     /// that isn't finite.
     fn dashed_polyline(&mut self, points: &[Option<(f64, f64)>], line: &Line) {
         let mut phase = 0.0;
-        let mut pen = Pen {
-            is_open: false,
-            offset: 0.0,
-        };
+        let mut pen = Pen::default();
         for pair in points.windows(2) {
             let Some(&[Some(from), Some(to)]) = pair.get(..2) else {
                 pen.is_open = false;
@@ -318,8 +310,10 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
     ///
     /// The part starts at a whole repeat of the pattern measured from where the path's
     /// subpaths start, so its dashes lie where they would on the whole run. When the run's start
-    /// is in view and doesn't carry on the subpath before it, it can't start earlier, so the
-    /// path so far is stroked and a new one starts with the dash offset at `phase`.
+    /// is in view and doesn't carry on the subpath before it, the part can't start before it,
+    /// where it would show. If the run's start isn't on a whole repeat, the path so far is
+    /// stroked and a new one starts with the dash offset at `phase`, so the part starts at the
+    /// run's start.
     fn dashed_piece(&mut self, run: &Run, phase: f64, mut pen: Pen, line: &Line) -> Pen {
         let origin = (self.origin.x, self.origin.y);
         let near = visible(run, origin, self.clip, line.width);
@@ -327,14 +321,19 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             pen.is_open = false;
             return pen;
         };
-        let carries_on = near.0 == 0.0 && pen.is_open;
-        if near.0 == 0.0 && !carries_on && wrap(phase - pen.offset, dashes.period) != 0.0 {
+        let starts_in_view = near.0 == 0.0;
+        let carries_on = starts_in_view && pen.is_open;
+        let mut cut = dashes.cut(phase - pen.offset, near);
+        if starts_in_view && !carries_on && cut.0 != 0.0 {
             self.stroke_path(line);
             self.canvas.begin_path();
             pen.offset = wrap(phase, dashes.period);
             self.dash_style(dashes, pen.offset);
+            // The run's start is 0 pixels into the new path's pattern. Taking `phase - pen.offset`
+            // instead can round to a hair under a whole repeat and start the cut a repeat early.
+            cut = dashes.cut(0.0, near);
         }
-        let (start, end) = dashes.cut(phase - pen.offset, near);
+        let (start, end) = cut;
         if !carries_on {
             let (x, y) = run.at(start);
             self.canvas.move_to(x, y);
@@ -356,6 +355,8 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         let Some(dots) = &dashes.dots else {
             return;
         };
+        // The dots' pattern starts at the first dot, so its offset is the path's moved back by
+        // where that dot lies in the whole pattern.
         let offset = self.styles.line_dash_offset.unwrap_or(0.0);
         self.line_cap(LineCap::Round);
         self.line_dash(&dots.lengths);

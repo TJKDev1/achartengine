@@ -211,10 +211,10 @@ mapping for each command:
   with butt caps, which skips the zero lengths, then a pattern that draws only the dots with round
   caps, its dash offset putting the first dot where it lies in the pattern. Canvas starts the
   pattern again at each subpath, at the dash offset, which is where ADR 0061 restarts it for
-  `Segments`. Around that the mapping does what the wgpu frontend does: a pattern whose repeat is
-  under 2 pixels draws solid, and only the part of a line within its width of the clip is drawn,
-  in `f64`, starting at a whole repeat of the pattern so its dashes lie where they would on the
-  whole line. A polyline whose pattern has to start again partway in, after a point that isn't
+  `Segments`. The mapping copies what the wgpu frontend does around the pattern. A pattern whose
+  repeat is under 2 pixels draws solid. Only the part of a line within its width of the clip is
+  drawn, starting at a whole repeat of the pattern so its dashes lie where they would on the
+  whole line, and worked out in `f64`, as an `f32` is too coarse far along a long line. A polyline whose pattern has to start again partway in, after a point that isn't
   finite, strokes the path so far and starts a new one with the dash offset at that point.
 
 Colours go to the canvas as `#rrggbbaa`. The mapping remembers the fill, stroke, width, dash and

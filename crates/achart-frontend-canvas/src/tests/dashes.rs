@@ -60,7 +60,7 @@ struct Form {
 
 /// The forms of ADR 0061, each on a line 40 pixels long.
 fn dash_forms() -> [Form; 5] {
-    let solid = |case, lengths, width, pattern| Form {
+    let form = |case, lengths, width, pattern| Form {
         case,
         lengths,
         width,
@@ -70,14 +70,14 @@ fn dash_forms() -> [Form; 5] {
         dots: None,
     };
     [
-        solid("dashes", &[4.0, 3.0], 1.0, &[4.0, 3.0]),
+        form("dashes", &[4.0, 3.0], 1.0, &[4.0, 3.0]),
         Form {
             y: 51.0,
-            ..solid("an odd list repeats", &[2.0], 2.0, &[4.0, 4.0])
+            ..form("an odd list repeats", &[2.0], 2.0, &[4.0, 4.0])
         },
         Form {
             dots: Some((&[0.0, 10.0], 2.0)),
-            ..solid(
+            ..form(
                 "dash and dot",
                 &[6.0, 2.0, 0.0, 2.0],
                 1.0,
@@ -88,7 +88,7 @@ fn dash_forms() -> [Form; 5] {
             drawn: 2.0,
             y: 51.0,
             dots: Some((&[0.0, 4.0], 0.0)),
-            ..solid(
+            ..form(
                 "dots only, in multiples of the width drawn",
                 &[0.0, 2.0],
                 1.5,
@@ -97,7 +97,7 @@ fn dash_forms() -> [Form; 5] {
         },
         Form {
             dots: Some((&[0.0, 6.0], 0.0)),
-            ..solid(
+            ..form(
                 "a dot first",
                 &[0.0, 1.0, 3.0, 2.0],
                 1.0,
@@ -169,6 +169,7 @@ fn dash_tokens_take_the_themes_patterns() {
     };
     let mut expected = line_style(1.0, &[4.0, 3.0]);
     expected.extend(ACROSS);
+    // After the frame's transform and background fill.
     assert_eq!(
         calls_in(&theme, &[across(grid)], 1.0).split_off(3),
         expected
@@ -293,6 +294,37 @@ fn a_polyline_runs_its_pattern_on_across_a_break() {
         "the piece after the first break starts 5 pixels in, a new path with its own offset; \
          the one after the second 19 pixels in, a whole repeat on, so it shares the path"
     );
+}
+
+#[test]
+fn a_new_path_starts_at_the_piece_after_the_break() {
+    // At ratio 1.25 a line 1.6 pixels wide covers 2 device pixels, and a repeat is 11.2 pixels.
+    // The piece after the break starts √1157 pixels into the pattern, 0.4147… into a repeat. Its
+    // distance from the start of that repeat, worked out from the rounded offset, wraps to a
+    // hair under 11.2, which would start the piece a repeat early, before its first point.
+    let line = Command::Polyline {
+        stroke: dashed(1.6, &[4.0, 3.0]),
+        points: vec![
+            Point::new(10.0, 10.0),
+            Point::new(11.0, 44.0),
+            Point::new(f32::NAN, 0.0),
+            Point::new(20.0, 20.0),
+            Point::new(30.0, 30.0),
+        ],
+    };
+    let mut expected = line_style(1.6, &[4.0 * 1.6, 3.0 * 1.6]);
+    expected.extend([
+        BeginPath,
+        MoveTo(10.0, 10.0),
+        LineTo(11.0, 44.0),
+        StrokePath,
+        BeginPath,
+        SetLineDashOffset(0.414_702_703_389_897_56),
+        MoveTo(20.0, 20.0),
+        LineTo(30.0, 30.0),
+        StrokePath,
+    ]);
+    assert_eq!(shape_calls(&[line], 1.25), expected);
 }
 
 #[test]
