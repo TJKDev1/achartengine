@@ -2,8 +2,8 @@
 
 use achart_abi::panel::{Cursor, Event, Handled, ThemeValues};
 use achart_abi::shell::{
-    Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCommand, ShellInput,
-    ShellRequest, ShellResponse, ShellViewed, WindowView,
+    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
+    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowView,
 };
 use achart_core::WindowId;
 use achart_draw::Rect;
@@ -422,6 +422,24 @@ fn a_refused_save_comes_back_as_an_error() {
     assert_eq!(
         answer(&mut plugin, &ShellRequest::Save),
         ShellResponse::Error("this one isn't saved".into())
+    );
+}
+
+#[test]
+fn a_state_over_the_cap_is_answered_with_an_error_as_the_host_fails_it() {
+    let longest = vec![b'a'; MAX_SHELL_STATE_BYTES];
+    let mut plugin = started(Some(longest.as_slice()));
+    assert_eq!(
+        answer(&mut plugin, &ShellRequest::Save),
+        ShellResponse::Saved(longest)
+    );
+    let mut plugin = started(Some(&vec![b'a'; MAX_SHELL_STATE_BYTES + 1]));
+    assert_eq!(
+        answer(&mut plugin, &ShellRequest::Save),
+        ShellResponse::Error(format!(
+            "the shell's state takes {} bytes, more than the {MAX_SHELL_STATE_BYTES} it may",
+            MAX_SHELL_STATE_BYTES + 1
+        ))
     );
 }
 

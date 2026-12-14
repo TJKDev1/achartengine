@@ -58,8 +58,9 @@
 //!
 //! A shell plugin arranges every window of the app: where the charts and panels go, and the
 //! toolbars, tabs and menus around them. It is a [`Shell`], which [`shell_plugin!`] exports: the
-//! SDK builds it from the state it saved when the host starts it, keeps it between messages, and
-//! its calls in [`host::shell`] change the windows, panels and charts for the user (ADR 0064).
+//! SDK builds it each time the host starts it, from the state it last saved, and keeps it
+//! between messages. Its calls in [`host::shell`] change the windows, panels and charts for the
+//! user (ADR 0064).
 //!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`],
@@ -1106,7 +1107,12 @@ macro_rules! panel_plugin {
 ///         })
 ///     }
 ///
-///     fn input(&mut self, _: &ShellInput, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> {
+///     fn input(
+///         &mut self,
+///         _: &ShellInput,
+///         _: &Lengths,
+///         _: &dyn Measure,
+///     ) -> Result<Handled, String> {
 ///         Ok(Handled::default())
 ///     }
 ///

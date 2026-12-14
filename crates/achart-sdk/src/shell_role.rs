@@ -5,7 +5,8 @@ use core::fmt;
 
 use achart_abi::panel::Handled;
 use achart_abi::shell::{
-    Installed, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowView,
+    Installed, MAX_SHELL_STATE_BYTES, ShellCommand, ShellInput, ShellRequest, ShellResponse,
+    ShellViewed, WindowView,
 };
 use achart_draw::text::Measure;
 use achart_draw::theme::Lengths;
@@ -63,7 +64,8 @@ pub trait Shell {
     fn command(&mut self, command: &ShellCommand) -> Result<(), String>;
 
     /// The shell's state, which the host saves in the workspace and gives back to the function
-    /// that builds the shell when it starts again. At most 64 KiB.
+    /// that builds the shell when it starts again. At most [`MAX_SHELL_STATE_BYTES`]; the SDK
+    /// answers a larger state with an error, as the host would fail it.
     ///
     /// # Errors
     ///
@@ -148,7 +150,8 @@ impl ShellPlugin {
     /// Start builds the shell again from the state it carries, and answers Done. Theme keeps
     /// the lengths, moves the measurer's generation on, and answers Done; a name the SDK
     /// doesn't know is skipped. Installed, View, Input, Command and Save call the shell's
-    /// [`Shell`] methods, and before Start are answered with an error.
+    /// [`Shell`] methods, and before Start are answered with an error. A saved state larger
+    /// than [`MAX_SHELL_STATE_BYTES`] is answered with an error too.
     pub fn answer_shell(&mut self, request: ShellRequest) -> ShellResponse {
         self.answered(request).unwrap_or_else(ShellResponse::Error)
     }
@@ -186,9 +189,17 @@ impl ShellPlugin {
             ShellRequest::Command(command) => started(&mut self.shell, "Command")?
                 .command(&command)
                 .map(|()| ShellResponse::Done),
-            ShellRequest::Save => started(&mut self.shell, "Save")?
-                .save()
-                .map(ShellResponse::Saved),
+            ShellRequest::Save => {
+                let state = started(&mut self.shell, "Save")?.save()?;
+                if state.len() > MAX_SHELL_STATE_BYTES {
+                    return Err(format!(
+                        "the shell's state takes {} bytes, more than the \
+                         {MAX_SHELL_STATE_BYTES} it may",
+                        state.len()
+                    ));
+                }
+                Ok(ShellResponse::Saved(state))
+            }
         }
     }
 }

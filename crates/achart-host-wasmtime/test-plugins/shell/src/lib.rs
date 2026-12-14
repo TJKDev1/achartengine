@@ -12,10 +12,20 @@
 //! chart opens a menu of the installed commands in the chart's menu, and pressing one runs it.
 //!
 //! Its commands are `new-window`, which opens a window, `split`, which splits the chart the
-//! window shows, and `break`, after which every View fails, so a host's tests can fail the
+//! window shows, and three that let a host's tests fail it:
+//!
+//! - `break`, after which every View fails, which fails the shell;
+//! - `fail-save`, after which every Save fails;
+//! - `bloat`, after which Save gives one byte more than `MAX_SHELL_STATE_BYTES`.
+//!
+//! A fourth, `call-on-move`, makes it open a window on every pointer move after it, a call
+//! the host refuses, so a host's tests can check that the refusal reaches the shell.
+//!
+//! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
-//! window, its id and the chart's, little-endian. It logs each call it makes with the host's
-//! answer.
+//! window, its id and the chart's, little-endian. Save keeps only the windows a View has shown
+//! since Start, so a window closed before the shell last started drops out, and all of them
+//! until the first View. It logs each call it makes with the host's answer.
 
 use std::collections::BTreeMap;
 
@@ -34,8 +44,8 @@ use achart_sdk::host::shell::call;
 use achart_sdk::host::{LogLevel, log};
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea};
 use achart_sdk::shell::{
-    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SYMBOL_BYTES, ShellCall,
-    ShellCommand, ShellInput, ShellViewed, WindowView,
+    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
+    MAX_SYMBOL_BYTES, ShellCall, ShellCommand, ShellInput, ShellViewed, WindowView,
 };
 use achart_sdk::view::{Direction, Place};
 
@@ -54,6 +64,18 @@ const COMMANDS: Commands = Commands {
             id: "break",
             title: "Break the shell",
         },
+        Declared {
+            id: "fail-save",
+            title: "Fail every Save",
+        },
+        Declared {
+            id: "bloat",
+            title: "Save too much",
+        },
+        Declared {
+            id: "call-on-move",
+            title: "Call on every pointer move",
+        },
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -65,6 +87,9 @@ const COMMANDS: Commands = Commands {
     }],
     menu: &[],
 };
+
+/// The id of the command whose presence in Installed fails it.
+const REFUSED: &str = "refuse-shell";
 
 /// The width of the panel dock, in pixels, at most a third of the content area.
 const DOCK_WIDTH: f32 = 240.0;
@@ -84,6 +109,22 @@ struct Tabs {
     typing: Option<Typing>,
     /// Whether the `break` command ran.
     broken: bool,
+    /// What Save does instead of giving the state, after `fail-save` or `bloat`.
+    save: Saving,
+    /// Whether the `call-on-move` command ran.
+    call_on_move: bool,
+}
+
+/// What Save gives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Saving {
+    /// The state.
+    #[default]
+    State,
+    /// An error, after `fail-save`.
+    Fail,
+    /// One byte more than the host takes, after `bloat`.
+    Bloat,
 }
 
 /// What a window's last View showed.
@@ -183,7 +224,8 @@ impl Tabs {
 
     /// Handles a press of the primary button at `point` in `window`.
     fn press(&mut self, window: WindowId, point: Point, metrics: &Metrics) -> Handled {
-        if let Some(menu) = self.menu.take() {
+        // A press in another window leaves the menu open in its own.
+        if let Some(menu) = self.menu.take_if(|menu| menu.window == window) {
             let rows = self.menu_rows(&menu, metrics);
             let picked = rows.iter().position(|&row| contains(row, point));
             let entries = self.menu_entries();
@@ -535,6 +577,13 @@ impl Drawn<'_> {
 
 impl Shell for Tabs {
     fn installed(&mut self, installed: Installed) -> Result<(), String> {
+        if installed
+            .commands
+            .iter()
+            .any(|command| command.id == REFUSED)
+        {
+            return Err(format!("Installed lists the command {REFUSED}"));
+        }
         self.installed = installed;
         Ok(())
     }
@@ -625,10 +674,15 @@ impl Shell for Tabs {
             (PointerAction::Pressed(Button::Primary), _) => {
                 self.press(window, pointer.point, &Metrics::of(lengths))
             }
-            (PointerAction::Moved, _) => Handled {
-                cursor: self.hover(window, pointer.point).unwrap_or_default(),
-                ..Handled::default()
-            },
+            (PointerAction::Moved, _) => {
+                if self.call_on_move {
+                    act(ShellCall::OpenWindow);
+                }
+                Handled {
+                    cursor: self.hover(window, pointer.point).unwrap_or_default(),
+                    ..Handled::default()
+                }
+            }
             (PointerAction::Pressed(_) | PointerAction::Released(_) | PointerAction::Left, _) => {
                 Handled::default()
             }
@@ -640,15 +694,26 @@ impl Shell for Tabs {
             "new-window" => act(ShellCall::OpenWindow),
             "split" => self.split(command.window),
             "break" => self.broken = true,
+            "fail-save" => self.save = Saving::Fail,
+            "bloat" => self.save = Saving::Bloat,
+            "call-on-move" => self.call_on_move = true,
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())
     }
 
     fn save(&self) -> Result<Vec<u8>, String> {
+        match self.save {
+            Saving::State => {}
+            Saving::Fail => return Err("the shell fails every Save on purpose".into()),
+            Saving::Bloat => return Ok(vec![0; MAX_SHELL_STATE_BYTES + 1]),
+        }
+        // The windows closed before Start never get a View, so they drop out here.
+        let open = |window: &WindowId| self.windows.is_empty() || self.windows.contains_key(window);
         Ok(self
             .alone
             .iter()
+            .filter(|(window, _)| open(window))
             .flat_map(|(window, chart)| {
                 window
                     .0

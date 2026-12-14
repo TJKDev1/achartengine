@@ -2314,6 +2314,7 @@ impl core::marker::Unpin for achart_abi::shell::WindowView
 impl core::marker::UnsafeUnpin for achart_abi::shell::WindowView
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::WindowView
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::WindowView
+pub const achart_abi::shell::MAX_SHELL_STATE_BYTES: usize
 pub const achart_abi::shell::MAX_SYMBOL_BYTES: usize
 pub const achart_abi::shell::MAX_TIMEFRAME_BYTES: usize
 pub mod achart_abi::tags

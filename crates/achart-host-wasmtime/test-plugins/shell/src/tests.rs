@@ -18,9 +18,9 @@ use achart_sdk::draw::{Command, Paint, Point, Rect};
 use achart_sdk::host::HostError;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea, ThemeValues};
 use achart_sdk::shell::{
-    Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall, ShellCallAnswer,
-    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel,
-    WindowView,
+    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
+    ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
+    WindowChart, WindowPanel, WindowView,
 };
 
 use super::tabs;
@@ -145,8 +145,13 @@ impl Shells {
 
     /// Sends both shells `event` in the window, with `chart` for a secondary-button press.
     fn input(&mut self, event: Event, chart: Option<ChartId>) -> Handled {
+        self.input_in(WINDOW, event, chart)
+    }
+
+    /// Sends both shells `event` in `window`, with `chart` for a secondary-button press.
+    fn input_in(&mut self, window: WindowId, event: Event, chart: Option<ChartId>) -> Handled {
         let input = ShellRequest::Input(ShellInput {
-            window: WINDOW,
+            window,
             event,
             chart,
         });
@@ -565,6 +570,128 @@ fn a_state_that_doesnt_decode_fails_the_shell() {
         ShellResponse::Error("a saved state of 3 bytes doesn't decode".into())
     );
     assert!(shells.wasm.failed().is_some());
+}
+
+#[test]
+fn save_keeps_only_the_windows_a_view_showed_since_start() {
+    let mut shells = shells();
+    let both = [1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
+    let closed = [5, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0];
+    let state = [both, closed].concat();
+    shells.start(Some(state.clone()));
+    assert_eq!(
+        shells.both(&ShellRequest::Save),
+        ShellResponse::Saved(state),
+        "before a View, every window"
+    );
+    shells.view(0);
+    assert_eq!(
+        shells.both(&ShellRequest::Save),
+        ShellResponse::Saved(both.to_vec()),
+        "window 5 got no View, so it closed before Start"
+    );
+}
+
+#[test]
+fn fail_save_fails_every_later_save() {
+    let mut shells = shells();
+    shells.start(None);
+    assert_eq!(shells.command("fail-save"), ShellResponse::Done);
+    for _ in 0..2 {
+        assert_eq!(
+            shells.both(&ShellRequest::Save),
+            ShellResponse::Error("the shell fails every Save on purpose".into())
+        );
+    }
+    assert!(shells.wasm.failed().is_none(), "only the Save fails");
+}
+
+#[test]
+fn bloat_saves_one_byte_too_many_which_the_sdk_refuses() {
+    let mut shells = shells();
+    shells.start(None);
+    assert_eq!(shells.command("bloat"), ShellResponse::Done);
+    let bytes = MAX_SHELL_STATE_BYTES + 1;
+    assert_eq!(
+        shells.both(&ShellRequest::Save),
+        ShellResponse::Error(format!(
+            "the shell's state takes {bytes} bytes, more than the {MAX_SHELL_STATE_BYTES} it may"
+        ))
+    );
+    assert!(shells.wasm.failed().is_none(), "only the Save fails");
+}
+
+#[test]
+fn an_installed_with_the_marker_command_fails_the_shell() {
+    let mut shells = shells();
+    shells.start(None);
+    let ShellRequest::Installed(mut installed) = installed() else {
+        panic!("an Installed")
+    };
+    installed.commands.push(InstalledCommand {
+        plugin: Some("test.panel".into()),
+        id: "refuse-shell".into(),
+        title: "Refuse".into(),
+        chords: Vec::new(),
+        menus: Vec::new(),
+    });
+    assert_eq!(
+        shells.both(&ShellRequest::Installed(installed)),
+        ShellResponse::Error("Installed lists the command refuse-shell".into())
+    );
+    assert!(shells.wasm.failed().is_some());
+}
+
+#[test]
+fn a_press_in_another_window_leaves_the_menu_open() {
+    let mut shells = shells();
+    shells.start(None);
+    shells.view(0);
+    shells.input(
+        pointer(
+            PointerAction::Pressed(Button::Secondary),
+            Point::new(200.0, 300.0),
+        ),
+        Some(ChartId(1)),
+    );
+    let rows = menu(&shells.view(0)).unwrap();
+    let other = shells.input_in(
+        WindowId(2),
+        pointer(PointerAction::Pressed(Button::Primary), middle(rows[0])),
+        None,
+    );
+    assert_eq!(other, Handled::default(), "window 2 has nothing there");
+    assert_eq!(shells.calls(), Vec::<String>::new(), "no command ran");
+    assert_eq!(menu(&shells.view(0)), Some(rows));
+}
+
+#[test]
+fn a_call_while_the_pointer_moves_is_denied_and_logged() {
+    let mut shells = shells();
+    shells.start(None);
+    shells.view(0);
+    assert_eq!(shells.command("call-on-move"), ShellResponse::Done);
+    let moved = shells.input(
+        pointer(PointerAction::Moved, Point::new(400.0, 400.0)),
+        None,
+    );
+    assert_eq!(moved, Handled::default(), "the move still gets its answer");
+    assert_eq!(shells.calls(), Vec::<String>::new(), "the app saw no call");
+    let lines: Vec<String> = shells
+        .host
+        .logs
+        .take()
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "OpenWindow: Err(HostError { kind: Denied, message: \"the shell changes the app only \
+             while it handles a button press or release, a key press, typed text or one of its \
+             commands\" })"
+        ]
+    );
 }
 
 #[test]
