@@ -329,3 +329,79 @@ the requests that may carry the user's secrets ([ADR 0026](0026-secrets.md)), as
 output could carry a tag past its grant if [ADR 0043](0043-plugins-derive-output-schemas.md)
 didn't keep the declared tags. Outside a message the licence is unknown, and network calls are
 refused.
+
+## Amendment: what the first `achart-ui` settles (#303)
+
+Building the crate settled the shape of its interface and the points below, which the decision
+above left open.
+
+**A panel keeps one `Ui` and builds its tree for each View and each Input.** `Ui::view` takes the
+tree, the panel's area from the View request, the `Lengths` table and the measurer, and returns
+the draw list, the text area, the popover and, when the panel asks for it, the semantic tree.
+`Ui::input` takes the tree and an `achart_draw::input::Input`, and `Ui::text` a `TextEvent`;
+both return the panel's messages, whether a widget used the event, whether the panel needs
+drawing again, and the cursor. An Input request carries no size, so `Ui` keeps the area of the
+last View and lays the tree out at it. `achart-ui` has cursor, text-area and popover types of its
+own, because it doesn't depend on `achart-abi`; a panel copies them into the View and Input
+answers field by field.
+
+**A tree borrows the panel's state.** Its text is borrowed where the panel keeps it, a widget's
+handler may borrow too, such as the name of the setting a form's field edits, and a list reads its
+rows through a `Rows` trait only as far as it shows them, so building the tree for a watchlist of
+5,000 symbols copies none of them. A row's key comes from `Rows::key`, such as its symbol, so its
+hover and its semantic node follow it when rows above it change.
+
+**Measuring stays inside the budgets.** In a plugin each measure is a host call, and a form that
+measured every label on every event made over a thousand calls per pointer move. `Ui` keeps the
+runs it measured, by text, size and weight, works out each widget's width once per layout, from
+its children up, and measures the line height once. The first View of a tree measures each
+distinct run once; a later View, and any event over a tree whose text didn't change, measures
+nothing, so a pointer move costs layout arithmetic and no host call. That keeps a panel's work
+for a pointer move far below ADR 0070's 4 ms crosshair frame, and a View below the 16 ms deadline
+above.
+
+The same run can measure differently with the same lengths, after the theme's fonts or weights or
+the display's scale changed, so `achart_draw::text::Measure` has a `generation` that changes when
+that may have happened, and `Ui` forgets every run when it changes, as it does when the lengths
+change. The host sends a Theme message when a font or weight token changes as well as when a
+length or duration does, and the SDK's measurer moves its generation on with each Theme message,
+so a plugin's panel measures again without doing anything. A native host moves its measurer's
+generation on when it changes the fonts or the scale its frontend shapes with (#304). A View
+keeps only the runs it used, and the host asks for a View after each event that changed
+something, so the cache holds about one frame's text.
+
+**The host's focus events are the panel's.** The host sends `TextEvent::FocusGained` and
+`FocusLost` when the panel gains or loses keyboard focus, as it does for a popover above. `Ui`
+keeps which widget has focus through a loss, so it comes back with the panel, and draws no focus
+ring, caret or popover while the last View said the panel hasn't got focus. The tree sits
+`width.focus` inside the panel, and a scroll area's content as far inside the area, so the ring
+around a widget at an edge is never clipped.
+
+**A focused field keeps the keys that type.** The host's keymap may bind a bare letter, and a key
+a panel doesn't use goes to it, so a text or number field with focus marks as used every key that
+types, Space, Enter and every key while the input method composes, Tab included, and Control or
+Command with Z or Y, until fields have their own undo (#463), so they don't undo the graph. A key
+types if Command isn't held and it gives text: plainly, with Shift, with `AltGr`, which arrives as
+Control and Alt together (ADR 0056) and types `@` on a German layout or `ą` on a Polish one, or
+with Alt alone when Alt gave another character than the key's own, as Option+O gives `ø`. Alt or
+Control with the key's own letter is a menu mnemonic or a chord, and goes on, as do Escape and
+the chords such as Control+S. Tab moves focus only without Control, Alt or Command. A held key
+repeats moving and editing, but not a button's, a checkbox's or a dropdown's action, nor a text
+field's submit. A focused list keeps its moving keys, the arrows, Page Up and Down, Home and End,
+at either end, as a segmented control does.
+
+**A number field keeps what the user types until they leave it.** The settings forms of
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) have integer and `f64` fields with
+limits and a step, and a settings edit replaces the node, so a field that sent each keystroke
+would rebuild the node on every digit. The number field sends its value when the user presses
+Enter, moves focus away, clicks a step button or presses an arrow; while an arrow is held it shows
+the steps and sends the value when the key comes up. It clamps the value to the limits, rounds it
+to the step's decimals, sends nothing when the value equals the one it holds, and drops text that
+isn't a number. A colour setting gets a swatch that names its token, and opening a picker is the
+message its press sends.
+
+**The clipboard stays with the host.** Copy and cut return the selected text with the response,
+and a paste isn't an edit key, so the host's keymap gets it and can send the clipboard's text as
+committed text. The host call that writes the clipboard, and the permission rules for both, are
+#461. A table and a menu, which the decision lists among the first widgets, wait for the
+watchlist (#18) in #460, and dragging a list with a finger in #464.

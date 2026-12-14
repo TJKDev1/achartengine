@@ -524,6 +524,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_draw::text::Run<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_draw::text::Run<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_draw::text::Run<'a>
 pub trait achart_draw::text::Measure
+pub fn achart_draw::text::Measure::generation(&self) -> u64
 pub fn achart_draw::text::Measure::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
 pub mod achart_draw::theme
 pub enum achart_draw::theme::BuiltIn

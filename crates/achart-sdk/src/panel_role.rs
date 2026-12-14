@@ -6,7 +6,7 @@ use core::fmt;
 use achart_abi::panel::{Event, Handled, PanelRequest, PanelResponse, View, Viewed};
 use achart_abi::{Request, Response, Settings};
 use achart_core::Node;
-use achart_draw::text::Measure;
+use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::Lengths;
 
 use crate::compute::{NodeState, encode_response};
@@ -55,7 +55,26 @@ pub trait Panel: Node {
 pub struct PanelPlugin {
     state: NodeState<dyn Panel>,
     lengths: Lengths,
+    measure: Themed,
+}
+
+/// The panel's measurer, whose [`Measure::generation`] moves on with each Theme message: the
+/// host sends one when the theme's fonts or weights change as well as its lengths, so a panel
+/// that keeps measured text, as `achart-ui` does, measures again.
+struct Themed {
     measure: Box<dyn Measure>,
+    /// How many Theme messages came.
+    themes: u64,
+}
+
+impl Measure for Themed {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        self.measure.measure(run)
+    }
+
+    fn generation(&self) -> u64 {
+        self.themes.wrapping_add(self.measure.generation())
+    }
 }
 
 impl PanelPlugin {
@@ -69,7 +88,10 @@ impl PanelPlugin {
                 Ok(panel)
             })),
             lengths: Lengths::base(),
-            measure: Box::new(Measurer),
+            measure: Themed {
+                measure: Box::new(Measurer),
+                themes: 0,
+            },
         }
     }
 
@@ -78,7 +100,10 @@ impl PanelPlugin {
     #[must_use]
     pub fn with_measure(self, measure: impl Measure + 'static) -> Self {
         Self {
-            measure: Box::new(measure),
+            measure: Themed {
+                measure: Box::new(measure),
+                themes: self.measure.themes,
+            },
             ..self
         }
     }
@@ -92,7 +117,8 @@ impl PanelPlugin {
 
     /// Answers an encoded request with an encoded response, as the `call` export does.
     ///
-    /// Theme keeps the lengths and answers Done; a name the SDK doesn't know is skipped. View
+    /// Theme keeps the lengths, moves the measurer's generation on, and answers Done; a name
+    /// the SDK doesn't know is skipped. View
     /// and Input call the panel's [`Panel::view`] and [`Panel::input`]. The compute messages
     /// are answered as a [`ComputePlugin`](crate::ComputePlugin) answers them, with no catalog,
     /// and the tool and series messages with an error.
@@ -123,18 +149,19 @@ impl PanelPlugin {
         match request {
             PanelRequest::Theme(values) => {
                 self.lengths = values.lengths();
+                self.measure.themes = self.measure.themes.wrapping_add(1);
                 Ok(PanelResponse::Done)
             }
             PanelRequest::View(view) => {
                 let panel = self.state.node_mut().ok_or("View came before Init")?;
                 panel
-                    .view(&view, &self.lengths, &*self.measure)
+                    .view(&view, &self.lengths, &self.measure)
                     .map(PanelResponse::Viewed)
             }
             PanelRequest::Input(event) => {
                 let panel = self.state.node_mut().ok_or("Input came before Init")?;
                 panel
-                    .input(&event, &self.lengths, &*self.measure)
+                    .input(&event, &self.lengths, &self.measure)
                     .map(PanelResponse::Handled)
             }
         }

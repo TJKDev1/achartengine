@@ -1,0 +1,465 @@
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_draw::input::{Modifiers, NamedKey};
+use achart_draw::theme::{ColorToken, WeightToken};
+use achart_draw::{Command, Weight};
+
+use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect};
+use crate::testing::{Message, Panel, fixed, key, key_with, moved, press, release, wheel};
+use crate::widget::{Handler, List, Scroll};
+use crate::{Key, Widget};
+
+#[test]
+fn a_checkbox_toggles_on_a_click_or_space() {
+    let mut panel = form_panel();
+    // The checkbox is at y 56, 12 tall.
+    assert_eq!(
+        panel.inputs(&[press(3.0, 60.0), release(3.0, 60.0)]),
+        [Message::Toggled(true)]
+    );
+    assert_eq!(
+        panel.inputs(&[key(NamedKey::Space)]),
+        [Message::Toggled(false)]
+    );
+    assert!(
+        panel.inputs(&[key(NamedKey::Enter)]).is_empty(),
+        "Enter doesn't toggle"
+    );
+    let ticked = |panel: &mut Panel<super::Form>| {
+        !filled(&panel.view().commands, ColorToken::Accent).is_empty()
+    };
+    assert!(!ticked(&mut panel), "unticked: an outline");
+    panel.state.bands = true;
+    assert!(ticked(&mut panel), "ticked: filled with the accent");
+}
+
+#[test]
+fn a_segmented_control_chooses_on_a_press_or_the_arrows() {
+    let mut panel = form_panel();
+    // Each option is 12 wide and 8 on each side, at y 76.
+    assert_eq!(
+        panel.inputs(&[press(30.0, 80.0)]),
+        [Message::Chose(1)],
+        "the second"
+    );
+    assert_eq!(panel.ui.focus(), Some(TIMEFRAME));
+    assert!(
+        panel.inputs(&[press(30.0, 80.0)]).is_empty(),
+        "already chosen"
+    );
+    let keys = [
+        key(NamedKey::ArrowRight),
+        key(NamedKey::ArrowRight),
+        key(NamedKey::Home),
+        key(NamedKey::ArrowLeft),
+        key(NamedKey::End),
+    ];
+    assert_eq!(
+        panel.inputs(&keys),
+        [Message::Chose(2), Message::Chose(0), Message::Chose(2)]
+    );
+    let frame = panel.view();
+    assert_eq!(
+        filled(&frame.commands, ColorToken::SelectedOption),
+        [rect(56.0, 76.0, 28.0, 20.0)]
+    );
+    assert_eq!(
+        outlined(&frame.commands, ColorToken::SelectedOptionEdge),
+        [rect(56.0, 76.0, 28.0, 20.0)]
+    );
+    assert_eq!(
+        filled(&frame.commands, ColorToken::Track),
+        [rect(0.0, 76.0, 84.0, 20.0)]
+    );
+    let selected = flat(&frame.commands).into_iter().find_map(|command| {
+        if let Command::Text {
+            content,
+            weight,
+            color,
+            ..
+        } = command
+            && content == "1D"
+        {
+            Some((*weight, *color))
+        } else {
+            None
+        }
+    });
+    let ink = (
+        Weight::Token(WeightToken::Selected),
+        ColorToken::SelectedOptionText.into(),
+    );
+    assert_eq!(selected, Some(ink), "the chosen option's label");
+    panel.input(&moved(30.0, 80.0));
+    assert_eq!(
+        filled(&panel.view().commands, ColorToken::Hover),
+        [rect(28.0, 76.0, 28.0, 20.0)]
+    );
+}
+
+#[test]
+fn an_underline_marks_the_chosen_option_when_the_theme_asks() {
+    let mut panel = form_panel();
+    assert!(filled(&panel.view().commands, ColorToken::SelectedOptionUnderline).is_empty());
+    panel.lengths.set_length(
+        achart_draw::theme::LengthToken::SelectedOptionUnderlineWidth,
+        2.0,
+    );
+    // Under the label "1m", from 8 to 20, just below its line.
+    let underline = filled(&panel.view().commands, ColorToken::SelectedOptionUnderline);
+    assert_eq!(underline, [rect(8.0, 76.0 + 16.0, 12.0, 2.0)]);
+}
+
+#[test]
+fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
+    let mut panel = form_panel();
+    panel.area.height = 260.0;
+    let opened = panel.input(&press(5.0, 110.0));
+    assert!(opened.used && opened.redraw, "opened");
+    let popover = panel.view().popover.map(|popover| popover.rect);
+    // Under the dropdown, as wide as it, four options of 20.
+    assert_eq!(popover, Some(rect(0.0, 124.0, 58.0, 80.0)));
+    panel.input(&moved(5.0, 150.0));
+    let frame = panel.view();
+    let commands = frame
+        .popover
+        .map(|popover| popover.commands)
+        .unwrap_or_default();
+    assert_eq!(
+        filled(&commands, ColorToken::Hover),
+        [rect(0.0, 144.0, 58.0, 20.0)],
+        "highlighted"
+    );
+    assert_eq!(
+        filled(&commands, ColorToken::SelectedRow),
+        [rect(0.0, 124.0, 58.0, 20.0)],
+        "chosen"
+    );
+    assert_eq!(
+        panel.inputs(&[press(5.0, 170.0)]),
+        [Message::Selected(2)],
+        "the third"
+    );
+    assert_eq!(panel.view().popover, None, "closed");
+    assert_eq!(panel.ui.focus(), Some(SOURCE), "the dropdown keeps focus");
+}
+
+#[test]
+fn the_keyboard_opens_moves_through_and_picks_from_a_dropdown() {
+    let mut panel = form_panel();
+    panel.ui.set_focus(Some(SOURCE));
+    panel.state.source = 1;
+    let keys = [
+        key(NamedKey::Enter),
+        key(NamedKey::ArrowDown),
+        key(NamedKey::ArrowDown),
+        key(NamedKey::ArrowDown),
+    ];
+    assert!(panel.inputs(&keys).is_empty(), "moving sends nothing");
+    assert_eq!(
+        panel.inputs(&[key(NamedKey::Enter)]),
+        [Message::Selected(3)],
+        "the last"
+    );
+    let keys = [
+        key(NamedKey::Space),
+        key(NamedKey::Home),
+        key(NamedKey::ArrowUp),
+        key(NamedKey::Space),
+    ];
+    assert_eq!(
+        panel.inputs(&keys),
+        [Message::Selected(0)],
+        "Home, and up stops at the top"
+    );
+    let keys = [
+        key(NamedKey::ArrowDown),
+        key(NamedKey::End),
+        key(NamedKey::Escape),
+    ];
+    assert!(
+        panel.inputs(&keys).is_empty(),
+        "Escape closes without choosing"
+    );
+    assert_eq!(panel.view().popover, None);
+    panel.inputs(&[key(NamedKey::ArrowUp), key(NamedKey::Tab)]);
+    assert_eq!(panel.view().popover, None, "Tab closes it");
+    assert_eq!(panel.ui.focus(), Some(super::APPLY), "and moves on");
+}
+
+#[test]
+fn a_dropdown_with_no_room_above_or_below_opens_below() {
+    let mut panel = fixed(|| {
+        Widget::column(vec![
+            Widget::text("Source"),
+            Widget::dropdown(
+                Key(1),
+                "Source",
+                super::strings(&["a", "b"]),
+                0,
+                Message::Chose,
+            ),
+        ])
+    });
+    panel.area.height = 50.0;
+    panel.input(&press(5.0, 25.0));
+    // The dropdown is at 20 to 40 and its options 40 tall, so they fit neither above nor
+    // below in 50 pixels.
+    let popover = panel.view().popover.map(|popover| popover.rect);
+    assert_eq!(
+        popover.map(|r| r.y),
+        Some(40.0),
+        "below, past the panel's bottom"
+    );
+}
+
+#[test]
+fn a_press_outside_an_open_dropdown_closes_it_and_lands() {
+    let mut panel = form_panel();
+    panel.area.height = 260.0;
+    panel.input(&press(5.0, 110.0));
+    let pressed = panel.inputs(&[press(250.0, 140.0), release(250.0, 140.0)]);
+    assert!(pressed.is_empty(), "nothing there");
+    assert_eq!(panel.view().popover, None, "closed");
+    panel.input(&press(5.0, 110.0));
+    assert_eq!(
+        panel.inputs(&[press(5.0, 60.0), release(5.0, 60.0)]),
+        [Message::Toggled(true)]
+    );
+    panel.input(&press(5.0, 110.0));
+    panel.input(&press(5.0, 110.0));
+    assert_eq!(panel.view().popover, None, "a second press on it closes it");
+}
+
+#[test]
+fn the_popover_shows_only_while_the_panel_has_focus_and_flips_above_near_the_bottom() {
+    let mut panel = form_panel();
+    panel.input(&press(5.0, 110.0));
+    panel.area.focused = false;
+    assert_eq!(panel.view().popover, None, "hidden without focus");
+    panel.area.focused = true;
+    panel.area.height = 150.0;
+    // 124 + 80 is past 150, and 104 - 80 is still inside the panel.
+    assert_eq!(
+        panel.view().popover.map(|popover| popover.rect),
+        Some(rect(0.0, 24.0, 58.0, 80.0))
+    );
+    let picked = panel.inputs(&[press(5.0, 50.0)]);
+    assert_eq!(picked, [Message::Selected(1)], "picked from above");
+    panel.input(&press(5.0, 110.0));
+    panel.area.height = 204.0;
+    let rect_at = |panel: &mut Panel<super::Form>| panel.view().popover.map(|popover| popover.rect);
+    assert_eq!(
+        rect_at(&mut panel),
+        Some(rect(0.0, 124.0, 58.0, 80.0)),
+        "fits exactly below"
+    );
+    panel.area.height = 203.0;
+    assert_eq!(
+        rect_at(&mut panel).map(|r| r.y),
+        Some(24.0),
+        "a pixel short: above"
+    );
+}
+
+struct Symbols {
+    selected: Option<usize>,
+}
+
+const LIST: Key = Key(40);
+
+fn symbols(state: &Symbols) -> Widget<'_, Message> {
+    Widget::List(List {
+        key: LIST,
+        rows: crate::testing::rows("sym ", 20),
+        selected: state.selected,
+        shown: 4,
+        label: "Symbols".into(),
+        on_select: Some(Handler::new(Message::Selected)),
+    })
+}
+
+fn list_panel() -> Panel<Symbols> {
+    Panel::new(Symbols { selected: None }, symbols, |state, message| {
+        if let Message::Selected(row) = message {
+            state.selected = Some(row);
+        }
+    })
+}
+
+fn row_texts(panel: &mut Panel<Symbols>) -> Vec<String> {
+    super::texts(&panel.view().commands)
+}
+
+#[test]
+fn a_list_selects_on_a_press_and_moves_with_the_keys_scrolling_to_show_the_row() {
+    let mut panel = list_panel();
+    assert_eq!(
+        panel.inputs(&[press(5.0, 45.0)]),
+        [Message::Selected(2)],
+        "rows of 20"
+    );
+    let keys = [key(NamedKey::ArrowDown), key(NamedKey::ArrowDown)];
+    assert_eq!(
+        panel.inputs(&keys),
+        [Message::Selected(3), Message::Selected(4)]
+    );
+    let shown = row_texts(&mut panel);
+    assert_eq!(
+        shown.first().map(String::as_str),
+        Some("sym 1"),
+        "scrolled one row"
+    );
+    assert_eq!(panel.inputs(&[key(NamedKey::End)]), [Message::Selected(19)]);
+    assert_eq!(
+        row_texts(&mut panel).first().map(String::as_str),
+        Some("sym 16")
+    );
+    let keys = [
+        key(NamedKey::PageUp),
+        key(NamedKey::Home),
+        key(NamedKey::ArrowUp),
+        key(NamedKey::PageDown),
+    ];
+    assert_eq!(
+        panel.inputs(&keys),
+        [
+            Message::Selected(15),
+            Message::Selected(0),
+            Message::Selected(4)
+        ]
+    );
+    let frame = panel.view();
+    let selected = filled(&frame.commands, ColorToken::SelectedRow);
+    assert_eq!(
+        selected,
+        [rect(0.0, 60.0, 300.0, 20.0)],
+        "row 4, under the three above it"
+    );
+    assert_eq!(
+        filled(&frame.commands, ColorToken::SelectedRowMark),
+        [rect(0.0, 60.0, 2.0, 20.0)]
+    );
+}
+
+#[test]
+fn the_wheel_scrolls_a_list_within_its_rows() {
+    let mut panel = list_panel();
+    let scrolled = panel.input(&wheel(5.0, 5.0, -2.0));
+    assert!(scrolled.used && scrolled.redraw, "scrolled two rows");
+    assert_eq!(
+        row_texts(&mut panel).first().map(String::as_str),
+        Some("sym 2")
+    );
+    panel.input(&wheel(5.0, 5.0, -100.0));
+    assert_eq!(
+        row_texts(&mut panel).first().map(String::as_str),
+        Some("sym 16"),
+        "the bottom"
+    );
+    let stuck = panel.input(&wheel(5.0, 5.0, -1.0));
+    assert!(!stuck.used, "nothing further to scroll");
+    let outside = panel.input(&wheel(5.0, 150.0, 1.0));
+    assert!(!outside.used, "below the list");
+    assert_eq!(
+        panel.inputs(&[press(5.0, 5.0)]),
+        [Message::Selected(16)],
+        "the top row shown"
+    );
+}
+
+#[test]
+fn a_list_without_a_handler_is_drawn_faint_and_takes_nothing() {
+    let mut panel = fixed(|| {
+        Widget::List(List {
+            key: LIST,
+            rows: crate::testing::rows("", 3),
+            selected: Some(1),
+            shown: 3,
+            label: "Read only".into(),
+            on_select: None,
+        })
+    });
+    assert!(
+        panel
+            .inputs(&[press(5.0, 5.0), key(NamedKey::ArrowDown)])
+            .is_empty()
+    );
+    assert_eq!(panel.ui.focus(), None);
+}
+
+fn buttons_in_a_scroll_area() -> Widget<'static, Message> {
+    Widget::Scroll(Scroll {
+        key: Key(50),
+        height: 40.0,
+        child: Box::new(Widget::column(
+            (1..=5)
+                .map(|n| Widget::button(Key(n), "b", Message::Pressed(1)))
+                .collect(),
+        )),
+    })
+}
+
+#[test]
+fn focus_scrolls_a_scroll_area_to_show_the_focused_widget() {
+    let mut panel = fixed(buttons_in_a_scroll_area);
+    panel.inputs(&[key(NamedKey::Tab), key(NamedKey::Tab), key(NamedKey::Tab)]);
+    // The third button is at 56 to 76; the area shows 40, so it scrolls 36.
+    let ring = outlined(&panel.view().commands, ColorToken::Focus);
+    assert_eq!(
+        ring,
+        [rect(0.0, 20.0, 22.0, 20.0)],
+        "the third button at the bottom"
+    );
+    let back = key_with(NamedKey::Tab, Modifiers::SHIFT);
+    panel.inputs(&[back.clone(), back]);
+    let ring = outlined(&panel.view().commands, ColorToken::Focus);
+    assert_eq!(
+        ring,
+        [rect(0.0, 0.0, 22.0, 20.0)],
+        "back to the first, at the top"
+    );
+    let thumb = filled(&panel.view().commands, ColorToken::Border);
+    assert_eq!(thumb.len(), 1, "a scroll bar: {thumb:?}");
+}
+
+#[test]
+fn a_scroll_area_keeps_room_for_the_focus_ring() {
+    let mut panel = fixed(buttons_in_a_scroll_area);
+    panel
+        .lengths
+        .set_length(achart_draw::theme::LengthToken::FocusWidth, 2.0);
+    let first = outlined(&panel.view().commands, ColorToken::Border)
+        .first()
+        .copied();
+    // The panel and the area each keep 2 pixels round their content.
+    assert_eq!(first, Some(rect(4.0, 4.0, 22.0, 20.0)), "the first button");
+    panel.inputs(&[key(NamedKey::Tab), key(NamedKey::Tab), key(NamedKey::Tab)]);
+    // The third button is at 60 to 80 and its ring 58 to 82; the area runs from 2 to 42, so
+    // it scrolls 40 and the ring ends at its bottom.
+    let ring = outlined(&panel.view().commands, ColorToken::Focus);
+    assert_eq!(ring, [rect(2.0, 18.0, 26.0, 24.0)], "the whole ring shows");
+}
+
+#[test]
+fn the_wheel_scrolls_the_innermost_area_that_can_scroll() {
+    let mut panel = fixed(buttons_in_a_scroll_area);
+    assert!(
+        panel.input(&wheel(5.0, 5.0, -1.0)).used,
+        "down one line of 20"
+    );
+    assert_eq!(
+        panel.inputs(&[press(5.0, 15.0), release(5.0, 15.0)]),
+        [Message::Pressed(1)]
+    );
+    let ring = outlined(&panel.view().commands, ColorToken::Focus);
+    assert_eq!(
+        ring,
+        [rect(0.0, 8.0, 22.0, 20.0)],
+        "the second button, pressed where it shows"
+    );
+    assert!(!panel.input(&wheel(5.0, 45.0, -1.0)).used, "below the area");
+}
