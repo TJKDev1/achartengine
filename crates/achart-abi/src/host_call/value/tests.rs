@@ -217,3 +217,22 @@ fn boundaries_whose_offsets_dont_rise_are_refused() {
     );
     assert!(at(&metrics(&[5, 6, 7, 8])).is_ok(), "any first offset");
 }
+
+#[test]
+fn an_id_is_an_integer() {
+    round_trip(&0_u64);
+    round_trip(&u64::MAX);
+    assert_eq!(7_u64.encode().unwrap(), [7]);
+    assert_eq!(300_u64.encode().unwrap(), [0xcd, 1, 44]);
+    assert_eq!(
+        u64::decode(&[0xc0]),
+        Err(DecodeError::Malformed {
+            expected: "an id: an integer",
+            at: 0
+        })
+    );
+    assert_eq!(
+        u64::decode(&[7, 0]),
+        Err(DecodeError::TrailingBytes { at: 1 })
+    );
+}

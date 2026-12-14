@@ -23,8 +23,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   (#191, ADR 0054). `ABI_VERSION` is now 10, so plugins built against an older SDK must be
   rebuilt.
 - **ABI:** `ABI_VERSION` is 11, and the host refuses a plugin built for 10 when it reads the
-  manifest. A manifest that lists the shell role is refused with the new
-  `ManifestError::UnsupportedRole` until the role's messages exist. The `achart.settings` section has ADR 0062's layout, which the SDK writes with
+  manifest. The `achart.settings` section has ADR 0062's layout, which the SDK writes with
   settings version 1, input groups and secondary fields, and `SettingsSchema::decode` takes
   `StyleGroups` and reads only that layout; `decode_abi_11` is gone. `StaticSettingsSchema::check`
   keeps the decoder's limits on fields, options and column types too. Text without a font and a
@@ -67,6 +66,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   so exhaustive matches on either need new arms, and `HostRequest` is no longer `Eq`, since a
   run of text has an `f32` size. `Plugin` gains `set_deadline`, which a backend without
   deadlines needn't implement (#300, ADR 0063).
+- **abi and host:** `Role` has a `Shell` variant, tag 5, and `ManifestError::UnsupportedRole` is
+  gone. A manifest that lists the shell role with any permission doesn't decode, and
+  `read_services` refuses a shell that provides or needs a service. `HostRequest` gains
+  `Shell`, the calls 17 to 32, so exhaustive matches on `Role` or `HostRequest` need new arms.
+  `PluginNode::new` refuses `Role::Shell` (#306, ADR 0064).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
   `HostEdit` has `Restart` and `Reserve` variants (#157, #196), so exhaustive matches on it
   need new arms.
@@ -428,6 +432,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `SharedPlugin`, and `HostServices::with_measure` answers the measure call. The SDK's
   `panel_plugin!` exports a `Panel`, and `host::Measurer` measures through the host.
   `achart_host_wasmtime::testing::plugin_panel_in` runs a panel plugin in a test.
+- **abi and host:** the shell role (#306, [ADR 0064](docs/adr/0064-shell-role.md)).
+  `achart_abi::shell` holds the shell's Theme, Input, Start, Installed, View, Command and Save
+  messages and their answers, and its calls 17 to 32, from opening a window to the install
+  flow, which the crate docs lay out. In `achart-host`, `PluginShell` runs the messages with
+  fresh fuel each and a deadline for Views, fails the shell as ADR 0064 says, and refuses items
+  that place a chart or panel the View didn't list. `HostServices::with_shell` sends the calls
+  to the app's `ShellActions`, only while the shell handles a press, a key, typed text or one
+  of its commands, and answers each at once with the value form.
 - **Plugins:** `plugins/candles` and `plugins/line` build the native candles and line as
   series plugins, `chart.candles` and `chart.line`, with the same settings (#291, ADR 0065).
   `achart_host_wasmtime::testing` gains `frames`, `sessions_on` and `exact_text`, which series

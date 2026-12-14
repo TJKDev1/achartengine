@@ -1,10 +1,12 @@
-//! `Request::decode` and the panel's `PanelRequest::decode` on any bytes. Plugins decode
+//! `Request::decode` the panel's `PanelRequest::decode` and the shell's
+//! `ShellRequest::decode` on any bytes. Plugins decode
 //! requests, but the column decoder this reaches is the one the host runs on every response.
 
 #![no_main]
 
 use achart_abi::Request;
 use achart_abi::panel::PanelRequest;
+use achart_abi::shell::ShellRequest;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -14,6 +16,18 @@ fuzz_target!(|bytes: &[u8]| {
             .encode()
             .expect("a decoded panel request fits in u32 lengths");
         let again = PanelRequest::decode(&encoded).expect("an encoded panel request decodes");
+        assert_eq!(
+            again.encode().expect("it encoded once"),
+            encoded,
+            "decode, encode, decode is stable"
+        );
+    }
+    // So are the shell's (ADR 0064).
+    if let Ok(shell) = ShellRequest::decode(bytes) {
+        let encoded = shell
+            .encode()
+            .expect("a decoded shell request fits in u32 lengths");
+        let again = ShellRequest::decode(&encoded).expect("an encoded shell request decodes");
         assert_eq!(
             again.encode().expect("it encoded once"),
             encoded,

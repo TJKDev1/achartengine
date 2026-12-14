@@ -78,15 +78,16 @@ impl<P: Plugin> PluginNode<P> {
     /// [`Role::Panel`]'s node is always journaled, since the user reaches it between steps, and
     /// its plugin answers the panel messages through a [`PluginPanel`](crate::PluginPanel)
     /// that shares the instance (ADR 0063). A [`Role::Tool`] isn't a node: run it as a
-    /// [`PluginTool`](crate::PluginTool) instead, and a [`Role::Series`] as a
-    /// [`PluginSeries`](crate::PluginSeries).
+    /// [`PluginTool`](crate::PluginTool) instead, a [`Role::Series`] as a
+    /// [`PluginSeries`](crate::PluginSeries), and a [`Role::Shell`] as a
+    /// [`PluginShell`](crate::PluginShell).
     ///
     /// The node drops an output tag the plugin's grants don't allow, so a strategy without the
     /// `orders` grant runs but can't feed a broker. Its link starts disarmed (ADR 0031).
     ///
     /// # Errors
     ///
-    /// That `role` is [`Role::Tool`] or [`Role::Series`], that `link` is a catalog's, the
+    /// That `role` is [`Role::Tool`], [`Role::Series`] or [`Role::Shell`], that `link` is a catalog's, the
     /// plugin's own error if it refuses the settings, why the request failed (a trap, a limit,
     /// or a response that breaks the ABI), that a sink declared outputs, that a port has a tag
     /// the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no time key.
@@ -97,12 +98,7 @@ impl<P: Plugin> PluginNode<P> {
         fuel: u64,
         link: NodeLink,
     ) -> Result<Self, NodeError> {
-        // A match, so a new role must be placed on one side or the other.
-        match role {
-            Role::Compute | Role::Sink | Role::Panel => {}
-            Role::Tool => return Err(not_a_node("tool")),
-            Role::Series => return Err(not_a_node("series")),
-        }
+        check_node_role(role)?;
         if link.is_catalog() {
             return Err(NodeError {
                 message: "a catalog's services can't run a node; run it as a catalog".into(),
@@ -426,6 +422,17 @@ pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec
 }
 
 /// The error for a plugin of a role that isn't a node, such as `tool`.
+/// Refuses a role that isn't a node's. A match, so a new role must be placed on one side or the
+/// other.
+fn check_node_role(role: Role) -> Result<(), NodeError> {
+    match role {
+        Role::Compute | Role::Sink | Role::Panel => Ok(()),
+        Role::Tool => Err(not_a_node("tool")),
+        Role::Series => Err(not_a_node("series")),
+        Role::Shell => Err(not_a_node("shell")),
+    }
+}
+
 fn not_a_node(role: &str) -> NodeError {
     NodeError {
         message: format!("a {role} plugin isn't a node; run it as a {role}"),

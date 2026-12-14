@@ -422,6 +422,50 @@ fn services_need_a_manifest_the_host_reads() {
 }
 
 #[test]
+fn a_shell_provides_and_needs_no_services() {
+    const EMPTY: StaticServices = StaticServices {
+        provides: &[],
+        needs: &[],
+    };
+    const SHELL: StaticManifest = StaticManifest {
+        id: "shell.default",
+        roles: &[Role::Shell],
+        ..SMA
+    };
+    let manifest = custom(
+        "achart.manifest",
+        &SHELL.encode::<{ SHELL.encoded_len() }>().unwrap(),
+    );
+    let wasm = module(&[
+        manifest.clone(),
+        custom("achart.services", &greeter_bytes()),
+    ]);
+    assert_eq!(
+        invalid_services(&wasm),
+        "a shell may provide and need no services (ADR 0064)"
+    );
+    assert!(read_manifest(&wasm).is_ok(), "the manifest itself is fine");
+    let wasm = module(&[
+        manifest,
+        custom(
+            "achart.services",
+            &EMPTY.encode::<{ EMPTY.encoded_len() }>().unwrap(),
+        ),
+    ]);
+    assert_eq!(read_services(&wasm), Ok(Services::default()));
+}
+
+#[test]
+fn a_shell_that_asks_for_a_permission_is_refused() {
+    let mut bytes = sma_bytes();
+    bytes.truncate(bytes.len() - 3);
+    // Roles: [5]. Permissions: [storage].
+    bytes.extend([0x91, 5, 0x91, 0x91, 1]);
+    let message = invalid(&module(&[custom("achart.manifest", &bytes)]));
+    assert!(message.contains("a shell's permissions: none"), "{message}");
+}
+
+#[test]
 fn a_module_has_at_most_one_services_section() {
     let services = custom("achart.services", &greeter_bytes());
     let wasm = module(&[

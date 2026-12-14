@@ -355,7 +355,7 @@ fn node_of(
                 Some(HostedPanel::new(panel, id, link.meter())),
             )
         }
-        Role::Compute | Role::Sink | Role::Tool | Role::Series => {
+        Role::Compute | Role::Sink | Role::Tool | Role::Series | Role::Shell => {
             let node = PluginNode::new(
                 plugin,
                 loaded.role,

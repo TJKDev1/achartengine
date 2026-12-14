@@ -1,0 +1,774 @@
+use achart_core::{ChartId, WindowId};
+use achart_draw::input::{
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, TextEvent,
+    TouchEvent, TouchPhase, WheelDelta, WheelEvent,
+};
+use achart_draw::{Point, Rect};
+use achart_view::LinkGroup;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::{
+    Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCommand, ShellInput,
+    ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+};
+use crate::DecodeError;
+use crate::commands::{Chord, ChordKey, MenuContext};
+use crate::panel::tests::{events, fill, pointer, rect, theme_values};
+use crate::panel::{Cursor, Event, Handled, PanelRequest, PanelResponse, TextArea, ThemeValues};
+
+fn input(event: Event) -> ShellRequest {
+    ShellRequest::Input(ShellInput {
+        window: WindowId(3),
+        event,
+        chart: None,
+    })
+}
+
+fn secondary_press() -> Event {
+    pointer(PointerAction::Pressed(Button::Secondary))
+}
+
+fn installed() -> Installed {
+    Installed {
+        panels: vec![PanelPlugin {
+            plugin: "achart.watchlist".into(),
+            name: "Watchlist".into(),
+        }],
+        commands: vec![
+            InstalledCommand {
+                plugin: None,
+                id: "save".into(),
+                title: "Save".into(),
+                chords: vec![Chord {
+                    modifiers: Modifiers::NONE,
+                    primary: true,
+                    key: ChordKey::Character("s".into()),
+                }],
+                menus: Vec::new(),
+            },
+            InstalledCommand {
+                plugin: Some("achart.marks".into()),
+                id: "mark".into(),
+                title: "Mark the crosshair".into(),
+                chords: vec![
+                    Chord {
+                        modifiers: Modifiers::ALT,
+                        primary: false,
+                        key: ChordKey::Named(NamedKey::Enter),
+                    },
+                    Chord {
+                        modifiers: Modifiers::SHIFT,
+                        primary: false,
+                        key: ChordKey::Character("m".into()),
+                    },
+                ],
+                menus: vec![MenuContext::Chart, MenuContext::Node],
+            },
+        ],
+    }
+}
+
+fn window_view() -> WindowView {
+    WindowView {
+        window: WindowId(7),
+        width: 1280.0,
+        height: 800.5,
+        content: rect(0.0),
+        title_bar: Some(rect(40.0)),
+        charts: vec![
+            WindowChart {
+                id: ChartId(1),
+                symbol: "BTCUSDT".into(),
+                timeframe: "1h".into(),
+                link: Some(LinkGroup(2)),
+                readout: Some("97 512.40".into()),
+            },
+            WindowChart {
+                id: ChartId(4),
+                symbol: "ETHUSDT".into(),
+                timeframe: "5m".into(),
+                link: None,
+                readout: None,
+            },
+        ],
+        panels: vec![WindowPanel {
+            node: 12,
+            plugin: "achart.watchlist".into(),
+            title: "Watchlist".into(),
+        }],
+        keyboard: KeyboardTarget::Panel(12),
+    }
+}
+
+/// One request of each kind, each keyboard target and each event.
+fn requests() -> Vec<ShellRequest> {
+    let mut requests = vec![
+        ShellRequest::Theme(theme_values()),
+        ShellRequest::Theme(ThemeValues::default()),
+        ShellRequest::Start(None),
+        ShellRequest::Start(Some(vec![0x93, 1, 2, 3])),
+        ShellRequest::Start(Some(Vec::new())),
+        ShellRequest::Installed(installed()),
+        ShellRequest::Installed(Installed::default()),
+        ShellRequest::View(window_view()),
+        ShellRequest::View(WindowView {
+            title_bar: None,
+            charts: Vec::new(),
+            panels: Vec::new(),
+            keyboard: KeyboardTarget::Shell,
+            ..window_view()
+        }),
+        ShellRequest::View(WindowView {
+            keyboard: KeyboardTarget::Chart(ChartId(4)),
+            ..window_view()
+        }),
+        ShellRequest::Command(ShellCommand {
+            command: "focus-mode".into(),
+            window: WindowId(0),
+        }),
+        ShellRequest::Save,
+        ShellRequest::Input(ShellInput {
+            window: WindowId(1),
+            event: secondary_press(),
+            chart: Some(ChartId(4)),
+        }),
+    ];
+    requests.extend(events().into_iter().map(input));
+    requests
+}
+
+fn viewed() -> ShellViewed {
+    ShellViewed {
+        items: vec![
+            Item::Drawing {
+                step: 1,
+                commands: vec![fill(0.0)],
+                regions: vec![rect(1.0), rect(2.0)],
+            },
+            Item::Charts {
+                area: rect(3.0),
+                chart: None,
+            },
+            Item::Panel {
+                node: 12,
+                area: rect(4.0),
+                step: 2,
+            },
+            Item::Drawing {
+                step: 3,
+                commands: Vec::new(),
+                regions: Vec::new(),
+            },
+        ],
+        text_area: Some(TextArea {
+            field: rect(5.0),
+            caret: rect(6.0),
+        }),
+    }
+}
+
+/// One response of each kind, and each item.
+fn responses() -> Vec<ShellResponse> {
+    let mut responses = vec![
+        ShellResponse::Done,
+        ShellResponse::Error("no layout".into()),
+        ShellResponse::Saved(vec![1, 2, 3]),
+        ShellResponse::Saved(Vec::new()),
+        ShellResponse::Viewed(ShellViewed::default()),
+        ShellResponse::Viewed(viewed()),
+        ShellResponse::Viewed(ShellViewed {
+            items: vec![
+                Item::Charts {
+                    area: rect(0.0),
+                    chart: Some(ChartId(1)),
+                },
+                Item::Charts {
+                    area: rect(0.0),
+                    chart: Some(ChartId(4)),
+                },
+            ],
+            text_area: None,
+        }),
+    ];
+    responses.extend(Cursor::ALL.into_iter().map(|cursor| {
+        ShellResponse::Handled(Handled {
+            used: true,
+            redraw: true,
+            wake: false,
+            cursor,
+        })
+    }));
+    responses
+}
+
+#[test]
+fn requests_and_responses_round_trip() {
+    for request in requests() {
+        let bytes = request.encode().unwrap();
+        assert_eq!(
+            ShellRequest::decode(&bytes),
+            Ok(request.clone()),
+            "{request:?}"
+        );
+    }
+    for response in responses() {
+        let bytes = response.encode().unwrap();
+        assert_eq!(
+            ShellResponse::decode(&bytes),
+            Ok(response.clone()),
+            "{response:?}"
+        );
+    }
+}
+
+#[test]
+fn theme_handled_and_done_are_the_panels_bytes() {
+    let theme = theme_values();
+    assert_eq!(
+        ShellRequest::Theme(theme.clone()).encode(),
+        PanelRequest::Theme(theme).encode()
+    );
+    let handled = Handled {
+        used: true,
+        redraw: false,
+        wake: false,
+        cursor: Cursor::Hand,
+    };
+    assert_eq!(
+        ShellResponse::Handled(handled).encode(),
+        PanelResponse::Handled(handled).encode()
+    );
+    assert_eq!(ShellResponse::Done.encode(), PanelResponse::Done.encode());
+    assert_eq!(
+        ShellResponse::Error("x".into()).encode(),
+        PanelResponse::Error("x".into()).encode()
+    );
+}
+
+#[test]
+fn an_input_is_the_panels_with_a_window_and_a_chart() {
+    let event = Event::Text(TextEvent::Commit("x".into()));
+    let panel = PanelRequest::Input(event.clone()).encode().unwrap();
+    // A panel's `[11, nil, event]` and the shell's `[11, 3, event, nil]`.
+    let mut expected = vec![0x94, 11, 3];
+    expected.extend(panel.get(3..).unwrap());
+    expected.push(0xc0);
+    assert_eq!(input(event).encode().unwrap(), expected);
+
+    let press = ShellRequest::Input(ShellInput {
+        window: WindowId(1),
+        event: secondary_press(),
+        chart: Some(ChartId(9)),
+    });
+    let bytes = press.encode().unwrap();
+    assert_eq!(bytes.get(..3), Some(&[0x94, 11, 1][..]));
+    assert_eq!(bytes.last(), Some(&9));
+}
+
+#[test]
+fn the_request_layouts_are_fixed() {
+    assert_eq!(
+        ShellRequest::Start(None).encode().unwrap(),
+        [0x92, 12, 0xc0]
+    );
+    assert_eq!(
+        ShellRequest::Start(Some(vec![7])).encode().unwrap(),
+        [0x92, 12, 0xc4, 1, 7]
+    );
+    assert_eq!(ShellRequest::Save.encode().unwrap(), [0x91, 16]);
+    let command = ShellRequest::Command(ShellCommand {
+        command: "m".into(),
+        window: WindowId(3),
+    });
+    assert_eq!(command.encode().unwrap(), [0x93, 15, 0xa1, b'm', 3]);
+
+    let installed = ShellRequest::Installed(Installed {
+        panels: vec![PanelPlugin {
+            plugin: "p".into(),
+            name: "P".into(),
+        }],
+        commands: vec![InstalledCommand {
+            plugin: None,
+            id: "m".into(),
+            title: "M".into(),
+            chords: vec![Chord {
+                modifiers: Modifiers::SHIFT,
+                primary: true,
+                key: ChordKey::Character("k".into()),
+            }],
+            menus: vec![MenuContext::Node],
+        }],
+    });
+    assert_eq!(
+        installed.encode().unwrap(),
+        [
+            0x93, 13, // Installed
+            0x91, 0x92, 0xa1, b'p', 0xa1, b'P', // [["p", "P"]]
+            0x91, 0x95, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
+            0x91, 0x92, 17, 0x92, 1, 0xa1, b'k', // [[shift + primary, [1, "k"]]],
+            0x91, 1, // [node]]]
+        ]
+    );
+}
+
+/// The bytes of an f32.
+fn f32_bytes(value: f32) -> Vec<u8> {
+    let mut bytes = vec![0xca];
+    bytes.extend(value.to_be_bytes());
+    bytes
+}
+
+/// The bytes of `Rect { x, y: 0, width: 0, height: 0 }`.
+fn rect_bytes(x: f32) -> Vec<u8> {
+    let mut bytes = vec![0x94];
+    bytes.extend(f32_bytes(x));
+    for _ in 0..3 {
+        bytes.extend(f32_bytes(0.0));
+    }
+    bytes
+}
+
+fn flat(x: f32) -> Rect {
+    Rect {
+        x,
+        y: 0.0,
+        width: 0.0,
+        height: 0.0,
+    }
+}
+
+#[test]
+fn the_view_layout_is_fixed() {
+    let view = ShellRequest::View(WindowView {
+        window: WindowId(2),
+        width: 1.0,
+        height: 2.0,
+        content: flat(3.0),
+        title_bar: None,
+        charts: vec![WindowChart {
+            id: ChartId(4),
+            symbol: "s".into(),
+            timeframe: "t".into(),
+            link: None,
+            readout: Some("9".into()),
+        }],
+        panels: vec![WindowPanel {
+            node: 6,
+            plugin: "p".into(),
+            title: "T".into(),
+        }],
+        keyboard: KeyboardTarget::Chart(ChartId(4)),
+    });
+    let mut expected = vec![0x99, 14, 2, 0x92];
+    expected.extend(f32_bytes(1.0));
+    expected.extend(f32_bytes(2.0));
+    expected.extend(rect_bytes(3.0));
+    expected.push(0xc0);
+    expected.extend([0x91, 0x95, 4, 0xa1, b's', 0xa1, b't', 0xc0, 0xa1, b'9']);
+    expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
+    expected.extend([0x92, 1, 4]);
+    assert_eq!(view.encode().unwrap(), expected);
+
+    let linked = ShellRequest::View(WindowView {
+        title_bar: Some(flat(5.0)),
+        charts: vec![WindowChart {
+            id: ChartId(4),
+            symbol: String::new(),
+            timeframe: String::new(),
+            link: Some(LinkGroup(8)),
+            readout: None,
+        }],
+        panels: Vec::new(),
+        keyboard: KeyboardTarget::Shell,
+        ..window_view()
+    });
+    let bytes = linked.encode().unwrap();
+    let mut tail = rect_bytes(5.0);
+    tail.extend([0x91, 0x95, 4, 0xa0, 0xa0, 8, 0xc0, 0x90, 0x91, 0]);
+    assert!(bytes.ends_with(&tail), "{bytes:x?}");
+    let panel = ShellRequest::View(WindowView {
+        keyboard: KeyboardTarget::Panel(12),
+        ..window_view()
+    });
+    assert!(
+        panel.encode().unwrap().ends_with(&[0x92, 2, 12]),
+        "a panel's target"
+    );
+}
+
+#[test]
+fn the_response_layouts_are_fixed() {
+    assert_eq!(ShellResponse::Done.encode().unwrap(), [0x91, 10]);
+    assert_eq!(
+        ShellResponse::Saved(vec![9]).encode().unwrap(),
+        [0x92, 14, 0xc4, 1, 9]
+    );
+    let viewed = ShellResponse::Viewed(ShellViewed {
+        items: vec![
+            Item::Drawing {
+                step: 1,
+                commands: Vec::new(),
+                regions: vec![flat(1.0)],
+            },
+            Item::Charts {
+                area: flat(2.0),
+                chart: Some(ChartId(5)),
+            },
+            Item::Panel {
+                node: 6,
+                area: flat(3.0),
+                step: 2,
+            },
+        ],
+        text_area: None,
+    });
+    let mut expected = vec![0x93, 13, 0x93, 0x94, 0, 1, 0x90, 0x91];
+    expected.extend(rect_bytes(1.0));
+    expected.extend([0x93, 1]);
+    expected.extend(rect_bytes(2.0));
+    expected.extend([5, 0x94, 2, 6]);
+    expected.extend(rect_bytes(3.0));
+    expected.extend([2, 0xc0]);
+    assert_eq!(viewed.encode().unwrap(), expected);
+
+    let layout = ShellResponse::Viewed(ShellViewed {
+        items: vec![Item::Charts {
+            area: flat(0.0),
+            chart: None,
+        }],
+        text_area: None,
+    });
+    let mut expected = vec![0x93, 13, 0x91, 0x93, 1];
+    expected.extend(rect_bytes(0.0));
+    expected.extend([0xc0, 0xc0]);
+    assert_eq!(layout.encode().unwrap(), expected, "the whole layout");
+}
+
+#[test]
+fn a_handled_input_that_wakes_is_refused() {
+    let wakes = PanelResponse::Handled(Handled {
+        wake: true,
+        ..Handled::default()
+    })
+    .encode()
+    .unwrap();
+    assert_eq!(
+        ShellResponse::decode(&wakes),
+        Err(DecodeError::Malformed {
+            expected: "a shell's handled input: wake false",
+            at: 2
+        })
+    );
+}
+
+fn decode_items(items: Vec<Item>) -> Result<ShellResponse, DecodeError> {
+    let bytes = ShellResponse::Viewed(ShellViewed {
+        items,
+        text_area: None,
+    })
+    .encode()
+    .unwrap();
+    ShellResponse::decode(&bytes)
+}
+
+fn charts(chart: Option<u64>) -> Item {
+    Item::Charts {
+        area: flat(0.0),
+        chart: chart.map(ChartId),
+    }
+}
+
+fn panel(node: u64) -> Item {
+    Item::Panel {
+        node,
+        area: flat(0.0),
+        step: 1,
+    }
+}
+
+#[test]
+fn a_view_shows_each_chart_layout_and_panel_once() {
+    for (items, what) in [
+        (vec![charts(None), charts(None)], "the layout twice"),
+        (
+            vec![charts(Some(1)), charts(None)],
+            "a chart, then the layout",
+        ),
+        (
+            vec![charts(None), charts(Some(1))],
+            "the layout, then a chart",
+        ),
+        (vec![charts(Some(1)), charts(Some(1))], "a chart twice"),
+        (vec![panel(2), panel(2)], "a panel twice"),
+    ] {
+        let at = {
+            let first = ShellResponse::Viewed(ShellViewed {
+                items: items.get(..1).unwrap().to_vec(),
+                text_area: None,
+            })
+            .encode()
+            .unwrap();
+            // The second item starts where the first answer's text area did.
+            first.len() - 1
+        };
+        assert_eq!(
+            decode_items(items),
+            Err(DecodeError::Malformed {
+                expected: "an item that shows no chart, layout or panel twice, and no chart \
+                           alone with the layout",
+                at
+            }),
+            "{what}"
+        );
+    }
+    for items in [
+        vec![charts(Some(1)), charts(Some(2)), panel(1), panel(2)],
+        vec![charts(None), panel(1)],
+        vec![panel(1), charts(None)],
+    ] {
+        assert!(decode_items(items.clone()).is_ok(), "{items:?}");
+    }
+}
+
+#[test]
+fn only_a_secondary_press_names_a_chart() {
+    for event in events() {
+        let request = ShellRequest::Input(ShellInput {
+            window: WindowId(1),
+            event: event.clone(),
+            chart: Some(ChartId(2)),
+        });
+        let bytes = request.encode().unwrap();
+        let decoded = ShellRequest::decode(&bytes);
+        if event == secondary_press() {
+            assert_eq!(decoded, Ok(request), "{event:?}");
+        } else {
+            assert_eq!(
+                decoded,
+                Err(DecodeError::Malformed {
+                    expected: "the chart under a secondary-button press: nil for any other \
+                               event",
+                    at: bytes.len() - 1
+                }),
+                "{event:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn presses_keys_and_typed_text_act() {
+    let acts = |event: Event| {
+        ShellInput {
+            window: WindowId(0),
+            event,
+            chart: None,
+        }
+        .acts()
+    };
+    assert!(acts(pointer(PointerAction::Pressed(Button::Primary))));
+    assert!(acts(pointer(PointerAction::Released(Button::Secondary))));
+    for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
+        assert!(
+            acts(Event::Input(Input::Key(KeyEvent {
+                key: Key::Other,
+                unmodified: Key::Other,
+                state,
+                modifiers: Modifiers::NONE,
+            }))),
+            "{state:?}"
+        );
+    }
+    assert!(acts(Event::Text(TextEvent::Commit("a".into()))));
+    assert!(acts(Event::Text(TextEvent::Preedit {
+        text: "a".into(),
+        cursor: None
+    })));
+
+    assert!(!acts(pointer(PointerAction::Moved)));
+    assert!(!acts(pointer(PointerAction::Left)));
+    assert!(!acts(Event::Input(Input::Wheel(WheelEvent {
+        point: Point::new(0.0, 0.0),
+        delta: WheelDelta::Lines { x: 0.0, y: 1.0 },
+        modifiers: Modifiers::NONE,
+    }))));
+    for phase in [
+        TouchPhase::Started,
+        TouchPhase::Moved,
+        TouchPhase::Ended,
+        TouchPhase::Cancelled,
+    ] {
+        assert!(
+            !acts(Event::Input(Input::Touch(TouchEvent {
+                phase,
+                finger: 0,
+                point: Point::new(0.0, 0.0),
+            }))),
+            "{phase:?}"
+        );
+    }
+    assert!(!acts(Event::Text(TextEvent::FocusGained)));
+    assert!(!acts(Event::Text(TextEvent::FocusLost)));
+}
+
+#[test]
+fn messages_of_the_wrong_shape_are_refused() {
+    let request = "a shell request: tag 9 or 11 to 16, with its fields";
+    for bytes in [
+        &[0x92, 9, 0x90][..],       // a theme of 2 fields
+        &[0x93, 11, 0xc0, 0x91],    // an input of 3 fields, as a panel's
+        &[0x91, 12],                // a start of 1 field
+        &[0x92, 13, 0x90],          // installed of 2 fields
+        &[0x92, 14, 0x90],          // a view of 2 fields
+        &[0x92, 15, 0xa1],          // a command of 2 fields
+        &[0x92, 16, 0xc0],          // a save of 2 fields
+        &[0x94, 10, 0x90, 0, 0xc3], // a panel's view
+        &[0x91, 17],                // a catalog's init
+    ] {
+        assert_eq!(
+            ShellRequest::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: request,
+                at: 0
+            }),
+            "{bytes:x?}"
+        );
+    }
+    let response = "a shell response: tag 2, 10 or 12 to 14, with its fields";
+    for bytes in [
+        &[0x92, 10, 0x90][..], // done of 2 fields
+        &[0x92, 13, 0x90],     // viewed of 2 fields
+        &[0x91, 14],           // saved of 1 field
+        &[0x92, 12, 0xc3],     // handled of 2 fields
+        &[0x93, 2, 0xa0, 0],   // an error of 3 fields
+        &[0x91, 11],           // a panel's viewed
+    ] {
+        assert_eq!(
+            ShellResponse::decode(bytes),
+            Err(DecodeError::Malformed {
+                expected: response,
+                at: 0
+            }),
+            "{bytes:x?}"
+        );
+    }
+}
+
+#[test]
+fn values_out_of_range_are_refused_where_they_are() {
+    let refused = |bytes: &[u8], expected: &'static str, at: usize| {
+        assert_eq!(
+            ShellRequest::decode(bytes),
+            Err(DecodeError::Malformed { expected, at }),
+            "{bytes:x?}"
+        );
+    };
+    // A window of 2^53.
+    refused(
+        &[0x93, 15, 0xa1, b'm', 0xcf, 0, 0x20, 0, 0, 0, 0, 0, 0],
+        "a window: an integer below 2^53",
+        4,
+    );
+    refused(
+        &[0x93, 15, 0xa1, b'M', 0],
+        "a command's id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+        2,
+    );
+    // An input's chart of 2^53.
+    let mut press = input(secondary_press()).encode().unwrap();
+    press.pop();
+    let at = press.len();
+    press.extend([0xcf, 0, 0x20, 0, 0, 0, 0, 0, 0]);
+    refused(&press, "a chart: an integer below 2^53", at);
+    // A panel plugin whose id has a capital.
+    refused(
+        &[0x93, 13, 0x91, 0x92, 0xa1, b'P', 0xa0, 0x90],
+        "a plugin's id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+        4,
+    );
+    // A command in a context menu 2.
+    refused(
+        &[
+            0x93, 13, 0x90, 0x91, 0x95, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x91, 2,
+        ],
+        "a context menu: 0 a chart's plot or 1 a node",
+        11,
+    );
+    // A keyboard target of 3.
+    let view = ShellRequest::View(window_view()).encode().unwrap();
+    let mut wrong = view.get(..view.len() - 3).unwrap().to_vec();
+    let at = wrong.len();
+    wrong.extend([0x91, 3]);
+    refused(
+        &wrong,
+        "a keyboard target: [0] the shell, [1, chart] or [2, node]",
+        at,
+    );
+    // A drawing on step 4.
+    assert_eq!(
+        ShellResponse::decode(&[0x93, 13, 0x91, 0x94, 0, 4, 0x90, 0x90, 0xc0]),
+        Err(DecodeError::Malformed {
+            expected: "a surface step: 0 to 3",
+            at: 5
+        })
+    );
+    // An item tagged 3.
+    assert_eq!(
+        ShellResponse::decode(&[0x93, 13, 0x91, 0x91, 3, 0xc0]),
+        Err(DecodeError::Malformed {
+            expected: "an item: [0, step, commands, regions], [1, area, chart or nil] or [2, \
+                       node, area, step]",
+            at: 3
+        })
+    );
+}
+
+#[test]
+fn every_truncated_message_is_an_error_and_trailing_bytes_are_refused() {
+    for request in requests() {
+        let bytes = request.encode().unwrap();
+        for len in 0..bytes.len() {
+            assert!(
+                ShellRequest::decode(bytes.get(..len).unwrap()).is_err(),
+                "{request:?} at {len}"
+            );
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(
+            ShellRequest::decode(&longer),
+            Err(DecodeError::TrailingBytes { at: bytes.len() })
+        );
+    }
+    for response in responses() {
+        let bytes = response.encode().unwrap();
+        for len in 0..bytes.len() {
+            assert!(
+                ShellResponse::decode(bytes.get(..len).unwrap()).is_err(),
+                "{response:?} at {len}"
+            );
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(
+            ShellResponse::decode(&longer),
+            Err(DecodeError::TrailingBytes { at: bytes.len() })
+        );
+    }
+}
+
+#[test]
+fn a_chord_reads_back_as_written() {
+    for command in installed().commands {
+        for chord in command.chords {
+            let mut writer = crate::write::Writer::new();
+            chord.write(&mut writer);
+            let bytes = writer.finish().unwrap();
+            let mut reader = crate::read::Reader::new(&bytes);
+            assert_eq!(Chord::read(&mut reader), Ok(chord));
+            assert_eq!(reader.end(), Ok(()));
+        }
+    }
+}

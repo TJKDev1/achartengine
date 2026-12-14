@@ -62,6 +62,9 @@ pub struct NodeLink {
     /// The licence of what the node read by its last Update, which a panel's Input lends its
     /// host calls. `None` before Init, or when the last update's context didn't know it.
     last_read: Rc<Cell<Option<Licence>>>,
+    /// The shell message the plugin is answering, which decides the host calls it may make
+    /// (ADR 0064).
+    shell_message: Rc<Cell<Option<ShellMessage>>>,
 }
 
 /// A message the host sends a panel between steps (ADR 0063).
@@ -73,6 +76,40 @@ pub(crate) enum PanelMessage {
     View,
     /// An input event.
     Input,
+}
+
+/// A message the host sends the shell (ADR 0064).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShellMessage {
+    /// The theme's lengths and durations.
+    Theme,
+    /// The saved state, at the start.
+    Start,
+    /// The installed panel plugins and commands.
+    Installed,
+    /// A request for a window's items.
+    View,
+    /// An input event, which may act for the user or not.
+    Input {
+        /// Whether the event is a press, a key or typed text, which lets the shell make its calls.
+        acts: bool,
+    },
+    /// One of the shell's own commands.
+    Command,
+    /// A request for its state.
+    Save,
+}
+
+impl ShellMessage {
+    /// Whether the shell may make its calls while it answers the message: during an Input that
+    /// acts, or a Command.
+    pub(crate) const fn acts(self) -> bool {
+        match self {
+            Self::Input { acts } => acts,
+            Self::Command => true,
+            Self::Theme | Self::Start | Self::Installed | Self::View | Self::Save => false,
+        }
+    }
 }
 
 impl NodeLink {
@@ -192,6 +229,15 @@ impl NodeLink {
 
     pub(crate) fn set_panel_message(&self, message: Option<PanelMessage>) {
         self.panel_message.set(message);
+    }
+
+    /// The shell message the plugin is answering now, or `None` outside one.
+    pub(crate) fn shell_message(&self) -> Option<ShellMessage> {
+        self.shell_message.get()
+    }
+
+    pub(crate) fn set_shell_message(&self, message: Option<ShellMessage>) {
+        self.shell_message.set(message);
     }
 
     /// The licence of what the node read by its last Update or Init.

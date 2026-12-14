@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted
+- Status: accepted, amended by #306 (the layouts of the messages and calls, and which events act)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -326,3 +326,63 @@ area.
   - #309: saving the running shell's state into version 5's `shells` and opening it again, and
     filling `panels` from each node's owner (#326).
   - #21, T10, builds a minimal shell laying out a chart and the watchlist of #18 on these.
+
+## Amendment: what the shell's messages carry, and which calls it makes when (#306)
+
+Implementing the role in `achart-abi` and `achart-host` settled the layouts the tables above
+leave open, and these rules. Where the decision allowed a looser and a stricter reading, the
+role takes the stricter, and a later change may relax it.
+
+**Ids.** A window is named by the graph's `WindowId` and a chart by its `ChartId`
+([ADR 0062](0062-layered-settings-presets-and-sharing.md)), each below 2^53 or it doesn't decode,
+and a panel by its node's number. The messages and calls are `achart_abi::shell`'s, which the
+crate docs lay out byte by byte.
+
+**Input names the chart under a secondary-button press.** The decision sends that press to the
+shell "with the chart", which the table's `[11, window, event]` has no room for, so the shell's
+Input is `[11, window, event, chart or nil]`. Only a secondary-button press may name a chart;
+any other event with one doesn't decode. A panel's Input stays `[11, nil, event]`.
+
+**Which events act.** The shell's calls are allowed during an Input whose event is a pointer
+press or release, a key in any state, or the input method's preedit or committed text, and
+during a Command. A pointer move, the pointer leaving, a wheel, focus gained or lost, which the
+host sends without the user doing anything in the shell, and every touch event act for no one.
+Touch is left out until the host turns a tap into a press for the shell or a change lists which
+touch phases act; accessibility actions join when #132 defines them.
+
+**What the shell may call at all.** During any shell message the host answers a log and a
+measure, refuses every other call but the shell's own as Denied, and refuses those as Denied
+outside an Input that acts or a Command. A plugin that isn't answering a shell message gets
+Denied for every shell call, so a panel or a node can't make one. The calls go to the app's
+`ShellActions`, which answers each with `()` or the id the call adds (Open window a window,
+Open panel a node, Split chart a chart); an answer of the wrong kind reaches the shell as
+Failed.
+
+**The calls' arguments.** Split chart takes a direction, side by side or one above the other,
+and a place, before the chart or after it, as `ChartLayout::split` does. Set symbol and Set
+timeframe take a string that isn't empty. Run command names its window, since a command runs
+as if its chord were pressed there, and its command by the plugin that offers it, or nil for
+the app's, and its id. Open settings names the node whose form opens, the target layer (node,
+chart, window, workspace, your defaults or preset), its variant (every symbol and timeframe,
+the chart's symbol, its timeframe, or both) and the view, primary or full, the targets
+[ADR 0062](0062-layered-settings-presets-and-sharing.md) offers for a node's form.
+
+**Installed carries what a command palette and a context menu need.** Each command has the
+plugin that offers it or nil for the app, its id, its title, every chord the keymap binds to it
+now, and the context menus it is in, so the shell can draw the chart-plot menu from them.
+
+**View's answer is checked.** An answer that shows the layout twice, a chart alone with the
+layout or twice, or a panel twice doesn't decode. An item that names a chart or panel the View
+didn't list fails the shell, as an answer that doesn't decode does. Areas, regions, draw
+commands and the text area are in the window's pixels.
+
+**Failures.** An error answer to Start, Theme, Installed or View fails the shell. An error
+answer to Input, Command or Save fails that message only. An answer that doesn't decode, such
+as a Handled with wake set, or that answers another request fails the shell, whatever the
+message.
+
+**No permissions and no services, whatever its other roles.** Permissions are a plugin's, so a
+manifest that lists the shell role with any permission doesn't decode, even beside a panel
+role, and the SDK's `const` check refuses it when the plugin builds. Services sit in a section
+of their own, so the host refuses a shell that provides or needs one when it reads them.
+Commands and theme tokens stay allowed.

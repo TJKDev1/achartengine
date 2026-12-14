@@ -55,6 +55,21 @@
 //! - **Input**, with one pointer, wheel, key, touch or text event. The plugin answers whether it
 //!   used it (`Handled::used`), needs a View, wants its node woken, and the cursor to show.
 //!
+//! A shell plugin arranges every window of the app (ADR 0064). It is one instance outside the
+//! graph, which answers the [`shell`] module's [`ShellRequest`](shell::ShellRequest) with a
+//! [`ShellResponse`](shell::ShellResponse):
+//!
+//! - **Theme** and **Input**, as a panel's, the Input naming its window;
+//! - **Start**, with the state it saved last, and **Save**, which asks for its state;
+//! - **Installed**, with the panel plugins and the commands it can offer;
+//! - **View**, with one window's size, areas, charts, panels and keyboard target. The shell
+//!   answers with the window's items: its own drawing, the charts and the panels, each in an
+//!   area;
+//! - **Command**, one of the shell's own commands.
+//!
+//! While it handles a press, a key or a Command, the shell may change the app through the host
+//! calls 17 to 32, [`HostRequest::Shell`].
+//!
 //! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
 //! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its
 //! catalog: it answers with no ports and gets Updates as a node does, in which it serves the
@@ -87,7 +102,7 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
-//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel |
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel, `5` shell; a shell lists no permissions |
 //! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
@@ -104,7 +119,13 @@
 //! | Draw series request | `[8, settings: bin, frame]` |
 //! | Theme request | `[9, lengths: [[name: str, pixels: f32], ...], durations: [[name: str, millis], ...], plugin lengths, plugin durations]`, the plugin's tokens by short name |
 //! | View request | `[10, size: [width: f32, height: f32], step: 0 to 3, focused: bool]` |
-//! | Input request | `[11, window: nil, event]` |
+//! | Input request | `[11, window: nil, event]` to a panel, `[11, window, event, chart or nil]` to the shell, the chart only for a secondary-button press on one |
+//! | Start request | `[12, state: bin or nil]` |
+//! | Installed request | `[13, panels: [[plugin: str, name: str], ...], commands: [[plugin: str or nil, id: str, title: str, chords: [chord, ...], menus: [context, ...]], ...]]`, chord and context as in the `achart.commands` section |
+//! | Shell's view request | `[14, window, size: [width: f32, height: f32], content: rect, title bar: rect or nil, charts: [[chart, symbol: str, timeframe: str, link group or nil, readout: str or nil], ...], panels: [[node, plugin: str, title: str], ...], keyboard target]` |
+//! | Command request | `[15, command: str, window]` |
+//! | Save request | `[16]` |
+//! | Keyboard target | `[0]` the shell, `[1, chart]` or `[2, node]` |
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
@@ -120,6 +141,9 @@
 //! | Done response | `[10]` |
 //! | Viewed response | `[11, commands: [command, ...], title: str, text area: [field: rect, caret: rect] or nil, popover: [rect, [command, ...]] or nil]` |
 //! | Handled response | `[12, used: bool, redraw: bool, wake: bool, cursor]`; cursor `0` arrow, `1` hand, `2` text, `3` resize left-right, `4` resize up-down |
+//! | Shell's viewed response | `[13, items: [item, ...], text area: [field: rect, caret: rect] or nil]` |
+//! | Item | `[0, step, commands: [command, ...], regions: [rect, ...]]` the shell's drawing, `[1, area: rect, chart or nil]` the whole chart layout or one chart alone, or `[2, node, area: rect, step]` a panel |
+//! | Saved response | `[14, state: bin]` |
 //! | Event | `[0, action, point, modifiers]` pointer, `[1, point, delta, modifiers]` wheel, `[2, key, unmodified: key, state, modifiers]` key, `[3, phase, finger, point]` touch, `[4]` focus gained, `[5]` focus lost, `[6, text: str, cursor: [start, end] or nil]` preedit, or `[7, text: str]` commit |
 //! | Pointer action | `[0]` moved, `[1, button]` pressed, `[2, button]` released, or `[3]` left; button `[0]` primary, `[1]` secondary, `[2]` middle, `[3]` back, `[4]` forward, or `[5, number]` |
 //! | Wheel delta | `[0, x: f32, y: f32]` in lines, or `[1, x: f32, y: f32]` in pixels |
@@ -181,6 +205,7 @@
 //! | Respond host call | `[14, request, response: bin]` |
 //! | Handle commands host call | `[15]` |
 //! | Measure text host call | `[16, content: str, size: f32, font, weight]` |
+//! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]`, `[27, chart, timeframe: str]`, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -192,10 +217,7 @@
 //! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
 //! | Call values, in a call result's `bin` | see [`CallValue`] |
 //!
-//! ABI version 11 numbers the messages of the series, panel and shell roles, so each lands
-//! without another version. The series role's and the panel's are above. Until the shell's
-//! exist, a manifest that lists its role is refused with [`ManifestError::UnsupportedRole`],
-//! and a message with one of its tags doesn't decode.
+//! ABI version 11 numbers the messages of the series, panel and shell roles:
 //!
 //! | Role | Manifest | Requests | Responses | Host calls |
 //! |------|----------|----------|-----------|------------|
@@ -203,9 +225,9 @@
 //! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]` |
 //! | Shell ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) | `5` | Theme `9` and Input `11` as a panel's, Start `12`, Installed `13`, View `14`, Command `15`, Save `16` | Done `10`, Handled `12`, Viewed `13`, Saved `14` | `17` to `32` |
 //!
-//! Input is `[11, window or nil, event]`, the window nil for a panel, and its answer is
-//! `[12, handled, redraw, wake, cursor]`, where wake is always false for a shell. `InitCatalog`
-//! keeps request tag 17, after these.
+//! A panel's Input is `[11, nil, event]` and the shell's `[11, window, event, chart or nil]`,
+//! and both answer `[12, handled, redraw, wake, cursor]`, where wake is always false for a
+//! shell. `InitCatalog` keeps request tag 17, after these.
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -249,6 +271,7 @@ mod series;
 pub mod services;
 mod settings;
 pub mod settings_schema;
+pub mod shell;
 pub mod tags;
 mod tool;
 mod write;

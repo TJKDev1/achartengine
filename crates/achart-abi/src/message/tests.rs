@@ -587,8 +587,7 @@ fn a_call_result_of_too_few_fields_is_refused_before_its_outcome() {
 
 #[test]
 fn abi_11_numbers_every_request_and_response_once() {
-    use super::shell;
-    use crate::panel;
+    use crate::{panel, shell};
     let mut requests = vec![
         super::INIT,
         super::UPDATE,
@@ -633,7 +632,7 @@ fn abi_11_numbers_every_request_and_response_once() {
 }
 
 #[test]
-fn a_reserved_tag_doesnt_decode_yet() {
+fn a_panel_or_shell_tag_isnt_a_compute_message() {
     for tag in 9..=16 {
         assert_eq!(
             Request::decode(&[0x91, tag]),
@@ -641,7 +640,7 @@ fn a_reserved_tag_doesnt_decode_yet() {
                 expected: "a request: tag 0 to 8 or 17, with its fields",
                 at: 0
             }),
-            "request {tag}, which PanelRequest or the shell's issue decodes"
+            "request {tag}, which PanelRequest or ShellRequest decodes"
         );
     }
     for tag in 10..=14 {
@@ -651,7 +650,7 @@ fn a_reserved_tag_doesnt_decode_yet() {
                 expected: "a response: tag 0 to 9, with its fields",
                 at: 0
             }),
-            "response {tag}, which PanelResponse or the shell's issue decodes"
+            "response {tag}, which PanelResponse or ShellResponse decodes"
         );
     }
 }

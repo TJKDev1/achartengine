@@ -117,14 +117,14 @@ pub enum MenuContext {
 
 impl MenuContext {
     /// The context's number in the section.
-    const fn tag(self) -> u64 {
+    pub(crate) const fn tag(self) -> u64 {
         match self {
             Self::Chart => 0,
             Self::Node => 1,
         }
     }
 
-    fn from_tag(tag: u64) -> Option<Self> {
+    pub(crate) fn from_tag(tag: u64) -> Option<Self> {
         [Self::Chart, Self::Node]
             .into_iter()
             .find(|context| context.tag() == tag)

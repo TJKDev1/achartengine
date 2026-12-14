@@ -1,0 +1,759 @@
+use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
+use achart_abi::shell::{
+    Installed, Item, KeyboardTarget, PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand,
+    ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+};
+use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
+use achart_core::{ChartId, WindowId};
+use achart_draw::Rect;
+use achart_draw::input::{
+    Button, Input, Modifiers, PointerAction, PointerEvent, TextEvent, WheelDelta, WheelEvent,
+};
+use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::theme::{FontToken, WeightToken};
+use achart_draw::{Font, Point, Weight};
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use super::{PluginShell, ShellActions, ShellCallError, ShellFailure};
+use crate::test_runtime::{TestPlugin, TestRuntime};
+use crate::{Grants, HostServices, Limits, Logs, Plugin, PluginError, Runtime};
+
+/// Fuel for each message and its host calls: `alloc`, `call` and `free` cost one each, and each
+/// host call two more.
+const FUEL: u64 = 20;
+
+/// Measures every run as one pixel wide.
+struct OnePixel;
+
+impl Measure for OnePixel {
+    fn measure(&self, _run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: 1.0,
+            ascent: 1.0,
+            descent: 0.0,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+/// The app's side: records each call it carries out and answers with `answer`, or the answer
+/// the call's kind needs.
+#[derive(Default)]
+struct Recorder {
+    calls: Vec<String>,
+    answer: Option<Result<ShellCallAnswer, HostError>>,
+}
+
+impl ShellActions for Recorder {
+    fn act(&mut self, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
+        self.calls.push(format!("{call:?}"));
+        self.answer.clone().unwrap_or(Ok(match call.answer() {
+            ShellCallAnswer::Window(_) => ShellCallAnswer::Window(WindowId(6)),
+            ShellCallAnswer::Node(_) => ShellCallAnswer::Node(7),
+            ShellCallAnswer::Chart(_) => ShellCallAnswer::Chart(ChartId(8)),
+            ShellCallAnswer::Done => ShellCallAnswer::Done,
+        }))
+    }
+}
+
+struct Fixture {
+    shell: PluginShell<TestPlugin<HostServices>>,
+    actions: Rc<RefCell<Recorder>>,
+}
+
+impl Fixture {
+    /// A shell whose plugin answers with `responses`, each message on [`FUEL`].
+    fn new(responses: &[ShellResponse]) -> Self {
+        let actions = Rc::new(RefCell::new(Recorder::default()));
+        let services = HostServices::new(Logs::new(), Grants::default())
+            .with_measure(Rc::new(OnePixel))
+            .with_shell(Rc::<RefCell<Recorder>>::clone(&actions));
+        Self::with_services(services, responses, actions)
+    }
+
+    fn with_services(
+        services: HostServices,
+        responses: &[ShellResponse],
+        actions: Rc<RefCell<Recorder>>,
+    ) -> Self {
+        let link = services.link();
+        let limits = Limits {
+            fuel: FUEL,
+            memory_bytes: 1 << 17,
+            deadline_ticks: None,
+        };
+        let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+        plugin.responses = responses
+            .iter()
+            .map(|response| response.encode().unwrap())
+            .collect();
+        Self {
+            shell: PluginShell::new(plugin, link, FUEL),
+            actions,
+        }
+    }
+
+    /// Queues the host calls the plugin makes in its next answers, one list for each.
+    fn calls(&mut self, calls: Vec<Vec<HostRequest<'_>>>) {
+        self.shell.plugin.host_calls = calls
+            .into_iter()
+            .map(|calls| calls.iter().map(|call| call.encode().unwrap()).collect())
+            .collect();
+    }
+
+    /// The host's answers to the plugin's calls, decoded.
+    fn answers(&self) -> Vec<HostResponse> {
+        self.shell
+            .plugin
+            .host_answers
+            .iter()
+            .map(|answer| HostResponse::decode(answer).unwrap())
+            .collect()
+    }
+
+    fn requests(&self) -> Vec<ShellRequest> {
+        self.shell
+            .plugin
+            .requests
+            .iter()
+            .map(|request| ShellRequest::decode(request).unwrap())
+            .collect()
+    }
+
+    fn acted(&self) -> Vec<String> {
+        self.actions.borrow().calls.clone()
+    }
+}
+
+fn rect(x: f32) -> Rect {
+    Rect {
+        x,
+        y: 0.0,
+        width: 10.0,
+        height: 10.0,
+    }
+}
+
+fn window_view() -> WindowView {
+    WindowView {
+        window: WindowId(1),
+        width: 800.0,
+        height: 600.0,
+        content: rect(0.0),
+        title_bar: None,
+        charts: vec![WindowChart {
+            id: ChartId(2),
+            symbol: "BTCUSDT".into(),
+            timeframe: "1h".into(),
+            link: None,
+            readout: Some("1".into()),
+        }],
+        panels: vec![WindowPanel {
+            node: 3,
+            plugin: "achart.watchlist".into(),
+            title: "Watchlist".into(),
+        }],
+        keyboard: KeyboardTarget::Shell,
+    }
+}
+
+fn viewed(items: Vec<Item>) -> ShellResponse {
+    ShellResponse::Viewed(ShellViewed {
+        items,
+        text_area: None,
+    })
+}
+
+fn pointer(action: PointerAction) -> ShellInput {
+    ShellInput {
+        window: WindowId(1),
+        event: Event::Input(Input::Pointer(PointerEvent {
+            action,
+            point: Point::new(1.0, 1.0),
+            modifiers: Modifiers::NONE,
+        })),
+        chart: None,
+    }
+}
+
+fn press() -> ShellInput {
+    pointer(PointerAction::Pressed(Button::Primary))
+}
+
+const HANDLED: Handled = Handled {
+    used: true,
+    redraw: true,
+    wake: false,
+    cursor: Cursor::Hand,
+};
+
+fn handled() -> ShellResponse {
+    ShellResponse::Handled(HANDLED)
+}
+
+fn command() -> ShellCommand {
+    ShellCommand {
+        command: "focus-mode".into(),
+        window: WindowId(1),
+    }
+}
+
+fn error(message: &str) -> ShellResponse {
+    ShellResponse::Error(message.into())
+}
+
+const OPEN: HostRequest<'static> = HostRequest::Shell(ShellCall::OpenWindow);
+
+fn denied(message: &str) -> HostResponse {
+    HostResponse::Error(HostError {
+        kind: ErrorKind::Denied,
+        message: message.into(),
+    })
+}
+
+fn only_on_presses() -> HostResponse {
+    denied("the shell changes the app only while it handles a press, a key or one of its commands")
+}
+
+/// One item of each kind, naming what [`window_view`] lists.
+fn every_item() -> Vec<Item> {
+    vec![
+        Item::Drawing {
+            step: 1,
+            commands: Vec::new(),
+            regions: vec![rect(0.0)],
+        },
+        Item::Charts {
+            area: rect(1.0),
+            chart: Some(ChartId(2)),
+        },
+        Item::Panel {
+            node: 3,
+            area: rect(2.0),
+            step: 1,
+        },
+    ]
+}
+
+#[test]
+fn each_message_reaches_the_shell_and_comes_back() {
+    let state = vec![1, 2, 3];
+    let items = every_item();
+    let mut fixture = Fixture::new(&[
+        ShellResponse::Done,
+        ShellResponse::Done,
+        ShellResponse::Done,
+        viewed(items.clone()),
+        handled(),
+        ShellResponse::Done,
+        ShellResponse::Saved(state.clone()),
+    ]);
+    let installed = Installed {
+        panels: vec![PanelPlugin {
+            plugin: "achart.watchlist".into(),
+            name: "Watchlist".into(),
+        }],
+        commands: Vec::new(),
+    };
+    let shell = &mut fixture.shell;
+    assert_eq!(shell.start(Some(state.clone())), Ok(()));
+    assert_eq!(shell.theme(ThemeValues::default()), Ok(()));
+    assert_eq!(shell.installed(installed.clone()), Ok(()));
+    assert_eq!(
+        shell.view(window_view()),
+        Ok(ShellViewed {
+            items,
+            text_area: None
+        })
+    );
+    assert_eq!(shell.input(press()), Ok(HANDLED));
+    assert_eq!(shell.command(command()), Ok(()));
+    assert_eq!(shell.save(), Ok(state.clone()));
+    assert_eq!(shell.failed(), None);
+    assert_eq!(
+        fixture.requests(),
+        [
+            ShellRequest::Start(Some(state)),
+            ShellRequest::Theme(ThemeValues::default()),
+            ShellRequest::Installed(installed),
+            ShellRequest::View(window_view()),
+            ShellRequest::Input(press()),
+            ShellRequest::Command(command()),
+            ShellRequest::Save,
+        ]
+    );
+}
+
+#[test]
+fn an_error_to_start_theme_installed_or_view_fails_the_shell() {
+    type Send = fn(&mut PluginShell<TestPlugin<HostServices>>) -> Result<(), ShellCallError>;
+    let sends: [(&str, Send); 4] = [
+        ("start", |shell| shell.start(None)),
+        ("theme", |shell| shell.theme(ThemeValues::default())),
+        ("installed", |shell| shell.installed(Installed::default())),
+        ("view", |shell| shell.view(window_view()).map(|_| ())),
+    ];
+    for (name, send) in sends {
+        let mut fixture = Fixture::new(&[error("no"), ShellResponse::Done]);
+        let failure = ShellFailure::Refused("no".into());
+        assert_eq!(
+            send(&mut fixture.shell),
+            Err(ShellCallError::Failed(failure.clone())),
+            "{name}"
+        );
+        assert_eq!(fixture.shell.failed(), Some(&failure), "{name}");
+        assert_eq!(
+            fixture.shell.start(None),
+            Err(ShellCallError::Failed(failure)),
+            "{name}: a later message"
+        );
+        assert_eq!(fixture.shell.plugin.requests.len(), 1, "{name}: not sent");
+    }
+}
+
+#[test]
+fn an_error_to_input_command_or_save_fails_only_that_message() {
+    let mut fixture = Fixture::new(&[
+        error("not now"),
+        error("unknown command"),
+        error("can't save"),
+        ShellResponse::Done,
+    ]);
+    let shell = &mut fixture.shell;
+    assert_eq!(
+        shell.input(press()),
+        Err(ShellCallError::Plugin("not now".into()))
+    );
+    assert_eq!(
+        shell.command(command()),
+        Err(ShellCallError::Plugin("unknown command".into()))
+    );
+    assert_eq!(
+        shell.save(),
+        Err(ShellCallError::Plugin("can't save".into()))
+    );
+    assert_eq!(shell.failed(), None);
+    assert_eq!(shell.start(None), Ok(()), "the shell goes on");
+}
+
+#[test]
+fn an_answer_that_doesnt_decode_fails_the_shell() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.shell.plugin.responses = [vec![0x91, 99]].into();
+    let Err(ShellCallError::Failed(ShellFailure::Answer(message))) = fixture.shell.input(press())
+    else {
+        panic!("expected a failure")
+    };
+    assert!(
+        message.starts_with("couldn't decode the shell's answer"),
+        "{message}"
+    );
+    assert!(fixture.shell.failed().is_some());
+}
+
+#[test]
+fn a_handled_input_that_wakes_fails_the_shell() {
+    let wakes = PanelResponse::Handled(Handled {
+        wake: true,
+        ..Handled::default()
+    });
+    let mut fixture = Fixture::new(&[]);
+    fixture.shell.plugin.responses = [wakes.encode().unwrap()].into();
+    assert!(
+        matches!(
+            fixture.shell.input(press()),
+            Err(ShellCallError::Failed(ShellFailure::Answer(_)))
+        ),
+        "a handled input that wakes"
+    );
+}
+
+#[test]
+fn an_answer_to_another_request_fails_the_shell() {
+    type Send = fn(&mut PluginShell<TestPlugin<HostServices>>) -> Result<(), ShellCallError>;
+    let cases: [(Send, ShellResponse, &str); 7] = [
+        (
+            |shell| shell.start(None),
+            handled(),
+            "Start with a handled input",
+        ),
+        (
+            |shell| shell.theme(ThemeValues::default()),
+            ShellResponse::Saved(Vec::new()),
+            "Theme with its state",
+        ),
+        (
+            |shell| shell.installed(Installed::default()),
+            viewed(Vec::new()),
+            "Installed with a window's items",
+        ),
+        (
+            |shell| shell.view(window_view()).map(|_| ()),
+            ShellResponse::Done,
+            "View with done",
+        ),
+        (
+            |shell| shell.input(press()).map(|_| ()),
+            ShellResponse::Done,
+            "Input with done",
+        ),
+        (
+            |shell| shell.command(command()),
+            handled(),
+            "Command with a handled input",
+        ),
+        (
+            |shell| shell.save().map(|_| ()),
+            ShellResponse::Done,
+            "Save with done",
+        ),
+    ];
+    for (send, answer, what) in cases {
+        let mut fixture = Fixture::new(&[answer]);
+        let failure = ShellFailure::Answer(format!("the shell answered {what}"));
+        assert_eq!(
+            send(&mut fixture.shell),
+            Err(ShellCallError::Failed(failure.clone())),
+        );
+        assert_eq!(fixture.shell.failed(), Some(&failure));
+    }
+}
+
+#[test]
+fn a_trap_or_running_out_of_fuel_fails_the_shell() {
+    let mut fixture = Fixture::new(&[]);
+    let Err(ShellCallError::Failed(ShellFailure::Trapped(PluginError::Trap(_)))) =
+        fixture.shell.start(None)
+    else {
+        panic!("expected a trap")
+    };
+    assert!(fixture.shell.failed().is_some());
+
+    // Each message gets a fresh tank: two run on `FUEL`, and one that makes many calls doesn't.
+    let mut fixture = Fixture::new(&[ShellResponse::Done, ShellResponse::Done, handled()]);
+    assert_eq!(fixture.shell.start(None), Ok(()));
+    assert_eq!(fixture.shell.command(command()), Ok(()));
+    let logs = (0..FUEL)
+        .map(|_| HostRequest::Log {
+            level: LogLevel::Info,
+            message: "",
+        })
+        .collect();
+    fixture.calls(vec![logs]);
+    assert_eq!(
+        fixture.shell.input(press()),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(
+            PluginError::OutOfFuel
+        )))
+    );
+}
+
+#[test]
+fn a_view_runs_under_its_deadline_and_other_messages_dont() {
+    let mut fixture = Fixture::new(&[ShellResponse::Done, viewed(Vec::new())]);
+    fixture.shell.set_view_deadline(0).unwrap();
+    assert_eq!(fixture.shell.plugin.deadline, None, "set and put back");
+    assert_eq!(
+        fixture.shell.start(None),
+        Ok(()),
+        "no deadline outside a View"
+    );
+    assert_eq!(
+        fixture.shell.view(window_view()),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(
+            PluginError::DeadlineExceeded
+        )))
+    );
+    assert_eq!(
+        fixture.shell.plugin.deadline, None,
+        "put back after the View"
+    );
+
+    let mut fixture = Fixture::new(&[viewed(Vec::new())]);
+    fixture.shell.set_view_deadline(5).unwrap();
+    assert!(fixture.shell.view(window_view()).is_ok());
+    assert_eq!(fixture.shell.plugin.deadline, None);
+}
+
+#[test]
+fn a_view_places_only_what_it_lists() {
+    let alone = |chart| Item::Charts {
+        area: rect(0.0),
+        chart: Some(ChartId(chart)),
+    };
+    let panel = |node| Item::Panel {
+        node,
+        area: rect(0.0),
+        step: 1,
+    };
+    for item in [alone(9), panel(9)] {
+        let mut fixture = Fixture::new(&[viewed(vec![item.clone()])]);
+        let failure = ShellFailure::Answer(format!(
+            "the shell placed {item:?}, which the View doesn't list"
+        ));
+        assert_eq!(
+            fixture.shell.view(window_view()),
+            Err(ShellCallError::Failed(failure.clone()))
+        );
+        assert_eq!(fixture.shell.failed(), Some(&failure));
+    }
+    let listed = vec![
+        Item::Charts {
+            area: rect(0.0),
+            chart: None,
+        },
+        panel(3),
+    ];
+    let mut fixture = Fixture::new(&[viewed(listed)]);
+    assert!(fixture.shell.view(window_view()).is_ok());
+    let mut fixture = Fixture::new(&[viewed(vec![alone(2)])]);
+    assert!(fixture.shell.view(window_view()).is_ok());
+}
+
+#[test]
+fn the_shell_acts_during_a_press_a_key_or_a_command() {
+    let mut fixture = Fixture::new(&[handled(), ShellResponse::Done]);
+    let split = HostRequest::Shell(ShellCall::SplitChart {
+        chart: ChartId(2),
+        direction: achart_view::Direction::LeftToRight,
+        place: achart_view::Place::After,
+    });
+    let close = HostRequest::Shell(ShellCall::CloseWindow(WindowId(1)));
+    let panel = HostRequest::Shell(ShellCall::OpenPanel {
+        window: WindowId(1),
+        plugin: "achart.watchlist",
+    });
+    fixture.calls(vec![vec![OPEN, split, panel], vec![close]]);
+    assert!(fixture.shell.input(press()).is_ok());
+    assert!(fixture.shell.command(command()).is_ok());
+    assert_eq!(
+        fixture.answers(),
+        [
+            HostResponse::Value(6_u64.encode().unwrap()),
+            HostResponse::Value(8_u64.encode().unwrap()),
+            HostResponse::Value(7_u64.encode().unwrap()),
+            HostResponse::Value(().encode().unwrap()),
+        ]
+    );
+    assert_eq!(
+        fixture.acted(),
+        [
+            "OpenWindow",
+            "SplitChart { chart: ChartId(2), direction: LeftToRight, place: After }",
+            "OpenPanel { window: WindowId(1), plugin: \"achart.watchlist\" }",
+            "CloseWindow(WindowId(1))",
+        ]
+    );
+}
+
+#[test]
+fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
+    let moved = pointer(PointerAction::Moved);
+    let wheel = ShellInput {
+        event: Event::Input(Input::Wheel(WheelEvent {
+            point: Point::new(0.0, 0.0),
+            delta: WheelDelta::Lines { x: 0.0, y: 1.0 },
+            modifiers: Modifiers::NONE,
+        })),
+        ..press()
+    };
+    let focus = ShellInput {
+        event: Event::Text(TextEvent::FocusGained),
+        ..press()
+    };
+    let mut fixture = Fixture::new(&[
+        ShellResponse::Done,
+        ShellResponse::Done,
+        ShellResponse::Done,
+        viewed(Vec::new()),
+        handled(),
+        handled(),
+        handled(),
+        ShellResponse::Saved(Vec::new()),
+    ]);
+    fixture.calls(vec![vec![OPEN]; 8]);
+    let shell = &mut fixture.shell;
+    shell.start(None).unwrap();
+    shell.theme(ThemeValues::default()).unwrap();
+    shell.installed(Installed::default()).unwrap();
+    shell.view(window_view()).unwrap();
+    shell.input(moved).unwrap();
+    shell.input(wheel).unwrap();
+    shell.input(focus).unwrap();
+    shell.save().unwrap();
+    assert_eq!(fixture.answers(), vec![only_on_presses(); 8]);
+    assert!(fixture.acted().is_empty());
+}
+
+#[test]
+fn the_shell_makes_only_log_measure_and_its_own_calls() {
+    let mut fixture = Fixture::new(&[handled()]);
+    let run = Run {
+        content: "a",
+        size: 10.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    fixture.calls(vec![vec![
+        HostRequest::Log {
+            level: LogLevel::Info,
+            message: "hello",
+        },
+        HostRequest::MeasureText(run),
+        HostRequest::StorageKeys,
+        HostRequest::Publish {
+            topic: "symbol.1",
+            message: &[],
+        },
+    ]]);
+    fixture.shell.input(press()).unwrap();
+    let refused = denied("the shell makes only log, measure and its own calls");
+    assert_eq!(
+        fixture.answers(),
+        [
+            HostResponse::Done,
+            HostResponse::Value(OnePixel.measure(&run).encode().unwrap()),
+            refused.clone(),
+            refused,
+        ]
+    );
+}
+
+#[test]
+fn the_shell_measures_during_a_view() {
+    let mut fixture = Fixture::new(&[viewed(Vec::new())]);
+    let run = Run {
+        content: "a",
+        size: 10.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    fixture.calls(vec![vec![HostRequest::MeasureText(run)]]);
+    fixture.shell.view(window_view()).unwrap();
+    assert_eq!(
+        fixture.answers(),
+        [HostResponse::Value(
+            OnePixel.measure(&run).encode().unwrap()
+        )]
+    );
+}
+
+#[test]
+fn only_the_shell_makes_shell_calls() {
+    // A plugin answering no shell message, such as a node in an Update.
+    let actions = Rc::new(RefCell::new(Recorder::default()));
+    let services =
+        HostServices::new(Logs::new(), Grants::default())
+            .with_shell(Rc::<RefCell<Recorder>>::clone(&actions));
+    let link = services.link();
+    let limits = Limits {
+        fuel: FUEL,
+        memory_bytes: 1 << 17,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    let call = OPEN.encode().unwrap();
+    let region = crate::copy_in(&mut plugin, &call).unwrap();
+    let answer = plugin
+        .call("ask_host", &[region.ptr.into(), region.len.into()])
+        .unwrap();
+    let answer = crate::Region::unpack(*answer.first().unwrap());
+    let bytes = crate::copy_out(&mut plugin, answer).unwrap();
+    assert_eq!(
+        HostResponse::decode(&bytes),
+        Ok(denied(
+            "only the shell makes this call, while it handles a press, a key or one of its \
+             commands"
+        ))
+    );
+    assert!(actions.borrow().calls.is_empty());
+    drop(link);
+}
+
+#[test]
+fn the_apps_answer_reaches_the_shell() {
+    let mut fixture = Fixture::new(&[handled(), handled(), handled()]);
+    let refusal = HostError {
+        kind: ErrorKind::Malformed,
+        message: "no window 9".into(),
+    };
+    fixture.actions.borrow_mut().answer = Some(Err(refusal.clone()));
+    fixture.calls(vec![vec![HostRequest::Shell(ShellCall::CloseWindow(
+        WindowId(9),
+    ))]]);
+    fixture.shell.input(press()).unwrap();
+    // An answer of another kind than the call needs.
+    fixture.actions.borrow_mut().answer = Some(Ok(ShellCallAnswer::Done));
+    fixture.calls(vec![vec![OPEN]]);
+    fixture.shell.input(press()).unwrap();
+    fixture.actions.borrow_mut().answer = Some(Ok(ShellCallAnswer::Chart(ChartId(1))));
+    fixture.calls(vec![vec![HostRequest::Shell(ShellCall::Install)]]);
+    fixture.shell.input(press()).unwrap();
+    let failed = |message: &str| {
+        HostResponse::Error(HostError {
+            kind: ErrorKind::Failed,
+            message: message.into(),
+        })
+    };
+    assert_eq!(
+        fixture.answers(),
+        [
+            HostResponse::Error(refusal),
+            failed("the app answered OpenWindow with Done, another kind of answer"),
+            failed("the app answered Install with Chart(ChartId(1)), another kind of answer"),
+        ]
+    );
+}
+
+#[test]
+fn without_actions_the_calls_fail() {
+    let services = HostServices::new(Logs::new(), Grants::default());
+    let actions = Rc::new(RefCell::new(Recorder::default()));
+    let mut fixture = Fixture::with_services(services, &[handled(), handled()], actions);
+    fixture.calls(vec![vec![OPEN]]);
+    fixture.shell.input(press()).unwrap();
+    assert_eq!(
+        fixture.answers(),
+        [HostResponse::Error(HostError {
+            kind: ErrorKind::Failed,
+            message: "the app takes no shell calls".into(),
+        })]
+    );
+}
+
+#[test]
+fn calls_made_before_a_trap_stay_done() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.calls(vec![vec![OPEN]]);
+    assert!(matches!(
+        fixture.shell.input(press()),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
+    ));
+    assert_eq!(fixture.acted(), ["OpenWindow"]);
+}
+
+#[test]
+fn errors_say_what_went_wrong() {
+    assert_eq!(ShellCallError::Plugin("no".into()).to_string(), "no");
+    assert_eq!(
+        ShellCallError::Failed(ShellFailure::Refused("bad state".into())).to_string(),
+        "the shell failed: bad state"
+    );
+    assert_eq!(
+        ShellCallError::Failed(ShellFailure::Trapped(PluginError::OutOfFuel)).to_string(),
+        format!("the shell failed: {}", PluginError::OutOfFuel)
+    );
+    assert_eq!(
+        ShellCallError::Failed(ShellFailure::Answer("odd".into())).to_string(),
+        "the shell failed: odd"
+    );
+    assert_eq!(
+        ShellCallError::TooLarge.to_string(),
+        "the request is too large for the ABI"
+    );
+}

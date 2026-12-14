@@ -47,6 +47,7 @@ use core::fmt;
 use achart_draw::text::Run;
 
 use crate::read::Reader;
+use crate::shell::{ShellCall, is_shell_call};
 use crate::tool::{read_font, read_weight, write_font, write_weight};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -89,10 +90,7 @@ const RESPOND: u64 = 14;
 const HANDLE_COMMANDS: u64 = 15;
 /// Measures text, for a panel or the shell (ADR 0063).
 const MEASURE_TEXT: u64 = 16;
-/// The shell's calls, from opening a window to opening the install flow, in the order of
-/// ADR 0064's table.
-#[cfg_attr(not(test), expect(dead_code, reason = "#306 adds the shell's calls"))]
-const SHELL_CALLS: core::ops::RangeInclusive<u64> = 17..=32;
+// The shell's calls, 17 to 32, are the `shell` module's `ShellCall` (ADR 0064).
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -257,6 +255,12 @@ pub enum HostRequest<'a> {
     /// refuses it as Denied during an Update or an `OutputsFor`, so a node's outputs can't come
     /// to depend on the fonts of the machine.
     MeasureText(Run<'a>),
+    /// One of the shell's calls, which change the app for the user, tags 17 to 32 (ADR 0064).
+    /// The host answers it at once with [`HostResponse::Value`], whose value is `()` or the id
+    /// [`ShellCall::answer`] names, while the shell handles an Input that
+    /// [`acts`](crate::shell::ShellInput::acts) or one of its commands, and refuses it as Denied
+    /// at any other time and from any other plugin.
+    Shell(ShellCall<'a>),
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -361,6 +365,7 @@ impl<'a> HostRequest<'a> {
             }
             Self::HandleCommands => write_bare(&mut writer, HANDLE_COMMANDS),
             Self::MeasureText(run) => write_measure_text(&mut writer, run),
+            Self::Shell(call) => call.write(&mut writer),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -389,7 +394,8 @@ impl<'a> HostRequest<'a> {
             | Self::Serve { .. }
             | Self::Respond { .. }
             | Self::HandleCommands
-            | Self::MeasureText(_) => None,
+            | Self::MeasureText(_)
+            | Self::Shell(_) => None,
         }
     }
 
@@ -413,6 +419,7 @@ impl<'a> HostRequest<'a> {
         Ok(request)
     }
 
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     fn read(reader: &mut Reader<'a>) -> Result<Self, Unread> {
         let fields = reader.array("a host call: an array")?;
         let tag = reader.uint("a host call's tag: an integer")?;
@@ -474,6 +481,7 @@ impl<'a> HostRequest<'a> {
             PUBLISH | SUBSCRIBE | HANDLE_COMMANDS => read_bus(reader, tag, fields)?,
             CALL_SERVICE | SERVE | RESPOND => service::read(reader, tag, fields)?,
             MEASURE_TEXT => read_measure_text(reader, fields)?,
+            tag if is_shell_call(tag) => Self::Shell(ShellCall::read(reader, tag, fields)?),
             tag => return Err(Unread::Unknown(tag)),
         })
     }

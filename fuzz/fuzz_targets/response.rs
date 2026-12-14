@@ -1,10 +1,12 @@
-//! `Response::decode` and the panel's `PanelResponse::decode` on any bytes: what the host reads
+//! `Response::decode` the panel's `PanelResponse::decode` and the shell's
+//! `ShellResponse::decode` on any bytes: what the host reads
 //! back from a plugin's `call`.
 
 #![no_main]
 
 use achart_abi::Response;
 use achart_abi::panel::PanelResponse;
+use achart_abi::shell::ShellResponse;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -14,6 +16,18 @@ fuzz_target!(|bytes: &[u8]| {
             .encode()
             .expect("a decoded panel response fits in u32 lengths");
         let again = PanelResponse::decode(&encoded).expect("an encoded panel response decodes");
+        assert_eq!(
+            again.encode().expect("it encoded once"),
+            encoded,
+            "decode, encode, decode is stable"
+        );
+    }
+    // So are the shell's (ADR 0064).
+    if let Ok(shell) = ShellResponse::decode(bytes) {
+        let encoded = shell
+            .encode()
+            .expect("a decoded shell response fits in u32 lengths");
+        let again = ShellResponse::decode(&encoded).expect("an encoded shell response decodes");
         assert_eq!(
             again.encode().expect("it encoded once"),
             encoded,

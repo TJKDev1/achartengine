@@ -44,25 +44,8 @@ const INIT_CATALOG: u64 = 17;
 
 // The panel role's requests and responses, 9 to 11 and 10 to 12, are the `panel` module's
 // `PanelRequest` and `PanelResponse`, so a plugin of another role doesn't link their codec
-// (ADR 0063). The shell role's, which ABI version 11 reserves, don't decode until #306 gives
-// them variants.
-
-/// The shell role's own requests and responses (ADR 0064, #306), beside the panel's Theme and
-/// Input.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "#306 gives the shell role its messages")
-)]
-mod shell {
-    pub(super) const START: u64 = 12;
-    /// The installed panel plugins and the commands, named apart from a source's catalog.
-    pub(super) const INSTALLED: u64 = 13;
-    pub(super) const VIEW: u64 = 14;
-    pub(super) const COMMAND: u64 = 15;
-    pub(super) const SAVE: u64 = 16;
-    pub(super) const VIEWED: u64 = 13;
-    pub(super) const SAVED: u64 = 14;
-}
+// (ADR 0063). The shell role's, 12 to 16 and 13 to 14, are the `shell` module's `ShellRequest`
+// and `ShellResponse` (ADR 0064).
 
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
