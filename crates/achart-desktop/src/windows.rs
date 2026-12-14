@@ -5,6 +5,9 @@
 //! workspace and open from one (ADR 0066).
 
 mod edit;
+mod panels;
+
+pub use panels::{PlacedPanel, Placement, Routed};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -18,6 +21,7 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener};
 use achart_view::{Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, LinkGroup};
 use achart_workspace::{MAX_WINDOW_KEY, SavedWindow, WindowsError, check_windows};
+use panels::{ForCharts, PanelState};
 use winit::dpi::PhysicalSize;
 
 use crate::theme::saved::ThemeLayer;
@@ -77,6 +81,8 @@ pub enum WindowError {
     Saved(WindowsError),
     /// The host refused the graph's edit of a window or a chart.
     Edit(StackError),
+    /// The window has no panel with this node.
+    NoSuchPanel(NodeId),
 }
 
 impl fmt::Display for WindowError {
@@ -89,6 +95,7 @@ impl fmt::Display for WindowError {
             Self::Layout(error) => write!(f, "{error}"),
             Self::Saved(error) => write!(f, "{error}"),
             Self::Edit(error) => write!(f, "{error}"),
+            Self::NoSuchPanel(node) => write!(f, "the window has no panel with {node}"),
         }
     }
 }
@@ -99,7 +106,7 @@ impl std::error::Error for WindowError {
             Self::Layout(error) => Some(error),
             Self::Saved(error) => Some(error),
             Self::Edit(error) => Some(error),
-            Self::NoSuchWindow(_) | Self::SameWindow(_) => None,
+            Self::NoSuchWindow(_) | Self::SameWindow(_) | Self::NoSuchPanel(_) => None,
         }
     }
 }
@@ -185,6 +192,8 @@ pub struct ChartWindow {
     chart_themes: BTreeMap<ChartId, ThemeLayer>,
     /// The themes resolved from the stack and the layers, which change only when they do.
     themed: Themed,
+    /// Where its panels are, and which has the keyboard and the pointer (ADR 0063).
+    panel_state: PanelState,
 }
 
 /// A window's themes, resolved from the app's [`ThemeStack`] and the window's layers.
@@ -252,6 +261,7 @@ impl ChartWindow {
             theme: ThemeLayer::new(WINDOW_LAYER),
             chart_themes: BTreeMap::new(),
             themed: Themed::default(),
+            panel_state: PanelState::default(),
         }
     }
 
@@ -288,7 +298,7 @@ impl ChartWindow {
     fn area(&self, chart: ChartId, size: PhysicalSize<u32>) -> Option<Area> {
         self.layout
             .as_ref()?
-            .areas(window_area(size))
+            .areas(self.charts_area(size))
             .into_iter()
             .find(|&(id, _)| id == chart)
             .map(|(_, area)| area)
@@ -371,7 +381,10 @@ impl ChartWindow {
     /// The chart under `point` in a window of `size`, with its area.
     fn chart_at(&self, point: Point, size: PhysicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
-        let id = self.layout.as_ref()?.chart_at(x, y, window_area(size))?;
+        let id = self
+            .layout
+            .as_ref()?
+            .chart_at(x, y, self.charts_area(size))?;
         Some((id, self.area(id, size)?))
     }
 }
@@ -824,6 +837,7 @@ impl Windows {
                 self.close_view(key);
                 continue;
             }
+            window.panel_state.keep(&panels);
             window.panels = panels;
             window.retheme(self.stack.as_ref());
         }
@@ -893,15 +907,6 @@ impl Windows {
     #[must_use]
     pub fn focused(&self) -> Option<WindowKey> {
         self.focused
-    }
-
-    /// Records that the window `key` got the keyboard, or lost it.
-    pub fn set_focused(&mut self, key: WindowKey, focused: bool) {
-        if focused && self.open.contains_key(&key) {
-            self.focused = Some(key);
-        } else if self.focused == Some(key) {
-            self.focused = None;
-        }
     }
 
     /// Moves the chart `chart` from the window it is in to the window `to`, beside a chart there,
@@ -984,48 +989,71 @@ impl Windows {
         Ok(closed)
     }
 
-    /// Acts on `input` in the window `key`, of `size`, and says whether the window should
-    /// draw again. Other windows may have changed too, once the bus delivers the crosshair
-    /// this publishes and [`receive`](Self::receive) applies it.
+    /// Acts on `input` in the window `key`, of `size`, and says whether the windows should draw
+    /// again and whether a chart or a panel used it. Other windows may have changed too, once
+    /// the bus delivers the crosshair this publishes and [`receive`](Self::receive) applies it.
+    ///
+    /// Panels get it first (ADR 0063): a pointer event goes to the panel that captured the
+    /// pointer with a press, else to the focused panel's popover if it holds the point, else to
+    /// the topmost [placed](Self::place) panel under it, and the panel or chart it left gets
+    /// [`PointerAction::Left`]. A press moves the window's keyboard to the panel or the chart it
+    /// lands on, which closes a popover elsewhere. A press on a failed panel's notice restarts
+    /// or closes the panel. A key goes to the panel with the keyboard, if one has it, and to the
+    /// focused chart otherwise. The app checks the chords it reserves before calling this, and
+    /// runs the [`Keymap`](crate::Keymap) for a key nothing used, so a text field gets the
+    /// letters a command is bound to.
+    ///
+    /// A panel's answer may wake its node, which runs at the next step.
     ///
     /// # Errors
     ///
     /// As [`ChartView::input`].
     pub fn input(
         &mut self,
-        graph: &Graph,
+        host: &mut Host,
         key: WindowKey,
         input: &Input,
         size: PhysicalSize<u32>,
-    ) -> Result<bool, DesktopError> {
-        let Some(window) = self.open.get_mut(&key) else {
-            return Ok(false);
+    ) -> Result<Routed, DesktopError> {
+        let mut routed = Routed::default();
+        let (to_charts, taken) = match self.route_to_panel(host, key, input, &mut routed) {
+            ForCharts::Nothing => return Ok(routed),
+            ForCharts::Leave(event) => (Input::Pointer(event), true),
+            ForCharts::All => (input.clone(), false),
         };
-        let moves = match input {
+        let graph = host.graph();
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(routed);
+        };
+        let moves = match &to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
                 let Some((id, _)) = window.chart_at(event.point, size) else {
-                    return Ok(false);
+                    return Ok(routed);
                 };
-                view_moved(window, graph, id, input, size)?
+                view_moved(window, graph, id, &to_charts, size)?
             }
             Input::Touch(event) => {
                 let Some(id) = touched_chart(window, event, size) else {
-                    return Ok(false);
+                    return Ok(routed);
                 };
-                view_moved(window, graph, id, input, size)?
+                view_moved(window, graph, id, &to_charts, size)?
             }
             Input::Key(_) => {
                 let Some(focus) = window.focus else {
-                    return Ok(false);
+                    return Ok(routed);
                 };
-                view_moved(window, graph, focus, input, size)?
+                view_moved(window, graph, focus, &to_charts, size)?
             }
         };
         for (chart, time) in moves.moved {
             self.share_crosshair(key, chart, time);
         }
-        Ok(moves.changed)
+        routed.redraw |= moves.changed;
+        if !taken {
+            routed.used = moves.changed;
+        }
+        Ok(routed)
     }
 
     /// Shows `symbol` on the chart `chart` of the window `key` and on every chart linked to it
@@ -1155,7 +1183,7 @@ impl Windows {
         let Some(layout) = window.layout.as_ref() else {
             return Ok(Vec::new());
         };
-        let whole = window_area(size);
+        let whole = window.charts_area(size);
         let mut commands = Vec::new();
         for (id, area) in layout.areas(whole) {
             if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {

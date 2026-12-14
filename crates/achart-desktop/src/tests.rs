@@ -38,7 +38,12 @@ fn errors_explain_themselves() {
         (DesktopError::Node(node()), "node error: no", true),
         (
             DesktopError::NotANode("a.b".into()),
-            "`a.b` is neither a compute nor a sink plugin",
+            "`a.b` is none of a compute, a sink and a panel plugin",
+            false,
+        ),
+        (
+            DesktopError::NotAPanel("a.b".into()),
+            "`a.b` isn't a panel plugin",
             false,
         ),
         (

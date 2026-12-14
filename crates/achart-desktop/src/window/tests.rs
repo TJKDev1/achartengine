@@ -243,7 +243,7 @@ fn one_window_passes_everything_to_its_app_until_closed() {
     );
     one.step_failed(DesktopError::Step(Vec::new())).unwrap();
     assert_eq!(one.app.failed, 1, "the app decides about a failed step");
-    one.focused(ONLY, true);
+    assert!(!one.focused(&mut host, ONLY, true), "nothing to draw");
     assert_eq!(one.theme(), None, "the window's theme");
     let light = Theme::new(Mode::Light);
     one.app.theme = Some(light.clone());
@@ -454,7 +454,9 @@ impl MultiWindowApp for MultiDefaults {
         Ok(())
     }
 
-    fn focused(&mut self, _: WindowKey, _: bool) {}
+    fn focused(&mut self, _: &mut Host, _: WindowKey, _: bool) -> bool {
+        false
+    }
 }
 
 impl App for Defaults {
@@ -782,7 +784,7 @@ fn an_exit_error_names_the_failure_and_the_save() {
     assert_eq!(
         error.to_string(),
         "no plugin `a` is loaded, and the save before exiting failed: \
-         `b` is neither a compute nor a sink plugin"
+         `b` is none of a compute, a sink and a panel plugin"
     );
 }
 

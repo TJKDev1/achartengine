@@ -356,6 +356,8 @@ fn running_out_of_fuel_fails_the_panel() {
         panic!("the View ran out of fuel");
     };
     assert_eq!(error, PluginError::OutOfFuel);
+    let usage = fixture.panel.link.meter().take_panel().unwrap();
+    assert_eq!(usage.views.fuel, Some(FUEL), "it spent the whole tank");
     assert!(fixture.update().is_err(), "the node failed with it");
 }
 

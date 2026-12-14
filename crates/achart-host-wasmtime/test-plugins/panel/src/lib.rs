@@ -10,7 +10,10 @@
 //! and a text measure in each update, and its title lists what the host answered, so a test
 //! can see which calls the host takes when. With `buttons` set to a number, it draws that many
 //! buttons in rows of ten, each with a label it measures, and only the first counts clicks, so
-//! a benchmark can view a panel of 100 widgets (ADR 0070).
+//! a benchmark can view a panel of 100 widgets (ADR 0070). With `fail` set to `trap`, each View
+//! and Input traps, and with `spin`, each View measures text until the host stops it, so a
+//! host's tests fail a panel without depending on the machine's speed. The probe also notes
+//! where the pointer left the panel, and asks for a redraw to show it.
 
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -40,6 +43,19 @@ struct Clicker {
     buttons: usize,
     /// Where the last View put the buttons, which Input hit-tests until the next View.
     placed: Vec<Rect>,
+    /// How each View fails, if it does.
+    fail: Fail,
+}
+
+/// How a View fails, for a host's tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fail {
+    /// It doesn't.
+    Never,
+    /// A View or an Input traps.
+    Trap,
+    /// It measures text until the host stops it, by fuel or a deadline.
+    Spin,
 }
 
 /// The width of each button's cell after the first, in pixels.
@@ -108,6 +124,33 @@ impl Clicker {
     /// Whether `point` is over a button the last View placed.
     fn over_button(&self, point: Point) -> bool {
         self.placed.iter().any(|&rect| contains(rect, point))
+    }
+
+    /// Traps or probes before an Input, as the settings ask, and returns the answer to the
+    /// event if that settled it.
+    fn before_input(&mut self, event: &panel::Event) -> Result<Option<Handled>, String> {
+        if self.fail == Fail::Trap {
+            trap()?;
+        }
+        self.probe_storage("input");
+        Ok(self.probe_left(event).then(|| Handled {
+            redraw: true,
+            ..Handled::default()
+        }))
+    }
+
+    /// Notes where the pointer left the panel, when the settings ask, and says whether it did,
+    /// so the panel asks for a redraw to show the note.
+    fn probe_left(&mut self, event: &panel::Event) -> bool {
+        if let panel::Event::Input(Event::Pointer(pointer)) = event
+            && self.probe
+            && pointer.action == PointerAction::Left
+        {
+            let Point { x, y } = pointer.point;
+            self.answers.push(format!("left at {x} {y}"));
+            return true;
+        }
+        false
     }
 
     /// Tries a storage call, when the settings ask, and notes what the host answered.
@@ -193,6 +236,7 @@ impl Panel for Clicker {
         measure: &dyn Measure,
     ) -> Result<Viewed, String> {
         self.probe_storage("view");
+        fail(self.fail, measure)?;
         let layout = self.layout(lengths, measure);
         let Layout {
             button,
@@ -225,21 +269,7 @@ impl Panel for Clicker {
                 height: layout.metrics.height(),
             },
         });
-        let popover = (self.menu && view.focused).then(|| {
-            let rect = Rect {
-                x: button.x,
-                y: button.y + button.height,
-                width: button.width,
-                height: 2.0 * size,
-            };
-            Popover {
-                rect,
-                commands: vec![Command::FillRects {
-                    color: ColorToken::Surface2.into(),
-                    rects: vec![rect],
-                }],
-            }
-        });
+        let popover = (self.menu && view.focused).then(|| menu(button, size));
         commands.extend(self.place(button, padding, size, measure));
         let title = if self.probe {
             self.answers.join("; ")
@@ -260,7 +290,9 @@ impl Panel for Clicker {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<Handled, String> {
-        self.probe_storage("input");
+        if let Some(handled) = self.before_input(event)? {
+            return Ok(handled);
+        }
         let button = self.first_button(lengths, measure);
         let redrawn = |cursor| Handled {
             used: true,
@@ -318,6 +350,44 @@ impl Panel for Clicker {
     }
 }
 
+/// The menu, drawn as the popover below `button`, two text sizes high.
+fn menu(button: Rect, size: f32) -> Popover {
+    let rect = Rect {
+        x: button.x,
+        y: button.y + button.height,
+        width: button.width,
+        height: 2.0 * size,
+    };
+    Popover {
+        rect,
+        commands: vec![Command::FillRects {
+            color: ColorToken::Surface2.into(),
+            rects: vec![rect],
+        }],
+    }
+}
+
+/// Fails a View as `how` says. Natively a trap is an error, since only a wasm build can trap.
+fn fail(how: Fail, measure: &dyn Measure) -> Result<(), String> {
+    match how {
+        Fail::Never => Ok(()),
+        Fail::Trap => trap(),
+        Fail::Spin => loop {
+            let _metrics = measure.measure(&run("spin", 10.0));
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn trap() -> Result<(), String> {
+    core::arch::wasm32::unreachable()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn trap() -> Result<(), String> {
+    Err("a View traps in a wasm build".into())
+}
+
 /// Button `index` after the first, which sits at `first`, in rows of [`ROW`] cells
 /// [`CELL_WIDTH`] wide: its rect and its fill and label, which it measures.
 fn extra_button(
@@ -363,8 +433,9 @@ fn cells(count: usize) -> f32 {
 }
 
 /// Builds the button, labelled "Clicks", from the settings: `probe`, if true, tries host calls,
-/// and `buttons`, if set, is how many buttons to draw. A `probe` that isn't a bool, or a
-/// `buttons` that isn't a number from 1 to 10,000, refuses the settings.
+/// and `buttons`, if set, is how many buttons to draw. `fail`, if set, is `trap` or `spin`. A
+/// `probe` that isn't a bool, a `buttons` that isn't a number from 1 to 10,000, or another
+/// `fail`, refuses the settings.
 fn clicker(settings: &Settings) -> Result<Clicker, String> {
     let probe = settings.get("probe").is_some() && settings.bool("probe")?;
     let buttons = match settings.get("buttons") {
@@ -373,6 +444,14 @@ fn clicker(settings: &Settings) -> Result<Clicker, String> {
             .ok()
             .filter(|buttons| (1..=10_000).contains(buttons))
             .ok_or("buttons must be from 1 to 10,000")?,
+    };
+    let fail = match settings.get("fail") {
+        None => Fail::Never,
+        Some(_) => match settings.str("fail")? {
+            "trap" => Fail::Trap,
+            "spin" => Fail::Spin,
+            _ => return Err("fail must be trap or spin".into()),
+        },
     };
     Ok(Clicker {
         label: "Clicks".into(),
@@ -384,6 +463,7 @@ fn clicker(settings: &Settings) -> Result<Clicker, String> {
         answers: Vec::new(),
         buttons,
         placed: Vec::new(),
+        fail,
     })
 }
 

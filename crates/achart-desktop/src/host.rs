@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use achart_chart::SeriesInstances;
 use achart_core::{Graph, Journal, NodeDescription, NodeId, Rng, Timestamp};
+use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
@@ -22,6 +23,8 @@ use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
 use factory::Linked;
+use panel::ViewWatch;
+pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
 pub use settings_stack::{
     EntryError, LayerTarget, OpenEntry, OpenedEntry, StackError, Subject, TargetScope, Variant,
@@ -51,6 +54,11 @@ pub const MEMORY_BYTES: usize = 256 << 20;
 /// It also runs the catalogs of the sources the app's symbol picker lists, outside the graph
 /// ([`open_catalog`](Self::open_catalog), ADR 0067), each with a store of its own in a second
 /// [`FileStorage`] that no workspace holds.
+///
+/// A plugin with the panel role runs as a node owned by a window, and between steps the host
+/// sends it the theme's lengths, asks it what to draw and passes it input (ADR 0063).
+/// [`Windows`](crate::Windows) places the panels, routes their input and draws them; the host
+/// keeps each panel's last draw list and asks for a new one only when it may be stale.
 pub struct Host {
     graph: Graph,
     runtime: WasmtimeRuntime,
@@ -77,13 +85,19 @@ pub struct Host {
     series_kinds: BTreeMap<String, SeriesKind>,
     /// An instance of each of the graph's series.
     series: SeriesInstances,
+    /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
+    /// when panels' measure calls fail.
+    measurer: Option<Rc<TextMeasurer>>,
+    /// Stops a panel's View after 16 ms, once the app asks for it with
+    /// [`watch_views`](Self::watch_views).
+    view_watch: Option<ViewWatch>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
 struct Loaded {
     module: <WasmtimeRuntime as Runtime>::Module,
     manifest: Manifest,
-    /// The role its nodes take: compute, or sink if it has no compute role.
+    /// The role its nodes take: panel, else compute, else sink.
     role: Role,
     schema: Option<SettingsSchema>,
     services: Services,
@@ -146,6 +160,9 @@ impl Host {
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
             series: SeriesInstances::new(),
+            // The font is built into the renderer, so it doesn't fail to load in practice.
+            measurer: TextMeasurer::new().ok().map(Rc::new),
+            view_watch: None,
         }
     }
 
@@ -180,16 +197,17 @@ impl Host {
     /// # Errors
     ///
     /// [`DesktopError::Plugin`] if the manifest, settings schema, services or commands don't
-    /// read or wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has neither
-    /// the compute nor the sink role, and [`DesktopError::AlreadyLoaded`] if a plugin with its
-    /// id is loaded.
+    /// read or wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has
+    /// none of the compute, sink and panel roles, and [`DesktopError::AlreadyLoaded`] if a plugin
+    /// with its id is loaded.
     pub fn load_plugin(
         &mut self,
         wasm: &[u8],
         approved: &[Permission],
     ) -> Result<String, DesktopError> {
         let manifest = read_manifest(wasm)?;
-        let role = [Role::Compute, Role::Sink]
+        // A panel is a node that also draws, so the panel role comes first.
+        let role = [Role::Panel, Role::Compute, Role::Sink]
             .into_iter()
             .find(|role| manifest.roles.contains(role))
             .ok_or_else(|| DesktopError::NotANode(manifest.id.clone()))?;
@@ -361,6 +379,7 @@ impl std::fmt::Debug for Host {
 
 mod catalog;
 pub(crate) mod factory;
+mod panel;
 mod series;
 mod settings_stack;
 

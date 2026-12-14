@@ -269,9 +269,15 @@ impl<P: Plugin> PluginPanel<P> {
         let answer = self.plugin.set_fuel(self.fuel).map(|()| {
             let answer = call_export(&mut self.plugin, &request);
             // Read before the answer is checked, so a message that fails is recorded too. A
-            // failed call leaves the gauge unreadable, and the fuel unknown.
-            let left = self.plugin.fuel().ok();
-            (answer, left.map(|left| self.fuel.saturating_sub(left)))
+            // call that ran out of fuel spent all of it; another failed call leaves the gauge
+            // unreadable, and the fuel unknown.
+            let spent = if matches!(answer, Err(PluginError::OutOfFuel)) {
+                Some(self.fuel)
+            } else {
+                let left = self.plugin.fuel().ok();
+                left.map(|left| self.fuel.saturating_sub(left))
+            };
+            (answer, spent)
         });
         self.link.set_panel_message(None);
         let answer = match answer {

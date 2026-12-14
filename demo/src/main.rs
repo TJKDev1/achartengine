@@ -699,7 +699,10 @@ impl MultiWindowApp for Demo {
                 }
             }
         }
-        self.windows.input(host.graph(), window, input, size)
+        // The demo opens no panels, so the keymap runs before the windows see a key.
+        self.windows
+            .input(host, window, input, size)
+            .map(|routed| routed.redraw)
     }
 
     fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError> {
@@ -745,8 +748,8 @@ impl MultiWindowApp for Demo {
         Ok(())
     }
 
-    fn focused(&mut self, window: WindowKey, focused: bool) {
-        self.windows.set_focused(window, focused);
+    fn focused(&mut self, host: &mut Host, window: WindowKey, focused: bool) -> bool {
+        self.windows.set_focused(host, window, focused)
     }
 
     fn theme(&self) -> Option<&Theme> {

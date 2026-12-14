@@ -192,8 +192,11 @@ pub trait MultiWindowApp {
     /// Whatever stops the app; [`run_windows`] returns it.
     fn close_requested(&mut self, host: &mut Host, window: WindowKey) -> Result<(), DesktopError>;
 
-    /// The window `window` got the keyboard, or lost it.
-    fn focused(&mut self, window: WindowKey, focused: bool);
+    /// The window `window` got the keyboard from the system, or lost it. An app built on
+    /// [`Windows`](crate::Windows) passes it to
+    /// [`Windows::set_focused`](crate::Windows::set_focused), which tells the window's focused
+    /// panel. Returns whether the windows should draw again.
+    fn focused(&mut self, host: &mut Host, window: WindowKey, focused: bool) -> bool;
 
     /// The theme every window resolves its draw list's tokens with, as [`App::theme`] is for
     /// one window. An app that switches themes returns the new one and asks for a redraw, and
@@ -712,7 +715,9 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         Ok(())
     }
 
-    fn focused(&mut self, _: WindowKey, _: bool) {}
+    fn focused(&mut self, _: &mut Host, _: WindowKey, _: bool) -> bool {
+        false
+    }
 
     fn file_drop(
         &mut self,
@@ -1059,7 +1064,11 @@ impl<A: MultiWindowApp> Runner<A> {
                 // A window the app kept open may show why.
                 self.redraw_all();
             }
-            WindowEvent::Focused(focused) => self.app.focused(key, focused),
+            WindowEvent::Focused(focused) => {
+                if self.app.focused(&mut self.host, key, focused) {
+                    self.redraw_all();
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let Some(shown) = self.shown.get_mut(&key) {
                     shown.renderer.resize(size.width, size.height);

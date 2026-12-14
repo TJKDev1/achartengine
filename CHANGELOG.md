@@ -287,6 +287,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   - `Unplaced` has a `missing` field, `Missing::Chart` or `Missing::Pane`, and
     `Host::open_workspace` reports placements on a pane that is gone
     (`Workspace::drop_missing_panes`). `StackError` is `Clone` and `PartialEq`.
+- **desktop:** panels open in windows (#304, ADR 0063). `Windows::input` takes the host in
+  place of the graph and returns a `Routed`, with whether to draw again and whether a chart or
+  a panel used the event, in place of a `bool`. `WindowError` has a `NoSuchPanel` variant and
+  `DesktopError` a `NotAPanel` one, so exhaustive matches need new arms. `Host::load_plugin`
+  loads a plugin with the panel role, and its message for a plugin without a node role names the
+  panel role too. `Windows::place` and `Windows::set_focused` take the host, `set_focused`
+  returns whether to draw again, and `MultiWindowApp::focused` takes the host and returns the
+  same, so a window's focused panel hears when the window loses and gets the keyboard.
 - **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
 - **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
   field, so code that builds one adds `primary: false` (#474).
@@ -307,12 +315,35 @@ These change a public API or the plugin ABI. Only code written against `main` is
   chord, the explicit one wins and the `primary` one is shadowed. `chord_label` shows a chord by
   a `Platform`'s convention, `⇧⌘Z` on macOS and `Ctrl+Shift+Z` elsewhere, and
   `PrimaryModifier::portable` turns a recorded key press back into `primary` (#474, ADR 0056).
+- **Panels in desktop windows:** a plugin with the panel role opens in a window as a node the
+  window owns (#304, ADR 0063). `Windows::open_panel`, `open_panel_window` and `close_panel`
+  are host edits in one undo group, so an undo puts a closed panel back in its window, and
+  closing a window removes its panels in the same group. `Host::add_panel`, `panel_title`,
+  `panel_failed` and `meter` are new.
+- **Panel placement:** a public `Placement` of `PlacedPanel`s, which `Windows::place` sets, says
+  where a window's charts and each shown panel go, for an app without a shell and for tests. A
+  panel the window owns that isn't placed is hidden and keeps running (#304).
+- **Panel input:** `Windows::input` gives the pointer to what a press captured it for, a panel
+  or the charts, then the focused panel's popover, then the topmost panel under it, with
+  `PointerAction::Left` for the panel it left. A finger stays with what it touched first. A
+  press or a touch moves the window's keyboard, and a key goes to the panel with the keyboard,
+  so the app runs its keymap only for a key nothing used. `Windows::text` hands it the input
+  method's text, `focus_panel` moves focus, and `cursor` and `text_area` give the cursor the
+  panel asked for and its caret in the window's pixels (#304).
+- **Panel drawing:** `Windows::draw_panels` draws each panel's surface and list in a clip to its
+  area on its step of the surfaces, the focused panel's popover on step 2 clipped to the
+  window, a failed panel's notice with restart and close buttons, and an error mark on the last
+  list when a View answers with an error. The host sends a Theme before the first View and when
+  a length, duration, font or weight changes, and asks for a View only after a step that
+  updated the node, an Input that asked for a redraw, a resize, a focus change or a Theme. The
+  window keeps each resolved list until it changes (#304).
+- **Panel deadline and fonts:** `Host::watch_views` stops a View's calls after 16 ms, and
+  `Host::fonts_changed` moves the native measurer's generation on (#304).
 - **host:** a panel's Theme, View and Input messages are counted in its node's `Meter`, apart
   from its updates: `Meter::take_panel` gives a `PanelUsage` with the count, fuel, ticks and
   slowest ticks of each kind, and `Meter::updates` counts the node's updates (#455).
 - **frontend-wgpu:** `TextMeasurer::next_generation` moves the measurer's
   `Measure::generation` on, after the fonts or the scale the host shapes with changed (#304).
-
 - **Widgets:** the new `achart-ui` crate, `no_std` on `achart-draw` alone, is the widget library
   of ADR 0063. A panel builds a `Widget` tree from its state, and a `Ui` it keeps lays the tree
   out with the theme's `Lengths` and the text measurer, draws it with theme tokens, and turns
@@ -701,6 +732,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Fixed
 
+- **host:** a panel's message that runs out of fuel counts its whole tank in the node's meter,
+  rather than no fuel (#455).
 - **core:** a strategy behind a source that starts over and then appends the bars it fetched no
   longer orders on them at an armed live broker. The graph treats a source's append dated at or
   before the step it started on as history (#215, ADR 0047).
