@@ -308,6 +308,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-form"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+ "achart-ui",
+]
+
+[[package]]
 name = "achart-test-plugin-greeter"
 version = "0.0.0"
 dependencies = [
@@ -407,6 +416,13 @@ name = "achart-transforms"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+]
+
+[[package]]
+name = "achart-ui"
+version = "0.0.0"
+dependencies = [
+ "achart-draw",
 ]
 
 [[package]]

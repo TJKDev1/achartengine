@@ -1,0 +1,1033 @@
+//! Turning input events into the panel's messages: hit-testing, focus, the keyboard and the
+//! input method's events.
+//!
+//! A press focuses the widget under it, and a button, checkbox or swatch acts on the release
+//! over the widget it was pressed on. Tab and Shift+Tab move focus through the widgets that
+//! take it, in tree order, and wrap around at the ends. Each event is handled from the tree
+//! and the state alone, so the same events give the same messages on every machine.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use achart_draw::input::{
+    Button as MouseButton, Input, Key as KeyName, KeyEvent, KeyState, NamedKey, PointerAction,
+    PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelDelta, WheelEvent,
+};
+use achart_draw::text::Measure;
+use achart_draw::theme::Lengths;
+use achart_draw::{Point, Rect};
+
+use crate::Key;
+use crate::draw::popover_rect;
+use crate::edit::{self, Caret, replace};
+use crate::layout::{Ctx, FieldPart, Laid, Part, fits, float};
+use crate::number;
+use crate::state::Preedit;
+use crate::ui::{Cursor, Hover, Open, Response, Spot, Ui, field_box};
+use crate::widget::{Button, Choices, NumberField, Swatch, Widget};
+
+impl Ui {
+    /// Handles a pointer, wheel, key or touch event in the panel's pixels, laying `root` out as
+    /// the last [`view`](Self::view) did, and returns the messages it sent.
+    pub fn input<M: Clone>(
+        &mut self,
+        root: &Widget<'_, M>,
+        event: &Input,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Response<M> {
+        self.dispatch(root, lengths, measure, |dispatch| match event {
+            Input::Pointer(pointer) => dispatch.pointer(pointer),
+            Input::Wheel(wheel) => dispatch.wheel(wheel),
+            Input::Key(key) => dispatch.key(key),
+            Input::Touch(touch) => dispatch.touch(touch),
+        })
+    }
+
+    /// Handles an event of the input method (ADR 0009): focus gained or lost, which the host
+    /// sends when the panel gains or loses keyboard focus, and text being composed or committed
+    /// in the focused field.
+    pub fn text<M: Clone>(
+        &mut self,
+        root: &Widget<'_, M>,
+        event: &TextEvent,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Response<M> {
+        self.dispatch(root, lengths, measure, |dispatch| dispatch.text(event))
+    }
+
+    /// Lays `root` out and hands one event to `handle`, with the measures taken out of `self`
+    /// for the time so layout can read them while the event changes the rest.
+    fn dispatch<M: Clone>(
+        &mut self,
+        root: &Widget<'_, M>,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+        handle: impl FnOnce(&mut Dispatch<'_, '_, '_, '_, M>),
+    ) -> Response<M> {
+        let mut measures = core::mem::take(&mut self.measures);
+        measures.begin(lengths, measure);
+        let ctx = Ctx::new(lengths, measure, &measures);
+        let laid = self.lay_out(ctx, root);
+        let mut dispatch = Dispatch::new(self, ctx, &laid);
+        handle(&mut dispatch);
+        let response = dispatch.finish();
+        self.measures = measures;
+        response
+    }
+}
+
+/// One event being handled: the `Ui`, the tree laid out, and the response so far.
+struct Dispatch<'u, 'l, 'w, 'c, M> {
+    ui: &'u mut Ui,
+    ctx: Ctx<'c>,
+    laid: &'l Laid<'w, M>,
+    out: Response<M>,
+}
+
+impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
+    fn new<'u, 'c>(
+        ui: &'u mut Ui,
+        ctx: Ctx<'c>,
+        laid: &'l Laid<'w, M>,
+    ) -> Dispatch<'u, 'l, 'w, 'c, M> {
+        let out = Response::unused(ui.cursor);
+        Dispatch { ui, ctx, laid, out }
+    }
+
+    fn finish(mut self) -> Response<M> {
+        if !self.out.messages.is_empty() {
+            self.out.redraw = true;
+        }
+        self.ui.cursor = self.out.cursor;
+        self.out
+    }
+
+    fn send(&mut self, message: M) {
+        self.out.messages.push(message);
+        self.out.used = true;
+    }
+
+    fn used(&mut self) {
+        self.out.used = true;
+        self.out.redraw = true;
+    }
+
+    fn pointer(&mut self, pointer: &PointerEvent) {
+        match pointer.action {
+            PointerAction::Moved => self.moved(pointer.point),
+            PointerAction::Pressed(MouseButton::Primary) => {
+                self.pressed(pointer.point, pointer.modifiers.shift);
+            }
+            PointerAction::Released(MouseButton::Primary) => self.released(pointer.point),
+            PointerAction::Left => {
+                self.set_hover(None);
+                self.out.cursor = Cursor::Arrow;
+            }
+            PointerAction::Pressed(_) | PointerAction::Released(_) => {}
+        }
+    }
+
+    /// A finger acts as the main mouse button.
+    fn touch(&mut self, touch: &TouchEvent) {
+        match touch.phase {
+            TouchPhase::Started => self.pressed(touch.point, false),
+            TouchPhase::Moved => self.moved(touch.point),
+            TouchPhase::Ended => self.released(touch.point),
+            TouchPhase::Cancelled => self.ui.pressed = None,
+        }
+    }
+
+    fn moved(&mut self, point: Point) {
+        if let Some(open) = self.ui.open
+            && let Some(row) = self.popover_row(open.key, point)
+        {
+            if open.highlight != row {
+                self.ui.open = Some(Open {
+                    highlight: row,
+                    ..open
+                });
+                self.out.redraw = true;
+            }
+            self.out.cursor = Cursor::Hand;
+            self.out.used = true;
+            return;
+        }
+        if let Some(key) = self.ui.pressed
+            && let Some(field) = self.laid.find(key)
+            && let Part::Field(part) = &field.part
+        {
+            let offset = self.offset_at(field.rect, part, point);
+            self.set_caret(key, part.caret_moved(offset, true));
+            self.out.cursor = Cursor::Text;
+            self.out.used = true;
+            return;
+        }
+        let hit = hit(self.laid, point);
+        let hover = hit.and_then(|(laid, spot)| laid.widget.key().map(|key| Hover { key, spot }));
+        self.set_hover(hover);
+        self.out.cursor = hit.map_or(Cursor::Arrow, |(laid, spot)| cursor(laid.widget, spot));
+        self.out.used = hit.is_some();
+    }
+
+    fn pressed(&mut self, point: Point, shift: bool) {
+        // A press ends composing, as a click away from the text does on every platform.
+        if self
+            .focused_field()
+            .is_some_and(|(_, _, part)| part.preedit.is_some())
+        {
+            self.out.redraw = true;
+        }
+        self.ui.state.end_composing();
+        let hit = hit(self.laid, point);
+        if let Some(open) = self.ui.open {
+            if let Some(row) = self.popover_row(open.key, point) {
+                self.pick(open.key, row);
+                return;
+            }
+            self.ui.open = None;
+            self.out.redraw = true;
+            // A press on the open dropdown itself only closes it.
+            if hit.and_then(|(laid, _)| laid.widget.key()) == Some(open.key) {
+                self.out.used = true;
+                return;
+            }
+        }
+        let target = hit.filter(|(laid, _)| laid.widget.takes_focus());
+        self.move_focus(target.and_then(|(laid, _)| laid.widget.key()), false);
+        let Some((laid, spot)) = target else {
+            return;
+        };
+        self.out.cursor = cursor(laid.widget, spot);
+        self.out.used = true;
+        self.press(laid, spot, point, shift);
+    }
+
+    /// A press on an enabled widget at `spot`.
+    fn press(&mut self, laid: &'l Laid<'w, M>, spot: Spot, point: Point, shift: bool) {
+        let Some(key) = laid.widget.key() else {
+            return;
+        };
+        match (laid.widget, spot, &laid.part) {
+            (Widget::TextField(_) | Widget::NumberField(_), Spot::Text, Part::Field(part)) => {
+                let offset = self.offset_at(laid.rect, part, point);
+                self.set_caret(key, part.caret_moved(offset, shift));
+                self.ui.pressed = Some(key);
+            }
+            (Widget::NumberField(field), Spot::Down | Spot::Up, Part::Field(part)) => {
+                let by = if spot == Spot::Up {
+                    field.step
+                } else {
+                    -field.step
+                };
+                self.step(field, part, by, Step::Send);
+            }
+            (Widget::Segmented(choices), Spot::Option(i), _) => self.choose(choices, i),
+            (Widget::List(list), Spot::Row { index, .. }, _) => {
+                if let Some(on_select) = &list.on_select {
+                    self.send(on_select.message(index));
+                }
+            }
+            (Widget::Dropdown(choices), _, _) => self.toggle_open(key, choices),
+            _ => {
+                self.ui.pressed = Some(key);
+                self.used();
+            }
+        }
+    }
+
+    fn released(&mut self, point: Point) {
+        let Some(key) = self.ui.pressed.take() else {
+            return;
+        };
+        self.out.used = true;
+        let over = hit(self.laid, point).and_then(|(laid, _)| laid.widget.key());
+        if over != Some(key) {
+            return;
+        }
+        if let Some(laid) = self.laid.find(key) {
+            self.click(laid.widget);
+        }
+    }
+
+    /// A click or Space on a button, a checkbox or a swatch.
+    fn click(&mut self, widget: &Widget<'_, M>) {
+        if let Widget::Button(Button {
+            on_press: Some(message),
+            ..
+        })
+        | Widget::Swatch(Swatch {
+            on_press: Some(message),
+            ..
+        }) = widget
+        {
+            self.send(message.clone());
+        } else if let Widget::Checkbox(checkbox) = widget
+            && let Some(on_toggle) = &checkbox.on_toggle
+        {
+            self.send(on_toggle.message(!checkbox.checked));
+        }
+    }
+
+    fn wheel(&mut self, wheel: &WheelEvent) {
+        let dy = match wheel.delta {
+            WheelDelta::Lines { y, .. } => y * self.ctx.control_height(),
+            WheelDelta::Pixels { y, .. } => y,
+        };
+        let mut path = Vec::new();
+        under(self.laid, wheel.point, &mut path);
+        for laid in path.into_iter().rev() {
+            if let Some((key, offset, most)) = scrolls(laid)
+                && self.scroll_to(key, offset, (offset - dy).clamp(0.0, most))
+            {
+                self.out.used = true;
+                return;
+            }
+        }
+    }
+
+    /// Scrolls the widget with `key` from `offset` to `to`, and says whether it moved.
+    fn scroll_to(&mut self, key: Key, offset: f32, to: f32) -> bool {
+        if to.total_cmp(&offset).is_eq() {
+            return false;
+        }
+        self.ui.state.set_scroll(key, to);
+        self.out.redraw = true;
+        true
+    }
+
+    fn key(&mut self, event: &KeyEvent) {
+        let focused = self.ui.focus.and_then(|key| self.laid.find(key));
+        if event.state == KeyState::Released {
+            if let Some(laid) = focused {
+                self.key_up(laid, event);
+            }
+            return;
+        }
+        if self.ui.open.is_some() && self.popover_key(event) {
+            return;
+        }
+        // While the input method composes, every key is its own, Tab included.
+        if self
+            .focused_field()
+            .is_some_and(|(_, _, part)| part.preedit.is_some())
+        {
+            self.out.used = true;
+            return;
+        }
+        let modifiers = event.modifiers;
+        let plain = !(modifiers.control || modifiers.alt || modifiers.meta);
+        if event.key == KeyName::Named(NamedKey::Tab) && plain {
+            self.tab(modifiers.shift);
+            return;
+        }
+        if let Some(laid) = focused {
+            self.focused_key(laid, event);
+        }
+    }
+
+    /// A key coming up: the end of a number field's held arrow, which sends what it stepped to.
+    fn key_up(&mut self, laid: &'l Laid<'w, M>, event: &KeyEvent) {
+        let arrow = matches!(
+            event.key,
+            KeyName::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
+        );
+        if arrow && let Widget::NumberField(field) = laid.widget {
+            self.out.used = true;
+            self.commit_number(field);
+        }
+    }
+
+    fn focused_key(&mut self, laid: &'l Laid<'w, M>, event: &KeyEvent) {
+        let named = match &event.key {
+            KeyName::Named(named) => Some(*named),
+            KeyName::Character(_) | KeyName::Other => None,
+        };
+        // A held key repeats. Moving through options and editing text repeat; acting on a
+        // button, a checkbox or a dropdown doesn't, but the key stays the widget's.
+        let repeat = event.state == KeyState::Repeated;
+        match (laid.widget, named) {
+            (Widget::Button(_) | Widget::Swatch(_), Some(NamedKey::Enter | NamedKey::Space))
+            | (Widget::Checkbox(_), Some(NamedKey::Space)) => {
+                self.out.used = true;
+                if !repeat {
+                    self.click(laid.widget);
+                }
+            }
+            (Widget::Segmented(choices), Some(named)) => self.segmented_key(choices, named),
+            (
+                Widget::Dropdown(choices),
+                Some(NamedKey::Enter | NamedKey::Space | NamedKey::ArrowDown | NamedKey::ArrowUp),
+            ) => {
+                self.out.used = true;
+                if !repeat {
+                    self.toggle_open(choices.key, choices);
+                }
+            }
+            (Widget::List(list), Some(named)) => {
+                // The keys that move through a list stay its own at either end, as a
+                // segmented control's do.
+                self.out.used |= matches!(
+                    named,
+                    NamedKey::ArrowUp
+                        | NamedKey::ArrowDown
+                        | NamedKey::PageUp
+                        | NamedKey::PageDown
+                        | NamedKey::Home
+                        | NamedKey::End
+                );
+                let bottom = list.rows.len().checked_sub(1);
+                let moved = move_in_list(list.selected, bottom, list.shown, named);
+                if let (Some(row), Some(on_select)) = (moved, &list.on_select) {
+                    self.send(on_select.message(row));
+                    self.show_row(laid, row);
+                }
+            }
+            (Widget::TextField(_) | Widget::NumberField(_), _) => self.field_key(laid, event),
+            _ => {}
+        }
+    }
+
+    fn segmented_key(&mut self, choices: &Choices<'_, M>, named: NamedKey) {
+        let last = choices.options.len().saturating_sub(1);
+        let to = match named {
+            NamedKey::ArrowLeft => choices.selected.saturating_sub(1).min(last),
+            NamedKey::ArrowRight => choices.selected.saturating_add(1).min(last),
+            NamedKey::Home => 0,
+            NamedKey::End => last,
+            NamedKey::Enter
+            | NamedKey::Escape
+            | NamedKey::Tab
+            | NamedKey::Space
+            | NamedKey::Backspace
+            | NamedKey::Delete
+            | NamedKey::ArrowUp
+            | NamedKey::ArrowDown
+            | NamedKey::PageUp
+            | NamedKey::PageDown
+            | NamedKey::Shift
+            | NamedKey::Control
+            | NamedKey::Alt
+            | NamedKey::Meta => return,
+        };
+        self.out.used = true;
+        if to != choices.selected {
+            self.choose(choices, to);
+        }
+    }
+
+    /// A key in a focused text or number field.
+    ///
+    /// The field keeps every key that types, so the host's keymap, which may bind a bare letter,
+    /// doesn't act on what the user is typing: a character key, whose text arrives as the input
+    /// method's commit, Space, Enter, every key while the input method composes, and undo and
+    /// redo, which the field doesn't do yet (#463) and which must not undo the graph instead.
+    /// Escape, the other arrows and the keymap's chords, such as Ctrl+S, go on.
+    fn field_key(&mut self, laid: &'l Laid<'w, M>, event: &KeyEvent) {
+        let Part::Field(part) = &laid.part else {
+            return;
+        };
+        if part.preedit.is_some() || types(event) {
+            self.out.used = true;
+            return;
+        }
+        let named = match &event.key {
+            KeyName::Named(named) => Some(*named),
+            KeyName::Character(_) | KeyName::Other => None,
+        };
+        match (laid.widget, named) {
+            (Widget::TextField(field), Some(NamedKey::Enter)) => {
+                self.out.used = true;
+                if event.state == KeyState::Repeated {
+                    return;
+                }
+                if let Some(message) = &field.on_submit {
+                    self.send(message.clone());
+                }
+            }
+            (Widget::NumberField(field), Some(NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
+                let by = if named == Some(NamedKey::ArrowUp) {
+                    field.step
+                } else {
+                    -field.step
+                };
+                let step = if event.state == KeyState::Repeated {
+                    Step::Keep
+                } else {
+                    Step::Send
+                };
+                self.step(field, part, by, step);
+            }
+            (Widget::NumberField(field), Some(NamedKey::Enter)) => {
+                self.out.used = true;
+                self.commit_number(field);
+            }
+            (Widget::NumberField(field), Some(NamedKey::Escape)) => {
+                if self.ui.state.field_mut(field.key).draft.take().is_some() {
+                    self.used();
+                }
+            }
+            _ => self.edit(laid, part, event),
+        }
+    }
+
+    /// Applies an edit key to a focused field's text.
+    fn edit(&mut self, laid: &Laid<'w, M>, part: &FieldPart, event: &KeyEvent) {
+        let Some(key) = laid.widget.key() else {
+            return;
+        };
+        let mut caret = part.caret;
+        let edited = edit::key(&part.text, &part.stops, &mut caret, event);
+        if !edited.used {
+            return;
+        }
+        self.used();
+        self.set_caret(key, caret);
+        if edited.copied.is_some() {
+            self.out.copied = edited.copied;
+        }
+        if let Some(text) = edited.text {
+            self.set_text(laid.widget, text);
+        }
+    }
+
+    /// What a field's new text does: a text field sends it, and a number field keeps it until
+    /// the user leaves the field or presses Enter.
+    fn set_text(&mut self, widget: &Widget<'_, M>, text: String) {
+        if let Widget::TextField(field) = widget
+            && let Some(on_change) = &field.on_change
+        {
+            self.send(on_change.message(text));
+        } else if let Widget::NumberField(field) = widget {
+            self.ui.state.field_mut(field.key).draft = Some(text);
+            self.used();
+        }
+    }
+
+    /// Steps a number field from what it shows by `by`, a step up or down, and sends the
+    /// result, or keeps it as the field's draft while an arrow is held.
+    fn step(&mut self, field: &NumberField<'_, M>, part: &FieldPart, by: f64, step: Step) {
+        self.out.used = true;
+        let limits = (field.min, field.max);
+        let from = number::parse(&part.text, field.step, limits).unwrap_or(field.value);
+        let value = number::stepped(from, by, limits);
+        match step {
+            Step::Send => {
+                self.ui.state.field_mut(field.key).draft = None;
+                self.send_number(field, value);
+            }
+            Step::Keep => {
+                let shown = number::format(value, field.step);
+                self.ui.state.field_mut(field.key).draft = Some(shown);
+                self.out.redraw = true;
+            }
+        }
+    }
+
+    /// Reads what the user typed into a number field and sends it, or drops it if it isn't a
+    /// number.
+    fn commit_number(&mut self, field: &NumberField<'_, M>) {
+        let Some(draft) = self.ui.state.field_mut(field.key).draft.take() else {
+            return;
+        };
+        self.out.redraw = true;
+        if let Some(value) = number::parse(&draft, field.step, (field.min, field.max)) {
+            self.send_number(field, value);
+        }
+    }
+
+    /// Sends a number field's new value, unless it is the value the field holds.
+    fn send_number(&mut self, field: &NumberField<'_, M>, value: f64) {
+        if value.to_bits() == field.value.to_bits() {
+            return;
+        }
+        if let Some(on_change) = &field.on_change {
+            self.send(on_change.message(value));
+        }
+    }
+
+    fn text(&mut self, event: &TextEvent) {
+        match event {
+            TextEvent::FocusGained => self.used(),
+            TextEvent::FocusLost => {
+                if let Some(field) = self.focused_number() {
+                    self.commit_number(field);
+                }
+                self.ui.state.end_composing();
+                self.ui.open = None;
+                self.ui.pressed = None;
+                self.used();
+            }
+            TextEvent::Preedit { text, cursor } => self.preedit(text, *cursor),
+            TextEvent::Commit(text) => self.commit(text),
+        }
+    }
+
+    /// The text being composed in the focused field. The first preedit replaces the selection,
+    /// as typing would.
+    fn preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) {
+        let Some((laid, key, part)) = self.focused_field() else {
+            return;
+        };
+        if part.preedit.is_none() && part.caret.has_selection() && !text.is_empty() {
+            let (edited, caret) = replace(&part.text, part.caret, "");
+            self.set_caret(key, caret);
+            self.set_text(laid.widget, edited);
+        }
+        let composing = (!text.is_empty()).then(|| Preedit {
+            text: text.into(),
+            cursor,
+        });
+        self.ui.state.field_mut(key).preedit = composing;
+        self.used();
+    }
+
+    /// Text the input method committed, in place of the focused field's selection.
+    fn commit(&mut self, text: &str) {
+        let Some((laid, key, part)) = self.focused_field() else {
+            return;
+        };
+        let (edited, caret) = replace(&part.text, part.caret, text);
+        self.ui.state.field_mut(key).preedit = None;
+        self.set_caret(key, caret);
+        self.used();
+        self.set_text(laid.widget, edited);
+    }
+
+    fn focused_field(&self) -> Option<(&'l Laid<'w, M>, Key, &'l FieldPart)> {
+        let key = self.ui.focus?;
+        let laid = self.laid.find(key)?;
+        let Part::Field(part) = &laid.part else {
+            return None;
+        };
+        Some((laid, key, part))
+    }
+
+    fn focused_number(&self) -> Option<&'w NumberField<'w, M>> {
+        let laid = self.laid.find(self.ui.focus?)?;
+        let Widget::NumberField(field) = laid.widget else {
+            return None;
+        };
+        Some(field)
+    }
+
+    /// Keys for the open dropdown's list: the arrows move through it, Enter or Space picks,
+    /// Escape closes it, and Tab closes it and moves on. Says whether the key was the list's.
+    fn popover_key(&mut self, event: &KeyEvent) -> bool {
+        let Some(open) = self.ui.open else {
+            return false;
+        };
+        let Some(Widget::Dropdown(choices)) = self.laid.find(open.key).map(|laid| laid.widget)
+        else {
+            return false;
+        };
+        let last = choices.options.len().saturating_sub(1);
+        let KeyName::Named(named) = event.key else {
+            return false;
+        };
+        let highlight = match named {
+            NamedKey::ArrowDown => open.highlight.saturating_add(1).min(last),
+            NamedKey::ArrowUp => open.highlight.saturating_sub(1).min(last),
+            NamedKey::Home => 0,
+            NamedKey::End => last,
+            NamedKey::Enter | NamedKey::Space => {
+                if event.state == KeyState::Pressed {
+                    self.pick(open.key, open.highlight);
+                }
+                return true;
+            }
+            NamedKey::Escape => {
+                self.ui.open = None;
+                self.used();
+                return true;
+            }
+            NamedKey::Tab => {
+                self.ui.open = None;
+                self.out.redraw = true;
+                return false;
+            }
+            NamedKey::Backspace
+            | NamedKey::Delete
+            | NamedKey::ArrowLeft
+            | NamedKey::ArrowRight
+            | NamedKey::PageUp
+            | NamedKey::PageDown
+            | NamedKey::Shift
+            | NamedKey::Control
+            | NamedKey::Alt
+            | NamedKey::Meta => return false,
+        };
+        self.ui.open = Some(Open { highlight, ..open });
+        self.used();
+        true
+    }
+
+    /// Picks option `row` of the open dropdown with `key`, and closes it.
+    fn pick(&mut self, key: Key, row: usize) {
+        self.ui.open = None;
+        self.used();
+        if let Some(Widget::Dropdown(choices)) = self.laid.find(key).map(|laid| laid.widget) {
+            self.choose(choices, row);
+        }
+    }
+
+    /// Chooses `option`, unless it is already chosen.
+    fn choose(&mut self, choices: &Choices<'_, M>, option: usize) {
+        if option >= choices.options.len() || option == choices.selected {
+            return;
+        }
+        if let Some(on_select) = &choices.on_select {
+            self.send(on_select.message(option));
+        }
+    }
+
+    fn toggle_open(&mut self, key: Key, choices: &Choices<'_, M>) {
+        self.ui.open = match self.ui.open {
+            Some(_) => None,
+            None => Some(Open {
+                key,
+                highlight: choices
+                    .selected
+                    .min(choices.options.len().saturating_sub(1)),
+            }),
+        };
+        self.used();
+    }
+
+    /// The row of the open dropdown with `key` that `point` is on, if it is on the list.
+    fn popover_row(&self, key: Key, point: Point) -> Option<usize> {
+        let laid = self.laid.find(key)?;
+        let Widget::Dropdown(choices) = laid.widget else {
+            return None;
+        };
+        let count = choices.options.len();
+        let rect = popover_rect(self.ctx, laid.rect, count, self.ui.area.height);
+        if !contains(rect, point) {
+            return None;
+        }
+        Some(fits(point.y - rect.y, self.ctx.control_height()).min(count.saturating_sub(1)))
+    }
+
+    fn tab(&mut self, back: bool) {
+        let mut order = Vec::new();
+        focus_order(self.laid, &mut order);
+        let Some(&first) = order.first() else {
+            return;
+        };
+        let last = order.last().copied().unwrap_or(first);
+        let at = self
+            .ui
+            .focus
+            .and_then(|key| order.iter().position(|&k| k == key));
+        let next = match (at, back) {
+            (None, false) => first,
+            (None, true) => last,
+            (Some(i), false) => order.get(i + 1).copied().unwrap_or(first),
+            (Some(i), true) => i
+                .checked_sub(1)
+                .and_then(|i| order.get(i))
+                .copied()
+                .unwrap_or(last),
+        };
+        self.out.used = true;
+        self.move_focus(Some(next), true);
+    }
+
+    /// Moves focus to `to`. A number field that loses it reads what the user typed, and a field
+    /// that gains it from the keyboard selects its text.
+    fn move_focus(&mut self, to: Option<Key>, keyboard: bool) {
+        if self.ui.focus == to {
+            return;
+        }
+        if let Some(field) = self.focused_number() {
+            self.commit_number(field);
+        }
+        self.ui.state.end_composing();
+        self.ui.open = None;
+        self.ui.focus = to;
+        self.out.redraw = true;
+        let Some(key) = to else {
+            return;
+        };
+        if keyboard && let Some((_, _, part)) = self.focused_field() {
+            self.set_caret(
+                key,
+                Caret {
+                    caret: part.text.len(),
+                    anchor: 0,
+                },
+            );
+        }
+        self.show(key);
+    }
+
+    /// Scrolls every scroll area around the widget with `key` so it shows with its focus ring.
+    fn show(&mut self, key: Key) {
+        let mut path = Vec::new();
+        if !path_to(self.laid, key, &mut path) {
+            return;
+        }
+        let Some(target) = path.last().map(|laid| laid.rect) else {
+            return;
+        };
+        let ring = self.ctx.ring();
+        let target = Rect {
+            y: target.y - ring,
+            height: target.height + 2.0 * ring,
+            ..target
+        };
+        for laid in path {
+            // The target lies in the content, so the offset that reveals it lies within the
+            // offsets the area can scroll to.
+            if let (Widget::Scroll(scroll), Part::Scroll { offset, .. }) = (laid.widget, &laid.part)
+            {
+                let to = reveal(laid.rect, target, *offset);
+                self.scroll_to(scroll.key, *offset, to);
+            }
+        }
+    }
+
+    /// Scrolls a list so row `row` shows.
+    fn show_row(&mut self, list: &Laid<'w, M>, row: usize) {
+        let Some((key, offset, _)) = scrolls(list) else {
+            return;
+        };
+        let height = self.ctx.control_height();
+        let target = Rect {
+            y: list.rect.y + height * float(row) - offset,
+            height,
+            ..list.rect
+        };
+        let to = reveal(list.rect, target, offset);
+        self.scroll_to(key, offset, to);
+    }
+
+    fn set_hover(&mut self, hover: Option<Hover>) {
+        if self.ui.hover != hover {
+            self.ui.hover = hover;
+            self.out.redraw = true;
+        }
+    }
+
+    fn set_caret(&mut self, key: Key, caret: Caret) {
+        let field = self.ui.state.field_mut(key);
+        if field.caret != caret {
+            field.caret = caret;
+            self.out.redraw = true;
+        }
+    }
+
+    /// The offset in a field's text nearest to `point`.
+    fn offset_at(&self, rect: Rect, part: &FieldPart, point: Point) -> usize {
+        let text_box = field_box(rect, part);
+        let left = text_box.x + self.ctx.pad_x() - part.scroll;
+        part.metrics
+            .boundary_nearest(point.x - left)
+            .map_or(0, |boundary| boundary.offset)
+    }
+}
+
+/// Whether a number field's step sends its value, or keeps it while an arrow is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Sends the value, as a click on a button or a first press of an arrow does.
+    Send,
+    /// Shows the value as typed text, sent when the arrow comes up.
+    Keep,
+}
+
+/// Whether `event` is a key a focused text field keeps without editing: a key that types,
+/// Space, or undo and redo with Control or Command.
+fn types(event: &KeyEvent) -> bool {
+    if edit::types_text(event) {
+        return true;
+    }
+    let modifiers = event.modifiers;
+    let command = modifiers.control || modifiers.meta;
+    match (&event.key, &event.unmodified) {
+        (KeyName::Character(_), KeyName::Character(letter)) if command => {
+            letter.eq_ignore_ascii_case("z") || letter.eq_ignore_ascii_case("y")
+        }
+        (KeyName::Named(NamedKey::Space), _) => !command,
+        (KeyName::Named(_) | KeyName::Character(_) | KeyName::Other, _) => false,
+    }
+}
+
+impl FieldPart {
+    /// The caret moved to `offset` in the text, keeping the anchor when `extend` is set.
+    fn caret_moved(&self, offset: usize, extend: bool) -> Caret {
+        let offset = if self.text.is_char_boundary(offset) {
+            offset
+        } else {
+            0
+        };
+        Caret {
+            caret: offset,
+            anchor: if extend { self.caret.anchor } else { offset },
+        }
+    }
+}
+
+/// The row a key moves a list's selection to, if it moves it.
+fn move_in_list(
+    selected: Option<usize>,
+    last: Option<usize>,
+    page: usize,
+    named: NamedKey,
+) -> Option<usize> {
+    let last = last?;
+    let page = page.max(1);
+    let to = match (named, selected) {
+        (NamedKey::ArrowDown, Some(row)) => row.saturating_add(1),
+        (NamedKey::ArrowUp, Some(row)) => row.saturating_sub(1),
+        (NamedKey::PageDown, Some(row)) => row.saturating_add(page),
+        (NamedKey::PageUp, Some(row)) => row.saturating_sub(page),
+        (NamedKey::ArrowDown | NamedKey::PageDown | NamedKey::Home, None) | (NamedKey::Home, _) => {
+            0
+        }
+        (NamedKey::ArrowUp | NamedKey::PageUp | NamedKey::End, None) | (NamedKey::End, _) => last,
+        _ => return None,
+    };
+    let to = to.min(last);
+    (Some(to) != selected).then_some(to)
+}
+
+/// The widget with a key under `point` that is drawn last, and which part of it.
+fn hit<'l, 'w, M>(laid: &'l Laid<'w, M>, point: Point) -> Option<(&'l Laid<'w, M>, Spot)> {
+    if !contains(laid.rect, point) {
+        return None;
+    }
+    if let Some(found) = laid
+        .children
+        .iter()
+        .rev()
+        .find_map(|child| hit(child, point))
+    {
+        return Some(found);
+    }
+    laid.widget.key()?;
+    Some((laid, spot(laid, point)))
+}
+
+/// Which part of `laid` is at `point`, which lies in it.
+fn spot<M>(laid: &Laid<'_, M>, point: Point) -> Spot {
+    let rect = laid.rect;
+    match (laid.widget, &laid.part) {
+        (Widget::Segmented(_), Part::Options(widths)) => {
+            let mut right = rect.x;
+            for (i, width) in widths.iter().enumerate() {
+                right += width;
+                if point.x < right {
+                    return Spot::Option(i);
+                }
+            }
+            Spot::Whole
+        }
+        (Widget::List(list), Part::Rows { offset, .. }) => {
+            let row = rect.height / float(list.shown.max(1));
+            let index = fits(point.y - rect.y + offset, row);
+            if index < list.rows.len() {
+                Spot::Row {
+                    index,
+                    key: list.row_key(index),
+                }
+            } else {
+                Spot::Whole
+            }
+        }
+        (Widget::NumberField(_), Part::Field(part)) => {
+            let text_box = field_box(rect, part);
+            let right = text_box.x + text_box.width;
+            if point.x < right {
+                Spot::Text
+            } else if point.x < right + rect.height {
+                Spot::Down
+            } else if point.x < right + 2.0 * rect.height {
+                Spot::Up
+            } else {
+                Spot::Whole
+            }
+        }
+        (Widget::TextField(_), _) => Spot::Text,
+        _ => Spot::Whole,
+    }
+}
+
+/// The cursor over `widget` at `spot`.
+fn cursor<M>(widget: &Widget<'_, M>, spot: Spot) -> Cursor {
+    if !widget.takes_focus() {
+        return Cursor::Arrow;
+    }
+    match (widget, spot) {
+        (Widget::TextField(_) | Widget::NumberField(_), Spot::Text) => Cursor::Text,
+        (Widget::NumberField(_) | Widget::List(_), Spot::Whole) => Cursor::Arrow,
+        _ => Cursor::Hand,
+    }
+}
+
+/// Every laid widget that contains `point`, outermost first, through scroll areas only where
+/// `point` is inside them.
+fn under<'l, 'w, M>(laid: &'l Laid<'w, M>, point: Point, path: &mut Vec<&'l Laid<'w, M>>) {
+    if !contains(laid.rect, point) {
+        return;
+    }
+    path.push(laid);
+    for child in &laid.children {
+        under(child, point, path);
+    }
+}
+
+/// A scrolling widget's key, offset and largest offset, or `None` for any other widget.
+fn scrolls<M>(laid: &Laid<'_, M>) -> Option<(Key, f32, f32)> {
+    let key = laid.widget.key()?;
+    match (laid.widget, &laid.part) {
+        (Widget::List(list), Part::Rows { offset, .. }) => {
+            let row = laid.rect.height / float(list.shown.max(1));
+            let content = row * float(list.rows.len());
+            Some((key, *offset, (content - laid.rect.height).max(0.0)))
+        }
+        (Widget::Scroll(_), Part::Scroll { offset, content }) => {
+            Some((key, *offset, (content - laid.rect.height).max(0.0)))
+        }
+        _ => None,
+    }
+}
+
+/// The laid widgets from `laid` down to the one with `key`, if it is there.
+fn path_to<'l, 'w, M>(laid: &'l Laid<'w, M>, key: Key, path: &mut Vec<&'l Laid<'w, M>>) -> bool {
+    path.push(laid);
+    if laid.widget.key() == Some(key) || laid.children.iter().any(|child| path_to(child, key, path))
+    {
+        return true;
+    }
+    path.pop();
+    false
+}
+
+/// The keys of the widgets Tab stops at, in tree order.
+fn focus_order<M>(laid: &Laid<'_, M>, order: &mut Vec<Key>) {
+    if laid.widget.takes_focus()
+        && let Some(key) = laid.widget.key()
+    {
+        order.push(key);
+    }
+    for child in &laid.children {
+        focus_order(child, order);
+    }
+}
+
+/// The offset that scrolls `view`, now at `offset`, just far enough for `target` to show: down
+/// to its bottom if it reaches below the view, and up to its top if it starts above it.
+fn reveal(view: Rect, target: Rect, offset: f32) -> f32 {
+    let up = (view.y - target.y).max(0.0);
+    let down = (target.y + target.height - (view.y + view.height)).max(0.0);
+    if up > 0.0 { offset - up } else { offset + down }
+}
+
+fn contains(rect: Rect, point: Point) -> bool {
+    point.x >= rect.x
+        && point.x < rect.x + rect.width
+        && point.y >= rect.y
+        && point.y < rect.y + rect.height
+}

@@ -1,0 +1,809 @@
+//! Laying a widget tree out: each widget's rectangle in the panel's pixels, and what drawing
+//! and input need besides, such as a text's lines or a field's caret.
+//!
+//! Layout runs in two passes. The first goes bottom up and works out how wide each widget would
+//! like to be, once per widget ([`wants`]). The second goes top down with the width each widget
+//! gets, and heights come out of it. Every length comes from the theme's [`Lengths`] and every
+//! text width from the [`Measure`], through the cache in [`Measures`].
+//!
+//! The whole tree sits `width.focus` inside the panel, and a scroll area's content as far inside
+//! the area, so the focus ring around a widget at an edge isn't clipped.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use achart_draw::Rect;
+use achart_draw::text::{Measure, Metrics};
+use achart_draw::theme::{LengthToken, Lengths, WeightToken};
+
+use crate::edit::{Caret, stops};
+use crate::measures::Measures;
+use crate::state::{Field, State};
+use crate::widget::{
+    Axis, CheckLook, Choices, Gap, Grid, List, NumberField, Scroll, Stack, Text, TextField,
+    TextStyle, Widget,
+};
+
+/// How many text sizes wide a text field asks to be.
+const FIELD_EMS: f32 = 12.0;
+/// How many text sizes wide a number field's text asks to be.
+const NUMBER_EMS: f32 = 5.0;
+
+/// The theme's lengths, the measurer and its cache, which every part of layout reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Ctx<'a> {
+    pub(crate) lengths: &'a Lengths,
+    measure: &'a dyn Measure,
+    measures: &'a Measures,
+    /// The height of a line of control text, measured once.
+    line: f32,
+}
+
+/// A widget with its place, and the places of the widgets inside it.
+#[derive(Debug)]
+pub(crate) struct Laid<'w, M> {
+    pub(crate) widget: &'w Widget<'w, M>,
+    pub(crate) rect: Rect,
+    pub(crate) part: Part,
+    pub(crate) children: Vec<Laid<'w, M>>,
+}
+
+/// What drawing and input need of a widget besides its rectangle. Offsets in here are relative
+/// to the rectangle, so moving a laid widget moves only rectangles.
+#[derive(Debug)]
+pub(crate) enum Part {
+    /// Nothing more.
+    None,
+    /// A text's lines, each with its width, and the font's ascent and line height.
+    Lines {
+        lines: Vec<(String, f32)>,
+        ascent: f32,
+        line: f32,
+    },
+    /// The width of a label: a button's, or a dropdown's chosen option.
+    Label(f32),
+    /// Each option's width, its label's and the padding on both sides, for a segmented
+    /// control.
+    Options(Vec<f32>),
+    /// A text or number field.
+    Field(FieldPart),
+    /// The first row a list shows, and how far the list has scrolled. Only the rows it shows
+    /// are read and measured, when they are drawn.
+    Rows { first: usize, offset: f32 },
+    /// How far a scroll area has scrolled, and how tall its content is with its padding.
+    Scroll { offset: f32, content: f32 },
+}
+
+/// What a text or number field shows, and where its caret is.
+#[derive(Debug)]
+pub(crate) struct FieldPart {
+    /// The text being edited: the field's, or what the user typed into a number field.
+    pub(crate) text: String,
+    /// `text` with the text being composed inserted at the caret.
+    pub(crate) shown: String,
+    /// `shown` measured.
+    pub(crate) metrics: Arc<Metrics>,
+    /// Where a caret may stand in `text`.
+    pub(crate) stops: Vec<usize>,
+    /// The caret in `text`.
+    pub(crate) caret: Caret,
+    /// The text being composed, if any.
+    pub(crate) preedit: Option<Composing>,
+    /// How far the text has scrolled left so the caret shows.
+    pub(crate) scroll: f32,
+    /// Whether it is a number field, with a button on each side.
+    pub(crate) stepper: bool,
+    /// The width of a number field's unit and the gap before it, or 0.
+    pub(crate) unit: f32,
+}
+
+/// Where the text being composed is in a field's `shown` text, and the input method's cursor
+/// in it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Composing {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) cursor: Option<(usize, usize)>,
+}
+
+/// How wide a widget would like to be, with the same for each widget inside it, in order.
+#[derive(Debug)]
+pub(crate) struct Wants {
+    pub(crate) width: f32,
+    children: Vec<Wants>,
+}
+
+impl<'a> Ctx<'a> {
+    pub(crate) fn new(
+        lengths: &'a Lengths,
+        measure: &'a dyn Measure,
+        measures: &'a Measures,
+    ) -> Self {
+        let size = lengths.length(LengthToken::TextMd);
+        let line = measures.get(measure, "", size, WeightToken::Text).height();
+        Self {
+            lengths,
+            measure,
+            measures,
+            line,
+        }
+    }
+
+    pub(crate) fn length(&self, token: LengthToken) -> f32 {
+        self.lengths.length(token)
+    }
+
+    pub(crate) fn space(&self, gap: Gap) -> f32 {
+        match gap {
+            Gap::None => 0.0,
+            Gap::Small => self.length(LengthToken::SmallSpace),
+            Gap::Medium => self.length(LengthToken::MediumSpace),
+            Gap::Large => self.length(LengthToken::LargeSpace),
+        }
+    }
+
+    /// The space between a control's edge and its label, left and right.
+    pub(crate) fn pad_x(&self) -> f32 {
+        self.length(LengthToken::MediumSpace)
+    }
+
+    /// The space above and below a control's label.
+    pub(crate) fn pad_y(&self) -> f32 {
+        self.length(LengthToken::SmallSpace)
+    }
+
+    /// The width the focus ring takes outside a widget.
+    pub(crate) fn ring(&self) -> f32 {
+        self.length(LengthToken::FocusWidth).max(0.0)
+    }
+
+    /// `content` measured as text in `style`.
+    pub(crate) fn measure(&self, content: &str, style: TextStyle) -> Arc<Metrics> {
+        let (size, weight) = text_look(style);
+        self.measure_run(content, size, weight)
+    }
+
+    pub(crate) fn measure_run(
+        &self,
+        content: &str,
+        size: LengthToken,
+        weight: WeightToken,
+    ) -> Arc<Metrics> {
+        self.measures
+            .get(self.measure, content, self.length(size), weight)
+    }
+
+    /// The height of a line of control text: the font's ascent and descent.
+    pub(crate) fn line_height(&self) -> f32 {
+        self.line
+    }
+
+    /// How tall a control is: a line and the padding above and below it.
+    pub(crate) fn control_height(&self) -> f32 {
+        self.line + 2.0 * self.pad_y()
+    }
+
+    /// The side of a checkbox's box, a swatch's square, and the height of a switch.
+    pub(crate) fn mark_side(&self) -> f32 {
+        self.line
+    }
+
+    /// How wide a checkbox's mark is: the box, or the switch twice as wide.
+    pub(crate) fn mark_width(&self, look: CheckLook) -> f32 {
+        match look {
+            CheckLook::Box => self.mark_side(),
+            CheckLook::Switch => 2.0 * self.mark_side(),
+        }
+    }
+
+    /// The width of a dropdown's arrow.
+    pub(crate) fn chevron(&self) -> f32 {
+        self.length(LengthToken::MediumSpace)
+    }
+}
+
+/// The size and weight of text in `style`.
+pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
+    match style {
+        TextStyle::Body | TextStyle::Muted => (LengthToken::TextMd, WeightToken::Text),
+        TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
+    }
+}
+
+/// Lays `root` out in a panel `width` pixels wide, `width.focus` inside its edges.
+pub(crate) fn lay_out<'w, M>(
+    ctx: Ctx<'_>,
+    state: &State,
+    root: &'w Widget<'w, M>,
+    width: f32,
+) -> Laid<'w, M> {
+    let slot = Slot {
+        x: 0.0,
+        y: 0.0,
+        width,
+    };
+    let wants = wants(ctx, root);
+    Placer { ctx, state }.place(root, &wants, slot.inside(ctx.ring()))
+}
+
+/// How wide `widget` and each widget inside it would like to be, measuring each once.
+pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
+    let leaf = |width| Wants {
+        width,
+        children: Vec::new(),
+    };
+    match widget {
+        Widget::Scroll(scroll) => {
+            let child = wants(ctx, &scroll.child);
+            Wants {
+                width: child.width + 2.0 * ctx.ring(),
+                children: alloc::vec![child],
+            }
+        }
+        Widget::Stack(stack) => {
+            let children: Vec<Wants> = stack
+                .children
+                .iter()
+                .map(|child| wants(ctx, child))
+                .collect();
+            let widths = children.iter().map(|child| child.width);
+            let inner = match stack.axis {
+                Axis::Row => widths.sum::<f32>() + gaps(ctx.space(stack.gap), children.len()),
+                Axis::Column => widths.fold(0.0, f32::max),
+            };
+            Wants {
+                width: inner + 2.0 * ctx.space(stack.padding),
+                children,
+            }
+        }
+        Widget::Grid(grid) => {
+            let children: Vec<Wants> = grid
+                .children
+                .iter()
+                .map(|child| wants(ctx, child))
+                .collect();
+            let widths = column_widths(grid.columns, &children);
+            Wants {
+                width: widths.iter().sum::<f32>() + gaps(ctx.space(grid.gap), widths.len()),
+                children,
+            }
+        }
+        Widget::Text(_)
+        | Widget::Button(_)
+        | Widget::Checkbox(_)
+        | Widget::TextField(_)
+        | Widget::NumberField(_)
+        | Widget::Segmented(_)
+        | Widget::Dropdown(_)
+        | Widget::Swatch(_)
+        | Widget::List(_)
+        | Widget::Fill
+        | Widget::Divider => leaf(leaf_width(ctx, widget)),
+    }
+}
+
+/// How wide a widget with no widgets inside it would like to be.
+fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
+    let pad = ctx.pad_x();
+    let label = |content: &str| ctx.measure(content, TextStyle::Body).advance;
+    match widget {
+        Widget::Text(text) => ctx.measure(&text.content, text.style).advance,
+        Widget::Button(button) => label(&button.label) + 2.0 * pad,
+        Widget::Checkbox(checkbox) => {
+            ctx.mark_width(checkbox.look) + ctx.space(Gap::Small) + label(&checkbox.label)
+        }
+        Widget::TextField(_) | Widget::List(_) => FIELD_EMS * ctx.length(LengthToken::TextMd),
+        Widget::NumberField(field) => {
+            NUMBER_EMS * ctx.length(LengthToken::TextMd)
+                + 2.0 * ctx.control_height()
+                + unit_width(ctx, field)
+        }
+        Widget::Segmented(choices) => choices
+            .options
+            .iter()
+            .map(|option| label(option) + 2.0 * pad)
+            .sum(),
+        Widget::Dropdown(choices) => {
+            let widest = choices
+                .options
+                .iter()
+                .map(|option| label(option))
+                .fold(0.0, f32::max);
+            widest + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
+        }
+        Widget::Swatch(swatch) => ctx.mark_side() + ctx.space(Gap::Small) + label(&swatch.label),
+        Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill | Widget::Divider => {
+            0.0
+        }
+    }
+}
+
+/// The width of a number field's unit and the gap before it, or 0 without a unit.
+pub(crate) fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
+    if field.unit.is_empty() {
+        return 0.0;
+    }
+    ctx.space(Gap::Small) + ctx.measure(&field.unit, TextStyle::Muted).advance
+}
+
+/// The space `count` widgets leave between them.
+fn gaps(gap: f32, count: usize) -> f32 {
+    gap * float(count.saturating_sub(1))
+}
+
+/// Each of `columns` columns' width: as wide as its widest widget.
+fn column_widths(columns: usize, children: &[Wants]) -> Vec<f32> {
+    let columns = columns.max(1);
+    let mut widths = alloc::vec![0.0_f32; columns.min(children.len())];
+    for (i, child) in children.iter().enumerate() {
+        if let Some(width) = widths.get_mut(i % columns) {
+            *width = width.max(child.width);
+        }
+    }
+    widths
+}
+
+/// `n` as pixels or a count of them.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts of widgets, rows and options stay far below 2^24"
+)]
+pub(crate) const fn float(n: usize) -> f32 {
+    n as f32
+}
+
+/// The whole number of times `part` fits in `whole`, 0 if `whole` isn't positive.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the cast floors the quotient, and saturates: a negative one or NaN gives 0"
+)]
+pub(crate) fn fits(whole: f32, part: f32) -> usize {
+    (whole / part) as usize
+}
+
+struct Placer<'s, 'c> {
+    ctx: Ctx<'c>,
+    state: &'s State,
+}
+
+/// Where a widget goes: its top left corner and the width it gets. Its height comes out of
+/// placing it.
+#[derive(Clone, Copy, Debug)]
+struct Slot {
+    x: f32,
+    y: f32,
+    width: f32,
+}
+
+impl Slot {
+    const fn rect(self, height: f32) -> Rect {
+        Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height,
+        }
+    }
+
+    /// The slot with `padding` taken off every side.
+    fn inside(self, padding: f32) -> Self {
+        Self {
+            x: self.x + padding,
+            y: self.y + padding,
+            width: self.width - 2.0 * padding,
+        }
+    }
+}
+
+impl Placer<'_, '_> {
+    fn place<'w, M>(&self, widget: &'w Widget<'w, M>, wants: &Wants, slot: Slot) -> Laid<'w, M> {
+        let ctx = self.ctx;
+        // A control is as wide as it asks to be, unless its slot is narrower.
+        let natural = Slot {
+            width: wants.width.min(slot.width),
+            ..slot
+        };
+        let leaf = |height: f32, part: Part| laid(widget, natural.rect(height), part);
+        let label = |content: &str| Part::Label(ctx.measure(content, TextStyle::Body).advance);
+        match widget {
+            Widget::Text(text) => self.text(widget, text, slot),
+            Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
+            Widget::Checkbox(_) | Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
+            Widget::Dropdown(choices) => {
+                let chosen = choices.options.get(choices.selected);
+                leaf(ctx.control_height(), label(chosen.map_or("", |c| c)))
+            }
+            Widget::TextField(field) => {
+                let part = self.text_field(field, slot.width);
+                laid(widget, slot.rect(ctx.control_height()), Part::Field(part))
+            }
+            Widget::NumberField(field) => {
+                let part = self.number_field(field, natural.width);
+                laid(
+                    widget,
+                    natural.rect(ctx.control_height()),
+                    Part::Field(part),
+                )
+            }
+            Widget::List(list) => self.list(widget, list, slot),
+            Widget::Scroll(scroll) => self.scroll(widget, scroll, wants, slot),
+            Widget::Stack(stack) => self.stack(widget, stack, wants, slot),
+            Widget::Grid(grid) => self.grid(widget, grid, wants, slot),
+            Widget::Fill => laid(widget, slot.rect(0.0), Part::None),
+            Widget::Divider => {
+                let height = ctx.length(LengthToken::ThinLineWidth);
+                laid(widget, slot.rect(height), Part::None)
+            }
+        }
+    }
+
+    fn text<'w, M>(&self, widget: &'w Widget<'w, M>, text: &Text<'_>, slot: Slot) -> Laid<'w, M> {
+        let metrics = self.ctx.measure(&text.content, text.style);
+        let lines = wrap(&text.content, &metrics, slot.width);
+        let mut height = float(lines.len()) * metrics.height();
+        let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
+        if text.style == TextStyle::Heading && rule > 0.0 {
+            height += self.ctx.space(Gap::Small) + rule;
+        }
+        let part = Part::Lines {
+            lines,
+            ascent: metrics.ascent,
+            line: metrics.height(),
+        };
+        laid(widget, slot.rect(height), part)
+    }
+
+    fn text_field<M>(&self, field: &TextField<'_, M>, width: f32) -> FieldPart {
+        let state = self.state.field(field.key);
+        let inner = width - 2.0 * self.ctx.pad_x();
+        self.field_part(String::from(field.text.as_ref()), state, inner, None)
+    }
+
+    fn number_field<M>(&self, field: &NumberField<'_, M>, width: f32) -> FieldPart {
+        let state = self.state.field(field.key);
+        let text = state
+            .and_then(|state| state.draft.clone())
+            .unwrap_or_else(|| crate::number::format(field.value, field.step));
+        let unit = unit_width(self.ctx, field);
+        let inner = width - 2.0 * self.ctx.control_height() - unit - 2.0 * self.ctx.pad_x();
+        self.field_part(text, state, inner, Some(unit))
+    }
+
+    /// The field's text with what is being composed, measured, and scrolled so the caret shows
+    /// in `inner` pixels. A number field has the width of its unit.
+    fn field_part(
+        &self,
+        text: String,
+        state: Option<&Field>,
+        inner: f32,
+        unit: Option<f32>,
+    ) -> FieldPart {
+        let field = state.cloned().unwrap_or_default();
+        let caret = field.caret.within(&text);
+        let mut shown = text.clone();
+        let mut preedit = None;
+        if let Some(composing) = field.preedit.as_ref().filter(|p| !p.text.is_empty()) {
+            shown.insert_str(caret.caret, &composing.text);
+            preedit = Some(Composing {
+                start: caret.caret,
+                end: caret.caret + composing.text.len(),
+                cursor: composing.cursor,
+            });
+        }
+        let metrics = self.ctx.measure(&shown, TextStyle::Body);
+        let stops = stops(&text, &metrics);
+        let mut part = FieldPart {
+            text,
+            shown,
+            metrics,
+            stops,
+            caret,
+            preedit,
+            scroll: field.scroll,
+            stepper: unit.is_some(),
+            unit: unit.unwrap_or(0.0),
+        };
+        part.scroll = scroll_to_caret(&part, inner);
+        part
+    }
+
+    fn list<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        list: &List<'_, M>,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let row = self.ctx.control_height();
+        let height = row * float(list.shown);
+        let content = row * float(list.rows.len());
+        let offset = self
+            .state
+            .scroll(list.key)
+            .clamp(0.0, (content - height).max(0.0));
+        let first = fits(offset, row);
+        laid(widget, slot.rect(height), Part::Rows { first, offset })
+    }
+
+    fn scroll<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        scroll: &'w Scroll<'w, M>,
+        wants: &Wants,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let ring = self.ctx.ring();
+        let Some(child_wants) = wants.children.first() else {
+            return laid(widget, slot.rect(scroll.height), Part::None);
+        };
+        let mut child = self.place(&scroll.child, child_wants, slot.inside(ring));
+        let content = child.rect.height + 2.0 * ring;
+        let offset = self
+            .state
+            .scroll(scroll.key)
+            .clamp(0.0, (content - scroll.height).max(0.0));
+        child.shift(-offset);
+        let part = Part::Scroll { offset, content };
+        let mut laid = laid(widget, slot.rect(scroll.height), part);
+        laid.children.push(child);
+        laid
+    }
+
+    fn stack<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        stack: &'w Stack<'w, M>,
+        wants: &Wants,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let padding = self.ctx.space(stack.padding);
+        let inner = slot.inside(padding);
+        let gap = self.ctx.space(stack.gap);
+        let children = stack.children.iter().zip(&wants.children);
+        let (children, height) = match stack.axis {
+            Axis::Row => self.row(children, inner, gap),
+            Axis::Column => self.column(children, inner, gap),
+        };
+        let mut laid = laid(widget, slot.rect(height + 2.0 * padding), Part::None);
+        laid.children = children;
+        laid
+    }
+
+    fn column<'w, 'n, M: 'w>(
+        &self,
+        children: impl Iterator<Item = (&'w Widget<'w, M>, &'n Wants)>,
+        slot: Slot,
+        gap: f32,
+    ) -> (Vec<Laid<'w, M>>, f32) {
+        let mut placed: Vec<Laid<'w, M>> = Vec::new();
+        let mut bottom = slot.y;
+        for (child, wants) in children {
+            let y = if placed.is_empty() {
+                slot.y
+            } else {
+                bottom + gap
+            };
+            let child = self.place(child, wants, Slot { y, ..slot });
+            bottom = child.rect.y + child.rect.height;
+            placed.push(child);
+        }
+        (placed, bottom - slot.y)
+    }
+
+    fn row<'w, 'n, M: 'w>(
+        &self,
+        children: impl Iterator<Item = (&'w Widget<'w, M>, &'n Wants)> + Clone,
+        slot: Slot,
+        gap: f32,
+    ) -> (Vec<Laid<'w, M>>, f32) {
+        let count = children.clone().count();
+        let growing = children.clone().filter(|(child, _)| grows(child)).count();
+        let asked: f32 = children.clone().map(|(_, wants)| wants.width).sum();
+        let left_over = slot.width - asked - gaps(gap, count);
+        // Nothing shrinks: a row too narrow for its widgets lets them overflow.
+        let share = left_over.max(0.0) / float(growing.max(1));
+        let mut placed = Vec::with_capacity(count);
+        let mut x = slot.x;
+        for (child, wants) in children {
+            let width = if grows(child) {
+                wants.width + share
+            } else {
+                wants.width
+            };
+            placed.push(self.place(child, wants, Slot { x, width, ..slot }));
+            x += width + gap;
+        }
+        let height = centre(&mut placed, slot.y);
+        (placed, height)
+    }
+
+    fn grid<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        grid: &'w Grid<'w, M>,
+        wants: &Wants,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let gap = self.ctx.space(grid.gap);
+        let columns = grid.columns.max(1);
+        let mut widths = column_widths(columns, &wants.children);
+        let used: f32 = widths.iter().sum::<f32>() + gaps(gap, widths.len());
+        if let Some(last) = widths.last_mut() {
+            *last = (*last + slot.width - used).max(*last);
+        }
+        let mut placed = Vec::with_capacity(grid.children.len());
+        let mut y = slot.y;
+        let rows = grid
+            .children
+            .chunks(columns)
+            .zip(wants.children.chunks(columns));
+        for (row, row_wants) in rows {
+            let mut cells = Vec::with_capacity(row.len());
+            let mut x = slot.x;
+            for ((child, wants), &width) in row.iter().zip(row_wants).zip(&widths) {
+                cells.push(self.place(child, wants, Slot { x, y, width }));
+                x += width + gap;
+            }
+            y += centre(&mut cells, y) + gap;
+            placed.append(&mut cells);
+        }
+        let height = if placed.is_empty() {
+            0.0
+        } else {
+            y - gap - slot.y
+        };
+        let mut laid = laid(widget, slot.rect(height), Part::None);
+        laid.children = placed;
+        laid
+    }
+}
+
+fn laid<'w, M>(widget: &'w Widget<'w, M>, rect: Rect, part: Part) -> Laid<'w, M> {
+    Laid {
+        widget,
+        rect,
+        part,
+        children: Vec::new(),
+    }
+}
+
+fn options<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> Part {
+    let pad = 2.0 * ctx.pad_x();
+    Part::Options(
+        choices
+            .options
+            .iter()
+            .map(|option| ctx.measure(option, TextStyle::Body).advance + pad)
+            .collect(),
+    )
+}
+
+/// Whether a row gives `widget` a share of its spare width.
+fn grows<M>(widget: &Widget<'_, M>) -> bool {
+    match widget {
+        Widget::TextField(_) | Widget::List(_) | Widget::Scroll(_) | Widget::Fill => true,
+        Widget::Text(_)
+        | Widget::Button(_)
+        | Widget::Checkbox(_)
+        | Widget::NumberField(_)
+        | Widget::Segmented(_)
+        | Widget::Dropdown(_)
+        | Widget::Swatch(_)
+        | Widget::Stack(_)
+        | Widget::Grid(_)
+        | Widget::Divider => false,
+    }
+}
+
+/// Centres each of `placed` vertically in the height of the tallest, and returns that height.
+fn centre<M>(placed: &mut [Laid<'_, M>], top: f32) -> f32 {
+    let height = placed
+        .iter()
+        .map(|child| child.rect.height)
+        .fold(0.0, f32::max);
+    for child in placed {
+        let dy = top + (height - child.rect.height) / 2.0 - child.rect.y;
+        child.shift(dy);
+    }
+    height
+}
+
+impl<M> Laid<'_, M> {
+    /// Moves the widget and everything in it down by `dy`.
+    pub(crate) fn shift(&mut self, dy: f32) {
+        self.rect.y += dy;
+        for child in &mut self.children {
+            child.shift(dy);
+        }
+    }
+
+    /// The laid widget with `key`, searching this one and everything in it.
+    pub(crate) fn find(&self, key: crate::Key) -> Option<&Self> {
+        if self.widget.key() == Some(key) {
+            return Some(self);
+        }
+        self.children.iter().find_map(|child| child.find(key))
+    }
+}
+
+/// The x of the caret at `offset` from the run's left end: the boundary at `offset`, or the
+/// last one before it if the measurer gave none there.
+pub(crate) fn x_at(metrics: &Metrics, offset: usize) -> f32 {
+    metrics
+        .boundaries
+        .iter()
+        .take_while(|boundary| boundary.offset <= offset)
+        .last()
+        .map_or(0.0, |boundary| boundary.x)
+}
+
+/// The scroll that keeps the field's caret in `inner` pixels of text, changing the last scroll
+/// as little as it can.
+fn scroll_to_caret(part: &FieldPart, inner: f32) -> f32 {
+    let caret = x_at(&part.metrics, part.caret_in_shown());
+    let most = (part.metrics.advance - inner).max(0.0);
+    part.scroll.clamp(0.0, most).max(caret - inner).min(caret)
+}
+
+impl FieldPart {
+    /// Where the caret is in `shown`: after the composed text's cursor, or the caret.
+    pub(crate) fn caret_in_shown(&self) -> usize {
+        match self.preedit {
+            Some(composing) => composing
+                .cursor
+                .map_or(composing.end, |(_, to)| composing.start + to)
+                .min(composing.end),
+            None => self.caret.caret,
+        }
+    }
+}
+
+/// `content` broken into lines no wider than `width` at runs of whitespace, each with its
+/// width. A word wider than `width` gets a line of its own.
+pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String, f32)> {
+    let words = words(content);
+    let mut lines = Vec::new();
+    let mut next = words.iter().peekable();
+    while let Some(&(start, first_end)) = next.next() {
+        let left = x_at(metrics, start);
+        let mut end = first_end;
+        while let Some(&&(_, word_end)) = next.peek() {
+            if x_at(metrics, word_end) - left > width {
+                break;
+            }
+            end = word_end;
+            next.next();
+        }
+        let line = content.get(start..end).unwrap_or_default();
+        lines.push((String::from(line), x_at(metrics, end) - left));
+    }
+    if lines.is_empty() {
+        lines.push((String::new(), 0.0));
+    }
+    lines
+}
+
+/// Each word's start and end: the runs of characters between whitespace.
+fn words(content: &str) -> Vec<(usize, usize)> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for (offset, c) in content.char_indices() {
+        match (c.is_whitespace(), start) {
+            (false, None) => start = Some(offset),
+            (true, Some(from)) => {
+                words.push((from, offset));
+                start = None;
+            }
+            (false, Some(_)) | (true, None) => {}
+        }
+    }
+    if let Some(from) = start {
+        words.push((from, content.len()));
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests;

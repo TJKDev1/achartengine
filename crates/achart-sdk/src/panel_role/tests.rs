@@ -71,7 +71,7 @@ impl Panel for Note {
         let gap = lengths.length(LengthToken::MediumSpace);
         let width = measure.measure(&run).advance;
         Ok(Viewed {
-            title: format!("{gap} {width} {}", self.updates),
+            title: format!("{gap} {width} {} {}", self.updates, measure.generation()),
             ..Viewed::default()
         })
     }
@@ -143,7 +143,11 @@ fn title(response: PanelResponse) -> String {
 #[test]
 fn a_view_gets_the_theme_and_measures_through_the_measurer() {
     let mut plugin = initialized();
-    assert_eq!(title(answer(&mut plugin, &view())), "8 0 0", "the base gap");
+    assert_eq!(
+        title(answer(&mut plugin, &view())),
+        "8 0 0 0",
+        "the base gap"
+    );
     let theme = ThemeValues {
         lengths: vec![
             (LengthToken::MediumSpace.name().into(), 6.5),
@@ -165,7 +169,17 @@ fn a_view_gets_the_theme_and_measures_through_the_measurer() {
             cursor: Cursor::Text,
         })
     );
-    assert_eq!(title(answer(&mut plugin, &view())), "6.5 6 0");
+    assert_eq!(
+        title(answer(&mut plugin, &view())),
+        "6.5 6 0 1",
+        "the measurer's generation moved on with the Theme"
+    );
+    answer(&mut plugin, &PanelRequest::Theme(ThemeValues::default()));
+    assert_eq!(
+        title(answer(&mut plugin, &view())),
+        "8 6 0 2",
+        "and with every Theme, whatever it holds"
+    );
 }
 
 #[test]
@@ -214,7 +228,7 @@ fn the_panels_errors_and_the_compute_messages_cross_as_for_a_node() {
     assert!(outputs.is_empty());
     assert_eq!(
         title(answer(&mut plugin, &view())),
-        "8 0 1",
+        "8 0 1 0",
         "the node is the panel"
     );
 }
@@ -294,7 +308,7 @@ fn natively_the_host_measures_nothing() {
     );
     assert_eq!(
         title(answer(&mut plugin, &view())),
-        "8 0 0",
+        "8 0 0 0",
         "the host's measurer gives nothing without a host"
     );
 }

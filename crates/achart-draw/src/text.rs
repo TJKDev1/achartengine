@@ -13,6 +13,16 @@ use crate::{Font, Weight};
 pub trait Measure {
     /// The size of `run` and where a caret may stand in it.
     fn measure(&self, run: &Run<'_>) -> Metrics;
+
+    /// A number that changes whenever the same run may measure differently, such as after the
+    /// theme's fonts or weights or the display's scale changed. Code that keeps measured runs
+    /// forgets them when it changes. A measurer whose results never change leaves it at 0.
+    ///
+    /// In a plugin the SDK changes it on each Theme message; a native host changes it when it
+    /// changes the fonts or the scale its frontend shapes with.
+    fn generation(&self) -> u64 {
+        0
+    }
 }
 
 /// A run of text in one font, size and weight.
@@ -136,6 +146,11 @@ mod tests {
 
     fn nearest(metrics: &Metrics, x: f32) -> Option<usize> {
         metrics.boundary_nearest(x).map(|boundary| boundary.offset)
+    }
+
+    #[test]
+    fn a_measurer_whose_results_never_change_stays_at_generation_0() {
+        assert_eq!(HalfEm.generation(), 0);
     }
 
     #[test]

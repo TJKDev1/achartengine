@@ -290,6 +290,23 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **Widgets:** the new `achart-ui` crate, `no_std` on `achart-draw` alone, is the widget library
+  of ADR 0063. A panel builds a `Widget` tree from its state, and a `Ui` it keeps lays the tree
+  out with the theme's `Lengths` and the text measurer, draws it with theme tokens, and turns
+  pointer, wheel, key, touch and input-method events into the panel's messages. It has text that
+  wraps, buttons, text fields with a caret, selection and composing, number fields with steps and
+  limits, checkboxes and switches, segmented controls, dropdowns drawn as the popover, colour
+  swatches, lists that measure only the rows they show, scroll areas, and rows, columns and
+  grids. A tree borrows the panel's state, its handlers included, and a list reads its rows
+  through `Rows` with keys of their own. `Ui` keeps the text it measured, so an event over an
+  unchanged tree measures nothing, and forgets it when the lengths change or the measurer's new
+  `Measure::generation` does, which the SDK's panel measurer moves on with each Theme message. A
+  focused field keeps the keys that type from the host's keymap, `AltGr` and Option letters
+  included, and every key while the input method composes. Tab and
+  Shift+Tab move focus in tree order, and each widget can describe itself in an
+  `achart_draw::semantic` tree under its key. The `achart-test-plugin-form` test plugin runs a
+  settings form built with it on wasmtime and natively, and checks the two answer alike to the
+  bit (#303).
 - **workspace, core, chart:** `layout_to_json` and `layout_from_json` write and read a layout as
   `workspace.json` does, `Workspace::unshown_charts` lists the graph's charts no layout has,
   `SavedGraph::next_chart_id` gives the id a load hands the next chart, `Missing` says what an

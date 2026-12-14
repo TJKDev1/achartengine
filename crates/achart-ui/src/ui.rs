@@ -1,0 +1,335 @@
+//! `Ui`: what the widgets keep between trees, and the view a tree draws.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use achart_draw::semantic::Node;
+use achart_draw::text::Measure;
+use achart_draw::theme::{LengthToken, Lengths};
+use achart_draw::{Command, Rect};
+
+use crate::Key;
+use crate::draw::{Look, draw, popover};
+use crate::layout::{Ctx, FieldPart, Laid, Part, lay_out, x_at};
+use crate::measures::Measures;
+use crate::semantic::semantic;
+use crate::state::State;
+use crate::widget::Widget;
+
+/// What the widgets of one panel keep from one tree to the next: focus, hover, the pressed
+/// widget, the open dropdown, scroll offsets and text fields' carets, each by the widget's key.
+///
+/// A panel keeps one `Ui` and builds its widget tree from its own state whenever the host asks
+/// for a View or sends an Input. [`view`](Self::view) lays the tree out and draws it, and
+/// [`input`](Self::input) and [`text`](Self::text) turn an event into the panel's messages,
+/// which the panel applies to its state before it builds the next tree. Both lay the tree out
+/// with the theme's lengths and measure text with the measurer they are given, so the same tree,
+/// lengths and measurer give the same draw list on every machine.
+///
+/// A widget whose key isn't in the tree any more loses what `Ui` kept for it.
+///
+/// `Ui` also keeps the runs of text it measured, so a View measures each run once and an event
+/// over an unchanged tree measures nothing. It forgets them when the lengths change; a panel
+/// calls [`forget_measures`](Self::forget_measures) on each Theme message, since the fonts may
+/// have changed too.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ui {
+    pub(crate) state: State,
+    pub(crate) measures: Measures,
+    /// Whether [`view`](Self::view) builds the semantic tree.
+    semantic: bool,
+    pub(crate) focus: Option<Key>,
+    pub(crate) hover: Option<Hover>,
+    pub(crate) pressed: Option<Key>,
+    pub(crate) open: Option<Open>,
+    pub(crate) area: Area,
+    pub(crate) cursor: Cursor,
+}
+
+/// The panel's area as the host's View request gives it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    /// The width, in pixels.
+    pub width: f32,
+    /// The height, in pixels.
+    pub height: f32,
+    /// Whether the panel has keyboard focus. Without it no focus ring, caret or popover shows.
+    pub focused: bool,
+}
+
+/// What a widget tree draws: a View's answer, less the title.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// The draw list, in the panel's pixels.
+    pub commands: Vec<Command>,
+    /// The focused text field and its caret, where the host puts the input method's window.
+    pub text_area: Option<TextArea>,
+    /// The open dropdown's list, drawn above everything on surface step 2.
+    pub popover: Option<Popover>,
+    /// What the widgets are, for screen readers (#132): a group the size of the panel, holding
+    /// a node for each widget. `None` unless [`Ui::set_semantic_tree`] asked for it, since
+    /// nothing reads it before #132.
+    pub semantic: Option<Node>,
+}
+
+/// The focused text field's rectangle and its caret's, in the panel's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextArea {
+    /// The field.
+    pub field: Rect,
+    /// The caret.
+    pub caret: Rect,
+}
+
+/// A list drawn above the panel and everything else: an open dropdown's options.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Popover {
+    /// Where it is, in the panel's pixels. It may reach outside the panel.
+    pub rect: Rect,
+    /// What it draws, in the panel's pixels, on surface step 2.
+    pub commands: Vec<Command>,
+}
+
+/// What an input event did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Response<M> {
+    /// The panel's messages the widgets sent, in order.
+    pub messages: Vec<M>,
+    /// Whether a widget used the event. A key nothing used goes on to the host's keymap.
+    pub used: bool,
+    /// Whether the panel needs drawing again.
+    pub redraw: bool,
+    /// The pointer's cursor.
+    pub cursor: Cursor,
+    /// Text a copy or a cut took from a text field, for the clipboard. The panel puts it there
+    /// with the clipboard permission; pasting arrives as committed text.
+    pub copied: Option<String>,
+}
+
+/// The pointer's cursor over a widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    /// The arrow.
+    #[default]
+    Arrow,
+    /// A hand, over something a click acts on.
+    Hand,
+    /// A text beam, over text the user can edit.
+    Text,
+}
+
+/// The widget under the pointer, and which part of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Hover {
+    pub(crate) key: Key,
+    pub(crate) spot: Spot,
+}
+
+/// A part of a widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// The widget as a whole.
+    Whole,
+    /// A segmented control's option.
+    Option(usize),
+    /// A list's row: its index, and its key, which hover follows when rows move.
+    Row { index: usize, key: Key },
+    /// A number field's button that steps down.
+    Down,
+    /// A number field's button that steps up.
+    Up,
+    /// A field's text.
+    Text,
+}
+
+/// The dropdown whose options show, and the option the keyboard is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Open {
+    pub(crate) key: Key,
+    pub(crate) highlight: usize,
+}
+
+impl<M> Response<M> {
+    /// An event nothing used.
+    pub(crate) fn unused(cursor: Cursor) -> Self {
+        Self {
+            messages: Vec::new(),
+            used: false,
+            redraw: false,
+            cursor,
+            copied: None,
+        }
+    }
+}
+
+impl Ui {
+    /// A `Ui` with nothing focused, hovered or scrolled.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The widget with keyboard focus, if any.
+    #[must_use]
+    pub fn focus(&self) -> Option<Key> {
+        self.focus
+    }
+
+    /// Gives keyboard focus to the widget with `key`, or to none. A panel does this to put the
+    /// caret in a field when it opens.
+    ///
+    /// No event is being handled, so no message can go out: a number field losing focus drops
+    /// what the user typed into it rather than sending it, and composing ends.
+    pub fn set_focus(&mut self, key: Option<Key>) {
+        if self.focus != key {
+            if let Some(old) = self.focus {
+                self.state.field_mut(old).draft = None;
+            }
+            self.state.end_composing();
+            self.open = None;
+        }
+        self.focus = key;
+    }
+
+    /// Whether [`view`](Self::view) builds the semantic tree, which it doesn't by default.
+    pub fn set_semantic_tree(&mut self, build: bool) {
+        self.semantic = build;
+    }
+
+    /// Forgets every run of text measured so far, so the next View measures again. A panel
+    /// calls it on each Theme message.
+    pub fn forget_measures(&mut self) {
+        self.measures.clear();
+    }
+
+    /// Lays `root` out in `area` and draws it.
+    ///
+    /// The area is kept for the input that follows, since an Input request carries no size.
+    pub fn view<M>(
+        &mut self,
+        root: &Widget<'_, M>,
+        area: Area,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Frame {
+        self.area = area;
+        let mut measures = core::mem::take(&mut self.measures);
+        measures.begin(lengths, measure);
+        measures.begin_view();
+        let ctx = Ctx::new(lengths, measure, &measures);
+        let laid = self.lay_out(ctx, root);
+        let look = self.look();
+        let popover = self
+            .open_dropdown(&laid)
+            .and_then(|dropdown| popover(ctx, &look, dropdown, area.height));
+        let frame = Frame {
+            commands: draw(ctx, &look, &laid),
+            text_area: self.text_area(ctx, &laid),
+            popover,
+            semantic: self.semantic.then(|| semantic(ctx, &look, &laid, area)),
+        };
+        measures.end_view();
+        self.measures = measures;
+        frame
+    }
+
+    /// Lays `root` out at the last area's width, and forgets what it kept for widgets the tree
+    /// no longer holds.
+    pub(crate) fn lay_out<'w, M>(&mut self, ctx: Ctx<'_>, root: &'w Widget<'w, M>) -> Laid<'w, M> {
+        let laid = lay_out(ctx, &self.state, root, self.area.width);
+        self.settle(&laid);
+        laid
+    }
+
+    /// What drawing needs: focus and the open dropdown only while the panel has focus.
+    pub(crate) fn look(&self) -> Look {
+        Look {
+            focus: self.focus.filter(|_| self.area.focused),
+            hover: self.hover,
+            open: self.open.filter(|_| self.area.focused),
+        }
+    }
+
+    /// Keeps each field's scroll and each scrolling widget's offset as layout clamped them,
+    /// and drops what belongs to widgets that are gone.
+    fn settle<M>(&mut self, laid: &Laid<'_, M>) {
+        let mut seen = Vec::new();
+        remember(&mut self.state, laid, &mut seen);
+        seen.sort_unstable();
+        let present = |key: Key| seen.binary_search(&key).is_ok();
+        self.state.keep(present);
+        if self.focus.is_some_and(|key| !present(key)) {
+            self.focus = None;
+        }
+        if self.hover.is_some_and(|hover| !present(hover.key)) {
+            self.hover = None;
+        }
+        if self.pressed.is_some_and(|key| !present(key)) {
+            self.pressed = None;
+        }
+        if self.open.is_some_and(|open| !present(open.key)) {
+            self.open = None;
+        }
+    }
+
+    fn open_dropdown<'a, 'w, M>(&self, laid: &'a Laid<'w, M>) -> Option<(&'a Laid<'w, M>, usize)> {
+        let open = self.look().open?;
+        laid.find(open.key)
+            .map(|dropdown| (dropdown, open.highlight))
+    }
+
+    /// The focused field's rectangle and caret, while the panel has focus.
+    fn text_area<M>(&self, ctx: Ctx<'_>, laid: &Laid<'_, M>) -> Option<TextArea> {
+        let focused = laid.find(self.look().focus?)?;
+        let Part::Field(field) = &focused.part else {
+            return None;
+        };
+        let text_box = field_box(focused.rect, field);
+        let x =
+            text_box.x + ctx.pad_x() - field.scroll + x_at(&field.metrics, field.caret_in_shown());
+        let line = ctx.line_height();
+        Some(TextArea {
+            field: text_box,
+            caret: Rect {
+                x,
+                y: text_box.y + (text_box.height - line) / 2.0,
+                width: ctx.length(LengthToken::ThinLineWidth),
+                height: line,
+            },
+        })
+    }
+}
+
+/// Where a field's text goes: all of a text field, and a number field less its buttons and
+/// unit.
+pub(crate) fn field_box(rect: Rect, field: &FieldPart) -> Rect {
+    let buttons = if field.stepper {
+        2.0 * rect.height
+    } else {
+        0.0
+    };
+    Rect {
+        width: (rect.width - buttons - field.unit).max(0.0),
+        ..rect
+    }
+}
+
+fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
+    if let Some(key) = laid.widget.key() {
+        seen.push(key);
+        match &laid.part {
+            Part::Field(field) => {
+                let kept = state.field_mut(key);
+                kept.scroll = field.scroll;
+                kept.caret = field.caret;
+            }
+            Part::Rows { offset, .. } | Part::Scroll { offset, .. } => {
+                state.set_scroll(key, *offset);
+            }
+            Part::None | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {}
+        }
+    }
+    for child in &laid.children {
+        remember(state, child, seen);
+    }
+}

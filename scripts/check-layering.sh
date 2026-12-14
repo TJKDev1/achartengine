@@ -27,6 +27,9 @@ declare -A allowed=(
   # Series read their settings and declare their schemas with core's types (ADR 0073).
   [achart-series]="achart-core achart-draw achart-view"
   [achart-frontend-wgpu]="achart-draw"
+  # The widget library: widget trees laid out with the theme's lengths and drawn as draw
+  # commands, which panels and native hosts link (ADR 0063).
+  [achart-ui]="achart-draw"
   # The Canvas2D frontend maps draw commands to a trait the browser host implements (ADR 0068).
   [achart-frontend-canvas]="achart-draw"
   # Drawing tools and the editor that drives them (ADR 0038): drawings live in the graph, and
@@ -63,11 +66,13 @@ declare -A allowed=(
   # as it walks, one that counts in its store, one that fetches a URL, one that holds a
   # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
   # that provide and call a service, one that offers commands and follows the crosshair, a
-  # source that caches the older bars it fetches, achart-series' histogram as a series, and a
-  # button that counts its clicks as a panel.
+  # source that caches the older bars it fetches, achart-series' histogram as a series, a
+  # button that counts its clicks as a panel drawn on its canvas, and a settings form as a
+  # panel built with achart-ui.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
+  [achart-test-plugin-form]="achart-ui achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
   [achart-test-plugin-histogram]="achart-sdk"
@@ -107,6 +112,7 @@ declare -A forbidden=(
   [achart-transforms]="$engine_forbidden"
   [achart-trading]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
+  [achart-ui]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
@@ -123,6 +129,7 @@ declare -A forbidden=(
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
+  [achart-test-plugin-form]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"
   [achart-test-plugin-histogram]="$engine_forbidden"

@@ -1,0 +1,611 @@
+//! Each widget's exact draw list, written one command a line so a reader can check the
+//! geometry: `fill`, `outline`, `line`, `lines`, `text` and `clip`, with each colour and width
+//! by its token's name.
+
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_draw::{Command, Length, Paint, Point, Rect, Stroke, Weight};
+
+use achart_draw::input::{Input, NamedKey};
+use achart_draw::theme::{ColorToken, LengthToken};
+
+use crate::testing::{Message, fixed, key, moved, press, wheel};
+use crate::widget::{
+    Button, ButtonKind, CheckLook, Checkbox, Choices, Handler, List, NumberField, Scroll, Swatch,
+};
+use crate::{Key, TextStyle, Widget};
+
+fn number(value: f32) -> String {
+    let rounded = format!("{value:.2}");
+    let trimmed = rounded.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".into()
+    } else {
+        trimmed.into()
+    }
+}
+
+fn point(point: Point) -> String {
+    format!("{},{}", number(point.x), number(point.y))
+}
+
+fn rect(rect: &Rect) -> String {
+    format!(
+        "{} {}x{}",
+        point(Point::new(rect.x, rect.y)),
+        number(rect.width),
+        number(rect.height)
+    )
+}
+
+fn paint(paint: Paint) -> String {
+    match paint {
+        Paint::Token(token) => format!("{token:?}"),
+        Paint::Surface(n) => format!("surface+{n}"),
+        Paint::Raised(token, n) => format!("{token:?}+{n}"),
+        Paint::Color(color) => format!("{color:?}"),
+    }
+}
+
+fn length(length: Length) -> String {
+    match length {
+        Length::Pixels(pixels) => format!("{}px", number(pixels)),
+        Length::Token(token) => format!("{token:?}"),
+    }
+}
+
+fn stroke(stroke: &Stroke) -> String {
+    format!("{}/{}", paint(stroke.color), length(stroke.width))
+}
+
+fn weight(weight: Weight) -> String {
+    match weight {
+        Weight::Number(number) => format!("{number}"),
+        Weight::Token(token) => format!("{token:?}"),
+    }
+}
+
+/// `commands`, one a line, a clip's commands indented under it.
+pub(super) fn render(commands: &[Command]) -> String {
+    let mut out = String::new();
+    write(commands, "", &mut out);
+    out
+}
+
+fn write(commands: &[Command], indent: &str, out: &mut String) {
+    for command in commands {
+        let line = match command {
+            Command::FillRects { color, rects } => {
+                let rects: Vec<String> = rects.iter().map(rect).collect();
+                format!("fill {} {}", paint(*color), rects.join(" | "))
+            }
+            Command::StrokeRects { stroke: s, rects } => {
+                let rects: Vec<String> = rects.iter().map(rect).collect();
+                format!("outline {} {}", stroke(s), rects.join(" | "))
+            }
+            Command::Segments {
+                stroke: s,
+                segments,
+            } => {
+                let lines: Vec<String> = segments
+                    .iter()
+                    .map(|[a, b]| format!("{}-{}", point(*a), point(*b)))
+                    .collect();
+                format!("lines {} {}", stroke(s), lines.join(" "))
+            }
+            Command::Polyline { stroke: s, points } => {
+                let points: Vec<String> = points.iter().map(|p| point(*p)).collect();
+                format!("line {} {}", stroke(s), points.join(" "))
+            }
+            Command::Text {
+                origin,
+                content,
+                size,
+                color,
+                weight: w,
+                ..
+            } => format!(
+                "text {content:?} {} {} {}/{}",
+                point(*origin),
+                length(*size),
+                paint(*color),
+                weight(*w)
+            ),
+            Command::FillTriangles { color, triangles } => {
+                format!("triangles {} {}", paint(*color), triangles.len())
+            }
+            Command::Clip {
+                offset,
+                rect: r,
+                commands,
+            } => {
+                let line = format!("clip {} by {}", rect(r), point(*offset));
+                out.push_str(indent);
+                out.push_str(&line);
+                out.push('\n');
+                write(commands, &format!("{indent}  "), out);
+                continue;
+            }
+        };
+        out.push_str(indent);
+        out.push_str(&line);
+        out.push('\n');
+    }
+}
+
+/// The draw list of a panel 300 by 200 holding `build`'s tree, after `events`.
+fn looks(build: fn() -> Widget<'static, Message>, events: &[Input]) -> String {
+    let mut panel = fixed(build);
+    panel.inputs(events);
+    render(&panel.view().commands)
+}
+
+/// `expected` with each line's indent up to its `|` taken off, so the lists line up in the
+/// source.
+fn lines(expected: &str) -> String {
+    expected
+        .lines()
+        .filter_map(|line| line.split_once('|').map(|(_, rest)| format!("{rest}\n")))
+        .collect()
+}
+
+fn options(options: &[&'static str]) -> Vec<Cow<'static, str>> {
+    options
+        .iter()
+        .map(|&option| Cow::Borrowed(option))
+        .collect()
+}
+
+#[test]
+fn text_takes_its_style_and_a_heading_its_rule() {
+    let texts = || {
+        Widget::column(vec![
+            Widget::text("Body text"),
+            Widget::styled("Muted", TextStyle::Muted),
+            Widget::styled("Head", TextStyle::Heading),
+        ])
+    };
+    let expected = lines(
+        r#"
+        |text "Body text" 0,9 12px Text/Text
+        |text "Muted" 0,29 12px TextMuted/Text
+        |text "Head" 0,50.5 14px Text/Strong
+        "#,
+    );
+    assert_eq!(looks(texts, &[]), expected);
+    let wrapped = lines(
+        r#"
+        |text "one two" 0,9 12px Text/Text
+        |text "three" 0,21 12px Text/Text
+        "#,
+    );
+    let mut narrow = fixed(|| Widget::text("one two three"));
+    narrow.area.width = 50.0;
+    assert_eq!(
+        render(&narrow.view().commands),
+        wrapped,
+        "a line below the other"
+    );
+    let mut ruled = fixed(|| Widget::styled("Head", TextStyle::Heading));
+    ruled.lengths.set_length(LengthToken::HeadingRuleWidth, 2.0);
+    let expected = lines(
+        r#"
+        |text "Head" 0,10.5 14px Text/Strong
+        |fill HeadingRule 0,18 300x2
+        "#,
+    );
+    assert_eq!(
+        render(&ruled.view().commands),
+        expected,
+        "a line, a gap and the rule"
+    );
+}
+
+fn button(key: u64, kind: ButtonKind, enabled: bool) -> Widget<'static, Message> {
+    Widget::Button(Button {
+        key: Key(key),
+        label: "Go".into(),
+        kind,
+        on_press: enabled.then_some(Message::Pressed(1)),
+    })
+}
+
+#[test]
+fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
+    let buttons = || {
+        Widget::column(vec![
+            button(1, ButtonKind::Primary, true),
+            button(2, ButtonKind::Secondary, true),
+            button(3, ButtonKind::Quiet, true),
+            button(4, ButtonKind::Primary, false),
+            button(5, ButtonKind::Secondary, false),
+            button(6, ButtonKind::Quiet, false),
+        ])
+    };
+    let expected = lines(
+        r#"
+        |fill Accent 0,0 28x20
+        |text "Go" 8,13 12px OnAccent/Text
+        |outline Focus/FocusWidth 0,0 28x20
+        |outline Border/ThinLineWidth 0,28 28x20
+        |text "Go" 8,41 12px Text/Text
+        |fill Hover 0,56 28x20
+        |text "Go" 8,69 12px Text/Text
+        |outline TextFaint/ThinLineWidth 0,84 28x20
+        |text "Go" 8,97 12px TextFaint/Text
+        |outline TextFaint/ThinLineWidth 0,112 28x20
+        |text "Go" 8,125 12px TextFaint/Text
+        |text "Go" 8,153 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(
+        looks(buttons, &[moved(5.0, 60.0), key(NamedKey::Tab)]),
+        expected
+    );
+}
+
+#[test]
+fn a_wide_button_centres_its_label() {
+    let mut panel = fixed(|| Widget::column(vec![button(1, ButtonKind::Secondary, true)]));
+    panel.area.width = 10.0;
+    // Narrower than its label, the label starts at the left edge rather than before it.
+    let expected = lines(
+        r#"
+        |outline Border/ThinLineWidth 0,0 10x20
+        |text "Go" 0,13 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), expected);
+}
+
+fn checkbox(key: u64, look: CheckLook, checked: bool, enabled: bool) -> Widget<'static, Message> {
+    Widget::Checkbox(Checkbox {
+        key: Key(key),
+        label: "On".into(),
+        checked,
+        look,
+        on_toggle: enabled.then(|| Handler::new(Message::Toggled)),
+    })
+}
+
+#[test]
+fn checkboxes_and_switches_show_their_state() {
+    let checks = || {
+        Widget::column(vec![
+            checkbox(1, CheckLook::Box, false, true),
+            checkbox(2, CheckLook::Box, true, true),
+            checkbox(3, CheckLook::Box, true, false),
+            checkbox(4, CheckLook::Switch, true, true),
+            checkbox(5, CheckLook::Switch, false, true),
+            checkbox(6, CheckLook::Switch, true, false),
+            checkbox(7, CheckLook::Box, false, false),
+        ])
+    };
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 12x12
+        |outline Border/ThinLineWidth 0,0 12x12
+        |text "On" 16,9 12px Text/Text
+        |fill Accent 0,20 12x12
+        |line OnAccent/LineWidth 3,26 5.04,28.16 9,23.84
+        |text "On" 16,29 12px Text/Text
+        |fill TextFaint 0,40 12x12
+        |line OnAccent/LineWidth 3,46 5.04,48.16 9,43.84
+        |text "On" 16,49 12px TextFaint/Text
+        |fill Accent 0,60 24x12
+        |fill OnAccent 14,62 8x8
+        |text "On" 28,69 12px Text/Text
+        |fill Track 0,80 24x12
+        |outline Border/ThinLineWidth 0,80 24x12
+        |fill TextMuted 2,82 8x8
+        |text "On" 28,89 12px Text/Text
+        |fill Track 0,100 24x12
+        |fill TextFaint 14,102 8x8
+        |text "On" 28,109 12px TextFaint/Text
+        |outline TextFaint/ThinLineWidth 0,120 12x12
+        |text "On" 16,129 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(looks(checks, &[moved(5.0, 5.0)]), expected);
+}
+
+#[test]
+fn a_swatch_fills_its_square_with_its_colour() {
+    let swatches = || {
+        let swatch = |key, enabled: bool| {
+            Widget::Swatch(Swatch {
+                key: Key(key),
+                paint: ColorToken::Series2.into(),
+                label: "Series 2".into(),
+                on_press: enabled.then_some(Message::Pressed(1)),
+            })
+        };
+        Widget::column(vec![swatch(1, true), swatch(2, false)])
+    };
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 64x12
+        |fill Series2 0,0 12x12
+        |outline Border/ThinLineWidth 0,0 12x12
+        |text "Series 2" 16,9 12px Text/Text
+        |outline Focus/FocusWidth 0,0 64x12
+        |fill Series2 0,20 12x12
+        |outline Border/ThinLineWidth 0,20 12x12
+        |text "Series 2" 16,29 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(
+        looks(swatches, &[moved(5.0, 5.0), key(NamedKey::Tab)]),
+        expected
+    );
+    let disabled = looks(swatches, &[moved(5.0, 25.0)]);
+    assert!(
+        !disabled.contains("Hover"),
+        "no hover on a disabled swatch:\n{disabled}"
+    );
+}
+
+fn dropdown(key: u64, enabled: bool) -> Widget<'static, Message> {
+    Widget::Dropdown(Choices {
+        key: Key(key),
+        options: options(&["close", "open"]),
+        selected: 1,
+        label: "Source".into(),
+        on_select: enabled.then(|| Handler::new(Message::Chose)),
+    })
+}
+
+#[test]
+fn a_dropdown_shows_its_choice_and_an_arrow() {
+    let dropdowns = || Widget::column(vec![dropdown(1, true), dropdown(2, false)]);
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 58x20
+        |outline Border/ThinLineWidth 0,0 58x20
+        |text "open" 8,13 12px Text/Text
+        |line TextMuted/ThinLineWidth 42,8 46,12 50,8
+        |outline TextFaint/ThinLineWidth 0,28 58x20
+        |text "open" 8,41 12px TextFaint/Text
+        |line TextMuted/ThinLineWidth 42,36 46,40 50,36
+        "#,
+    );
+    assert_eq!(looks(dropdowns, &[moved(5.0, 5.0)]), expected);
+    let mut open = fixed(|| dropdown(1, true));
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 25.0)]);
+    let popover = open
+        .view()
+        .popover
+        .map(|popover| popover.commands)
+        .unwrap_or_default();
+    let expected = lines(
+        r#"
+        |fill surface+0 0,20 58x40
+        |outline Border/ThinLineWidth 0,20 58x40
+        |fill Hover 0,20 58x20
+        |text "close" 8,33 12px Text/Text
+        |fill SelectedRow 0,40 58x20
+        |text "open" 8,53 12px SelectedRowText/Selected
+        "#,
+    );
+    assert_eq!(
+        render(&popover),
+        expected,
+        "on its own surface, the choice selected"
+    );
+}
+
+#[test]
+fn a_disabled_segmented_control_draws_its_options_faint() {
+    let segmented = || {
+        Widget::Segmented(Choices {
+            key: Key(1),
+            options: options(&["a", "b"]),
+            selected: 0,
+            label: "S".into(),
+            on_select: None,
+        })
+    };
+    let expected = lines(
+        r#"
+        |fill Track 0,0 44x20
+        |fill SelectedOption 0,0 22x20
+        |outline SelectedOptionEdge/ThinLineWidth 0,0 22x20
+        |text "a" 8,13 12px TextFaint/Selected
+        |text "b" 30,13 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(
+        looks(segmented, &[moved(30.0, 5.0)]),
+        expected,
+        "no hover either"
+    );
+}
+
+#[test]
+fn a_text_field_clips_its_text_and_draws_the_selection_and_caret_while_focused() {
+    let fields = || {
+        let mut off = Widget::text_field(Key(2), "B", "off", Message::Typed);
+        if let Widget::TextField(field) = &mut off {
+            field.on_change = None;
+        }
+        Widget::column(vec![
+            Widget::text_field(Key(1), "A", "abc", Message::Typed),
+            off,
+        ])
+    };
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 300x20
+        |outline Border/ThinLineWidth 0,0 300x20
+        |clip 4,0 292x20 by 0,0
+        |  fill SelectedRow 8,4 18x12
+        |  text "abc" 8,13 12px Text/Text
+        |  fill Text 26,4 1x12
+        |outline Focus/FocusWidth 0,0 300x20
+        |outline TextFaint/ThinLineWidth 0,28 300x20
+        |clip 4,28 292x20 by 0,0
+        |  text "off" 8,41 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(
+        looks(fields, &[key(NamedKey::Tab), moved(5.0, 5.0)]),
+        expected
+    );
+}
+
+fn number_field(key: u64, enabled: bool, unit: &'static str) -> Widget<'static, Message> {
+    Widget::NumberField(NumberField {
+        key: Key(key),
+        value: 2.5,
+        min: 0.0,
+        max: 10.0,
+        step: 0.5,
+        unit: unit.into(),
+        label: "N".into(),
+        on_change: enabled.then(|| Handler::new(Message::Number)),
+    })
+}
+
+#[test]
+fn a_number_field_draws_its_buttons_and_unit_after_its_text() {
+    let numbers = || Widget::column(vec![number_field(1, true, "%"), number_field(2, false, "")]);
+    // 5 text sizes of text, 60, then two buttons of 20 and the unit 4 after them.
+    let expected = lines(
+        r#"
+        |outline Border/ThinLineWidth 0,0 60x20
+        |clip 4,0 52x20 by 0,0
+        |  text "2.5" 8,13 12px Text/Text
+        |fill Hover 60,0 20x20
+        |outline Border/ThinLineWidth 60,0 20x20
+        |lines Text/ThinLineWidth 65,10-75,10
+        |outline Border/ThinLineWidth 80,0 20x20
+        |lines Text/ThinLineWidth 85,10-95,10 90,5-90,15
+        |text "%" 104,13 12px TextMuted/Text
+        |outline TextFaint/ThinLineWidth 0,28 60x20
+        |clip 4,28 52x20 by 0,0
+        |  text "2.5" 8,41 12px TextFaint/Text
+        |outline Border/ThinLineWidth 60,28 20x20
+        |lines TextFaint/ThinLineWidth 65,38-75,38
+        |outline Border/ThinLineWidth 80,28 20x20
+        |lines TextFaint/ThinLineWidth 85,38-95,38 90,33-90,43
+        "#,
+    );
+    assert_eq!(looks(numbers, &[moved(70.0, 5.0)]), expected);
+}
+
+#[test]
+fn a_list_draws_the_rows_it_shows_with_the_selected_rows_mark_and_the_rules() {
+    let list = || {
+        Widget::List(List {
+            key: Key(1),
+            rows: crate::testing::rows("r", 5),
+            selected: Some(1),
+            shown: 3,
+            label: "L".into(),
+            on_select: Some(Handler::new(Message::Selected)),
+        })
+    };
+    // Scrolled half a row: row 0 shows in part, and row 3 too.
+    let expected = lines(
+        r#"
+        |clip 0,0 300x60 by 0,0
+        |  text "r0" 8,3 12px Text/Text
+        |  fill SelectedRow 0,10 300x20
+        |  fill SelectedRowMark 0,10 2x20
+        |  text "r1" 8,23 12px SelectedRowText/Selected
+        |  fill Hover 0,30 300x20
+        |  text "r2" 8,43 12px Text/Text
+        |  text "r3" 8,63 12px Text/Text
+        |  lines ListRule/ThinLineWidth 0,10-300,10 0,30-300,30 0,50-300,50 0,70-300,70
+        "#,
+    );
+    assert_eq!(
+        looks(list, &[moved(5.0, 45.0), wheel(5.0, 5.0, -0.5)]),
+        expected
+    );
+}
+
+#[test]
+fn a_scroll_area_its_content_fits_draws_no_thumb() {
+    let fits = || {
+        Widget::Scroll(Scroll {
+            key: Key(9),
+            height: 12.0,
+            child: Box::new(Widget::text("a")),
+        })
+    };
+    let expected = lines(
+        r#"
+        |clip 0,0 300x12 by 0,0
+        |  text "a" 0,9 12px Text/Text
+        "#,
+    );
+    assert_eq!(looks(fits, &[]), expected);
+}
+
+#[test]
+fn a_list_without_a_mark_and_a_thicker_focus_ring() {
+    let mut panel = fixed(|| {
+        Widget::List(List {
+            key: Key(1),
+            rows: crate::testing::rows("r", 1),
+            selected: Some(0),
+            shown: 1,
+            label: "L".into(),
+            on_select: Some(Handler::new(Message::Selected)),
+        })
+    });
+    panel
+        .lengths
+        .set_length(LengthToken::SelectedRowMarkWidth, 0.0);
+    panel.lengths.set_length(LengthToken::FocusWidth, 3.0);
+    panel.inputs(&[key(NamedKey::Tab)]);
+    let expected = lines(
+        r#"
+        |clip 3,3 294x20 by 0,0
+        |  fill SelectedRow 3,3 294x20
+        |  text "r0" 11,16 12px SelectedRowText/Selected
+        |  lines ListRule/ThinLineWidth 3,23-297,23
+        |outline Focus/FocusWidth 0,0 300x26
+        "#,
+    );
+    assert_eq!(
+        render(&panel.view().commands),
+        expected,
+        "no mark, and the tree 3 in so its ring of 3 fits the panel"
+    );
+}
+
+#[test]
+fn a_scroll_area_clips_its_content_and_draws_a_thumb_for_where_it_is() {
+    let scroll = || {
+        Widget::Scroll(Scroll {
+            key: Key(9),
+            height: 30.0,
+            child: Box::new(Widget::column(vec![
+                Widget::text("a"),
+                Widget::Divider,
+                Widget::text("b"),
+                Widget::text("c"),
+            ])),
+        })
+    };
+    // 61 pixels of content scrolled 10 in an area of 30: the thumb is 30 * 30 / 61 tall, and
+    // 30 * 10 / 61 down.
+    let expected = lines(
+        r#"
+        |clip 0,0 300x30 by 0,0
+        |  text "a" 0,-1 12px Text/Text
+        |  lines Divider/ThinLineWidth 0,10.5-300,10.5
+        |  text "b" 0,28 12px Text/Text
+        |  text "c" 0,48 12px Text/Text
+        |fill Border 296,4.92 4x14.75
+        "#,
+    );
+    assert_eq!(looks(scroll, &[wheel(5.0, 5.0, -0.5)]), expected);
+}
