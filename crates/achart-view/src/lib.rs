@@ -41,8 +41,8 @@ pub use format::{
 pub use frame::{ChartPoint, Frame, XScale, YScale};
 pub use hit::{ControlId, Hit, HitShape, Shape, Target, hit_test};
 pub use layout::{
-    Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
-    Place, Split, SplitChild, SplitId,
+    Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
+    LinkGroup, Place, Split, SplitChild, SplitId,
 };
 pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
 pub use scale::{

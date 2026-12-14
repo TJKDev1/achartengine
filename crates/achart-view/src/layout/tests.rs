@@ -1,34 +1,36 @@
-use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_core::Timestamp;
 
 use super::{
-    Area, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode, LinkGroup,
-    Place, Split, SplitChild, SplitId,
+    Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
+    LinkGroup, Place, Split, SplitChild, SplitId,
 };
 use crate::panes::PaneLayout;
 use crate::scale::Span;
 use crate::viewport::Viewport;
 
-fn chart(link: Option<u64>, symbol: Option<&str>) -> Chart {
+fn plain() -> Chart {
     Chart {
         viewport: Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap()),
         panes: PaneLayout::default(),
-        link: link.map(LinkGroup),
-        symbol: symbol.map(String::from),
+        link: None,
     }
-}
-
-fn plain() -> Chart {
-    chart(None, None)
 }
 
 fn leaf(id: u64) -> LayoutNode {
     LayoutNode::Chart {
         id: ChartId(id),
         chart: plain(),
+    }
+}
+
+fn beside(next_to: ChartId, direction: Direction, place: Place) -> Beside {
+    Beside {
+        next_to,
+        direction,
+        place,
     }
 }
 
@@ -128,11 +130,6 @@ fn bad_trees() -> Vec<(LayoutNode, ChartLayoutError, &'static str)> {
             ChartLayoutError::DuplicateSplit(SplitId(5)),
             "a split id twice",
         ),
-        (
-            leaf(u64::MAX),
-            ChartLayoutError::OutOfIds,
-            "a chart id of u64::MAX",
-        ),
         (at_max, ChartLayoutError::OutOfIds, "a split id of u64::MAX"),
     ]
 }
@@ -151,19 +148,50 @@ fn new_checks_the_tree() {
 }
 
 #[test]
-fn ids_handed_out_are_above_every_loaded_id() {
+fn split_ids_handed_out_are_above_every_loaded_one() {
     let mut layout = ChartLayout::new(split(
         7,
         Direction::LeftToRight,
-        vec![child(1.0, leaf(0)), child(1.0, leaf(4))],
+        vec![child(1.0, leaf(0)), child(1.0, leaf(40))],
     ))
     .unwrap();
-    let new = layout
-        .split(ChartId(0), Direction::LeftToRight, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(41),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(new, ChartId(8), "above split 7");
-    let single = ChartLayout::single(plain());
-    assert_eq!(ids(&single), [0], "a single chart is chart 0");
+    assert_eq!(
+        split_ids(&layout),
+        [7, 8],
+        "above split 7, whatever the chart ids"
+    );
+    let mut single = ChartLayout::single(ChartId(9), plain());
+    assert_eq!(ids(&single), [9], "a single chart has the id it was given");
+    single
+        .split(
+            beside(ChartId(9), Direction::TopToBottom, Place::After),
+            ChartId(3),
+            plain(),
+        )
+        .unwrap();
+    assert_eq!(
+        split_ids(&single),
+        [0],
+        "a single chart's layout counts splits from 0"
+    );
+}
+
+/// The ids of `layout`'s splits, outer ones first.
+fn split_ids(layout: &ChartLayout) -> Vec<u64> {
+    layout
+        .dividers(window())
+        .into_iter()
+        .map(|(divider, _)| divider.split.0)
+        .collect::<alloc::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[test]
@@ -172,16 +200,19 @@ fn splitting_the_only_chart_makes_a_split() {
         (Place::After, [0, 1], "after"),
         (Place::Before, [1, 0], "before"),
     ] {
-        let mut layout = ChartLayout::single(plain());
-        let new = layout
-            .split(ChartId(0), Direction::TopToBottom, place, plain())
+        let mut layout = ChartLayout::single(ChartId(0), plain());
+        layout
+            .split(
+                beside(ChartId(0), Direction::TopToBottom, place),
+                ChartId(1),
+                plain(),
+            )
             .unwrap();
-        assert_eq!(new, ChartId(1), "{case}");
         assert_eq!(ids(&layout), expected, "{case}");
         let LayoutNode::Split(root) = layout.root() else {
             panic!("{case}: the root is a chart");
         };
-        assert_eq!(root.id, SplitId(2), "{case}");
+        assert_eq!(root.id, SplitId(0), "{case}");
         assert_eq!(root.direction, Direction::TopToBottom, "{case}");
         let shares: Vec<f64> = root.children.iter().map(|one| one.share).collect();
         assert_eq!(shares, [1.0, 1.0], "{case}");
@@ -191,10 +222,13 @@ fn splitting_the_only_chart_makes_a_split() {
 #[test]
 fn a_chart_in_a_split_of_the_same_direction_joins_it() {
     let mut layout = nested();
-    let new = layout
-        .split(ChartId(1), Direction::LeftToRight, Place::Before, plain())
+    layout
+        .split(
+            beside(ChartId(1), Direction::LeftToRight, Place::Before),
+            ChartId(12),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(new, ChartId(12));
     assert_eq!(ids(&layout), [0, 12, 1, 2, 3]);
     let LayoutNode::Split(root) = layout.root() else {
         panic!("the root is a chart");
@@ -206,24 +240,38 @@ fn a_chart_in_a_split_of_the_same_direction_joins_it() {
         "the new chart takes half of chart 1"
     );
 
-    let new = layout
-        .split(ChartId(3), Direction::TopToBottom, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(3), Direction::TopToBottom, Place::After),
+            ChartId(13),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(ids(&layout), [0, 12, 1, 2, 3, new.0], "deep in the tree");
+    assert_eq!(ids(&layout), [0, 12, 1, 2, 3, 13], "deep in the tree");
+    layout
+        .split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(14),
+            plain(),
+        )
+        .unwrap();
     assert_eq!(
-        new,
-        ChartId(13),
-        "no split was made, so no id was used for one"
+        split_ids(&layout),
+        [10, 11, 12],
+        "no split was made before, so no id was used for one"
     );
 }
 
 #[test]
 fn a_chart_in_a_split_of_the_other_direction_becomes_a_split() {
     let mut layout = nested();
-    let new = layout
-        .split(ChartId(2), Direction::LeftToRight, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(2), Direction::LeftToRight, Place::After),
+            ChartId(12),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(new, ChartId(12));
     let LayoutNode::Split(root) = layout.root() else {
         panic!("the root is a chart");
     };
@@ -243,7 +291,7 @@ fn a_chart_in_a_split_of_the_other_direction_becomes_a_split() {
         panic!("chart 2 didn't become a split");
     };
     assert_eq!(*share, 1.0, "the new split keeps chart 2's share");
-    assert_eq!(top.id, SplitId(13));
+    assert_eq!(top.id, SplitId(12));
     assert_eq!(top.direction, Direction::LeftToRight);
     assert_eq!(ids(&layout), [0, 1, 2, 12, 3]);
 }
@@ -254,50 +302,95 @@ fn splitting_a_missing_chart_changes_nothing() {
     let before = layout.clone();
     for direction in [Direction::LeftToRight, Direction::TopToBottom] {
         assert_eq!(
-            layout.split(ChartId(9), direction, Place::After, plain()),
+            layout.split(
+                beside(ChartId(9), direction, Place::After),
+                ChartId(20),
+                plain()
+            ),
             Err(ChartLayoutError::NoSuchChart(ChartId(9))),
             "{direction:?}"
         );
     }
-    let mut single = ChartLayout::single(plain());
+    let mut single = ChartLayout::single(ChartId(0), plain());
     assert_eq!(
-        single.split(ChartId(9), Direction::TopToBottom, Place::After, plain()),
+        single.split(
+            beside(ChartId(9), Direction::TopToBottom, Place::After),
+            ChartId(20),
+            plain()
+        ),
         Err(ChartLayoutError::NoSuchChart(ChartId(9))),
         "a single chart"
     );
     assert_eq!(layout, before);
     // Making a split didn't use up an id either.
-    let new = layout
-        .split(ChartId(0), Direction::TopToBottom, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(20),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(new, ChartId(12));
+    assert_eq!(split_ids(&layout), [10, 11, 12]);
 }
 
 #[test]
-fn splitting_needs_two_free_ids() {
-    for last_id in [u64::MAX - 1, u64::MAX - 2] {
-        let mut layout = ChartLayout::new(leaf(last_id)).unwrap();
-        let before = layout.clone();
+fn a_chart_already_in_the_layout_is_refused() {
+    let mut layout = nested();
+    let before = layout.clone();
+    for (id, case) in [(0, "the chart it goes beside"), (3, "another chart")] {
         assert_eq!(
             layout.split(
-                ChartId(last_id),
-                Direction::TopToBottom,
-                Place::After,
+                beside(ChartId(0), Direction::TopToBottom, Place::After),
+                ChartId(id),
                 plain()
             ),
-            Err(ChartLayoutError::OutOfIds),
-            "after chart {last_id}"
+            Err(ChartLayoutError::DuplicateChart(ChartId(id))),
+            "{case}"
         );
-        assert_eq!(layout, before, "after chart {last_id}");
     }
-    let mut layout = ChartLayout::new(leaf(u64::MAX - 3)).unwrap();
-    let new = layout.split(
-        ChartId(u64::MAX - 3),
-        Direction::TopToBottom,
-        Place::After,
-        plain(),
+    assert_eq!(layout, before, "nothing changed");
+}
+
+#[test]
+fn splitting_needs_a_free_split_id() {
+    let mut layout = ChartLayout::new(split(
+        u64::MAX - 2,
+        Direction::LeftToRight,
+        vec![child(1.0, leaf(0)), child(1.0, leaf(1))],
+    ))
+    .unwrap();
+    layout
+        .split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(2),
+            plain(),
+        )
+        .unwrap();
+    assert_eq!(
+        split_ids(&layout),
+        [u64::MAX - 2, u64::MAX - 1],
+        "the last split id that fits"
     );
-    assert_eq!(new, Ok(ChartId(u64::MAX - 2)), "the last ids that fit");
+    let before = layout.clone();
+    assert_eq!(
+        layout.split(
+            beside(ChartId(1), Direction::TopToBottom, Place::After),
+            ChartId(3),
+            plain()
+        ),
+        Err(ChartLayoutError::OutOfIds),
+        "a split needs an id below u64::MAX"
+    );
+    assert_eq!(layout, before, "nothing changed");
+    assert_eq!(
+        layout.split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(3),
+            plain()
+        ),
+        Err(ChartLayoutError::OutOfIds),
+        "the check comes first, even where no split would be made"
+    );
 }
 
 #[test]
@@ -363,13 +456,21 @@ fn a_split_left_with_one_child_gives_way_to_it() {
 }
 
 #[test]
-fn removed_ids_are_not_handed_out_again() {
+fn a_removed_chart_s_id_can_come_back() {
     let mut layout = nested();
     layout.remove(ChartId(3)).unwrap();
-    let new = layout
-        .split(ChartId(0), Direction::TopToBottom, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(3),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(new, ChartId(12));
+    assert_eq!(
+        ids(&layout),
+        [0, 3, 1, 2],
+        "the graph may hand the id out again"
+    );
 }
 
 #[test]
@@ -627,44 +728,13 @@ fn linked_charts_share_a_group() {
 }
 
 #[test]
-fn a_symbol_follows_the_link_group() {
-    let mut layout = linked_layout();
-    layout.chart_mut(ChartId(2)).unwrap().symbol = Some(String::from("ETH"));
-    let changed = layout.set_symbol(ChartId(0), Some("BTC")).unwrap();
-    assert_eq!(
-        changed,
-        [(ChartId(0), None), (ChartId(2), Some(String::from("ETH")))],
-        "each changed chart with its old symbol"
-    );
-    let symbols: Vec<Option<&str>> = layout
-        .charts()
-        .iter()
-        .map(|(_, chart)| chart.symbol.as_deref())
-        .collect();
-    assert_eq!(
-        symbols,
-        [Some("BTC"), None, Some("BTC"), None],
-        "charts outside the group keep theirs"
-    );
-    let again = layout.set_symbol(ChartId(2), Some("BTC")).unwrap();
-    assert!(again.is_empty(), "nothing changed");
-
-    let changed = layout.set_symbol(ChartId(1), Some("SOL")).unwrap();
-    assert_eq!(changed, [(ChartId(1), None)], "a chart in no group");
-    assert_eq!(
-        layout.set_symbol(ChartId(9), None),
-        Err(ChartLayoutError::NoSuchChart(ChartId(9)))
-    );
-}
-
-#[test]
 fn chart_mut_finds_charts_anywhere() {
     let mut layout = nested();
     for id in [0, 1, 2, 3] {
-        layout.chart_mut(ChartId(id)).unwrap().symbol = Some(String::from("x"));
+        layout.chart_mut(ChartId(id)).unwrap().link = Some(LinkGroup(id));
         assert_eq!(
-            layout.chart(ChartId(id)).unwrap().symbol.as_deref(),
-            Some("x"),
+            layout.chart(ChartId(id)).unwrap().link,
+            Some(LinkGroup(id)),
             "chart {id}"
         );
     }
@@ -750,10 +820,14 @@ fn a_chart_in_the_second_of_two_inner_splits_is_found() {
         vec![child(1.0, column(7, 0, 1)), child(1.0, column(8, 2, 3))],
     ))
     .unwrap();
-    let new = layout
-        .split(ChartId(3), Direction::TopToBottom, Place::After, plain())
+    layout
+        .split(
+            beside(ChartId(3), Direction::TopToBottom, Place::After),
+            ChartId(4),
+            plain(),
+        )
         .unwrap();
-    assert_eq!(ids(&layout), [0, 1, 2, 3, new.0]);
+    assert_eq!(ids(&layout), [0, 1, 2, 3, 4]);
     let LayoutNode::Split(root) = layout.root() else {
         panic!("the root is a chart");
     };
@@ -797,14 +871,22 @@ fn a_layout_nests_at_most_max_depth_splits() {
     let mut layout = ChartLayout::new(deep(max)).unwrap();
     let before = layout.clone();
     assert_eq!(
-        layout.split(ChartId(0), Direction::TopToBottom, Place::After, plain()),
+        layout.split(
+            beside(ChartId(0), Direction::TopToBottom, Place::After),
+            ChartId(50),
+            plain()
+        ),
         Err(ChartLayoutError::TooDeep),
         "a new split would be one too deep"
     );
     assert_eq!(layout, before, "nothing changed");
     assert!(
         layout
-            .split(ChartId(0), Direction::LeftToRight, Place::After, plain())
+            .split(
+                beside(ChartId(0), Direction::LeftToRight, Place::After),
+                ChartId(50),
+                plain()
+            )
             .is_ok(),
         "joining the innermost split adds no depth"
     );
@@ -830,7 +912,11 @@ fn a_share_too_small_to_halve_is_an_error() {
     let mut layout = ChartLayout::new(two((f64::from_bits(1), leaf(0)), (1.0, leaf(1)))).unwrap();
     let before = layout.clone();
     assert_eq!(
-        layout.split(ChartId(0), Direction::LeftToRight, Place::After, plain()),
+        layout.split(
+            beside(ChartId(0), Direction::LeftToRight, Place::After),
+            ChartId(50),
+            plain()
+        ),
         Err(ChartLayoutError::InvalidShare)
     );
     assert_eq!(layout, before, "nothing changed");

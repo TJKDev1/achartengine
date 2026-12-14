@@ -831,6 +831,27 @@ impl core::marker::Unpin for achart_core::LoadError
 impl core::marker::UnsafeUnpin for achart_core::LoadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LoadError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LoadError
+pub enum achart_core::Missing
+pub achart_core::Missing::Chart
+pub achart_core::Missing::Pane
+impl core::clone::Clone for achart_core::Missing
+pub fn achart_core::Missing::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Missing
+impl core::cmp::PartialEq for achart_core::Missing
+pub fn achart_core::Missing::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::Missing
+pub fn achart_core::Missing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::Missing
+impl core::marker::StructuralPartialEq for achart_core::Missing
+impl core::marker::Forget for achart_core::Missing
+impl core::marker::Freeze for achart_core::Missing
+impl core::marker::Move for achart_core::Missing
+impl core::marker::Send for achart_core::Missing
+impl core::marker::Sync for achart_core::Missing
+impl core::marker::Unpin for achart_core::Missing
+impl core::marker::UnsafeUnpin for achart_core::Missing
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Missing
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Missing
 pub enum achart_core::Owner
 pub achart_core::Owner::Chart(achart_core::ChartId)
 pub achart_core::Owner::Window(achart_core::WindowId)
@@ -2030,6 +2051,7 @@ pub achart_core::SavedGraph::series: alloc::vec::Vec<achart_core::SavedSeries>
 pub achart_core::SavedGraph::windows: alloc::collections::btree::set::BTreeSet<achart_core::WindowId>
 impl achart_core::SavedGraph
 pub fn achart_core::SavedGraph::keep_unbuilt(&mut self, &[achart_core::Unbuilt], &[achart_core::Unconnected])
+pub fn achart_core::SavedGraph::next_chart_id(&self) -> achart_core::ChartId
 impl core::clone::Clone for achart_core::SavedGraph
 pub fn achart_core::SavedGraph::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SavedGraph
@@ -2381,6 +2403,7 @@ impl core::marker::UnsafeUnpin for achart_core::Unconnected
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Unconnected
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Unconnected
 pub struct achart_core::Unplaced
+pub achart_core::Unplaced::missing: achart_core::Missing
 pub achart_core::Unplaced::placement: achart_core::Placement
 pub achart_core::Unplaced::series: achart_core::SeriesId
 impl core::clone::Clone for achart_core::Unplaced

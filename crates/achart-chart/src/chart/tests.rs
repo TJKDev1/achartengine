@@ -31,6 +31,8 @@ const SIZE: Size = Size::new(280, 148);
 /// A view with the layout's chart it draws and the series it runs, as a host holds them.
 struct ShownChart {
     view: ChartView,
+    /// The graph's chart it shows.
+    id: ChartId,
     chart: Chart,
     series: SeriesInstances,
     kinds: CountingKinds,
@@ -44,12 +46,12 @@ impl ShownChart {
 
     fn with_panes(chart: ChartId, panes: PaneLayout) -> Self {
         Self {
-            view: ChartView::new(chart),
+            view: ChartView::new(),
+            id: chart,
             chart: Chart {
                 viewport: None,
                 panes,
                 link: None,
-                symbol: None,
             },
             series: SeriesInstances::new(),
             kinds: CountingKinds::default(),
@@ -61,21 +63,23 @@ impl ShownChart {
     }
 
     fn input(&mut self, graph: &Graph, input: &Input, size: Size) -> Result<bool, ChartError> {
-        self.view.input(graph, &mut self.chart, input, size)
+        self.view
+            .input(graph, (self.id, &mut self.chart), input, size)
     }
 
     /// Gets the series ready and draws, as a host does each frame.
     fn draw(&mut self, graph: &mut Graph, size: Size) -> Result<Vec<Command>, ChartError> {
-        let charts = [self.view.chart()];
+        let charts = [self.id];
         self.series.before_frame(graph, &mut self.kinds, &charts);
-        self.view.draw(graph, &mut self.series, &self.chart, size)
+        self.view
+            .draw(graph, &mut self.series, (self.id, &self.chart), size)
     }
 
     fn draw_in(&mut self, graph: &mut Graph, area: Area) -> Result<Vec<Command>, ChartError> {
-        let charts = [self.view.chart()];
+        let charts = [self.id];
         self.series.before_frame(graph, &mut self.kinds, &charts);
         self.view
-            .draw_in(graph, &mut self.series, &self.chart, area)
+            .draw_in(graph, &mut self.series, (self.id, &self.chart), area)
     }
 
     /// How many Draws the series made.
@@ -873,14 +877,22 @@ fn a_series_whose_outputs_dont_fit_draws_nothing_and_is_reported() {
     );
 }
 
+/// What the view of `chart` reads its rows from.
+fn graph_chart<'a>(graph: &'a Graph, chart: &ShownChart) -> super::GraphChart<'a> {
+    super::GraphChart {
+        graph,
+        chart: chart.id,
+    }
+}
+
 #[test]
 fn every_row_shows_until_the_user_moves_the_view() {
     let (graph, chart, _) = shown(10, &["close"]);
-    let viewport = chart.view.current_viewport(&graph, None);
+    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
     assert_eq!(range(viewport), Some((0, 90)), "every row");
     let moved = Viewport::new(Timestamp(20), Timestamp(40)).unwrap();
     assert_eq!(
-        chart.view.current_viewport(&graph, Some(moved)),
+        ChartView::current_viewport(graph_chart(&graph, &chart), Some(moved)),
         Some(moved),
         "the user's range"
     );
@@ -889,7 +901,7 @@ fn every_row_shows_until_the_user_moves_the_view() {
 #[test]
 fn one_row_gets_a_nanosecond_of_room() {
     let (mut graph, mut chart, _) = shown(1, &["close"]);
-    let viewport = chart.view.current_viewport(&graph, None);
+    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
     assert_eq!(
         range(viewport),
         Some((0, 1)),
@@ -1091,7 +1103,7 @@ fn older_history_keeps_the_session_times_of_the_rows_there_were() {
             .map(|n| (n * day + open, n * day + close))
             .collect()
     };
-    let mut view = ChartView::new(ChartId(0));
+    let mut view = ChartView::new();
     view.set_sessions(sessions(&days(10, 20))).unwrap();
     let first = view.sessions().unwrap().iter().next().unwrap();
     assert_eq!(
@@ -1550,7 +1562,7 @@ fn the_crosshair_time_is_the_snapped_rows_while_the_pointer_is_on_the_plot() {
     let time = |chart: &ShownChart| {
         chart
             .view
-            .crosshair_time(&graph, &chart.chart, area)
+            .crosshair_time(&graph, (chart.id, &chart.chart), area)
             .unwrap()
     };
     assert_eq!(time(&chart), None, "no pointer");
@@ -1572,7 +1584,7 @@ fn the_crosshair_time_is_the_snapped_rows_while_the_pointer_is_on_the_plot() {
     assert_eq!(
         chart
             .view
-            .crosshair_time(&graph, &chart.chart, too_small)
+            .crosshair_time(&graph, (chart.id, &chart.chart), too_small)
             .unwrap(),
         None,
         "no plot"
@@ -1604,16 +1616,9 @@ fn ticks_fit_the_pixels_and_are_at_least_two() {
 }
 
 #[test]
-fn a_view_says_what_it_shows() {
-    let view = ChartView::new(ChartId(7));
-    let text = alloc::format!("{view:?}");
-    assert!(text.starts_with("ChartView { chart: ChartId(7)"), "{text}");
-}
-
-#[test]
 fn a_series_that_fails_to_draw_in_two_views_is_reported_once() {
     let (mut graph, mut first, ids) = shown(10, &["close"]);
-    let mut second = ChartView::new(first.view.chart());
+    let mut second = ChartView::default();
     let chart = first.chart.clone();
     first.draw(&mut graph, SIZE).unwrap();
     // Settings that don't decode fail every Draw with the same message.
@@ -1621,7 +1626,7 @@ fn a_series_that_fails_to_draw_in_two_views_is_reported_once() {
     for _ in 0..2 {
         first.draw(&mut graph, SIZE).unwrap();
         second
-            .draw(&graph, &mut first.series, &chart, SIZE)
+            .draw(&graph, &mut first.series, (first.id, &chart), SIZE)
             .unwrap();
         // A zoom between the frames changes the frame each view draws on.
         first.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap();

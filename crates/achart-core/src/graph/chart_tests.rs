@@ -585,6 +585,31 @@ fn a_load_reserves_the_chart_ids_the_history_names() {
 }
 
 #[test]
+fn a_saved_graph_names_the_chart_id_a_load_hands_out_next() {
+    let mut graph = two_windows();
+    assert_eq!(graph.save().next_chart_id(), ChartId(2), "above the charts");
+    graph.remove_chart(ChartId(1));
+    let saved = graph.save();
+    assert_eq!(
+        saved.next_chart_id(),
+        ChartId(2),
+        "above chart 1, which the history puts back"
+    );
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let mut loaded = Graph::load(&saved, &mut nodes).unwrap().graph;
+    assert_eq!(
+        loaded.add_chart(hourly("SOL", LEFT)),
+        Ok(saved.next_chart_id()),
+        "the id a load hands out"
+    );
+    assert_eq!(
+        SavedGraph::default().next_chart_id(),
+        ChartId(0),
+        "an empty graph starts at 0"
+    );
+}
+
+#[test]
 fn a_load_refuses_a_chart_in_a_window_that_was_not_saved() {
     let mut saved = two_windows().save();
     saved.windows.remove(&RIGHT);

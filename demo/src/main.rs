@@ -36,13 +36,13 @@ use std::time::Duration;
 use std::{env, fs};
 
 use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
-use achart_core::{ChartState, NodeId, Placement, Series, Timestamp, WindowId};
+use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
 use achart_desktop::{
     APPEARANCE, Appearance, Beside, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
-    ModeSetting, MultiWindowApp, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile,
-    PluginFolder, Preferences, SavedWindow, ThemeFiles, ThemeOptions, ThemeStack, WORKSPACE_FILE,
-    WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text, monotonic_clock,
-    run_windows,
+    ModeSetting, MultiWindowApp, NewChart, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize,
+    PluginFile, PluginFolder, Preferences, SavedWindow, ThemeFiles, ThemeOptions, ThemeStack,
+    WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text,
+    monotonic_clock, run_windows,
 };
 use achart_draw::input::Input;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -89,21 +89,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (walk, sma, saved) = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
-    let (chart, panes) = chart_of(&mut host, walk, sma)?;
+    let charts = Charts::new(&mut host, walk, sma)?;
     // The host reports a series whose Draw takes over 2 ms in 60 frames running.
     host.series_mut()
         .set_clock(monotonic_clock(), DRAW_BUDGET_NANOS);
-    let linked = Chart {
-        viewport: None,
-        panes,
-        link: Some(LinkGroup(1)),
-        symbol: None,
-    };
-    // Every chart of the demo shows the graph's one chart: the walk, its average and its volume.
-    windows.restore(&saved, |_, _, _| ChartView::new(chart))?;
-    if saved.is_empty() {
-        windows.open(ChartView::new(chart), linked.clone());
-    }
+    charts.restore(&mut host, &mut windows, &saved)?;
     let installs = PluginFolder::new(data.join("installed"));
     let install = install_path
         .map(|path| Install::start(&installs, &path))
@@ -120,8 +110,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let demo = Demo {
         walk,
         windows,
-        chart,
-        linked,
+        charts,
         data,
         keymap,
         preferences,
@@ -394,53 +383,110 @@ const LINE: &str = "demo.line";
 /// The series kind the demo draws the volume with, `achart-series`' [`Histogram`].
 const HISTOGRAM: &str = "demo.histogram";
 
-/// The graph's chart the demo's windows show, and the panes they show it in: the walk's close
-/// and its average in the top pane, and the walk's volume under them. A workspace saved before
-/// the demo had a chart in its graph gets one, with the three series.
-fn chart_of(
-    host: &mut Host,
+/// What each of the demo's charts shows: the walk's close and its average in the top pane, and
+/// the walk's volume under them. Every chart is in link group 1.
+struct Charts {
+    panes: PaneLayout,
+    price: (PaneId, AxisId),
+    volume: (PaneId, AxisId),
     walk: NodeId,
     sma: NodeId,
-) -> Result<(ChartId, PaneLayout), Box<dyn Error>> {
-    host.add_native_series(LINE, || Box::new(Line))?;
-    host.add_native_series(HISTOGRAM, || Box::new(Histogram))?;
-    let mut panes = PaneLayout::default();
-    let price = panes
-        .panes()
-        .first()
-        .and_then(|pane| Some((pane.id, pane.axes.first()?.id)))
-        .ok_or("the default layout has a pane with an axis")?;
-    let volume = panes.add_pane(1, 0.3)?;
-    if let Some((chart, _)) = host.graph().charts().next() {
-        return Ok((chart, panes));
+}
+
+impl Charts {
+    /// The charts of `walk` and its average `sma`, with the host running the series they show.
+    fn new(host: &mut Host, walk: NodeId, sma: NodeId) -> Result<Self, Box<dyn Error>> {
+        host.add_native_series(LINE, || Box::new(Line))?;
+        host.add_native_series(HISTOGRAM, || Box::new(Histogram))?;
+        let mut panes = PaneLayout::default();
+        let price = panes
+            .panes()
+            .first()
+            .and_then(|pane| Some((pane.id, pane.axes.first()?.id)))
+            .ok_or("the default layout has a pane with an axis")?;
+        let volume = panes.add_pane(1, 0.3)?;
+        Ok(Self {
+            panes,
+            price,
+            volume,
+            walk,
+            sma,
+        })
     }
-    let graph = host.graph_mut();
-    let window = WindowId(1);
-    // A workspace may have the window without a chart, which is as good.
-    let _added = graph.add_window(window);
-    let chart = graph.add_chart(ChartState {
-        symbol: String::new(),
-        timeframe: String::new(),
-        window,
-    })?;
-    for (kind, node, column, (pane, axis)) in [
-        (LINE, walk, "close", price),
-        (LINE, sma, "sma", price),
-        (HISTOGRAM, walk, "volume", volume),
-    ] {
-        let settings = match kind {
-            HISTOGRAM => Histogram::SETTINGS.defaults(),
-            _ => Line::SETTINGS.defaults(),
+
+    /// Opens the `saved` windows, or a window of one chart if none was saved. A workspace saved
+    /// before the demo's charts were the graph's has charts without series, which get them.
+    fn restore(
+        &self,
+        host: &mut Host,
+        windows: &mut Windows,
+        saved: &[SavedWindow],
+    ) -> Result<(), Box<dyn Error>> {
+        windows.restore(host.graph(), saved, |_, _, _| ChartView::new())?;
+        for key in windows.keys() {
+            for chart in windows.shown_charts(key) {
+                let placed = host.graph().series_in_order().any(|(_, series)| {
+                    series
+                        .placements
+                        .iter()
+                        .any(|placement| placement.chart == chart)
+                });
+                if !placed {
+                    self.add_series(host, chart)?;
+                }
+            }
+        }
+        if saved.is_empty() {
+            self.open_window(host, windows)?;
+        }
+        Ok(())
+    }
+
+    /// Opens a window of a chart with the walk, its average and its volume on it, as one undo
+    /// step.
+    fn open_window(&self, host: &mut Host, windows: &mut Windows) -> Result<(), Box<dyn Error>> {
+        let new = NewChart {
+            view: ChartView::new(),
+            chart: Chart {
+                viewport: None,
+                panes: self.panes.clone(),
+                link: Some(LinkGroup(1)),
+            },
+            symbol: String::new(),
+            timeframe: String::new(),
         };
-        graph.add_series(Series {
-            kind: kind.into(),
-            settings: settings.with("column", column).encode()?,
-            inputs: vec![node.output(0)],
-            owner: Some(achart_core::Owner::Chart(chart)),
-            placements: vec![Placement { chart, pane, axis }],
-        })?;
+        host.graph_mut().begin_group();
+        let added = match windows.open(host, new) {
+            Ok((_, chart)) => self.add_series(host, chart),
+            Err(error) => Err(error.into()),
+        };
+        host.graph_mut().end_group();
+        added
     }
-    Ok((chart, panes))
+
+    /// Puts the walk's close, its average and its volume on the graph's chart `chart`, owned by
+    /// it, so they go when it closes.
+    fn add_series(&self, host: &mut Host, chart: ChartId) -> Result<(), Box<dyn Error>> {
+        let graph = host.graph_mut();
+        for (kind, node, column, (pane, axis)) in [
+            (LINE, self.walk, "close", self.price),
+            (LINE, self.sma, "sma", self.price),
+            (HISTOGRAM, self.walk, "volume", self.volume),
+        ] {
+            let settings = match kind {
+                HISTOGRAM => Histogram::SETTINGS.defaults(),
+                _ => Line::SETTINGS.defaults(),
+            };
+            graph.add_series(Series {
+                kind: kind.into(),
+                settings: settings.with("column", column).encode()?,
+                inputs: vec![node.output(0)],
+                owner: Some(achart_core::Owner::Chart(chart)),
+                placements: vec![Placement { chart, pane, axis }],
+            })?;
+        }
+        Ok(())
+    }
 }
 
 /// The walk, which makes a bar each time it's woken, the windows of charts of it, the
@@ -449,10 +495,8 @@ fn chart_of(
 struct Demo {
     walk: NodeId,
     windows: Windows,
-    /// The graph's chart every window shows.
-    chart: ChartId,
-    /// Each chart's link group.
-    linked: Chart,
+    /// What each chart shows.
+    charts: Charts,
     /// The workspace's folder.
     data: PathBuf,
     keymap: Keymap,
@@ -526,10 +570,11 @@ impl Demo {
                 return false;
             }
             NEW_WINDOW => {
-                let view = ChartView::new(self.chart);
-                self.windows.open(view, self.linked.clone());
+                if let Err(error) = self.charts.open_window(host, &mut self.windows) {
+                    report(&format!("couldn't open a window: {error}"));
+                }
             }
-            MOVE_CHART => self.move_focused_chart(window),
+            MOVE_CHART => self.move_focused_chart(host, window),
             _ => return false,
         }
         true
@@ -570,7 +615,7 @@ impl Demo {
 
     /// Moves the chart last clicked in `from` into the window after it, or the first, beside
     /// that window's first chart, or as its only chart if it holds panels alone.
-    fn move_focused_chart(&mut self, from: WindowKey) {
+    fn move_focused_chart(&mut self, host: &mut Host, from: WindowKey) {
         let keys = self.windows.keys();
         let to = keys
             .iter()
@@ -594,7 +639,7 @@ impl Demo {
             place: Place::After,
         };
         // With one window open, `to` is `from` and the move is refused, which changes nothing.
-        let _refused = self.windows.move_chart(from, chart, to, beside);
+        let _refused = self.windows.move_chart(host, chart, to, beside);
     }
 }
 
@@ -657,9 +702,9 @@ impl MultiWindowApp for Demo {
         self.windows.input(host.graph(), window, input, size)
     }
 
-    fn delivered(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+    fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError> {
         // The demo's charts have no symbol, so no sources follow one.
-        let (changed, _symbols) = self.windows.receive();
+        let (changed, _symbols) = self.windows.receive(host);
         Ok(changed)
     }
 
@@ -694,9 +739,9 @@ impl MultiWindowApp for Demo {
         Ok(commands)
     }
 
-    fn close_requested(&mut self, _: &mut Host, window: WindowKey) -> Result<(), DesktopError> {
+    fn close_requested(&mut self, host: &mut Host, window: WindowKey) -> Result<(), DesktopError> {
         // The demo saves nothing, so a window closes at once.
-        self.windows.close(window);
+        self.windows.close(host, window);
         Ok(())
     }
 

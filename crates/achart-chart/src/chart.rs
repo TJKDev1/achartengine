@@ -92,8 +92,6 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// never changes it.
 #[derive(Clone, Debug)]
 pub struct ChartView {
-    /// The graph's chart whose series it shows.
-    chart: ChartId,
     /// The series whose main input the crosshair snaps to, if the app picked one.
     snap: Option<SeriesId>,
     /// The chart's sessions, kept with one origin for the chart's life.
@@ -143,22 +141,20 @@ struct PaneScales<'a> {
 }
 
 impl<'a> PaneScales<'a> {
-    /// `pane` of `view`'s chart, drawn in `span` of `plot`, with the y scale of each of its axes
-    /// that fits something.
-    fn new(
-        view: &ChartView,
-        reading: Reading<'_>,
-        pane: &'a Pane,
-        span: Span,
-        plot: &'a Plot,
-    ) -> Self {
-        let Reading { graph, series } = reading;
+    /// `pane` of the chart `reading` reads, drawn in `span` of `plot`, with the y scale of each
+    /// of its axes that fits something.
+    fn new(reading: Reading<'_>, pane: &'a Pane, span: Span, plot: &'a Plot) -> Self {
+        let Reading {
+            graph,
+            series,
+            chart,
+        } = reading;
         let scales = pane
             .axes
             .iter()
             .filter_map(|axis| {
                 let placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = graph
-                    .series_in_pane(view.chart, pane.id)
+                    .series_in_pane(chart, pane.id)
                     .filter(|&(_, on, _)| on == axis.id)
                     .filter_map(|(id, _, placed)| Some((series.bound(id)?, inputs(graph, placed))))
                     .collect();
@@ -190,6 +186,16 @@ impl<'a> PaneScales<'a> {
 struct Reading<'a> {
     graph: &'a Graph,
     series: &'a SeriesInstances,
+    /// The graph's chart being drawn.
+    chart: ChartId,
+}
+
+/// The graph and the graph's chart a view shows, for the input and the plot, which need no
+/// series.
+#[derive(Clone, Copy)]
+struct GraphChart<'a> {
+    graph: &'a Graph,
+    chart: ChartId,
 }
 
 /// The row the legends read, at the crosshair, or each dataset's last row without one.
@@ -207,12 +213,18 @@ struct Plot {
     scale: XScale,
 }
 
+impl Default for ChartView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ChartView {
-    /// A view of the graph's chart `chart`, showing the series placed on it.
+    /// A view of a chart, showing the series placed on the graph's chart that the methods that
+    /// draw it name.
     #[must_use]
-    pub fn new(chart: ChartId) -> Self {
+    pub fn new() -> Self {
         Self {
-            chart,
             snap: None,
             sessions: None,
             locale: Locale::default(),
@@ -224,12 +236,6 @@ impl ChartView {
             kept: Vec::new(),
             hovered: None,
         }
-    }
-
-    /// The graph's chart the view shows.
-    #[must_use]
-    pub const fn chart(&self) -> ChartId {
-        self.chart
     }
 
     /// Snaps the crosshair to the main input of `series`, or with `None` to the first series
@@ -324,8 +330,9 @@ impl ChartView {
     }
 
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
-    /// changed, so the window should draw it again. A pan, a zoom or Home sets `chart`'s
-    /// viewport.
+    /// changed, so the window should draw it again. `chart` is the graph's chart's id with its
+    /// state in the layout, as [`ChartLayout::charts`](achart_view::ChartLayout::charts) gives
+    /// them, and a pan, a zoom or Home sets its viewport.
     ///
     /// # Errors
     ///
@@ -333,7 +340,7 @@ impl ChartView {
     pub fn input(
         &mut self,
         graph: &Graph,
-        chart: &mut Chart,
+        chart: (ChartId, &mut Chart),
         input: &Input,
         size: Size,
     ) -> Result<bool, ChartError> {
@@ -349,21 +356,23 @@ impl ChartView {
     pub fn input_in(
         &mut self,
         graph: &Graph,
-        chart: &mut Chart,
+        (id, chart): (ChartId, &mut Chart),
         input: &Input,
         area: Area,
     ) -> Result<bool, ChartError> {
         let plot = plot_pixels(area, chart.panes.panes());
+        let graph_chart = GraphChart { graph, chart: id };
         let viewport = &mut chart.viewport;
         match input {
-            Input::Pointer(event) => self.pointer_event(graph, viewport, event, plot),
-            Input::Wheel(event) => self.wheel(graph, viewport, event, plot),
+            Input::Pointer(event) => self.pointer_event(graph_chart, viewport, event, plot),
+            Input::Wheel(event) => self.wheel(graph_chart, viewport, event, plot),
             Input::Key(event) => Ok(key(viewport, event)),
-            Input::Touch(event) => self.touch(graph, viewport, event, plot),
+            Input::Touch(event) => self.touch(graph_chart, viewport, event, plot),
         }
     }
 
-    /// The draw list for `chart` in a window of `size` that it fills: the background, each
+    /// The draw list for `chart`, the graph's chart's id with its state in the layout, in a
+    /// window of `size` that it fills: the background, each
     /// pane's series in a clip to the pane, the lines between panes, the axes' labels, the
     /// crosshair and each pane's legend. The background lets a host draw a chart in a theme of
     /// its own, whose background differs from the window's (ADR 0060).
@@ -382,7 +391,7 @@ impl ChartView {
         &mut self,
         graph: &Graph,
         series: &mut SeriesInstances,
-        chart: &Chart,
+        chart: (ChartId, &Chart),
         size: Size,
     ) -> Result<Vec<Command>, ChartError> {
         self.draw_in(graph, series, chart, size.area())
@@ -400,9 +409,10 @@ impl ChartView {
         &mut self,
         graph: &Graph,
         series: &mut SeriesInstances,
-        chart: &Chart,
+        (id, chart): (ChartId, &Chart),
         area: Area,
     ) -> Result<Vec<Command>, ChartError> {
+        let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         let pixels = plot_pixels(area, panes);
         let mut commands = vec![background(area)];
@@ -410,28 +420,40 @@ impl ChartView {
         // What each placement drew last moves into this draw's lists instead of being copied.
         // The commands of each list are copied into the draw list all the same (#439).
         let mut last = mem::take(&mut self.kept);
-        let plot = self.plot(graph, chart.viewport, pixels)?;
+        let plot = self.plot(graph_chart, chart.viewport, pixels)?;
         let mut crosshair = None;
         if let Some(plot) = &plot {
             for (pane, span) in panes.iter().zip(chart.panes.pane_spans(plot.y)) {
-                let reading = Reading { graph, series };
-                let shown = PaneScales::new(self, reading, pane, span, plot);
-                let (drawn, drawn_kept) = self.draw_pane(graph, series, &mut last, &shown)?;
+                let reading = Reading {
+                    graph,
+                    series,
+                    chart: id,
+                };
+                let shown = PaneScales::new(reading, pane, span, plot);
+                let (drawn, drawn_kept) = self.draw_pane(graph_chart, series, &mut last, &shown)?;
                 commands.extend(drawn);
                 kept.extend(drawn_kept);
-                let reading = Reading { graph, series };
+                let reading = Reading {
+                    graph,
+                    series,
+                    chart: id,
+                };
                 commands.extend(self.value_labels(reading, &shown));
             }
             commands.extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
             commands.extend(self.time_labels(plot));
-            crosshair = self.crosshair(graph, chart, plot);
+            crosshair = self.crosshair(graph_chart, chart, plot);
             if let Some(crosshair) = crosshair {
                 commands.push(crosshair_lines(plot, crosshair.time, self.pointer));
             }
         }
         self.kept = kept;
         let row = LegendRow { crosshair };
-        let reading = Reading { graph, series };
+        let reading = Reading {
+            graph,
+            series,
+            chart: id,
+        };
         let spans = chart.panes.pane_spans(pixels.1);
         for (pane, span) in panes.iter().zip(spans) {
             let corner = point(pixels.0.min(), span.min());
@@ -440,7 +462,8 @@ impl ChartView {
         Ok(commands)
     }
 
-    /// The time of the crosshair under the pointer, when `chart` is drawn in `area`, or `None`
+    /// The time of the crosshair under the pointer, when `chart`, the graph's chart's id with its
+    /// state in the layout, is drawn in `area`, or `None`
     /// while the pointer is off the plot. Charts linked to this one [follow](Self::follow) it.
     ///
     /// # Errors
@@ -449,18 +472,19 @@ impl ChartView {
     pub fn crosshair_time(
         &self,
         graph: &Graph,
-        chart: &Chart,
+        (id, chart): (ChartId, &Chart),
         area: Area,
     ) -> Result<Option<Timestamp>, ChartError> {
         if self.pointer.is_none() {
             return Ok(None);
         }
+        let graph_chart = GraphChart { graph, chart: id };
         let pixels = plot_pixels(area, chart.panes.panes());
-        let Some(plot) = self.plot(graph, chart.viewport, pixels)? else {
+        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
             return Ok(None);
         };
         Ok(self
-            .crosshair(graph, chart, &plot)
+            .crosshair(graph_chart, chart, &plot)
             .map(|crosshair| crosshair.time))
     }
 
@@ -493,14 +517,15 @@ impl ChartView {
     /// from `last` what each drew last.
     fn draw_pane(
         &self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         series: &mut SeriesInstances,
         last: &mut Vec<Kept>,
         pane: &PaneScales<'_>,
     ) -> Result<(Vec<Command>, Vec<Kept>), ChartError> {
+        let GraphChart { graph, chart } = graph_chart;
         let mut commands = Vec::new();
         let mut kept = Vec::new();
-        for (id, axis, placed) in graph.series_in_pane(self.chart, pane.pane.id) {
+        for (id, axis, placed) in graph.series_in_pane(chart, pane.pane.id) {
             let Some(y) = scale_of(&pane.scales, axis) else {
                 continue;
             };
@@ -574,7 +599,7 @@ impl ChartView {
             let Some(scale) = scale_of(scales, axis.id) else {
                 continue;
             };
-            let format = self.axis_format(reading, pane.id, axis.id);
+            let format = Self::axis_format(reading, pane.id, axis.id);
             for tick in scale.ticks(target, &self.locale, &format) {
                 let y = scale.pixel_of(tick.value) as f32 + LABEL_DROP;
                 labels.push(label(Point::new(x, y), tick.label));
@@ -585,10 +610,14 @@ impl ChartView {
 
     /// The format of the first column the first series on `axis` fits, so a price axis shows
     /// the price's tick size.
-    fn axis_format(&self, reading: Reading<'_>, pane: PaneId, axis: AxisId) -> NumberFormat {
-        let Reading { graph, series } = reading;
+    fn axis_format(reading: Reading<'_>, pane: PaneId, axis: AxisId) -> NumberFormat {
+        let Reading {
+            graph,
+            series,
+            chart,
+        } = reading;
         graph
-            .series_in_pane(self.chart, pane)
+            .series_in_pane(chart, pane)
             .filter(|&(_, on, _)| on == axis)
             .find_map(|(id, _, placed)| {
                 let column = series.bound(id)?.fit.columns.first()?;
@@ -629,11 +658,15 @@ impl ChartView {
         corner: Point,
         row: LegendRow,
     ) -> Vec<Command> {
-        let Reading { graph, series } = reading;
+        let Reading {
+            graph,
+            series,
+            chart,
+        } = reading;
         let mut lines = Vec::new();
         let mut shown: Vec<SeriesId> = Vec::new();
         let mut origin = Point::new(corner.x + LEGEND_ORIGIN.x, corner.y + LEGEND_ORIGIN.y);
-        for (id, _, placed) in graph.series_in_pane(self.chart, pane) {
+        for (id, _, placed) in graph.series_in_pane(chart, pane) {
             // A series placed on two axes of the pane gets one line.
             let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {
                 continue;
@@ -684,7 +717,7 @@ impl ChartView {
 
     fn pointer_event(
         &mut self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &PointerEvent,
         plot: (Span, Span),
@@ -703,7 +736,7 @@ impl ChartView {
                 self.hovered = self.hit(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph, viewport, [from, event.point], plot)?;
+                    self.pan(graph_chart, viewport, [from, event.point], plot)?;
                 }
                 Ok(true)
             }
@@ -723,7 +756,7 @@ impl ChartView {
     /// scale would read it as the range's start and jump there.
     fn pan(
         &self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [Point; 2],
         plot: (Span, Span),
@@ -731,7 +764,7 @@ impl ChartView {
         if !(from.x.is_finite() && to.x.is_finite()) {
             return Ok(());
         }
-        let Some(mut moved) = self.current_viewport(graph, *viewport) else {
+        let Some(mut moved) = Self::current_viewport(graph_chart, *viewport) else {
             return Ok(());
         };
         let Some(x) = self.x_scale(&moved, plot)? else {
@@ -759,7 +792,7 @@ impl ChartView {
     /// moved. Touches don't move the crosshair.
     fn touch(
         &mut self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &TouchEvent,
         plot: (Span, Span),
@@ -767,8 +800,10 @@ impl ChartView {
         let before = *viewport;
         match self.fingers.touch(event) {
             None => return Ok(false),
-            Some(Gesture::Pan(points)) => self.pan(graph, viewport, points, plot)?,
-            Some(Gesture::Pinch { from, to }) => self.pinch(graph, viewport, [from, to], plot)?,
+            Some(Gesture::Pan(points)) => self.pan(graph_chart, viewport, points, plot)?,
+            Some(Gesture::Pinch { from, to }) => {
+                self.pinch(graph_chart, viewport, [from, to], plot)?;
+            }
         }
         Ok(*viewport != before)
     }
@@ -782,7 +817,7 @@ impl ChartView {
     /// finger sliding up or down doesn't stop the chart following new rows.
     fn pinch(
         &self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [[Point; 2]; 2],
         plot: (Span, Span),
@@ -791,7 +826,7 @@ impl ChartView {
         let (middle_from, middle_to) = (midpoint(from), midpoint(to));
         if spread_from >= MIN_PINCH_SPREAD
             && spread_to >= MIN_PINCH_SPREAD
-            && let Some(current) = self.current_viewport(graph, *viewport)
+            && let Some(current) = Self::current_viewport(graph_chart, *viewport)
         {
             let factor = f64::from(spread_from) / f64::from(spread_to);
             if let Some(zoomed) = self.zoomed(current, factor, middle_from, plot)?
@@ -800,12 +835,12 @@ impl ChartView {
                 *viewport = Some(zoomed);
             }
         }
-        self.pan(graph, viewport, [middle_from, middle_to], plot)
+        self.pan(graph_chart, viewport, [middle_from, middle_to], plot)
     }
 
     fn wheel(
         &self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &WheelEvent,
         plot: (Span, Span),
@@ -824,7 +859,7 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(current) = self.current_viewport(graph, *viewport) else {
+        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
             return Ok(false);
         };
         let Some(zoomed) = self.zoomed(current, factor, event.point, plot)? else {
@@ -860,11 +895,11 @@ impl ChartView {
     /// if the plot has no room or nothing is visible.
     fn plot(
         &self,
-        graph: &Graph,
+        graph_chart: GraphChart<'_>,
         viewport: Option<Viewport>,
         pixels: (Span, Span),
     ) -> Result<Option<Plot>, ChartError> {
-        let Some(viewport) = self.current_viewport(graph, viewport) else {
+        let Some(viewport) = Self::current_viewport(graph_chart, viewport) else {
             return Ok(None);
         };
         let Some(scale) = self.x_scale(&viewport, pixels)? else {
@@ -900,17 +935,21 @@ impl ChartView {
 
     /// `viewport`, or if it's `None`, a range from the first row of any series' main input on
     /// the chart to the last.
-    fn current_viewport(&self, graph: &Graph, viewport: Option<Viewport>) -> Option<Viewport> {
+    fn current_viewport(
+        graph_chart: GraphChart<'_>,
+        viewport: Option<Viewport>,
+    ) -> Option<Viewport> {
         if viewport.is_some() {
             return viewport;
         }
+        let GraphChart { graph, chart } = graph_chart;
         let range = graph
             .series_in_order()
             .filter(|(_, series)| {
                 series
                     .placements
                     .iter()
-                    .any(|placement| placement.chart == self.chart)
+                    .any(|placement| placement.chart == chart)
             })
             .filter_map(|(_, series)| main_times(graph, series))
             .filter_map(|times| Some((*times.first()?, *times.last()?)))
@@ -927,12 +966,17 @@ impl ChartView {
 
     /// The series the crosshair snaps to and its main input's dataset: the one the app picked
     /// if it is placed on the chart, or the first series of the top pane with one.
-    fn snapped<'g>(&self, graph: &'g Graph, chart: &Chart) -> Option<(SeriesId, &'g Series)> {
+    fn snapped<'g>(
+        &self,
+        graph_chart: GraphChart<'g>,
+        chart: &Chart,
+    ) -> Option<(SeriesId, &'g Series)> {
+        let GraphChart { graph, chart: id } = graph_chart;
         let mut placed = chart
             .panes
             .panes()
             .iter()
-            .flat_map(|pane| graph.series_in_pane(self.chart, pane.id))
+            .flat_map(|pane| graph.series_in_pane(id, pane.id))
             .map(|(id, _, series)| (id, series));
         let first = placed.next();
         let picked = self
@@ -944,8 +988,14 @@ impl ChartView {
     /// The crosshair under the pointer, on the nearest row of the main input it snaps to, or
     /// `None` while the pointer is over a margin. Without a pointer it's the crosshair the
     /// chart [follows](Self::follow), if that time is in view.
-    fn crosshair(&self, graph: &Graph, chart: &Chart, plot: &Plot) -> Option<Crosshair> {
-        let (_, series) = self.snapped(graph, chart)?;
+    fn crosshair(
+        &self,
+        graph_chart: GraphChart<'_>,
+        chart: &Chart,
+        plot: &Plot,
+    ) -> Option<Crosshair> {
+        let graph = graph_chart.graph;
+        let (_, series) = self.snapped(graph_chart, chart)?;
         let times = main_times(graph, series)?;
         // The crosshair picks rows by time, which the time scale of the range holds.
         let x = plot.viewport.x_scale(plot.x).ok()?;

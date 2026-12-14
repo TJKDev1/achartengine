@@ -50,6 +50,7 @@ mod workspace;
 /// The plugin runtime and its module cache, which an app sets up and passes to
 /// [`Host::with_runtime`] (ADR 0071).
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
+pub use achart_view::Beside;
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
@@ -80,7 +81,7 @@ pub use window::{
     App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run, run_windows,
     step_time,
 };
-pub use windows::{Beside, ChartWindow, Moved, SymbolChanged, WindowError, WindowKey, Windows};
+pub use windows::{ChartWindow, NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;
 pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};

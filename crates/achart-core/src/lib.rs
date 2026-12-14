@@ -112,9 +112,9 @@ pub use description::{NodeDescription, NodeFactory};
 pub use drawing::{Drawing, DrawingId};
 pub use graph::{
     AbandonError, AppEdit, ConnectError, Connection, Context, Edge, Graph, HistoryDropped, Input,
-    InputPort, LoadError, Loaded, MAX_LOADED_ID, Node, NodeError, NodeId, OutputPort, ReplaceError,
-    ReplayError, RestartError, RunError, SavedEdit, SavedGraph, SavedHistory, SavedNode,
-    SavedSeries, Unbuilt, Unconnected, UndoError, Unplaced, Walked,
+    InputPort, LoadError, Loaded, MAX_LOADED_ID, Missing, Node, NodeError, NodeId, OutputPort,
+    ReplaceError, ReplayError, RestartError, RunError, SavedEdit, SavedGraph, SavedHistory,
+    SavedNode, SavedSeries, Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use layer::{LayerError, LayerScope, SettingsLayer};

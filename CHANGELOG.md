@@ -258,9 +258,40 @@ These change a public API or the plugin ABI. Only code written against `main` is
   refuse a log axis with a fixed range that isn't finite and above zero (#440).
 - **indicators:** `Sma` is a `Node` and no longer implements `Recompute`, so add it to a graph
   as it is, without `Recomputed::new` (#431).
+- **workspace, view, chart, desktop:** `workspace.json` is format version 7, in which a
+  layout's window key is the graph's window id and its chart ids are the graph's (#357,
+  ADR 0066). Files of versions 1 to 6 still open and save as version 7. Every window becomes
+  the graph's, a version 5 window without panels too. A layout whose graph window has as many
+  charts as it takes them in order; every other layout chart gets a new graph chart id with the
+  layout chart's symbol. The graph's charts no layout shows, such as a version 6 file's own that
+  didn't pair up, are reported in the new `Opened::unshown`.
+  `check_workspace` and `Windows::restore` refuse a layout whose key isn't a graph window or
+  whose chart isn't the graph's chart in it (`WindowsError::NoGraphWindow`,
+  `WindowsError::ChartNotInWindow`).
+  - `achart_view::Chart` has no `symbol`: the graph's chart keeps it. `ChartLayout::single`
+    takes the chart's id, `ChartLayout::split` takes a `Beside` and the new chart's id and
+    returns nothing, and `ChartLayout::set_symbol` is gone. `Beside` moved from
+    `achart-desktop` to `achart-view`, and the desktop re-exports it.
+  - `ChartView::new` takes no chart, and `ChartView::chart` is gone. `draw`, `draw_in`,
+    `input`, `input_in` and `crosshair_time` take the chart as `(ChartId, &Chart)` or
+    `(ChartId, &mut Chart)`, as `ChartLayout::charts` gives them.
+  - `Windows::open` takes the host and a `NewChart` (its view, layout state, symbol and
+    timeframe) and returns the key and the chart's id. `move_chart` takes the host, the chart,
+    the target window and a `Beside`, and returns the window that closed; `Moved` is gone.
+    `close`, `set_symbol` and `receive` take the host, `restore` takes the graph, and
+    `SymbolChanged::old` is a `String`. `Windows::split` and `close_chart` are new, and so is
+    `walked`. An app passes the app edits of every undo and redo through `walked` before it
+    applies its own. `WindowError` has an `Edit` variant and is no longer `Copy` or `Eq`.
+  - `Unplaced` has a `missing` field, `Missing::Chart` or `Missing::Pane`, and
+    `Host::open_workspace` reports placements on a pane that is gone
+    (`Workspace::drop_missing_panes`). `StackError` is `Clone` and `PartialEq`.
 
 ### Added
 
+- **workspace, core, chart:** `layout_to_json` and `layout_from_json` write and read a layout as
+  `workspace.json` does, `Workspace::unshown_charts` lists the graph's charts no layout has,
+  `SavedGraph::next_chart_id` gives the id a load hands the next chart, `Missing` says what an
+  `Unplaced` placement lost, and `ChartView` is `Default` (#357).
 - **core:** `changes_from_row` and `SentEnd` pick the changes a node sends when it recomputed
   its output from one row on, telling new rows from replaced ones by key. `Recomputed`, `Sma`,
   `Ema`, `Resample` and `Align` use it (#431).
